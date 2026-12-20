@@ -38,6 +38,7 @@ fn main() {
         "src",
         "../gpu-execution-macros/src",
         "../warp-import/src",
+        "../execution-ir/src",
         "../../../Cargo.lock",
     ] {
         let path = Path::new(input);

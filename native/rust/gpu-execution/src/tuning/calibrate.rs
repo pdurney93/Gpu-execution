@@ -145,12 +145,13 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     if min == max && min != 0 && min < 64 {
         set.push(Strategy::linear(min, 1));
     }
-    if key.rank == 1 && key.family != Family::Atomic {
+    if key.family != Family::Atomic {
         set.push(Strategy::linear(128, 2));
         if exhaustive {
             set.extend([Strategy::linear(64, 4), Strategy::linear(256, 2)]);
         }
-    } else if key.rank == 2 {
+    }
+    if key.rank == 2 {
         set.extend([Strategy::tile(16, 8, 1), Strategy::tile(8, 8, 1)]);
         if exhaustive {
             set.extend([Strategy::tile(32, 8, 1), Strategy::tile(8, 16, 1)]);

@@ -22,6 +22,15 @@ def plane(dst:wp.array2d(dtype=wp.int32)):
     dst[r,c]+=r*1000+c
 "#
 );
+warp_source!(
+    field_add,
+    r#"
+@wp.kernel
+def field_add(dst:wp.array2d(dtype=wp.int32)):
+    r,c=wp.tid()
+    dst[r,c]+=r*1000+c+1
+"#
+);
 #[kernel]
 fn volume(z: usize, y: usize, x: usize, data: &mut [i32]) {
     let offset = (z * 11 + y) * 19 + x;
@@ -85,7 +94,21 @@ fn generated_launches_change_geometry_without_dropping_or_repeating_items() -> R
         field.read()?,
         (0..5 * 11 * 19).map(volume_expected).collect::<Vec<_>>()
     );
-    assert_eq!(d.adjusted_launches(), 5);
+    d.set_strategy(Some(Strategy::linear(64, 4)))?;
+    volume(&d, [5, 11, 19], &mut field)?;
+    for (i, value) in field.read()?.iter().enumerate() {
+        assert_eq!(*value, 2 * volume_expected(i));
+    }
+    grid.fill(0)?;
+    field_add(&d, [37, 23], &mut grid)?;
+    // The early exit in plane precludes multi-item scheduling.
+    plane(&d, [37, 23], &mut grid)?;
+    for (i, value) in grid.read()?.iter().enumerate() {
+        let (r, c) = (i / 23, i % 23);
+        let coordinate = (r * 1000 + c) as i32;
+        assert_eq!(*value, 1 + coordinate * if c == 0 { 1 } else { 2 });
+    }
+    assert_eq!(d.adjusted_launches(), 7);
     d.set_strategy(None)?;
     Ok(())
 }

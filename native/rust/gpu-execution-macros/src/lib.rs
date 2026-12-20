@@ -1249,12 +1249,8 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
     };
     let adjustable = !ordered && !single && grouping.is_none();
     let tiled = adjustable && rank > 1 && !map_reduce && tile_width.is_none() && fold.is_none();
-    let multiple = adjustable
-        && rank == 1
-        && !returns.exits
-        && !map_reduce
-        && tile_width.is_none()
-        && fold.is_none();
+    let multiple =
+        adjustable && !returns.exits && !map_reduce && tile_width.is_none() && fold.is_none();
     let kind = if map_reduce || fold.is_some() {
         "Reduction"
     } else if grouping.is_some() {
@@ -1329,17 +1325,10 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 #(#body)*
             }
         };
-        let code = if multiple {
-            tune_parameter = quote!(#[comptime] __gpu_items:usize,);
-            tune_argument = quote!(__gpu_plan.items as usize,);
-            quote! {
-                #[unroll]
-                for __gpu_item in 0..__gpu_items {
-                    let __gpu_pos=(CUBE_POS as usize * __gpu_items + __gpu_item)*CUBE_DIM as usize + UNIT_POS as usize;
-                    #element
-                }
-            }
-        } else if tiled {
+        // Linear schedules use the same flat-to-coordinate mapping as the
+        // CPU, even for a multidimensional Warp launch. A local return
+        // must never prevent this lane processing a subsequent element.
+        let tile_position = if tiled {
             tune_parameter = quote!(#[comptime] __gpu_tiled:bool,);
             tune_argument = quote!(__gpu_plan.tiled,);
             let w = axes.last().unwrap();
@@ -1356,15 +1345,29 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 quote!((ABSOLUTE_POS_Y as usize) < #h as usize && (ABSOLUTE_POS_Z as usize) < __gpu_count as usize / #w as usize / #h as usize)
             };
             quote! {
-                let mut __gpu_pos=ABSOLUTE_POS;
                 if comptime!(__gpu_tiled) {
                     __gpu_pos=__gpu_count as usize;
                     if (ABSOLUTE_POS_X as usize) < #w as usize && (#valid) {
                         __gpu_pos=#row * #w as usize + ABSOLUTE_POS_X as usize;
                     }
                 }
-                #element
             }
+        } else {
+            quote!()
+        };
+        let code = if multiple {
+            tune_parameter.extend(quote!(#[comptime] __gpu_items:usize,));
+            tune_argument.extend(quote!(__gpu_plan.items as usize,));
+            quote! {
+                #[unroll]
+                for __gpu_item in 0..__gpu_items {
+                    let mut __gpu_pos=(CUBE_POS as usize * __gpu_items + __gpu_item)*CUBE_DIM as usize + UNIT_POS as usize;
+                    #tile_position
+                    #element
+                }
+            }
+        } else if tiled {
+            quote! {let mut __gpu_pos=ABSOLUTE_POS; #tile_position #element}
         } else {
             quote! {let __gpu_pos=ABSOLUTE_POS; #element}
         };

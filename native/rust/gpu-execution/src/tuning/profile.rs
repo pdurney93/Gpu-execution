@@ -177,7 +177,7 @@ impl Profile {
                 || (matches!(key.precision, Precision::F64 | Precision::Mixed) && !card.fp64)
                 || (key.rank < 3 && c.strategy.group[2] > 1)
                 || (key.rank < 2 && c.strategy.group[1] > 1)
-                || (key.rank != 1 && c.strategy.items > 1)
+                || (key.family == Family::Atomic && c.strategy.items > 1)
                 || index.insert(key, c.strategy).is_some()
             {
                 return Err("invalid or duplicate tuning measurement".into());

@@ -2170,3 +2170,15 @@ from 0.400 to 0.292 s. Single diagnostic runs with synchronization after
 each launch, including scheduler delays. No cold compilation benefit
 established. Six terrain arrays remained exact. CPU and software Vulkan
 tests covered long loops, a fault inside a batch and rollback.
+
+### Launch shape coverage
+
+The first release profile changed 14 of 40 paired calibration workloads
+and zero launches in the two groundwater solves. The majority of measured
+alternatives used two elements per lane, previously restricted to rank
+one. Allow disjoint linear lanes over 2D and 3D grids as a separate
+alternative to tiling. Retain one item per lane for early exits, reductions
+with mapped outputs, grouped writes and indirect launches. Add the shared
+IR to profile invalidation. Software Vulkan scheduling, import, indirect,
+grouping, fusion and dispatch tests passed, including a 37 by 23 Warp
+grid and 5 by 11 by 19 field with partial four-item groups.
