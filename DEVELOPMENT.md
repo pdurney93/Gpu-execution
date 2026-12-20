@@ -302,3 +302,23 @@ operations on the same slot. CPU and lavapipe tests include out-of-bounds
 indices, a masked three-slot reduction and non-finite values. The three
 original groundwater cases passed on Mesa again. Confined PCG fell from
 762 to 641 dispatches at the same 39 iterations.
+
+## Measured execution
+
+At `7a45091`, all four CPU crates built (233, 118, 127 and 10). All
+four also passed Cargo checking with Vulkan enabled. These are build
+checks. Shader execution is measured separately.
+
+The two opt-in differential tests now record module, symbol, launch count
+and a checksum of the resolved translation. Combine their converted JSON
+outputs with a fresh package inventory using
+`warp-import evidence package.json measured.json run1.json run2.json`.
+Use the package directory, not its repository root, when creating the
+inventory. The tool rejects changed translations, ambiguous declarations
+and zero counts. Input must come from trusted test runs. FNV-1a is only a
+change detector. The dispatcher compares the full translation. Validation
+means the enclosing test passed. Each entry records the scope and device.
+Null means no evidence. For example, both CPU and Mesa ran the same six
+SHANZ functions in the 60-array test. Only six of ten compiled functions
+had numerical run evidence. The cross-project test now traces both energy
+launches too, bringing the trace to 32 distinct source kernels.

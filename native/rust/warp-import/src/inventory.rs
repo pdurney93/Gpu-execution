@@ -108,6 +108,7 @@ struct Inventory<'a> {
     operations: BTreeMap<String, Counts>,
     counts: Counts,
     status: BTreeMap<usize, Option<String>>,
+    stamps: BTreeMap<usize, String>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
     imports: BTreeMap<String, Vec<String>>,
@@ -224,6 +225,7 @@ impl Visitor for Inventory<'_> {
                 let translated = matches!(finding, Some(None));
                 if translated {
                     add(&mut self.counts, "translated");
+                    self.items[id]["translation_id"] = json!(self.stamps.remove(&line));
                 }
                 let issue = match finding {
                     Some(issue) => issue,
@@ -369,6 +371,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         match ast::Suite::parse(source, "<inventory>") {
             Ok(body) => {
                 inv.status.clear();
+                inv.stamps.clear();
                 if source.contains("kernel") {
                     let report = audit_path(file, source, alias.as_deref())?;
                     for dep in &report.dependencies {
@@ -380,6 +383,10 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                         }
                     }
                     for f in report.findings {
+                        if let Ok(t) = &f.result {
+                            inv.stamps
+                                .insert(f.line, warp_import::translation_id(&t.rust));
+                        }
                         inv.status.insert(f.line, f.result.err());
                     }
                 }
@@ -428,7 +435,9 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         }
     }
     let summary = json!({"counts":inv.counts,"compiled":compiled,"executed":null,"validated":null,"file_or_build_errors":inv.issues.len()});
-    let data = json!({"schema":1,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
+    let package = root.canonicalize().map_err(err)?;
+    let package = package.file_name().and_then(std::ffi::OsStr::to_str);
+    let data = json!({"schema":2,"package":package,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

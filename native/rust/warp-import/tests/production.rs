@@ -16,10 +16,16 @@ if reference:
 else:
     assert not hasattr(wp, "launch_count"), "reference must use NVIDIA Warp"
 seen = {}
-launch = wp.launch
+observed = {}
+launch_kernel = wp.launch
 def trace(kernel,*args,**kwargs):
-    answer = launch(kernel,*args,**kwargs)
+    answer = launch_kernel(kernel,*args,**kwargs)
     seen[kernel.key] = seen.get(kernel.key,0) + 1
+    if hasattr(wp,"launch_count"):
+        identity=(kernel.source_module,kernel.key,kernel.translation_id)
+        if identity not in observed:
+            observed[identity]=dict(module=identity[0],name=identity[1],translation_id=identity[2],launches=0)
+        observed[identity]["launches"]+=1
     return answer
 wp.launch = trace
 ready = time.perf_counter()
@@ -81,6 +87,7 @@ else:
             relative_l2=float(np.linalg.norm(delta)/np.linalg.norm(data[key])))
         np.testing.assert_allclose(value,data[key],rtol=1.e-12,atol=1.e-10)
     assert wp.launch_count(dev) >= sum(seen.values())
+    result.update(scenario=solver,scope="solver heads, residual history and iteration count",validated=True,trace=list(observed.values()))
 with open(out+".json","w") as f:
     json.dump(result,f,indent=2,sort_keys=True)
 print(json.dumps(result,sort_keys=True))

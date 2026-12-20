@@ -49,12 +49,19 @@ fn main() {
     }
     let mut functions = String::new();
     let mut registry = String::new();
+    let mut stamps = String::new();
     let mut dispatch = String::new();
     let mut parameters = String::new();
     let mut tiles = String::new();
     for (id, (code, kernel)) in kernels.iter().enumerate() {
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
+        writeln!(
+            stamps,
+            "{id}=>Some({:?}),",
+            warp_import::translation_id(code)
+        )
+        .unwrap();
         let rank = kernel.rank;
         let count = kernel.arity;
         if let Some(param) = kernel.tile_width {
@@ -173,6 +180,8 @@ fn main() {
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
             match (id,name) {{ {parameters} _=>None }}
         }}
+        #[allow(clippy::match_single_binding)]
+        fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
         #[allow(clippy::match_single_binding)]
         fn compiled_id(rust:&str)->Option<usize> {{match rust {{ {registry} _=>None }} }}
         #[allow(unused_variables,clippy::match_single_binding)]

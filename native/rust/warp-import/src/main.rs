@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![forbid(unsafe_code)]
+mod evidence;
 mod inventory;
 use std::{env, fs, path::Path, process::Command};
 use warp_import::{audit_path, select, sources, Result};
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -196,6 +197,9 @@ fn main() -> Result<()> {
         return Err(USAGE.into());
     };
     match (cmd.as_str(), tail) {
+        ("evidence", [input, out, runs @ ..]) if !runs.is_empty() => {
+            evidence::run(Path::new(input), Path::new(out), runs)
+        }
         ("inventory", [path, out]) => inventory::run(Path::new(path), Path::new(out), None),
         ("inventory", [path, out, flag, target]) if flag == "--build" => {
             inventory::run(Path::new(path), Path::new(out), Some(target))

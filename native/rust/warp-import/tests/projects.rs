@@ -14,6 +14,18 @@ from DARCY_WARP_PACKAGE.solvers.npf662_fgmres import gather_vector, scatter_vect
 dev, oracle, report = sys.argv[1:]
 assert hasattr(wp, 'device_stats') == bool(report)
 seen = {}
+observed = {}
+launch_kernel = wp.launch
+def trace(kernel,*args,**kwargs):
+    answer = launch_kernel(kernel,*args,**kwargs)
+    seen[kernel.key] = seen.get(kernel.key,0) + 1
+    if hasattr(wp,"launch_count"):
+        identity=(kernel.source_module,kernel.key,kernel.translation_id)
+        if identity not in observed:
+            observed[identity]=dict(module=identity[0],name=identity[1],translation_id=identity[2],launches=0)
+        observed[identity]["launches"]+=1
+    return answer
+wp.launch = trace
 shape=(7,11)
 n=77
 rng=np.random.default_rng(923)
@@ -23,7 +35,6 @@ def zeros(dims=shape):
     return wp.zeros(dims,dtype=wp.float64,device=dev)
 def launch(k,dims,*args):
     wp.launch(k,dim=dims,inputs=list(args),device=dev)
-    seen[k.key] = seen.get(k.key, 0) + 1
 w=data(rng.uniform(.2,1.2,shape))
 active=data(rng.integers(0,2,shape),wp.int32)
 depth=data(rng.random(shape))
@@ -196,6 +207,8 @@ else:
             relative_l2=float(np.linalg.norm(diff))/norm if norm else None)
         np.testing.assert_allclose(y,ref[key],rtol=1e-14,atol=1e-15)
     result = dict(device=dev,launches=seen,metrics=metrics,counters=wp.device_stats(dev))
+    assert wp.launch_count(dev) >= sum(seen.values())
+    result.update(scenario="cross_project",scope="field comparison after kernel sequences",validated=True,trace=list(observed.values()))
     with open(report,"w") as f:
         json.dump(result,f,indent=2,sort_keys=True)
     print(json.dumps(result,sort_keys=True))

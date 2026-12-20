@@ -105,6 +105,7 @@ impl NativeDeclaration {
         Ok(Kernel {
             constraints: Vec::new(),
             key: function.getattr("__name__")?.extract()?,
+            source_module: function.getattr("__module__")?.extract()?,
             compiled: Err("native code snippets are unsupported".into()),
         })
     }
@@ -119,6 +120,7 @@ fn func_native(_source: &str, adj_snippet: Option<&str>) -> NativeDeclaration {
 fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
     let mut result = Kernel {
         key: kernel.key.clone(),
+        source_module: kernel.source_module.clone(),
         compiled: kernel.compiled.clone(),
         constraints: Vec::new(),
     };

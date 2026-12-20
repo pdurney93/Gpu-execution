@@ -22,6 +22,17 @@ pub use values::vector;
 pub type Result<T> = std::result::Result<T, String>;
 type Ty = &'static str;
 
+/// Portable change detector for reports. The dispatch registry still compares
+/// the entire generated source, never just this non-cryptographic checksum.
+pub fn translation_id(code: &str) -> String {
+    let mut stamp = 0xcbf29ce484222325u64;
+    for b in code.bytes() {
+        stamp ^= u64::from(b);
+        stamp = stamp.wrapping_mul(0x100000001b3);
+    }
+    format!("fnv1a64-{stamp:016x}")
+}
+
 /// Typed binding policy shared by the standalone Rust and Python backends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layout {

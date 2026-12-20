@@ -714,8 +714,18 @@ fn snapshot_aliases<'py>(
 struct Kernel {
     #[pyo3(get)]
     key: String,
+    #[pyo3(get)]
+    source_module: String,
     compiled: Result<usize, String>,
     constraints: Vec<(usize, String)>,
+}
+
+#[pymethods]
+impl Kernel {
+    #[getter]
+    fn translation_id(&self) -> Option<&'static str> {
+        translation_stamp(*self.compiled.as_ref().ok()?)
+    }
 }
 
 // Re-translate each distinct module once. Equality of generated code
@@ -822,6 +832,7 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     let key: String = function.getattr("__name__")?.extract()?;
     let compiled = inspect_kernel(function, &key);
     Ok(Kernel {
+        source_module: function.getattr("__module__")?.extract()?,
         key,
         compiled,
         constraints: Vec::new(),
