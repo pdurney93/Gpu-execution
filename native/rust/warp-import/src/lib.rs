@@ -544,6 +544,7 @@ struct Compiler<'a> {
     ranges: ranges::Ranges,
     range_indices: HashMap<String, (String, String)>,
     segment_locals: HashMap<String, (usize, rows::Segment)>,
+    segment_links: HashMap<String, String>,
     segmented: HashMap<String, rows::Segment>,
     bypass: Option<String>,
     exclude: Option<String>,
@@ -653,7 +654,7 @@ struct Compiler<'a> {
     extent_vars: HashMap<String, loop_extents::Extent>,
     loop_ranges: HashMap<String, loop_extents::Extent>,
     loop_reads: HashMap<String, Option<loop_extents::Requirement>>,
-    conditional_reads: HashMap<String, Option<String>>,
+    conditional_access: HashMap<String, Option<String>>,
 }
 
 fn is_tid(e: &Expr) -> bool {
@@ -1565,6 +1566,19 @@ impl Compiler<'_> {
                 };
                 let policy = if arg.writable { "scatter" } else { "gather" };
                 format!("#[{policy}(v_{rows})] ")
+            } else if self.exclude.is_some()
+                && arg.array
+                && !arg.writable
+                && arg.rank == 1
+                && !arg.uniform
+                && slots.is_none()
+                && !self.indexed.contains(&arg.name)
+                && !self.ranges.has_reads(&arg.name)
+            {
+                // An excluded reduction can leave an entirely unused scalar
+                // counter in the variant's ABI. It has no per-lane extent.
+                arg.layout = Layout::Shaped { rank: 1 };
+                "#[independent(1)] ".into()
             } else if optional_direct
                 || (self.optional.contains(&arg.name)
                     && !self.direct.contains(&arg.name)
@@ -1603,8 +1617,15 @@ impl Compiler<'_> {
                 };
                 arg.layout = Layout::Shaped { rank: ndim };
                 format!("#[{policy}({ndim})] ")
-            } else if rank == 1 && !arg.writable && slots.is_none() {
-                if let Some(Some(predicate)) = self.conditional_reads.get(&arg.name) {
+            } else if rank == 1
+                && slots.is_none()
+                && !reduction
+                && (!arg.writable
+                    || (arg.width == 1
+                        && self.direct.contains(&arg.name)
+                        && !self.optional.contains(&arg.name)))
+            {
+                if let Some(Some(predicate)) = self.conditional_access.get(&arg.name) {
                     arg.layout = Layout::Optional;
                     format!("#[required_if({predicate})] ")
                 } else {

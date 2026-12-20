@@ -10,10 +10,23 @@ pub(super) struct Ranges {
     bounds: BTreeSet<(String, String)>,
     data: BTreeSet<(String, String, String)>,
     guards: HashMap<String, Option<String>>,
+    // Reads left without a corresponding guarded addressing proof.
+    unproven: HashMap<String, usize>,
+    links: BTreeSet<(String, String, String)>,
 }
 
 impl Ranges {
+    pub(super) fn has_reads(&self, name: &str) -> bool {
+        self.guards.contains_key(name)
+    }
+
+    pub(super) fn prove_mapping(&mut self, name: &str) -> Result<()> {
+        let count = self.unproven.get_mut(name).ok_or("missing guarded read")?;
+        *count = count.checked_sub(1).ok_or("duplicate guarded read proof")?;
+        Ok(())
+    }
     pub(super) fn read(&mut self, name: &str, guard: &Option<String>) {
+        *self.unproven.entry(name.into()).or_default() += 1;
         let prior = self.guards.entry(name.to_owned()).or_insert(guard.clone());
         if *prior != *guard {
             *prior = None;
@@ -50,6 +63,49 @@ impl Compiler<'_> {
         }
     }
 
+    // For a guarded segmented loop, the first assignment is row = ids[j].
+    // A second immutable local owner = links[row] gives the index range of
+    // independent inputs accessed as values[owner]. Do not infer this from
+    // names outside this exact lexical loop.
+    pub(super) fn segment_link(&self, row: &str, body: &[Stmt]) -> Option<(String, String)> {
+        self.branch.as_ref()?;
+        let Stmt::Assign(a) = body.get(1)? else {
+            return None;
+        };
+        let [target] = a.targets.as_slice() else {
+            return None;
+        };
+        let name = ident(target)?;
+        let Expr::Subscript(sub) = a.value.as_ref() else {
+            return None;
+        };
+        let map = self.reference(&sub.value)?;
+        if ident(&sub.slice) != Some(row)
+            || self.arrays.get(&map) != Some(&"i32")
+            || self.ranks.get(&map) != Some(&1)
+            || self.vectors.contains_key(&map)
+            || self.segment_links.contains_key(name)
+            || self.locals.contains_key(name)
+            || self.params.contains(name)
+            || !flow::Effects::of(body).stable(name)
+        {
+            return None;
+        }
+        Some((name.to_owned(), map))
+    }
+
+    pub(super) fn mapped_input(&mut self, name: &str, slice: &Expr) -> Result<()> {
+        if let (Some(index), Some(test)) = (ident(slice), &self.branch) {
+            if let Some(map) = self.segment_links.get(index) {
+                self.ranges
+                    .links
+                    .insert((name.into(), map.clone(), test.clone()));
+                self.ranges.prove_mapping(name)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn range_checks(&self, a: &mut Argument) -> Result<String> {
         let mut checks = String::new();
         for (name, guard) in &self.ranges.bounds {
@@ -62,15 +118,29 @@ impl Compiler<'_> {
                 checks.push_str(&format!("#[csr_values(v_{offsets},{guard})] "));
             }
         }
-        if !checks.is_empty() {
-            if a.writable || a.rank != 1 || a.width != 1 || self.tile_width.is_some() {
-                return Err("conditional offset ranges require read-only scalar buffers".into());
+        let csr = !checks.is_empty();
+        for (name, map, guard) in &self.ranges.links {
+            if name == &a.name {
+                if self.writes.contains(map) {
+                    return Err("segmented lookups require immutable indices".into());
+                }
+                checks.push_str(&format!("#[link_bounds(v_{map},1,false,{guard})] "));
             }
-            if matches!(a.layout, Layout::Shaped { rank: 1 })
-                && matches!(self.ranges.guards.get(&a.name), Some(Some(_)))
-            {
-                a.layout = Layout::Optional;
-            }
+        }
+        if !checks.is_empty()
+            && (a.writable || a.rank != 1 || a.width != 1 || self.tile_width.is_some())
+        {
+            return Err("conditional offset ranges require read-only scalar buffers".into());
+        }
+        // An inactive uniform branch may omit storage only when all reads
+        // are guarded and the active branch has a corresponding check.
+        if !a.writable
+            && a.width == 1
+            && matches!(a.layout, Layout::Shaped { rank: 1 })
+            && matches!(self.ranges.guards.get(&a.name), Some(Some(_)))
+            && (csr || self.ranges.unproven.get(&a.name) == Some(&0))
+        {
+            a.layout = Layout::Optional;
         }
         Ok(checks)
     }

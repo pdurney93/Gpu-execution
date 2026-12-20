@@ -138,6 +138,9 @@ impl Compiler<'_> {
         if self.locals.get(id) != Some(&"i32") {
             return Err("undefined segment row".into());
         }
+        if !write && plan.required_if.is_some() {
+            self.ranges.prove_mapping(name)?;
+        }
         if let Some(previous) = self.segmented.get_mut(name) {
             if previous.rows != plan.rows || previous.offsets != plan.offsets {
                 return Err("incompatible segmented indexing".into());

@@ -17,6 +17,51 @@ ScaleGroup = wp.types.vector(length=_scale_length,dtype=wp.float64)
 _DIVIDE = float(_WIDTH_PRODUCT)
 
 @wp.kernel
+def switched_count(output:wp.array(dtype=int),count:wp.array(dtype=int),store:int):
+    i = wp.tid()
+    if store != 0:
+        output[i] = i
+    elif output[i] > 0:
+        wp.atomic_add(count,0,1)
+
+@wp.struct
+class Group:
+    owner: wp.array(dtype=int)
+    values: wp.array(dtype=wp.float64)
+
+@wp.struct
+class Record:
+    point: wp.array(dtype=wp.vec3d)
+
+@wp.kernel
+def optional_vector(record:Record,enabled:int,out:wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    row = (i+1)%out.shape[0]
+    out[row] = wp.float64(2.)
+    if enabled != 0:
+        out[row] = record.point[i][1]
+
+@wp.kernel
+def optional_update(group:Group,enabled:int,out:wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    value = wp.float64(1.)
+    if enabled != 0:
+        value += group.values[i]
+        group.values[i] = value
+    out[i] = value
+
+@wp.kernel
+def indirect_segments(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),group:Group,enabled:int,out:wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    total = wp.float64(0.)
+    if enabled != 0:
+        for slot in range(offsets[i], offsets[i+1]):
+            row = ids[slot]
+            owner = group.owner[row]
+            total += group.values[owner]
+    out[i] = total
+
+@wp.kernel
 def integer_magnitude(x: wp.array(dtype=int), y: wp.array(dtype=int)):
     i = wp.tid()
     y[i] = wp.abs(x[i])
@@ -781,6 +826,68 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+assert switched_count.execution_mode=="standard"
+out = wp.zeros(37,dtype=int)
+counter = wp.array([5],dtype=int)
+wp.launch(switched_count,37,inputs=[out,counter,1])
+np.testing.assert_array_equal(out.numpy(),np.arange(37))
+np.testing.assert_array_equal(counter.numpy(),[5])
+wp.launch(switched_count,37,inputs=[out,counter,0])
+np.testing.assert_array_equal(counter.numpy(),[41])
+assert indirect_segments.execution_mode=="standard"
+group = Group()
+offsets = wp.array([0,2,2,3],dtype=int)
+ids = wp.array([2,0,1],dtype=int)
+dest = wp.zeros(3,dtype=wp.float64)
+record = Record()
+wp.launch(optional_vector,3,inputs=[record,0,dest])
+np.testing.assert_array_equal(dest.numpy(),[2.,2.,2.])
+try:
+    wp.launch(optional_vector,3,inputs=[record,1,dest])
+    raise AssertionError("missing vector accepted")
+except ValueError:
+    pass
+np.testing.assert_array_equal(dest.numpy(),[2.,2.,2.])
+record.point=wp.array(np.arange(9,dtype=np.float64).reshape(3,3),dtype=wp.vec3d)
+wp.launch(optional_vector,3,inputs=[record,1,dest])
+np.testing.assert_array_equal(dest.numpy(),[7.,1.,4.])
+assert optional_update.execution_mode=="standard"
+wp.launch(optional_update,3,inputs=[group,0,dest])
+np.testing.assert_array_equal(dest.numpy(),[1.,1.,1.])
+for missing in (None,wp.zeros(2,dtype=wp.float64)):
+    group.values = missing
+    try:
+        wp.launch(optional_update,3,inputs=[group,1,dest])
+        raise AssertionError("missing or short output accepted")
+    except ValueError:
+        pass
+    np.testing.assert_array_equal(dest.numpy(),[1.,1.,1.])
+group.values = wp.array([1.,2.,3.],dtype=wp.float64)
+wp.launch(optional_update,3,inputs=[group,1,dest])
+np.testing.assert_array_equal(group.values.numpy(),[2.,3.,4.])
+np.testing.assert_array_equal(dest.numpy(),[2.,3.,4.])
+group.values = None
+wp.launch(indirect_segments,3,inputs=[offsets,ids,group,0,dest])
+np.testing.assert_array_equal(dest.numpy(),[0.,0.,0.])
+group.owner = wp.array([1,0,1],dtype=int)
+group.values = wp.array([2.,5.],dtype=wp.float64)
+wp.launch(indirect_segments,3,inputs=[offsets,ids,group,1,dest])
+np.testing.assert_array_equal(dest.numpy(),[10.,0.,2.])
+group.owner.assign(np.array([1,0,-1],dtype=np.int32))
+for case in ("negative","past_end","missing_values","missing_map"):
+    if case=="past_end":
+        group.owner.assign(np.array([1,0,2],dtype=np.int32))
+    if case=="missing_values":
+        group.owner.assign(np.array([1,0,1],dtype=np.int32))
+        group.values=None
+    if case=="missing_map":
+        group.owner=None
+    try:
+        wp.launch(indirect_segments,3,inputs=[offsets,ids,group,1,dest])
+        raise AssertionError(case)
+    except ValueError:
+        pass
+    np.testing.assert_array_equal(dest.numpy(),[10.,0.,2.])
 signed = np.array([-2147483648,-7,0,1,33,2147483647,-2,5],dtype=np.int32)
 magnitudes = np.abs(signed)
 src = wp.array(signed,dtype=int)

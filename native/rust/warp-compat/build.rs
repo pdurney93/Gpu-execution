@@ -146,11 +146,10 @@ fn main() {
                 }
             }
             let nullable = !selectors.is_empty()
-                || ((matches!(a.layout, warp_import::Layout::Optional)
-                    && (!a.writable || kernel.checked))
+                || (matches!(a.layout, warp_import::Layout::Optional)
                     || (kernel.checked && a.field.is_some()))
                     && a.rank == 1
-                    && a.width == 1
+                    && (a.width == 1 || kernel.checked)
                     && kernel.generic != Some(a.position);
             let component = a.component;
             write!(signatures,"binding::Field{{selectors:&{selectors:?},component:{component:?},nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();

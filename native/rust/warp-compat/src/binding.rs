@@ -248,7 +248,13 @@ impl Contract {
             if value.is_none() && field.nullable {
                 // Direct programs require an inactive guard. Checked
                 // programs abort transactionally on any access to it.
-                let missing = Array::empty_binding(value.py(), field.ndim, expected, &self.target)?;
+                let missing = Array::empty_binding(
+                    value.py(),
+                    field.ndim,
+                    expected,
+                    field.lanes,
+                    &self.target,
+                )?;
                 *value = Bound::new(value.py(), missing)?.into_any();
             }
             let array = value.extract::<PyRef<'_, Array>>()?;

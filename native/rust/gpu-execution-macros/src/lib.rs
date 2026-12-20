@@ -506,7 +506,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
                     )?;
                     let linked = attr.path().is_ident("link_bounds");
-                    if parts.len() != 2 + usize::from(linked) {
+                    if parts.len() != 2 + usize::from(linked) && !(linked && parts.len() == 4) {
                         return Err(Error::new_spanned(attr, "invalid row check"));
                     }
                     let map = &parts[0];
@@ -514,7 +514,15 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     let limit = quote!(#ident.dimensions(#rank,&__gpu_shape)?[0]);
                     if linked {
                         let signed = &parts[2];
-                        checks.push(quote!(#map.validate_links(__gpu_device,#limit,#signed)?;));
+                        let active = match parts.get(3) {
+                            Some(test) => quote!(#test),
+                            None => quote!(true),
+                        };
+                        checks.push(quote! {
+                            if #active {
+                                #map.validate_links(__gpu_device,#limit,#signed)?;
+                            }
+                        });
                     } else {
                         checks.push(
                             quote!(#map.validate_indices(__gpu_device,__gpu_n,#limit,false)?;),
@@ -948,14 +956,14 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     checks.push(quote!(#ident.covers(&__gpu_shape)?;));
                 }
             } else if let Some(test) = condition {
-                if mutability.is_some() {
-                    return Err(Error::new_spanned(
-                        ty,
-                        "conditional inputs must be read-only",
-                    ));
-                }
-                checks.push(quote!{
-                    #ident.check(__gpu_device,if #test {__gpu_n} else {0},false,stringify!(#ident))?;
+                // Direct reads and writes share the same lane and extent.
+                // The importer requires one uniform guard on every access.
+                checks.push(quote! {
+                    if #test {
+                        #ident.check(__gpu_device,__gpu_n,#exact,stringify!(#ident))?;
+                    } else {
+                        #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    }
                 });
             } else if optional {
                 checks.push(quote!(#ident.check(__gpu_device,if #ident.is_empty(){0}else{__gpu_n},false,stringify!(#ident))?;));

@@ -1914,3 +1914,18 @@ exchange acceptance module now translates 4/4. Checked integer absolute
 value unlocks the RichardsWarp line solve helpers. Standard and checked
 integer magnitude preserve Warp 1.17 CPU's INT_MIN result, including in
 debug builds. The 30-kernel CPU and Mesa extension checks passed.
+
+### Guarded storage and inactive reductions
+
+The two-cell SHANZ exchange case exposed four binding errors. Compiled
+segmented reads now check the second immutable index map while the uniform
+gate is active. Direct scalar outputs with the same uniform guard on every
+access may be absent when inactive. A disabled reduction no longer demands
+a per-worker counter. Checked struct fields preserve the vector type on a
+missing binding and reject any actual access transactionally.
+
+The 34-kernel CPU and software Vulkan bridge tests passed, including stale
+and negative indices, active missing fields and short outputs. Both original
+mixed exchange restart variants and the ledger and shared-pool controls
+passed on Rust CPU with ordered fallback disabled. Active link validation
+conservatively checks the entire map, including unused entries.

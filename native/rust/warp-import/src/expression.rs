@@ -426,6 +426,9 @@ impl Compiler<'_> {
             if let Some(code) = self.segment_access(name, &s.slice, write)? {
                 return Ok((code, ty));
             }
+            if !write {
+                self.mapped_input(name, &s.slice)?;
+            }
             if (write || self.packed.contains_key(name))
                 && ident(&s.slice).is_some()
                 && self.use_rows(name, &s.slice)?
@@ -565,10 +568,10 @@ impl Compiler<'_> {
             self.optional.insert(name.into());
         } else if direct {
             // Only a uniform launch scalar can remove a required binding.
-            // Any unconditional read or different guard restores the usual
+            // Any unconditional access or different guard restores the usual
             // size requirement. Track through helper storage aliases.
             let seen = self
-                .conditional_reads
+                .conditional_access
                 .entry(name.into())
                 .or_insert(self.branch.clone());
             if self.branch != *seen {
@@ -1086,6 +1089,12 @@ impl Compiler<'_> {
             self.enter_rows(index, bounds, &f.body);
         }
         let segment = self.segment(bounds, index, &f.body);
+        let link = segment
+            .as_ref()
+            .and_then(|(key, _, _)| self.segment_link(key, &f.body));
+        if let Some((name, map)) = &link {
+            self.segment_links.insert(name.clone(), map.clone());
+        }
         if let Some((key, position, plan)) = &segment {
             self.segment_locals
                 .insert(key.clone(), (*position, plan.clone()));
@@ -1119,6 +1128,9 @@ impl Compiler<'_> {
         self.sweeps.peer = previous_peer;
         self.bands.active = prior_band;
         self.active_region = prior;
+        if let Some((name, _)) = link {
+            self.segment_links.remove(&name);
+        }
         if let Some((key, _, _)) = segment {
             self.segment_locals.remove(&key);
             self.params.remove(index);

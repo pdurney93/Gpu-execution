@@ -113,17 +113,21 @@ fn dtype_name(py: Python<'_>, dtype: Option<&Bound<'_, PyAny>>) -> PyResult<Stri
         let components = sub.get_item(1)?.extract::<Vec<usize>>()?;
         let name = sub.get_item(0)?.getattr("name")?.extract::<String>()?;
         if let [n] = components.as_slice() {
-            let suffix = match name.as_str() {
-                "float64" => "d",
-                "int16" => "s",
-                "int32" => "i",
-                "float32" => "f",
-                _ => "?",
-            };
-            return Ok(format!("vec{n}{suffix}"));
+            return vector_dtype(&name, *n);
         }
     }
     spec.getattr("name")?.extract()
+}
+
+fn vector_dtype(name: &str, lanes: usize) -> PyResult<String> {
+    let suffix = match name {
+        "float64" => "d",
+        "int16" => "s",
+        "int32" => "i",
+        "float32" => "f",
+        _ => return Err(value_error("unsupported vector component type")),
+    };
+    Ok(format!("vec{lanes}{suffix}"))
 }
 
 fn base(name: &str) -> &str {
@@ -477,15 +481,19 @@ impl Array {
     // Internal binding of an unset pointer in an otherwise valid record.
     // No user-visible allocation or copy is recorded. The launch keeps
     // this empty handle alive and validates any actual accesses.
-    fn empty_binding(py: Python<'_>, rank: usize, ty: &str, target: &str) -> PyResult<Self> {
-        Self::allocate_storage(
-            py,
-            vec![0; rank],
-            ty.to_owned(),
-            target.to_owned(),
-            None,
-            false,
-        )
+    fn empty_binding(
+        py: Python<'_>,
+        rank: usize,
+        ty: &str,
+        lanes: usize,
+        target: &str,
+    ) -> PyResult<Self> {
+        let dtype = if lanes == 1 {
+            ty.to_owned()
+        } else {
+            vector_dtype(ty, lanes)?
+        };
+        Self::allocate_storage(py, vec![0; rank], dtype, target.to_owned(), None, false)
     }
 
     fn allocate_storage(
