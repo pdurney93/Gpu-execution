@@ -81,7 +81,7 @@ else:
             break
     else:
         raise AssertionError("no accepted timestep kernel")
-    result.update(validated=True,scope="FullSWESolver state, peak, water balance, face volumes, step statistics and histogram",
+    result.update(validated=True,level="model",scope="FullSWESolver state, peak, water balance, face volumes, step statistics and histogram",
         trace=trace,counters=wp.device_stats(dev),metrics=metrics)
 with open(out+".json","w") as f:
     json.dump(result,f,sort_keys=True,indent=2)

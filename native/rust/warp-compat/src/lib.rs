@@ -825,6 +825,7 @@ struct Kernel {
     key: String,
     #[pyo3(get)]
     source_module: String,
+    source_path: String,
     compiled: Result<usize, String>,
     constraints: Vec<binding::Constraint>,
 }
@@ -959,6 +960,10 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     };
     Ok(Kernel {
         source_module: function.getattr("__module__")?.extract()?,
+        source_path: function
+            .getattr("__code__")?
+            .getattr("co_filename")?
+            .extract()?,
         key,
         compiled,
         constraints: Vec::new(),

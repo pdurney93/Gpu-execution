@@ -14,7 +14,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--also PATH ...]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--also PATH ...]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");

@@ -18,6 +18,9 @@ use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod ordered;
 mod reduction;
+#[path = "../revision.rs"]
+pub mod revision;
+pub const ENGINE_REVISION: &str = env!("WARP_ENGINE_REVISION");
 mod registrations;
 mod rows;
 mod spans;
@@ -123,6 +126,24 @@ pub struct Translation {
     pub rust: String,
 }
 
+impl Translation {
+    /// Precision of the typed bindings. Accumulators internal to a
+    /// particular algorithm may be wider than its storage type.
+    pub fn precision(&self) -> &'static str {
+        let mut f32 = false;
+        let mut f64 = false;
+        for a in &self.arguments {
+            f32 |= a.ty == "f32";
+            f64 |= a.ty == "f64";
+        }
+        match (f32, f64) {
+            (true, true) => "mixed",
+            (true, false) => "fp32",
+            (false, true) => "fp64",
+            (false, false) => "integer",
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Finding {
     pub kind: &'static str,

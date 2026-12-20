@@ -95,7 +95,12 @@ fn main() {
         }
         let rank = kernel.rank;
         let count = kernel.arity;
-        write!(signatures,"{id}=>Some(&binding::Signature{{rank:{rank},arity:{count},tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.generic,kernel.single).unwrap();
+        let default = kernel.precision();
+        let alternate = match &kernel.float32 {
+            Some(other) => other.precision(),
+            None => default,
+        };
+        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }

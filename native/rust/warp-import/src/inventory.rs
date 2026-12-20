@@ -104,6 +104,8 @@ struct Inventory<'a> {
     counts: Counts,
     status: BTreeMap<usize, Option<String>>,
     stamps: BTreeMap<usize, String>,
+    variants: BTreeMap<usize, Value>,
+    single: BTreeSet<usize>,
     ordered: std::collections::BTreeSet<usize>,
     empty: BTreeMap<usize, String>,
     issues: Vec<Value>,
@@ -206,6 +208,13 @@ impl Visitor for Inventory<'_> {
                 if translated {
                     add(&mut self.counts, "translated");
                     self.items[id]["translation_id"] = json!(self.stamps.remove(&line));
+                    self.items[id]["variants"] = json!(self.variants.remove(&line));
+                    self.items[id]["single_invocation"] = json!(self.single.contains(&line));
+                    if self.single.contains(&line) {
+                        add(&mut self.counts, "single_invocation");
+                    } else if !self.ordered.contains(&line) {
+                        add(&mut self.counts, "standard_parallel");
+                    }
                     let mode = if self.ordered.contains(&line) {
                         "ordered"
                     } else {
@@ -364,6 +373,8 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                 inv.status.clear();
                 inv.kinds.clear();
                 inv.stamps.clear();
+                inv.single.clear();
+                inv.variants.clear();
                 inv.ordered.clear();
                 inv.empty.clear();
                 if source.contains("kernel") {
@@ -378,6 +389,16 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                     }
                     for f in report.findings {
                         if let Ok(t) = &f.result {
+                            let variants = match &t.float32 {
+                                Some(alternate) => {
+                                    json!({"fp64":t.precision(),"fp32":alternate.precision()})
+                                }
+                                None => json!({"fixed":t.precision()}),
+                            };
+                            inv.variants.insert(f.line, variants);
+                            if t.single {
+                                inv.single.insert(f.line);
+                            }
                             if let Some(key) = &t.requires_empty {
                                 inv.empty.insert(f.line, key.clone());
                             }
@@ -411,35 +432,67 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             }
         }
     }
-    let mut compiled = None;
+    let mut cpu = None;
+    let mut vulkan = None;
     if let Some(backend) = build {
+        if !matches!(backend, "cpu" | "vulkan" | "both") {
+            return Err("expected cpu, vulkan or both".into());
+        }
         let dest = out.with_extension("crate");
-        if !matches!(backend, "cpu" | "vulkan") {
-            return Err("expected cpu or vulkan".into());
-        }
         super::scan(root, false, Some(&dest))?;
-        let mut cmd = Command::new("cargo");
-        cmd.args(["build", "--manifest-path"])
-            .arg(dest.join("Cargo.toml"));
-        if backend == "vulkan" {
-            cmd.args(["--features", "vulkan"]);
-        }
-        if cmd.status().map_err(err)?.success() {
-            compiled = Some(inv.counts.get("translated").copied().unwrap_or_default());
-        } else {
-            inv.issues.push(json!({"build_error":"aggregate crate build failed, individual compilation unknown"}));
+        let translated = inv.counts.get("translated").copied().unwrap_or_default();
+        for target in ["cpu", "vulkan"] {
+            if backend != "both" && target != backend {
+                continue;
+            }
+            let mut cmd = Command::new("cargo");
+            cmd.arg(if target == "vulkan" { "check" } else { "build" })
+                .arg("--manifest-path")
+                .arg(dest.join("Cargo.toml"));
+            if target == "vulkan" {
+                cmd.args(["--features", "vulkan"]);
+            }
+            if cmd.status().map_err(err)?.success() {
+                if target == "cpu" {
+                    cpu = Some(translated);
+                } else {
+                    vulkan = Some(translated);
+                }
+            } else {
+                inv.issues.push(json!({"target":target,"build_error":"aggregate build failed, individual results unknown"}));
+            }
         }
     }
     for (item, calls) in inv.items.iter_mut().zip(inv.dependencies) {
         if !calls.is_empty() {
             item["calls"] = json!(calls);
         }
-        if compiled.is_some() && item["status"]["translated"] == true {
-            item["status"]["compiled"] = json!(true);
+        if !item["status"].is_null() {
+            for key in [
+                "cpu_compiled",
+                "vulkan_type_checked",
+                "shader_created",
+                "dispatched",
+                "kernel_validated",
+                "sequence_validated",
+                "model_validated",
+            ] {
+                item["status"][key] = Value::Null;
+            }
+            if item["status"]["translated"] == true {
+                if cpu.is_some() {
+                    item["status"]["cpu_compiled"] = json!(true);
+                    item["status"]["compiled"] = json!(true);
+                }
+                if vulkan.is_some() {
+                    item["status"]["vulkan_type_checked"] = json!(true);
+                }
+            }
         }
     }
-    let summary = json!({"counts":inv.counts,"compiled":compiled,"executed":null,"validated":null,"file_or_build_errors":inv.issues.len()});
+    let summary = json!({"counts":inv.counts,"compiled":cpu,"cpu_compiled":cpu,"vulkan_type_checked":vulkan,"shader_created":null,"dispatched":null,"executed":null,"kernel_validated":null,"sequence_validated":null,"model_validated":null,"validated":null,"file_or_build_errors":inv.issues.len()});
     let package = root.canonicalize().map_err(err)?;
+    let source_commit = warp_import::revision::source(&package);
     let package = package.file_name().and_then(std::ffi::OsStr::to_str);
     let mut packages = Vec::new();
     if let Some(roots) = env::var_os("WARP_IMPORT_ROOTS") {
@@ -449,7 +502,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             }
         }
     }
-    let data = json!({"schema":2,"package":package,"import_roots":packages,"precision_alias":alias,"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
+    let data = json!({"schema":3,"source_commit":source_commit,"engine_commit":warp_import::ENGINE_REVISION,"package":package,"import_roots":packages,"precision_alias":alias,"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

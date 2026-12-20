@@ -964,7 +964,7 @@ else:
     observed=wp.stop_kernel_trace()
     result = dict(device=dev,metrics=metrics,counters=wp.device_stats(dev))
     assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
-    result.update(scenario="cross_project",scope="field comparison after kernel sequences",validated=True,trace=observed)
+    result.update(scenario="cross_project",level="sequence",scope="field comparison after kernel sequences",validated=True,trace=observed)
     with open(report,"w") as f:
         json.dump(result,f,indent=2,sort_keys=True)
     print(json.dumps(result,sort_keys=True))

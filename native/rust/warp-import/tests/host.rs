@@ -473,12 +473,22 @@ for table,trial,slot in ((base,additional,2),(base,short,0),(additional,addition
         raise AssertionError("short column output")
 np.testing.assert_array_equal(base.numpy(),expected)
 columns=wp.array([2],dtype=wp.int32)
+wp.start_kernel_trace()
 for precision in (wp.float32,wp.float64):
     matrix=wp.array([[1.,3.,2.],[6.,4.,1.]],dtype=precision)
     result=wp.empty_like(out)
     method=wp.overload(project,{"x":wp.array2d(dtype=precision)})
     wp.launch(method,3,inputs=[matrix,columns,result])
     np.testing.assert_array_equal(result.numpy(),[7.,7.,3.])
+variants=wp.stop_kernel_trace()
+assert len(variants)==2
+assert {entry["specialization"] for entry in variants}=={"fp32","fp64"}
+assert {entry["precision"] for entry in variants}=={"fp64","mixed"}
+for entry in variants:
+    assert entry["launches"]==1 and entry["completed"] and entry["adapter"]
+    assert entry["engine_commit"] and entry["execution_mode"]=="standard"
+    if entry["backend"]=="vulkan":
+        assert entry["driver"] and entry["software"]==(entry["device"]=="vulkan-software")
 try:
     wp.launch(method,3,inputs=[wp.zeros((2,3),dtype=wp.float32),columns,result])
 except ValueError:

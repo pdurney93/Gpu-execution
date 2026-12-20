@@ -95,7 +95,7 @@ def tracer(transient,precision,method,advection):
                 counts[key]-=before[key]
         assert trace and sum(row["launches"] for row in trace)>result.accepted_steps
         report.update(trace=trace,counters=counts,metrics=compare(fields,name),validated=True,
-            scope="TransportSolver states, budgets, mass, observations and step history including water and solute inventories for transient flow")
+            level="model",scope="TransportSolver states, budgets, mass, observations and step history including water and solute inventories for transient flow")
     else:
         np.savez(name,**fields)
     with open(f"{scenario}-{label}.json","w") as out:

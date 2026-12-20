@@ -115,6 +115,11 @@ Use trusted projects for differential tests.
   a CUDA or parallel reduction order. Dynamic atomic index and append
   checks read one error flag back. Discard partial outputs on failure.
   Ordinary conflicting scatter writes remain unsupported.
+* Command edits validate the selected specialization, target, rank and
+  tile dimensions. Failed edits preserve the previous arguments. A
+  mutable command reads the structure's fields at launch. Capture keeps
+  the field values and array bindings at that point. Later writes to
+  the same storage are visible on replay.
 * Graph capture records launches, fills and copies. Replaying a graph
   retains its arrays and avoids rerunning Python capture callbacks.
   `capture_if` and `capture_while` read a device predicate on the host.
@@ -177,18 +182,37 @@ The inventory counts definitions in the supplied tree, including detected
 custom and nested registrations. Static analysis cannot enumerate
 arbitrary runtime registration. A successful aggregate build establishes
 compilation for included definitions. Shader creation happens on dispatch.
-Use the measured JSON from an actual converted run to attach stronger
-evidence. For example, with the preceding environment set, run
+Audit, conversion, inventory and extension builds use the same kernel
+discovery. Add `--strict` to audit, convert or build to fail on any
+unsupported definition. Run the following from a clean, committed
+engine checkout with a clean source tree. Keep generated files outside
+the source package. Match the build's `WARP_FLOAT`, import roots and
+`WARP_ORDERED` setting when collecting evidence.
 
 ```sh
 target/release/warp-import inventory "$DARCYWARP_ROOT/DARCY_WARP_PACKAGE" \
-    "$WARP_RESULTS/dw.json" --build cpu
+    "$WARP_RESULTS/dw.json" --build both
 target/release/warp-import evidence "$WARP_RESULTS/dw.json" \
     "$WARP_RESULTS/dw-measured.json" "$WARP_RESULTS/"*-converted.json
 ```
 
-Only positive launch counts for a matching module, kernel and translation
-identifier qualify. A validation result applies to the specific test's
-compared outputs. An intermediate kernel can contribute to a validated
-end-to-end prediction without having an isolated oracle. A null field
-means unmeasured. Record the source and engine revisions with every report.
+Schema 3 uses `cpu_compiled` for a successful aggregate CPU build and
+`vulkan_type_checked` for a successful Vulkan check. `shader_created`
+requires a completed Vulkan dispatch. `wp.stop_kernel_trace()` synchronizes
+the traced device. Keep this final check outside timed regions. The trace
+identifies the selected specialization, binding precision, device,
+adapter, driver and execution mode. The engine and source commits,
+module, kernel, translation and variant must match the inventory.
+Unversioned or stale traces cannot certify a run.
+
+The comparison harness supplies `device`, `scenario`, `scope`, `level`,
+`validated` and the recorded `trace`. Use `kernel` only for an isolated
+comparison with a single kernel. Use `sequence` for multiple operators
+and `model` for a complete simulation. Each result is retained, including
+failed comparisons and null outcomes. Null means unmeasured. The
+`validated` count requires a passing isolated result and no failed runs.
+`model_validated` and `sequence_validated` count participating kernels at
+those respective scopes. A failure takes precedence over passes at the
+same scope, regardless of the order of the input files. Inspect
+`results_by_target` and each definition's `status.runs` for the individual
+outcomes.

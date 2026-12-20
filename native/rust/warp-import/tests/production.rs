@@ -77,7 +77,7 @@ else:
         np.testing.assert_allclose(value,data[key],rtol=1.e-12,atol=1.e-10)
     observed=wp.stop_kernel_trace()
     assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
-    result.update(scenario=solver,scope="solver heads, residual history and iteration count",validated=True,trace=observed)
+    result.update(scenario=solver,level="model",scope="solver heads, residual history and iteration count",validated=True,trace=observed)
 with open(out+".json","w") as f:
     json.dump(result,f,indent=2,sort_keys=True)
 print(json.dumps(result,sort_keys=True))

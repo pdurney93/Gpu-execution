@@ -9,6 +9,9 @@ struct Record {
     module: String,
     name: String,
     id: usize,
+    source: String,
+    precision: &'static str,
+    specialization: &'static str,
     launches: usize,
 }
 struct Trace {
@@ -19,14 +22,25 @@ thread_local! {
     static TRACE:RefCell<Option<Trace>>=const {RefCell::new(None)};
 }
 
-pub(super) fn record(target: &str, id: usize, module: &str, key: &str, dims: &[usize]) {
+pub(super) fn record(
+    contract: &binding::Contract,
+    dims: &[usize],
+    precision: &'static str,
+    specialization: &'static str,
+) {
+    let (id, module, key) = (contract.id, contract.module.as_str(), contract.key.as_str());
     let Some(mut trace) = TRACE.take() else {
         return;
     };
-    if trace.target == target && !dims.contains(&0) {
+    if trace.target == contract.target && !dims.contains(&0) {
         let mut found = false;
         for item in &mut trace.records {
-            if item.id == id && item.module == module && item.name == key {
+            if item.id == id
+                && item.module == module
+                && item.name == key
+                && item.specialization == specialization
+                && item.source == contract.source_path
+            {
                 item.launches += 1;
                 found = true;
                 break;
@@ -38,6 +52,9 @@ pub(super) fn record(target: &str, id: usize, module: &str, key: &str, dims: &[u
                 name: key.into(),
                 id,
                 launches: 1,
+                source: contract.source_path.clone(),
+                precision,
+                specialization,
             });
         }
     }
@@ -64,9 +81,50 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
     let Some(trace) = TRACE.take() else {
         return Err(value_error("no active kernel trace"));
     };
+    // Completion is required for shader evidence. Recording a command
+    // or creating a pipeline cannot by itself validate a dispatch.
+    let device = open(&trace.target)?;
+    device.synchronize().map_err(value_error)?;
+    let backend = match device.target() {
+        Target::Cpu => "cpu",
+        Target::Cuda => "cuda",
+        Target::Rocm => "rocm",
+        _ => "vulkan",
+    };
+    let driver: Option<&str> = driver(&device);
+    let mut sources: HashMap<String, Option<String>> = HashMap::new();
     let mut out = Vec::with_capacity(trace.records.len());
     for item in trace.records {
         let row = PyDict::new(py);
+        if !sources.contains_key(&item.source) {
+            let mut revision = warp_import::revision::source(std::path::Path::new(&item.source));
+            let cache = MODULES
+                .get_or_init(Default::default)
+                .lock()
+                .map_err(cache_error)?;
+            if let (Some(unit), Ok(text)) = (
+                cache.get(&item.source),
+                std::fs::read_to_string(&item.source),
+            ) {
+                if !unit.current(&text) {
+                    revision = None;
+                }
+            } else {
+                revision = None;
+            }
+            sources.insert(item.source.clone(), revision);
+        }
+        row.set_item("schema", 3)?;
+        row.set_item("engine_commit", warp_import::ENGINE_REVISION)?;
+        row.set_item("source_commit", &sources[&item.source])?;
+        row.set_item("precision", item.precision)?;
+        row.set_item("specialization", item.specialization)?;
+        row.set_item("backend", backend)?;
+        row.set_item("device", &trace.target)?;
+        row.set_item("adapter", device.adapter())?;
+        row.set_item("driver", driver)?;
+        row.set_item("software", device.target() == Target::VulkanSoftware)?;
+        row.set_item("completed", true)?;
         row.set_item("module", item.module)?;
         row.set_item("name", item.name)?;
         row.set_item("translation_id", translation_stamp(item.id))?;
@@ -78,6 +136,17 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         out.push(row.unbind());
     }
     Ok(out)
+}
+fn cache_error<T>(_: T) -> PyErr {
+    value_error("module registry unavailable")
+}
+fn driver(device: &Device) -> Option<&str> {
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    if let Some(accel) = device.accelerator() {
+        return accel.driver.as_deref();
+    }
+    let _ = device;
+    None
 }
 pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(start_kernel_trace, module)?)?;

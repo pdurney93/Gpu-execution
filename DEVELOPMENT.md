@@ -856,3 +856,16 @@ The registry also rejects nested functions shadowing compiled names.
 
 The Vulkan, Warp and Python enabled workspace at 8cee039 passed 101 tests
 with 17 opt-in tests excluded. Device-specific tests run separately.
+
+### Comparison evidence after a36e12f
+
+Reproduced an aggregate of one validated translation from a failing
+Vulkan run and a passing CPU run. Schema 3 records separate runs with
+source and engine revisions, target, precision, variant, mode and test
+scope. A failed comparison remains visible in either input order.
+Model and sequence passes count separately from isolated kernel checks.
+An extension trace now synchronizes before reporting completion. CPU
+and lavapipe host tests passed, including two precision specializations
+of a generic function. The 12 selected device tests on lavapipe passed
+with SPIR-V validation enabled for the offline shaders. This machine
+exposes no physical adapter.

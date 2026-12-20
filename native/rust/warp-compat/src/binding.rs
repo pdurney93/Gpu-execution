@@ -13,6 +13,7 @@ pub(crate) struct Field {
     pub output: bool,
 }
 pub(crate) struct Signature {
+    pub precision: [&'static str; 2],
     pub arity: usize,
     pub rank: usize,
     pub fields: &'static [Field],
@@ -31,6 +32,7 @@ pub(crate) struct Contract {
     pub target: String,
     pub device: Device,
     pub module: String,
+    pub source_path: String,
     pub key: String,
     schema: &'static Signature,
     constraints: Vec<Constraint>,
@@ -111,6 +113,7 @@ impl Contract {
             device: open(&target)?,
             target,
             module: kernel.source_module.clone(),
+            source_path: kernel.source_path.clone(),
             key: kernel.key.clone(),
             constraints: kernel.constraints.clone(),
             fp32,
@@ -218,7 +221,19 @@ impl Contract {
     }
     pub fn run(&self, py: Python<'_>, dims: &[usize], flat: &[Bound<'_, PyAny>]) -> PyResult<()> {
         execute(py, self.id, &self.device, dims, flat)?;
-        trace::record(&self.target, self.id, &self.module, &self.key, dims);
+        let specialization = if self.schema.generic.is_none() {
+            "fixed"
+        } else if self.fp32 {
+            "fp32"
+        } else {
+            "fp64"
+        };
+        trace::record(
+            self,
+            dims,
+            self.schema.precision[usize::from(self.fp32)],
+            specialization,
+        );
         Ok(())
     }
 }
