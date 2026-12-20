@@ -78,7 +78,7 @@ pub(super) struct Imports {
 
 pub(super) fn qualified(expr: &Expr) -> Option<String> {
     if let Expr::Attribute(a) = expr {
-        return Some(format!("{}.{}", ident(&a.value)?, a.attr));
+        return Some(format!("{}.{}", qualified(&a.value)?, a.attr));
     }
     Some(ident(expr)?.to_owned())
 }
@@ -355,12 +355,12 @@ impl<'a> Symbols<'a> {
             self.helpers.contains_key(name)
         }
     }
-    pub fn structure(&self, name: &str) -> Option<(&'a ast::StmtClassDef, &Aliases)> {
+    pub fn structure(&self, name: &str) -> Option<(&'a ast::StmtClassDef, &Self)> {
         if let Some((unit, key)) = self.imported.get(name) {
             let external = &self.dependencies[*unit].0;
-            Some((*external.structs.get(key.as_str())?, &external.types))
+            Some((*external.structs.get(key.as_str())?, external))
         } else {
-            Some((*self.structs.get(name)?, &self.types))
+            Some((*self.structs.get(name)?, self))
         }
     }
 }

@@ -373,6 +373,7 @@ struct Compiler<'a> {
     clamped: HashMap<String, usize>,
     ones: HashSet<String>,
     tables: HashMap<String, rows::Table>,
+    column_tables: HashMap<String, rows::ColumnTable>,
     fixed: HashMap<String, usize>,
     row: Option<(String, String)>,
     vectors: HashMap<String, usize>,
@@ -528,9 +529,8 @@ impl Compiler<'_> {
                 .as_deref()
                 .ok_or("expected a typed argument")?;
             if let Some(key) = qualified(annotation) {
-                if let Some((class, types)) = self.module().structure(&key) {
-                    self.structures.insert(id.clone(), class);
-                    arguments.extend(self.flatten(position, &id, class, types, stmts)?);
+                if let Some((class, scope)) = self.module().structure(&key) {
+                    arguments.extend(self.flatten(position, &id, class, scope, stmts)?);
                     continue;
                 }
             }
@@ -706,6 +706,25 @@ impl Compiler<'_> {
                 }
                 arg.layout = Layout::Shaped { rank };
                 "#[full_grid] ".into()
+            } else if let Some(columns) = self.column_tables.get(&arg.name) {
+                if self.tables.contains_key(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || arg.uniform
+                    || reduction
+                {
+                    return Err("mixed writing through rows and columns".into());
+                }
+                arg.layout = Layout::Shaped { rank: 2 };
+                let mut policy = format!("#[columns({})] ", columns.height);
+                for (selector, optional) in &columns.selectors {
+                    let attr = if *optional {
+                        "optional_row"
+                    } else {
+                        "required_row"
+                    };
+                    policy.push_str(&format!("#[{attr}(v_{selector})] "));
+                }
+                policy
             } else if let Some(table) = self.tables.get(&arg.name) {
                 if self.packed.contains_key(&arg.name)
                     || self.direct.contains(&arg.name)

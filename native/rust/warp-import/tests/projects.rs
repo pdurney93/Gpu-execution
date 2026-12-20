@@ -753,6 +753,54 @@ def closed_transport():
             output[f"solute_{muscl}_{name}"]=field.numpy()
 closed_transport()
 
+def aquifer_exchange():
+    from types import SimpleNamespace
+    from richardswarp.fv3d.nmpfa_kernels import NmpfaGeometry, NmpfaState, NmpfaTemporal
+    from shanz.coupling.aquifer_budget import AquiferBudget
+    from shanz.coupling.fv1_native import collect_top_exchange
+    n,k=37,4
+    g=NmpfaGeometry()
+    g.columns=n
+    g.layers=k
+    g.dx=wp.float64(1.25)
+    g.dy=wp.float64(1.5)
+    g.widths=wp.zeros(0,dtype=wp.vec2d,device=dev)
+    g.depths=data(np.array([0.,.3,.8,1.5,2.6]))
+    g.column_fraction=data(np.linspace(.12,1.,n))
+    g.source=data(rng.uniform(-.3,.4,k*n))
+    edges=np.full((n,4),-1,dtype=np.int32)
+    edges[:,1]=np.arange(n)
+    g.neighbors=data(np.where(edges==-1,0,-1),wp.int32)
+    g.boundary_edge=data(edges,wp.int32)
+    g.lateral_edges=n
+    st=NmpfaState()
+    t=NmpfaTemporal()
+    t.boundary_increment=data(rng.uniform(-.6,.8,n))
+    t.flux_weight=wp.float64(.25)
+    t.carry_weight=wp.float64(.125)
+    st.flux=data(rng.uniform(-.2,.6,(k*n,3)))
+    st.boundary_flux=data(rng.uniform(-.8,.4,(2+k)*n))
+    st.contact_flux=data(rng.uniform(-.2,.1,n))
+    system=SimpleNamespace(geometry=g,columns=n,device=dev,state=st)
+    budget=AquiferBudget(system=system,first_layer=1)
+    balances=[zeros(n) for _ in range(4)]
+    history=zeros((3,n))
+    for row in range(3):
+        t.enabled=int(row==1)
+        st.temporal=t
+        dt=(row+1)*.125
+        launch(collect_top_exchange,n,st,wp.float64(dt),int(row==2),*balances,history,row)
+        budget.begin()
+        budget.observe(days=dt*2.)
+        budget.restore()
+        budget.observe(days=dt)
+    incoming,outgoing=[a.numpy() for a in balances[:2]]
+    assert np.any(incoming>0.) and np.any(outgoing>0.)
+    np.testing.assert_allclose(history.numpy().sum(axis=0),outgoing-incoming,rtol=0.,atol=3.e-16)
+    output.update(exchange_in=incoming,exchange_out=outgoing,exchange_segments=history.numpy(),
+                  aquifer_previous=budget.previous.numpy(),**budget.fields())
+aquifer_exchange()
+
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -798,6 +846,8 @@ fn cross_project_sequence() {
         fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),
         sh.join("shanz/coupling/well_sources.py"),
+        sh.join("shanz/coupling/fv1_native.py"),
+        sh.join("shanz/coupling/aquifer_budget.py"),
         rw.join("richardswarp/parflow/kernels.py"),
         rw.join("richardswarp/local_exchange.py"),
         rw.join("richardswarp/_heat_geometry.py"),

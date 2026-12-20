@@ -195,6 +195,7 @@ impl<'a> Compiler<'a> {
             reductions,
             indexed,
             tables,
+            column_tables,
             full_grid,
             linear,
             axes,
@@ -226,9 +227,9 @@ impl<'a> Compiler<'a> {
     }
 
     fn operand(&mut self, arg: &Expr) -> Result<Operand<'a>> {
-        if let Some(name) = ident(arg) {
-            if let Some(class) = self.structures.get(name) {
-                return Ok(Operand::Structure(name.into(), class));
+        if let Some(name) = qualified(arg) {
+            if let Some(class) = self.structures.get(&name) {
+                return Ok(Operand::Structure(name, class));
             }
         }
         if let Some(key) = self.reference(arg) {
@@ -429,14 +430,23 @@ impl<'a> Compiler<'a> {
                 }
                 Operand::Structure(owner, class) => {
                     inner.structures.insert(key.into(), class);
+                    let prefix = format!("{owner}.");
+                    for (base, nested) in &self.structures {
+                        if let Some(path) = base.strip_prefix(&prefix) {
+                            inner.structures.insert(format!("{key}.{path}"), nested);
+                        }
+                    }
                     for ((base, field), id) in &self.members {
-                        if base == owner {
-                            inner
-                                .members
-                                .insert((key.into(), field.clone()), id.clone());
-                            if let Some(t) = self.locals.get(id) {
-                                inner.locals.insert(id.clone(), *t);
-                            }
+                        let bound = if base == owner {
+                            key.to_string()
+                        } else if let Some(path) = base.strip_prefix(&prefix) {
+                            format!("{key}.{path}")
+                        } else {
+                            continue;
+                        };
+                        inner.members.insert((bound, field.clone()), id.clone());
+                        if let Some(t) = self.locals.get(id) {
+                            inner.locals.insert(id.clone(), *t);
                         }
                     }
                 }
@@ -624,25 +634,56 @@ impl<'a> Compiler<'a> {
     }
 }
 
+type FieldCache = HashMap<(*const ast::StmtFunctionDef, usize), HashSet<String>>;
+
+#[derive(Eq, PartialEq, Hash)]
+enum Formal {
+    Pos(usize),
+    Key(String),
+}
+
 struct Fields<'a> {
     owner: &'a str,
     used: HashSet<String>,
-    calls: HashSet<(String, usize)>,
+    calls: HashSet<(String, Formal, String)>,
+}
+impl Fields<'_> {
+    fn track(&mut self, key: &str, position: Formal, expr: &Expr) {
+        if let Some(path) = qualified(expr) {
+            if path == self.owner {
+                self.calls
+                    .insert((key.to_string(), position, String::new()));
+            } else if let Some(suffix) = path.strip_prefix(&format!("{}.", self.owner)) {
+                self.calls
+                    .insert((key.to_string(), position, format!("{suffix}.")));
+            }
+        }
+    }
 }
 impl ast::Visitor for Fields<'_> {
+    fn visit_keyword(&mut self, kw: ast::Keyword) {
+        self.visit_expr(kw.value);
+    }
     fn visit_expr_call(&mut self, c: ast::ExprCall) {
         if let Some(key) = qualified(&c.func) {
             for (position, e) in c.args.iter().enumerate() {
-                if ident(e) == Some(self.owner) {
-                    self.calls.insert((key.clone(), position));
+                self.track(&key, Formal::Pos(position), e);
+            }
+            for kw in &c.keywords {
+                if let Some(id) = &kw.arg {
+                    self.track(&key, Formal::Key(id.to_string()), &kw.value);
                 }
             }
         }
         self.generic_visit_expr_call(c);
     }
     fn visit_expr_attribute(&mut self, a: ast::ExprAttribute) {
-        if ident(&a.value) == Some(self.owner) {
-            self.used.insert(a.attr.to_string());
+        if let Some(base) = qualified(&a.value) {
+            if base == self.owner {
+                self.used.insert(a.attr.to_string());
+            } else if let Some(path) = base.strip_prefix(&format!("{}.", self.owner)) {
+                self.used.insert(format!("{path}.{}", a.attr));
+            }
         }
         self.generic_visit_expr_attribute(a);
     }
@@ -655,7 +696,7 @@ fn used_fields<'a>(
     owner: &str,
     stmts: &[Stmt],
     class: &ast::StmtClassDef,
-    seen: &mut HashSet<(*const ast::StmtFunctionDef, usize)>,
+    cache: &mut FieldCache,
     depth: usize,
 ) -> Result<HashSet<String>> {
     use ast::Visitor;
@@ -670,7 +711,7 @@ fn used_fields<'a>(
     for stmt in stmts {
         fields.visit_stmt(stmt.clone());
     }
-    for (callee, position) in fields.calls {
+    for (callee, formal, prefix) in fields.calls {
         let (unit, key) = if let Some((index, original)) = scope.imported.get(&callee) {
             (&scope.dependencies[*index].0, original.as_str())
         } else {
@@ -680,9 +721,19 @@ fn used_fields<'a>(
             continue;
         };
         for &f in candidates {
-            if !seen.insert((std::ptr::from_ref(f), position)) {
-                continue;
-            }
+            let position = match &formal {
+                Formal::Pos(i) => *i,
+                Formal::Key(key) => {
+                    let mut index = 0;
+                    for item in &f.args.args {
+                        if item.def.arg.as_str() == key {
+                            break;
+                        }
+                        index += 1;
+                    }
+                    index
+                }
+            };
             let Some(arg) = f.args.args.get(position) else {
                 continue;
             };
@@ -692,25 +743,30 @@ fn used_fields<'a>(
             let Some((expected, _)) = unit.structure(&ty) else {
                 continue;
             };
-            if std::ptr::eq(class, expected) {
-                fields.used.extend(used_fields(
-                    unit,
-                    &arg.def.arg,
-                    &f.body,
-                    class,
-                    seen,
-                    depth + 1,
-                )?);
+            if !prefix.is_empty() || std::ptr::eq(class, expected) {
+                // Reachability is conservative for an overloaded child.
+                // Actual argument type identity is checked again in invoke.
+                let binding = (std::ptr::from_ref(f), position);
+                let paths = if let Some(previous) = cache.get(&binding) {
+                    previous
+                } else {
+                    let found =
+                        used_fields(unit, &arg.def.arg, &f.body, expected, cache, depth + 1)?;
+                    cache.entry(binding).or_insert(found)
+                };
+                for path in paths {
+                    fields.used.insert(format!("{prefix}{path}"));
+                }
             }
         }
     }
     Ok(fields.used)
 }
 
-impl Compiler<'_> {
+impl<'a> Compiler<'a> {
     pub(super) fn reference(&self, expr: &Expr) -> Option<String> {
         if let Expr::Attribute(a) = expr {
-            let key = (ident(&a.value)?.to_owned(), a.attr.to_string());
+            let key = (qualified(&a.value)?, a.attr.to_string());
             return self.members.get(&key).cloned();
         }
         let name = ident(expr)?;
@@ -773,35 +829,99 @@ impl Compiler<'_> {
         &mut self,
         position: usize,
         owner: &str,
-        class: &ast::StmtClassDef,
-        types: &Aliases,
+        class: &'a ast::StmtClassDef,
+        scope: &'a Symbols<'a>,
         stmts: &[Stmt],
     ) -> Result<Vec<Argument>> {
-        let mut used = used_fields(self.module(), owner, stmts, class, &mut HashSet::new(), 0)?;
-        if used.is_empty() {
-            return Err(format!("no reachable fields of {owner}"));
-        }
+        let used = used_fields(
+            self.module(),
+            owner,
+            stmts,
+            class,
+            &mut FieldCache::new(),
+            0,
+        )?;
         let mut args = Vec::new();
-        for stmt in without_doc(&class.body) {
-            if let Stmt::AnnAssign(field) = stmt {
-                let key = checked_name(ident(&field.target).ok_or("expected named field")?)?;
-                if used.remove(key) {
-                    let id = format!("__gpu_field_{position}_{key}");
-                    self.members.insert((owner.into(), key.into()), id.clone());
-                    self.params.insert(id.clone());
-                    args.push(self.argument(
-                        position,
-                        Some(key.into()),
-                        id,
-                        &field.annotation,
-                        types,
-                    )?);
-                }
-            }
-        }
-        if !used.is_empty() {
-            return Err(format!("unknown member of {owner}"));
-        }
+        let record = Record {
+            owner: owner.into(),
+            path: String::new(),
+            class,
+            scope,
+        };
+        self.bind_record(position, &record, used, &mut args)?;
         Ok(args)
     }
+
+    fn bind_record(
+        &mut self,
+        position: usize,
+        record: &Record<'a>,
+        mut used: HashSet<String>,
+        args: &mut Vec<Argument>,
+    ) -> Result<()> {
+        if used.is_empty() {
+            return Err(format!("no reachable fields of {}", record.owner));
+        }
+        if record.path.matches('.').count() > 12 {
+            return Err("excessive struct nesting".into());
+        }
+        self.structures.insert(record.owner.clone(), record.class);
+        for stmt in without_doc(&record.class.body) {
+            let Stmt::AnnAssign(field) = stmt else {
+                continue;
+            };
+            let key = checked_name(ident(&field.target).ok_or("expected named field")?)?;
+            if !used.remove(key) {
+                continue;
+            }
+            let path = format!("{}{key}", record.path);
+            let mut child = HashSet::new();
+            let prefix = format!("{key}.");
+            for other in &used {
+                if let Some(rest) = other.strip_prefix(&prefix) {
+                    child.insert(rest.to_string());
+                }
+            }
+            for suffix in &child {
+                used.remove(&format!("{prefix}{suffix}"));
+            }
+            if let Some(name) = qualified(&field.annotation) {
+                if let Some((class, scope)) = record.scope.structure(&name) {
+                    let nested = Record {
+                        class,
+                        scope,
+                        owner: format!("{}.{key}", record.owner),
+                        path: format!("{path}."),
+                    };
+                    self.bind_record(position, &nested, child, args)?;
+                    continue;
+                }
+            }
+            let id = if record.path.is_empty() {
+                format!("__gpu_field_{position}_{key}")
+            } else {
+                format!("__gpu_nested_{position}_{}_{key}", args.len())
+            };
+            self.members
+                .insert((record.owner.clone(), key.into()), id.clone());
+            self.params.insert(id.clone());
+            args.push(self.argument(
+                position,
+                Some(path),
+                id,
+                &field.annotation,
+                &record.scope.types,
+            )?);
+        }
+        if !used.is_empty() {
+            return Err(format!("unknown member of {}", record.owner));
+        }
+        Ok(())
+    }
+}
+struct Record<'a> {
+    owner: String,
+    path: String,
+    class: &'a ast::StmtClassDef,
+    scope: &'a Symbols<'a>,
 }

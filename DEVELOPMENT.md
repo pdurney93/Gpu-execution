@@ -679,3 +679,19 @@ CPU on Rust CPU and lavapipe. Maximum absolute mass residuals were
 with implicit FP64. These are model residuals. The reference has the
 same values. Run with `cargo test --locked -p warp-import --test
 transport -- --ignored --nocapture` and the documented environment.
+
+### Nested state and column budgets after 8e0c158
+
+Follow typed child records through imports and positional or named
+helper calls. Each reachable scalar or array becomes one binding.
+Column-parallel writers may own multiple rows of a table. Check
+nonnegative row selections and both extents before dispatch and
+reject mixed row and column writes.
+
+The SHANZ audit reached 19 of 31 translated definitions. The original
+top exchange and aquifer accumulation kernels ran on a 37-column,
+four-layer fixture through the original budget manager, including trial
+step rollback, three flux modes and nested temporal state. Seven arrays
+were identical to Warp CPU on both Rust CPU and lavapipe. The signed
+interface history balanced inflow and outflow to 3e-16 per column.
+This covers exchange accounting, with synthetic flux inputs.

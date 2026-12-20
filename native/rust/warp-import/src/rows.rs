@@ -3,6 +3,12 @@
 //! writer must use it for every access, with checked row and column bounds.
 use super::*;
 
+#[derive(Default)]
+pub(super) struct ColumnTable {
+    pub height: usize,
+    pub selectors: std::collections::BTreeMap<String, bool>,
+}
+
 #[derive(Clone)]
 pub(super) struct Table {
     pub map: Option<String>,
@@ -288,6 +294,58 @@ impl Compiler<'_> {
         ))
     }
 
+    // Each thread owns one column even if the same column is updated
+    // several times in a loop. Verify all rows in the host launcher.
+    pub(super) fn column_access(
+        &mut self,
+        name: &str,
+        axes: &[Expr],
+        write: bool,
+    ) -> Result<Option<String>> {
+        let [row, column] = axes else {
+            return Ok(None);
+        };
+        let [thread] = self.indices.as_slice() else {
+            return Ok(None);
+        };
+        if ident(column) != Some(thread.as_str()) && !is_tid(column) {
+            return Ok(None);
+        }
+        let mut height = 0;
+        let mut control = None;
+        if let Some(i) = self.constant_index(row) {
+            height = i + 1;
+        } else if let Some(id) = ident(row) {
+            if let Some(&bound) = self.fixed.get(id) {
+                height = bound;
+            } else if let Some(original) = self.scalar_names.get(id) {
+                let guarded = self.branch == Some(format!("v_{original}>=0i32"));
+                control = Some((original.clone(), guarded));
+            } else {
+                return Ok(None);
+            }
+        } else {
+            return Ok(None);
+        }
+        let (r, rt) = self.expr(row)?;
+        let (c, ct) = self.expr(column)?;
+        if rt != "i32" || ct != "i32" {
+            return Err("expected int32 table indices".into());
+        }
+        let layout = self.column_tables.entry(name.into()).or_default();
+        layout.height = layout.height.max(height);
+        if let Some((id, guarded)) = control {
+            let optional = layout.selectors.entry(id).or_insert(true);
+            *optional &= guarded;
+        }
+        self.axes.insert((name.into(), 1));
+        if write {
+            self.writes.insert(name.into());
+        }
+        Ok(Some(format!(
+            "v_{name}[(({r})*size_{name}_1+({c})) as usize]"
+        )))
+    }
     pub(super) fn table_access(
         &mut self,
         name: &str,

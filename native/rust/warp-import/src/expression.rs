@@ -318,6 +318,9 @@ impl Compiler<'_> {
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
         }
+        if let Some(offset) = self.column_access(name, axes, write)? {
+            return Ok((offset, ty));
+        }
         if let Some(offset) = self.table_access(name, axes, write)? {
             return Ok((offset, ty));
         }

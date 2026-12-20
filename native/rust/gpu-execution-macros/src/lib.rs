@@ -153,6 +153,8 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut mapped = None;
             let mut table = None;
             let mut origin = None;
+            let mut columns = None;
+            let mut row_checks = Vec::new();
             for attr in &p.attrs {
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
@@ -178,6 +180,20 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 }
                 if attr.path().is_ident("row_map") {
                     mapped = Some(attr.parse_args::<Axis>()?);
+                }
+                if attr.path().is_ident("columns") {
+                    columns = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
+                }
+                if attr.path().is_ident("optional_row") || attr.path().is_ident("required_row") {
+                    let row = attr.parse_args::<syn::Ident>()?;
+                    let required = attr.path().is_ident("required_row");
+                    row_checks.push(quote!{
+                        if #row<0{
+                            if #required{return Err("negative row selector".into());}
+                        }else{
+                            if (#row as usize)>=shape[0] || shape[1]<__gpu_n{return Err("selected table row is out of bounds".into());}
+                        }
+                    });
                 }
                 if attr.path().is_ident("offset_table") {
                     let Axis {
@@ -260,6 +276,15 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                         }else{
                             #buffer.validate_indices(__gpu_device,__gpu_n,shape[0],#unique)?;
                         }
+                    }
+                });
+            } else if let Some(height) = columns {
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    {
+                        let shape=#ident.dimensions(2,&__gpu_shape)?;
+                        if #height>0 && (shape[0]<#height || shape[1]<__gpu_n){return Err("insufficient columns or rows".into());}
+                        #(#row_checks)*
                     }
                 });
             } else if let Some(width) = table {

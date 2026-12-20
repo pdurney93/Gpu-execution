@@ -157,6 +157,7 @@ impl Compiler<'_> {
         let name = self.scalar_names.get(ident(&c.left)?)?;
         let op = match c.ops.as_slice() {
             [ast::CmpOp::Lt] => "<",
+            [ast::CmpOp::GtE] => ">=",
             [ast::CmpOp::Eq] => "==",
             [ast::CmpOp::NotEq] => "!=",
             _ => return None,

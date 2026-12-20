@@ -456,3 +456,29 @@ def run(a:Grid,y:wp.array(dtype=int)):
     assert_ne!(*before, after.findings[0].result.as_ref().unwrap().rust);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn reject_cross_column_writes_and_reads() {
+    let source = r#"
+import warp as wp
+@wp.kernel
+def transposed(values:wp.array2d(dtype=wp.float64)):
+    i=wp.tid()
+    values[0,i]=values[i,0]
+@wp.kernel
+def shifted(values:wp.array2d(dtype=wp.float64)):
+    i=wp.tid()
+    values[0,i]=values[1,i+1]
+@wp.kernel
+def unguarded(values:wp.array2d(dtype=wp.float64),row:int):
+    i=wp.tid()
+    values[row,i]=wp.float64(1.)
+"#;
+    for name in ["transposed", "shifted"] {
+        assert!(translate(source, name).is_err());
+    }
+    assert!(translate(source, "unguarded")
+        .unwrap()
+        .rust
+        .contains("required_row(v_row)"));
+}

@@ -94,7 +94,11 @@ fn main() {
             let pos = a.position;
             if let Some(field) = &a.field {
                 structured = true;
-                write!(fields, "args[{pos}].getattr({field:?})?,").unwrap();
+                write!(fields, "args[{pos}]").unwrap();
+                for member in field.split('.') {
+                    write!(fields, ".getattr({member:?})?").unwrap();
+                }
+                fields.push(',');
             } else {
                 write!(fields, "args[{pos}].clone(),").unwrap();
             }

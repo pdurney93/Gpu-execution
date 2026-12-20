@@ -67,6 +67,25 @@ def project(x:wp.array(ndim=2), n:wp.array(dtype=int), y:wp.array(dtype=wp.float
         v += wp.float64(x[j,i])
     y[i] = v
 
+@wp.struct
+class Bundle:
+    left:ext.Box
+    right:ext.Box
+    unused:int
+@wp.func
+def lookup(box:ext.Box,i:int):
+    return box.data[i]
+@wp.func
+def consult(box:ext.Box,i:int):
+    return lookup(box=box,i=i)
+@wp.kernel
+def columns_for(parts:Bundle,table:wp.array2d(dtype=wp.float64),extra:wp.array2d(dtype=wp.float64),slot:int):
+    i=wp.tid()
+    delta=consult(parts.left,i)-consult(box=parts.right,i=i)
+    for row in range(3):
+        table[row,i]+=wp.float64(row)*delta
+    if slot>=0:
+        extra[slot,i]=delta
 @wp.kernel
 def offset(box:ext.Box):
     i=wp.tid()
@@ -203,6 +222,28 @@ box=ext.Box()
 box.data=wp.zeros(4,dtype=wp.float64)
 wp.launch(offset,4,inputs=[box])
 np.testing.assert_array_equal(box.data.numpy(),np.full(4,9.))
+bundle=Bundle()
+bundle.left=box
+bundle.right=ext.Box()
+bundle.right.data=wp.array([2.,0.,-1.,5.],dtype=wp.float64)
+base=wp.zeros((3,4),dtype=wp.float64)
+additional=wp.zeros((2,4),dtype=wp.float64)
+empty_table=wp.zeros((0,0),dtype=wp.float64)
+wp.launch(columns_for,4,inputs=[bundle,base,additional,1])
+wp.launch(columns_for,4,inputs=[bundle,base,empty_table,-1])
+delta=np.array([7.,9.,10.,4.])
+np.testing.assert_array_equal(additional.numpy(),np.stack([0.*delta,delta]))
+expected=np.stack([0.*delta,2.*delta,4.*delta])
+np.testing.assert_array_equal(base.numpy(),expected)
+short=wp.zeros((3,3),dtype=wp.float64)
+for table,trial,slot in ((base,additional,2),(base,short,0),(additional,additional,-1),(short,additional,0)):
+    try:
+        wp.launch(columns_for,4,inputs=[bundle,table,trial,slot])
+    except (RuntimeError, ValueError):
+        pass
+    else:
+        raise AssertionError("short column output")
+np.testing.assert_array_equal(base.numpy(),expected)
 columns=wp.array([2],dtype=wp.int32)
 for precision in (wp.float32,wp.float64):
     matrix=wp.array([[1.,3.,2.],[6.,4.,1.]],dtype=precision)
