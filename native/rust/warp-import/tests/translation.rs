@@ -107,3 +107,48 @@ fn project_conversion_emits_a_report_and_protects_previous_output() {
     assert_eq!(fs::read_to_string(root.join("model.py")).unwrap(), SOURCE);
     fs::remove_dir_all(root).unwrap();
 }
+#[test]
+fn inventory_keeps_custom_nested_and_reexported_definitions() {
+    let root = std::env::temp_dir().join(format!("warp-inventory-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let src = root.join("source.py");
+    fs::write(
+        &src,
+        r#"from backend import wp
+@wp.func
+def local(x: int):
+    return x + 1
+
+@wp.kernel
+def success(x: wp.array(dtype=wp.int32)):
+    x[wp.tid()] = 42
+
+@scheduled_kernel
+def custom():
+    local(1)
+
+def factory():
+    @wp.kernel
+    def nested():
+        pass
+    return nested
+"#,
+    )
+    .unwrap();
+    let json = root.join("inventory.json");
+    assert!(Command::new(env!("CARGO_BIN_EXE_warp-import"))
+        .arg("inventory")
+        .arg(src)
+        .arg(&json)
+        .status()
+        .unwrap()
+        .success());
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(json).unwrap()).unwrap();
+    let counts = &report["summary"]["counts"];
+    assert_eq!(counts["discovered"], 3);
+    assert_eq!(counts["helper"], 1);
+    assert_eq!(counts["translated"], 1);
+    assert!(report["summary"]["compiled"].is_null());
+    assert_eq!(report["definitions"][2]["calls"][0], "local");
+    fs::remove_dir_all(root).unwrap();
+}
