@@ -19,7 +19,7 @@ fn main() {
             println!("cargo:rerun-if-changed={}", path.display());
             for path in warp_import::sources(&path).expect("reading kernel sources") {
                 let text = fs::read_to_string(&path).expect("reading Warp source");
-                if !(text.contains("wp.kernel") || text.contains("warp.kernel")) {
+                if !text.contains("kernel") {
                     continue;
                 }
                 let entries = warp_import::audit_path_with_roots(

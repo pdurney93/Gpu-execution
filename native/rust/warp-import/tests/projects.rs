@@ -623,6 +623,40 @@ for shared in [0,1]:
                 assert wp.device_stats(dev)["dispatches"]==before["dispatches"]
             else:
                 raise AssertionError("invalid contact partition accepted")
+from floodwarp import fv2_kernels as recon
+def fv2_reconstruction():
+    nx,ny=9,7
+    n=nx*ny
+    j,i=np.indices((ny,nx))
+    h=(0.5+i/16.+j/32.).ravel()
+    h[::11]=0
+    q=data(np.column_stack((h,h*i.ravel()/32.,-h*j.ravel()/64.)),wp.vec3d)
+    bed=data((i*.012+j*.002).ravel())
+    active=data((np.arange(n)%13!=1).astype(np.int32),wp.int32)
+    flags=data(np.arange(n)%4,wp.int32)
+    tx=data(np.full((nx+1)*ny,2),wp.int32)
+    ty=data(np.full(nx*(ny+1),2),wp.int32)
+    empty=data(np.empty(0,dtype=np.int32),wp.int32)
+    eps=wp.float64(1.e-8)
+    inv=zeros(n)
+    launch(recon.inverse_depth,n,q,inv,eps,empty)
+    output["fv2_inverse"]=inv.numpy()
+    for scenario in range(3):
+        selected=np.arange(2,n-1,2,dtype=np.int32)[::-1].copy()
+        count=n if scenario==0 else len(selected)
+        rows=empty if scenario==0 else data(selected,wp.int32)
+        metric=np.tile([1.25,0.875,1.125],(nx+ny if scenario else 0,1))
+        metrics=data(metric,wp.vec3d)
+        sx,sy=[wp.zeros(n,dtype=wp.vec4d,device=dev) for _ in range(2)]
+        launch(recon.slopes,count,q,inv,flags,bed,active,sx,sy,nx,ny,eps,2,tx,ty,1,int(scenario==2),metrics,rows)
+        for direction,value in (("x",sx),("y",sy)):
+            check=value.numpy()
+            assert np.any(check)
+            if scenario:
+                assert not np.any(np.delete(check,selected,axis=0))
+            output[f"fv2_slope_{direction}_{scenario}"]=check
+fv2_reconstruction()
+
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)

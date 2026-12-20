@@ -160,8 +160,80 @@ impl Compiler<'_> {
         }
         Ok(true)
     }
-    pub(super) fn optional_rows(&mut self, stmts: &[Stmt]) -> Option<String> {
-        let [Stmt::Assign(index), Stmt::If(guard), ..] = stmts else {
+    // Recognise a helper choosing between a dense index and a packed
+    // index. Prove the function body and selected overload, never its name.
+    fn mapped_index<'b>(&self, value: &'b Expr, slot: &str) -> Option<&'b str> {
+        let Expr::Call(call) = value else {
+            return None;
+        };
+        let [tid, arg] = call.args.as_slice() else {
+            return None;
+        };
+        let rows = ident(arg)?;
+        if (!is_tid(tid) && ident(tid) != Some(slot))
+            || !call.keywords.is_empty()
+            || self.arrays.get(rows) != Some(&"i32")
+            || self.ranks.get(rows) != Some(&1)
+            || self.vectors.contains_key(rows)
+        {
+            return None;
+        }
+        let name = qualified(&call.func)?;
+        let owner = self.module();
+        let (scope, original) = match owner.imported.get(&name) {
+            Some((unit, key)) => (&owner.dependencies[*unit].0, key.as_str()),
+            None => (owner, name.as_str()),
+        };
+        let mut selected = None;
+        for &candidate in scope.helpers.get(original)? {
+            let [i, m] = candidate.args.args.as_slice() else {
+                continue;
+            };
+            if parameter(i.def.annotation.as_deref()?, self.alias, &scope.types).ok()
+                != Some(("i32", 0))
+            {
+                continue;
+            }
+            if !matches!(
+                parameter(m.def.annotation.as_deref()?, self.alias, &scope.types),
+                Ok(("i32" | "generic", 1))
+            ) {
+                continue;
+            }
+            if selected.is_some()
+                || candidate.args.kwarg.is_some()
+                || !candidate.args.kwonlyargs.is_empty()
+                || !candidate.args.posonlyargs.is_empty()
+                || candidate.args.vararg.is_some()
+                || intrinsics::declaration(candidate).is_some()
+            {
+                return None;
+            }
+            selected = Some((i.def.arg.as_str(), m.def.arg.as_str(), candidate));
+        }
+        let (index, map, f) = selected?;
+        let [Stmt::If(guard), Stmt::Return(fallback)] = symbols::without_doc(&f.body) else {
+            return None;
+        };
+        if !guard.orelse.is_empty()
+            || condition(&guard.test) != Some(map)
+            || ident(fallback.value.as_deref()?) != Some(index)
+        {
+            return None;
+        }
+        let [Stmt::Return(hit)] = guard.body.as_slice() else {
+            return None;
+        };
+        let Expr::Subscript(access) = hit.value.as_deref()? else {
+            return None;
+        };
+        if ident(&access.value) != Some(map) || ident(&access.slice) != Some(index) {
+            return None;
+        }
+        Some(rows)
+    }
+    pub(super) fn optional_rows(&mut self, stmts: &[Stmt]) -> Option<(String, usize)> {
+        let [Stmt::Assign(index), ..] = stmts else {
             return None;
         };
         let [name] = index.targets.as_slice() else {
@@ -171,27 +243,37 @@ impl Compiler<'_> {
         let [slot] = self.indices.as_slice() else {
             return None;
         };
-        if ident(&index.value) != Some(slot)
-            || self.params.contains(row)
-            || slot == row
-            || !guard.orelse.is_empty()
-        {
+        if self.params.contains(row) || slot == row {
             return None;
         }
-        let map = condition(&guard.test)?;
-        if self.ranks.get(map) != Some(&1) || self.arrays.get(map) != Some(&"i32") {
-            return None;
-        }
-        let [Stmt::Assign(mapped)] = guard.body.as_slice() else {
-            return None;
+        let (map, consumed) = if let Some(rows) = self.mapped_index(&index.value, slot) {
+            (rows, 1)
+        } else {
+            let Stmt::If(guard) = stmts.get(1)? else {
+                return None;
+            };
+            if ident(&index.value) != Some(slot) || !guard.orelse.is_empty() {
+                return None;
+            }
+            let map = condition(&guard.test)?;
+            if self.ranks.get(map) != Some(&1) || self.arrays.get(map) != Some(&"i32") {
+                return None;
+            }
+            let [Stmt::Assign(mapped)] = guard.body.as_slice() else {
+                return None;
+            };
+            if mapped.targets.len() != 1 || ident(&mapped.targets[0]) != Some(row) {
+                return None;
+            }
+            let Expr::Subscript(read) = &*mapped.value else {
+                return None;
+            };
+            if ident(&read.value) != Some(map) || ident(&read.slice) != Some(slot) {
+                return None;
+            }
+            (map, 2)
         };
-        if mapped.targets.len() != 1 || ident(&mapped.targets[0]) != Some(row) {
-            return None;
-        }
-        let Expr::Subscript(read) = &*mapped.value else {
-            return None;
-        };
-        if ident(&read.value) != Some(map) || ident(&read.slice) != Some(slot) {
+        if self.vectors.contains_key(map) {
             return None;
         }
         self.lengths.insert(map.into());
@@ -199,8 +281,9 @@ impl Compiler<'_> {
         self.params.insert(row.into());
         self.locals.insert(row.into(), "i32");
         self.row = Some((row.into(), map.into()));
-        Some(format!(
-            "let v_{row}=if length_{map}>0i32 {{v_{map}[tid_0]}} else {{v_{slot}}};\n"
+        Some((
+            format!("let v_{row}=if length_{map}>0i32 {{v_{map}[tid_0]}} else {{v_{slot}}};\n"),
+            consumed,
         ))
     }
 

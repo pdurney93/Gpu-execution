@@ -6,6 +6,7 @@ pub(super) type Aliases = HashMap<String, (Ty, usize)>;
 pub(super) type Scope<'a> = std::rc::Rc<(Symbols<'a>, HashMap<String, i32>)>;
 #[derive(Default)]
 pub(super) struct Symbols<'a> {
+    pub registrations: HashMap<String, registrations::Registration<'a>>,
     pub types: Aliases,
     pub imported: HashMap<String, (usize, String)>,
     pub dependencies: Vec<Scope<'a>>,
@@ -45,6 +46,16 @@ pub(super) fn decimal(e: &Expr) -> Option<f64> {
             }
         }
         Expr::UnaryOp(a) if a.op == ast::UnaryOp::USub => Some(-decimal(&a.operand)?),
+        // A binary scaling threshold is exact when the exponent and
+        // both the power and its reciprocal are representable.
+        Expr::BinOp(b) if b.op == ast::Operator::Pow && decimal(&b.left) == Some(2.0) => {
+            let p = integer(&b.right)?;
+            if (-1022..=1022).contains(&p) {
+                Some(2f64.powi(p))
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }
@@ -63,6 +74,11 @@ impl<'a> Symbols<'a> {
                             || intrinsics::declaration(f).is_some()) =>
                 {
                     table.helpers.entry(f.name.as_str()).or_default().push(f);
+                }
+                Stmt::FunctionDef(f) if f.decorator_list.is_empty() => {
+                    if let Some(spec) = registrations::inspect(f, &table.registrations) {
+                        table.registrations.insert(f.name.to_string(), spec);
+                    }
                 }
                 Stmt::ClassDef(c)
                     if c.decorator_list.len() == 1

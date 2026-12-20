@@ -310,12 +310,16 @@ impl Imports {
                         .types
                         .keys()
                         .chain(foreign.constants.keys())
+                        .chain(foreign.registrations.keys())
                         .chain(integers.keys())
                     {
                         keys.push((key.clone(), format!("{asname}.{key}")));
                     }
                 }
                 for (original, bound) in keys {
+                    if let Some(spec) = foreign.registrations.get(&original) {
+                        table.registrations.entry(bound.clone()).or_insert(*spec);
+                    }
                     if let Some(v) = integers.get(&original) {
                         constants.entry(bound.clone()).or_insert(*v);
                     }

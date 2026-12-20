@@ -28,7 +28,9 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
         Op::BitAnd if matches!(ty, "i32" | "i64" | "u32" | "u8") => Ok("&"),
         Op::BitOr if matches!(ty, "i32" | "i64" | "u32" | "u8") => Ok("|"),
         Op::BitXor if matches!(ty, "i32" | "i64" | "u32" | "u8") => Ok("^"),
-        _ => Err("unsupported arithmetic operator or integer division".into()),
+        Op::LShift if matches!(ty, "i32" | "u32" | "i64") => Ok("<<"),
+        Op::RShift if matches!(ty, "i32" | "u32" | "i64") => Ok(">>"),
+        _ => Err("unsupported arithmetic operator".into()),
     }
 }
 
@@ -445,6 +447,25 @@ impl Compiler<'_> {
                 }
             }
             Expr::Compare(c) if c.ops.len() == 1 => {
+                if let Some(width) = self.width(&c.left) {
+                    if !matches!(c.ops[0], CmpOp::Eq | CmpOp::NotEq)
+                        || !(2..=4).contains(&width)
+                        || self.width(&c.comparators[0]) != Some(width)
+                    {
+                        return Err("vector comparison requires equal widths and == or !=".into());
+                    }
+                    let mut tests = Vec::new();
+                    for k in 0..width {
+                        let (left, t) = self.project(&c.left, k, width)?;
+                        let (right, u) = self.project(&c.comparators[0], k, width)?;
+                        if t != u || !matches!(t, "f32" | "f64" | "i32") {
+                            return Err("incompatible vector component types".into());
+                        }
+                        tests.push(format!("({left}=={right})"));
+                    }
+                    let negate = if c.ops[0] == CmpOp::NotEq { "!" } else { "" };
+                    return Ok((format!("{negate}({})", tests.join(" && ")), "bool"));
+                }
                 let (mut left, t) = self.expr(&c.left)?;
                 let (mut right, u) = self.expr(&c.comparators[0])?;
                 // Warp comparisons accept an untyped floating point literal.
@@ -615,6 +636,25 @@ impl Compiler<'_> {
                             _ => format!("(({v}).abs() <= {max})"),
                         };
                         Ok((test, "bool"))
+                    }
+                    (Some("dot"), [x, y]) => self.inner_product(x, Some(y), false),
+                    (Some(method @ ("length" | "length_sq")), [x]) => {
+                        self.inner_product(x, None, method == "length")
+                    }
+                    (Some("sign"), [x]) => {
+                        let (value, t) = self.expr(x)?;
+                        if !matches!(t, "f32" | "f64") {
+                            return Err("expected floating point sign".into());
+                        }
+                        Ok((
+                            conditional(
+                                &format!("({value})<0{t}"),
+                                &format!("-1{t}"),
+                                &format!("1{t}"),
+                                t,
+                            ),
+                            t,
+                        ))
                     }
                     (Some("pow"), [x, y]) => {
                         let (value, t) = self.expr(x)?;

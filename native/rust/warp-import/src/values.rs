@@ -84,6 +84,50 @@ fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
 }
 
 impl Compiler<'_> {
+    pub(super) fn inner_product(
+        &mut self,
+        x: &Expr,
+        y: Option<&Expr>,
+        root: bool,
+    ) -> Result<(String, Ty)> {
+        let n = self.width(x).ok_or("expected a vector")?;
+        let rhs = match y {
+            Some(v) => self.width(v),
+            None => Some(n),
+        };
+        if !(2..=4).contains(&n) || rhs != Some(n) {
+            return Err("incompatible dot product widths".into());
+        }
+        let mut code = String::new();
+        let mut ty = None;
+        let mut terms = Vec::new();
+        for k in 0..n {
+            let (a, t) = self.project(x, k, n)?;
+            if !matches!(t, "f64" | "f32") || ty.is_some() && ty != Some(t) {
+                return Err("expected matching floating point vectors".into());
+            }
+            ty = Some(t);
+            code.push_str(&format!("let dot_a_{k}={a};"));
+            let other = if let Some(b) = y {
+                let (b, u) = self.project(b, k, n)?;
+                if t != u {
+                    return Err("incompatible dot product element types".into());
+                }
+                code.push_str(&format!("let dot_b_{k}={b};"));
+                format!("dot_b_{k}")
+            } else {
+                format!("dot_a_{k}")
+            };
+            terms.push(format!("dot_a_{k}*{other}"));
+        }
+        let t = ty.ok_or("empty vector")?;
+        if n == 4 {
+            terms.insert(0, format!("0{t}"));
+        }
+        let sum = terms.join("+");
+        let op = if root { ".sqrt()" } else { "" };
+        Ok((format!("{{{code}({sum}){op}}}"), t))
+    }
     pub(super) fn width(&self, e: &Expr) -> Option<usize> {
         if let Expr::BinOp(b) = e {
             if let Some(n) = self.width(&b.left) {
@@ -503,6 +547,14 @@ impl Compiler<'_> {
         }
         Ok(())
     }
+    fn optional_vector_rows(&self, slice: &Expr) -> Option<String> {
+        let (local, map) = self.row.as_ref()?;
+        if ident(slice) == Some(local) {
+            Some(map.clone())
+        } else {
+            None
+        }
+    }
     fn vector_index(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
         let (index, t) = self.expr(slice)?;
         if t != "i32" {
@@ -515,6 +567,13 @@ impl Compiler<'_> {
             && (ident(slice) == Some(&self.indices[0]) || is_tid(slice))
         {
             self.direct.insert(name.into());
+        } else if let Some(rows) = self.optional_vector_rows(slice) {
+            if let Some(other) = self.packed.insert(name.into(), rows.clone()) {
+                if other != rows {
+                    return Err("multiple vector row maps".into());
+                }
+            }
+            self.indexed.insert(name.into());
         } else if (write || self.packed.contains_key(name)) && self.use_rows(name, slice)? {
             self.indexed.insert(name.into());
         } else if write && expression::zero(slice) {

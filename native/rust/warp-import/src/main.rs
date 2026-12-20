@@ -27,7 +27,7 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(&path)
             .display();
-        if !(file.contains("wp.kernel") || file.contains("warp.kernel")) {
+        if !file.contains("kernel") {
             continue;
         }
         let findings = match audit_path(&path, &file, env::var("WARP_FLOAT").ok().as_deref()) {

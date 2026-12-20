@@ -133,6 +133,49 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+from typing import Any
+
+def registered_kernel(fn,*,sparse=False):
+    base=wp.kernel(fn,grid_stride=not sparse)
+    chosen=wp.overload(base,{"order":wp.array(dtype=wp.int32)})
+    chosen.sparse=sparse
+    return chosen
+
+def indirect_kernel(fn):
+    return registered_kernel(fn,sparse=True)
+
+@wp.func
+def choose(t:int,ids:wp.array(dtype=wp.int32)):
+    if ids.shape[0] > 0:
+        return ids[t]
+    return t
+
+@indirect_kernel
+def measures(x:wp.array(dtype=wp.vec2d), out:wp.array(dtype=wp.vec3d), codes:wp.array(dtype=int), order:Any):
+    j=choose(wp.tid(),order)
+    v=x[j]
+    out[j]=wp.vec3d(wp.length(v),wp.dot(v,v),wp.sign(v[0]))
+    codes[j]=(1<<j)+(-8>>j)
+
+assert measures.sparse
+pairs=wp.array(np.array([[3.,4.],[-6.,8.],[0.,2.]]),dtype=wp.vec2d)
+computed=wp.zeros(3,dtype=wp.vec3d)
+codes=wp.zeros(3,dtype=wp.int32)
+for ids in ([2,1],[]):
+    rows=wp.array(np.array(ids,dtype=np.int32))
+    wp.launch(measures,dim=len(ids) or 3,inputs=[pairs,computed,codes,rows])
+    check=np.array([[5.,25.,1.],[10.,100.,-1.],[2.,4.,1.]])
+    if ids:
+        check[0]=0.
+    np.testing.assert_array_equal(computed.numpy(),check)
+np.testing.assert_array_equal(codes.numpy(),[-7,-2,2])
+for ids in ([0,0],[0,3],[-1,1]):
+    try:
+        wp.launch(measures,dim=2,inputs=[pairs,computed,codes,wp.array(np.array(ids,dtype=np.int32))])
+    except (RuntimeError,ValueError):
+        pass
+    else:
+        raise AssertionError("invalid optional row map")
 box=ext.Box()
 box.data=wp.zeros(4,dtype=wp.float64)
 wp.launch(offset,4,inputs=[box])

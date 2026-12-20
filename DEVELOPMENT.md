@@ -592,3 +592,21 @@ The launcher now validates writes first and caches the actual bound.
 A CPU and Vulkan regression checks one cold map readback on Vulkan,
 zero warm readbacks, shorter inputs and duplicate destinations. Vector
 outputs also support an optional map with dense fallback.
+
+## Custom decorators and FV2 reconstruction
+
+Following `d1584a2`, added recognition of wrappers around `wp.kernel`
+and a returned named array overload. A metadata attribute on this
+overload can refer to other layouts. Unsupported alternate layouts
+remain unavailable. A helper selecting a dense index or a packed row
+must match the checked control flow. Other additions cover vector
+equality, length and dot products, sign including zero, integer
+shifts, exact binary scaling thresholds and native boolean literals.
+
+FloodWarp FV2 now translates nine of 22 definitions, including two
+previously undispatched custom registrations. On 9 by 7 cells, inverse
+depth and both axes of the MUSCL slope reconstruction passed dense,
+packed and packed mixed-predictor comparisons. Seven arrays matched
+Warp CPU exactly on Rust CPU, with largest absolute error 1.39e-17 on
+lavapipe. Unselected rows remained zero. The alternate tile layout,
+atomic scheduling and a full Hancock step remain open.

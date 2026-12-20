@@ -15,6 +15,7 @@ mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod reduction;
+mod registrations;
 mod rows;
 mod symbols;
 mod tiles;
@@ -193,7 +194,14 @@ fn audit_module(
         let Stmt::FunctionDef(f) = s else {
             continue;
         };
-        if !f.decorator_list.iter().any(decorator) {
+        let custom = match f.decorator_list.as_slice() {
+            [dec] => match qualified(dec) {
+                Some(name) => symbols.registrations.get(&name),
+                None => None,
+            },
+            _ => None,
+        };
+        if !f.decorator_list.iter().any(decorator) && custom.is_none() {
             continue;
         }
         let start = lines.line(f);
@@ -205,7 +213,15 @@ fn audit_module(
             line: start,
             ..Default::default()
         };
-        let result = match c.specialize(f) {
+        let translated = if let Some(registration) = custom {
+            match registration.typed(f) {
+                Ok(typed) => c.specialize(&typed),
+                Err(err) => Err(err),
+            }
+        } else {
+            c.specialize(f)
+        };
+        let result = match translated {
             Ok(t) => Ok(t),
             Err(e) => Err(format!("line {}: {e}", c.line)),
         };
@@ -447,15 +463,17 @@ impl Compiler<'_> {
             return Err("stacked kernel decorators are unsupported".into());
         }
         if let Expr::Call(c) = &f.decorator_list[0] {
-            if !c.args.is_empty()
-                || !c.keywords.iter().all(|k| {
-                    k.arg
-                        .as_ref()
-                        .is_some_and(|n| n.as_str() == "enable_backward")
-                        && matches!(&k.value,Expr::Constant(v) if v.value==Constant::Bool(false))
-                })
-            {
+            if !c.args.is_empty() {
                 return Err("only forward kernels are supported".into());
+            }
+            for k in &c.keywords {
+                match (k.arg.as_deref(), &k.value) {
+                    (Some("enable_backward"), Expr::Constant(v))
+                        if v.value == Constant::Bool(false) => {}
+                    (Some("grid_stride"), Expr::Constant(v))
+                        if matches!(v.value, Constant::Bool(_)) => {}
+                    _ => return Err("only forward kernels are supported".into()),
+                }
             }
         }
         let a = &f.args;
@@ -531,9 +549,9 @@ impl Compiler<'_> {
                 arg.ty = "i32";
             }
         }
-        if let Some(alias) = self.optional_rows(stmts) {
+        if let Some((alias, consumed)) = self.optional_rows(stmts) {
             body.push_str(&alias);
-            stmts = &stmts[2..];
+            stmts = &stmts[consumed..];
         }
         self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
         let code = match self.tiled(stmts)? {
@@ -633,7 +651,11 @@ impl Compiler<'_> {
                     {
                         return Err("cannot mix mapped vector writes with other indexing".into());
                     }
-                    policy = format!("#[scatter(v_{rows})] ");
+                    policy = if self.optional.contains(rows) {
+                        format!("#[row_map(v_{rows},1,1)] ")
+                    } else {
+                        format!("#[scatter(v_{rows})] ")
+                    };
                 }
                 let marker = if arg.writable || self.direct.contains(&arg.name) {
                     "vectors"

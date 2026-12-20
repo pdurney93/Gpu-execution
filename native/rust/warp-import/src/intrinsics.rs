@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Forward-only intrinsic replacements. Never compile foreign snippets.
 //! The only recognized host branches are typed identities and integer
-//! literals. In particular, an empty host barrier is NOT an identity.
+//! or boolean literals. In particular, an empty host barrier is NOT an identity.
 use super::*;
 
 pub(super) fn declaration(f: &ast::StmtFunctionDef) -> Option<&ast::ExprCall> {
@@ -84,6 +84,9 @@ pub(super) fn lower(
     }
     let value = host_return(source).ok_or(&unsupported)?;
     let ty = dtype(f.returns.as_deref().ok_or(&unsupported)?, alias, types)?;
+    if inputs.is_empty() && ty == "bool" && matches!(value, "true" | "false") {
+        return Ok((value.to_owned(), ty));
+    }
     if inputs.is_empty() && ty == "i32" {
         if let Ok(n) = value.parse::<i32>() {
             if n.to_string() == value {

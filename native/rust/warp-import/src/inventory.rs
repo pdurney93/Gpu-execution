@@ -199,6 +199,9 @@ impl Visitor for Inventory<'_> {
         }
         let previous = (self.current, self.in_device);
         let line = self.line(&f);
+        if kind.is_none() && self.status.contains_key(&line) {
+            kind = Some("custom_kernel");
+        }
         if let Some(kind) = kind {
             let id = self.record(kind, &f.name, line);
             self.items[id]["decorators"] = json!(decorators);
