@@ -2129,3 +2129,13 @@ one static binder. SHANZ's stationary diagnostic passes eight arguments
 to the current nine-argument FloodWarp water exchange helper. Report the
 missing `dry` parameter and keep the kernel unsupported. Tested 32
 translation and checked-path cases and verified the actual diagnostic.
+
+### Packed unsigned connectivity
+
+Checked programs now support unsigned 32-bit masks, logical shifts and
+bit-preserving signed conversions. Keep full width in the FP64 register
+bank and reject invalid counts before committing writes. CPU, Mesa,
+the dynamic bridge and rollback tests passed, including high-bit words
+and 137 reversed indices. A source scan gained seven RichardsWarp
+translations (339/365), including coarse relations and the transpose.
+That count does not establish full solver execution.

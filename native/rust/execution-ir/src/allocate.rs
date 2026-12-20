@@ -130,9 +130,10 @@ fn operands(code: Code) -> [Operand; 3] {
         LANE_GET => [Write, Lanes, Read],
         LANE_SET => [Read, Lanes, Read],
         MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
-        | USHORT | FLOAT => [Write, Read, Immediate],
+        | USHORT | FLOAT | U_CAST | U_TO_INT => [Write, Read, Immediate],
         ADD | SUB | MUL | DIV | POW | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD | I_SUB
-        | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR => [Write, Read, Read],
+        | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR | U_AND | U_OR | U_XOR
+        | U_SHL | U_SHR => [Write, Read, Read],
     }
 }
 

@@ -181,6 +181,19 @@ def process(s:State,data:wp.array(dtype=wp.vec3d),start:int):
             s.table[at,1]=wp.cross(q,data[i])
         wp.atomic_add(s.visits,0,v.count)
 
+@wp.func
+def unpack(word:wp.uint32):
+    return int(word >> wp.uint32(28)), int(word & wp.uint32(268435455))
+
+@wp.kernel
+def packed_words(words:wp.array(dtype=wp.uint32),indices:wp.array(dtype=int),
+                 high:wp.array(dtype=int),roundtrip:wp.array(dtype=wp.uint32)):
+    i=wp.tid()
+    j=indices[i]
+    layer,column=unpack(words[i])
+    high[j]=layer
+    roundtrip[j]=(wp.uint32(layer) << wp.uint32(28)) | wp.uint32(column)
+
 @wp.kernel
 def alias_values(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:wp.array(dtype=int),peer:int):
     i=wp.tid()
@@ -1114,6 +1127,14 @@ np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127]
 assert alias_values.execution_mode=="checked_parallel"
 array=wp.zeros(n,dtype=wp.float64)
 rev=wp.array(np.arange(n,dtype=np.int32)[::-1].copy(),dtype=wp.int32)
+original=np.arange(n,dtype=np.uint32)*np.uint32(268435457)
+words=wp.array(original,dtype=wp.uint32)
+high=wp.zeros(n,dtype=wp.int32)
+roundtrip=wp.zeros_like(words)
+wp.launch(packed_words,n,inputs=[words,rev,high,roundtrip])
+assert packed_words.execution_mode in ("standard","checked_parallel")
+np.testing.assert_array_equal(high.numpy(),(original >> 28)[::-1])
+np.testing.assert_array_equal(roundtrip.numpy(),original[::-1])
 assert indexed_lane.execution_mode=="checked_parallel"
 wp.launch(indexed_lane,n,inputs=[wp.vec3d(1.,2.,3.),rev,array])
 ix=np.arange(n)

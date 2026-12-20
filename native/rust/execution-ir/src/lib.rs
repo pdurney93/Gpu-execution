@@ -93,6 +93,14 @@ operations!(
     F_ATOMIC_ADD,
     F_ATOMIC_MIN,
     F_ATOMIC_MAX,
+    // Keep the discriminants of previously generated programs stable.
+    U_CAST,
+    U_TO_INT,
+    U_AND,
+    U_OR,
+    U_XOR,
+    U_SHL,
+    U_SHR,
 );
 
 pub const PACKET: usize = 8;
@@ -179,8 +187,8 @@ pub fn verify(
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }
-            MOV..=FLOAT => d < registers && a < registers,
-            ADD..=I_SHR => d < registers && a < registers && b < registers,
+            MOV..=FLOAT | U_CAST | U_TO_INT => d < registers && a < registers,
+            ADD..=I_SHR | U_AND..=U_SHR => d < registers && a < registers && b < registers,
             _ => false,
         };
         if !valid {

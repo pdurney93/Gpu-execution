@@ -703,7 +703,64 @@ fn reader_validation(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn packed_words(d: &Device) -> Result<()> {
+    let words = [
+        0x80000000u32,
+        0xc0000123,
+        0x7fffffff,
+        0xffffffff,
+        0x00010000,
+    ];
+    let x = d.upload(&words)?;
+    let mut y = d.zeros::<u32>(words.len())?;
+    let mut high = d.zeros::<i32>(words.len())?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [LITERAL, 2, 0, 0],
+        [LITERAL, 3, 1, 0],
+        [U_SHR, 4, 1, 2],
+        [U_TO_INT, 5, 4, 0],
+        [STORE, 5, 2, 0],
+        [U_SHL, 6, 4, 2],
+        [U_AND, 7, 1, 3],
+        [U_OR, 8, 6, 7],
+        [U_TO_INT, 9, 8, 0],
+        [U_CAST, 10, 9, 0],
+        [STORE, 10, 1, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    for shift in [28., 32., -1., 1.5, f64::NAN] {
+        y.fill(123)?;
+        high.fill(-1)?;
+        let result = execute(
+            d,
+            words.len(),
+            11,
+            &code,
+            &[shift, 268435455.],
+            &mut [
+                Binding::Input(&x, 1, 1),
+                Binding::Update(&mut y, 1, 1),
+                Binding::Update(&mut high, 1, 1),
+            ],
+        );
+        if shift == 28. {
+            result?;
+            assert_eq!(y.read()?, words);
+            assert_eq!(high.read()?, [8, 12, 7, 15, 0]);
+        } else {
+            assert!(result.unwrap_err().contains("integer"));
+            assert_eq!(y.read()?, [123; 5]);
+            assert_eq!(high.read()?, [-1; 5]);
+        }
+    }
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
+    packed_words(d)?;
     retained_inputs(d)?;
     verified_replay(d)?;
     reader_validation(d)?;

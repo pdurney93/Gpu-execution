@@ -47,7 +47,36 @@ macro_rules! evaluator {
                 }
                 pc += 1i32;
                 work += 1u32;
-                if inst >= op::MOV && inst <= op::I_SHR {
+                if inst >= op::U_CAST && inst <= op::U_SHR {
+                    // The bank holds every 32-bit integer exactly. Convert
+                    // negative signed values modulo 2^32 before shifting.
+                    let x = regs[lane + (a + 1usize) * count];
+                    let mut value = 0.0f64;
+                    if inst == op::U_CAST {
+                        if x >= -2147483648.0f64 && x < 2147483648.0f64 && x == x.floor() {
+                            value = x;
+                            if x < 0.0f64 { value += 4294967296.0f64; }
+                        } else { error = 6i32; }
+                    } else if x >= 0.0f64 && x < 4294967296.0f64 && x == x.floor() {
+                        if inst == op::U_TO_INT {
+                            value = x;
+                            if x >= 2147483648.0f64 { value -= 4294967296.0f64; }
+                        } else {
+                            let y = regs[lane + (b + 1usize) * count];
+                            if y >= 0.0f64 && y < 4294967296.0f64 && y == y.floor() {
+                                let lhs = x as u32;
+                                let rhs = y as u32;
+                                if inst == op::U_AND { value = (lhs & rhs) as f64; }
+                                else if inst == op::U_OR { value = (lhs | rhs) as f64; }
+                                else if inst == op::U_XOR { value = (lhs ^ rhs) as f64; }
+                                else if rhs >= 32u32 { error = 6i32; }
+                                else if inst == op::U_SHL { value = (lhs << rhs) as f64; }
+                                else { value = (lhs >> rhs) as f64; }
+                            } else { error = 6i32; }
+                        }
+                    } else { error = 6i32; }
+                    regs[target] = value;
+                } else if inst >= op::MOV && inst <= op::I_SHR {
                     let x = regs[lane + (a + 1usize) * count];
                     let mut y = 0.0f64;
                     if inst >= op::ADD {
