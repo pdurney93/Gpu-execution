@@ -18,7 +18,6 @@ pub(super) struct Verification {
     pub(super) layouts: Vec<Layout>,
     pub(super) folds: Vec<bool>,
     pub(super) packets: bool,
-    pub(super) reads_updates: bool,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -48,13 +47,7 @@ impl<'a> Program<'a> {
             execution_ir::verify(self.code, self.registers, self.constants.len(), &layouts)?;
             let mut folds = vec![false; layouts.len()];
             let mut packets = false;
-            let mut reads_updates = false;
             for inst in self.code.as_chunks::<WORDS>().0 {
-                if inst[0] == execution_ir::op::LOAD
-                    && layouts[inst[2] as usize].access == execution_ir::Access::Update
-                {
-                    reads_updates = true;
-                }
                 if execution_ir::floating_atomic(inst[0]) {
                     folds[inst[2] as usize] = true;
                     packets = true;
@@ -66,7 +59,6 @@ impl<'a> Program<'a> {
                 layouts,
                 folds,
                 packets,
-                reads_updates,
             });
         }
         let plan = self

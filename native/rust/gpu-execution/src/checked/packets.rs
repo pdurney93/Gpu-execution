@@ -13,7 +13,7 @@ impl Job<'_> {
             let dest = regs[base] as usize;
             let v = regs[base + self.active];
             let acc = &mut staged[dest];
-            *acc = match tags[3 * dest].load() {
+            *acc = match tags[dest].load() {
                 execution_ir::MINIMUM => acc.min(v),
                 execution_ir::MAXIMUM => acc.max(v),
                 _ => *acc + v,
@@ -72,7 +72,7 @@ mod gpu {
                 if first {
                     let dst = key as usize;
                     let mut acc = staged[dst];
-                    let mode = tags[dst * 3usize];
+                    let mode = tags[dst];
                     for j in i..size {
                         if destination(regs, j, base as usize, n as usize, width as usize) == key {
                             let value =
@@ -124,7 +124,7 @@ mod gpu {
             let stride = step as usize;
             let span = stride * 32usize;
             if (i - first) % span == 0usize && (step == 1u32 || end - first > stride) {
-                let mode = tags[key * 3usize];
+                let mode = tags[key];
                 let mut acc = 0.0f64;
                 let mut j = i;
                 let mut k = 0u32;

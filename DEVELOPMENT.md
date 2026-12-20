@@ -1885,3 +1885,21 @@ vulnerabilities. Eight maintenance warnings remain for transitive chrono,
 paste and six UNIC crates through Turso, CubeCL and RustPython. Reproduce
 with `cargo audit` against a current database. All eight CLI tests and
 the 62-kernel extension regression passed on CPU and software Vulkan.
+
+### Checked ownership and staging after 9b87256
+
+All checked bindings now share one 32-bit tag per staged scalar. Negative
+worker IDs denote sole readers, zero denotes shared reads and positive
+IDs denote writers or reduction operators. A second reader checks for
+intervening writes before reading. Aliases must bind a real input to
+a real update. Owners span the full launch and a failed claim discards
+all staged results. This removes the extra mutable snapshot, copy and
+reader validation kernel. CPU and Mesa passed repeated shared reads,
+early and late conflicting writers across three register windows,
+aliased reversal, packet reduction conflicts and the 28-kernel extension.
+
+On llvmpipe the debug `registers vulkan-software compact` example verified
+50,003 exact results. Three warm launches fell from 27 to 24 dispatches,
+1,200,096 to 24 device-copy bytes and 4,204,516 to 3,804,492 peak logical
+bytes. Both used zero new allocations and 24 readback bytes. Elapsed
+times were 0.103 and 0.108 seconds, with no demonstrated speedup.

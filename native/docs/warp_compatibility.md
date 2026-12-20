@@ -195,11 +195,12 @@ Use trusted projects for differential tests.
   Each generated kernel retains an immutable Rust `checked::Program`.
   It verifies all instructions on first use. Replays check argument
   layouts and validate actual accesses with the current device, values,
-  arrays and aliases. A write-only scalar destination needs one 32-bit
-  writer tag per element. Mutable reads, in-place aliases and floating
-  reduction packets require three words. The conflict check shares
-  the completion readback on Vulkan. Staged writes are committed after
-  validation of the final window.
+  arrays and aliases. Each staged scalar uses one 32-bit atomic tag.
+  The first reader can upgrade to a writer. Multiple readers prevent
+  ordinary writes. A floating reduction reserves the slot for one
+  operator. Ownership is checked at each access across all windows,
+  without a separate validation dispatch. Mutable bindings are packed
+  directly into staged storage. Only a successful launch publishes it.
 
   Per-worker storage is reused serially on CPU. GPU register banks
   are bounded to 32 MiB including program counters and pending FP64

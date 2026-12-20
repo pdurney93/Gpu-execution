@@ -5,6 +5,12 @@
 // CubeCL needs explicit range tests and an outer lane guard on reads.
 #![allow(clippy::too_many_arguments, clippy::manual_range_contains)]
 
+// Each staged scalar has one monotonically increasing atomic tag. The
+// untouched value is below every negative (reader) ID. Zero means shared
+// readers. Positive IDs are exclusive writers or reserved reduction kinds.
+// The worker bound in dispatch keeps these five cases disjoint.
+pub(super) const UNTOUCHED: i32 = -2147483647;
+
 macro_rules! evaluator {
     ($(#[$attr:meta])*) => {
         $(#[$attr])*
@@ -239,25 +245,30 @@ macro_rules! evaluator {
                             let local = index as usize;
                             let offset = bind[base + 2usize] as usize + local;
                             if inst == op::LOAD {
-                                let mut value = input[bind[base] as usize + local];
                                 if bind[base + 3usize] == 1u32 {
-                                    // Separate extrema avoid assuming memory ordering
-                                    // between invocations in the same dispatch.
-                                    let token = offset * 3usize;
-                                    tags[token + 1usize].fetch_max(owner);
-                                    tags[token + 2usize].fetch_max(2147483647i32 - owner);
-                                    if tags[token].load() == owner {
-                                        value = staged[offset];
+                                    let prior = tags[offset].fetch_max(-owner);
+                                    if prior < 0i32 && prior != crate::checked::machine::UNTOUCHED && prior != -owner {
+                                        // A second reader must promote to shared *before*
+                                        // reading or proceeding to any subsequent store.
+                                        // If the original reader became a writer in the
+                                        // meantime, the promotion detects it here.
+                                        if tags[offset].fetch_max(0i32) > 0i32 {
+                                            error = 4i32;
+                                        }
+                                    } else if prior > 0i32 && prior != owner {
+                                        error = 4i32;
                                     }
+                                    if error == 0i32 {
+                                        regs[target] = staged[offset];
+                                    }
+                                } else {
+                                    regs[target] = input[bind[base] as usize + local];
                                 }
-                                regs[target] = value;
                             } else if inst == op::STORE {
-                                let mut writer = offset;
-                                if bind[base + 3usize] != 3u32 {
-                                    writer = offset * 3usize;
-                                }
-                                let prior = tags[writer].fetch_max(owner);
-                                if prior == 0i32 || prior == owner {
+                                let prior = tags[offset].fetch_max(owner);
+                                // Only the sole reader can upgrade its own tag. A
+                                // failed claimant exits without touching the value.
+                                if prior == crate::checked::machine::UNTOUCHED || prior == -owner || prior == owner {
                                     let kind = bind[base + 7usize];
                                     let mut value = regs[target];
                                     if kind == 1u32 {
@@ -276,6 +287,8 @@ macro_rules! evaluator {
                                         }
                                     }
                                     staged[offset] = value;
+                                } else if prior <= 0i32 {
+                                    error = 4i32;
                                 } else {
                                     error = 3i32;
                                 }
@@ -291,8 +304,8 @@ macro_rules! evaluator {
                                 } else if inst == op::F_ATOMIC_MAX {
                                     token -= 2i32;
                                 }
-                                let prior = tags[offset * 3usize].fetch_max(token);
-                                if prior != 0i32 && prior != token {
+                                let prior = tags[offset].fetch_max(token);
+                                if prior != crate::checked::machine::UNTOUCHED && prior != token {
                                     error = 5i32;
                                 } else {
                                     let dst = packet + lane + (1usize + pending * 2usize) * count;
@@ -338,14 +351,6 @@ macro_rules! evaluator {
             error
         }
 
-        $(#[$attr])*
-        pub(in crate::checked) fn conflict(tags: &[i32], index: usize) -> bool {
-            let base = index * 3usize;
-            let writer = tags[base];
-            let highest = tags[base + 1usize];
-            let lowest = 2147483647i32 - tags[base + 2usize];
-            writer != 0i32 && highest != 0i32 && (highest != writer || lowest != writer)
-        }
     };
 }
 pub(super) mod cpu {
@@ -374,7 +379,7 @@ pub(super) mod cpu {
     }
     evaluator!();
 }
-pub(super) use cpu::{conflict, run};
+pub(super) use cpu::run;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod gpu {
     use cubecl::prelude::*;
@@ -416,17 +421,6 @@ mod gpu {
             }
         }
     }
-
-    #[allow(clippy::collapsible_if)]
-    #[cube(launch)]
-    pub(crate) fn validate(tags: &[i32], report: &mut [Atomic<i32>], n: u32) {
-        let i = ABSOLUTE_POS;
-        if i < n as usize {
-            if conflict(tags, i) && report[0].load() == 0i32 {
-                report[0].fetch_max(4i32);
-            }
-        }
-    }
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-pub(super) use gpu::{tick, validate};
+pub(super) use gpu::tick;

@@ -117,9 +117,6 @@ fn dispatch(
         if plan.folds[index] && shape[7] != 0 {
             return Err("floating reductions need FP64 storage".into());
         }
-        if spec.access != Access::AtomicI32 {
-            shape[0] = size(&mut source_len, shape[1] as usize)?;
-        }
         if spec.access == Access::Update {
             shape[2] = size(&mut staged_len, shape[1] as usize)?;
             shape[3] = 1;
@@ -135,7 +132,8 @@ fn dispatch(
             return Err("invalid checked alias source".into());
         };
         if reader[3] != 0
-            || writer[3] != 1
+            || layouts[input].access != Access::Input
+            || layouts[output].access != Access::Update
             || layouts[input].rank != layouts[output].rank
             || layouts[input].width != layouts[output].width
             || reader[1] != writer[1]
@@ -145,32 +143,25 @@ fn dispatch(
         }
         *reader = writer;
     }
-    // With no reads of mutable bindings a single writer tag is sufficient.
-    // Aliases change per launch, so re-evaluate this choice after binding.
-    // Packet reducers still index a three-word record during their merge.
-    let check_readers = staged_len != 0 && (plan.reads_updates || !aliases.is_empty());
-    let compact = !check_readers && !plan.packets;
-    let mut tag_len = if compact {
-        staged_len
-    } else {
-        staged_len.checked_mul(3).ok_or("tag size overflow")?
-    };
-    size(&mut tag_len, 0)?;
-    for (arg, header) in bindings
-        .iter()
-        .zip(table.as_chunks_mut::<HEADER>().0.iter_mut())
-    {
-        if compact && header[3] == 1 {
-            header[3] = 3;
-        }
-        if let Binding::Atomic(x, _) = arg {
-            header[2] = size(&mut tag_len, x.len())?;
-            header[3] = 2;
+    // Exact aliases already use their writer's header. Only independent
+    // inputs need space in the immutable bank. A mutable load acquires
+    // ownership before accessing the staged copy, including across ticks.
+    let mut tag_len = staged_len;
+    for (arg, header) in bindings.iter().zip(headers) {
+        match arg {
+            Binding::Input(..) if header[3] == 0 => {
+                header[0] = size(&mut source_len, header[1] as usize)?;
+            }
+            Binding::Atomic(x, _) => {
+                header[2] = size(&mut tag_len, x.len())?;
+                header[3] = 2;
+            }
+            _ => {}
         }
     }
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
     let mut staged = device.scratch_empty::<f64>(staged_len.max(1))?;
-    let mut tags = device.scratch(tag_len.max(1), 0i32)?;
+    let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
     let mut registers = device.scratch(register_count, 0f64)?;
     if !prefix.is_empty() {
         match &mut inputs.storage {
@@ -188,10 +179,7 @@ fn dispatch(
             Binding::Scalar(_) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
-            Binding::Update(x, _, _) => {
-                x.snapshot(&mut inputs, start);
-                staged.copy_from(&inputs, out, start, len)?;
-            }
+            Binding::Update(x, _, _) => x.snapshot(&mut staged, out),
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
         }
     }
@@ -205,8 +193,8 @@ fn dispatch(
         staged: &mut staged,
         registers: &mut registers,
         tags: &mut tags,
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         staged_len,
-        check_readers,
         packet,
     };
     job.run()?;
@@ -233,8 +221,8 @@ struct Job<'a> {
     staged: &'a mut Buffer<f64>,
     registers: &'a mut Buffer<f64>,
     tags: &'a mut Buffer<i32>,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     staged_len: usize,
-    check_readers: bool,
     packet: usize,
 }
 fn failed(status: i32) -> String {
@@ -291,13 +279,6 @@ impl Job<'_> {
         for (dst, tag) in self.tags.host_mut().iter_mut().zip(&tags) {
             *dst = tag.load();
         }
-        if self.check_readers {
-            for i in 0..self.staged_len {
-                if machine::conflict(self.tags.host(), i) {
-                    return Err(failed(4));
-                }
-            }
-        }
         self.device.submitted();
         Ok(())
     }
@@ -337,25 +318,6 @@ impl Job<'_> {
                     self.packet as u32,
                 );
                 device.submitted();
-                // Readers and writers can belong to different windows. Check
-                // the complete tag set after the last one. Validation only
-                // publishes conflicts on the final, successful tick.
-                if self.check_readers && first + self.active == self.total {
-                    machine::validate::launch(
-                        &gpu.client,
-                        count(self.staged_len),
-                        CubeDim::new_1d(LANES),
-                        self.tags.arg(),
-                        report.arg(),
-                        self.staged_len as u32,
-                    );
-                    device.submitted();
-                    device
-                        .0
-                        .metrics
-                        .validation_dispatches
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
                 let result = report.read()?;
                 if result[1] as usize != self.active {
                     return Err("incomplete checked dispatch".into());

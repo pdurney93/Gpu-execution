@@ -561,6 +561,77 @@ fn verified_replay(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn shared_readers(d: &Device) -> Result<()> {
+    // Two full register windows and one tail worker. Everyone reads the
+    // same slot twice. Only disjoint destinations may be committed.
+    let n = 129;
+    let mut rows: Vec<i32> = (1..=n as i32).collect();
+    let mut map = d.upload(&rows)?;
+    let mut output = d.upload(&vec![3i32; n + 1])?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [LOAD, 2, 1, 1],
+        [LOAD, 3, 1, 1],
+        [I_ADD, 2, 2, 3],
+        [LOAD, 3, 0, 0],
+        [STORE, 2, 1, 3],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let p = Program::new(65535, &code, &[0.]);
+    for writer in [None, Some(n - 1), Some(0)] {
+        output.fill(3)?;
+        if let Some(i) = writer {
+            rows[i] = 0;
+            map.write(&rows)?;
+            rows[i] = i as i32 + 1;
+        }
+        let result = p.execute(
+            d,
+            n,
+            &mut [
+                Binding::Input(&map, 1, 1),
+                Binding::Update(&mut output, 1, 1),
+            ],
+        );
+        if writer.is_some() {
+            assert!(result.unwrap_err().contains("cross-worker"));
+            assert_eq!(output.read()?, vec![3; n + 1]);
+        } else {
+            result?;
+            let values = output.read()?;
+            assert_eq!(values[0], 3);
+            assert_eq!(values[1..], vec![6; n]);
+        }
+    }
+    // An atomic binding cannot impersonate an input even with matching
+    // type, width, rank and length. Nor can an alias act as another writer.
+    let mut atomic = d.upload(&[9i32; 2])?;
+    let mut staged = d.upload(&[7i32; 2])?;
+    let source = d.upload(&[0i32; 2])?;
+    let p = Program::new(1, &[END, 0, 0, 0], &[]);
+    for aliases in [&[(0, 1)][..], &[(2, 1), (3, 2)]] {
+        let err = p
+            .execute_with_aliases(
+                d,
+                2,
+                &mut [
+                    Binding::Atomic(&mut atomic, 1),
+                    Binding::Update(&mut staged, 1, 1),
+                    Binding::Input(&source, 1, 1),
+                    Binding::Input(&source, 1, 1),
+                ],
+                aliases,
+            )
+            .unwrap_err();
+        assert!(err.contains("overlaps"), "{err}");
+    }
+    assert_eq!(atomic.read()?, [9, 9]);
+    assert_eq!(staged.read()?, [7, 7]);
+    Ok(())
+}
+
 fn reader_validation(d: &Device) -> Result<()> {
     let n = 139;
     let src = d.upload(&[19.0f64; 139])?;
@@ -597,10 +668,8 @@ fn reader_validation(d: &Device) -> Result<()> {
         );
         let end = d.stats();
         if d.target() != Target::Cpu {
-            assert_eq!(
-                end.validation_dispatches - start.validation_dispatches,
-                usize::from(alias)
-            );
+            assert_eq!(end.validation_dispatches, start.validation_dispatches);
+            assert_eq!(end.d2d_bytes, start.d2d_bytes);
             assert_eq!(end.d2h_count - start.d2h_count, 1);
             assert_eq!(end.d2h_bytes - start.d2h_bytes, 8);
         }
@@ -619,6 +688,7 @@ fn exercise(d: &Device) -> Result<()> {
     retained_inputs(d)?;
     verified_replay(d)?;
     reader_validation(d)?;
+    shared_readers(d)?;
     bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;
