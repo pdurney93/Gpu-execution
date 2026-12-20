@@ -27,6 +27,43 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
+Stack=wp.types.vector(length=32,dtype=wp.int32)
+@wp.func
+def walk_tree(depth:int):
+    todo=Stack(wp.int32(0))
+    todo[0]=depth
+    pending=int(1)
+    leaves=int(0)
+    for step in range(128):
+        if pending==0:
+            return leaves
+        pending-=1
+        node=todo[pending]
+        if node>0:
+            if pending>=31 or node==99:
+                return -7
+            todo[pending]=node-1
+            todo[pending+1]=node-1
+            pending+=2
+        else:
+            leaves+=1
+    return -11
+@wp.kernel
+def count_leaves(depth:wp.array(dtype=int),out:wp.array(dtype=int)):
+    i=wp.tid()
+    out[i]=walk_tree(depth[i])
+Points=wp.types.vector(length=8,dtype=wp.float64)
+@wp.kernel
+def prec(data:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    array=Points(0.019855071751231912,0.83641095213374852,0.123456789123456789,0.1,0.4,0.5,0.6,0.7)
+    data[0]=array[0]
+    data[1]=array[1]
+    data[2]=wp.float64(1.e-13/512.)
+    data[3]=wp.float64(64.*2.220446049250313e-16)
+    data[4]=wp.float64(1.e-6)
+    data[5]=wp.float64(0.1)
+    data[6]=wp.float64(wp.nan)
 @wp.func
 def selected_result(id:int)->int:
     slot=int(-1)
@@ -1204,6 +1241,16 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+levels_tree=wp.array([0,1,2,3,4,5,6,7,16,31,32,99],dtype=wp.int32)
+totals_tree=wp.zeros(12,dtype=wp.int32)
+wp.launch(count_leaves,12,inputs=[levels_tree,totals_tree])
+np.testing.assert_array_equal(totals_tree.numpy(),[1,2,4,8,16,32,64,-11,-11,-11,-7,-7])
+table=wp.zeros(7,dtype=wp.float64)
+wp.launch(prec,1,inputs=[table])
+x=table.numpy().copy()
+y=np.array([0.019855071751231912,0.83641095213374852,1.e-13/512.,64.*2.220446049250313e-16,1.e-6,0.1,np.nan])
+y[2]=np.float32(y[2])
+np.testing.assert_array_equal(x,y)
 grid_values=np.arange(24,dtype=np.int32).reshape((3,8))
 table_input=wp.array(grid_values,dtype=wp.int32)
 table_output=wp.zeros(14,dtype=wp.int32)

@@ -4,6 +4,8 @@
 //! evaluates every RHS into temporaries, including for a swap.
 use super::*;
 
+pub(super) const LOCAL_LIMIT: usize = 32;
+
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
     let suffix = name.strip_prefix("vec")?;
     let ty = match suffix.as_bytes().last()? {
@@ -247,7 +249,7 @@ impl Compiler<'_> {
     }
 
     pub fn project(&mut self, e: &Expr, part: usize, count: usize) -> Result<(String, Ty)> {
-        if part >= count || !(2..=16).contains(&count) {
+        if part >= count || !(2..=LOCAL_LIMIT).contains(&count) {
             return Err("invalid component".into());
         }
         if let Some(name) = ident(e) {
@@ -339,6 +341,15 @@ impl Compiler<'_> {
                         return Ok((format!("0{ty}"), ty));
                     }
                     let pos = if c.args.len() == 1 { 0 } else { part };
+                    // Vector constructor literals use the component
+                    // precision. Ordinary arithmetic still has its own type.
+                    if ty == "f64" {
+                        if let Some(value) = symbols::decimal(&c.args[pos]) {
+                            if value.is_finite() {
+                                return Ok((format!("({value:?}f64)"), ty));
+                            }
+                        }
+                    }
                     let (code, actual) = self.expr(&c.args[pos])?;
                     if actual != ty {
                         return Err("vector component type mismatch".into());
@@ -398,6 +409,16 @@ impl Compiler<'_> {
         let key = ident(variable).ok_or("expected bounded component")?;
         // Constants propagate through immutable helper parameters. A
         // launch scalar can instead be checked once in the host wrapper.
+        if let Some(range) = self.intervals.lanes(key, offset) {
+            if range.end > count {
+                return Err("loop-carried component may exceed vector width".into());
+            }
+            let (index, t) = self.expr(index)?;
+            if t != "i32" {
+                return Err("expected integer selector".into());
+            }
+            return Ok((index, range));
+        }
         let n = if let Some(&bound) = self.fixed.get(key) {
             bound
         } else if let Some(literal) = self.constant_index(variable) {
@@ -516,7 +537,7 @@ impl Compiler<'_> {
         value: &Expr,
         count: usize,
     ) -> Result<(String, Vec<Field>)> {
-        if !(2..=16).contains(&count) {
+        if !(2..=LOCAL_LIMIT).contains(&count) {
             return Err("unsupported product size".into());
         }
         let mut code = String::new();
@@ -560,7 +581,7 @@ impl Compiler<'_> {
                 }
                 let member = &t.elts[i];
                 if let Some(width) = self.width(member) {
-                    if !(2..=16).contains(&width) || matches!(member, Expr::Tuple(_)) {
+                    if !(2..=LOCAL_LIMIT).contains(&width) || matches!(member, Expr::Tuple(_)) {
                         return Err("expected a vector tuple member".into());
                     }
                     let mut field = Field { scalar: "", width };
@@ -689,7 +710,7 @@ impl Compiler<'_> {
         } else {
             return Ok(None);
         }
-        if !(2..=16).contains(&keys.len()) {
+        if !(2..=LOCAL_LIMIT).contains(&keys.len()) {
             return Err("unsupported product size".into());
         }
         self.split_worker(target, value);

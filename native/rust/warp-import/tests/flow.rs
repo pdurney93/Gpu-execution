@@ -163,3 +163,95 @@ fn terrain_operators_and_column_solves() {
         assert!(status.success(), "flow scenarios failed for {label}");
     }
 }
+
+// Warp's reference JIT needs a real file to inspect this test kernel.
+const QUADRATURE: &str = r#"
+import warp as wp
+import sys,json,numpy as np
+from richardswarp.fv3d.nmpfa_math import integrated_mobility
+@wp.kernel
+def compare_quadrature(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),
+                       laws:wp.array2d(dtype=wp.float64),out:wp.array2d(dtype=wp.float64)):
+    i=wp.tid()
+    total,left,right=integrated_mobility(a[i],b[i],laws,0)
+    out[i,0]=total
+    out[i,1]=left
+    out[i,2]=right
+
+mode=sys.argv[1]
+device='cpu' if mode=='reference' else mode
+assert hasattr(wp,'device_stats')==(mode!='reference')
+wp.init()
+def array(x):
+    return wp.array(np.asarray(x,np.float64),dtype=wp.float64,device=device)
+a=[.1,-.3,-.5,-.1,-1.,-10.,-.25,-1.e-6,-.2,-.75,-.091,-1.001,-.5,-.7,.4,-.25,-12.]
+b=[.2,-.3,.1,-.11,-.7,-.1,-.2,.25,-.25,-.21,-.21,-.7,-.500000000001,-1.,-.5,-12.,-.25]
+laws=np.array([[.4,.04,2.,3.,2./3.,1.e-6,1.e-4,1.,1.,1.,.02]],np.float64)
+out=wp.zeros((len(a),3),dtype=wp.float64,device=device)
+if mode!='reference':
+    wp.start_kernel_trace(device)
+wp.launch(compare_quadrature,len(a),inputs=[array(a),array(b),array(laws),out],device=device)
+trace=wp.stop_kernel_trace() if mode!='reference' else []
+y=out.numpy().copy()
+assert np.isfinite(y).all()
+np.save('quadrature-'+mode+'.npy',y)
+ref=np.load('quadrature-reference.npy')
+errors=np.max(np.abs(ref-y),axis=0)
+print(mode,'quadrature error',errors,flush=True)
+np.testing.assert_allclose(y,ref,rtol=1.e-13,atol=1.e-14,equal_nan=False)
+np.testing.assert_array_equal(y[0],[1.,0.,0.])
+np.testing.assert_allclose(y[6],y[8,[0,2,1]],rtol=1.e-13,atol=1.e-14)
+if mode!='reference':
+    assert len(trace)==1 and trace[0]['execution_mode']=='standard'
+    report=dict(level='kernel',device=device,scenario='quadrature',scope='test wrapper calling the original helper on 17 pressure pairs',validated=True,trace=trace,max_error=errors.tolist())
+    with open('quadrature-'+mode+'.json','w') as output:
+        json.dump(report,output,allow_nan=False,indent=2)
+"#;
+
+#[test]
+#[ignore = "requires a trusted RichardsWarp checkout and a separate Warp CPU interpreter"]
+fn adaptive_integral_and_derivatives() {
+    let root = fs::canonicalize(env::var_os("RICHARDSWARP_ROOT").unwrap()).unwrap();
+    let dir = env::var_os("WARP_RESULTS").unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let output = fs::canonicalize(dir).unwrap();
+    let source = output.join("quadrature.py");
+    fs::write(&source, QUADRATURE).unwrap();
+    let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
+    let backend = warp_import::build_backend(&device).unwrap();
+    let ext = output.join("quadrature-extension");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+    build
+        .arg("build")
+        .arg(&source)
+        .arg(&ext)
+        .arg(backend)
+        .env("WARP_IMPORT_ROOTS", root.join("richardswarp"))
+        .env("WARP_FLOAT", "f64")
+        .env("WARP_ORDERED", "0");
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+    let mut labels = vec!["reference", "cpu"];
+    if device != "cpu" {
+        labels.push(&device);
+    }
+    for label in labels {
+        let (interpreter, selected, paths) = if label == "reference" {
+            ("WARP_REFERENCE_PYTHON", "cpu", vec![&root])
+        } else {
+            ("WARP_TEST_PYTHON", label, vec![&ext, &root])
+        };
+        let status = Command::new(env::var_os(interpreter).unwrap())
+            .arg("-B")
+            .arg(&source)
+            .arg(label)
+            .env("GPU_EXECUTION_DEVICE", selected)
+            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .current_dir(&output)
+            .status()
+            .unwrap();
+        assert!(status.success(), "quadrature failed for {label}");
+    }
+}

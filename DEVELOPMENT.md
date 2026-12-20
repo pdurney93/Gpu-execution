@@ -1327,3 +1327,23 @@ First-launch replays of both finalizers from all three nonlinear reference
 cases matched exactly on CPU and Mesa. Standard translation covers 42 of
 the 46 traced kernels. The four remaining kernels are the seed calculation,
 boundary search, flux from the selection and boundary Jacobian action.
+
+### Bounded stack and adaptive quadrature
+
+A local vector may now contain up to 32 entries. For a helper returning
+from a loop, integer bounds propagate through literal increments, exits
+and branch joins until the loop header is stable. Unknown mutations or
+a nonconverging proof invalidate the entire counter analysis. Ten unsafe
+stack variants failed translation. All 44 active importer tests passed.
+Rust CPU and Mesa matched Warp on 12 tree traversals and the measured
+precision of double vector literals, float expressions widened after an
+operation, and NaN. Both first-launch seed snapshots matched exactly.
+
+The one-cell seed test does not call the adaptive integral. The separate
+ignored flow test `adaptive_integral_and_derivatives` builds a wrapper
+around the original helper and compares 17 pressure pairs. All 51 values
+were finite. CPU matched exactly. Maximum absolute differences on Mesa
+were 2.78e−17, 5.56e−17 and 1.78e−15 for the integral and two derivatives,
+respectively, within rtol 1e−13 and atol 1e−14. Standard translation
+covers 43 of 46 traced kernels. Boundary search, flux and its derivative
+are the remaining three.

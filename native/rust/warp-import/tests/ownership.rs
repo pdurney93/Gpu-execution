@@ -515,3 +515,53 @@ def shifted_summary(values:wp.array2d(dtype=int),n:int,result:wp.array(dtype=int
     let mixed = format!("{src}    result[i]=x\n");
     assert!(translate(&mixed, "shifted_summary").is_err());
 }
+
+#[test]
+fn stack_indices_need_a_closed_loop_invariant_and_exhaustion_exit() {
+    let src = r#"import warp as wp
+Stack=wp.types.vector(length=32,dtype=wp.int32)
+@wp.func
+def walk_tree(depth:int):
+    todo=Stack(wp.int32(0))
+    todo[0]=depth
+    pending=int(1)
+    leaves=int(0)
+    for step in range(128):
+        if pending==0:
+            return leaves
+        pending-=1
+        node=todo[pending]
+        if node>0:
+            if pending>=31 or node==99:
+                return -7
+            todo[pending]=node-1
+            todo[pending+1]=node-1
+            pending+=2
+        else:
+            leaves+=1
+    return -11
+@wp.kernel
+def count_leaves(depth:wp.array(dtype=int),out:wp.array(dtype=int)):
+    i=wp.tid()
+    out[i]=walk_tree(depth[i])
+"#;
+    let result = translate(src, "count_leaves").unwrap();
+    assert!(!result.single && !result.ordered);
+    for bad in [
+        src.replace("pending>=31", "pending>=32"),
+        src.replace("if pending==0:", "if pending==1:"),
+        src.replace("pending-=1", "pending-=2"),
+        src.replace("pending+=2", "pending+=3"),
+        src.replace("pending+1", "pending+2"),
+        src.replace("pending>=31 or", "pending>=31 and"),
+        src.replace("pending-=1", "pending,old=depth,pending"),
+        src.replace("pending-=1", "pending=depth"),
+        src.replace(
+            "pending-=1",
+            "if depth>0:\n            pending+=1\n        pending-=1",
+        ),
+        src.replace("length=32", "length=31"),
+    ] {
+        assert!(translate(&bad, "count_leaves").is_err(), "{bad}");
+    }
+}

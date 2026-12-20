@@ -19,6 +19,7 @@ mod gathers;
 mod grid;
 mod guards;
 mod imports;
+mod interval;
 mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
@@ -501,6 +502,7 @@ struct Compiler<'a> {
     width_guard: Option<gathers::WidthGuard>,
     sweeps: sweeps::Lines,
     finite: finite::Analysis,
+    intervals: interval::Facts,
     orientation: orientation::Reads,
     band_accesses: HashMap<String, bands::Access>,
     regions: HashMap<usize, partition::Region>,
@@ -1659,6 +1661,7 @@ impl Compiler<'_> {
                 continue;
             }
             self.line = self.lines.unwrap().line(s);
+            self.intervals.statement = s.start().to_usize();
             let leader = match s {
                 Stmt::If(test) => self.leader(test)?,
                 _ => None,

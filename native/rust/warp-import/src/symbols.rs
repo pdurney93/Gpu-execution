@@ -136,7 +136,7 @@ fn vector_type(
     }
     let count = usize::try_from(n?).ok()?;
     let t = ty?;
-    if !(2..=16).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
+    if !(2..=values::LOCAL_LIMIT).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
         return None;
     }
     Some((count, t))
@@ -836,6 +836,7 @@ impl<'a> Compiler<'a> {
         }
         self.local_return = true;
         self.return_value = Some("");
+        self.intervals = interval::Facts::of(stmts, &self.params);
         let source = self.statements(stmts)?;
         if !self.results.is_empty() {
             return Ok((
