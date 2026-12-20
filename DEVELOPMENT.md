@@ -1872,3 +1872,16 @@ marker and destination before publishing. Cargo runs from the engine
 checkout, rejects multiline source paths in build directives and starts
 generated projects with the workspace lockfile. The importer suite passed
 57 tests, including failed rebuilds, prior files and symlink cases.
+
+### Dependency review after 073f000
+
+cargo-audit 0.23.0 with RustSec advisory-db at
+`c5d0516f42507460e57f18636b3dccc07e4344cb` found two PyO3 and six
+ZIP advisories. The CLI reads named NPZ members in memory with encryption
+disabled. The reported ZIP extraction and encryption paths are unused.
+Updated PyO3 to 0.29.3 and ZIP to 9.10.0, keeping the ABI3 bridge and
+only the flate2/zlib-rs deflate backend. The new lock has zero reported
+vulnerabilities. Eight maintenance warnings remain for transitive chrono,
+paste and six UNIC crates through Turso, CubeCL and RustPython. Reproduce
+with `cargo audit` against a current database. All eight CLI tests and
+the 62-kernel extension regression passed on CPU and software Vulkan.

@@ -125,7 +125,7 @@ impl Array {
         self.rectangle(py, shape, steps, 0)
     }
     pub(super) fn select(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let axes = if let Ok(tuple) = key.downcast::<PyTuple>() {
+        let axes = if let Ok(tuple) = key.cast::<PyTuple>() {
             tuple.iter().collect::<Vec<_>>()
         } else {
             vec![key.clone()]
@@ -146,7 +146,7 @@ impl Array {
             let Ok(length) = isize::try_from(dim) else {
                 return Err(too_large());
             };
-            let first = if let Ok(slice) = part.downcast::<PySlice>() {
+            let first = if let Ok(slice) = part.cast::<PySlice>() {
                 let range = slice.indices(length)?;
                 if range.step <= 0 {
                     return Err(unsupported("only positive slice steps are implemented"));

@@ -102,7 +102,7 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let warp = py.import("warp")?;
     let builtins = py.import("builtins")?;
     let annotations = class.getattr("__annotations__")?;
-    let fields = annotations.downcast::<PyDict>()?;
+    let fields = annotations.cast::<PyDict>()?;
     for (name, kind) in fields.iter() {
         let attribute = name.extract::<String>()?;
         let settings = PyDict::new(py);
@@ -180,7 +180,7 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
     let Ok(id) = result.compiled else {
         return result;
     };
-    let Ok(arguments) = signature.downcast::<pyo3::types::PyDict>() else {
+    let Ok(arguments) = signature.cast::<pyo3::types::PyDict>() else {
         result.compiled = Err("only named array overloads are supported".into());
         return result;
     };

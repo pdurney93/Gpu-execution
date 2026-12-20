@@ -311,7 +311,7 @@ struct Array {
 // NumPy's C-order snapshot, which may be unaligned and non-native originally.
 fn typed<T: bytemuck::Pod>(value: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
     let packed = value.call_method0("tobytes")?;
-    let bytes = packed.downcast::<PyBytes>()?.as_bytes();
+    let bytes = packed.cast::<PyBytes>()?.as_bytes();
     if !bytes.len().is_multiple_of(size_of::<T>()) {
         return Err(value_error("invalid array bytes"));
     }
@@ -733,7 +733,7 @@ impl Array {
     }
     #[pyo3(name = "assign")]
     fn py_assign(slf: &Bound<'_, Self>, src: &Bound<'_, PyAny>) -> PyResult<()> {
-        if let Ok(other) = src.downcast::<Array>() {
+        if let Ok(other) = src.cast::<Array>() {
             return graph::copy_bound(slf, other, 0, 0, None);
         }
         graph::outside("host assignment")?;

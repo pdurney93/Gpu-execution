@@ -76,7 +76,7 @@ fn scalar<T: npyz::Deserialize>(ar: &mut Archive, key: &str) -> Result<T> {
 }
 
 fn contains(ar: &Archive, key: &str) -> bool {
-    ar.file_names().any(|name| name == key)
+    ar.index_for_name(key).is_some()
 }
 
 fn check_geometry(geo: &Value, dx: f64, formulation: &str) -> Result<()> {
@@ -614,7 +614,7 @@ mod tests {
             let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
             for i in 0..original.len() {
                 let file = original.by_index(i).unwrap();
-                if file.name() != omitted {
+                if file.name().unwrap() != omitted {
                     writer.raw_copy_file(file).unwrap();
                 }
             }
