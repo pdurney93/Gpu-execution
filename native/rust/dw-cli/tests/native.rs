@@ -174,3 +174,93 @@ fn audit_strip_and_closed_storage_contacts() {
         }
     }
 }
+
+#[test]
+fn device_selection_is_explicit() {
+    let j = run(case("strip").args(["--device", "cpu", "--check"]));
+    assert_eq!(j["device"], "cpu");
+    assert!(j["gpu"].is_null());
+    let out = case("strip")
+        .args(["--device", "unrecognised"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("unknown device"));
+    #[cfg(not(feature = "vulkan"))]
+    {
+        let out = case("strip").args(["--device", "vulkan"]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("--features vulkan"));
+    }
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires an FP64 Vulkan device"]
+fn gpu_profiles_match_mf6_fixture() {
+    let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "vulkan".to_owned());
+    let dir = std::env::temp_dir().join(format!("dw-vulkan-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let output = dir.join("heads.npy");
+    let mut cases = vec![
+        (50, "v-fcg"),
+        (50, "k-fcg"),
+        (50, "v"),
+        (50, "k"),
+        (50, "v-input"),
+    ];
+    if std::env::var("DW_TEST_FULL").as_deref() == Ok("1") {
+        cases.push((1000, "v-fcg"));
+    }
+    for (size, profile) in cases {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tests/fixtures/unconfined_2d/truth_{size}x{size}.npz.lzma"
+        ));
+        let solve = |target: &str| {
+            // The Vulkan loader and adapter selection use the child environment.
+            let j = run(Command::new(env!("CARGO_BIN_EXE_dw"))
+                .arg(&path)
+                .args([
+                    "--device",
+                    target,
+                    "--threads",
+                    "4",
+                    "--cycle",
+                    profile,
+                    "--check",
+                    "--output",
+                ])
+                .arg(&output));
+            let array = NpyFile::new(File::open(&output).unwrap()).unwrap();
+            assert_eq!(array.shape(), &[size, size]);
+            let heads = array.into_vec::<f64>().unwrap();
+            std::fs::remove_file(&output).unwrap();
+            (j, heads)
+        };
+        let (_, cpu) = solve("cpu");
+        let (j, gpu) = solve(&device);
+        let mut max_diff = 0_f64;
+        for (i, (x, y)) in cpu.iter().zip(gpu).enumerate() {
+            let delta = (x - y).abs();
+            assert!(
+                delta < 1e-7,
+                "{size} {profile} cell {i}: CPU {x}, device {y}"
+            );
+            max_diff = max_diff.max(delta);
+        }
+        eprintln!("{size} {profile} max CPU difference {max_diff:e} m, device result {j}");
+        assert_eq!(j["device"], device);
+        assert_eq!(j["gpu"]["precision"], "fp64");
+        assert!(j["gpu"]["batches"].as_u64().unwrap() > 0);
+        assert_eq!(
+            j["gpu"]["systems"].as_u64().unwrap(),
+            1 + j["outer_iterations"].as_u64().unwrap()
+        );
+        assert!(j["max_head_error"].as_f64().unwrap() < 1e-3);
+        assert!(j["max_head_residual"].as_f64().unwrap() <= 1e-6);
+        for field in ["max_cell_ratio", "max_component_ratio", "max_budget_ratio"] {
+            assert!(j[field].as_f64().unwrap() <= 1.);
+        }
+    }
+    std::fs::remove_dir(dir).unwrap();
+}

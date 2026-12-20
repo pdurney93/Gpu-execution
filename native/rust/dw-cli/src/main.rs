@@ -2,6 +2,8 @@
 //! Native 2D confined and unconfined flow driver. No Python interpreter or extension required.
 #![forbid(unsafe_code)]
 
+mod device;
+
 use dw_core::kcycle::{
     unconfined::{valid_head, Conditions, Controls, GeneralHead, Model, Storage},
     CycleKind,
@@ -21,7 +23,7 @@ use zip::ZipArchive;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Archive = ZipArchive<Cursor<Vec<u8>>>;
 const USAGE: &str =
-    "dw MODEL.npz[.lzma] [--threads N] [--cycle v-fcg|v|v-input|k|k-fcg] [--hclose METRES] [--check] [--output HEADS.npy]";
+    "dw MODEL.npz[.lzma] [--device cpu|vulkan|vulkan-software] [--threads N] [--cycle v-fcg|v|v-input|k|k-fcg] [--hclose METRES] [--check] [--output HEADS.npy]";
 const MAX_BYTES: u64 = 4 << 30;
 
 fn open(path: &Path) -> Result<Archive> {
@@ -389,10 +391,12 @@ fn main() -> Result<()> {
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let mut check = false;
     let mut output = None;
+    let mut device = String::from("cpu");
     let mut profile = String::from("v-fcg");
     let mut hclose = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--device" => device = args.next().ok_or(USAGE)?,
             "--threads" => threads = args.next().ok_or(USAGE)?.parse()?,
             "--hclose" => hclose = Some(args.next().ok_or(USAGE)?.parse::<f64>()?),
             "--cycle" => profile = args.next().ok_or(USAGE)?,
@@ -432,6 +436,9 @@ fn main() -> Result<()> {
     let load_s = start.elapsed().as_secs_f64();
     let t = Instant::now();
     let pool = dw_core::worker_pool(threads)?;
+    let mut session = device::Session::open(&device)?;
+    let init_s = t.elapsed().as_secs_f64();
+    let t = Instant::now();
     let keep_heads = check || output.is_some();
     let mut head = Vec::new();
     let mut cell_residual = 0_f64;
@@ -452,12 +459,13 @@ fn main() -> Result<()> {
         });
         let sol = pool
             .install(|| {
-                model.solve_with(
+                model.solve_on(
                     &controls,
                     Conditions {
                         storage,
                         ghb: ghb.as_ref(),
                     },
+                    session.backend(),
                 )
             })
             .map_err(|e| format!("period {} - {e}", p + 1))?;
@@ -529,6 +537,7 @@ fn main() -> Result<()> {
     println!(
         "{}",
         json!({
+            "device":device, "gpu":session.report(), "init_s":init_s,
             "formulation":if controls.confined {"confined"} else {"unconfined"},
             "shape":shape, "threads":threads,"profile":profile,"hclose":controls.hclose,"load_s":load_s,
             "solve_s":solve_s,"check_s":check_s,"write_s":t.elapsed().as_secs_f64(),"total_s":start.elapsed().as_secs_f64(),

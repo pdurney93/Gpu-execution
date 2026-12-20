@@ -1,5 +1,5 @@
 [workspace]
-members = ["dw-core", "dw-cli", "dw-python"]
+members = ["dw-core", "dw-cli", "dw-python", "dw-gpu"]
 default-members = ["dw-core", "dw-cli"]
 resolver = "2"
 
