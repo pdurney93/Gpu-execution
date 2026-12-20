@@ -1033,3 +1033,19 @@ case used 100,003 inputs and 1,741 bins, including a bin of over 36,000
 entries. The GPU build read eight bytes after selector validation, then
 zero bytes and zero dispatches on a cache hit. Invalid keys, invalid
 selectors, version changes and repeated indices were checked separately.
+
+### Four-project comparisons on 9f65216
+
+122 kernel records and 324 output fields passed on CPU and software
+Vulkan at rtol 1e-14 and atol 1e-15. Maximum absolute differences were
+zero and 8.88e-16 respectively. Flood donor compaction used standard mode.
+These are sequence checks, not independent per-kernel validation.
+
+Two test defects surfaced. SHANZ rejection tests assumed zero dispatches
+including validation. They now require zero non-validation dispatches and
+compare all eight mutable outputs with their snapshots. CPU numpy views
+of two mixed-precision flood slope arrays were later overwritten by a
+predictor. Copying at collection changed just those two oracle fields by
+7.45e-9 and 3.73e-9. Both now pass against the correct snapshots. The
+rounding reproducer passed on both targets. The sequence report retains
+failed field names and metrics before raising on a failed comparison.

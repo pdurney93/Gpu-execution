@@ -51,7 +51,7 @@ mask=data(np.arange(n)%2,wp.int32)
 launch(gather_vector,31,delta,packed,ix)
 launch(scatter_vector,31,packed,out,ix)
 launch(masked_copy,n,out,mask,copy,wp.float64(-.125))
-output=dict(rain=rain.numpy(),soil=s_sum.numpy(),sum=r_sum.numpy(),depth=depth.numpy(),peak=peak.numpy(),maxcell=maxcell.numpy(),mixture=con.numpy(),delta=delta.numpy(),cap=cap.numpy(),packed=packed.numpy(),out=out.numpy(),copy=copy.numpy())
+output=dict(rain=rain.numpy().copy(),soil=s_sum.numpy().copy(),sum=r_sum.numpy().copy(),depth=depth.numpy().copy(),peak=peak.numpy().copy(),maxcell=maxcell.numpy().copy(),mixture=con.numpy().copy(),delta=delta.numpy().copy(),cap=cap.numpy().copy(),packed=packed.numpy().copy(),out=out.numpy().copy(),copy=copy.numpy().copy())
 
 from DARCY_WARP_PACKAGE.solvers.npf662_fgmres import masked_axpy,accumulate_correction,RestartState
 for kind in (wp.float32, wp.float64):
@@ -84,25 +84,25 @@ launch(kry.equilibrate_product,n,group,diag,con)
 launch(kry.recover_candidate,n,group,diag,group.equilibrated_residual)
 launch(kry.true_residual,n,group,group.w)
 for name in ["candidate","rhs","solution","residual","equilibrated_residual","physical_direction","w"]:
-    output[name]=getattr(group,name).numpy()
+    output[name]=getattr(group,name).numpy().copy()
 supply=RoutedSupply()
 supply.stage=group.solution
 supply.previous_stage=zeros(n)
 proposal=zeros(n)
 for _ in range(6):
     launch(relax_exchange,n,supply,con,bnd,wp.float64(.375),proposal)
-output["stage"]=supply.previous_stage.numpy()
-output["exchange"]=proposal.numpy()
+output["stage"]=supply.previous_stage.numpy().copy()
+output["exchange"]=proposal.numpy().copy()
 lim=data(rng.uniform(0,1,shape))
 free=data(rng.uniform(0,1,shape))
 for label,dims,method in [("qx",(7,12),apply_limiter_qx_kernel),("qy",(8,11),apply_limiter_qy_kernel)]:
     flux=data(rng.normal(size=dims))
     btype=data(rng.integers(0,4,dims),wp.int32)
     launch(method,dims,flux,lim,free,btype)
-    output[label]=flux.numpy()
+    output[label]=flux.numpy().copy()
 control=data([0.,6.])
 launch(store_cfl_timestep_control_kernel,1,peak,control)
-output["control"]=control.numpy()
+output["control"]=control.numpy().copy()
 from DARCY_WARP_PACKAGE.solvers import npf662_kernels as npf
 H = rng.uniform(-.1,1.1,n)
 H[:8]=[0.,1.e-8,1.e-6,.2,.999999,.99999999,1.,1.25]
@@ -120,7 +120,7 @@ right=data(adj,wp.int32)
 c0=data(rng.uniform(-.1,2.,(n,3)))
 dr0=zeros((n,3))
 launch(npf.confined_right_derivative,n,c0,dr0)
-output["reference_derivative"]=dr0.numpy()
+output["reference_derivative"]=dr0.numpy().copy()
 for count in (0,29):
     rows=data(rng.permutation(n)[:count],wp.int32)
     shape2=(n,3)
@@ -131,7 +131,7 @@ for count in (0,29):
     launch(npf.physical_faces,count or n,head,bottom,types,right,c0,flux,cond,dl,dr,thickness,1,rows)
     launch(npf.storage_terms,count or n,head,prev,bottom,thickness,types,ss,sy,free_rows,rate,tangent,wp.float64(.125),rows)
     for key,field in [("saturated",dense),("flux",flux),("conductance",cond),("left",dl),("right",dr),("storage",rate),("tangent",tangent)]:
-        output[key+str(count)]=field.numpy()
+        output[key+str(count)]=field.numpy().copy()
 from shanz.coupling.local_inertial_lead_in import pack_cells,pack_face,unpack_water,unpack_face
 fx = rng.standard_normal((7,12))
 fy = rng.standard_normal((8,11))
@@ -151,7 +151,7 @@ np.testing.assert_array_equal(unpacked.numpy(),depth.numpy()*(active.numpy()!=0)
 np.testing.assert_array_equal(discharge.numpy(),fx)
 for key,value in [("water",water),("face",face),("inflow",qin),("outflow",qout),("ledger",ledger),
                   ("unpacked",unpacked),("discharge",discharge)]:
-    output[key]=value.numpy()
+    output[key]=value.numpy().copy()
 from DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels import energy_partials, energy_weight
 # The reference CPU implementation uses its width-one path. The
 # replacement folds eight logical lanes over the same 16-cell spans.
@@ -180,7 +180,7 @@ for kind in (wp.float32,wp.float64):
         for metric in ("synchronizations","h2d_bytes","d2h_bytes","allocations"):
             assert before[metric]==after[metric], metric
     for key,value in [("numerator",a),("denominator",b),("alpha",scale)]:
-        output[key+kind.__name__]=value.numpy()
+        output[key+kind.__name__]=value.numpy().copy()
 from floodwarp._transport_core.backend.warp_vector import WarpVectorOps
 # A partial final chunk and a second reduction level, with all three
 # supported storage and accumulation precision combinations.
@@ -241,8 +241,8 @@ state.pressure_old=data(sp)
 state.water_old=zeros(sp.size)
 launch(material_ops.initialize_material_base,4,geo)
 launch(material_ops.prepare_old_storage,sp.size,geo,state)
-output["material_base"]=geo.material_base.numpy()
-output["old_storage"]=state.water_old.numpy()
+output["material_base"]=geo.material_base.numpy().copy()
+output["old_storage"]=state.water_old.numpy().copy()
 wet=sp>=0
 np.testing.assert_allclose(output["old_storage"][wet],(law[ids,0]+law[ids,6]*sp)[wet],rtol=1.e-14,atol=1.e-15)
 # Periodic incidence pairs have cancelling signed fluxes.
@@ -252,7 +252,7 @@ incidence=np.concatenate((face_ids,-np.roll(face_ids,1,axis=0)),axis=1)
 values=data(rng.integers(-32,33,3*cells)/16.)
 resid=zeros(cells)
 launch(balance,cells,data(incidence,wp.int32),values,zeros(cells),zeros(cells),wp.float64(.125),resid)
-output["residual"]=resid.numpy()
+output["residual"]=resid.numpy().copy()
 assert float(output["residual"].sum())==0.
 
 head_values=np.full(cells,.375)
@@ -273,7 +273,7 @@ launch(relax.relax_oscillating_correction,cells,step,old_step,factor,rev,changed
        wp.float64(1.e-7),wp.float64(.5),wp.float64(.15))
 assert changed.numpy()[0]==1
 for name,field in [("previous",old_step),("relaxed",step),("reversing",rev),("factor",factor),("changed",changed)]:
-    output[name]=field.numpy()
+    output[name]=field.numpy().copy()
 ch=route.ChannelData()
 ch.dt=data([.125])
 ch.upstream=data(rng.integers(0,16,cells)/16.)
@@ -284,9 +284,9 @@ launch(route.correct_inlets,cells,inlet,data(rng.integers(-40,32,cells)/16.),tri
 for i in range(3):
     launch(route.count_fallback,1,count)
 assert count.numpy()[0]==3 and min(trial.numpy())==0.
-output["initial_inlet"]=inlet.numpy()
-output["corrected_inlet"]=trial.numpy()
-output["fallback"]=count.numpy()
+output["initial_inlet"]=inlet.numpy().copy()
+output["corrected_inlet"]=trial.numpy().copy()
+output["fallback"]=count.numpy().copy()
 from richardswarp.parflow import kernels as par
 from DARCY_WARP_PACKAGE.physics import sfr_parallel as sfr
 # Closed 4 by 3 by 2 periodic grid with signed incidence and two
@@ -334,8 +334,8 @@ pairs=data(np.array([[0,2],[1,0],[1,3]],dtype=np.int32),wp.vec2i)
 launch(sfr.compose_weights,3,pairs,weights,updated)
 out=zeros(4)
 launch(sfr.upstream_sum,4,data([0,0,1,1,3],wp.int32),data([0,1,2],wp.int32),updated,weights,out)
-output["path_weights"]=updated.numpy()
-output["path_sum"]=out.numpy()
+output["path_weights"]=updated.numpy().copy()
+output["path_sum"]=out.numpy().copy()
 from floodwarp import full_swe_kernels as swe,fv2_kernels as second,fv1_cfl as bounds
 sx,sy=7,5
 ns=sx*sy
@@ -463,7 +463,7 @@ control[0]=2.125
 late=data(control)
 launch(swe.begin_step,1,late,hydrograph,rates,4)
 assert late.numpy()[9]==0.
-output["recession"]=late.numpy()
+output["recession"]=late.numpy().copy()
 # Mixed wet/dry traces, inactive neighbours, open, wall and stage boundaries.
 raster=data((np.arange(ns)%5)*.015625)
 fluid=data(water.copy(),wp.vec3d)
@@ -616,11 +616,16 @@ for shared in [0,1]:
         for pos,bad in [(11,[0,2,1,6,7]),(11,[0,2,3,6,8]),(12,[1,5,2,6,4,0,5]),(12,[1,5,2,6,4,0,7])]:
             invalid=list(inputs)
             invalid[pos]=data(bad,wp.int32)
+            targets=(allocation.stage,allocation.limited,allocation.available,uptake,heads,volumes,failure,capacity)
+            snapshots=[item.numpy().copy() for item in targets]
             before=wp.device_stats(dev)
             try:
                 launch(routing.routed_contact_supply,4,*invalid)
             except ValueError:
-                assert wp.device_stats(dev)["dispatches"]==before["dispatches"]
+                after=wp.device_stats(dev)
+                assert after["dispatches"]-before["dispatches"]==after["validation_dispatches"]-before["validation_dispatches"]
+                for item,expected in zip(targets,snapshots):
+                    np.testing.assert_array_equal(item.numpy().copy(),expected)
             else:
                 raise AssertionError("invalid contact partition accepted")
 from floodwarp import fv2_kernels as recon
@@ -640,7 +645,7 @@ def fv2_reconstruction():
     eps=wp.float64(1.e-8)
     inv=zeros(n)
     launch(recon.inverse_depth,n,q,inv,eps,empty)
-    output["fv2_inverse"]=inv.numpy()
+    output["fv2_inverse"]=inv.numpy().copy()
     for scenario in range(3):
         selected=np.arange(2,n-1,2,dtype=np.int32)[::-1].copy()
         count=n if scenario==0 else len(selected)
@@ -650,7 +655,9 @@ def fv2_reconstruction():
         sx,sy=[wp.zeros(n,dtype=wp.vec4d,device=dev) for _ in range(2)]
         launch(recon.slopes,count,q,inv,flags,bed,active,sx,sy,nx,ny,eps,2,tx,ty,1,int(scenario==2),metrics,rows)
         for direction,value in (("x",sx),("y",sy)):
-            check=value.numpy()
+            # CPU numpy() aliases device storage. Freeze the slopes before
+            # the later predictor reuses both buffers.
+            check=value.numpy().copy()
             assert np.any(check)
             if scenario:
                 assert not np.any(np.delete(check,selected,axis=0))
@@ -679,7 +686,7 @@ def fv2_reconstruction():
                 output[f"predict_{scenario}_{int(fused)}_{label}"]=field.numpy().copy()
         flux=data(np.column_stack((h,-.25*h,h*.5)),wp.vec3d)
         launch(recon.limit_faces,count,flux,data(np.linspace(.2,.8,n)),active,nx-1,ny,0,rows)
-        output[f"limited_{scenario}"]=flux.numpy()
+        output[f"limited_{scenario}"]=flux.numpy().copy()
         from floodwarp.hancock_tiles import CPU_BATCH
         ctrl=np.zeros(20 if scenario==1 else 18)
         ctrl[2]=.02
@@ -855,9 +862,9 @@ def closed_transport():
                data(np.full(n,.4)),data(np.full(n,.25)),data(np.full(n,2.)),conductivity,status)
         np.testing.assert_array_equal(conductivity.numpy(),.5+coord/32.)
         assert not status.numpy()[0]
-        output[f"conductivity_{explicit}"]=conductivity.numpy()
+        output[f"conductivity_{explicit}"]=conductivity.numpy().copy()
     launch(heat._strongest_inflow,n,g,flow)
-    output["inflow_side"]=g.strongest.numpy()
+    output["inflow_side"]=g.strongest.numpy().copy()
     for mode in (0,1):
         g.mf6=mode
         terms=wp.empty(m,dtype=wp.vec3d,device=dev)
@@ -869,14 +876,14 @@ def closed_transport():
         assert np.any(defect.numpy()) and np.any(action.numpy())
         assert abs(defect.numpy().sum())<1.e-14 and abs(action.numpy().sum())<1.e-14
         for name,field in (("terms",terms),("residual",defect),("jacobian",action),("correction",update)):
-            output[f"heat_{mode}_{name}"]=field.numpy()
+            output[f"heat_{mode}_{name}"]=field.numpy().copy()
 
     c=data(0.75+coord/16.)
     w=data(np.full(n,1.5))
     dm=data((coord-2.)/64.)
     dc=zeros(n)
     launch(transport._concentration,n,c,w,g.active,dm,delta,dc)
-    output["delta_concentration"]=dc.numpy()
+    output["delta_concentration"]=dc.numpy().copy()
     for muscl in (0,1):
         df,dr,scaled,step,blend,gradient,loss=zeros(m),zeros(n),zeros(m),zeros(n),zeros(n),zeros(n),zeros(n)
         launch(transport._flux,m,c,data(np.tile([.0625,0.,0.],(n,1))),data(np.ones((n,3))),
@@ -896,7 +903,7 @@ def closed_transport():
         assert abs(step.numpy().sum()-dm.numpy().sum())<1.e-14
         for name,field in (("flux",df),("factor",dr),("scaled",scaled),("step",step),
                            ("blend",blend),("gradient",gradient),("loss",loss)):
-            output[f"solute_{muscl}_{name}"]=field.numpy()
+            output[f"solute_{muscl}_{name}"]=field.numpy().copy()
 closed_transport()
 
 def aquifer_exchange():
@@ -943,7 +950,7 @@ def aquifer_exchange():
     incoming,outgoing=[a.numpy() for a in balances[:2]]
     assert np.any(incoming>0.) and np.any(outgoing>0.)
     np.testing.assert_allclose(history.numpy().sum(axis=0),outgoing-incoming,rtol=0.,atol=3.e-16)
-    output.update(exchange_in=incoming,exchange_out=outgoing,exchange_segments=history.numpy(),
+    output.update(exchange_in=incoming,exchange_out=outgoing,exchange_segments=history.numpy().copy(),
                   aquifer_previous=budget.previous.numpy(),**budget.fields())
 aquifer_exchange()
 
@@ -954,20 +961,26 @@ else:
     ref = np.load(oracle)
     assert set(ref.files) == set(output)
     metrics = {}
+    failures = []
     for key, y in output.items():
         diff = y - ref[key]
         norm = float(np.linalg.norm(ref[key]))
         metrics[key] = dict(max_abs=float(np.abs(diff).max()),
             rms=float(np.mean(diff**2)**.5),
             relative_l2=float(np.linalg.norm(diff))/norm if norm else None)
-        np.testing.assert_allclose(y,ref[key],rtol=1e-14,atol=1e-15)
+        try:
+            np.testing.assert_allclose(y,ref[key],rtol=1e-14,atol=1e-15,err_msg=key)
+        except AssertionError:
+            failures.append(key)
+            print("differential failure", key, y.dtype, metrics[key], flush=True)
     observed=wp.stop_kernel_trace()
     result = dict(device=dev,metrics=metrics,counters=wp.device_stats(dev))
     assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
-    result.update(scenario="cross_project",level="sequence",scope="field comparison after kernel sequences",validated=True,trace=observed)
+    result.update(scenario="cross_project",level="sequence",scope="field comparison after kernel sequences",validated=not failures,failed_fields=failures,trace=observed)
     with open(report,"w") as f:
         json.dump(result,f,indent=2,sort_keys=True)
-    print(json.dumps(result,sort_keys=True))
+    assert not failures, failures
+    print(dev, len(observed), "kernel records,", len(metrics), "field comparisons passed")
 "#;
 
 fn root(name: &str) -> PathBuf {

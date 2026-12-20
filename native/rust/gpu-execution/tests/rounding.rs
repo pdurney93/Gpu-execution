@@ -27,8 +27,31 @@ def accurate(terms:wp.array(dtype=wp.float64), count:int, sums:wp.array(dtype=wp
 "#
 );
 
+warp_source!(
+    rounded_scale,
+    r#"
+@wp.kernel
+def rounded_scale(x:wp.array(dtype=wp.vec2f),scale:wp.array(dtype=wp.float32),offset:wp.array(dtype=wp.vec2f),out:wp.array(dtype=wp.vec2f)):
+    i=wp.tid()
+    product=x[i]*scale[i]
+    out[i]=product-offset[i]
+"#
+);
+
 fn exercise(target: Target) -> Result<()> {
     let d = Device::open(target)?;
+    let base = 1.0f32 + 2.0f32.powi(-12);
+    let rounded = base * base;
+    let mut out = d.empty(2)?;
+    rounded_scale(
+        &d,
+        1,
+        &d.upload(&[base, -base])?,
+        &d.upload(&[base])?,
+        &d.upload(&[rounded, -rounded])?,
+        &mut out,
+    )?;
+    assert_eq!(out.read()?, [0.0, 0.0]);
     let mut terms = vec![1.; 256];
     let mut y = d.zeros(1)?;
     let mut p = d.zeros(2)?;
