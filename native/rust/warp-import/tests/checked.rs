@@ -240,6 +240,12 @@ def unpack(word:wp.uint32):
     return int(word >> wp.uint32(28)), int(word & wp.uint32(268435455))
 
 @wp.kernel
+def bitset(indices:wp.array(dtype=wp.int32), words:wp.array(dtype=wp.uint32)):
+    i=wp.tid()
+    k=indices[i]
+    wp.atomic_or(words,k//32,wp.uint32(1)<<wp.uint32(k%32))
+
+@wp.kernel
 def packed_words(words:wp.array(dtype=wp.uint32),indices:wp.array(dtype=int),
                  high:wp.array(dtype=int),roundtrip:wp.array(dtype=wp.uint32)):
     i=wp.tid()
@@ -1224,6 +1230,17 @@ words=wp.array(original,dtype=wp.uint32)
 high=wp.zeros(n,dtype=wp.int32)
 roundtrip=wp.zeros_like(words)
 wp.launch(packed_words,n,inputs=[words,rev,high,roundtrip])
+masks=wp.array(np.array([0,2147483648,33],np.uint32),dtype=wp.uint32)
+marks=wp.array(np.array([31,0,63,32,65,31,33]*47,np.int32),dtype=wp.int32)
+wp.launch(bitset,marks.size,inputs=[marks,masks])
+np.testing.assert_array_equal(masks.numpy(),[2147483649,2147483651,35])
+try:
+    wp.launch(bitset,2,inputs=[wp.array([30,96],dtype=wp.int32),masks])
+    raise AssertionError("out of bounds atomic accepted")
+except ValueError as exc:
+    assert "index" in str(exc),exc
+np.testing.assert_array_equal(masks.numpy(),[2147483649,2147483651,35])
+
 assert packed_words.execution_mode in ("standard","checked_parallel")
 np.testing.assert_array_equal(high.numpy(),(original >> 28)[::-1])
 np.testing.assert_array_equal(roundtrip.numpy(),original[::-1])

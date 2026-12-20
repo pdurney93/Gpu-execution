@@ -1397,6 +1397,12 @@ impl<'a> Compiler<'a> {
             &mut FieldCache::new(),
             0,
         )?;
+        // A kernel can retain a common signature while using only a subset
+        // of the records. Keep host arity and all original argument indices.
+        // A forwarded or otherwise referenced record must still resolve.
+        if used.is_empty() && !compaction::uses(stmts).contains_key(owner) {
+            return Ok(Vec::new());
+        }
         let mut args = Vec::new();
         let record = Record {
             owner: owner.into(),

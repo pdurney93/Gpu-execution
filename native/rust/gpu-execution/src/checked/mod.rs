@@ -118,6 +118,7 @@ fn dispatch(
             }
             Binding::Input(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
             Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
+            Binding::AtomicBits(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
         };
         if plan.folds[index] && shape[7] != 0 {
@@ -161,8 +162,8 @@ fn dispatch(
             Binding::Input(..) if header[3] == 0 => {
                 header[0] = size(&mut source_len, header[1] as usize)?;
             }
-            Binding::Atomic(x, _) => {
-                header[2] = size(&mut tag_len, x.len())?;
+            Binding::Atomic(..) | Binding::AtomicBits(..) => {
+                header[2] = size(&mut tag_len, header[1] as usize)?;
                 header[3] = 2;
             }
             _ => {}
@@ -189,6 +190,7 @@ fn dispatch(
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out),
+            Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
         }
     }
@@ -214,6 +216,7 @@ fn dispatch(
         let out = header[2] as usize;
         match arg {
             Binding::Update(x, _, _) => x.commit(&staged, out),
+            Binding::AtomicBits(x, _) => x.copy_words(&tags, 0, out, x.len())?,
             Binding::Atomic(x, _) => x.copy_from(&tags, 0, out, x.len())?,
             _ => {}
         }

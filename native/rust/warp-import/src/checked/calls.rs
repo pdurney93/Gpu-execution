@@ -350,7 +350,7 @@ impl Builder {
                 ("f64", "atomic_max") => Code::F_ATOMIC_MAX,
                 ("f64", "atomic_min") => Code::F_ATOMIC_MIN,
                 ("i32", "atomic_add") => Code::I_ATOMIC_ADD,
-                ("i32", "atomic_or") => Code::I_ATOMIC_OR,
+                ("i32" | "u32", "atomic_or") => Code::I_ATOMIC_OR,
                 ("i32", "atomic_max") => Code::I_ATOMIC_MAX,
                 _ => return Err(format!("unsupported checked {} {op}", output.ty)),
             };

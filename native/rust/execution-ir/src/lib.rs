@@ -12,6 +12,8 @@ pub enum Access {
     Input,
     Update,
     AtomicI32,
+    /// Unsigned mask, accessed only by bitwise OR.
+    AtomicBits,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layout {
@@ -179,7 +181,13 @@ pub fn verify(
                 d < registers
                     && match op {
                         BOUNDS | SIZE => b < layout.rank,
-                        LOAD => b < registers && layout.access != Access::AtomicI32,
+                        LOAD => {
+                            b < registers && matches!(layout.access, Access::Update | Access::Input)
+                        }
+                        I_ATOMIC_OR => {
+                            b < registers
+                                && matches!(layout.access, Access::AtomicI32 | Access::AtomicBits)
+                        }
                         STORE => b < registers && layout.access == Access::Update,
                         F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                             b < registers && layout.access == Access::Update
@@ -219,6 +227,11 @@ mod tests {
                 width: 1,
                 access: Access::AtomicI32,
             },
+            Layout {
+                rank: 1,
+                width: 1,
+                access: Access::AtomicBits,
+            },
         ];
         for invalid in [
             [STORE, 0, 0, 0],
@@ -226,6 +239,10 @@ mod tests {
             [SIZE, 1, 1, 0],
             [LOAD, 0, 2, 1],
             [LOAD, 0, 3, 0],
+            [STORE, 0, 3, 0],
+            [I_ATOMIC_ADD, 0, 3, 0],
+            [I_ATOMIC_MAX, 0, 3, 0],
+            [LOAD, 0, 4, 0],
             [I_ATOMIC_ADD, 0, 0, 0],
             [MOV, 2, 1, 0],
             [JUMP, 3, 0, 0],

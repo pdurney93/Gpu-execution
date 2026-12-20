@@ -462,6 +462,7 @@ impl Builder {
                     continue;
                 }
                 Access::Update => format!("Update(v_{id},{},{})", a.rank, a.width),
+                Access::AtomicBits => format!("AtomicBits(v_{id},{})", a.rank),
                 Access::AtomicI32 => format!("Atomic(v_{id},{})", a.rank),
             };
             write!(bindings, "gpu_execution::checked::Binding::{binding},").unwrap();

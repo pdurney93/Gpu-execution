@@ -53,7 +53,10 @@ impl Builder {
         self.calc(Code::I_ADD, base, offset)
     }
     fn load(&mut self, a: Array, index: Number) -> Result<Number> {
-        if self.storage[a.slot as usize].access == Access::AtomicI32 {
+        if matches!(
+            self.storage[a.slot as usize].access,
+            Access::AtomicI32 | Access::AtomicBits
+        ) {
             return Err("atomic target also read".into());
         }
         self.loaded.insert(a.slot);
@@ -72,7 +75,7 @@ impl Builder {
             ));
         }
         let spec = &mut self.storage[a.slot as usize];
-        if spec.access == Access::AtomicI32 {
+        if matches!(spec.access, Access::AtomicI32 | Access::AtomicBits) {
             return Err("atomic target also assigned".into());
         }
         spec.access = Access::Update;
@@ -102,17 +105,25 @@ impl Builder {
             }
             return Ok(());
         }
-        if a.ty != "i32"
+        let mask = a.ty == "u32" && op == Code::I_ATOMIC_OR;
+        if (a.ty != "i32" && !mask)
             || execution_ir::floating_atomic(op as u32)
             || a.width != 1
-            || x.shape != Shape::scalar("i32")
+            || x.shape != Shape::scalar(a.ty)
             || self.loaded.contains(&a.slot)
             || spec.access == Access::Update
         {
             return Err("expected an isolated int32 atomic target".into());
         }
-        spec.access = Access::AtomicI32;
-        self.emit(op, x.base, a.slot, at.base);
+        spec.access = if mask {
+            Access::AtomicBits
+        } else {
+            Access::AtomicI32
+        };
+        // The evaluator's atomic bank holds i32 words. Map the high
+        // half to its signed representation before entering the bank.
+        let bits = self.cast("i32", x)?;
+        self.emit(op, bits.base, a.slot, at.base);
         Ok(())
     }
     fn lane(&mut self, v: Number, indices: &[Number]) -> Result<Number> {

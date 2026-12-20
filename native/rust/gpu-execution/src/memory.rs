@@ -312,6 +312,23 @@ impl<T: Element> Buffer<T> {
         src_offset: usize,
         count: usize,
     ) -> Result<()> {
+        self.copy_same_layout(src, dst_offset, src_offset, count, <[T]>::copy_from_slice)
+    }
+
+    // Only called for identical types or i32/u32 bit patterns. The
+    // resident copy shader sees equal strides and alignment. No
+    // floating-point conversion or reinterpretation of host references.
+    fn copy_same_layout<U: Element>(
+        &mut self,
+        src: &Buffer<U>,
+        dst_offset: usize,
+        src_offset: usize,
+        count: usize,
+        host_copy: impl FnOnce(&mut [T], &[U]),
+    ) -> Result<()> {
+        const {
+            assert!(size_of::<T>() == size_of::<U>() && align_of::<T>() == align_of::<U>());
+        }
         if !Arc::ptr_eq(&self.owner.0, &src.owner.0) {
             return Err("different device sessions".into());
         }
@@ -327,8 +344,10 @@ impl<T: Element> Buffer<T> {
         }
         self.invalidate();
         match (&mut self.storage, &src.storage) {
-            (Storage::Cpu(d), Storage::Cpu(s)) => d[dst_offset..dst_offset + count]
-                .copy_from_slice(&s[src_offset..src_offset + count]),
+            (Storage::Cpu(d), Storage::Cpu(s)) => host_copy(
+                &mut d[dst_offset..dst_offset + count],
+                &s[src_offset..src_offset + count],
+            ),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             (Storage::Gpu(d), Storage::Gpu(s)) => {
                 T::dispatch_copy(
@@ -796,3 +815,26 @@ impl Buffer<i32> {
         Ok(())
     }
 }
+
+macro_rules! copy_words {
+    ($dst:ty, $src:ty) => {
+        impl Buffer<$dst> {
+            pub(crate) fn copy_words(
+                &mut self,
+                src: &Buffer<$src>,
+                dst_base: usize,
+                src_base: usize,
+                len: usize,
+            ) -> Result<()> {
+                fn host_copy(dst: &mut [$dst], src: &[$src]) {
+                    for (target, &value) in dst.iter_mut().zip(src) {
+                        *target = value as $dst;
+                    }
+                }
+                self.copy_same_layout(src, dst_base, src_base, len, host_copy)
+            }
+        }
+    };
+}
+copy_words!(i32, u32);
+copy_words!(u32, i32);

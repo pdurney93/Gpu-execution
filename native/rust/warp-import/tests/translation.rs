@@ -835,3 +835,24 @@ def apply(a:wp.array(dtype=wp.int32),out:wp.array(dtype=wp.float64)):
         assert!(translate(&value, "apply").is_err());
     }
 }
+
+#[test]
+fn unused_struct_parameters_retain_host_positions() {
+    let code = r#"
+import warp as wp
+@wp.struct
+class Params:
+    a:wp.array(dtype=wp.float64)
+@wp.kernel
+def setup(p:Params, q:Params, out:Params):
+    i=wp.tid()
+    out.a[i]=wp.float64(1.0)
+"#;
+    let setup = translate(code, "setup").unwrap();
+    assert_eq!(setup.arity, 3);
+    assert_eq!(setup.arguments.len(), 1);
+    assert_eq!(setup.arguments[0].position, 2);
+    for invalid in ["p", "unknown(q)", "p.missing[i]"] {
+        assert!(translate(&code.replace("wp.float64(1.0)", invalid), "setup").is_err());
+    }
+}

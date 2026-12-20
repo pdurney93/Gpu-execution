@@ -2218,3 +2218,18 @@ absolute differences were zero on Rust CPU and 1.67e-15 on Mesa. The
 original maximum compartment residual of 1.043e-6 was reproduced.
 All three kernel definitions ran in checked parallel mode. This is
 sequence evidence, separate from a full watershed run.
+
+### Unsigned repair masks and structure signatures
+
+Checked uint32 OR uses the same resident 32-bit atomic bank with a
+bit-preserving copy. Restrict the new binding to OR, reject mixed reads
+and writes and commit only on success. Checked tests exercise bit 31,
+329 colliding updates and failure rollback. Unused structure
+arguments can retain their host positions without binding fields.
+Added public enum variants Access::AtomicBits and Binding::AtomicBits,
+which may require updates to exhaustive matches.
+
+All 115 selected terrain definitions translated in a combined extension.
+The original cached vs uncached face and Jacobian test passed on Warp
+CPU. Rust CPU encountered the checked instruction bound in the second
+packed search. No numerical pass claimed for this case.

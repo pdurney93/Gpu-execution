@@ -143,6 +143,7 @@ pub enum Binding<'a> {
     Alias(u32, u32),
     Update(&'a mut dyn Array, u32, u32),
     Atomic(&'a mut Buffer<i32>, u32),
+    AtomicBits(&'a mut Buffer<u32>, u32),
 }
 impl Binding<'_> {
     pub(super) fn layout(&self) -> Layout {
@@ -161,6 +162,11 @@ impl Binding<'_> {
                 rank: *rank,
                 width: *width,
                 access: Access::Update,
+            },
+            Self::AtomicBits(_, rank) => Layout {
+                rank: *rank,
+                width: 1,
+                access: Access::AtomicBits,
             },
             Self::Atomic(_, rank) => Layout {
                 rank: *rank,
