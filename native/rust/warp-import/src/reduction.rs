@@ -279,6 +279,7 @@ impl Compiler<'_> {
             return None;
         }
         let mut fast = Compiler {
+            fixed_generic: self.fixed_generic,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,

@@ -86,6 +86,9 @@ Use trusted projects for differential tests.
   can register a kernel and return a named typed array overload. Other
   overloads, dynamic Python decorators and reverse-mode differentiation
   can require additional support.
+* Untyped float array parameters are specialized for both FP64 and FP32
+  when supported. If only one dtype compiles safely, the generated ABI
+  fixes that dtype and rejects a different buffer at launch.
 * A top-level vector argument is passed by value. The Python binding
   accepts a vector or a flat scalar sequence of the declared width.
   Command edits validate each component. Capture freezes all components.
@@ -388,3 +391,14 @@ command edits and replay reject hazardous overlaps for which no such
 version is available, including partial overlaps. Multiple simultaneous
 read-after-write aliases require separate support. Checked programs have
 their own shared storage and conflict checks.
+
+
+### Two-dimensional water receipts
+
+With the original DarcyWarp tests and both interpreters configured, run
+`cargo test --locked -p warp-import --test production -- --ignored groundwater_receipts`.
+The report distinguishes solver launches, host-only storage controls and
+host solves using only device fills or copies. It preserves the upstream
+assertions and compares per-step heads, package rates, face transfers,
+storage, geometry, time intervals and cell residuals with Warp CPU.
+The FAS scenario exercises an experimental upstream solver.

@@ -88,6 +88,16 @@ print(json.dumps(result,sort_keys=True))
 #[test]
 #[ignore = "requires a trusted external DarcyWarp dev checkout and a separate Warp CPU reference"]
 fn groundwater_solves() {
+    verify(false);
+}
+
+#[test]
+#[ignore = "requires the original DarcyWarp water receipt suite and a separate Warp CPU reference"]
+fn groundwater_receipts() {
+    verify(true);
+}
+
+fn verify(receipts: bool) {
     let repo = fs::canonicalize(env::var("DARCYWARP_ROOT").unwrap()).unwrap();
     let output = env::var("WARP_RESULTS").unwrap_or_else(default_output);
     fs::create_dir_all(&output).unwrap();
@@ -99,7 +109,11 @@ fn groundwater_solves() {
     let python = env::var_os("WARP_TEST_PYTHON").unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
-    let module = output.join("extension");
+    let module = output.join(if receipts {
+        "receipts-extension"
+    } else {
+        "extension"
+    });
     let start = Instant::now();
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
     build
@@ -110,6 +124,18 @@ fn groundwater_solves() {
         .env("WARP_FLOAT", "f64")
         .env("WARP_CHECKED", "1")
         .env("WARP_ORDERED", "0");
+    if receipts {
+        for file in [
+            "nonlinear/kernels.py",
+            "solvers/newton_kernels.py",
+            "solvers/fas_kernels.py",
+            "solvers/face_kernels_f64.py",
+            "solvers/face_transient_f64.py",
+            "physics/sfr_kernels.py",
+        ] {
+            build.arg("--also").arg(source.parent().unwrap().join(file));
+        }
+    }
     if !cfg!(debug_assertions) {
         build.arg("--release");
     }
@@ -118,6 +144,36 @@ fn groundwater_solves() {
         "extension build including translation {:.3}s",
         start.elapsed().as_secs_f64()
     );
+    if receipts {
+        let mut targets = vec![
+            (&oracle, "reference", vec![&repo]),
+            (&python, "cpu", vec![&module, &repo]),
+        ];
+        if device != "cpu" {
+            targets.push((&python, &device, vec![&module, &repo]));
+        }
+        for (interpreter, label, imports) in targets {
+            let status = Command::new(interpreter)
+                .args([
+                    "-B",
+                    "-c",
+                    include_str!("../../../tests/receipts.py"),
+                    label,
+                ])
+                .arg(&output)
+                .env("DARCYWARP_ROOT", &repo)
+                .env("PYTHONPATH", env::join_paths(imports).unwrap())
+                .env(
+                    "GPU_EXECUTION_DEVICE",
+                    if label == "reference" { "cpu" } else { label },
+                )
+                .current_dir(&output)
+                .status()
+                .unwrap();
+            assert!(status.success(), "receipt comparison failed on {label}");
+        }
+        return;
+    }
     for solver in [
         "confined_pcg",
         "confined_kcycle",

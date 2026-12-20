@@ -549,6 +549,7 @@ struct Compiler<'a> {
     bypass: Option<String>,
     exclude: Option<String>,
     single_precision: bool,
+    fixed_generic: Option<Ty>,
     loop_depth: usize,
     symbols: Option<&'a Symbols<'a>>,
     depth: u8,
@@ -697,11 +698,36 @@ impl Compiler<'_> {
         code
     }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        // Prefer a shared ABI covering both precisions, including checked
+        // lowering. An untyped Warp array may still have exactly one legal
+        // specialization, for example a store of an explicit FP64 value.
+        let result = self.lower(f);
+        if result.is_err() && self.generic.is_some() {
+            for ty in ["f64", "f32"] {
+                let mut fixed = Compiler {
+                    fixed_generic: Some(ty),
+                    symbols: self.symbols,
+                    lines: self.lines,
+                    alias: self.alias,
+                    constants: self.constants.clone(),
+                    allow_checked: self.allow_checked,
+                    allow_ordered: self.allow_ordered,
+                    ..Default::default()
+                };
+                if let Ok(translation) = fixed.lower(f) {
+                    return Ok(translation);
+                }
+            }
+        }
+        result
+    }
+    fn lower(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let direct = self.direct(f);
         if !self.allow_checked || direct.is_ok() {
             return direct;
         }
         let mut checked = Compiler {
+            fixed_generic: self.fixed_generic,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -722,6 +748,7 @@ impl Compiler<'_> {
         let primary = self.precisions(f);
         if primary.is_err() {
             let mut grouped = Compiler {
+                fixed_generic: self.fixed_generic,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -736,6 +763,7 @@ impl Compiler<'_> {
         }
         if primary.is_err() && serial::candidate(f) {
             let mut control = Compiler {
+                fixed_generic: self.fixed_generic,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -758,6 +786,7 @@ impl Compiler<'_> {
             return primary;
         }
         let mut alternative = Compiler {
+            fixed_generic: self.fixed_generic,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -1071,6 +1100,7 @@ impl Compiler<'_> {
             // helper effects. Re-lower returns as item-local exits for the loop.
             // Retain the materialized tree if that control flow is unsupported.
             let mut fused = Compiler {
+                fixed_generic: self.fixed_generic,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,

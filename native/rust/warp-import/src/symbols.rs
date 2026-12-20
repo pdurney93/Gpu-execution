@@ -1146,10 +1146,12 @@ impl<'a> Compiler<'a> {
             if field.is_some() {
                 return Err("struct array fields require explicit dtypes".into());
             }
-            if self.generic.is_none() {
-                self.generic = Some(position);
+            if let Some(fixed) = self.fixed_generic {
+                ty = fixed;
+            } else {
+                self.generic.get_or_insert(position);
+                ty = if self.single_precision { "f32" } else { "f64" };
             }
-            ty = if self.single_precision { "f32" } else { "f64" };
         }
         if width > 1 {
             if ndim == 0 {

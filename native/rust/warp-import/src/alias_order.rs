@@ -105,6 +105,7 @@ impl Compiler<'_> {
                     && main.aliases.len() < 4
                 {
                     let mut alternate = Compiler {
+                        fixed_generic: self.fixed_generic,
                         symbols: self.symbols,
                         lines: self.lines,
                         constants: self.constants.clone(),

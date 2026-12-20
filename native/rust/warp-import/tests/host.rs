@@ -1074,6 +1074,25 @@ def rejected_edit(method,*args):
         return
     raise AssertionError("accepted incompatible command parameters")
 
+@wp.kernel
+def write_double(dst:wp.array(ndim=1)):
+    i=wp.tid()
+    dst[i]=wp.float64(2.)
+
+@wp.kernel
+def write_single(dst:wp.array(ndim=1)):
+    i=wp.tid()
+    dst[i]=wp.float32(3.)
+
+for writer,dtype,wrong,expected in ((write_double,wp.float64,wp.float32,2.),
+                                    (write_single,wp.float32,wp.float64,3.)):
+    valid=wp.zeros(2,dtype=dtype)
+    invalid=wp.zeros(2,dtype=wrong)
+    wp.launch(writer,2,inputs=[valid])
+    np.testing.assert_array_equal(valid.numpy(),[expected,expected])
+    rejected_edit(wp.launch,writer,2,[invalid])
+    np.testing.assert_array_equal(invalid.numpy(),[0.,0.])
+
 @wp.struct
 class OptionalTable:
     enabled:int

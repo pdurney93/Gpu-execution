@@ -2036,3 +2036,15 @@ on the active path. The 63-kernel host tests passed on CPU and Mesa.
 All three mobile-geometry subtests from DarcyWarp now passed their
 original assertions on Warp CPU, Rust CPU and Mesa, including the
 transient semismooth Newton river case with retained storage and fluxes.
+
+### Precision-specific generic arrays and receipt coverage
+
+Keep the existing dual-precision ABI when possible. Otherwise try each
+fixed generic dtype with the usual safety checks. The bridge rejects
+incompatible buffers. A 106-definition DarcyWarp subset gained five
+translations, including the face storage operator. CPU and software
+Vulkan passed the 65-kernel host suite and all 14 original 2D water
+receipt assertions. The expanded production test also compares every
+numeric receipt array and package rate with Warp CPU. Two cases have
+no kernel traffic, three only fill or copy. Keep those controls separate
+from the nine solver paths, which include upstream experimental FAS.
