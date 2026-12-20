@@ -457,7 +457,7 @@ impl Builder {
         }
         let (params, inputs) = wrapper_args(args);
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\nstatic PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(

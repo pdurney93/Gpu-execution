@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use gpu_execution::{
-    checked::{execute, op::*, Binding},
+    checked::{execute, op::*, Binding, Program},
     Device, Result, Target,
 };
 
@@ -435,8 +435,135 @@ fn retained_inputs(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn verified_replay(d: &Device) -> Result<()> {
+    // The code uses different parts of the program on successive runs.
+    let code = [
+        [TID, 0, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [LOAD, 2, 0, 1],
+        [BRANCH_ZERO, 6, 2, 0],
+        [LOAD, 3, 1, 0],
+        [ADD, 2, 3, 2],
+        [STORE, 2, 2, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let p = Program::new(4, &code, &[0.]);
+    let mut out = d.upload(&[-1.; 17])?;
+    let a = d.upload(&[4.; 17])?;
+    let short = d.upload(&[5.; 16])?;
+    // A bad first request fails verification and cannot fix a signature.
+    assert!(p
+        .execute(
+            d,
+            17,
+            &mut [
+                Binding::Scalar(0.),
+                Binding::Input(&a, 1, 1),
+                Binding::Input(&out, 1, 1)
+            ]
+        )
+        .is_err());
+    p.execute(
+        d,
+        17,
+        &mut [
+            Binding::Scalar(0.),
+            Binding::Input(&short, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+        ],
+    )?;
+    assert_eq!(out.read()?, [0.; 17]);
+    for (rank, width) in [(1, 2), (2, 1)] {
+        let msg = p
+            .execute(
+                d,
+                17,
+                &mut [
+                    Binding::Scalar(0.),
+                    Binding::Input(&a, rank, width),
+                    Binding::Update(&mut out, 1, 1),
+                ],
+            )
+            .unwrap_err();
+        assert!(msg.contains("binding 1"), "{msg}");
+    }
+    assert!(p
+        .execute(
+            d,
+            17,
+            &mut [
+                Binding::Scalar(0.),
+                Binding::Input(&a, 1, 1),
+                Binding::Input(&out, 1, 1)
+            ]
+        )
+        .unwrap_err()
+        .contains("binding 2"));
+    assert!(p.execute(d, 1, &mut []).unwrap_err().contains("count"));
+    let foreign = Device::cpu().upload(&[3.; 17])?;
+    assert!(p
+        .execute(
+            d,
+            17,
+            &mut [
+                Binding::Scalar(2.),
+                Binding::Input(&foreign, 1, 1),
+                Binding::Update(&mut out, 1, 1)
+            ]
+        )
+        .is_err());
+    assert!(p
+        .execute(
+            d,
+            17,
+            &mut [
+                Binding::Scalar(2.),
+                Binding::Input(&short, 1, 1),
+                Binding::Update(&mut out, 1, 1)
+            ]
+        )
+        .unwrap_err()
+        .contains("index"));
+    assert!(p
+        .execute_with_aliases(
+            d,
+            17,
+            &mut [
+                Binding::Scalar(2.),
+                Binding::Input(&short, 1, 1),
+                Binding::Update(&mut out, 1, 1)
+            ],
+            &[(1, 2)]
+        )
+        .is_err());
+    assert_eq!(out.read()?, [0.; 17]);
+    p.execute(
+        d,
+        16,
+        &mut [
+            Binding::Scalar(2.),
+            Binding::Input(&short, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+        ],
+    )?;
+    assert_eq!(&out.read()?[..16], &[7.; 16]);
+    p.execute(
+        d,
+        17,
+        &mut [
+            Binding::Scalar(-3.),
+            Binding::Input(&a, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+        ],
+    )?;
+    assert_eq!(out.read()?, [1.; 17]);
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
     retained_inputs(d)?;
+    verified_replay(d)?;
     bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;

@@ -1796,3 +1796,20 @@ Volume cases included truncated, exact and padded launches. Thirteen
 invalid mapping mutations failed standard translation. The FP64 3D face
 module now translates 7/10 definitions in standard mode, including both
 the masked dot partials and the head residual norm.
+
+### Reusable checked programs
+
+Generated code now retains the immutable instruction and literal slices
+in a Rust `checked::Program`. Validate every instruction on first use and
+cache the verified argument layouts and floating reduction destinations
+with the program. Publication is thread-safe. Every caller still checks
+the layout, shapes, device, aliases, scalar values and dynamic accesses.
+The raw slice API constructs a fresh program, so mutating a slice between
+calls cannot leave a stale proof.
+
+Rust CPU and software Vulkan replay tests rejected incompatible ranks,
+record widths, argument counts, storage permissions, devices, short
+arrays and invalid overlapping bindings. A failed first verification
+did not block a later valid request. The 28-kernel generated extension
+passed on CPU. The registers example now has `reverify` and `retained`
+modes for the same guarded program with 32,768 conditional additions.

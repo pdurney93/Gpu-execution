@@ -5,6 +5,8 @@ use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod machine;
 mod packets;
+mod program;
+pub use program::Program;
 mod storage;
 pub use execution_ir::op;
 pub use storage::Binding;
@@ -45,22 +47,26 @@ pub fn execute_with_aliases(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
 ) -> Result<()> {
+    Program::new(registers, code, constants).execute_with_aliases(device, n, bindings, aliases)
+}
+fn dispatch(
+    program: &Program<'_>,
+    device: &Device,
+    n: usize,
+    bindings: &mut [Binding<'_>],
+    aliases: &[(usize, usize)],
+) -> Result<()> {
     crate::launch_size(&[n])?;
     // One-based worker IDs share the tag array with reduction kinds.
     // A window bounds register offsets, but owners span the entire launch.
     if n >= execution_ir::MAXIMUM as usize {
         return Err("checked launch exceeds the ownership tag range".into());
     }
-    let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
-    execution_ir::verify(code, registers, constants.len(), &layouts)?;
+    let plan = program.verify(bindings)?;
+    let layouts = &plan.layouts;
+    let (registers, code, constants) = (program.registers, program.code, program.constants);
     device.require(true, 7)?;
-    let mut folds = std::collections::BTreeSet::new();
-    for instruction in code.as_chunks::<{ execution_ir::WORDS }>().0 {
-        if execution_ir::floating_atomic(instruction[0]) {
-            folds.insert(instruction[2] as usize);
-        }
-    }
-    let extra = if folds.is_empty() {
+    let extra = if !plan.packets {
         0
     } else {
         1 + 2 * execution_ir::PACKET
@@ -74,7 +80,7 @@ pub fn execute_with_aliases(
     let mut register_count = active
         .checked_mul(registers as usize + 1)
         .ok_or("register size overflow")?;
-    let packet = if folds.is_empty() {
+    let packet = if !plan.packets {
         0
     } else {
         let base = register_count;
@@ -97,7 +103,7 @@ pub fn execute_with_aliases(
     let mut scalar = constants.len();
     let mut staged_len = 0;
     let mut table = Vec::with_capacity(bindings.len() * HEADER);
-    for (index, (arg, spec)) in bindings.iter().zip(&layouts).enumerate() {
+    for (index, (arg, spec)) in bindings.iter().zip(layouts).enumerate() {
         let mut shape = match arg {
             Binding::Scalar(_) => {
                 let offset = size(&mut scalar, 1)?;
@@ -108,7 +114,7 @@ pub fn execute_with_aliases(
             Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
         };
-        if folds.contains(&index) && shape[7] != 0 {
+        if plan.folds[index] && shape[7] != 0 {
             return Err("floating reductions need FP64 storage".into());
         }
         if spec.access != Access::AtomicI32 {
