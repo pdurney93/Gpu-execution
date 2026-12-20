@@ -2250,3 +2250,20 @@ was 1.182 to 0.885 s, CPU service 1.574 to 1.141 s and estimated
 uncontended time 1.157 to 0.802 s. A single step showed no time
 benefit. Four indirect tests and the Python host suite passed with
 positive, zero and negative flags, partial groups and the override.
+
+### Rolling face fluxes and Jacobian parity
+
+A diagnostic CPU run showed one worker completing four packed searches
+just beyond 1,024 resume ticks. Keep the original limit. Forward private
+copies within a basic block, invalidate on direct and dynamic lane writes,
+then discard unobserved copies, literals and thread IDs. Verify before
+and after remapping branch targets. Keep floating atomic packet schedules
+unchanged. The search stream shrank from 5,370 to 4,465 instructions.
+
+All 54 observed fields from the original three-state cached/direct operator
+test now pass. Maximum absolute difference from Warp CPU was zero on Rust
+CPU and 4.44e-15 on Mesa. Six standard and 17 checked definitions ran.
+This small operator test includes preparation and observations. End-to-end
+elapsed times were 0.088 s Warp CPU, 1.724 s Rust CPU and 13.201 s Mesa.
+All checked tests passed, including loop backedges, invalid dead operands
+and vector overwrites. Removed a redundant selector match in grid setup.

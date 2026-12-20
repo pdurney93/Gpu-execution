@@ -328,7 +328,9 @@ fn allocation(d: &Device) -> Result<()> {
     for item in source {
         original.extend(item.words());
     }
-    for (words, registers) in [(original, 18), (compact, count)] {
+    let optimized = execution_ir::optimize(&source, 18, constants.len(), &layouts)?;
+    assert!(optimized.0.len() < compact.len());
+    for (words, registers) in [(original, 18), (compact, count), optimized] {
         let mut out = d.zeros::<i32>(137)?;
         execute(
             d,
@@ -344,6 +346,35 @@ fn allocation(d: &Device) -> Result<()> {
     }
     source[7].dest = 24;
     assert!(execution_ir::allocate(&source, 18, constants.len(), &layouts).is_err());
+    assert!(execution_ir::optimize(&source, 18, constants.len(), &layouts).is_err());
+
+    // Save a component, overwrite it indirectly, then use the saved
+    // value through a chain of copies. The final copy is redundant.
+    let mut indirect = [
+        ins(LITERAL, 0, 0, 0),
+        ins(LITERAL, 1, 1, 0),
+        ins(LITERAL, 2, 2, 0),
+        ins(MOV, 3, 1, 0),
+        ins(LANE_SET, 2, execution_ir::lanes(1, 2)?, 0),
+        ins(MOV, 4, 3, 0),
+        ins(STORE, 4, 0, 0),
+        ins(END, 0, 0, 0),
+    ];
+    let (words, n) = execution_ir::optimize(&indirect, 5, constants.len(), &layouts)?;
+    assert_eq!(words.len(), 7 * execution_ir::WORDS);
+    let mut out = d.zeros::<i32>(1)?;
+    execute(
+        d,
+        1,
+        n,
+        &words,
+        &constants,
+        &mut [Binding::Update(&mut out, 1, 1)],
+    )?;
+    assert_eq!(out.read()?, [1]);
+    // An invalid move cannot hide in an unused result.
+    indirect[5] = ins(MOV, 4, 6, 0);
+    assert!(execution_ir::optimize(&indirect, 5, constants.len(), &layouts).is_err());
     Ok(())
 }
 fn bounded_bank(d: &Device) -> Result<()> {

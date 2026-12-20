@@ -5,6 +5,8 @@
 //! Dynamic component addressing keeps the original lane order.
 use super::{lanes, verify, Code, Instruction, Layout};
 use std::collections::BTreeSet;
+mod forward;
+pub use forward::optimize;
 
 struct Block {
     start: usize,

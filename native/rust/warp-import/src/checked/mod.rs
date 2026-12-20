@@ -416,7 +416,7 @@ impl Builder {
     }
     fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
         self.limit()?;
-        let (code, registers) = execution_ir::allocate(
+        let (code, registers) = execution_ir::optimize(
             &self.instructions,
             self.next.max(1),
             self.constants.len(),

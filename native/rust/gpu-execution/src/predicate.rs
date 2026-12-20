@@ -111,11 +111,7 @@ impl Device {
     pub fn indirect_plan(&self, sizes: &[usize]) -> Result<IndirectPlan> {
         if !matches!(
             self.target(),
-            Target::Vulkan
-                | Target::VulkanSoftware
-                | Target::Vulkan
-                | Target::VulkanIndex(_)
-                | Target::Arc
+            Target::VulkanSoftware | Target::Vulkan | Target::VulkanIndex(_) | Target::Arc
         ) || self.1.is_some()
         {
             return Err("indirect branches require a plain Vulkan session".into());

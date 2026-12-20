@@ -108,6 +108,9 @@ fn original_newton_columns() {
     for suffix in [
         "flat_donor",
         "donor_search",
+        "donor_geometry",
+        "donor_tangent",
+        "donor_cached_actions",
         "newton",
         "krylov",
         "convergence",

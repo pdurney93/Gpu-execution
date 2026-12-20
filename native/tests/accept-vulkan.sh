@@ -141,6 +141,7 @@ if $models; then
     cd "$WARP_RESULTS"
     verify_model steady_columns.py newton-extension "$RICHARDSWARP_ROOT"
     verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT"
+    verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" --faces
     verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 400 250
     failed=0
     if $canterbury; then

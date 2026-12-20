@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod allocate;
-pub use allocate::allocate;
+pub use allocate::{allocate, optimize};
 
 /// Logical addressing always counts records, excluding vector lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
