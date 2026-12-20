@@ -318,6 +318,16 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                     bands = Some(parts);
                 }
+                if attr.path().is_ident("lane_limit") {
+                    if mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "component selectors must be immutable",
+                        ));
+                    }
+                    let limit = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    checks.push(quote! {#ident.validate_lanes(__gpu_device,#limit)?;});
+                }
                 if attr.path().is_ident("oriented_records") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
@@ -530,9 +540,13 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 // Primary and column extents were checked with their group attributes.
             } else if let Some(Segments { offsets, rows }) = segments {
                 let unique = mutability.is_some();
+                let enabled = match condition {
+                    Some(predicate) => quote!(#predicate),
+                    None => quote!(true),
+                };
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    {
+                    if #enabled {
                         let entries=#offsets.segment_end(__gpu_device,__gpu_n)?;
                         #rows.validate_indices(__gpu_device,entries,#ident.len(),#unique)?;
                     }

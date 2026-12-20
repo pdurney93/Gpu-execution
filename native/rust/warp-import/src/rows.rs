@@ -47,6 +47,7 @@ pub(super) fn condition(e: &Expr) -> Option<&str> {
 pub(super) struct Segment {
     pub offsets: String,
     pub rows: String,
+    pub required_if: Option<String>,
 }
 impl Compiler<'_> {
     // One thread owns [offsets[i],offsets[i+1]). The first statement
@@ -104,7 +105,11 @@ impl Compiler<'_> {
         Some((
             key.into(),
             target.start().to_usize(),
-            Segment { offsets, rows },
+            Segment {
+                offsets,
+                rows,
+                required_if: self.branch.clone(),
+            },
         ))
     }
 
@@ -123,10 +128,15 @@ impl Compiler<'_> {
         if self.locals.get(id) != Some(&"i32") {
             return Err("undefined segment row".into());
         }
-        if let Some(previous) = self.segmented.insert(name.into(), plan.clone()) {
-            if previous != *plan {
+        if let Some(previous) = self.segmented.get_mut(name) {
+            if previous.rows != plan.rows || previous.offsets != plan.offsets {
                 return Err("incompatible segmented indexing".into());
             }
+            if previous.required_if != plan.required_if {
+                previous.required_if = None;
+            }
+        } else {
+            self.segmented.insert(name.into(), plan.clone());
         }
         self.indexed.insert(name.into());
         if write {
@@ -395,6 +405,24 @@ impl Compiler<'_> {
             let (n, col) = match &axes[1] {
                 Expr::Name(y) if self.fixed.contains_key(y.id.as_str()) => {
                     (self.fixed[y.id.as_str()], format!("v_{}", y.id))
+                }
+                Expr::BinOp(a) if a.op == ast::Operator::FloorDiv => {
+                    let Some(k) = ident(&a.left) else {
+                        return Ok(None);
+                    };
+                    let Some(width) = self.fixed.get(k) else {
+                        return Ok(None);
+                    };
+                    let Some(divisor) = self.constant_index(&a.right) else {
+                        return Ok(None);
+                    };
+                    if divisor == 0 || divisor > i32::MAX as usize {
+                        return Err("invalid table column divisor".into());
+                    }
+                    (
+                        width.div_ceil(divisor).max(1),
+                        format!("(v_{k}/{divisor}i32)"),
+                    )
                 }
                 Expr::BinOp(a) if a.op == ast::Operator::Add => {
                     let (first, var) = if let Some(c) = self.constant_index(&a.left) {

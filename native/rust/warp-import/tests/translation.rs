@@ -408,6 +408,31 @@ def fill(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),data:wp.array(dtype
 }
 
 #[test]
+fn selector_sources_are_immutable_and_forwarded_with_their_bounds() {
+    let code = r#"
+@wp.func
+def read(v:wp.vec3d,key:int):
+    return v[key+1]
+@wp.kernel
+def pick(tags:wp.array(dtype=wp.uint8),values:wp.array(dtype=wp.vec3d),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    lane=int(tags[i])
+    out[i]=read(values[i],lane)
+"#;
+    let translated = translate(code, "pick").unwrap();
+    assert!(translated.rust.contains("#[lane_limit(2)]"));
+    for mutation in [
+        code.replace("    out[i]", "    lane+=1\n    out[i]"),
+        code.replace("    out[i]", "    lane,other=4,lane\n    out[i]"),
+        code.replace("    return v", "    key+=1\n    return v"),
+        code.replace("tags[i]", "tags[i+1]"),
+        format!("{code}    tags[i]=wp.uint8(1)\n"),
+    ] {
+        assert!(translate(&mutation, "pick").is_err(), "{mutation}");
+    }
+}
+
+#[test]
 fn transitive_helpers_share_their_declaring_struct_and_track_leaf_edits() {
     let root = std::env::temp_dir().join(format!("warp-nested-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();

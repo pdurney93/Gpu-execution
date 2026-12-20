@@ -342,6 +342,7 @@ impl<'a> Compiler<'a> {
             uniform,
             guarded_lengths,
             index_limits,
+            lane_limits,
             positive,
             stride_axes,
             extended,
@@ -619,6 +620,14 @@ impl<'a> Compiler<'a> {
                             if id == local {
                                 inner.row = Some((key.into(), map.clone()));
                             }
+                        }
+                        if let Some((position, plan)) = self.segment_locals.get(id) {
+                            inner
+                                .segment_locals
+                                .insert(key.into(), (*position, plan.clone()));
+                        }
+                        if let Some(origin) = self.lane_sources.get(id) {
+                            inner.lane_sources.insert(key.into(), origin.clone());
                         }
                         if let Some(bound) = self.fixed.get(id) {
                             inner.fixed.insert(key.into(), *bound);

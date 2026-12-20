@@ -28,6 +28,24 @@ import warp as wp
 import numpy as np
 wp.init()
 @wp.func
+def component_for(record:wp.vec3d,axis:int):
+    return record[axis]
+@wp.func
+def read_axis(mapping:wp.array(dtype=wp.uint8),row:int,record:wp.vec3d):
+    axis=int(mapping[row])
+    return component_for(record,axis)
+@wp.kernel
+def mapped_lanes(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),mapping:wp.array(dtype=wp.uint8),out:wp.array(dtype=wp.float64),enabled:int,cols:wp.array2d(dtype=int)):
+    i=wp.tid()
+    rec=wp.vec3d(wp.float64(i),wp.float64(10+i),wp.float64(20+i))
+    if enabled>0:
+        for j in range(offsets[i],offsets[i+1]):
+            row=ids[j]
+            out[row]=read_axis(mapping,row,rec)
+    for side in range(6):
+        if side%2==1:
+            cols[i,side//2]=10*i+side
+@wp.func
 def first_candidate(key:int):
     for group in range(4):
         for slot in range(5):
@@ -1136,6 +1154,39 @@ else:
     else:
         raise AssertionError("unsupported uint16 storage accepted")
 if wp.get_device().supports_uint8:
+    offs=wp.array([0,2,2,5],dtype=wp.int32)
+    rows=wp.array([3,4,0,2,1],dtype=wp.int32)
+    tags=wp.array(np.array([0,1,2,0,1],np.uint8),dtype=wp.uint8)
+    lanes_out=wp.zeros(5,dtype=wp.float64)
+    shifted=wp.zeros((3,3),dtype=wp.int32)
+    wp.launch(mapped_lanes,3,inputs=[offs,rows,tags,lanes_out,1,shifted])
+    np.testing.assert_array_equal(lanes_out.numpy(),[2,12,22,0,10])
+    np.testing.assert_array_equal(shifted.numpy(),[[1,3,5],[11,13,15],[21,23,25]])
+    missing=wp.empty(0,dtype=wp.int32)
+    wp.launch(mapped_lanes,3,inputs=[missing,missing,wp.empty(0,dtype=wp.uint8),lanes_out,0,shifted])
+    lanes_out.fill_(-9.)
+    shifted.fill_(-9)
+    for invalid in [
+        [missing,rows,tags,lanes_out,1,shifted],
+        [offs,wp.array([3,4,0,2,3],dtype=wp.int32),tags,lanes_out,1,shifted],
+        [offs,rows,wp.empty(0,dtype=wp.uint8),lanes_out,1,shifted],
+        [offs,rows,tags,lanes_out,1,wp.zeros((3,2),dtype=wp.int32)],
+    ]:
+        try:
+            wp.launch(mapped_lanes,3,inputs=invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid segmented mapping accepted")
+    tags.fill_(3)
+    try:
+        wp.launch(mapped_lanes,3,inputs=[offs,rows,tags,lanes_out,1,shifted])
+    except ValueError as error:
+        assert "component selector" in str(error)
+    else:
+        raise AssertionError("invalidated byte map accepted")
+    np.testing.assert_array_equal(lanes_out.numpy(),[-9]*5)
+    np.testing.assert_array_equal(shifted.numpy(),[[-9]*3]*3)
     codes=np.array([0,127,1,255,2,0,5],np.uint8)
     flags=wp.array(codes,dtype=wp.uint8)
     values=wp.zeros(7,dtype=wp.float64)

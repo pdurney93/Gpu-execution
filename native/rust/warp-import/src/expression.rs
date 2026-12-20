@@ -107,6 +107,7 @@ impl Compiler<'_> {
         for item in items(target) {
             if let Some(name) = ident(item) {
                 self.row_aliases.remove(name);
+                self.lane_sources.remove(name);
                 if let Some((position, _)) = self.segment_locals.get(name) {
                     if item.start().to_usize() != *position {
                         return Err("cannot modify a segment row".into());
@@ -166,6 +167,9 @@ impl Compiler<'_> {
         }
         self.clamped.remove(key);
         if stable && ty == "i32" && !self.locals.contains_key(key) {
+            if let Some(origin) = self.lane_source(value) {
+                self.lane_sources.insert(key.into(), origin);
+            }
             if let Expr::Call(clamp) = value {
                 if warp(&clamp.func) == Some("clamp") {
                     if let [_, low, high] = clamp.args.as_slice() {

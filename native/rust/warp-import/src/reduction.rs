@@ -251,6 +251,8 @@ impl Compiler<'_> {
         };
         let op = match c.ops.as_slice() {
             [ast::CmpOp::Lt] => "<",
+            [ast::CmpOp::LtE] => "<=",
+            [ast::CmpOp::Gt] => ">",
             [ast::CmpOp::GtE] => ">=",
             [ast::CmpOp::Eq] => "==",
             [ast::CmpOp::NotEq] => "!=",

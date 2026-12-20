@@ -507,6 +507,8 @@ struct Compiler<'a> {
     positive: HashSet<String>,
     stride_axes: std::collections::BTreeSet<(String, usize, usize)>,
     index_limits: HashMap<String, usize>,
+    lane_sources: HashMap<String, String>,
+    lane_limits: HashMap<String, usize>,
     clamped: HashMap<String, usize>,
     ones: HashSet<String>,
     tables: HashMap<String, rows::Table>,
@@ -1248,7 +1250,11 @@ impl Compiler<'_> {
                     );
                 }
                 arg.layout = Layout::Shaped { rank: 1 };
-                format!("#[segmented(v_{},v_{})] ", plan.offsets, plan.rows)
+                let mut policy = format!("#[segmented(v_{},v_{})] ", plan.offsets, plan.rows);
+                if let Some(test) = &plan.required_if {
+                    policy.push_str(&format!("#[required_if({test})] "));
+                }
+                policy
             } else if self.linear.contains(&arg.name) {
                 if self.packed.contains_key(&arg.name)
                     || self.tables.contains_key(&arg.name)
@@ -1401,6 +1407,12 @@ impl Compiler<'_> {
                 let mut checks = prefix;
                 checks.push_str(&self.gather_checks(&arg.name)?);
                 checks.push_str(&self.orientation_checks(&arg.name)?);
+                if let Some(n) = self.lane_limits.remove(&arg.name) {
+                    if arg.writable || arg.ty != "u8" || !arg.array {
+                        return Err("vector selectors require an immutable byte array".into());
+                    }
+                    checks.push_str(&format!("#[lane_limit({n})] "));
+                }
                 for (input, rank, axis) in &self.stride_axes {
                     if *input == arg.name {
                         checks.push_str(&format!("#[positive_axis({rank},{axis})] "));
@@ -1424,6 +1436,9 @@ impl Compiler<'_> {
                 signature.push(format!("{checks}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
+        }
+        if !self.lane_limits.is_empty() {
+            return Err("vector selector cannot be validated on this mapping".into());
         }
         if self.fusing {
             if self.reductions.is_empty() {

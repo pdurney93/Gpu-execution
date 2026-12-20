@@ -479,6 +479,7 @@ pub(super) struct IndexValidation {
     offsets: Option<(usize, usize)>,
     signed_end: Option<(usize, usize)>,
     magnitude: Option<usize>,
+    lane_end: Option<usize>,
     pub(super) identity: Option<Arc<()>>,
     pub(super) grouped: Option<Arc<crate::GroupedRows>>,
     independent: Option<Independent>,
@@ -499,6 +500,33 @@ impl<T: Element> Buffer<T> {
     }
 }
 
+impl Buffer<u8> {
+    /// Validate every component selector once per version of the buffer.
+    #[doc(hidden)]
+    pub fn validate_lanes(&self, device: &Device, limit: usize) -> Result<()> {
+        self.check(device, 0, false, "vector selectors")?;
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("index cache unavailable".into());
+        };
+        if cache.lane_end.is_none() {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            if device.accelerator().is_some() {
+                cache.lane_end = Some(super::validation::lane_end(self)?);
+            }
+            if cache.lane_end.is_none() {
+                let mut end = 0;
+                for &entry in self.host().iter() {
+                    end = end.max(usize::from(entry) + 1);
+                }
+                cache.lane_end = Some(end);
+            }
+        }
+        if cache.lane_end > Some(limit) {
+            return Err("component selector exceeds available vector width".into());
+        }
+        Ok(())
+    }
+}
 impl Buffer<i32> {
     /// Bounds for every orientation of a signed, one-based index table.
     #[doc(hidden)]

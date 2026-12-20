@@ -200,6 +200,19 @@ fn exercise(d: &Device) -> Result<()> {
     check_partition(d)?;
     validate_large_map(d)?;
     if d.supports_u8() {
+        let mut selectors = d.upload(&[0u8, 2, 1, 2, 0, 1, 2])?;
+        let before = d.stats().d2h_bytes;
+        selectors.validate_lanes(d, 3)?;
+        let cold = d.stats().d2h_bytes;
+        if d.target() != Target::Cpu {
+            assert_eq!(cold - before, 4);
+        }
+        assert!(selectors.validate_lanes(d, 2).is_err());
+        assert_eq!(cold, d.stats().d2h_bytes);
+        selectors.fill(255)?;
+        assert!(selectors.validate_lanes(d, 255).is_err());
+        selectors.validate_lanes(d, 256)?;
+        d.empty::<u8>(0)?.validate_lanes(d, 0)?;
         let flags = [0u8, 1, 255, 3, 4, 129, 87];
         let input = d.upload(&flags)?;
         let mut destination = d.empty::<u8>(7)?;

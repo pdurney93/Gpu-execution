@@ -1244,3 +1244,21 @@ A separate Warp 1.17 CPU trace of three original RichardsWarp nonlinear
 flow tests recorded 423 launches of 46 distinct kernels. All three
 reference cases passed. This trace guides the next integration tests,
 including which kernels are required for failure recovery.
+
+### Segmented component selection
+
+An immutable byte map can select a component through multiple helper
+calls. The compiler carries the original offset and row bindings through
+immutable helper arguments and checks a uniform segment guard before
+requiring its optional storage. Fixed nonnegative table columns also
+support division by a positive constant. A changed selector map costs
+one four-byte validation readback on Mesa, with zero bytes on reuse.
+Both backends matched Warp 1.17 CPU on five scattered values and a 3 × 3
+table, including an empty middle segment. Missing storage, duplicate
+IDs, invalidated selectors and short table rows left both outputs intact.
+40 active importer tests passed.
+
+Of the 46 kernels in the nonlinear column traces, 38 now translate in
+standard mode. Ten related modules build 70 out of 102 definitions
+together for Rust CPU and software Vulkan. The full solve still stops
+at boundary selection. These build counts exclude numerical validation.

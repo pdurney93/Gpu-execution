@@ -351,6 +351,35 @@ impl Compiler<'_> {
         }
     }
 
+    // Only take selector facts from storage whose loads have a checked
+    // index policy. The wrapper validates the entire immutable byte map.
+    pub(super) fn lane_source(&self, value: &Expr) -> Option<String> {
+        let Expr::Call(c) = value else { return None };
+        if !c.keywords.is_empty()
+            || !matches!(
+                qualified(&c.func).as_deref(),
+                Some("int" | "wp.int32" | "warp.int32")
+            )
+        {
+            return None;
+        }
+        let [Expr::Subscript(s)] = c.args.as_slice() else {
+            return None;
+        };
+        let [tid] = self.indices.as_slice() else {
+            return None;
+        };
+        let id = self.reference(&s.value)?;
+        let index = ident(&s.slice)?;
+        if self.arrays.get(&id) != Some(&"u8")
+            || self.ranks.get(&id) != Some(&1)
+            || (index != tid && !self.segment_locals.contains_key(index))
+        {
+            return None;
+        }
+        Some(id)
+    }
+
     // Projecting a local vector needs a small register select. The
     // selector is a loop index (possibly plus a nonnegative literal)
     // proven to stay in the vector, also across typed helper calls.
@@ -380,6 +409,13 @@ impl Compiler<'_> {
                 return Err("expected integer selector".into());
             }
             return Ok((code, lane..lane + 1));
+        } else if let Some(source) = self.lane_sources.get(key) {
+            let bound = count
+                .checked_sub(offset)
+                .ok_or("lane offset exceeds vector width")?;
+            let allowed = self.lane_limits.entry(source.clone()).or_insert(bound);
+            *allowed = (*allowed).min(bound);
+            bound
         } else if let Some(source) = self.scalar_names.get(key) {
             let bound = count
                 .checked_sub(offset)

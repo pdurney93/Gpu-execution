@@ -39,6 +39,34 @@ fn indices(
     }
 }
 
+// The exclusive upper bound fits one word even for the value 255.
+#[cube(launch)]
+fn lanes(values: &[u8], report: &mut [Atomic<u32>], len: u32) {
+    let i = ABSOLUTE_POS;
+    if i < len as usize {
+        report[0].fetch_max((values[i] as u32) + 1u32);
+    }
+}
+pub(super) fn lane_end(values: &Buffer<u8>) -> Result<usize> {
+    if values.is_empty() {
+        return Ok(0);
+    }
+    let d = values.device();
+    d.require(false, 2)?;
+    let gpu = d.accelerator().ok_or("expected an accelerator")?;
+    let report = d.scratch(1, 0u32)?;
+    lanes::launch(
+        &gpu.client,
+        count(values.len()),
+        CubeDim::new_1d(LANES),
+        values.arg(),
+        report.arg(),
+        values.len() as u32,
+    );
+    dispatched(d, 1, 1);
+    Ok(report.read()?[0] as usize)
+}
+
 // Signed one-based connectivity. Zero and INT_MIN have no usable index.
 #[cube(launch)]
 fn magnitudes(values: &[i32], report: &mut [Atomic<u32>], len: u32) {
