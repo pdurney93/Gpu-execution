@@ -41,14 +41,13 @@ fn reads_existing_mf6_case_in_both_cycles() {
         .success());
 }
 
-#[test]
-fn two_period_native_input_without_reference_heads() {
-    // A raw NPZ generated entirely in Rust. Both boundary heads are five.
-    let dir = std::env::temp_dir().join(format!("dw-test-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
-    let input = dir.join("input.npz");
-    let output = dir.join("heads.npy");
-    let mut z = ZipWriter::new(File::create_new(&input).unwrap());
+// Repeat a three-column strip with one free cell between prescribed
+// heads. Every strip has the same analytic storage response at every row.
+fn two_period_input(input: &Path, strips: i32, rows: i32) {
+    let cols = 3 * strips;
+    let shape = &[rows as u64, cols as u64];
+    let n = (rows * cols) as usize;
+    let mut z = ZipWriter::new(File::create_new(input).unwrap());
     let opts = SimpleFileOptions::default();
     macro_rules! field {
         ($name:literal,$shape:expr,$values:expr) => {{
@@ -63,21 +62,21 @@ fn two_period_native_input_without_reference_heads() {
             block.finish().unwrap();
         }};
     }
-    field!("nx", &[], [3_i32]);
-    field!("ny", &[], [1_i32]);
+    field!("nx", &[], [cols]);
+    field!("ny", &[], [rows]);
     field!("n_periods", &[], [2_i32]);
     field!("dx", &[], [1_f64]);
     field!("dt_days", &[], [1_f64]);
     field!("sy", &[], [0.2_f64]);
     field!("ss", &[], [0.01_f64]);
     field!("recharge_rates", &[2], [0.01_f64, 0.]);
-    field!("initial_head", &[1, 3], [5_f64; 3]);
-    field!("active", &[1, 3], [1_i32; 3]);
-    field!("bc_mask", &[1, 3], [1_i32, 0, 1]);
-    field!("bc_values", &[1, 3], [5_f64; 3]);
-    field!("bottom", &[1, 3], [0_f64; 3]);
-    field!("top", &[1, 3], [5_f64; 3]);
-    field!("k_field", &[1, 3], [1_f64; 3]);
+    field!("initial_head", shape, vec![5_f64; n]);
+    field!("active", shape, vec![1_i32; n]);
+    field!("bc_mask", shape, (0..n).map(|i| i32::from(i % 3 != 1)));
+    field!("bc_values", shape, vec![5_f64; n]);
+    field!("bottom", shape, vec![0_f64; n]);
+    field!("top", shape, vec![5_f64; n]);
+    field!("k_field", shape, vec![1_f64; n]);
     z.start_file("formulation.npy", opts).unwrap();
     let dtype = npyz::DType::new_scalar("<U10".parse().unwrap());
     let mut array = WriteOptions::<String>::new()
@@ -89,6 +88,16 @@ fn two_period_native_input_without_reference_heads() {
     array.push(&"unconfined".to_owned()).unwrap();
     array.finish().unwrap();
     z.finish().unwrap();
+}
+
+#[test]
+fn two_period_native_input_without_reference_heads() {
+    // A raw NPZ generated entirely in Rust. Both boundary heads are five.
+    let dir = std::env::temp_dir().join(format!("dw-test-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let input = dir.join("input.npz");
+    let output = dir.join("heads.npy");
+    two_period_input(&input, 1, 1);
     let result = run(dw()
         .arg(&input)
         .args(["--hclose", "1e-6"])
@@ -252,6 +261,10 @@ fn gpu_profiles_match_mf6_fixture() {
     if std::env::var("DW_TEST_FULL").as_deref() == Ok("1") {
         cases.push((1000, "v-fcg"));
     }
+    if std::env::var("DW_TEST_LARGE").as_deref() == Ok("1") {
+        // 9 million cells exceed 65,535 workgroups at 128 lanes each.
+        cases.push((3000, "v-fcg"));
+    }
     for (size, profile) in cases {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../tests/fixtures/unconfined_2d/truth_{size}x{size}.npz.lzma"
@@ -303,5 +316,58 @@ fn gpu_profiles_match_mf6_fixture() {
             assert!(j[field].as_f64().unwrap() <= 1.);
         }
     }
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+#[test]
+#[ignore = "requires an FP64 compute device"]
+fn gpu_transient_history_matches_analytic_storage() {
+    let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "vulkan".to_owned());
+    let dir = std::env::temp_dir().join(format!("dw-periods-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let input = dir.join("input.npz");
+    let output = dir.join("heads.npy");
+    two_period_input(&input, 8, 25);
+    let result = run(Command::new(env!("CARGO_BIN_EXE_dw"))
+        .arg(&input)
+        .args([
+            "--device",
+            &device,
+            "--threads",
+            "4",
+            "--hclose",
+            "1e-6",
+            "--output",
+        ])
+        .arg(&output));
+    assert_eq!(result["band_solves"], 0);
+    assert!(result["gpu"]["systems"].as_u64().unwrap() >= 2);
+    assert!(result["gpu"]["batches"].as_u64().unwrap() >= 2);
+    let periods = result["periods"].as_array().unwrap();
+    assert_eq!(periods.len(), 2);
+    let array = NpyFile::new(File::open(&output).unwrap()).unwrap();
+    assert_eq!(array.shape(), &[2, 25, 24]);
+    let heads = array.into_vec::<f64>().unwrap();
+    let mut change = 0.;
+    for (step, rate) in [0.01, 0.].into_iter().enumerate() {
+        change = (rate + 0.05 * change) / 10.05;
+        for field in ["max_cell_ratio", "max_component_ratio", "budget_ratio"] {
+            assert!(periods[step][field].as_f64().unwrap() <= 1.);
+        }
+        for i in 0..600 {
+            let head = heads[600 * step + i];
+            if i % 3 == 1 {
+                assert!(
+                    (head - 5. - change).abs() < 1e-8,
+                    "period {step}, cell {i}, head {head}"
+                );
+            } else {
+                assert_eq!(head, 5.);
+            }
+        }
+    }
+    std::fs::remove_file(output).unwrap();
+    std::fs::remove_file(input).unwrap();
     std::fs::remove_dir(dir).unwrap();
 }

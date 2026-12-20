@@ -67,8 +67,8 @@ different name, check its identity in the list and use the explicit
 `CUBECL_WGPU_DEFAULT_DEVICE` selector with `--device vulkan`.
 
 Here FP64 means double-precision floating-point arithmetic. A 64-bit
-operating system or integer support alone is insufficient. Every GPU
-session dispatches a small kernel that divides 1 ± 2⁻⁴⁰ by 2 and checks
+operating system or integer support alone is insufficient. Opening a GPU
+runtime dispatches a small kernel that divides 1 ± 2⁻⁴⁰ by 2 and checks
 both results exactly after readback. The standalone probe reports
 `"fp64_probe":true` on success. It tests precision and the driver path.
 The model tests check the multigrid kernels and water balance.
@@ -199,10 +199,13 @@ DW_TEST_FULL=1 bash rust/check-gpu.sh vulkan-software
 The script compares the CPU and selected device head arrays to within 1e-7 m
 and also checks both against saved MF6 heads to within 1e-3 m.
 It covers all five profiles at 50 × 50. Set `DW_TEST_FULL=1` on
-either command to include a 1,000 × 1,000 V-FCG solve. It also exercises
+either command to include a 1,000 × 1,000 V-FCG solve. Use `DW_TEST_LARGE=1`
+to add the 3,000 × 3,000 two-axis dispatch case. Allow several GB of host
+memory and a longer run for this optional test. The suite also exercises
 a manufactured screened Poisson equation, an exactly zero residual,
 odd and even boundaries, disconnected regions, a 1,000-fold conductivity
-contrast, general heads and transient operator changes. Negative tests
+contrast, general heads, transient operator changes and a two-period storage history
+with an analytic solution. Negative tests
 cover bad stencils, failed readback, stalled iterations and changes to
 prescribed values. Run the host tests separately with
 `cargo test --manifest-path rust/Cargo.toml --locked --workspace`.
@@ -211,7 +214,7 @@ prescribed values. Run the host tests separately with
 
 These are correctness checks on Debian 13 x86-64 with Mesa lavapipe
 25.0.7 (llvmpipe, LLVM 19.1.7), CubeCL 0.11.4 and Rust 1.100.1.
-The debug CLI used four host workers and the saved
+The CLI used four host workers and the saved
 [unconfined fixtures](../tests/fixtures/unconfined_2d). The differences
 are maximum absolute head differences in metres. The last two columns
 give the maximum cell and model budget ratios relative to the allowed
@@ -225,6 +228,12 @@ error. Each must be at most one. All component checks passed too.
 | 50² | k | 253 | 253 | 4.26326e-13 | 1.01609e-05 | 4.14967e-02 | 9.20819e-02 |
 | 50² | v-input | 178 | 178 | 8.81073e-13 | 1.02227e-05 | 3.30044e-02 | 8.68380e-02 |
 | 1000² | v-fcg | 70 | 35 | 2.00089e-11 | 9.04787e-06 | 1.22950e-02 | 4.30856e-04 |
+| 3000² | v-fcg | 118 | 59 | 7.56017e-11 | 6.62592e-07 | 1.62025e-02 | 1.59691e-03 |
+
+The 50² cases used a debug build, the 1000² case agreed in debug and
+release, and the 3000² case used release. At 128 lanes per workgroup,
+nine million cells require more than 65,535 groups. This case exercised
+dispatch across two axes and compared every output cell.
 
 The driver ran the actual SPIR-V on the CPU. Hardware compatibility,
 speedup, memory limits and the best GPU cycle profile remain unmeasured.
