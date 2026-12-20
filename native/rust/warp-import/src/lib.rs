@@ -531,7 +531,7 @@ struct Compiler<'a> {
     products: HashMap<String, usize>,
     products_from: HashMap<String, String>,
     projection: Option<(usize, usize)>,
-    results: Vec<Ty>,
+    results: Vec<values::Field>,
     declarations: std::collections::BTreeMap<String, Ty>,
     mutable_inputs: std::collections::BTreeSet<String>,
     axes: std::collections::BTreeSet<(String, usize)>,

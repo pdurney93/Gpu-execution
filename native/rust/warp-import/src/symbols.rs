@@ -91,6 +91,19 @@ fn finfo(e: &Expr, aliases: &HashSet<String>) -> Option<f64> {
         _ => None,
     }
 }
+// A Python float constructed at module scope is binary64. Keep this
+// separate from a float annotation inside a Warp function (binary32).
+fn scaled_epsilon(e: &Expr, numpy: &HashSet<String>) -> Option<f64> {
+    let Expr::BinOp(product) = e else { return None };
+    if product.op != ast::Operator::Mult {
+        return None;
+    }
+    let multiplier = integer(&product.left)?;
+    if finfo(&product.right, numpy)? != f64::EPSILON {
+        return None;
+    }
+    Some(f64::from(multiplier) * f64::EPSILON)
+}
 fn vector_type(
     expr: &Expr,
     integers: &HashMap<String, i32>,
@@ -136,11 +149,26 @@ impl<'a> Symbols<'a> {
     ) -> Self {
         let mut table = Self::default();
         let mut numpy = HashSet::new();
+        let mut builtin_float = !flow::Effects::of(body).modifies("float");
         for stmt in body {
             match stmt {
+                Stmt::FunctionDef(f) if f.name.as_str() == "float" => builtin_float = false,
+                Stmt::ClassDef(c) if c.name.as_str() == "float" => builtin_float = false,
+                Stmt::ImportFrom(i) => {
+                    for symbol in &i.names {
+                        let bound = symbol.asname.as_ref().unwrap_or(&symbol.name).as_str();
+                        numpy.remove(bound);
+                        if matches!(bound, "float" | "*") {
+                            builtin_float = false;
+                        }
+                    }
+                }
                 Stmt::Import(i) => {
                     for item in &i.names {
                         let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        if alias == "float" {
+                            builtin_float = false;
+                        }
                         numpy.remove(&alias);
                         if item.name.as_str() == "numpy" {
                             numpy.insert(alias);
@@ -193,6 +221,21 @@ impl<'a> Symbols<'a> {
                     }
                     if let Expr::Call(c) = expr {
                         if c.args.len() != 1 || !c.keywords.is_empty() {
+                            continue;
+                        }
+                        if ident(&c.func) == Some("float") {
+                            if builtin_float {
+                                if let Some(x) = scaled_epsilon(&c.args[0], &numpy)
+                                    .or(finfo(&c.args[0], &numpy))
+                                    .or(decimal(&c.args[0]))
+                                {
+                                    if x.is_finite() {
+                                        table
+                                            .constants
+                                            .insert(id.into(), (format!("({x:?}f64)"), "f64"));
+                                    }
+                                }
+                            }
                             continue;
                         }
                         if let Ok(t) = dtype(&c.func, alias, &table.types) {
@@ -398,7 +441,7 @@ impl<'a> Compiler<'a> {
         call: &ast::ExprCall,
         projection: Option<(usize, usize)>,
         procedure: bool,
-        outputs: &mut [Ty],
+        outputs: &mut [values::Field],
     ) -> Result<(String, Ty)> {
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
@@ -520,7 +563,7 @@ impl<'a> Compiler<'a> {
             pure: self.pure || (!procedure && outputs.is_empty()),
             local_return: procedure && (self.ordered || self.fusing || !self.tail_call),
             exclude: self.exclude.clone(),
-            results: vec![""; outputs.len()],
+            results: vec![values::Field::default(); outputs.len()],
             projection,
             symbols: Some(scope),
             alias: self.alias,
@@ -675,7 +718,7 @@ impl<'a> Compiler<'a> {
         if let Some(r) = &f.returns {
             for index in 0..outputs.len().max(1) {
                 let (actual, piece) = if outputs.is_empty() {
-                    (ty, projection)
+                    (values::Field::scalar(ty), projection)
                 } else {
                     (outputs[index], Some((index, outputs.len())))
                 };
@@ -699,7 +742,7 @@ impl<'a> Compiler<'a> {
                 } else {
                     dtype(r, self.alias, &scope.types)?
                 };
-                if declared != actual {
+                if values::Field::declared(declared) != actual {
                     return Err(format!("incorrect return type for helper {name}"));
                 }
             }
@@ -732,18 +775,20 @@ impl<'a> Compiler<'a> {
                 Stmt::Return(ret) if pos + 1 == stmts.len() => {
                     let value = ret.value.as_deref().ok_or("expected helper result")?;
                     if !self.results.is_empty() {
-                        let (bindings, components) =
-                            self.bind_product(value, self.results.len())?;
+                        let (bindings, components) = self.bind_fields(value, self.results.len())?;
                         code.push_str(&bindings);
                         for (i, ty) in components.into_iter().enumerate() {
-                            if !self.results[i].is_empty() && self.results[i] != ty {
+                            if self.results[i].width != 0 && self.results[i] != ty {
                                 return Err("inconsistent return component type".into());
                             }
                             self.results[i] = ty;
-                            code.push_str(&format!(
-                                "__gpu_result_{}_{i}=__gpu_tuple_{i};\n",
-                                self.depth
-                            ));
+                            for lane in 0..ty.width {
+                                let slot = ty.suffix(i, lane);
+                                code.push_str(&format!(
+                                    "__gpu_result_{}_{slot}=__gpu_tuple_{slot};\n",
+                                    self.depth
+                                ));
+                            }
                         }
                         return Ok((code, "void"));
                     }

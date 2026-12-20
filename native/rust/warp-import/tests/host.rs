@@ -124,6 +124,28 @@ def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     p=x[i]
     y[i]=wp.vec2f(-p[1],p[0])
 
+@wp.func
+def choose_pair(vec:wp.vec2d, flip:int)->wp.vec2d:
+    if flip==0:
+        return vec
+    return wp.vec2d(-vec[1],vec[0])
+
+@wp.func
+def frame(v:wp.vec2d, k:int):
+    scale=wp.vec2d(wp.float64(2.),wp.float64(4.))
+    a=choose_pair(v,k)
+    b=wp.cw_mul(v,scale)
+    if k==0:
+        return a,b,wp.float64(0.5)
+    return -b,wp.cw_div(a,scale),wp.float64(2.)
+
+@wp.kernel
+def frame_step(x:wp.array(dtype=wp.vec2d),y:wp.array(dtype=wp.vec2d)):
+    i=wp.tid()
+    a,b,r=frame(x[i],i%2)
+    b,a=a,b
+    y[i]=a*r+b
+
 @wp.kernel
 def paths16(paths:wp.array(dtype=wp.uint16),codes:wp.array(dtype=wp.uint16),out:wp.array(dtype=int)):
     i=wp.tid()
@@ -873,6 +895,13 @@ rotated=wp.empty_like(pairs)
 wp.launch(rotate,2,inputs=[pairs,rotated])
 assert pairs.strides==(8,) and pairs.shape==(2,)
 np.testing.assert_array_equal(rotated.numpy(),[[-2.,1.],[-4.,3.]])
+points=np.array([[1.,-1.],[2.,3.],[5.,12.],[-3.,7.],[8.,-2.]])
+transformed=wp.zeros(len(points),dtype=wp.vec2d)
+wp.launch(frame_step,len(points),inputs=[wp.array(points,dtype=wp.vec2d),transformed])
+answers=points.copy()
+answers[0::2]*=np.array([2.,3.])
+answers[1::2]=-points[1::2]*np.array([2.,4.])+points[1::2,::-1]*np.array([-1.,.5])
+np.testing.assert_array_equal(transformed.numpy(),answers)
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

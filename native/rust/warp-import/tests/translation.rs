@@ -625,3 +625,33 @@ async def unsupported():
     assert_eq!(data["summary"]["counts"]["translated"], 1);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn vector_return_paths_must_agree_on_width_and_type() {
+    let source = r#"import warp as wp
+import numpy as np
+EPS=float(16*np.finfo(np.float64).eps)
+@wp.func
+def components(x:wp.vec2d,k:int)->tuple[wp.vec2d,wp.float64]:
+    if k==0:
+        return x,wp.float64(EPS)
+    return -x,wp.float64(1.)
+@wp.kernel
+def apply(a:wp.array(dtype=wp.vec2d),result:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    v,c=components(a[i],i)
+    result[i]=v[0]+c
+"#;
+    let t = translate(source, "apply").unwrap();
+    assert!(t.rust.contains("3.552713678800501e-15f64"), "{}", t.rust);
+    for invalid in [
+        source.replace("return -x,", "return wp.vec3d(wp.float64(0.)),"),
+        source.replace("return -x,", "return wp.vec2f(wp.float32(1.)),"),
+        source.replace("return -x,", "return wp.float64(0.),"),
+        source.replace("tuple[wp.vec2d", "tuple[wp.vec3d"),
+        source.replace("EPS=float", "float=wp.float32\nEPS=float"),
+        source.replace("np.finfo", "other.finfo"),
+    ] {
+        assert!(translate(&invalid, "apply").is_err(), "{invalid}");
+    }
+}

@@ -1156,3 +1156,19 @@ an accelerator launch. Device descriptors expose supports_uint16.
 The extension test used seven odd-length entries including 32768 and
 65535 on Rust CPU and lavapipe, with bitwise operations, casts, copies,
 fill and NumPy stride checks. Narrow atomic reductions remain rejected.
+
+### Vector fields in helper results
+
+The importer represents each return member by its scalar type and
+width. It checks annotated and conditional returns, binds the whole
+right side before tuple swaps and preserves existing vector arguments
+on early returns. Component-wise multiplication and division accept
+matching floating vectors. A Python module-level float constructed
+from an integer multiple of NumPy binary64 epsilon retains its precision.
+
+A new five-record comparison checked two vector returns alongside a
+scalar, early returns and a tuple swap on Rust CPU and software Vulkan.
+The importer rejects conflicting lane counts, precision and annotations.
+The original structured RichardsWarp storage, reference density and
+atmospheric update stages now translate. Execution of a full column
+requires more kernels.

@@ -18,6 +18,35 @@ pub fn vector(name: &str) -> Option<(usize, Ty)> {
     }
     Some((width, ty))
 }
+/// Scalar representation of one tuple member. A vector member owns one
+/// register per lane. Reconcile the complete type at every return.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Field {
+    pub scalar: Ty,
+    pub width: usize,
+}
+impl Field {
+    pub fn scalar(ty: Ty) -> Self {
+        Self {
+            scalar: ty,
+            width: 1,
+        }
+    }
+    pub fn declared(ty: Ty) -> Self {
+        if let Some((width, scalar)) = vector(ty) {
+            Self { scalar, width }
+        } else {
+            Self::scalar(ty)
+        }
+    }
+    pub fn suffix(&self, index: usize, lane: usize) -> String {
+        if self.width == 1 {
+            index.to_string()
+        } else {
+            format!("{index}_{lane}")
+        }
+    }
+}
 fn arity(e: &Expr) -> Option<usize> {
     match e {
         Expr::Call(c) => Some(vector(warp(&c.func)?)?.0),
@@ -43,6 +72,49 @@ pub fn returns(stmts: &[Stmt]) -> bool {
     false
 }
 
+// Infer shape from the returned expression without applying scalar or
+// precision coercions. Every lane is checked again when it is emitted.
+fn returned_width(
+    scope: &Symbols<'_>,
+    f: &ast::StmtFunctionDef,
+    value: &Expr,
+    depth: u8,
+) -> Option<usize> {
+    if depth >= 12 {
+        return None;
+    }
+    if let Some(id) = ident(value) {
+        for a in &f.args.args {
+            if a.def.arg.as_str() == id {
+                return Some(
+                    vector(dtype(a.def.annotation.as_deref()?, None, &scope.types).ok()?)?.0,
+                );
+            }
+        }
+        for item in f.body.iter().rev() {
+            if let Stmt::Assign(set) = item {
+                if set.targets.len() == 1 && ident(&set.targets[0]) == Some(id) {
+                    return returned_width(scope, f, &set.value, depth + 1);
+                }
+            }
+        }
+        return None;
+    }
+    match value {
+        Expr::UnaryOp(op) => returned_width(scope, f, &op.operand, depth + 1),
+        Expr::BinOp(op) => {
+            if let Some(width) = returned_width(scope, f, &op.left, depth + 1) {
+                return Some(width);
+            }
+            returned_width(scope, f, &op.right, depth + 1)
+        }
+        Expr::Call(c) if matches!(warp(&c.func), Some("cw_mul" | "cw_div")) => {
+            returned_width(scope, f, c.args.first()?, depth + 1)
+        }
+        _ => result_width(scope, value, depth),
+    }
+}
+
 fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
     if let Some(n) = arity(expr) {
         return Some(n);
@@ -62,21 +134,22 @@ fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
     }
     let mut count = None;
     for f in unit.helpers.get(original)? {
-        let Some(Stmt::Return(ret)) = f.body.last() else {
-            return None;
-        };
-        let mut value = ret.value.as_deref()?;
-        if let Some(local) = ident(value) {
-            for stmt in f.body.iter().rev() {
-                if let Stmt::Assign(set) = stmt {
-                    if set.targets.len() == 1 && ident(&set.targets[0]) == Some(local) {
-                        value = &set.value;
-                        break;
+        if let Some(r) = &f.returns {
+            if let Ok(ty) = dtype(r, None, &unit.types) {
+                if let Some((width, _)) = vector(ty) {
+                    if let Some(old) = count.replace(width) {
+                        if width != old {
+                            return None;
+                        }
                     }
+                    continue;
                 }
             }
         }
-        let n = result_width(unit, value, depth + 1)?;
+        let Some(Stmt::Return(ret)) = f.body.last() else {
+            return None;
+        };
+        let n = returned_width(unit, f, ret.value.as_deref()?, depth + 1)?;
         if let Some(old) = count.replace(n) {
             if n != old {
                 return None;
@@ -150,6 +223,11 @@ impl Compiler<'_> {
         if let Some(id) = ident(e) {
             return self.products.get(id).copied();
         }
+        if let Expr::Call(c) = e {
+            if matches!(warp(&c.func), Some("cw_mul" | "cw_div")) {
+                return self.width(c.args.first()?);
+            }
+        }
         result_width(self.module(), e, 0)
     }
 
@@ -214,6 +292,21 @@ impl Compiler<'_> {
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) => {
+                if let Some(op @ ("cw_mul" | "cw_div")) = warp(&c.func) {
+                    let [left, right] = c.args.as_slice() else {
+                        return Err("expected two vectors".into());
+                    };
+                    if !c.keywords.is_empty() {
+                        return Err("unexpected component-wise keyword".into());
+                    }
+                    let (x, ty) = self.project(left, part, count)?;
+                    let (y, other) = self.project(right, part, count)?;
+                    if ty != other || !matches!(ty, "f32" | "f64") {
+                        return Err("expected matching floating-point vectors".into());
+                    }
+                    let symbol = if op == "cw_mul" { "*" } else { "/" };
+                    return Ok((format!("({x} {symbol} {y})"), ty));
+                }
                 let registered = match qualified(&c.func) {
                     Some(k) => self.module().constructors.get(&k).copied(),
                     None => None,
@@ -367,6 +460,21 @@ impl Compiler<'_> {
     // in separate scalar registers because CubeCL branch result types do
     // not include arbitrary tuples. No source-level body is duplicated.
     pub(super) fn bind_product(&mut self, value: &Expr, count: usize) -> Result<(String, Vec<Ty>)> {
+        let (code, fields) = self.bind_fields(value, count)?;
+        let mut types = Vec::with_capacity(count);
+        for field in fields {
+            if field.width != 1 {
+                return Err("nested products require tuple unpacking".into());
+            }
+            types.push(field.scalar);
+        }
+        Ok((code, types))
+    }
+    pub(super) fn bind_fields(
+        &mut self,
+        value: &Expr,
+        count: usize,
+    ) -> Result<(String, Vec<Field>)> {
         if !(2..=16).contains(&count) {
             return Err("unsupported product size".into());
         }
@@ -374,32 +482,64 @@ impl Compiler<'_> {
         if let Expr::Call(call) = value {
             if let Some(key) = qualified(&call.func) {
                 if self.module().has_helper(&key) {
-                    let mut types = vec![""; count];
-                    let (body, _) = self.invoke(&key, call, None, false, &mut types)?;
+                    let mut fields = vec![Field::default(); count];
+                    let (body, _) = self.invoke(&key, call, None, false, &mut fields)?;
                     let level = self.depth + 1;
-                    for (i, t) in types.iter().enumerate() {
-                        let init = if *t == "bool" {
+                    let mut bindings = String::new();
+                    for (i, field) in fields.iter().enumerate() {
+                        if field.width == 0 {
+                            return Err("missing helper result".into());
+                        }
+                        let init = if field.scalar == "bool" {
                             "false".to_owned()
                         } else {
-                            format!("0{t}")
+                            format!("0{}", field.scalar)
                         };
-                        code.push_str(&format!("let mut __gpu_result_{level}_{i}={init};\n"));
+                        for lane in 0..field.width {
+                            let slot = field.suffix(i, lane);
+                            code.push_str(&format!(
+                                "let mut __gpu_result_{level}_{slot}={init};\n"
+                            ));
+                            bindings.push_str(&format!(
+                                "let __gpu_tuple_{slot}=__gpu_result_{level}_{slot};\n"
+                            ));
+                        }
                     }
                     code.push_str(&body);
-                    for i in 0..count {
-                        code.push_str(&format!("let __gpu_tuple_{i}=__gpu_result_{level}_{i};\n"));
-                    }
-                    return Ok((code, types));
+                    code.push_str(&bindings);
+                    return Ok((code, fields));
                 }
             }
         }
-        let mut types = Vec::new();
+        let mut fields = Vec::with_capacity(count);
         for i in 0..count {
+            if let Expr::Tuple(t) = value {
+                if t.elts.len() != count {
+                    return Err("tuple arity mismatch".into());
+                }
+                let member = &t.elts[i];
+                if let Some(width) = self.width(member) {
+                    if !(2..=16).contains(&width) || matches!(member, Expr::Tuple(_)) {
+                        return Err("expected a vector tuple member".into());
+                    }
+                    let mut field = Field { scalar: "", width };
+                    for lane in 0..width {
+                        let (expr, ty) = self.project(member, lane, width)?;
+                        if lane != 0 && field.scalar != ty {
+                            return Err("vector return needs a common lane type".into());
+                        }
+                        field.scalar = ty;
+                        code.push_str(&format!("let __gpu_tuple_{i}_{lane}={expr};\n"));
+                    }
+                    fields.push(field);
+                    continue;
+                }
+            }
             let (expr, t) = self.project(value, i, count)?;
             code.push_str(&format!("let __gpu_tuple_{i}={expr};\n"));
-            types.push(t);
+            fields.push(Field::scalar(t));
         }
-        Ok((code, types))
+        Ok((code, fields))
     }
 
     pub fn product(
@@ -511,7 +651,7 @@ impl Compiler<'_> {
         if !(2..=16).contains(&keys.len()) {
             return Err("unsupported product size".into());
         }
-        let (bindings, values) = self.bind_product(value, keys.len())?;
+        let (bindings, fields) = self.bind_fields(value, keys.len())?;
         let mut code = String::from("{\n");
         code.push_str(&bindings);
         if let Some(name) = ident(target) {
@@ -527,19 +667,43 @@ impl Compiler<'_> {
             }
             self.products.insert(name.into(), keys.len());
         }
-        for (i, (key, ty)) in keys.into_iter().zip(values).enumerate() {
-            for previous in [
-                self.locals.insert(key.clone(), ty),
-                self.declarations.insert(key.clone(), ty),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if previous != ty {
-                    return Err("destructuring changes a local type".into());
+        for (i, (base, field)) in keys.into_iter().zip(fields).enumerate() {
+            if field.width > 1 {
+                if !matches!(target, Expr::Tuple(_))
+                    || self.locals.contains_key(&base)
+                    || self.declarations.contains_key(&base)
+                {
+                    return Err("a vector return member requires an unpacked vector local".into());
                 }
+                if let Some(previous) = self.products.insert(base.clone(), field.width) {
+                    if previous != field.width {
+                        return Err("destructuring changes a vector width".into());
+                    }
+                }
+            } else if self.products.contains_key(&base) {
+                return Err("cannot replace a vector with a scalar tuple member".into());
             }
-            code.push_str(&format!("v_{key}{assign}__gpu_tuple_{i};\n"));
+            for lane in 0..field.width {
+                let key = if field.width == 1 {
+                    base.clone()
+                } else {
+                    lane_name(&base, lane)
+                };
+                let ty = field.scalar;
+                for previous in [
+                    self.locals.insert(key.clone(), ty),
+                    self.declarations.insert(key.clone(), ty),
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    if previous != ty {
+                        return Err("destructuring changes a local type".into());
+                    }
+                }
+                let slot = field.suffix(i, lane);
+                code.push_str(&format!("v_{key}{assign}__gpu_tuple_{slot};\n"));
+            }
         }
         code.push('}');
         Ok(Some(code))
