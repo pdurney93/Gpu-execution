@@ -13,6 +13,7 @@ pub struct Program<'a> {
     pub(super) window_registers: u32,
     pub(super) code: &'a [u32],
     pub(super) constants: &'a [f64],
+    pub(super) cpu: Option<super::cpu::Kernel>,
     verified: OnceLock<Verification>,
 }
 pub(super) struct Verification {
@@ -27,6 +28,7 @@ impl<'a> Program<'a> {
             window_registers: registers,
             code,
             constants,
+            cpu: None,
             verified: OnceLock::new(),
         }
     }
@@ -35,6 +37,12 @@ impl<'a> Program<'a> {
     #[doc(hidden)]
     pub const fn with_window_registers(mut self, previous: u32) -> Self {
         self.window_registers = previous;
+        self
+    }
+    /// Attach the Rust lowering emitted alongside these exact instructions.
+    #[doc(hidden)]
+    pub const fn with_cpu(mut self, kernel: super::cpu::Kernel) -> Self {
+        self.cpu = Some(kernel);
         self
     }
     pub fn execute(&self, device: &Device, n: usize, bindings: &mut [Binding<'_>]) -> Result<()> {

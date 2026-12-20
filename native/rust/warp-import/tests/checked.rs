@@ -17,6 +17,26 @@ ScaleGroup = wp.types.vector(length=_scale_length,dtype=wp.float64)
 _DIVIDE = float(_WIDTH_PRODUCT)
 
 @wp.kernel
+def repeated_scatter(ids:wp.array(dtype=int), values:wp.array(dtype=wp.float64),
+                     totals:wp.array(dtype=wp.float64), counts:wp.array(dtype=int),
+                     limit:int, scale:int):
+    i=wp.tid()
+    accum=wp.float64(0.)
+    for j in range(limit):
+        row=ids[j]
+        v=values[(i+row)%values.shape[0]]
+        if v>wp.float64(0.):
+            accum+=wp.sqrt(v)
+        else:
+            accum-=wp.abs(v)
+    for k in range(limit):
+        if k%2==0:
+            wp.atomic_add(totals,ids[k],accum)
+        else:
+            wp.atomic_add(totals,ids[k],-accum)
+    counts[ids[i]]=scale+limit
+
+@wp.kernel
 def switched_count(output:wp.array(dtype=int),count:wp.array(dtype=int),store:int):
     i = wp.tid()
     if store != 0:
@@ -918,6 +938,25 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+# Several instruction quanta, packets, a tail, and errors after staging.
+size=513
+index=np.arange(size,dtype=np.int32)%2
+ids=wp.array(index,dtype=wp.int32)
+values=wp.array([4.,-1.],dtype=wp.float64)
+totals=wp.array([1.,2.],dtype=wp.float64)
+counts=wp.array([9,8],dtype=wp.int32)
+wp.launch(repeated_scatter,1,inputs=[ids,values,totals,counts,size,11])
+expected=[1.+258.*257.,2.-258.*256.]
+np.testing.assert_array_equal(totals.numpy(),expected)
+np.testing.assert_array_equal(counts.numpy(),[524,8])
+for n,scale in [(size+1,0),(size,2147483647)]:
+    try:
+        wp.launch(repeated_scatter,1,inputs=[ids,values,totals,counts,n,scale])
+        raise AssertionError("invalid checked loop committed")
+    except ValueError:
+        pass
+    np.testing.assert_array_equal(totals.numpy(),expected)
+    np.testing.assert_array_equal(counts.numpy(),[524,8])
 # CPU uses batches, device callers supply one worker per item. The
 # unrelated on_host() in transform below must keep its host semantics.
 for indices in ([],[6,1,4,2,0]):

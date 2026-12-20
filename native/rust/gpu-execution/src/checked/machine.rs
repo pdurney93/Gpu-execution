@@ -25,15 +25,17 @@ macro_rules! evaluator {
             staged: &mut [f64],
             regs: &mut [f64],
             tags: &mut [Atomic<i32>],
+            budget: u32,
+            queued: usize,
         ) -> i32 {
             let owner = (first + lane) as i32 + 1i32;
             let mut pc = regs[lane] as i32;
             let mut error = 0i32;
             let mut work = 0u32;
-            let mut pending = 0usize;
+            let mut pending = queued;
             while pc >= 0i32
                 && error == 0i32
-                && work < execution_ir::QUANTUM
+                && work < budget
                 && pending < execution_ir::PACKET
             {
                 let start = (pc as usize) * 4usize;
@@ -470,6 +472,8 @@ mod gpu {
                     staged,
                     regs,
                     tags,
+                    execution_ir::QUANTUM,
+                    0usize,
                 );
                 if packet > 0u32 {
                     let width = regs[packet as usize + lane] as i32;

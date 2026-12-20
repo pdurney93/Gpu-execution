@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 mod calls;
 mod control;
+mod cpu;
 mod expression;
 mod memory;
 mod numeric;
@@ -536,8 +537,9 @@ impl Builder {
                 write!(inputs, ",v_{}", a.name).unwrap();
             }
         }
+        let (cpu, attach) = cpu::render(&code, registers);
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window});\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(

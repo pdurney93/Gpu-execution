@@ -2727,3 +2727,22 @@ cancellation at both cutoffs, mixed keys, tail slots, conflicts and resume.
 The 20-step cases each fell to 2,401 dispatches and 181 waits. Estimated
 llvmpipe times were 111.07 and 114.27 ms. All seven final arrays and
 restart and budget checks still matched the baseline per backend.
+
+### Compile checked host arithmetic
+
+For verified programs of 64 to 4,096 instructions and at most 256
+registers, emit Rust basic blocks for arithmetic, control flow and
+immutable reads. Resolve aliases on every launch. Use the same evaluator
+for ownership, mutable access, reductions and uncommon operations. Honor
+packet and instruction boundaries exactly. A resumed invocation can
+rejoin compiled blocks at the next branch. Other programs retain the
+interpreter. Checked CPU and Vulkan suites include an indirect loop with
+multiple suspensions and rollback after late indexing and overflow errors.
+
+On the upstream 128 by 80 dense Hancock channel, five FP64 steps took
+61.03 ms on CPU, down from 162.47 ms at the starting release. The
+original mixed Manning case took 67.60 ms, down from 151.38 ms. Both
+matched the Warp CPU fields exactly. The instrumented mixed Euler,
+contact flux and acceptance launches fell from 56.6/43.4/30.1 ms to
+20.4/18.1/11.1 ms. The small dense and sparse restart intervals measured
+8.64 and 6.45 ms. These figures exclude extension build and warm-up.

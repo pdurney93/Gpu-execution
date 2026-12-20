@@ -3,6 +3,9 @@
 //! private register file. A failed launch leaves all caller data intact.
 use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
+mod cpu;
+#[doc(hidden)]
+pub use cpu::CpuWorker;
 mod machine;
 mod packets;
 mod program;
@@ -216,7 +219,7 @@ fn dispatch(
         staged_len,
         packet,
     };
-    job.run()?;
+    job.run(program.cpu)?;
     for (arg, header) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
@@ -258,7 +261,7 @@ fn failed(status: i32) -> String {
     .into()
 }
 impl Job<'_> {
-    fn run(&mut self) -> Result<()> {
+    fn run(&mut self, compiled: Option<cpu::Kernel>) -> Result<()> {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if self.device.accelerator().is_some() {
             return self.run_device();
@@ -273,18 +276,21 @@ impl Job<'_> {
             }
             let mut status = 1;
             for _ in 0..MAX_TICKS {
-                status = machine::run(
-                    0,
+                let mut state = CpuWorker {
                     worker,
-                    self.active,
-                    self.packet,
-                    self.code,
-                    self.table,
-                    self.input.host(),
-                    self.staged.host_mut(),
-                    self.registers.host_mut(),
-                    &mut tags,
-                );
+                    code: self.code,
+                    table: self.table,
+                    input: self.input.host(),
+                    staged: self.staged.host_mut(),
+                    tags: &mut tags,
+                    packet: self.packet,
+                    queued: 0,
+                    remaining: execution_ir::QUANTUM,
+                };
+                status = match compiled {
+                    Some(kernel) => kernel(&mut state, self.registers.host_mut()),
+                    None => state.interpret(self.registers.host_mut()),
+                };
                 if self.packet != 0 && status <= 1 {
                     self.flush_lane(0, &tags);
                 }
