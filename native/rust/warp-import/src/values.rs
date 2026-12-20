@@ -618,6 +618,28 @@ impl Compiler<'_> {
     ) -> Result<Option<String>> {
         let width = self.width(value);
         if width.is_none() && matches!(op, Some(ast::Operator::Mult | ast::Operator::Div)) {
+            let update = if op == Some(ast::Operator::Mult) {
+                "*="
+            } else {
+                "/="
+            };
+            if let Some(name) = ident(target) {
+                if let Some(&n) = self.products.get(name) {
+                    // The scale may itself read a lane of the old value.
+                    // Evaluate once before writing any component.
+                    let (scale, ty) = self.expr(value)?;
+                    let mut code = format!("{{let __gpu_scale={scale};\n");
+                    for lane in 0..n {
+                        let key = lane_name(name, lane);
+                        if !matches!(ty, "f32" | "f64") || self.locals.get(&key) != Some(&ty) {
+                            return Err("expected matching local vector scale".into());
+                        }
+                        code.push_str(&format!("v_{key}{update}__gpu_scale;\n"));
+                    }
+                    code.push('}');
+                    return Ok(Some(code));
+                }
+            }
             if let Expr::Subscript(s) = target {
                 if let Some(name) = self.reference(&s.value) {
                     if let Some(&n) = self.vectors.get(&name) {
@@ -626,11 +648,6 @@ impl Compiler<'_> {
                         if !matches!(t, "f32" | "f64") || self.arrays[&name] != t {
                             return Err("expected matching vector scale".into());
                         }
-                        let update = if op == Some(ast::Operator::Mult) {
-                            "*="
-                        } else {
-                            "/="
-                        };
                         let mut code =
                             format!("{{let __gpu_scale={scale};let __gpu_at=({index})*{n}i32;\n");
                         for j in 0..n {

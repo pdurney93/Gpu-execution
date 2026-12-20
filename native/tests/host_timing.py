@@ -95,18 +95,25 @@ def report(directory):
                 "confined_pcg-*.json", "confined_kcycle-*.json", "unconfined_picard_kcycle-*.json",
                 "npf_fgmres_*.json", "solute_*.json", "fv1_*.json", "fv2-restart-*.json",
                 "fv1-native-*.json", "hancock-structures-*.json",
-                "receipts-*.json", "sfr2-waves-*.json")
+                "receipts-*.json", "sfr2-waves-*.json", "sfr-history-*.json",
+                "sfr-extra-*.json", "npf-history-*.json", "exchange-controls-*.json",
+                "packed_cycle_*.json", "krylov_*.json", "lines-*.json", "test_*.json",
+                "quadrature-*.json")
     for pattern in patterns:
         for path in sorted(directory.glob(pattern)):
             data = json.loads(path.read_text())
             if not isinstance(data, dict) or "device" not in data:
+                continue
+            # The deliberate FGMRES versus PCG control reuses the FGMRES
+            # measurements. Count the original execution only once.
+            if data.get("scenario", "").endswith("-vs-pcg"):
                 continue
             mode = data["device"]
             if path.name.endswith("-reference.json"):
                 mode = "Warp CPU"
             elif mode == "cpu":
                 mode = "Rust CPU"
-            items = data.get("columns", data.get("runs", [data]))
+            items = data.get("columns", data.get("runs", data.get("cases", [data])))
             for index, item in enumerate(items):
                 key = next((k for k in ("solve_timing", "workflow_timing", "end_to_end_timing")
                             if k in item), None)
@@ -115,8 +122,10 @@ def report(directory):
                 row = dict(case=data["scenario"], method=mode, validated=data["validated"],
                            interval="solve" if key == "solve_timing" else "workflow",
                            iterations=item.get("iterations", item.get("steps")), **item[key])
-                if "runs" in data:
+                if "runs" in data or "cases" in data:
                     row["run"] = index
+                if "cases" in data:
+                    row.update(subcase=item["name"], validated=item["passed"], settings=item["options"])
                 if "layout" in item:
                     row["layout"] = item["layout"]
                 for field in ("duration_s", "layers", "tuning", "execution", "receipts", "calls",

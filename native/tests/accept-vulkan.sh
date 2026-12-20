@@ -151,6 +151,7 @@ if $models; then
     failed=0
     verify_model steady_columns.py newton-extension "$RICHARDSWARP_ROOT" || failed=1
     verify_model temporal_columns.py coupled-extension "$RICHARDSWARP_ROOT" || failed=1
+    verify_model root_columns.py coupled-extension "$RICHARDSWARP_ROOT" || failed=1
     verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" || failed=1
     verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" --faces || failed=1
     verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 400 250 || failed=1
@@ -170,7 +171,7 @@ if $models; then
         verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
-    jq -r '["case","method","interval","layout","run","layers","validated","wall_s",
+    jq -r '["case","method","interval","layout","run","layers","subcase","validated","wall_s",
         "estimated_uncontended_s","process_cpu_s","estimated_lost_s","scheduler_wait_s",
         "vm_steal_fraction","cgroup_throttled_s"] as $fields |
         ($fields, (.[] as $run | $fields | map($run[.]))) | @tsv' "$out/solve-times.json" \

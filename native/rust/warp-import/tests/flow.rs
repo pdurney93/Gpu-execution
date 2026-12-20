@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Check the original terrain operators and solve independent tridiagonal
 //! systems without distributing source from the reference project.
+mod common;
 use std::{env, fs, process::Command};
 const MODEL: &str = r#"
 import numpy as np
+from host_timing import Measurement
 import warp as wp
 import sys, json
 from richardswarp.parflow import kernels as ops
 dev,mode=sys.argv[1:]
 converted=mode!="reference"
 assert hasattr(wp,"device_stats")==converted
+wp.init()
 def save(report):
     with open(report["scenario"]+"-"+mode+".json","w") as output:
         json.dump(report,output,allow_nan=False,sort_keys=True,indent=2)
-    assert report["trace"] and all(row["execution_mode"]=="standard" for row in report["trace"])
+    if converted:
+        assert report["trace"] and all(row["execution_mode"]=="standard" for row in report["trace"])
 def upload(v,dtype):
     return wp.array(v,dtype=dtype,device=dev)
 def check_lines(cols,nz):
@@ -43,8 +47,12 @@ def check_lines(cols,nz):
     apply=[f,cols,nz,upload(rhs,wp.float64),x]
     if converted:
         wp.start_kernel_trace(dev)
+    wp.synchronize_device(dev)
+    timer=Measurement()
     wp.launch(ops.factor_lines,cols,inputs=args,device=dev)
     wp.launch(ops.apply_lines,cols,inputs=apply,device=dev)
+    wp.synchronize_device(dev)
+    timing=timer.finish(dev)
     trace=wp.stop_kernel_trace() if converted else []
     value=x.numpy().copy()
     factors=f.numpy().copy()
@@ -93,12 +101,11 @@ def check_lines(cols,nz):
         else:
             raise AssertionError("stale index table proof")
         np.testing.assert_array_equal(f.numpy(),factors)
-    return dict(scenario="lines-%d-%d"%(cols,nz),device=dev,level="sequence",
+    return dict(scenario="lines-%d-%d"%(cols,nz),device=dev,level="sequence",solve_timing=timing,
                 scope="factor records and solution against Warp CPU, independent dense matrix residual",shape=[nz,cols],validated=True,max_error=diff,max_residual=res,trace=trace)
 for cols,nz in [(7,5),(67,1),(131,3)]:
     result=check_lines(cols,nz)
-    if converted:
-        save(result)
+    save(result)
 from tests.parflow import test_formulation as checks
 device=wp.get_device(dev)
 for test in [checks.test_exact_horizontal_gradient_and_lowest_interface,
@@ -110,13 +117,15 @@ for test in [checks.test_exact_horizontal_gradient_and_lowest_interface,
     if converted:
         wp.start_kernel_trace(dev)
     report=dict(scenario=test.__name__,device=dev,level="sequence",scope="original formulation assertions",validated=False)
+    timer=Measurement()
     try:
         test(device)
+        wp.synchronize_device(dev)
         report["validated"]=True
     finally:
-        if converted:
-            report["trace"]=wp.stop_kernel_trace()
-            save(report)
+        report["workflow_timing"]=timer.finish(dev)
+        report["trace"]=wp.stop_kernel_trace() if converted else []
+        save(report)
     print("passed",flush=True)
 "#;
 
@@ -156,7 +165,7 @@ fn terrain_operators_and_column_solves() {
         let status = Command::new(env::var_os(interpreter).unwrap())
             .args(["-B", "-c", MODEL, selected, label])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();
@@ -166,6 +175,7 @@ fn terrain_operators_and_column_solves() {
 
 // Warp's reference JIT needs a real file to inspect this test kernel.
 const QUADRATURE: &str = r#"
+from host_timing import Measurement
 import warp as wp
 import sys,json,numpy as np
 from richardswarp.fv3d.nmpfa_math import integrated_mobility
@@ -190,7 +200,12 @@ laws=np.array([[.4,.04,2.,3.,2./3.,1.e-6,1.e-4,1.,1.,1.,.02]],np.float64)
 out=wp.zeros((len(a),3),dtype=wp.float64,device=device)
 if mode!='reference':
     wp.start_kernel_trace(device)
-wp.launch(compare_quadrature,len(a),inputs=[array(a),array(b),array(laws),out],device=device)
+inputs=[array(a),array(b),array(laws),out]
+wp.synchronize_device(device)
+timer=Measurement()
+wp.launch(compare_quadrature,len(a),inputs=inputs,device=device)
+wp.synchronize_device(device)
+timing=timer.finish(device)
 trace=wp.stop_kernel_trace() if mode!='reference' else []
 y=out.numpy().copy()
 assert np.isfinite(y).all()
@@ -203,9 +218,10 @@ np.testing.assert_array_equal(y[0],[1.,0.,0.])
 np.testing.assert_allclose(y[6],y[8,[0,2,1]],rtol=1.e-13,atol=1.e-14)
 if mode!='reference':
     assert len(trace)==1 and trace[0]['execution_mode']=='standard'
-    report=dict(level='kernel',device=device,scenario='quadrature',scope='test wrapper calling the original helper on 17 pressure pairs',validated=True,trace=trace,max_error=errors.tolist())
-    with open('quadrature-'+mode+'.json','w') as output:
-        json.dump(report,output,allow_nan=False,indent=2)
+report=dict(level='kernel',device=device,scenario='quadrature',scope='test wrapper calling the original helper on 17 pressure pairs',
+            validated=True,trace=trace,max_error=errors.tolist(),solve_timing=timing)
+with open('quadrature-'+mode+'.json','x') as output:
+    json.dump(report,output,allow_nan=False,indent=2)
 "#;
 
 #[test]
@@ -248,7 +264,7 @@ fn adaptive_integral_and_derivatives() {
             .arg(&source)
             .arg(label)
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();

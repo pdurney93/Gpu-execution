@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Compare original FGMRES kernels using an independent Warp CPU process.
+mod common;
 use std::{env, fs, process::Command};
 
 const MODEL: &str = r#"
+from host_timing import Measurement
 import sys,json
 import numpy as np
 import warp as wp
@@ -11,6 +13,7 @@ from DARCY_WARP_PACKAGE.solvers import npf662_fgmres as gm
 device,tag=sys.argv[1:]
 converted=tag!="reference"
 assert hasattr(wp,"device_stats")==converted
+wp.init()
 
 def load(data,dtype=wp.float64):
     return wp.array(data,dtype=dtype,device=device)
@@ -22,17 +25,24 @@ def run(kernel,*args,dim=1,block_dim=256):
     wp.launch(kernel,dim=dim,inputs=list(args),device=device,block_dim=block_dim)
 
 def begin():
+    global timer
+    wp.synchronize_device(device)
     if converted:
         wp.start_kernel_trace(device)
+    timer=Measurement()
 
 def compare(fields,name,scope,level="sequence"):
-    if not converted:
-        np.savez(name+".npz",**fields)
-        return
-    trace=wp.stop_kernel_trace()
+    wp.synchronize_device(device)
+    timing=timer.finish(device)
+    trace=wp.stop_kernel_trace() if converted else []
     metrics={}
-    report=dict(device=device,scenario=name,level=level,scope=scope,trace=trace,validated=False,metrics=metrics)
+    report=dict(device=device,scenario=name,level=level,scope=scope,trace=trace,validated=False,
+                metrics=metrics,workflow_timing=timing)
     try:
+        if not converted:
+            np.savez(name+".npz",**fields)
+            report["validated"]=True
+            return
         assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
         with np.load(name+".npz") as oracle:
             assert set(fields)==set(oracle.files)
@@ -278,7 +288,7 @@ fn fgmres_solutions() {
         let status = Command::new(env::var_os(interpreter).unwrap())
             .args(["-B", "-c", MODEL, selected, label])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();

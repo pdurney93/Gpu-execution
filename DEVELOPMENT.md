@@ -2430,3 +2430,19 @@ including synchronization. Preserve independent comparisons after a
 failure and emit process CPU, wait and contention estimates in TSV and
 JSON. Add a revision-matched inventory join with an explicit exclusion
 list for fixtures and cross-algorithm controls.
+
+### Local vector scales and remaining application timings
+
+Evaluate a matching scalar once before scaling or dividing a local
+floating vector. This covers aliases such as v *= v[0] and unblocks
+RichardsWarp root storage derivatives. The original three-layer root
+problem passed the analytical exponential profile and dry demand limit.
+Compare 21 fields including derivatives for a permuted mixture of dry,
+unsaturated and saturated cells. Rust CPU was exact and Mesa differed
+by at most 3.55e-15. All five kernels ran in standard parallel mode.
+
+Instrument the older packed cycles, Krylov controls, tridiagonal solves,
+terrain, routing, exchange and history drivers. Keep distinct timing
+rows for all 35 routing cases. Exclude duplicate cross-solver control
+measurements. Local importer tests and all 15 Warp CPU reference timing
+records for Krylov and packed cycles passed.

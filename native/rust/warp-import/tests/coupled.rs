@@ -161,16 +161,19 @@ elif group=="controls":
     from tests.coupling import test_richards_device_control as controls
     if converted:
         wp.start_kernel_trace(dev)
+    timer=Measurement()
     controls.test_device_contact_capacity_and_shared_pool_match_host(dev)
     controls.test_surface_ledger_rebinds_and_differences_before_summing(dev)
     controls.test_mixed_device_reduction_matches_host_and_rejects_invalid_links(dev)
     wp.synchronize_device(dev)
+    timing=timer.finish(dev)
+    trace=wp.stop_kernel_trace() if converted else []
     if converted:
-        trace=wp.stop_kernel_trace()
         assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
-        report=dict(scenario="exchange-controls",scope="Shared-pool capacity, surface ledger rebinding and mixed reduction",
-            level="sequence",device=dev,trace=trace,validated=True)
-        Path("exchange-controls-"+label+".json").write_text(json.dumps(report,allow_nan=False,indent=2))
+    report=dict(scenario="exchange-controls",scope="Shared-pool capacity, surface ledger rebinding and mixed reduction",
+        level="sequence",device=dev,trace=trace,validated=True,workflow_timing=timing)
+    with open("exchange-controls-"+label+".json","x") as output:
+        json.dump(report,output,allow_nan=False,indent=2)
 else:
     run_case("rain-retry",suite.test_rainfall_guess_cannot_force_infiltration_or_change_rollback)
     run_case("withdrawal",suite.test_finite_supply_rain_cessation_and_complete_momentum_withdrawal,"backward_euler",0)
@@ -288,7 +291,12 @@ fn build_extension(
             .arg("--also")
             .arg(soil.join(format!("fv3d/{file}.py")));
     }
-    for file in ["fv/norms.py", "fv/convergence_gpu.py"] {
+    for file in [
+        "fv/norms.py",
+        "fv/convergence_gpu.py",
+        "coupling/root_zone.py",
+        "coupling/root_storage.py",
+    ] {
         build.arg("--also").arg(soil.join(file));
     }
     for file in [

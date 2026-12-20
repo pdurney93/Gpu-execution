@@ -3,7 +3,8 @@
 //! model evidence only after every original assertion and field comparison.
 use std::{env, fs, process::Command};
 const DRIVER: &str = r#"
-import importlib.util,os,sys,collections,json,time
+from host_timing import Measurement
+import importlib.util,os,sys,collections,json
 from pathlib import Path
 import numpy as np
 import warp as wp
@@ -86,7 +87,7 @@ else:
 if converted:
     wp.start_kernel_trace(dev)
     before=wp.device_stats(dev)
-start=time.perf_counter()
+timer=Measurement()
 failure=None
 try:
     if streams:
@@ -98,7 +99,8 @@ try:
 except Exception as exc:
     failure=exc
 finally:
-    elapsed=time.perf_counter()-start
+    timing=timer.finish(dev)
+    elapsed=timing["wall_s"]
     trace=wp.stop_kernel_trace() if converted else []
     counts=collections.Counter()
     for row in trace:
@@ -106,7 +108,7 @@ finally:
     print("completed",scenario,label,len(fields),len(trace),counts,elapsed,flush=True)
 scope="resident routing, storage, checkpoint and heads" if streams else "packed and dense heads, reuse and directional responses"
 report=dict(scenario=scenario,level="model",device=dev,trace=trace,scope=scope,methods=methods,
-    launch_modes=counts,fields=len(fields),periods=periods,durations=durations,elapsed=elapsed,validated=False)
+    workflow_timing=timing,launch_modes=counts,fields=len(fields),periods=periods,durations=durations,elapsed=elapsed,validated=False)
 if converted:
     stats=wp.device_stats(dev)
     report["stats"]={k:v-before[k] for k,v in stats.items() if k in before}
@@ -173,7 +175,8 @@ finally:
 "#;
 
 const EXTRA: &str = r#"
-import sys, os, importlib.util, time, collections, traceback, json, pytest, contextlib
+from host_timing import Measurement
+import sys, os, importlib.util, collections, traceback, json, pytest, contextlib
 import warp as wp
 dev,label,scenario=sys.argv[1:]
 converted=label!="reference"
@@ -187,7 +190,7 @@ class Scenarios:
     @contextlib.contextmanager
     def test(self,title,**options):
         item=dict(name=title,options=options,passed=False)
-        start=time.perf_counter()
+        timer=Measurement()
         try:
             yield
             wp.synchronize_device(dev)
@@ -196,7 +199,8 @@ class Scenarios:
             item["failure"]=str(exc)
             traceback.print_exc(limit=4)
         finally:
-            item["elapsed"]=time.perf_counter()-start
+            item["workflow_timing"]=timer.finish(dev)
+            item["elapsed"]=item["workflow_timing"]["wall_s"]
             records.append(item)
             if not item["passed"]:
                 print("failed",title,options,item.get("failure","")[:170],flush=True)

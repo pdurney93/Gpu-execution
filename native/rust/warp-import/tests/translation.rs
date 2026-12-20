@@ -209,6 +209,15 @@ def scaled(a:wp.array(dtype=wp.vec3d), b:wp.array(dtype=wp.vec3d)):
     a[i] += (b[i] - a[i]) * wp.float64(0.25)
 "#;
     assert!(translate(src, "scaled").is_ok());
+    let local = src.replace(
+        "a[i] += (b[i] - a[i]) * wp.float64(0.25)",
+        "x = b[i]\n    x *= x[0]\n    x /= wp.float64(2.)\n    a[i] = x",
+    );
+    let code = translate(&local, "scaled").unwrap().rust;
+    assert_eq!(code.matches("let __gpu_scale=").count(), 2);
+    assert_eq!(code.matches("*=__gpu_scale").count(), 3);
+    assert_eq!(code.matches("/=__gpu_scale").count(), 3);
+    assert!(translate(&local.replace("wp.float64", "wp.float32"), "scaled").is_err());
     for bad in [
         src.replace("b:wp.array(dtype=wp.vec3d)", "b:wp.array(dtype=wp.vec2d)"),
         src.replace("wp.float64", "wp.float32"),
