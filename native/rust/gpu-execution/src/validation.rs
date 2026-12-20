@@ -39,6 +39,44 @@ fn indices(
     }
 }
 
+// Signed one-based connectivity. Zero and INT_MIN have no usable index.
+#[cube(launch)]
+fn magnitudes(values: &[i32], report: &mut [Atomic<u32>], len: u32) {
+    let i = ABSOLUTE_POS;
+    if i < len as usize {
+        let value = values[i];
+        if value > 0i32 {
+            report[0].fetch_max(value as u32);
+        } else if value != 0i32 && value >= -2147483647i32 {
+            report[0].fetch_max((-value) as u32);
+        } else {
+            report[0].fetch_max(4294967295u32);
+        }
+    }
+}
+pub(super) fn max_magnitude(values: &Buffer<i32>) -> Result<usize> {
+    if values.is_empty() {
+        return Ok(0);
+    }
+    let d = values.device();
+    d.require(false, 2)?;
+    let gpu = d.accelerator().ok_or("expected an accelerator")?;
+    let report = d.scratch(1, 0u32)?;
+    magnitudes::launch(
+        &gpu.client,
+        count(values.len()),
+        CubeDim::new_1d(LANES),
+        values.arg(),
+        report.arg(),
+        values.len() as u32,
+    );
+    dispatched(d, 1, 1);
+    match report.read()?[0] {
+        u32::MAX => Err("invalid signed one-based index".into()),
+        max => Ok(max as usize),
+    }
+}
+
 // A second dispatch sees every bit set by the first. In-place colours
 // may reference their own rows but never another writer in the launch.
 #[cube(launch)]

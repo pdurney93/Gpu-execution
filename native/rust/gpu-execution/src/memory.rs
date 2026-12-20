@@ -415,6 +415,7 @@ pub(super) struct IndexValidation {
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
     signed_end: Option<(usize, usize)>,
+    magnitude: Option<usize>,
     pub(super) identity: Option<Arc<()>>,
     pub(super) grouped: Option<Arc<crate::GroupedRows>>,
     independent: Option<Independent>,
@@ -436,6 +437,34 @@ impl<T: Element> Buffer<T> {
 }
 
 impl Buffer<i32> {
+    /// Bounds for every orientation of a signed, one-based index table.
+    #[doc(hidden)]
+    pub fn validate_magnitudes(&self, device: &Device, limit: usize) -> Result<()> {
+        self.check(device, 0, false, "index table")?;
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("index cache unavailable".into());
+        };
+        if cache.magnitude.is_none() {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            if device.accelerator().is_some() {
+                cache.magnitude = Some(super::validation::max_magnitude(self)?);
+            }
+            if cache.magnitude.is_none() {
+                let mut max = 0;
+                for &entry in self.host().iter() {
+                    if entry == 0 || entry == i32::MIN {
+                        return Err("invalid signed one-based index".into());
+                    }
+                    max = max.max(entry.unsigned_abs() as usize);
+                }
+                cache.magnitude = Some(max);
+            }
+        }
+        if cache.magnitude > Some(limit) {
+            return Err("signed one-based index beyond available records".into());
+        }
+        Ok(())
+    }
     /// Check independence of a colour or other selected set of rows.
     /// Cache the proof against the live versions of both inputs. Keeping
     /// a token alive avoids pointer recycling without retaining the data.

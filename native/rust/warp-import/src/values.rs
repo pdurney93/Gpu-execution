@@ -633,6 +633,12 @@ impl Compiler<'_> {
         if t != "i32" {
             return Err("expected integer vector index".into());
         }
+        if !write {
+            self.note_orientation(name, slice);
+        }
+        if self.line_access(name, slice, write)? {
+            return Ok(index);
+        }
         if !write && self.lookup_reads.contains(&slice.start().to_usize()) {
             self.indexed.insert(name.into());
             return Ok(index);

@@ -1128,3 +1128,22 @@ formulation tests now pass on Warp 1.17 CPU, Rust CPU and lavapipe.
 They cover gradients, nonplanar infiltration refinement, seepage,
 patched values, pressure history, donor reversal and Jacobian products.
 This exercises the residual and action, with no nonlinear solver claim.
+
+### Strided column ownership and oriented connectivity
+
+The importer can now prove a worker owns all levels of its column
+through both sweeps of a line solve. It checks immutable height, stride,
+loop induction and row definitions in the AST, including branch guards
+for reads of the previous level. Launchers reject overlapping columns,
+truncated rows or tables and overflow before launch. Signed one-based
+connectivity is validated against each scalar and vector record count.
+The Vulkan check returns one word and retains its proof until mutation.
+
+All seven original ParFlow kernels in RichardsWarp at c33641ce now
+translate and compile in standard mode. The opt-in warp-import flow test
+replays five original tests and checks the factor and solve pair for 35,
+67 and 393 unknowns. Rust CPU and Mesa llvmpipe matched Warp 1.17 CPU
+solutions exactly. Maximum absolute dense matrix residual was 8.89e-16
+(rounded up). Both rejected 24 malformed launches including invalid
+signed indices, overwritten maps and short coefficient buffers. The
+separate CUDA KINSOL bridge remains outside this result.

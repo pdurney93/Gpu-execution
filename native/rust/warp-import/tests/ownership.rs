@@ -322,3 +322,69 @@ def accumulate(tags:wp.array(dtype=int),values:wp.array(dtype=wp.float64),dest:w
         assert!(translate(&invalid, "accumulate").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn line_substitution_is_confined_to_the_originating_worker() {
+    let source = r#"import warp as wp
+@wp.kernel
+def sweep(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),w:int,h:int):
+    worker=wp.tid()
+    for z in range(h):
+        row=z*w+worker
+        a=x[row]
+        if z>0:
+            a-=out[row-w]
+        out[row]=a
+    for n in range(1,h):
+        row=(h-1-n)*w+worker
+        out[row]+=out[row+w]
+"#;
+    let t = translate(source, "sweep").unwrap();
+    assert!(!t.single && !t.ordered);
+    assert_eq!(t.rust.matches("#[sweep(").count(), 2);
+    for invalid in [
+        source.replace("z>0", "z>=0"),
+        source.replace("z>0", "w>0"),
+        source.replace("1,h", "0,h"),
+        source.replace("h-1-n", "h-n"),
+        source.replace("out[row-w]", "out[row+w]"),
+        source.replace("out[row]=a", "out[row-w]=a"),
+        source.replace("a=x[row]", "row^=1\n        a=x[row]"),
+        source.replace(
+            "a=x[row]",
+            "if z>0:\n            row,old=0,row\n        a=x[row]",
+        ),
+        source.replace("a=x[row]", "w+=1\n        a=x[row]"),
+        source.replace("z*w+worker", "z*h+worker"),
+        format!("{source}    out[worker]=x[worker]\n"),
+    ] {
+        assert!(translate(&invalid, "sweep").is_err(), "{invalid}");
+    }
+}
+#[test]
+fn signed_one_based_connectivity_is_checked_through_local_bindings() {
+    let source = r#"import warp as wp
+@wp.kernel
+def select(inc:wp.array2d(dtype=int),dest:wp.array(dtype=int),pairs:wp.array(dtype=wp.vec2d),x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64)):
+    worker=wp.tid()
+    total=wp.float64(0.)
+    for j in range(3):
+        raw=inc[worker,j]
+        key=wp.abs(raw)-1
+        if dest[key]>=0:
+            total+=x[dest[key]]*pairs[key][1]
+    out[worker]=total
+"#;
+    let t = translate(source, "select").unwrap();
+    assert!(t.rust.contains("oriented_records(v_inc,2)"), "{}", t.rust);
+    assert!(t.rust.contains("oriented_records(v_inc,1)"));
+    assert!(t.rust.contains("link_bounds(v_dest,1,true)"));
+    let mixed = source.replace(
+        "    out[worker]",
+        "        total+=x[dest[key]]\n    out[worker]",
+    );
+    assert!(translate(&mixed, "select")
+        .unwrap()
+        .rust
+        .contains("link_bounds(v_dest,1,false)"));
+}

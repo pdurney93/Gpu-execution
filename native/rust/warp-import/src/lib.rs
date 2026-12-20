@@ -21,6 +21,7 @@ mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod ordered;
+mod orientation;
 mod partition;
 mod reduction;
 #[path = "../revision.rs"]
@@ -31,6 +32,7 @@ pub const ENGINE_REVISION: &str = env!("WARP_ENGINE_REVISION");
 mod registrations;
 mod rows;
 mod spans;
+mod sweeps;
 mod symbols;
 mod tiles;
 mod values;
@@ -489,6 +491,8 @@ struct Compiler<'a> {
     lookups: HashMap<String, gathers::OptionalLookup>,
     lookup_reads: HashSet<usize>,
     width_guard: Option<gathers::WidthGuard>,
+    sweeps: sweeps::Lines,
+    orientation: orientation::Reads,
     band_accesses: HashMap<String, bands::Access>,
     regions: HashMap<usize, partition::Region>,
     grouped: Option<fold::Fold>,
@@ -1144,7 +1148,13 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if self.positive.contains(&arg.name) {
+            let sweep = self.line_check(&arg.name)?;
+            let uniform = if !sweep.is_empty() {
+                arg.layout = Layout::Shaped {
+                    rank: self.ranks[&arg.name],
+                };
+                sweep
+            } else if self.positive.contains(&arg.name) {
                 "#[positive] ".into()
             } else if self.band_accesses.contains_key(&arg.name) {
                 arg.layout = Layout::Shaped {
@@ -1378,6 +1388,7 @@ impl Compiler<'_> {
                 };
                 let mut checks = prefix;
                 checks.push_str(&self.gather_checks(&arg.name)?);
+                checks.push_str(&self.orientation_checks(&arg.name)?);
                 if let Some(fold) = &self.grouped {
                     if fold.width == arg.name {
                         checks.push_str(&format!("#[fold_span(v_{})] ", fold.span));
@@ -1648,7 +1659,15 @@ impl Compiler<'_> {
                         if let Some(guard) = self.width_guard(&test.test) {
                             self.width_guard = Some(guard);
                         }
+                        let added = self.sign_guard(&test.test);
+                        let interior = self.sweeps.assume(&test.test);
                         let yes = self.statements(&test.body)?;
+                        self.sweeps.restore(interior);
+                        if added.is_some() {
+                            if let Some(scope) = &mut self.orientation.active {
+                                scope.guard = None;
+                            }
+                        }
                         self.width_guard = width;
                         self.bands.nonnegative = valid;
                         self.guarded_lengths = previous;

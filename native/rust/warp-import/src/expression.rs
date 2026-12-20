@@ -143,6 +143,9 @@ impl Compiler<'_> {
         if self.ones.contains(key) {
             return Err("cannot modify a specialized unit stride".into());
         }
+        if op.is_none() && ty == "i32" {
+            self.bind_orientation(key, value);
+        }
         let stable = op.is_none() && self.effects.stable(key);
         if stable
             && rhs == "1i32"
@@ -306,6 +309,25 @@ impl Compiler<'_> {
                 return Err("expected an integer mapping".into());
             }
             return Ok((format!("v_{name}[{offset} as usize]"), ty));
+        }
+        if self.sweeps.active.is_some() && self.line_access(name, &s.slice, write)? {
+            let mut offset = String::new();
+            for (axis, item) in items(&s.slice).iter().enumerate() {
+                let (value, ty) = self.expr(item)?;
+                if ty != "i32" {
+                    return Err("expected integer line index".into());
+                }
+                if axis == 0 {
+                    offset = value;
+                } else {
+                    self.axes.insert((name.to_owned(), axis));
+                    offset = format!("(({offset})*size_{name}_{axis}+({value}))");
+                }
+            }
+            return Ok((format!("v_{name}[({offset}) as usize]"), ty));
+        }
+        if !write {
+            self.note_orientation(name, &s.slice);
         }
         let linked = !write && self.note_gather(name, s);
         if self.ranks[name] == 1 && self.indices.len() == 2 {
@@ -952,7 +974,7 @@ impl Compiler<'_> {
         // in [0, upper). Use the conservative envelope for vector lanes.
         if bounds.len() == 1 || self.constant_index(&bounds[0]).is_some() {
             if let Some(width) = self.constant_index(upper) {
-                if width <= usize::from(u16::MAX) {
+                if width <= usize::from(u16::MAX) && !flow::Effects::of(&f.body).modifies(index) {
                     self.fixed.insert(index.into(), width);
                 }
             }
@@ -973,7 +995,17 @@ impl Compiler<'_> {
             None
         };
         let prior_band = std::mem::replace(&mut self.bands.active, band);
+        let top = self.loop_depth == 0;
+        if top && step.is_none() {
+            self.sweeps.active = self.sweep(index, bounds, &f.body);
+        }
+        let scope = self.orientation_scope(index, &f.body);
+        let prior_orientation = std::mem::replace(&mut self.orientation.active, scope);
         let body = self.loop_body(&f.body)?;
+        self.orientation.active = prior_orientation;
+        if top {
+            self.sweeps.active = None;
+        }
         self.bands.active = prior_band;
         self.active_region = prior;
         if let Some((key, _, _)) = segment {

@@ -316,6 +316,50 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                     bands = Some(parts);
                 }
+                if attr.path().is_ident("oriented_records") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 2 || mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected an immutable index table and record width",
+                        ));
+                    }
+                    let (map, width) = (&parts[0], &parts[1]);
+                    checks.push(quote!{
+                        if #width==0 || !#ident.len().is_multiple_of(#width){return Err("incomplete oriented record".into());}
+                        #map.validate_magnitudes(__gpu_device,#ident.len()/#width)?;
+                    });
+                }
+                if attr.path().is_ident("sweep") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 4 || indices.len() != 1 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "a one-dimensional sweep requires stride, height, width and rank",
+                        ));
+                    }
+                    let (stride, height, width, rank) =
+                        (&parts[0], &parts[1], &parts[2], &parts[3]);
+                    checks.push(quote!{{
+                        if #stride<=0 || #height<=0 || __gpu_n > #stride as usize {
+                            return Err("invalid line launch or extent".into());
+                        }
+                        let rows=(#stride as usize).checked_mul(#height as usize).ok_or("line shape overflow")?;
+                        let lanes = if #rank==2 {
+                            let dims=#ident.dimensions(2,&__gpu_shape)?;
+                            if dims[1]<#width {return Err("incomplete row of a line table".into());}
+                            dims[1]
+                        } else { #width };
+                        let elements=rows.checked_mul(lanes).ok_or("line size overflow")?;
+                        if elements>i32::MAX as usize || #ident.len()<elements {
+                            return Err("line size exceeds buffer or int32 index range".into());
+                        }
+                    }});
+                }
                 if attr.path().is_ident("record_bounds") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
