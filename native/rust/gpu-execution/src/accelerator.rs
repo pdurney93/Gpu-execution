@@ -10,6 +10,8 @@ use cubecl::{
 #[derive(Clone)]
 pub struct Accelerator {
     pub client: Client,
+    #[cfg(feature = "vulkan")]
+    pub(crate) adapter: Option<crate::VulkanAdapter>,
     pub max_len: usize,
     pub driver: Option<String>,
     pub supports_f64: bool,
@@ -117,6 +119,15 @@ impl Accelerator {
         selected.storage_bindings = limits.max_storage_buffers_per_shader_stage as usize;
         selected.supports_f64 &= adapter.shader_float64;
         selected.supports_i64 &= adapter.shader_int64;
+        let mut actual = adapter.clone();
+        actual.limits.max_invocations = limits.max_compute_invocations_per_workgroup;
+        actual.limits.workgroup_size = [
+            limits.max_compute_workgroup_size_x,
+            limits.max_compute_workgroup_size_y,
+            limits.max_compute_workgroup_size_z,
+        ];
+        actual.limits.max_groups_per_axis = limits.max_compute_workgroups_per_dimension;
+        selected.adapter = Some(actual);
         Ok(selected)
     }
 
@@ -161,6 +172,8 @@ impl Accelerator {
             supports_i16,
             supports_u8,
             storage_bindings: usize::MAX,
+            #[cfg(feature = "vulkan")]
+            adapter: None,
             fp64_check: Default::default(),
         })
     }

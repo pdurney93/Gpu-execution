@@ -2058,3 +2058,20 @@ to four with the same per-channel 32-way order, no extra transfers and
 separate trees bitwise. CPU retains sequential reuse of one workspace.
 The release fusion suite passed on Rust CPU and llvmpipe, including
 FP32, uneven extents and invalid lengths. Timings are diagnostic only.
+
+### Physical dispatch selection from ceb8301
+
+The 100,000-cell PCG solve retained 749 iterations and the same maximum
+head and history errors on Mesa. Pairing reduced solve dispatches from
+13,510 to 11,257 with 816 extra peak logical bytes. Inventory with ordered
+off reached 427/463 DarcyWarp, 332/365 RichardsWarp, 406/529 FloodWarp
+and 26/31 SHANZ CPU builds and Vulkan type checks.
+
+CubeCL 0.11.4 has device-local tuning sets, profiling and graph support.
+Application buffers cannot safely be replayed for candidate selection.
+Generated direct kernels now accept bounded Vulkan workgroups, 2D and
+3D tiles, and 1/2/4 items per thread on eligible one-dimensional bodies.
+Keep early exits, ordered paths, grouped ownership and materialized
+indirect grids within their original execution constraints. Odd sizes,
+partial tiles, edited conditions, FP64 and CPU-only imports passed. These
+checks used software Vulkan. No physical optimum has been inferred.

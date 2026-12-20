@@ -1979,7 +1979,9 @@ dependencies = [
  "cubecl",
  "execution-ir",
  "gpu-execution-macros",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -42,6 +42,35 @@ fn uses_type(tokens: Tokens, scalar: &str) -> bool {
     }
     false
 }
+fn is_family(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("launch_family")
+}
+
+#[derive(Default)]
+struct Hints {
+    sparse: bool,
+    indexed: bool,
+    irregular: bool,
+}
+impl Hints {
+    fn record(&mut self, attr: &syn::Attribute) {
+        let Some(ident) = attr.path().get_ident() else {
+            return;
+        };
+        match ident.to_string().as_str() {
+            "segmented" | "csr_values" | "csr_offsets" | "row_map" | "offset_table" => {
+                self.sparse = true
+            }
+            "gather" | "scatter" | "link_bounds" | "record_bounds" | "optional_lookup" => {
+                self.indexed = true
+            }
+            "oriented_records" | "sweep" | "flat_records" | "table" | "row_bounds" => {
+                self.irregular = true
+            }
+            _ => {}
+        }
+    }
+}
 fn is_reduction_channel(attr: &syn::Attribute) -> bool {
     attr.path().is_ident("reduction_channel")
 }
@@ -91,7 +120,18 @@ impl syn::parse::Parse for Axis {
         })
     }
 }
-fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<Tokens> {
+fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<Tokens> {
+    let mut family = None;
+    if let Some(index) = f.attrs.iter().position(is_family) {
+        family = Some(f.attrs.remove(index).parse_args::<syn::Ident>()?);
+    }
+    let source = quote!(#f).to_string();
+    let mut kernel_id = 0xcbf29ce484222325u64;
+    for byte in source.bytes() {
+        kernel_id = (kernel_id ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+    }
+    let float = uses_type(quote!(#f), "f32");
+    let mut hints = Hints::default();
     let double = uses_type(quote!(#f), "f64");
     let wide_integer = uses_type(quote!(#f), "i64");
     let signed_short = uses_type(quote!(#f), "i16");
@@ -145,6 +185,9 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         let ident = id.ident;
         if ident.to_string().starts_with("__gpu_") {
             return Err(Error::new_spanned(ident, "reserved kernel argument prefix"));
+        }
+        for attr in &p.attrs {
+            hints.record(attr);
         }
         let ty = p.ty;
         if params.is_empty() && matches!(&*ty, Type::Path(t) if t.path.is_ident("usize")) {
@@ -1185,6 +1228,8 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut returns = DeviceReturn {
         ordered,
         error: None,
+        branches: 0,
+        exits: false,
     };
     syn::visit_mut::VisitMut::visit_block_mut(&mut returns, &mut device_body);
     if let Some(error) = returns.error {
@@ -1202,6 +1247,44 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             __gpu_element(#(#coords,)* #(#host),*);
         }
     };
+    let adjustable = !ordered && !single && grouping.is_none();
+    let tiled = adjustable && rank > 1 && !map_reduce && tile_width.is_none() && fold.is_none();
+    let multiple = adjustable
+        && rank == 1
+        && !returns.exits
+        && !map_reduce
+        && tile_width.is_none()
+        && fold.is_none();
+    let kind = if map_reduce || fold.is_some() {
+        "Reduction"
+    } else if grouping.is_some() {
+        "Atomic"
+    } else if hints.sparse {
+        "Sparse"
+    } else if hints.indexed {
+        "GatherScatter"
+    } else if hints.irregular {
+        "Irregular"
+    } else if returns.branches >= 6 {
+        "Nonlinear"
+    } else if rank == 3 {
+        "Stencil3d"
+    } else if rank == 2 {
+        "Stencil2d"
+    } else if bindings >= 5 {
+        "Iterative"
+    } else {
+        "Elementwise"
+    };
+    let family = family.unwrap_or_else(|| format_ident!("{}", kind));
+    let precision = match (double, float) {
+        (true, true) => quote!(Mixed),
+        (true, false) => quote!(F64),
+        (false, true) => quote!(F32),
+        (false, false) => quote!(Integer),
+    };
+    let mut tune_parameter = quote!();
+    let mut tune_argument = quote!();
     let (execution, count, lanes) = if grouping.is_some() {
         extra = quote!(__gpu_offsets:&[i32], __gpu_ids:&[i32],);
         extra_args = quote!(__gpu_rows.offsets().arg(), __gpu_rows.members().arg(),);
@@ -1240,17 +1323,67 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             quote!(1u32),
         )
     } else {
-        (
+        let element = quote! {
+            if __gpu_pos < __gpu_count as usize {
+                #(let #indices = #coords;)*
+                #(#body)*
+            }
+        };
+        let code = if multiple {
+            tune_parameter = quote!(#[comptime] __gpu_items:usize,);
+            tune_argument = quote!(__gpu_plan.items as usize,);
             quote! {
-                let __gpu_pos = ABSOLUTE_POS;
-                if __gpu_pos < __gpu_count as usize {
-                    #(let #indices = #coords;)*
-                    #(#body)*
+                #[unroll]
+                for __gpu_item in 0..__gpu_items {
+                    let __gpu_pos=(CUBE_POS as usize * __gpu_items + __gpu_item)*CUBE_DIM as usize + UNIT_POS as usize;
+                    #element
                 }
-            },
-            quote!(__gpu_n),
-            quote!(::gpu_execution::LANES),
-        )
+            }
+        } else if tiled {
+            tune_parameter = quote!(#[comptime] __gpu_tiled:bool,);
+            tune_argument = quote!(__gpu_plan.tiled,);
+            let w = axes.last().unwrap();
+            let row = if rank == 2 {
+                quote!(ABSOLUTE_POS_Y as usize)
+            } else {
+                let h = &axes[0];
+                quote!((ABSOLUTE_POS_Z as usize * #h as usize + ABSOLUTE_POS_Y as usize))
+            };
+            let valid = if rank == 2 {
+                quote!((ABSOLUTE_POS_Y as usize) < __gpu_count as usize / #w as usize)
+            } else {
+                let h = &axes[0];
+                quote!((ABSOLUTE_POS_Y as usize) < #h as usize && (ABSOLUTE_POS_Z as usize) < __gpu_count as usize / #w as usize / #h as usize)
+            };
+            quote! {
+                let mut __gpu_pos=ABSOLUTE_POS;
+                if comptime!(__gpu_tiled) {
+                    __gpu_pos=__gpu_count as usize;
+                    if (ABSOLUTE_POS_X as usize) < #w as usize && (#valid) {
+                        __gpu_pos=#row * #w as usize + ABSOLUTE_POS_X as usize;
+                    }
+                }
+                #element
+            }
+        } else {
+            quote! {let __gpu_pos=ABSOLUTE_POS; #element}
+        };
+        (code, quote!(__gpu_n), quote!(::gpu_execution::LANES))
+    };
+    let plan = if adjustable {
+        quote! {
+            let __gpu_plan=__gpu_device.plan_launch(__gpu_n,&__gpu_shape,::gpu_execution::tuning::Kernel{
+                id:#kernel_id,family: ::gpu_execution::tuning::Family::#family,
+                precision: ::gpu_execution::tuning::Precision::#precision,multiple:#multiple,tiled:#tiled,
+            })?;
+        }
+    } else {
+        quote! {
+            let __gpu_plan=::gpu_execution::tuning::Launch{
+                count:__gpu_device.dispatch_count(#count)?,
+                dim: ::gpu_execution::cubecl::prelude::CubeDim::new_1d(#lanes),items:1,tiled:false
+            };
+        }
     };
     let accel = if cfg!(feature = "accelerator") {
         quote! {
@@ -1259,14 +1392,15 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     use ::gpu_execution::cubecl;
                     use cubecl::prelude::*;
                     #[cube(launch)]
-                    pub fn run(__gpu_count: u32, #extra #(#axes: u32,)* #(#params),*) {
+                    pub fn run(__gpu_count: u32, #tune_parameter #extra #(#axes: u32,)* #(#params),*) {
                         #execution
                     }
                 }
+                #plan
                 __gpu_compiled::run::launch(&__gpu_accel.client,
-                    __gpu_device.dispatch_count(#count)?,
-                    ::gpu_execution::cubecl::prelude::CubeDim::new_1d(#lanes),
-                    __gpu_n as u32, #extra_args #(#axis_values,)* #(#gpu),*);
+                    __gpu_plan.count,
+                    __gpu_plan.dim,
+                    __gpu_n as u32, #tune_argument #extra_args #(#axis_values,)* #(#gpu),*);
                 __gpu_device.submitted();
                 return Ok(());
             }
@@ -1419,11 +1553,15 @@ pub fn import_warp(input: TokenStream) -> TokenStream {
 // Rust return remains inside the per-element host function.
 struct DeviceReturn {
     ordered: bool,
+    branches: usize,
+    exits: bool,
     error: Option<Error>,
 }
 impl syn::visit_mut::VisitMut for DeviceReturn {
     fn visit_expr_mut(&mut self, expr: &mut syn::Expr) {
+        self.branches += usize::from(matches!(expr, syn::Expr::If(_)));
         if matches!(expr, syn::Expr::Return(r) if r.expr.is_none()) {
+            self.exits = true;
             if self.ordered {
                 self.error = Some(Error::new_spanned(
                     expr,

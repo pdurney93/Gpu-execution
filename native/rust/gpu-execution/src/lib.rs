@@ -51,6 +51,8 @@ pub mod accelerator;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod predicate;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod tuning;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod validation;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub use cubecl;
@@ -76,6 +78,8 @@ struct Session {
     launches: AtomicUsize,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     gpu: Option<accelerator::Accelerator>,
+    #[cfg(feature = "vulkan")]
+    policy: Option<tuning::Policy>,
 }
 
 /// Clones share the same session. Device selection never silently falls back.
@@ -92,13 +96,17 @@ impl Device {
             return Ok(Self::cpu());
         }
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        let gpu = accelerator::Accelerator::open_compute(target)?;
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         return Ok(Self(
             Arc::new(Session {
                 target,
                 launches: AtomicUsize::new(0),
                 metrics: Default::default(),
                 pool: Default::default(),
-                gpu: Some(accelerator::Accelerator::open_compute(target)?),
+                #[cfg(feature = "vulkan")]
+                policy: tuning::Policy::new(&gpu)?,
+                gpu: Some(gpu),
             }),
             None,
         ));
@@ -117,6 +125,8 @@ impl Device {
                 pool: Default::default(),
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 gpu: None,
+                #[cfg(feature = "vulkan")]
+                policy: None,
             }),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             None,

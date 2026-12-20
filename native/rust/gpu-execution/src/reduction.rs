@@ -27,6 +27,7 @@ pub trait Reducible: Element {
 macro_rules! impl_reduce {
     ($ty:ident,$step:ident,$integer:literal,$or:tt)=>{
         #[kernel]
+        #[launch_family(Reduction)]
         fn $step(i:usize,input:&[$ty],out:&mut [$ty],mode:u32,final_pass:u32,slot:u32) {
             let mut stride=out.len();
             if final_pass!=0u32 {stride=1usize;}
@@ -112,6 +113,7 @@ impl<T: Reducible> Buffer<T> {
 macro_rules! paired_sums {
     ($ty:ident, $step:ident) => {
         #[kernel]
+        #[launch_family(Reduction)]
         fn $step(i: usize, x: &[$ty], y: &[$ty], a: &mut [$ty], b: &mut [$ty], last: u32) {
             let mut stride = a.len();
             if last != 0u32 {

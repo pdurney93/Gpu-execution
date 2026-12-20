@@ -100,6 +100,8 @@ fn predicate_snapshot() -> Result<()> {
     assert!(d.indirect_branches(&d.upload(&[2, 1])?, &[131]).is_err());
     let before = d.stats();
     let (take, skip) = d.indirect_branches(&condition, &[1, 131, 131])?;
+    // An edit after grid preparation must not shrink the physical launch.
+    d.set_strategy(Some(gpu_execution::tuning::Strategy::linear(32, 1)))?;
     condition.fill(0)?;
     affine(&take, 131, &mut values, 3)?;
     affine(&skip, 131, &mut values, 5)?;
