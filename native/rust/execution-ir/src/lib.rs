@@ -85,7 +85,18 @@ operations!(
     I_SHL,
     I_SHR,
     I_ATOMIC_OR,
+    F_ATOMIC_ADD,
+    F_ATOMIC_MIN,
+    F_ATOMIC_MAX,
 );
+
+pub const PACKET: usize = 8;
+pub const SUM: i32 = i32::MAX;
+pub const MINIMUM: i32 = i32::MAX - 1;
+pub const MAXIMUM: i32 = i32::MAX - 2;
+pub fn floating_atomic(code: u32) -> bool {
+    matches!(code, op::F_ATOMIC_ADD | op::F_ATOMIC_MIN | op::F_ATOMIC_MAX)
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Instruction {
     pub code: Code,
@@ -147,7 +158,8 @@ pub fn verify(
                 let count = a & 255;
                 d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
             }
-            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR => {
+            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR
+            | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;
@@ -156,6 +168,9 @@ pub fn verify(
                         BOUNDS | SIZE => b < layout.rank,
                         LOAD => b < registers && layout.access != Access::AtomicI32,
                         STORE => b < registers && layout.access == Access::Update,
+                        F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
+                            b < registers && layout.access == Access::Update && layout.width == 1
+                        }
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }

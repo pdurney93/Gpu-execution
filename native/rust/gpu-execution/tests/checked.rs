@@ -174,8 +174,77 @@ fn exceptional(d: &Device) -> Result<()> {
     assert_eq!(out.read()?, [1, 1, 0, 0, 2]);
     Ok(())
 }
+fn floating(d: &Device) -> Result<()> {
+    // Mixed small, empty and hot bins. Nine identical operations force
+    // a packet flush and a resume even when only a single worker runs.
+    for n in [1usize, 4, 5, 1037] {
+        let mut rows = vec![];
+        let mut expected = [0.25f64, 0.5, -1.0, 7.25];
+        for i in 0..n {
+            let key = if i < 3 { i } else { 0 };
+            rows.push(key as i32);
+            expected[key] += 9.0 * (i as f64 + 1.);
+        }
+        let ids = d.upload(&rows)?;
+        let mut out = d.upload(&[0.25f64, 0.5, -1., 7.25, 9., -2.])?;
+        let mut code = vec![
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [ADD, 3, 0, 2],
+            [LITERAL, 4, 1, 0],
+            [LITERAL, 5, 2, 0],
+        ];
+        for _ in 0..9 {
+            code.push([F_ATOMIC_ADD, 3, 1, 1]);
+        }
+        code.extend([
+            [F_ATOMIC_MIN, 3, 1, 4],
+            [F_ATOMIC_MAX, 3, 1, 5],
+            [END, 0, 0, 0],
+        ]);
+        let words = code.concat();
+        execute(
+            d,
+            n,
+            6,
+            &words,
+            &[1., 4., 5.],
+            &mut [Binding::Input(&ids, 1, 1), Binding::Update(&mut out, 1, 1)],
+        )?;
+        let answer = out.read()?;
+        assert_eq!(answer[..4], expected);
+        assert_eq!(answer[4..], [1., n as f64]);
+        for bad in [[F_ATOMIC_MIN, 3, 1, 1], [STORE, 3, 1, 1], [LOAD, 3, 1, 1]] {
+            code[15] = bad;
+            assert!(execute(
+                d,
+                n,
+                6,
+                &code.concat(),
+                &[1., 4., 5.],
+                &mut [Binding::Input(&ids, 1, 1), Binding::Update(&mut out, 1, 1)]
+            )
+            .is_err());
+            assert_eq!(out.read()?, answer);
+        }
+    }
+    let mut out = d.upload(&[9i32])?;
+    assert!(execute(
+        d,
+        1,
+        1,
+        &[F_ATOMIC_ADD, 0, 0, 0, END, 0, 0, 0],
+        &[],
+        &mut [Binding::Update(&mut out, 1, 1)]
+    )
+    .is_err());
+    assert_eq!(out.read()?, [9]);
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
     scatter(d)?;
+    floating(d)?;
     resume(d)?;
     exceptional(d)?;
     errors(d)?;

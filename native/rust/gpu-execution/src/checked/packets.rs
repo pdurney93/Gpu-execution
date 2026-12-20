@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Portable floating-point reductions on a device without float atomics.
+//! Workers record bounded packets. A second dispatch owns each destination
+//! exclusively. Large packets use the stable scatter index and a 32-way
+//! segmented tree, so a hot destination does not serialize the launch.
+use super::{machine::cpu::Atomic, Job};
+impl Job<'_> {
+    pub(super) fn flush_lane(&mut self, lane: usize, tags: &[Atomic<i32>]) {
+        let regs = self.registers.host();
+        let staged = self.staged.host_mut();
+        for slot in 0..regs[self.packet + lane] as usize {
+            let base = self.packet + lane + (1 + 2 * slot) * self.n;
+            let dest = regs[base] as usize;
+            let v = regs[base + self.n];
+            let acc = &mut staged[dest];
+            *acc = match tags[3 * dest].load() {
+                execution_ir::MINIMUM => acc.min(v),
+                execution_ir::MAXIMUM => acc.max(v),
+                _ => *acc + v,
+            };
+        }
+    }
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod gpu {
+    use super::Job;
+    use crate::{accelerator::count, Result, LANES};
+    use cubecl::prelude::*;
+
+    #[cube]
+    fn combine(mode: i32, old: f64, value: f64) -> f64 {
+        let mut out = old + value;
+        if mode == execution_ir::MINIMUM {
+            out = old.min(value);
+        } else if mode == execution_ir::MAXIMUM {
+            out = old.max(value);
+        }
+        out
+    }
+    #[cube]
+    fn destination(regs: &[f64], i: usize, base: usize, n: usize, width: usize) -> i32 {
+        let lane = i / width;
+        let slot = i % width;
+        let mut dest = 0i32;
+        if slot < regs[base + lane] as usize {
+            dest = regs[base + lane + (slot * 2usize + 1usize) * n] as i32 + 1i32;
+        }
+        dest - 1i32
+    }
+    #[cube]
+    fn contribution(regs: &[f64], i: usize, base: usize, n: usize, width: usize) -> f64 {
+        let lane = i / width;
+        let slot = i % width;
+        regs[base + lane + (slot * 2usize + 2usize) * n]
+    }
+    // A direct check for <=32 records avoids sorting tiny launches.
+    // Every lane can inspect the packet but only the first claimant for
+    // its key can touch the staged array.
+    #[cube(launch)]
+    fn small(regs: &[f64], tags: &[i32], staged: &mut [f64], base: u32, n: u32, width: u32) {
+        let i = ABSOLUTE_POS;
+        let size = (n * width) as usize;
+        if i < size {
+            let key = destination(regs, i, base as usize, n as usize, width as usize);
+            if key >= 0i32 {
+                let mut first = true;
+                for j in 0usize..i {
+                    if destination(regs, j, base as usize, n as usize, width as usize) == key {
+                        first = false;
+                    }
+                }
+                if first {
+                    let dst = key as usize;
+                    let mut acc = staged[dst];
+                    let mode = tags[dst * 3usize];
+                    for j in i..size {
+                        if destination(regs, j, base as usize, n as usize, width as usize) == key {
+                            let value =
+                                contribution(regs, j, base as usize, n as usize, width as usize);
+                            acc = combine(mode, acc, value);
+                        }
+                    }
+                    staged[dst] = acc;
+                }
+            }
+        }
+    }
+    #[cube(launch)]
+    fn keys(regs: &[f64], out: &mut [i32], base: u32, n: u32, width: u32) {
+        let i = ABSOLUTE_POS;
+        if i < (n * width) as usize {
+            out[i] = destination(regs, i, base as usize, n as usize, width as usize);
+        }
+    }
+    // Each active offset belongs to just one row. Its local index
+    // determines the unique leader for each 32-way subgroup. The next
+    // round may only read partials produced in the previous dispatch.
+    #[cube(launch)]
+    #[allow(unused_assignments, clippy::too_many_arguments)]
+    fn fold(
+        regs: &[f64],
+        tags: &[i32],
+        dest: &[i32],
+        rows: &[i32],
+        members: &[i32],
+        partials: &mut [f64],
+        staged: &mut [f64],
+        base: u32,
+        n: u32,
+        width: u32,
+        active: u32,
+        step: u32,
+    ) {
+        let i = ABSOLUTE_POS;
+        if i < active as usize {
+            let key = dest[members[i] as usize] as usize;
+            let first = rows[key] as usize;
+            let end = rows[key + 1usize] as usize;
+            let stride = step as usize;
+            let span = stride * 32usize;
+            if (i - first) % span == 0usize && (step == 1u32 || end - first > stride) {
+                let mode = tags[key * 3usize];
+                let mut acc = 0.0f64;
+                let mut j = i;
+                let mut k = 0u32;
+                while j < end && k < 32u32 {
+                    let mut value = 0.0f64;
+                    if step == 1u32 {
+                        value = contribution(
+                            regs,
+                            members[j] as usize,
+                            base as usize,
+                            n as usize,
+                            width as usize,
+                        );
+                    } else {
+                        value = partials[j];
+                    }
+                    if k == 0u32 {
+                        acc = value;
+                    } else {
+                        acc = combine(mode, acc, value);
+                    }
+                    j += stride;
+                    k += 1u32;
+                }
+                if end - first <= span {
+                    staged[key] = combine(mode, staged[key], acc);
+                } else {
+                    partials[i] = acc;
+                }
+            }
+        }
+    }
+    impl Job<'_> {
+        pub(in crate::checked) fn flush_device(&mut self, width: usize) -> Result<()> {
+            let d = self.device;
+            let gpu = d.accelerator().ok_or("expected accelerator")?;
+            if width > execution_ir::PACKET {
+                return Err("invalid atomic packet width".into());
+            }
+            let size = width * self.n;
+            let lanes = CubeDim::new_1d(LANES);
+            let base = self.packet as u32;
+            let n = self.n as u32;
+            let width = width as u32;
+            if size <= 32 {
+                small::launch(
+                    &gpu.client,
+                    count(size),
+                    lanes,
+                    self.registers.arg(),
+                    self.tags.arg(),
+                    self.staged.arg(),
+                    base,
+                    n,
+                    width,
+                );
+                d.submitted();
+                return Ok(());
+            }
+            let dest = d.scratch_empty::<i32>(size)?;
+            keys::launch(
+                &gpu.client,
+                count(size),
+                lanes,
+                self.registers.arg(),
+                dest.arg(),
+                base,
+                n,
+                width,
+            );
+            d.submitted();
+            let groups = dest.grouped_rows(None, size, self.staged_len, true)?;
+            let active = groups.active();
+            if active == 0 {
+                return Err("empty reduction packet".into());
+            }
+            let scratch = d.scratch_empty::<f64>(active)?;
+            let mut step = 1usize;
+            loop {
+                fold::launch(
+                    &gpu.client,
+                    count(active),
+                    lanes,
+                    self.registers.arg(),
+                    self.tags.arg(),
+                    dest.arg(),
+                    groups.offsets().arg(),
+                    groups.members().arg(),
+                    scratch.arg(),
+                    self.staged.arg(),
+                    base,
+                    n,
+                    width,
+                    active as u32,
+                    step as u32,
+                );
+                d.submitted();
+                step *= 32;
+                if step >= groups.widest() {
+                    break;
+                }
+            }
+            Ok(())
+        }
+    }
+}

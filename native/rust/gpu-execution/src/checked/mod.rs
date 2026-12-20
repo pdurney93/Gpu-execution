@@ -4,6 +4,7 @@
 use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod machine;
+mod packets;
 mod storage;
 pub use execution_ir::op;
 pub use storage::Binding;
@@ -29,9 +30,25 @@ pub fn execute(
     let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
     execution_ir::verify(code, registers, constants.len(), &layouts)?;
     device.require(true, 7)?;
-    let register_count = n
+    let mut folds = std::collections::BTreeSet::new();
+    for instruction in code.as_chunks::<{ execution_ir::WORDS }>().0 {
+        if execution_ir::floating_atomic(instruction[0]) {
+            folds.insert(instruction[2] as usize);
+        }
+    }
+    let mut register_count = n
         .checked_mul(registers as usize + 1)
         .ok_or("register size overflow")?;
+    let packet = if folds.is_empty() {
+        0
+    } else {
+        let base = register_count;
+        let extra = n
+            .checked_mul(1 + 2 * execution_ir::PACKET)
+            .ok_or("atomic packet size overflow")?;
+        size(&mut register_count, extra)?;
+        base
+    };
     if register_count > i32::MAX as usize {
         return Err("register bank exceeds int32".into());
     }
@@ -45,7 +62,7 @@ pub fn execute(
     let mut scalar = constants.len();
     let mut staged_len = 0;
     let mut table = Vec::with_capacity(bindings.len() * HEADER);
-    for (arg, spec) in bindings.iter().zip(&layouts) {
+    for (index, (arg, spec)) in bindings.iter().zip(&layouts).enumerate() {
         let mut shape = match arg {
             Binding::Scalar(_) => {
                 let offset = size(&mut scalar, 1)?;
@@ -56,6 +73,9 @@ pub fn execute(
             Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
         };
+        if folds.contains(&index) && shape[7] != 0 {
+            return Err("floating reductions need FP64 storage".into());
+        }
         if spec.access != Access::AtomicI32 {
             shape[0] = size(&mut source_len, shape[1] as usize)?;
         }
@@ -105,6 +125,7 @@ pub fn execute(
         registers: &mut registers,
         tags: &mut tags,
         staged_len,
+        packet,
     };
     job.run()?;
     for (arg, header) in bindings
@@ -130,6 +151,7 @@ struct Job<'a> {
     registers: &'a mut Buffer<f64>,
     tags: &'a mut Buffer<i32>,
     staged_len: usize,
+    packet: usize,
 }
 fn failed(status: i32) -> String {
     match status {
@@ -137,6 +159,7 @@ fn failed(status: i32) -> String {
         2 => "index outside a checked axis or record",
         3 => "more than one worker wrote a checked element",
         4 => "cross-worker read and write conflict",
+        5 => "incompatible concurrent updates of a checked reduction",
         6 => "invalid integer conversion or arithmetic",
         _ => "invalid checked program status",
     }
@@ -158,6 +181,7 @@ impl Job<'_> {
                 status = machine::run(
                     lane,
                     self.n,
+                    self.packet,
                     self.code,
                     self.table,
                     self.input.host(),
@@ -165,6 +189,9 @@ impl Job<'_> {
                     self.registers.host_mut(),
                     &mut tags,
                 );
+                if self.packet != 0 && status <= 1 {
+                    self.flush_lane(lane, &tags);
+                }
                 if status != 1 {
                     break;
                 }
@@ -192,7 +219,7 @@ impl Job<'_> {
         let gpu = device.accelerator().ok_or("expected accelerator")?;
         let table = device.upload(self.table)?;
         let code = device.upload(self.code)?;
-        let mut report = device.scratch(2, 0i32)?;
+        let mut report = device.scratch(if self.packet == 0 { 2 } else { 3 }, 0i32)?;
         let mut status = 1;
         for tick in 0..MAX_TICKS {
             if tick != 0 {
@@ -210,6 +237,7 @@ impl Job<'_> {
                 self.tags.arg(),
                 report.arg(),
                 self.n as u32,
+                self.packet as u32,
             );
             device.submitted();
             let result = report.read()?;
@@ -217,6 +245,9 @@ impl Job<'_> {
                 return Err("incomplete checked dispatch".into());
             }
             status = result[0];
+            if status <= 1 && self.packet > 0 && result[2] != 0 {
+                self.flush_device(result[2] as usize)?;
+            }
             if status != 1 {
                 break;
             }

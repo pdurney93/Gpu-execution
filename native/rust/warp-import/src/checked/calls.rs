@@ -302,18 +302,21 @@ impl Builder {
         for arg in &c.args {
             args.push(self.expr(s, arg)?);
         }
-        if matches!(op, "atomic_add" | "atomic_max" | "atomic_or") && args.len() >= 3 {
+        if matches!(op, "atomic_add" | "atomic_max" | "atomic_or" | "atomic_min") && args.len() >= 3
+        {
             let output = args[0].array()?;
             let mut indices = vec![];
             for v in &args[1..args.len() - 1] {
                 indices.push(v.number()?.index()?);
             }
-            let code = if op == "atomic_add" {
-                Code::I_ATOMIC_ADD
-            } else if op == "atomic_or" {
-                Code::I_ATOMIC_OR
-            } else {
-                Code::I_ATOMIC_MAX
+            let code = match (output.ty, op) {
+                ("f64", "atomic_add") => Code::F_ATOMIC_ADD,
+                ("f64", "atomic_max") => Code::F_ATOMIC_MAX,
+                ("f64", "atomic_min") => Code::F_ATOMIC_MIN,
+                ("i32", "atomic_add") => Code::I_ATOMIC_ADD,
+                ("i32", "atomic_or") => Code::I_ATOMIC_OR,
+                ("i32", "atomic_max") => Code::I_ATOMIC_MAX,
+                _ => return Err(format!("unsupported checked {} {op}", output.ty)),
             };
             self.atomic(code, output, &indices, args.last().unwrap().number()?)?;
             return Ok(Value::Void);

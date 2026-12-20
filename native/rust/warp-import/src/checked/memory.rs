@@ -91,7 +91,17 @@ impl Builder {
     ) -> Result<()> {
         let at = self.offset(a, indices)?;
         let spec = &mut self.storage[a.slot as usize];
+        if a.ty == "f64"
+            && a.width == 1
+            && x.shape == Shape::scalar("f64")
+            && execution_ir::floating_atomic(op as u32)
+        {
+            spec.access = Access::Update;
+            self.emit(op, x.base, a.slot, at.base);
+            return Ok(());
+        }
         if a.ty != "i32"
+            || execution_ir::floating_atomic(op as u32)
             || a.width != 1
             || x.shape != Shape::scalar("i32")
             || self.loaded.contains(&a.slot)

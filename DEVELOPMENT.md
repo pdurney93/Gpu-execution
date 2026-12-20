@@ -1437,3 +1437,22 @@ face volumes, nonnegative depth and absolute residual below 2e−12.
 Ordered launches were 282, 550, 188 and 188 respectively on each device.
 Each Hancock scenario used 94 checked launches. This result includes
 serial reference execution and is not an acceleration benchmark.
+
+### Parallel checked floating reductions
+
+Checked FP64 add, min and max with unused return values use bounded
+per-worker packets. Up to 32 events use one leader per destination.
+Larger sets use the stable inverse index and a segmented 32-way tree.
+Homogeneous updates are allowed on a slot. Mixing operators, a normal
+store or a read of that slot causes rollback. Other slots may still
+be accessed through the same array. Each tick with floating operations
+reads 12 status bytes plus any grouping metadata. It reserves 17 extra
+double registers per worker. A hot row is folded in parallel. The sum
+can have a different rounding order from the sequential CPU reference.
+
+On CPU and Mesa, 1, 4, 5 and 1,037 workers each submitted nine adds and
+two extrema into six initialized bins. All sums and extrema were exact.
+Conflicting operations, reads, writes and incompatible storage were
+rejected without publishing results. Ordered mode off translates 21 of
+22 FV2 definitions including seven checked kernels. CPU MUSCL–Euler
+passed. RK2 stopped at an input/output alias, addressed separately.

@@ -11,6 +11,7 @@ macro_rules! evaluator {
         pub(in crate::checked) fn run(
             lane: usize,
             count: usize,
+            packet: usize,
             code: &[u32],
             bind: &[u32],
             input: &[f64],
@@ -22,7 +23,12 @@ macro_rules! evaluator {
             let mut pc = regs[lane] as i32;
             let mut error = 0i32;
             let mut work = 0u32;
-            while pc >= 0i32 && error == 0i32 && work < execution_ir::QUANTUM {
+            let mut pending = 0usize;
+            while pc >= 0i32
+                && error == 0i32
+                && work < execution_ir::QUANTUM
+                && pending < execution_ir::PACKET
+            {
                 let start = (pc as usize) * 4usize;
                 let inst = code[start];
                 let d = code[start + 1usize] as usize;
@@ -268,6 +274,28 @@ macro_rules! evaluator {
                                 } else {
                                     error = 3i32;
                                 }
+                            } else if inst == op::F_ATOMIC_ADD
+                                || inst == op::F_ATOMIC_MIN
+                                || inst == op::F_ATOMIC_MAX
+                            {
+                                // Reserved writer tokens distinguish ordinary reads
+                                // and writes from homogeneous floating reductions.
+                                let mut token = 2147483647i32;
+                                if inst == op::F_ATOMIC_MIN {
+                                    token -= 1i32;
+                                } else if inst == op::F_ATOMIC_MAX {
+                                    token -= 2i32;
+                                }
+                                let prior = tags[offset * 3usize].fetch_max(token);
+                                if prior != 0i32 && prior != token {
+                                    error = 5i32;
+                                } else {
+                                    let dst = packet + lane + (1usize + pending * 2usize) * count;
+                                    regs[dst] = offset as f64;
+                                    let contribution = regs[target];
+                                    regs[dst + count] = contribution;
+                                    pending += 1usize;
+                                }
                             } else {
                                 let value = regs[target];
                                 if value >= -2147483648.0f64
@@ -294,6 +322,9 @@ macro_rules! evaluator {
                         }
                     }
                 }
+            }
+            if packet > 0usize {
+                regs[packet + lane] = pending as f64;
             }
             regs[lane] = pc as f64;
             if pc >= 0i32 && error == 0i32 {
@@ -354,10 +385,24 @@ mod gpu {
         tags: &mut [Atomic<i32>],
         report: &mut [Atomic<i32>],
         n: u32,
+        packet: u32,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
-            let status = run(lane, n as usize, code, bind, input, staged, regs, tags);
+            let status = run(
+                lane,
+                n as usize,
+                packet as usize,
+                code,
+                bind,
+                input,
+                staged,
+                regs,
+                tags,
+            );
+            if packet > 0u32 {
+                report[2].fetch_max(regs[packet as usize + lane] as i32);
+            }
             report[1].fetch_add(1i32);
             if status != 0i32 {
                 report[0].fetch_max(status);
