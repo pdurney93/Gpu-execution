@@ -1475,3 +1475,22 @@ Some source kernels group several cells per worker on the CPU scheduling
 path. Counts alone say nothing about occupancy or speed. One further
 reproducer for standard code with two argument names for the same array
 found that snapshotting could hide a preceding write.
+
+### In-place reads in standard kernels
+
+A reversed three-row store followed by an increment through a second
+binding of the same buffer returned [3, 2, 1] on Rust CPU. Warp 1.17
+returned [6, 4, 2]. The input snapshot taken before dispatch made the
+first store invisible to the read. The importer now tracks the order of
+reads and writes through helper arguments and both loop bodies and
+conditions. Eligible scalar kernels get an additional specialization
+using the validated writable layout. Ambiguous overlaps fail binding or
+command editing before any store.
+
+The host extension tests passed on CPU and Mesa with 59 translated
+kernels. They check the reversed rows through capture, a helper reading
+across three iterations, a while condition, alternate disjoint bindings
+and rejection when source and destination workers differ. The compiler
+suite also checks the case where a packed loop reads before its first
+write. A safe in-place version must check that read against the same
+injective map as the store.

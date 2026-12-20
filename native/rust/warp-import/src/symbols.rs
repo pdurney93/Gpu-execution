@@ -329,6 +329,7 @@ impl<'a> Compiler<'a> {
         macro_rules! exchange {($($field:ident),+)=>{$(std::mem::swap(&mut self.$field,&mut other.$field);)+};}
         self.sweeps.exchange(&mut other.sweeps);
         exchange!(
+            order,
             arrays,
             ranks,
             vectors,
@@ -1076,13 +1077,14 @@ impl<'a> Compiler<'a> {
     pub(super) fn reference(&self, expr: &Expr) -> Option<String> {
         if let Expr::Attribute(a) = expr {
             let key = (qualified(&a.value)?, a.attr.to_string());
-            return self.members.get(&key).cloned();
+            let id = self.members.get(&key)?;
+            return Some(self.order.resolve(id));
         }
         let name = ident(expr)?;
         if self.depth != 0 {
             return self.handles.get(name).cloned();
         }
-        Some(name.to_owned())
+        Some(self.order.resolve(name))
     }
 
     pub(super) fn argument(

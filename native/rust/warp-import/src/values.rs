@@ -853,6 +853,9 @@ impl Compiler<'_> {
     }
 
     fn vector_index(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
+        if !write {
+            self.observe_read(name);
+        }
         if self.checked_single {
             return self.serial_offset(name, slice, write);
         }

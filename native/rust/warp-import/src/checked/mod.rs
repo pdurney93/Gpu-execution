@@ -439,6 +439,7 @@ pub(super) fn compile<'a>(
         single: false,
         ordered: false,
         checked: true,
+        aliases: vec![],
         indirect: false,
         requires_empty: None,
         float32: None,

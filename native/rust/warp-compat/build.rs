@@ -106,7 +106,11 @@ fn main() {
             None => default,
         };
         let indirect = kernel.indirect && !matches!(&kernel.float32,Some(other) if !other.indirect);
-        write!(signatures,"{id}=>Some(&binding::Signature{{indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
+        let mut aliases = vec![];
+        for (src, dst, entry) in &kernel.aliases {
+            aliases.push((*src, *dst, entry.is_some()));
+        }
+        write!(signatures,"{id}=>Some(&binding::Signature{{aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }
@@ -135,6 +139,13 @@ fn main() {
             .filter_map(|(i, a)| a.writable.then_some(i))
             .collect();
         writeln!(dispatch, "{id} => {{").unwrap();
+        if !kernel.aliases.is_empty() && kernel.generic.is_none() {
+            writeln!(
+                dispatch,
+                "let in_place=signature({id}).unwrap().in_place(args)?;"
+            )
+            .unwrap();
+        }
         if kernel.checked {
             writeln!(
                 dispatch,
@@ -207,12 +218,18 @@ fn main() {
             } else {
                 &kernel.name
             };
-            writeln!(
-                dispatch,
-                "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {release} {exports} Ok(())",
-                entry
-            )
-            .unwrap();
+            if !kernel.aliases.is_empty() && kernel.generic.is_none() {
+                dispatch.push_str("match in_place {");
+                for (i, (_, _, variant)) in kernel.aliases.iter().enumerate() {
+                    if let Some(name) = variant {
+                        writeln!(dispatch, "{}=>k{id}::{name}(device,{shape}{args}),", i + 1)
+                            .unwrap();
+                    }
+                }
+                writeln!(dispatch,"_=>k{id}::{entry}(device,{shape}{args})}}.map_err(value_error)?; {release} {exports} Ok(())").unwrap();
+            } else {
+                writeln!(dispatch,"k{id}::{entry}(device,{shape}{args}).map_err(value_error)?; {release} {exports} Ok(())").unwrap();
+            }
             if kernel.generic.is_some() && kernel.float32.is_none() {
                 dispatch.push_str("} else {");
             }

@@ -282,3 +282,14 @@ leading-axis views. They own temporary device storage for the interval
 and synchronize it with the parent on use. Construct them before capture.
 Commands writing overlapping intervals fail. CPU NumPy mirrors alias,
 GPU NumPy reads return snapshots. Non-unit slice steps are unsupported.
+
+If a read-only parameter and a writer share a buffer, a snapshot can
+preserve a read made before a write. It would hide a write made earlier
+by the same worker. The importer tracks access order across helpers and
+loop iterations. For eligible one-dimensional scalar kernels it compiles
+an extra version with both names bound to the writer. The usual write
+ownership and map validation rules apply to that version. Direct calls,
+command edits and replay reject hazardous overlaps for which no such
+version is available, including partial overlaps. Multiple simultaneous
+read-after-write aliases require separate support. Checked programs have
+their own shared storage and conflict checks.

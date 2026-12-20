@@ -565,3 +565,27 @@ def count_leaves(depth:wp.array(dtype=int),out:wp.array(dtype=int)):
         assert!(translate(&bad, "count_leaves").is_err(), "{bad}");
     }
 }
+
+#[test]
+fn unequal_access_order_requires_binding_time_alias_checks() {
+    let src = r#"import warp as wp
+@wp.func
+def get_value(src:wp.array(dtype=int),i:int):
+    return src[i]
+@wp.kernel
+def update(src:wp.array(dtype=int),out:wp.array(dtype=int),ids:wp.array(dtype=int)):
+    i=wp.tid()
+    j=ids[i]
+    out[j]=3
+    out[j]+=get_value(src,j)
+"#;
+    let normal = translate(src, "update").unwrap();
+    assert!(matches!(normal.aliases.as_slice(), [(0, 1, Some(_))]));
+    let peer = translate(&src.replace("src,j", "src,i"), "update").unwrap();
+    assert_eq!(peer.aliases, [(0, 1, None)]);
+    let snapshot = src.replace("    out[j]=3\n    out[j]+=", "    out[j]=");
+    assert!(translate(&snapshot, "update").unwrap().aliases.is_empty());
+    let looped = snapshot.replace("    out[j]=", "    for step in range(2):\n        out[j]=");
+    let t = translate(&looped, "update").unwrap();
+    assert!(matches!(t.aliases.as_slice(), [(0, 1, Some(_))]));
+}

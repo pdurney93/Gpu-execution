@@ -306,6 +306,9 @@ impl Compiler<'_> {
         if self.vectors.contains_key(name) {
             return Err("expected a vector component".into());
         }
+        if !write {
+            self.observe_read(name);
+        }
         if self.ranks[name] == 1 {
             self.observe_loop_read(name, &s.slice);
         }

@@ -7,6 +7,7 @@ use rustpython_parser::{
     Parse,
 };
 use std::collections::{HashMap, HashSet};
+mod alias_order;
 mod bands;
 mod bins;
 mod checked;
@@ -130,6 +131,8 @@ pub struct Translation {
     pub ordered: bool,
     /// Parallel worker interpreter with dynamic bounds and ownership checks.
     pub checked: bool,
+    /// Read-after-write hazards and any safe in-place specializations.
+    pub aliases: Vec<(usize, usize, Option<String>)>,
     /// One direct dispatch with all array extents checked at binding time.
     pub indirect: bool,
     pub requires_empty: Option<String>,
@@ -583,6 +586,7 @@ struct Compiler<'a> {
     locals: HashMap<String, Ty>,
     params: HashSet<String>,
     writes: HashSet<String>,
+    order: alias_order::Order,
     neighbours: HashSet<String>,
     constants: HashMap<String, i32>,
     upper_bounds: HashMap<String, String>,
@@ -728,6 +732,11 @@ impl Compiler<'_> {
     }
     fn precisions(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let mut main = self.translate(f)?;
+        if main.ordered {
+            // Ordered execution can observe writes by previous workers.
+            self.order.back_edge(0, &self.writes);
+        }
+        self.alias_plans(f, &mut main);
         if self.generic.is_some() {
             let mut second = Compiler {
                 symbols: self.symbols,
@@ -1683,6 +1692,7 @@ impl Compiler<'_> {
             single: self.single,
             ordered: self.ordered,
             checked: false,
+            aliases: vec![],
             requires_empty,
             tile_width,
             partial_tile: self.partial_tile,
@@ -1702,7 +1712,9 @@ impl Compiler<'_> {
     fn loop_body(&mut self, stmts: &[Stmt]) -> Result<String> {
         self.loop_depth += 1;
         let depth = self.loop_depth;
+        let read_start = self.order.scope();
         let mut body = self.statements(stmts)?;
+        self.order.back_edge(read_start, &self.writes);
         if flow::Effects::of(stmts).continues {
             body.insert_str(0, &format!("let mut __gpu_skip{depth}=false;\n"));
         }
@@ -1857,12 +1869,14 @@ impl Compiler<'_> {
                     }
                     Stmt::For(f) => self.range(f)?,
                     Stmt::While(w) if w.orelse.is_empty() => {
+                        let condition_reads = self.order.scope();
                         let (test, t) = self.expr(&w.test)?;
                         if t != "bool" {
                             return Err("while requires a boolean condition".into());
                         }
                         let before = self.locals.clone();
                         let body = self.loop_body(&w.body)?;
+                        self.order.back_edge(condition_reads, &self.writes);
                         self.locals = before;
                         format!("while {test} {{\n{body}}}")
                     }

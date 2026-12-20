@@ -19,6 +19,7 @@ pub(crate) struct Signature {
     pub precision: [&'static str; 2],
     pub arity: usize,
     pub rank: usize,
+    pub aliases: &'static [(usize, usize, bool)],
     pub fields: &'static [Field],
     pub tile: Option<usize>,
     pub partial_tile: bool,
@@ -71,6 +72,27 @@ fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
 }
 
 impl Signature {
+    pub(crate) fn in_place(&self, args: &[Bound<'_, PyAny>]) -> PyResult<usize> {
+        let mut selected = 0;
+        for (i, &(source, dest, supported)) in self.aliases.iter().enumerate() {
+            let input = args[source].extract::<PyRef<'_, Array>>()?;
+            let output = args[dest].extract::<PyRef<'_, Array>>()?;
+            if input.interval().overlaps(&output.interval()) {
+                if !supported
+                    || selected != 0
+                    || !Rc::ptr_eq(&input.storage, &output.storage)
+                    || input.dims != output.dims
+                    || input.dtype_name != output.dtype_name
+                {
+                    return Err(value_error(format!(
+                        "cannot preserve in-place reads across bindings {source} and {dest}"
+                    )));
+                }
+                selected = i + 1;
+            }
+        }
+        Ok(selected)
+    }
     fn flatten<'py>(&self, args: &[Bound<'py, PyAny>]) -> PyResult<Vec<Bound<'py, PyAny>>> {
         if self.arity != args.len() {
             return Err(value_error(format!("expected {} arguments", self.arity)));
@@ -267,6 +289,7 @@ impl Contract {
                 writers.push(area);
             }
         }
+        self.schema.in_place(flat)?;
         if execution_mode(self.id) == "checked_parallel" {
             let mut indices = vec![];
             for (i, field) in self.schema.fields.iter().enumerate() {

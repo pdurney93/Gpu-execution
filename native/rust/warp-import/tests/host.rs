@@ -1036,6 +1036,57 @@ edited.launch()
 np.testing.assert_array_equal(packed.numpy(),[4.,4.,3.])
 
 @wp.kernel
+def alias_values(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:wp.array(dtype=int)):
+    i=wp.tid()
+    j=rows[i]
+    b[j]=wp.float64(i+1)
+    b[j]+=a[j]
+@wp.func
+def read_entry(src:wp.array(dtype=wp.float64),i:int):
+    return src[i]
+@wp.kernel
+def carry_in_place(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    for step in range(3):
+        b[i]=read_entry(a,i)+wp.float64(1.)
+@wp.kernel
+def guard_in_place(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    count=int(0)
+    while a[i]<wp.float64(10.) and count<8:
+        count+=1
+        b[i]+=wp.float64(1.)
+@wp.kernel
+def mixed_place(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:wp.array(dtype=int)):
+    i=wp.tid()
+    j=rows[i]
+    b[j]=wp.float64(i+1)
+    b[j]+=a[i]
+
+alias_dst=wp.zeros(3,dtype=wp.float64)
+alias_src=wp.zeros_like(alias_dst)
+reverse_rows=wp.array([2,1,0],dtype=wp.int32)
+alias_cmd=wp.launch(alias_values,3,inputs=[alias_src,alias_dst,reverse_rows],record_cmd=True)
+alias_cmd.launch()
+np.testing.assert_array_equal(alias_dst.numpy(),[3.,2.,1.])
+alias_cmd.set_param_at_index(0,alias_dst)
+with wp.ScopedCapture() as inplace_record:
+    alias_cmd.launch()
+alias_cmd.set_param_at_index(0,alias_src)
+wp.capture_launch(inplace_record.graph)
+np.testing.assert_array_equal(alias_dst.numpy(),[6.,4.,2.])
+wp.launch(carry_in_place,3,inputs=[alias_dst,alias_dst])
+np.testing.assert_array_equal(alias_dst.numpy(),[9.,7.,5.])
+wp.launch(guard_in_place,3,inputs=[alias_dst,alias_dst])
+np.testing.assert_array_equal(alias_dst.numpy(),[10.,10.,10.])
+mixed_cmd=wp.launch(mixed_place,3,inputs=[alias_src,alias_dst,reverse_rows],record_cmd=True)
+rejected_edit(mixed_cmd.set_param_by_name,"a",alias_dst)
+rejected_edit(wp.launch,mixed_place,3,[alias_dst,alias_dst,reverse_rows])
+np.testing.assert_array_equal(alias_dst.numpy(),[10.,10.,10.])
+mixed_cmd.launch()
+np.testing.assert_array_equal(alias_dst.numpy(),[3.,2.,1.])
+
+@wp.kernel
 def pair_sum(a:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),width:int):
     i=wp.tid()
     group=i//width
