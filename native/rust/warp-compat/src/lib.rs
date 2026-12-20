@@ -562,7 +562,8 @@ impl Array {
 #[pymethods]
 impl Array {
     #[new]
-    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false))]
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true))]
     fn new(
         py: Python<'_>,
         data: Option<&Bound<'_, PyAny>>,
@@ -571,7 +572,11 @@ impl Array {
         ndim: Option<usize>,
         device: Option<&Bound<'_, PyAny>>,
         requires_grad: bool,
+        copy: bool,
     ) -> PyResult<Self> {
+        if ndim.is_some_and(|rank| !(1..=3).contains(&rank)) {
+            return Err(value_error("expected 1 to 3 array dimensions"));
+        }
         if requires_grad {
             return Err(unsupported("automatic differentiation is unavailable"));
         }
@@ -605,6 +610,29 @@ impl Array {
         };
         if ndim.is_some_and(|n| n != dims.len()) {
             return Err(value_error("array rank mismatch"));
+        }
+        // Warp aliases compatible CPU data after any required dtype
+        // conversion. A device allocation still needs a separate upload.
+        if !copy && target == "cpu" {
+            if let Some(data) = data {
+                let array = py
+                    .import("numpy")?
+                    .call_method1("asarray", (data, base(&ty)))?;
+                let flags = array.getattr("flags")?;
+                if !flags.getattr("c_contiguous")?.is_truthy()?
+                    || !flags.getattr("writeable")?.is_truthy()?
+                {
+                    return Err(unsupported(
+                        "copy=False on CPU requires writable C-contiguous data",
+                    ));
+                }
+                // Retain a shallow view with independent shape metadata. No
+                // pointer into Python memory survives a Rust call boundary.
+                let view = array.call_method0("view")?;
+                let result = Self::allocate(py, dims, ty, target, Some(&view), true)?;
+                result.host_view.set(view.unbind()).map_err(view_error)?;
+                return Ok(result);
+            }
         }
         Self::allocate(py, dims, ty, target, data, true)
     }
@@ -797,7 +825,16 @@ fn zeros(
     device: Option<&Bound<'_, PyAny>>,
     requires_grad: bool,
 ) -> PyResult<Array> {
-    Array::new(py, None, dtype, Some(shape), None, device, requires_grad)
+    Array::new(
+        py,
+        None,
+        dtype,
+        Some(shape),
+        None,
+        device,
+        requires_grad,
+        true,
+    )
 }
 #[pyfunction]
 fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {

@@ -448,6 +448,56 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+# CPU staging must honor edits in both directions, including through
+# external aliases and after a command has been captured.
+external=np.array([16.,25.,36.])
+borrowed=wp.array(external,dtype=wp.float64,device="cpu",copy=False)
+owned=wp.array(external,dtype=wp.float64,device="cpu")
+assert np.shares_memory(borrowed.numpy(),external)
+external[0]=64.
+first_host=borrowed[:1]
+wp.launch(norm,1,inputs=[first_host],outputs=[first_host],device="cpu")
+np.testing.assert_array_equal(external,[8.,25.,36.])
+np.testing.assert_array_equal(owned.numpy(),[16.,25.,36.])
+borrowed[1:].fill_(5.)
+np.testing.assert_array_equal(external,[8.,5.,5.])
+external[2]=11.
+wp.copy(owned,borrowed)
+np.testing.assert_array_equal(owned.numpy(),[8.,5.,11.])
+borrowed.assign([3.,4.,5.])
+np.testing.assert_array_equal(external,[3.,4.,5.])
+vectors=wp.array(external.reshape(1,3),dtype=wp.vec3d,device="cpu",copy=False)
+assert np.shares_memory(vectors.numpy(),external)
+other=wp.array(external[1:],device="cpu",copy=False)
+try:
+    wp.launch(norm,1,inputs=[borrowed[1:]],outputs=[other],device="cpu")
+except ValueError as exc:
+    assert "overlapping NumPy storage" in str(exc)
+else:
+    raise AssertionError("distinct mirrors hid an overlapping write")
+np.testing.assert_array_equal(external,[3.,4.,5.])
+if wp.get_device().is_cpu:
+    first_owned=owned[:1]
+    with wp.ScopedCapture() as mirror_graph:
+        wp.launch(norm,1,inputs=[first_host],outputs=[first_owned])
+    external[0]=81.
+    wp.capture_launch(mirror_graph.graph)
+    assert owned.numpy()[0]==9.
+readonly=external.view()
+readonly.flags.writeable=False
+for source in (readonly,external[::2]):
+    try:
+        wp.array(source,device="cpu",copy=False)
+    except NotImplementedError as exc:
+        assert "copy=False" in str(exc)
+    else:
+        raise AssertionError("accepted incompatible CPU alias")
+try:
+    wp.array(dtype=wp.float32,ndim=2**40)
+except ValueError:
+    pass
+else:
+    raise AssertionError("allocated an oversized annotation")
 policy=wp.scratch_stats()
 wp.configure_scratch(0)
 assert wp.scratch_stats()["cached_bytes"]==0

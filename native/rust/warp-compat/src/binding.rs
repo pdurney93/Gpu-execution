@@ -383,6 +383,32 @@ impl StoragePlan {
             }
             writers.push((i, area));
         }
+        // Two copy=False wrappers can own different Rust allocations over
+        // overlapping NumPy memory. Reject conflicting write-back before
+        // staging, including through a window or a captured command.
+        for &(i, _) in &writers {
+            let writer = args[i].extract::<PyRef<'_, Array>>()?;
+            let Some(a) = writer.host_mirror() else {
+                continue;
+            };
+            let py = args[i].py();
+            for &j in &plan.arrays {
+                let other = args[j].extract::<PyRef<'_, Array>>()?;
+                let Some(b) = other.host_mirror() else {
+                    continue;
+                };
+                if !std::ptr::eq(a, b)
+                    && py
+                        .import("numpy")?
+                        .call_method1("shares_memory", (a.bind(py), b.bind(py)))?
+                        .is_truthy()?
+                {
+                    return Err(value_error(format!(
+                        "overlapping NumPy storage at arguments {i} and {j}, use one shared array"
+                    )));
+                }
+            }
+        }
         plan.in_place = schema.in_place(args)?;
         let mut views = HashMap::new();
         for &i in &plan.arrays {

@@ -32,6 +32,10 @@ fn dense(dims: &[usize]) -> Vec<usize> {
     steps
 }
 impl Array {
+    pub(super) fn host_mirror(&self) -> Option<&Py<PyAny>> {
+        let root = self.window.as_ref().map_or(self, |view| &view.root);
+        root.host_view.get()
+    }
     pub(super) fn interval(&self) -> Interval {
         let (root, start, span) = if let Some(view) = &self.window {
             (&view.root, view.start, view.span)

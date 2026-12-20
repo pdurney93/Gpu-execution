@@ -2014,3 +2014,15 @@ small-case allclose diagnostic. Initial rho was 751531795.7230159 for
 sequential Warp CPU accumulation versus 751531795.7229947 for the
 32-way Rust tree on both targets, also the math.fsum result. This
 identifies an early rounding difference. The full cause remains open.
+
+### Host staging and checked record arrays
+
+CPU `wp.array(copy=False)` now retains compatible writable contiguous
+NumPy memory through the safe mirror, including slices and graph replay.
+Conflicting launches through separately wrapped overlapping NumPy storage
+fail before dispatch. Unsupported alias layouts fail explicitly. Annotation
+rank is bounded before allocating shape metadata. CPU and Mesa passed the
+62-kernel bridge tests. Checked struct fields now allow missing matrices
+and volumes. Active access to a missing matrix rolled back all writes on
+both backends. The original DarcyWarp river case then reached a separate
+problem with postponed scalar annotations.

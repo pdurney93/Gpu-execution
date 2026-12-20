@@ -32,6 +32,7 @@ class Group:
 @wp.struct
 class Record:
     point: wp.array(dtype=wp.vec3d)
+    ledger: wp.array2d(dtype=wp.float64)
 
 @wp.kernel
 def optional_vector(record:Record,enabled:int,out:wp.array(dtype=wp.float64)):
@@ -40,6 +41,8 @@ def optional_vector(record:Record,enabled:int,out:wp.array(dtype=wp.float64)):
     out[row] = wp.float64(2.)
     if enabled != 0:
         out[row] = record.point[i][1]
+    if enabled > 1:
+        record.ledger[row,1] = wp.float64(i)
 
 @wp.kernel
 def optional_update(group:Group,enabled:int,out:wp.array(dtype=wp.float64)):
@@ -851,6 +854,16 @@ np.testing.assert_array_equal(dest.numpy(),[2.,2.,2.])
 record.point=wp.array(np.arange(9,dtype=np.float64).reshape(3,3),dtype=wp.vec3d)
 wp.launch(optional_vector,3,inputs=[record,1,dest])
 np.testing.assert_array_equal(dest.numpy(),[7.,1.,4.])
+dest.fill_(11.)
+try:
+    wp.launch(optional_vector,3,inputs=[record,2,dest])
+    raise AssertionError("missing matrix accepted")
+except ValueError:
+    pass
+np.testing.assert_array_equal(dest.numpy(),[11.,11.,11.])
+record.ledger=wp.zeros((3,2),dtype=wp.float64)
+wp.launch(optional_vector,3,inputs=[record,2,dest])
+np.testing.assert_array_equal(record.ledger.numpy(),[[0.,2.],[0.,0.],[0.,1.]])
 assert optional_update.execution_mode=="standard"
 wp.launch(optional_update,3,inputs=[group,0,dest])
 np.testing.assert_array_equal(dest.numpy(),[1.,1.,1.])
