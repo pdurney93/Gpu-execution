@@ -71,15 +71,17 @@ else:
     data = np.load(reference+".npz")
     assert data["n"] == iterations
     for key, value in [("head",head),("history",history)]:
+        assert value.shape==data[key].shape and np.isfinite(data[key]).all(),key
         delta = value-data[key]
         result[key]=dict(max_abs=float(np.abs(delta).max()),rms=float(np.mean(delta**2)**.5),
             relative_l2=float(np.linalg.norm(delta)/np.linalg.norm(data[key])))
         np.testing.assert_allclose(value,data[key],rtol=1.e-12,atol=1.e-10)
     observed=wp.stop_kernel_trace()
-    assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
+    assert observed and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in observed)
+    assert wp.launch_count(dev)>=sum(row["launches"] for row in observed)
     result.update(scenario=solver,level="model",scope="solver heads, residual history and iteration count",validated=True,trace=observed)
 with open(out+".json","w") as f:
-    json.dump(result,f,indent=2,sort_keys=True)
+    json.dump(result,f,allow_nan=False,indent=2,sort_keys=True)
 print(json.dumps(result,sort_keys=True))
 "#;
 
@@ -105,7 +107,9 @@ fn groundwater_solves() {
         .arg(&source)
         .arg(&module)
         .arg(backend)
-        .env("WARP_FLOAT", "f64");
+        .env("WARP_FLOAT", "f64")
+        .env("WARP_CHECKED", "1")
+        .env("WARP_ORDERED", "0");
     if !cfg!(debug_assertions) {
         build.arg("--release");
     }
@@ -120,7 +124,7 @@ fn groundwater_solves() {
         "unconfined_picard_kcycle",
     ] {
         let reference = output.join(format!("{solver}-reference"));
-        for (interp, dev, location, expected, imports) in [
+        let mut targets = vec![
             (
                 &oracle,
                 "cpu",
@@ -135,7 +139,20 @@ fn groundwater_solves() {
                 reference.as_path(),
                 vec![&module, &repo],
             ),
-        ] {
+        ];
+        if device != "cpu" {
+            targets.insert(
+                1,
+                (
+                    &python,
+                    "cpu",
+                    output.join(format!("{solver}-cpu")),
+                    reference.as_path(),
+                    vec![&module, &repo],
+                ),
+            );
+        }
+        for (interp, dev, location, expected, imports) in targets {
             let status = Command::new(interp)
                 .args(["-B", "-c", PCG, dev])
                 .arg(location)

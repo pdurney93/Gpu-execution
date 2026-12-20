@@ -57,11 +57,11 @@ def run_case(name,test):
         assert set(oracle.files)==set(state)
         for key,values in state.items():
             expected=oracle[key]
+            assert values.shape==expected.shape and values.dtype==expected.dtype,key
             if expected.dtype.kind=="f":
-                np.testing.assert_allclose(values,expected,rtol=1.e-13,atol=1.e-14,equal_nan=True,err_msg=key)
-                good=np.isfinite(values)&np.isfinite(expected)
-                if good.any():
-                    errors[key]=float(np.max(np.abs(values[good]-expected[good])))
+                assert np.isfinite(values).all() and np.isfinite(expected).all(),key
+                np.testing.assert_allclose(values,expected,rtol=1.e-13,atol=1.e-14,equal_nan=False,err_msg=key)
+                errors[key]=float(np.max(np.abs(values-expected),initial=0.))
             else:
                 np.testing.assert_array_equal(values,expected,err_msg=key)
     counts=collections.Counter()
@@ -75,7 +75,7 @@ def run_case(name,test):
              rollback=stats.get("rollback_exact"))
     print(mode,name,counts,len(state),max(errors.values()),report["pressure"],report["iterations"],elapsed,flush=True)
     if converted:
-        assert counts["standard"]>0 and counts["checked_parallel"]>0 and not counts["ordered"]
+        assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
         with open(scenario+"-"+mode+".json","w") as output:
             json.dump(report,output,allow_nan=False,indent=2,sort_keys=True)
 run_case("saturated",suite.test_native_backward_euler_matches_analytical_boundary_and_storage)

@@ -1929,3 +1929,24 @@ and negative indices, active missing fields and short outputs. Both original
 mixed exchange restart variants and the ledger and shared-pool controls
 passed on Rust CPU with ordered fallback disabled. Active link validation
 conservatively checks the entire map, including unused entries.
+
+### Original restart and exchange acceptance
+
+The FloodWarp adaptive test now runs Warp CPU first and compares the
+original dense and sparse restart cases through 24 steps. Rust CPU was
+exact for Hancock, low-Froude Hancock, RK2 and MUSCL Euler. The largest
+final state error on llvmpipe was 2.23e-16 or less. All residual magnitudes
+were below 3e-14. Original assertions and tolerances are intact. The
+report separates factory time, initialization or restart, cold and
+subsequent solver calls, device counters and process high-water RSS.
+
+The SHANZ tests now run two groundwater cells per surface cell with host
+or device supply, failed correction rollback, simultaneous infiltration
+and exfiltration, checkpoint reload and continuation. Both Rust CPU
+runs matched Warp CPU exactly across 22 fields, including the correction
+schedule and step sizes. Cumulative mass defect was -2.115e-16 m³.
+The three original column comparisons also matched exactly, including
+30 fields in BDF2 replay. Model tests require finite compared states and
+nonempty parallel traces. A checked kernel can become standard without
+invalidating the science test. The explicit reference controls remain
+separate.

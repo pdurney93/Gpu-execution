@@ -4,17 +4,22 @@
 use std::{env, fs, process::Command};
 const DRIVER: &str = r#"
 import collections,importlib.util,json,os,sys,time
+from pathlib import Path
 import numpy as np
 import warp as wp
 
-dev,label=sys.argv[1:]
+dev,label,group=sys.argv[1:]
 converted=label!="reference"
 assert hasattr(wp,"device_stats")==converted
 wp.init()
 spec=importlib.util.spec_from_file_location("external_suite",os.environ["SHANZ_SUITE"])
 suite=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
-factory=suite.coupled_column
+if group=="mixed":
+    from tests.coupling import test_fv1_chronology as suite
+    factory=suite.mixed_contact_case
+else:
+    factory=suite.coupled_column
 warmup=[]
 
 def prepare_driver():
@@ -37,7 +42,7 @@ def prepare_driver():
             break
     print("separate BDF2 warm-up",warmup,flush=True)
 
-if dev!="cpu" and os.environ.get("WARP_COUPLED_WARMUP")=="1":
+if group=="column" and dev!="cpu" and os.environ.get("WARP_COUPLED_WARMUP")=="1":
     prepare_driver()
 
 def observe_model(**kwargs):
@@ -45,7 +50,10 @@ def observe_model(**kwargs):
     model=factory(**kwargs)
     return model
 
-suite.coupled_column=observe_model
+if group=="mixed":
+    suite.mixed_contact_case=observe_model
+else:
+    suite.coupled_column=observe_model
 
 def snapshot():
     state=model.capture_state()
@@ -60,6 +68,12 @@ def snapshot():
                 fields[group+"."+key]=value.copy()
     for key in ("inward","outward","inward_compensation","outward_compensation"):
         fields["exchange."+key]=getattr(model,key).numpy().copy()
+    if group=="mixed":
+        assert len(model.records)==2
+        fields["corrections"]=np.array([r["correction"] for r in model.records])
+        for i,row in enumerate(model.records):
+            fields[f"interval.{i}.steps"]=np.asarray(row["native_dts_days"])
+        assert fields["pressure"].size==2 and fields["surface"].shape[:2]==(1,1)
     return fields
 
 def compare(data,scenario):
@@ -72,10 +86,9 @@ def compare(data,scenario):
             y=oracle[key]
             assert x.shape==y.shape and x.dtype==y.dtype,key
             if x.dtype.kind=="f":
-                np.testing.assert_allclose(x,y,rtol=1.e-13,atol=1.e-14,err_msg=key,equal_nan=True)
-                good=np.isfinite(x)&np.isfinite(y)
-                if good.any():
-                    errors[key]=float(np.max(np.abs(x[good]-y[good])))
+                assert np.isfinite(x).all() and np.isfinite(y).all(),key
+                np.testing.assert_allclose(x,y,rtol=1.e-13,atol=1.e-14,err_msg=key,equal_nan=False)
+                errors[key]=float(np.max(np.abs(x-y),initial=0.))
             else:
                 np.testing.assert_array_equal(x,y,err_msg=key)
     return errors
@@ -98,7 +111,7 @@ def run_case(name,test,*args):
         counts[item["execution_mode"]]+=int(item["launches"])
     report=dict(scenario=scenario,scope="Original coupled surface and subsurface tests and separate checkpoint comparison",
         level="model",device=dev,trace=trace,launch_modes=counts,fields=len(data),elapsed=elapsed,
-        budget=float(data["cumulative_mass_defect_m3"]),pressure=float(data["pressure"].item()),
+        budget=float(data["cumulative_mass_defect_m3"]),pressure=data["pressure"].squeeze().tolist(),
         depth=float(data["surface"][0,0,0]),infiltration=float(data["infiltration_m3"].item()),
         exfiltration=float(data["exfiltration_m3"].item()),records=len(model.records),validated=False)
     report["warmup"]=warmup
@@ -108,7 +121,7 @@ def run_case(name,test,*args):
         errors=compare(data,scenario)
         report["max_errors"]=errors
         if converted:
-            assert counts["standard"]>0 and counts["checked_parallel"]>0 and not counts["ordered"]
+            assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
         report["validated"]=True
     except Exception as exc:
         report["failure"]=str(exc)
@@ -119,14 +132,54 @@ def run_case(name,test,*args):
                 json.dump(report,output,allow_nan=False,sort_keys=True,indent=2)
     print("passed",label,scenario,counts,len(data),max(errors.values()),report["budget"],elapsed,flush=True)
 
-run_case("rain-retry",suite.test_rainfall_guess_cannot_force_infiltration_or_change_rollback)
-run_case("withdrawal",suite.test_finite_supply_rain_cessation_and_complete_momentum_withdrawal,"backward_euler",0)
-run_case("bdf2-replay",suite.test_failure_restores_both_physical_states_and_temporal_history)
+def mixed_restart(device,supply):
+    # The last successful factory call constructs the restart target.
+    directory=Path(f"restart-{label}-{supply}")
+    directory.mkdir()
+    suite.test_mixed_device_gate_preserves_schedule_fields_and_durable_restart(directory,supply,device)
+
+if group=="mixed":
+    run_case("mixed-device",mixed_restart,True)
+    run_case("mixed-host",mixed_restart,False)
+elif group=="controls":
+    from tests.coupling import test_richards_device_control as controls
+    if converted:
+        wp.start_kernel_trace(dev)
+    controls.test_device_contact_capacity_and_shared_pool_match_host(dev)
+    controls.test_surface_ledger_rebinds_and_differences_before_summing(dev)
+    controls.test_mixed_device_reduction_matches_host_and_rejects_invalid_links(dev)
+    wp.synchronize_device(dev)
+    if converted:
+        trace=wp.stop_kernel_trace()
+        assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
+        report=dict(scenario="exchange-controls",scope="Shared-pool capacity, surface ledger rebinding and mixed reduction",
+            level="sequence",device=dev,trace=trace,validated=True)
+        Path("exchange-controls-"+label+".json").write_text(json.dumps(report,allow_nan=False,indent=2))
+else:
+    run_case("rain-retry",suite.test_rainfall_guess_cannot_force_infiltration_or_change_rollback)
+    run_case("withdrawal",suite.test_finite_supply_rain_cessation_and_complete_momentum_withdrawal,"backward_euler",0)
+    run_case("bdf2-replay",suite.test_failure_restores_both_physical_states_and_temporal_history)
 "#;
 
 #[test]
 #[ignore = "requires three trusted source checkouts and an isolated Warp CPU environment"]
 fn native_surface_exchange() {
+    verify("column");
+}
+
+#[test]
+#[ignore = "requires SHANZ, RichardsWarp, FloodWarp and Warp CPU"]
+fn multiresolution_exchange() {
+    verify("mixed");
+}
+
+#[test]
+#[ignore = "requires SHANZ, RichardsWarp, FloodWarp and Warp CPU"]
+fn exchange_controls() {
+    verify("controls");
+}
+
+fn verify(group: &str) {
     let sh = fs::canonicalize(env::var_os("SHANZ_ROOT").unwrap()).unwrap();
     let rw = fs::canonicalize(env::var_os("RICHARDSWARP_ROOT").unwrap()).unwrap();
     let fw = fs::canonicalize(env::var_os("FLOODWARP_ROOT").unwrap())
@@ -137,7 +190,7 @@ fn native_surface_exchange() {
     let output = fs::canonicalize(output).unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
-    let extension = output.join("coupled-extension");
+    let extension = output.join(format!("{group}-extension"));
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
     let surface = fw.join("floodwarp");
     let soil = rw.join("richardswarp");
@@ -154,6 +207,13 @@ fn native_surface_exchange() {
         .env("WARP_FLOAT", "f64")
         .env("WARP_ORDERED", "0")
         .env("WARP_CHECKED", "1");
+    if group != "column" {
+        for file in ["device_supply", "device_acceptance"] {
+            build
+                .arg("--also")
+                .arg(interface.join(format!("coupling/multiresolution/{file}.py")));
+        }
+    }
     for file in [
         "nmpfa_kernels",
         "nmpfa_flat_donor",
@@ -198,7 +258,7 @@ fn native_surface_exchange() {
             ("WARP_TEST_PYTHON", label, vec![&extension, &sh, &rw, &fw])
         };
         let status = Command::new(env::var_os(python).unwrap())
-            .args(["-B", "-c", DRIVER, selected, label])
+            .args(["-B", "-c", DRIVER, selected, label, group])
             .env("GPU_EXECUTION_DEVICE", selected)
             .env("PYTHONPATH", env::join_paths(paths).unwrap())
             .env("SHANZ_SUITE", sh.join("tests/coupling/test_fv1_native.py"))

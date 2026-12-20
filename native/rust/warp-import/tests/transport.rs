@@ -91,9 +91,10 @@ def tracer(transient,precision,method,advection):
         trace=wp.stop_kernel_trace()
         counts=wp.device_stats(dev)
         for key in counts:
-            if key not in ("peak_bytes","live_bytes"):
+            if key not in ("peak_bytes","allocated_bytes"):
                 counts[key]-=before[key]
-        assert trace and sum(row["launches"] for row in trace)>result.accepted_steps
+        assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
+        assert sum(row["launches"] for row in trace)>result.accepted_steps
         report.update(trace=trace,counters=counts,metrics=compare(fields,name),validated=True,
             level="model",scope="TransportSolver states, budgets, mass, observations and step history including water and solute inventories for transient flow")
     else:
@@ -127,7 +128,9 @@ fn transport_solutions() {
         .arg(package.join("transport/warp_backend.py"))
         .arg(&extension)
         .arg(backend)
-        .env("WARP_FLOAT", "f64");
+        .env("WARP_FLOAT", "f64")
+        .env("WARP_CHECKED", "1")
+        .env("WARP_ORDERED", "0");
     for path in [
         "transport/warp_transient.py",
         "transport/warp_coupled.py",
