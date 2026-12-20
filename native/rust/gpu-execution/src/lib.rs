@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Define an elementwise kernel once in Rust and run it on a checked device.
+//! Buffers stay on their device until an explicit read or write.
+//!
+//! ```
+//! use gpu_execution::{Device, kernel};
+//! #[kernel]
+//! fn advance(i: usize, position: &mut [f64], velocity: &[f64], dt: f64) {
+//!     position[i] += velocity[i] * dt;
+//! }
+//! let device = Device::cpu();
+//! let mut x = device.zeros::<f64>(2)?;
+//! let v = device.upload(&[2., -1.])?;
+//! advance(&device, 2, &mut x, &v, 0.5)?;
+//! assert_eq!(x.read()?, [1., -0.5]);
+//! # Ok::<(), String>(())
+//! ```
+
+extern crate self as gpu_execution;
+pub mod reduction;
+
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+mod target;
+pub use gpu_execution_macros::kernel;
+#[cfg(feature = "warp")]
+pub use gpu_execution_macros::{import_warp, warp_source};
+pub use target::Target;
+#[cfg(feature = "vulkan")]
+mod vulkan;
+#[cfg(feature = "vulkan")]
+pub use vulkan::{vulkan_adapters, VulkanAdapter};
+
+pub type Result<T> = std::result::Result<T, String>;
+pub const LANES: u32 = 128;
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod accelerator;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub use cubecl;
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub trait Element: cubecl::prelude::CubeElement + Default + Copy {}
+#[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+pub trait Element: Default + Copy {}
+
+impl Element for i32 {}
+impl Element for u32 {}
+impl Element for f32 {}
+impl Element for f64 {}
+
+struct Session {
+    target: Target,
+    launches: AtomicUsize,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    gpu: Option<accelerator::Accelerator>,
+}
+
+/// Clones share the same session. Device selection never silently falls back.
+#[derive(Clone)]
+pub struct Device(Arc<Session>);
+
+impl Device {
+    pub fn open(target: Target) -> Result<Self> {
+        if target == Target::Cpu {
+            return Ok(Self::cpu());
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        return Ok(Self(Arc::new(Session {
+            target,
+            launches: AtomicUsize::new(0),
+            gpu: Some(accelerator::Accelerator::open(target)?),
+        })));
+        #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+        Err(format!(
+            "{target:?} requires a build with vulkan, cuda or rocm"
+        ))
+    }
+
+    pub fn cpu() -> Self {
+        Self(Arc::new(Session {
+            target: Target::Cpu,
+            launches: AtomicUsize::new(0),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            gpu: None,
+        }))
+    }
+
+    pub fn target(&self) -> Target {
+        self.0.target
+    }
+    pub fn adapter(&self) -> &str {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            return &a.client.properties().identity.name;
+        }
+        "cpu"
+    }
+    /// Submitted kernel calls. Read back a buffer to check device completion.
+    pub fn launches(&self) -> usize {
+        self.0.launches.load(Ordering::Relaxed)
+    }
+    #[doc(hidden)]
+    pub fn submitted(&self) {
+        self.0.launches.fetch_add(1, Ordering::Relaxed);
+    }
+
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub fn accelerator(&self) -> Option<&accelerator::Accelerator> {
+        self.0.gpu.as_ref()
+    }
+
+    fn validate_len<T: Element>(&self, len: usize) -> Result<()> {
+        let bytes = len
+            .checked_mul(size_of::<T>())
+            .ok_or("buffer size overflow")?;
+        if bytes == 0 || bytes > u32::MAX as usize {
+            return Err("buffer must fit non-empty 32-bit byte addressing".into());
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            if bytes > a.max_len * size_of::<f64>() {
+                return Err(format!(
+                    "requested {bytes} bytes exceed the device allocation limit"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn zeros<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
+        self.validate_len::<T>(len)?;
+        self.from_vec(vec![T::default(); len])
+    }
+
+    pub fn upload<T: Element>(&self, values: &[T]) -> Result<Buffer<T>> {
+        self.validate_len::<T>(values.len())?;
+        self.from_vec(values.to_vec())
+    }
+
+    pub fn from_vec<T: Element>(&self, values: Vec<T>) -> Result<Buffer<T>> {
+        let len = values.len();
+        self.validate_len::<T>(len)?;
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        let storage = if let Some(a) = self.accelerator() {
+            Storage::Gpu(accelerator::RawBuffer::upload(&a.client, &values))
+        } else {
+            Storage::Cpu(values)
+        };
+        #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+        let storage = Storage::Cpu(values);
+        Ok(Buffer {
+            owner: self.clone(),
+            len,
+            storage,
+        })
+    }
+}
+
+enum Storage<T: Element> {
+    Cpu(Vec<T>),
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    Gpu(accelerator::RawBuffer<T>),
+}
+
+/// Typed data with an owning session. An independent session cannot bind it.
+pub struct Buffer<T: Element> {
+    owner: Device,
+    len: usize,
+    storage: Storage<T>,
+}
+
+impl<T: Element> Buffer<T> {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+    pub fn device(&self) -> &Device {
+        &self.owner
+    }
+    pub fn read(&self) -> Result<Vec<T>> {
+        match &self.storage {
+            Storage::Cpu(v) => Ok(v.clone()),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Storage::Gpu(v) => v.read(&self.owner.accelerator().unwrap().client),
+        }
+    }
+
+    pub fn write(&mut self, values: &[T]) -> Result<()> {
+        if self.len != values.len() {
+            return Err("buffer length mismatch".into());
+        }
+        match &mut self.storage {
+            Storage::Cpu(v) => v.copy_from_slice(values),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Storage::Gpu(v) => v.write(&self.owner.accelerator().unwrap().client, values),
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn check(&self, device: &Device, len: usize, exact: bool, name: &str) -> Result<()> {
+        if !Arc::ptr_eq(&self.owner.0, &device.0) {
+            return Err(format!("{name} belongs to another device session"));
+        }
+        if self.len < len || (exact && self.len != len) {
+            return Err(format!(
+                "{name} length {} does not match launch size {len}",
+                self.len
+            ));
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn host(&self) -> &[T] {
+        match &self.storage {
+            Storage::Cpu(v) => v,
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => unreachable!("host access on a device buffer"),
+        }
+    }
+    #[doc(hidden)]
+    pub fn host_mut(&mut self) -> &mut [T] {
+        match &mut self.storage {
+            Storage::Cpu(v) => v,
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => unreachable!("host access on a device buffer"),
+        }
+    }
+    #[doc(hidden)]
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub fn arg(&self) -> cubecl::prelude::BufferArg {
+        match &self.storage {
+            Storage::Gpu(v) => v.arg(),
+            _ => unreachable!("device access on a host buffer"),
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn launch_size(dims: &[usize]) -> Result<usize> {
+    let count = dims.iter().try_fold(1usize, |p, &n| p.checked_mul(n));
+    count
+        .filter(|&n| n > 0 && n <= i32::MAX as usize)
+        .ok_or_else(|| "invalid or overflowing launch shape".into())
+}

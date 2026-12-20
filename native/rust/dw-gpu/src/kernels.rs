@@ -4,7 +4,7 @@
 #![allow(clippy::too_many_arguments)]
 use cubecl::prelude::*;
 
-pub const LANES: u32 = 128;
+pub use gpu_execution::LANES;
 
 #[cube]
 fn apply(east: &[f64], south: &[f64], d: &[f64], x: &[f64], w: usize, i: usize) -> f64 {

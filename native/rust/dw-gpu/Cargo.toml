@@ -5,10 +5,11 @@ license.workspace = true
 edition.workspace = true
 
 [features]
-vulkan = ["dep:dw-core", "dep:cubecl", "cubecl/vulkan"]
-cuda = ["dep:dw-core", "dep:cubecl", "cubecl/cuda"]
-rocm = ["dep:dw-core", "dep:cubecl", "cubecl/rocm"]
+vulkan = ["dep:dw-core", "dep:cubecl", "dep:gpu-execution", "gpu-execution/vulkan"]
+cuda = ["dep:dw-core", "dep:cubecl", "dep:gpu-execution", "gpu-execution/cuda"]
+rocm = ["dep:dw-core", "dep:cubecl", "dep:gpu-execution", "gpu-execution/rocm"]
 
 [dependencies]
 dw-core = { path = "../dw-core", optional = true }
 cubecl = { version = "=0.11.4", default-features = false, features = ["std"], optional = true }
+gpu-execution = { path = "../gpu-execution", optional = true }

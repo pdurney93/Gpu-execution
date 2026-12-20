@@ -3,7 +3,8 @@
 //! Separate passes keep all donor fluxes consistent without floating atomics.
 // CubeCL kernels support remainder but do not lower usize::is_multiple_of.
 #![allow(clippy::too_many_arguments, clippy::manual_is_multiple_of)]
-use crate::{device::Buffer, kernels::LANES, Gpu};
+type Buffer = gpu_execution::accelerator::RawBuffer<f64>;
+use crate::{kernels::LANES, Gpu};
 use cubecl::prelude::*;
 use dw_core::surface::{LocalInertia, SurfaceBackend, SurfaceState};
 

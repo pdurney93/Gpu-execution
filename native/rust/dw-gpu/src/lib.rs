@@ -2,7 +2,6 @@
 //! Experimental FP64 CubeCL multigrid backend.
 #![cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 
-mod device;
 mod kernels;
 mod multigrid;
 #[cfg(test)]
@@ -10,16 +9,14 @@ mod offline;
 mod sparse;
 mod surface;
 #[cfg(feature = "vulkan")]
-mod vulkan;
-#[cfg(feature = "vulkan")]
-pub use vulkan::{vulkan_adapters, VulkanAdapter};
+pub use gpu_execution::{vulkan_adapters, VulkanAdapter};
 
-use device::Device;
-pub use device::Target;
 use dw_core::{
     kcycle::backend::{CycleBackend, System},
     Result,
 };
+use gpu_execution::accelerator::Accelerator as Device;
+pub use gpu_execution::Target;
 use multigrid::Hierarchy;
 
 /// A session can be reused across solves, grids, timesteps and models.

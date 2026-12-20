@@ -8,6 +8,7 @@ use serde_json::Value;
 use dw_gpu::Gpu;
 
 pub struct Session {
+    host: dw_core::sparse::Cpu,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     gpu: Option<Gpu>,
 }
@@ -16,11 +17,13 @@ impl Session {
     pub fn open(name: &str) -> Result<Self> {
         match name {
             "cpu" => Ok(Self {
+                host: dw_core::sparse::Cpu,
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 gpu: None,
             }),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             _ => Ok(Self {
+                host: dw_core::sparse::Cpu,
                 gpu: Some(Gpu::new(name.parse()?)?),
             }),
             #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
@@ -35,6 +38,14 @@ impl Session {
                 ))
             }
         }
+    }
+
+    pub fn coupled(&mut self) -> &mut dyn dw_coupling::Backend {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(gpu) = &mut self.gpu {
+            return gpu;
+        }
+        &mut self.host
     }
 
     pub fn backend(&mut self) -> Option<&mut dyn CycleBackend> {

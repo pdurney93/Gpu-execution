@@ -2,6 +2,7 @@
 //! Native 2D confined and unconfined flow driver. No Python interpreter or extension required.
 #![forbid(unsafe_code)]
 
+mod coupled;
 mod device;
 
 use dw_core::kcycle::{
@@ -385,8 +386,11 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let input = args.next().ok_or(USAGE)?;
     if input == "--help" || input == "-h" {
-        println!("{USAGE}");
+        println!("{USAGE}\n{}", coupled::USAGE);
         return Ok(());
+    }
+    if matches!(input.as_str(), "catchment" | "couple" | "transport") {
+        return coupled::run(&input, args);
     }
     if input == "--list-vulkan" && args.len() == 0 {
         println!("{}", device::list_vulkan()?);

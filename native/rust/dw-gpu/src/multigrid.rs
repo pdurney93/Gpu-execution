@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Persistent device hierarchy for one frozen operator at a time.
-use crate::{device::Buffer, kernels::*};
+type Buffer = gpu_execution::accelerator::RawBuffer<f64>;
+use crate::kernels::*;
 use cubecl::prelude::{Client, CubeCount, CubeDim, CubeElement};
 use dw_core::{
     kcycle::{backend::System, CycleKind},

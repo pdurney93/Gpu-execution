@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Sparse Krylov operations for layered and coupled problems.
-use crate::{
-    device::{Buffer, Indices},
-    kernels::*,
-    Gpu,
-};
+type Buffer = gpu_execution::accelerator::RawBuffer<f64>;
+type Indices = gpu_execution::accelerator::RawBuffer<i32>;
+use crate::{kernels::*, Gpu};
 use cubecl::prelude::{Client, CubeCount, CubeDim, CubeElement};
 use dw_core::{
     sparse::{Controls, Report, SparseBackend, System, Workspace},

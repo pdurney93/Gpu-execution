@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Build an immutable registry. Kernel identity includes its full translation,
+//! so a stale module or a second file with the same name cannot misdispatch.
+#![forbid(unsafe_code)]
+#[cfg(not(feature = "python"))]
+fn main() {}
+
+#[cfg(feature = "python")]
+fn main() {
+    use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
+    println!("cargo:rerun-if-env-changed=WARP_SOURCES");
+    println!("cargo:rerun-if-env-changed=WARP_FLOAT");
+    let mut kernels = BTreeMap::new();
+    let mut skipped = 0;
+    if let Some(path) = env::var_os("WARP_SOURCES") {
+        let path = PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        for path in warp_import::sources(&path).expect("reading kernel sources") {
+            let text = fs::read_to_string(&path).expect("reading Warp source");
+            if !(text.contains("wp.kernel") || text.contains("warp.kernel")) {
+                continue;
+            }
+            let entries = warp_import::audit_with(&text, env::var("WARP_FLOAT").ok().as_deref())
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            for finding in entries {
+                match finding.result {
+                    Ok(t) => {
+                        kernels.insert(t.rust.clone(), t);
+                    }
+                    Err(_) => skipped += 1,
+                }
+            }
+        }
+        assert!(
+            !kernels.is_empty(),
+            "no supported kernels, run warp-import audit on your source"
+        );
+        println!("cargo:warning=Compiling {} distinct kernels, {skipped} unsupported definitions will raise on launch",kernels.len());
+    }
+    let mut functions = String::new();
+    let mut registry = String::new();
+    let mut dispatch = String::new();
+    for (id, (code, kernel)) in kernels.iter().enumerate() {
+        writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
+        writeln!(registry, "{code:?} => Some({id}),").unwrap();
+        let rank = kernel.rank;
+        let count = kernel.arguments.len();
+        writeln!(
+            dispatch,
+            "{id} => {{ validate_call(args, dims, {rank}, {count})?;"
+        )
+        .unwrap();
+        let mut args = String::new();
+        for (i, a) in kernel.arguments.iter().enumerate() {
+            let ty = a.ty;
+            if a.array {
+                let (borrow, reference) = if a.writable {
+                    ("PyRefMut", "&mut")
+                } else {
+                    ("PyRef", "&")
+                };
+                let variant = ty.to_ascii_uppercase();
+                let expected = if a.uniform { "&[1]" } else { "dims" };
+                let mutable = if a.writable { "mut" } else { "" };
+                writeln!(dispatch,"let {mutable} a{i}: {borrow}<'_,Array> = args[{i}].extract()?;
+                    a{i}.check({expected})?;
+                    let Storage::{variant}(arg{i})={reference} a{i}.storage else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
+            } else {
+                writeln!(dispatch, "let arg{i}: {ty} = args[{i}].extract()?;").unwrap();
+            }
+            write!(args, ",arg{i}").unwrap();
+        }
+        let shape = if rank == 1 {
+            "dims[0]".into()
+        } else {
+            format!("<[usize;{rank}]>::try_from(dims).unwrap()")
+        };
+        writeln!(
+            dispatch,
+            "k{id}::{}(device,{shape}{args}).map_err(value_error) }},",
+            kernel.name
+        )
+        .unwrap();
+    }
+    let generated = format!(
+        r#"{functions}
+        #[allow(clippy::match_single_binding)]
+        fn compiled_id(rust:&str)->Option<usize> {{match rust {{ {registry} _=>None }} }}
+        #[allow(unused_variables,clippy::match_single_binding)]
+        fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>])->PyResult<()> {{
+            match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}
+        }}
+    "#
+    );
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("kernels.rs"),
+        generated,
+    )
+    .unwrap();
+}

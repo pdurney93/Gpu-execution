@@ -1,0 +1,10 @@
+/target/
+/outputs/
+/.warp-compat/
+*.profraw
+*.rs.bk
+
+# Bytecode created by applications that use the optional host bridge
+__pycache__/
+*.pyc
+.pytest_cache/

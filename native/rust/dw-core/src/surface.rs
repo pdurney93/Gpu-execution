@@ -36,6 +36,13 @@ pub trait SurfaceBackend {
     fn advance_surface(&mut self, step: LocalInertia<'_>) -> Result<SurfaceState>;
 }
 
+impl SurfaceBackend for crate::sparse::Cpu {
+    fn advance_surface(&mut self, step: LocalInertia<'_>) -> Result<SurfaceState> {
+        step.validate()?;
+        Ok(step.reference())
+    }
+}
+
 impl LocalInertia<'_> {
     fn open(&self, i: usize, stride: usize, x: bool) -> bool {
         (!x || i % self.width + 1 < self.width)

@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Generate a serial reference loop and an equivalent checked CubeCL launch.
+#![forbid(unsafe_code)]
+use proc_macro::TokenStream;
+use proc_macro2::TokenStream as Tokens;
+use quote::{format_ident, quote};
+use syn::{parse_macro_input, Error, FnArg, ItemFn, Pat, Type};
+
+#[proc_macro_attribute]
+pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
+    let exact = match attr.to_string().as_str() {
+        "" => false,
+        "exact" => true,
+        _ => {
+            return Error::new(
+                proc_macro2::Span::call_site(),
+                "expected #[kernel] or #[kernel(exact)]",
+            )
+            .to_compile_error()
+            .into()
+        }
+    };
+    expand(parse_macro_input!(input as ItemFn), exact)
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
+
+fn expand(f: ItemFn, exact: bool) -> syn::Result<Tokens> {
+    let ItemFn {
+        attrs,
+        vis,
+        sig,
+        block,
+    } = f;
+    if !sig.generics.params.is_empty()
+        || sig.asyncness.is_some()
+        || sig.unsafety.is_some()
+        || sig.abi.is_some()
+        || sig.constness.is_some()
+        || sig.variadic.is_some()
+        || !matches!(sig.output, syn::ReturnType::Default)
+    {
+        return Err(Error::new_spanned(
+            sig,
+            "kernels must be plain functions returning ()",
+        ));
+    }
+    let name = sig.ident;
+    let mut indices = vec![];
+    let mut params = vec![];
+    let mut args = vec![];
+    let mut host = vec![];
+    let mut gpu = vec![];
+    let mut checks = vec![];
+    let mut output = false;
+    for param in sig.inputs {
+        let FnArg::Typed(p) = param else {
+            return Err(Error::new_spanned(param, "unexpected receiver"));
+        };
+        let Pat::Ident(id) = *p.pat else {
+            return Err(Error::new_spanned(p.pat, "use a simple identifier"));
+        };
+        let ident = id.ident;
+        if ident.to_string().starts_with("__gpu_") {
+            return Err(Error::new_spanned(ident, "reserved kernel argument prefix"));
+        }
+        let ty = p.ty;
+        if params.is_empty() && matches!(&*ty, Type::Path(t) if t.path.is_ident("usize")) {
+            indices.push(ident);
+            continue;
+        }
+        params.push(quote!(#ident: #ty));
+        let scalar = if let Type::Reference(reference) = &*ty {
+            let Type::Slice(slice) = &*reference.elem else {
+                return Err(Error::new_spanned(ty, "expected a slice"));
+            };
+            let scalar = &slice.elem;
+            let mutability = reference.mutability;
+            args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
+            if p.attrs.iter().any(|a| a.path().is_ident("uniform")) {
+                if mutability.is_some() {
+                    return Err(Error::new_spanned(ty, "uniform buffers must be read-only"));
+                }
+                checks.push(quote!(#ident.check(__gpu_device,1,true,stringify!(#ident))?;));
+            } else {
+                checks.push(
+                    quote!(#ident.check(__gpu_device, __gpu_n, #exact, stringify!(#ident))?;),
+                );
+            }
+            if mutability.is_some() {
+                output = true;
+                host.push(quote!(#ident.host_mut()));
+            } else {
+                host.push(quote!(#ident.host()));
+            }
+            gpu.push(quote!(#ident.arg()));
+            scalar
+        } else {
+            let value = if let Some(extent) = p.attrs.iter().find(|a| a.path().is_ident("extent")) {
+                let axis = extent
+                    .parse_args::<syn::LitInt>()?
+                    .base10_parse::<usize>()?;
+                if axis >= indices.len() || !matches!(&*ty,Type::Path(t) if t.path.is_ident("i32"))
+                {
+                    return Err(Error::new_spanned(
+                        extent,
+                        "extent requires a valid axis and i32",
+                    ));
+                }
+                quote!(__gpu_shape[#axis] as i32)
+            } else {
+                args.push(quote!(#ident: #ty));
+                quote!(#ident)
+            };
+            host.push(value.clone());
+            gpu.push(value);
+            &ty
+        };
+        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","u32"].iter().any(|s|t.path.is_ident(s)))
+        {
+            return Err(Error::new_spanned(
+                scalar,
+                "supported kernel types are f32, f64, i32, u32",
+            ));
+        }
+    }
+    let rank = indices.len();
+    if !(1..=3).contains(&rank) || !output {
+        return Err(Error::new_spanned(
+            name,
+            "expected 1 to 3 leading usize indices and at least one mutable output slice",
+        ));
+    }
+    let (dim_type, shape) = if rank == 1 {
+        (quote!(usize), quote!([__gpu_dim]))
+    } else {
+        (quote!([usize;#rank]), quote!(__gpu_dim))
+    };
+    let axes: Vec<_> = (1..rank).map(|a| format_ident!("__gpu_axis{a}")).collect();
+    let axis_values: Vec<_> = (1..rank).map(|a| quote!(__gpu_shape[#a] as u32)).collect();
+    let mut coords = vec![];
+    let mut position = quote!(__gpu_pos);
+    for axis in axes.iter().rev() {
+        coords.push(quote!((#position) % (#axis as usize)));
+        position = quote!((#position) / (#axis as usize));
+    }
+    coords.push(position);
+    coords.reverse();
+    let mut device_body = block.clone();
+    syn::visit_mut::VisitMut::visit_block_mut(&mut DeviceReturn, &mut device_body);
+    let body = &device_body.stmts;
+    let accel = if cfg!(feature = "accelerator") {
+        quote! {
+            if let Some(__gpu_accel) = __gpu_device.accelerator() {
+                mod __gpu_compiled {
+                    use ::gpu_execution::cubecl;
+                    use cubecl::prelude::*;
+                    #[cube(launch)]
+                    pub fn run(__gpu_count: u32, #(#axes: u32,)* #(#params),*) {
+                        let __gpu_pos = ABSOLUTE_POS;
+                        if __gpu_pos < __gpu_count as usize {
+                            #(let #indices = #coords;)*
+                            #(#body)*
+                        }
+                    }
+                }
+                __gpu_compiled::run::launch(&__gpu_accel.client,
+                    ::gpu_execution::accelerator::count(__gpu_n),
+                    ::gpu_execution::cubecl::prelude::CubeDim::new_1d(::gpu_execution::LANES),
+                    __gpu_n as u32, #(#axis_values,)* #(#gpu),*);
+                __gpu_device.submitted();
+                return Ok(());
+            }
+        }
+    } else {
+        quote!()
+    };
+    Ok(quote! {
+        #(#attrs)*
+        #[allow(clippy::too_many_arguments)]
+        #vis fn #name(__gpu_device: &::gpu_execution::Device, __gpu_dim: #dim_type, #(#args),*) -> ::gpu_execution::Result<()> {
+            let __gpu_shape = #shape;
+            let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
+            #(#checks)*
+            #accel
+            #[allow(clippy::too_many_arguments)]
+            fn __gpu_element(#(#indices: usize,)* #(#params),*) #block
+            #(let #axes = #axis_values;)*
+            for __gpu_pos in 0..__gpu_n {
+                __gpu_element(#(#coords,)* #(#host),*);
+            }
+            __gpu_device.submitted();
+            Ok(())
+        }
+    })
+}
+
+#[cfg(feature = "warp")]
+mod warp {
+    use super::*;
+    struct Input {
+        name: syn::Ident,
+        source: syn::LitStr,
+    }
+    impl syn::parse::Parse for Input {
+        fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+            let name = input.parse()?;
+            input.parse::<syn::Token![,]>()?;
+            Ok(Self {
+                name,
+                source: input.parse()?,
+            })
+        }
+    }
+    pub fn compile(input: TokenStream, file: bool) -> TokenStream {
+        let Input { name, source } = parse_macro_input!(input as Input);
+        let fail = |e: String| TokenStream::from(Error::new(source.span(), e).into_compile_error());
+        let (code, include) = if file {
+            let path = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
+                .join(source.value());
+            let content = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(e) => return fail(format!("{}: {e}", path.display())),
+            };
+            let path = path.to_string_lossy().into_owned();
+            (
+                content,
+                quote!(
+                    const _: &str = include_str!(#path);
+                ),
+            )
+        } else {
+            (source.value(), quote!())
+        };
+        match warp_import::translate(&code, &name.to_string()) {
+            Ok(t) => {
+                let f = syn::parse_file(&t.rust).expect("validated translation");
+                quote!(#include #f).into()
+            }
+            Err(e) => fail(format!("Warp kernel {name}: {e}")),
+        }
+    }
+}
+
+/// Translate a named kernel from an inline Warp source literal.
+#[cfg(feature = "warp")]
+#[proc_macro]
+pub fn warp_source(input: TokenStream) -> TokenStream {
+    warp::compile(input, false)
+}
+
+/// Translate one named kernel from a path relative to the consuming crate.
+#[cfg(feature = "warp")]
+#[proc_macro]
+pub fn import_warp(input: TokenStream) -> TokenStream {
+    warp::compile(input, true)
+}
+
+// CubeCL spells an early exit from one invocation as terminate!(). Normal
+// Rust return remains inside the per-element host function.
+struct DeviceReturn;
+impl syn::visit_mut::VisitMut for DeviceReturn {
+    fn visit_expr_mut(&mut self, expr: &mut syn::Expr) {
+        if matches!(expr, syn::Expr::Return(r) if r.expr.is_none()) {
+            *expr = syn::parse_quote!(terminate!());
+        } else {
+            syn::visit_mut::visit_expr_mut(self, expr);
+        }
+    }
+}

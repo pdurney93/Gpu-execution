@@ -1,0 +1,26 @@
+[package]
+name = "warp-compat"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+description = "Optional Python host API for ahead-of-time compiled Warp kernels"
+
+[lib]
+name = "warp"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[features]
+python = ["dep:pyo3", "dep:warp-import", "dep:gpu-execution"]
+vulkan = ["gpu-execution?/vulkan"]
+cuda = ["gpu-execution?/cuda"]
+rocm = ["gpu-execution?/rocm"]
+
+[dependencies]
+gpu-execution = { path = "../gpu-execution", optional = true }
+pyo3 = { version = "0.26", features = ["extension-module","abi3-py310"], optional = true }
+warp-import = { path = "../warp-import", optional = true }
+
+[build-dependencies]
+warp-import = { path = "../warp-import", optional = true }

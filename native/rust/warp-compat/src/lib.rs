@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Optional Python import boundary. Only registered Rust kernels may execute.
+#![cfg(feature = "python")]
+#![forbid(unsafe_code)]
+use gpu_execution::{Buffer, Device, Target};
+use pyo3::{
+    exceptions::{PyNotImplementedError, PyValueError},
+    prelude::*,
+    types::{PyAny, PyModule, PyTuple},
+};
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
+include!(concat!(env!("OUT_DIR"), "/kernels.rs"));
+
+fn value_error(text: impl Into<String>) -> PyErr {
+    PyValueError::new_err(text.into())
+}
+fn unsupported(text: impl Into<String>) -> PyErr {
+    PyNotImplementedError::new_err(text.into())
+}
+
+static DEVICES: OnceLock<Mutex<HashMap<String, Device>>> = OnceLock::new();
+fn open(name: &str) -> PyResult<Device> {
+    let mut devices = DEVICES
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| value_error("session lock failed"))?;
+    if let Some(d) = devices.get(name) {
+        return Ok(d.clone());
+    }
+    let target = if name == "cuda:0" {
+        Target::Cuda
+    } else {
+        name.parse().map_err(value_error)?
+    };
+    let device = Device::open(target).map_err(value_error)?;
+    devices.insert(name.into(), device.clone());
+    Ok(device)
+}
+
+fn device_name(device: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
+    let name = match device {
+        Some(v) => v.str()?.to_str()?.to_owned(),
+        None => std::env::var("GPU_EXECUTION_DEVICE").unwrap_or_else(|_| "cpu".into()),
+    };
+    Ok(if name == "cuda" {
+        "cuda:0".into()
+    } else {
+        name
+    })
+}
+
+fn shape(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    let dims = if let Ok(n) = value.extract::<usize>() {
+        vec![n]
+    } else {
+        value.extract::<Vec<usize>>()?
+    };
+    if !(1..=3).contains(&dims.len()) {
+        return Err(value_error("expected a 1D, 2D or 3D shape"));
+    }
+    gpu_execution::launch_size(&dims).map_err(value_error)?;
+    Ok(dims)
+}
+
+fn dtype_name(py: Python<'_>, dtype: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
+    let Some(value) = dtype else {
+        return Ok("float32".into());
+    };
+    py.import("numpy")?
+        .getattr("dtype")?
+        .call1((value,))?
+        .getattr("name")?
+        .extract()
+}
+
+#[pyclass(frozen, name = "Device")]
+struct DeviceInfo {
+    #[pyo3(get)]
+    alias: String,
+}
+#[pymethods]
+impl DeviceInfo {
+    fn __str__(&self) -> String {
+        self.alias.clone()
+    }
+    #[getter]
+    fn is_cuda(&self) -> bool {
+        self.alias == "cuda:0"
+    }
+    #[getter]
+    fn is_cpu(&self) -> bool {
+        self.alias == "cpu"
+    }
+    #[getter]
+    fn name(&self) -> PyResult<String> {
+        Ok(open(&self.alias)?.adapter().into())
+    }
+}
+
+#[pyfunction(signature=(device=None))]
+fn get_device(device: Option<&Bound<'_, PyAny>>) -> PyResult<DeviceInfo> {
+    let alias = device_name(device)?;
+    open(&alias)?;
+    Ok(DeviceInfo { alias })
+}
+#[pyfunction]
+fn init() -> PyResult<()> {
+    get_device(None).map(|_| ())
+}
+
+enum Storage {
+    Annotation,
+    F64(Buffer<f64>),
+    F32(Buffer<f32>),
+    I32(Buffer<i32>),
+    U32(Buffer<u32>),
+}
+
+#[pyclass(name = "array", unsendable)]
+struct Array {
+    storage: Storage,
+    dims: Vec<usize>,
+    dtype_name: String,
+    target: String,
+}
+
+impl Array {
+    #[allow(dead_code)]
+    fn check(&self, dims: &[usize]) -> PyResult<()> {
+        if self.dims != dims {
+            return Err(value_error(
+                "array shape does not match the launch dimensions",
+            ));
+        }
+        Ok(())
+    }
+
+    fn allocate(
+        py: Python<'_>,
+        dims: Vec<usize>,
+        ty: String,
+        target: String,
+        data: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let device = open(&target)?;
+        let len = gpu_execution::launch_size(&dims).map_err(value_error)?;
+        let values = if let Some(data) = data {
+            Some(
+                py.import("numpy")?
+                    .getattr("asarray")?
+                    .call1((data, &ty))?
+                    .call_method0("ravel")?
+                    .call_method0("tolist")?,
+            )
+        } else {
+            None
+        };
+        macro_rules! allocate {
+            ($ty:ty,$kind:ident) => {{
+                let buf = if let Some(values) = values {
+                    let host = values.extract::<Vec<$ty>>()?;
+                    if host.len() != len {
+                        return Err(value_error("array data and shape disagree"));
+                    }
+                    device.from_vec(host)
+                } else {
+                    device.zeros(len)
+                }
+                .map_err(value_error)?;
+                Storage::$kind(buf)
+            }};
+        }
+        let storage = match ty.as_str() {
+            "float64" => allocate!(f64, F64),
+            "float32" => allocate!(f32, F32),
+            "int32" => allocate!(i32, I32),
+            "uint32" => allocate!(u32, U32),
+            _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
+        };
+        Ok(Self {
+            storage,
+            dims,
+            dtype_name: ty,
+            target,
+        })
+    }
+}
+
+#[pymethods]
+impl Array {
+    #[new]
+    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false))]
+    fn new(
+        py: Python<'_>,
+        data: Option<&Bound<'_, PyAny>>,
+        dtype: Option<&Bound<'_, PyAny>>,
+        shape: Option<&Bound<'_, PyAny>>,
+        ndim: Option<usize>,
+        device: Option<&Bound<'_, PyAny>>,
+        requires_grad: bool,
+    ) -> PyResult<Self> {
+        if requires_grad {
+            return Err(unsupported("automatic differentiation is unavailable"));
+        }
+        let target = device_name(device)?;
+        let mut ty = dtype_name(py, dtype)?;
+        let dims = if let Some(shape) = shape {
+            crate::shape(shape)?
+        } else if let Some(data) = data {
+            let a = py.import("numpy")?.getattr("asarray")?.call1((data,))?;
+            if dtype.is_none() {
+                ty = a.getattr("dtype")?.getattr("name")?.extract()?;
+            }
+            crate::shape(&a.getattr("shape")?)?
+        } else {
+            return Ok(Self {
+                storage: Storage::Annotation,
+                dims: vec![0; ndim.unwrap_or(1)],
+                dtype_name: ty,
+                target,
+            });
+        };
+        if ndim.is_some_and(|n| n != dims.len()) {
+            return Err(value_error("array rank mismatch"));
+        }
+        Self::allocate(py, dims, ty, target, data)
+    }
+    #[getter]
+    fn device(&self) -> DeviceInfo {
+        DeviceInfo {
+            alias: self.target.clone(),
+        }
+    }
+    #[getter]
+    fn dtype<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        py.import("numpy")?.getattr(self.dtype_name.as_str())
+    }
+    #[getter]
+    fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(py, &self.dims)
+    }
+    #[getter]
+    fn ndim(&self) -> usize {
+        self.dims.len()
+    }
+    #[getter]
+    fn size(&self) -> usize {
+        self.dims.iter().product()
+    }
+    fn __len__(&self) -> usize {
+        self.dims[0]
+    }
+    fn numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let numpy = py.import("numpy")?.getattr("array")?;
+        macro_rules! read {
+            ($buf:expr) => {
+                numpy.call1(($buf.read().map_err(value_error)?, &self.dtype_name))?
+            };
+        }
+        let array = match &self.storage {
+            Storage::F64(b) => read!(b),
+            Storage::F32(b) => read!(b),
+            Storage::I32(b) => read!(b),
+            Storage::U32(b) => read!(b),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        };
+        array.call_method1("reshape", (self.shape(py)?,))
+    }
+    fn zero_(&mut self) -> PyResult<()> {
+        match &mut self.storage {
+            Storage::F64(b) => b.write(&vec![0.; b.len()]),
+            Storage::F32(b) => b.write(&vec![0.; b.len()]),
+            Storage::I32(b) => b.write(&vec![0; b.len()]),
+            Storage::U32(b) => b.write(&vec![0; b.len()]),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        }
+        .map_err(value_error)
+    }
+    fn fill_(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        match &mut self.storage {
+            Storage::F64(b) => b.write(&vec![value.extract()?; b.len()]),
+            Storage::F32(b) => b.write(&vec![value.extract()?; b.len()]),
+            Storage::I32(b) => b.write(&vec![value.extract()?; b.len()]),
+            Storage::U32(b) => b.write(&vec![value.extract()?; b.len()]),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        }
+        .map_err(value_error)
+    }
+    fn assign(&mut self, py: Python<'_>, src: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Ok(src) = src.extract::<PyRef<'_, Array>>() {
+            return copy(self, &src);
+        }
+        let new = Self::allocate(
+            py,
+            self.dims.clone(),
+            self.dtype_name.clone(),
+            self.target.clone(),
+            Some(src),
+        )?;
+        self.storage = new.storage;
+        Ok(())
+    }
+}
+
+#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
+fn zeros(
+    py: Python<'_>,
+    shape: &Bound<'_, PyAny>,
+    dtype: Option<&Bound<'_, PyAny>>,
+    device: Option<&Bound<'_, PyAny>>,
+    requires_grad: bool,
+) -> PyResult<Array> {
+    Array::new(py, None, dtype, Some(shape), None, device, requires_grad)
+}
+#[pyfunction]
+fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
+    Array::allocate(
+        py,
+        src.dims.clone(),
+        src.dtype_name.clone(),
+        src.target.clone(),
+        None,
+    )
+}
+#[pyfunction]
+fn copy(dest: &mut Array, src: &Array) -> PyResult<()> {
+    if src.dims != dest.dims {
+        return Err(value_error("copy shape mismatch"));
+    }
+    match (&mut dest.storage, &src.storage) {
+        (Storage::F64(d), Storage::F64(s)) => d.write(&s.read().map_err(value_error)?),
+        (Storage::F32(d), Storage::F32(s)) => d.write(&s.read().map_err(value_error)?),
+        (Storage::I32(d), Storage::I32(s)) => d.write(&s.read().map_err(value_error)?),
+        (Storage::U32(d), Storage::U32(s)) => d.write(&s.read().map_err(value_error)?),
+        _ => return Err(value_error("copy dtype mismatch")),
+    }
+    .map_err(value_error)
+}
+
+#[pyclass]
+struct Kernel {
+    #[pyo3(get)]
+    key: String,
+    compiled: Result<usize, String>,
+}
+
+fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
+    let key: String = function.getattr("__name__")?.extract()?;
+    let compiled = (|| {
+        let code: String = function
+            .py()
+            .import("inspect")
+            .and_then(|m| m.call_method1("getsource", (function,)))
+            .and_then(|s| s.extract())
+            .map_err(|e| format!("cannot inspect source: {e}"))?;
+        let parsed = warp_import::audit_with(&code, option_env!("WARP_FLOAT"))?
+            .into_iter()
+            .find(|k| k.name == key)
+            .ok_or("expected @wp.kernel")?
+            .result?;
+        compiled_id(&parsed.rust)
+            .ok_or_else(|| "source is new or changed, rebuild this project's extension".to_owned())
+    })();
+    Ok(Kernel { key, compiled })
+}
+
+#[pyclass]
+struct Decorator;
+#[pymethods]
+impl Decorator {
+    fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
+        decorate(function)
+    }
+}
+#[pyfunction(signature=(function=None,*,enable_backward=false))]
+fn kernel(
+    py: Python<'_>,
+    function: Option<&Bound<'_, PyAny>>,
+    enable_backward: bool,
+) -> PyResult<Py<PyAny>> {
+    if enable_backward {
+        return Err(unsupported("backward kernels are unavailable"));
+    }
+    if let Some(f) = function {
+        Ok(Py::new(py, decorate(f)?)?.into_any())
+    } else {
+        Ok(Py::new(py, Decorator)?.into_any())
+    }
+}
+
+#[allow(dead_code)]
+fn validate_call(
+    args: &[Bound<'_, PyAny>],
+    dims: &[usize],
+    rank: usize,
+    count: usize,
+) -> PyResult<()> {
+    if args.len() != count || dims.len() != rank {
+        return Err(value_error(format!(
+            "expected {count} arguments and a {rank}D launch"
+        )));
+    }
+    Ok(())
+}
+
+#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None))]
+fn launch(
+    kernel: &Kernel,
+    dim: &Bound<'_, PyAny>,
+    inputs: Option<Vec<Bound<'_, PyAny>>>,
+    outputs: Option<Vec<Bound<'_, PyAny>>>,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let id = kernel
+        .compiled
+        .as_ref()
+        .map_err(|e| unsupported(format!("{}: {e}", kernel.key)))?;
+    let dims = shape(dim)?;
+    let mut args = inputs.unwrap_or_default();
+    args.extend(outputs.unwrap_or_default());
+    let target = if device.is_none() {
+        args.iter()
+            .find_map(|a| {
+                a.extract::<PyRef<'_, Array>>()
+                    .ok()
+                    .map(|a| a.target.clone())
+            })
+            .map(Ok)
+            .unwrap_or_else(|| device_name(None))?
+    } else {
+        device_name(device)?
+    };
+    let selected = open(&target)?;
+    dispatch(*id, &selected, &dims, &args)
+}
+
+#[pyfunction(signature=(device=None))]
+fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
+    Ok(open(&device_name(device)?)?.launches())
+}
+
+#[pymodule]
+fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let np = m.py().import("numpy")?;
+    for name in ["float64", "float32", "int32", "uint32"] {
+        m.add(name, np.getattr(name)?)?;
+    }
+    m.add_class::<Array>()?;
+    m.add_class::<Kernel>()?;
+    m.add_class::<DeviceInfo>()?;
+    m.add_function(wrap_pyfunction!(init, m)?)?;
+    m.add_function(wrap_pyfunction!(kernel, m)?)?;
+    m.add_function(wrap_pyfunction!(launch, m)?)?;
+    m.add_function(wrap_pyfunction!(get_device, m)?)?;
+    m.add_function(wrap_pyfunction!(launch_count, m)?)?;
+    m.add_function(wrap_pyfunction!(zeros, m)?)?;
+    m.add_function(wrap_pyfunction!(zeros_like, m)?)?;
+    m.add_function(wrap_pyfunction!(copy, m)?)?;
+    for (alias, name) in [
+        ("array1d", "array"),
+        ("array2d", "array"),
+        ("array3d", "array"),
+        ("empty", "zeros"),
+        ("empty_like", "zeros_like"),
+        ("from_numpy", "array"),
+    ] {
+        m.add(alias, m.getattr(name)?)?;
+    }
+    Ok(())
+}

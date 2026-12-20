@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+use ast::{BoolOp, CmpOp, Operator as Op, UnaryOp};
+
+fn operator(op: Op, ty: Ty) -> Result<&'static str> {
+    if ty == "bool" {
+        return Err("boolean arithmetic is unsupported".into());
+    }
+    match op {
+        Op::Add => Ok("+"),
+        Op::Sub => Ok("-"),
+        Op::Mult => Ok("*"),
+        Op::Div if ty.starts_with('f') => Ok("/"),
+        _ => Err("unsupported arithmetic operator or integer division".into()),
+    }
+}
+
+impl Compiler<'_> {
+    pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
+        let (rhs, ty) = self.expr(value)?;
+        let assignment = if let Some(op) = op {
+            format!("{}=", operator(op, ty)?)
+        } else {
+            "=".into()
+        };
+        if let Expr::Subscript(s) = target {
+            let (lhs, dtype) = self.subscript(s, true)?;
+            if dtype != ty {
+                return Err(format!(
+                    "cannot store {ty} in {dtype} array, use an explicit cast"
+                ));
+            }
+            return Ok(format!("{lhs} {assignment} {rhs};"));
+        }
+        let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
+        if self.params.contains(key) || self.indices.iter().any(|i| i == key) {
+            return Err("cannot reassign a parameter or thread index".into());
+        }
+        if let Some(prev) = self.locals.insert(key.into(), ty) {
+            if prev != ty {
+                return Err(format!("assignment changes type of {key}"));
+            }
+            Ok(format!("v_{key} {assignment} {rhs};"))
+        } else if op.is_some() {
+            Err(format!("undefined local {key}"))
+        } else {
+            Ok(format!("let mut v_{key} = {rhs};"))
+        }
+    }
+
+    fn subscript(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
+        if let Expr::Attribute(a) = s.value.as_ref() {
+            if !write
+                && a.attr.as_str() == "shape"
+                && ident(&a.value).is_some_and(|v| self.arrays.contains_key(v))
+            {
+                if let Expr::Constant(v) = s.slice.as_ref() {
+                    if let Constant::Int(i) = &v.value {
+                        let axis = i
+                            .to_string()
+                            .parse::<usize>()
+                            .map_err(|_| "invalid shape axis")?;
+                        if let Some(name) = ident(&a.value) {
+                            self.indexed.insert(name.to_owned());
+                        }
+                        if axis < self.indices.len() {
+                            return Ok((format!("len_{axis}"), "i32"));
+                        }
+                    }
+                }
+            }
+            return Err("unsupported attribute or shape axis".into());
+        }
+        let name = ident(&s.value).ok_or("expected an array name")?;
+        let ty = *self.arrays.get(name).ok_or("unknown array")?;
+        if !write
+            && self.ranks[name] == 1
+            && matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
+        {
+            self.uniform.insert(name.to_owned());
+            return Ok((format!("v_{name}[0]"), ty));
+        }
+        self.indexed.insert(name.to_owned());
+        let axes = items(&s.slice);
+        if axes.len() != self.indices.len() {
+            return Err("wrong number of indices".into());
+        }
+        let mut offset = String::new();
+        for (axis, expr) in axes.iter().enumerate() {
+            let expected = self.indices[axis].as_str();
+            if ident(expr) != Some(expected) && !(is_tid(expr) && self.indices.len() == 1) {
+                if write {
+                    return Err("scatter writes require a dedicated kernel".into());
+                }
+                // Only fixed neighbour offsets on read-only inputs. As with
+                // Warp, the source must guard boundary reads explicitly.
+                if !matches!(expr,Expr::BinOp(b) if matches!(b.op,Op::Add|Op::Sub) && ident(&b.left)==Some(expected)
+                    && matches!(b.right.as_ref(),Expr::Constant(c) if matches!(c.value, Constant::Int(_))))
+                {
+                    return Err(
+                        "only thread indices and fixed neighbour reads are supported".into(),
+                    );
+                }
+                self.neighbours.insert(name.to_owned());
+            }
+            let (index, t) = self.expr(expr)?;
+            if t != "i32" {
+                return Err("expected integer index".into());
+            }
+            offset = if axis == 0 {
+                index
+            } else {
+                format!("(({offset}) * len_{axis} + ({index}))")
+            };
+        }
+        if write {
+            self.writes.insert(name.to_owned());
+        }
+        Ok((format!("v_{name}[({offset}) as usize]"), ty))
+    }
+
+    pub(super) fn expr(&mut self, e: &Expr) -> Result<(String, Ty)> {
+        match e {
+            _ if is_tid(e) && self.indices.len() == 1 => {
+                Ok((format!("v_{}", self.indices[0]), "i32"))
+            }
+            Expr::Name(n) => {
+                let ty = self
+                    .locals
+                    .get(n.id.as_str())
+                    .ok_or_else(|| format!("unresolved local or external constant {}", n.id))?;
+                Ok((format!("v_{}", n.id), *ty))
+            }
+            Expr::Constant(c) => match &c.value {
+                Constant::Float(v) if v.is_finite() => {
+                    if !(*v as f32).is_finite() {
+                        return Err("untyped literal exceeds float32".into());
+                    }
+                    Ok((format!("{v:?}f32"), "f32"))
+                }
+                Constant::Int(v) => {
+                    let n = v
+                        .to_string()
+                        .parse::<i32>()
+                        .map_err(|_| "integer literal exceeds int32")?;
+                    Ok((format!("{n}i32"), "i32"))
+                }
+                Constant::Bool(v) => Ok((v.to_string(), "bool")),
+                _ => Err("unsupported literal".into()),
+            },
+            Expr::Subscript(s) => self.subscript(s, false),
+            Expr::BinOp(b) => {
+                let (left, t) = self.expr(&b.left)?;
+                let (right, u) = self.expr(&b.right)?;
+                if t != u {
+                    return Err(format!(
+                        "mixed {t} and {u} arithmetic requires an explicit cast"
+                    ));
+                }
+                Ok((format!("({left} {} {right})", operator(b.op, t)?), t))
+            }
+            Expr::UnaryOp(u) => {
+                let (arg, t) = self.expr(&u.operand)?;
+                match u.op {
+                    UnaryOp::USub if matches!(t, "f32" | "f64" | "i32") => {
+                        Ok((format!("(-{arg})"), t))
+                    }
+                    UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), t)),
+                    _ => Err("unsupported unary operator".into()),
+                }
+            }
+            Expr::Compare(c) if c.ops.len() == 1 => {
+                let (left, t) = self.expr(&c.left)?;
+                let (right, u) = self.expr(&c.comparators[0])?;
+                if t != u {
+                    return Err("comparison requires matching types".into());
+                }
+                let op = match c.ops[0] {
+                    CmpOp::Lt => "<",
+                    CmpOp::LtE => "<=",
+                    CmpOp::Gt => ">",
+                    CmpOp::GtE => ">=",
+                    CmpOp::Eq => "==",
+                    CmpOp::NotEq => "!=",
+                    _ => return Err("unsupported comparison".into()),
+                };
+                Ok((format!("({left} {op} {right})"), "bool"))
+            }
+            Expr::BoolOp(b) => {
+                let op = if b.op == BoolOp::And { " && " } else { " || " };
+                let mut parts = vec![];
+                for v in &b.values {
+                    let (value, ty) = self.expr(v)?;
+                    if ty != "bool" {
+                        return Err("boolean operands required".into());
+                    }
+                    parts.push(value);
+                }
+                Ok((format!("({})", parts.join(op)), "bool"))
+            }
+            Expr::Call(c) if c.keywords.is_empty() => {
+                if let Ok(t) = dtype(&c.func, self.alias) {
+                    let [value] = c.args.as_slice() else {
+                        return Err("cast requires one operand".into());
+                    };
+                    // An explicit double constant must not pass through f32.
+                    if let Expr::Constant(v) = value {
+                        if let Constant::Float(x) = v.value {
+                            if t == "f64" && x.is_finite() {
+                                return Ok((format!("{x:?}f64"), t));
+                            }
+                        }
+                    }
+                    let (arg, ty) = self.expr(value)?;
+                    if ty == "bool" {
+                        return Err("boolean casts are unsupported".into());
+                    }
+                    return Ok((
+                        if t == ty {
+                            arg
+                        } else {
+                            format!("({arg} as {t})")
+                        },
+                        t,
+                    ));
+                }
+                match (warp(&c.func), c.args.as_slice()) {
+                    (Some(method @ ("sqrt" | "abs")), [x]) => {
+                        let (v, t) = self.expr(x)?;
+                        if !t.starts_with('f') {
+                            return Err("floating point operand required".into());
+                        }
+                        Ok((format!("({v}).{method}()"), t))
+                    }
+                    (Some(method @ ("min" | "max")), [x, y]) => {
+                        let (a, t) = self.expr(x)?;
+                        let (b, u) = self.expr(y)?;
+                        if t != u || t == "bool" {
+                            return Err("matching numeric operands required".into());
+                        }
+                        Ok((format!("({a}).{method}({b})"), t))
+                    }
+                    _ => Err(format!(
+                        "unsupported call {}",
+                        warp(&c.func)
+                            .or_else(|| ident(&c.func))
+                            .unwrap_or("expression")
+                    )),
+                }
+            }
+            _ => Err("unsupported expression".into()),
+        }
+    }
+}
