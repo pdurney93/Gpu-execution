@@ -678,11 +678,8 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     fs::write(&leaf, LEAF).unwrap();
     fs::write(&other, DEPENDENCY).unwrap();
     fs::write(&script, APPLICATION).unwrap();
-    let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
-    let feature = match device.as_str() {
-        "arc" | "vulkan-software" => "vulkan",
-        other => other,
-    };
+    let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
+    let feature = warp_import::build_backend(&device).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_warp-import"))
         .arg("build")
         .env("WARP_ORDERED", "1")

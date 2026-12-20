@@ -100,11 +100,7 @@ fn flood_solutions() {
     let reference = env::var_os("WARP_REFERENCE_PYTHON").unwrap();
     let interpreter = env::var_os("WARP_TEST_PYTHON").unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
-    let backend = if device.starts_with("vulkan") || device == "arc" {
-        "vulkan"
-    } else {
-        &device
-    };
+    let backend = warp_import::build_backend(&device).unwrap();
     let extension = output.join("flood-extension");
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
     build

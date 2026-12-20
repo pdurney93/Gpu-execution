@@ -1015,11 +1015,7 @@ fn cross_project_sequence() {
     let oracle = output.join("cross-reference.npz");
     let module = output.join("cross-extension");
     let dev = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
-    let backend = if dev.starts_with("vulkan") || dev == "arc" {
-        "vulkan"
-    } else {
-        dev.as_str()
-    };
+    let backend = warp_import::build_backend(&dev).unwrap();
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
     build
         .arg("build")

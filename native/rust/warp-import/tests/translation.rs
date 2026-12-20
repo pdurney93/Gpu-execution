@@ -537,3 +537,23 @@ def evaluate(output:wp.array(dtype=int)):
         .is_err());
     }
 }
+
+#[test]
+fn backend_feature_is_independent_of_device_selection() {
+    for adapter in [
+        "arc",
+        "vulkan:0",
+        "vulkan:1",
+        "vulkan:12",
+        "vulkan",
+        "vulkan-software",
+    ] {
+        assert_eq!(warp_import::build_backend(adapter).unwrap(), "vulkan");
+    }
+    for adapter in ["vulkan:", "vulkan:-1", "vulkan:0,cuda", "software"] {
+        assert!(warp_import::build_backend(adapter).is_err());
+    }
+    for adapter in ["cpu", "cuda", "rocm"] {
+        assert_eq!(warp_import::build_backend(adapter).unwrap(), adapter);
+    }
+}

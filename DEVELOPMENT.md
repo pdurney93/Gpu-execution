@@ -791,3 +791,12 @@ The software Vulkan run reached the last depth check and required
 the additional readback module in the build. This path uses the
 serial reference mode for some operations. The following correctness
 review takes priority over expanding these scenarios.
+
+### Vulkan build and adapter selection after bed25da
+
+Reproduced E0063 in the mock adapter and the host harness passing
+vulkan:0 to the build command. The exact Vulkan plus Warp test check
+now succeeds. All five extension harnesses and the CLI use the same
+validated backend selector. The indexed smoke test built the extension
+and reached the expected driver error on this host with zero hardware
+adapters. Software remains an explicit choice.

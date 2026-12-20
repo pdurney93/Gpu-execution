@@ -118,11 +118,7 @@ fn transport_solutions() {
     fs::create_dir_all(&dir).unwrap();
     let output = fs::canonicalize(dir).unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
-    let backend = if device.starts_with("vulkan") || device == "arc" {
-        "vulkan"
-    } else {
-        device.as_str()
-    };
+    let backend = warp_import::build_backend(&device).unwrap();
     let extension = output.join("transport-extension");
     let package = root.join("richardswarp/_transport_core");
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));

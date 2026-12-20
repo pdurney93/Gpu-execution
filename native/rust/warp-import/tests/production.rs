@@ -96,11 +96,7 @@ fn groundwater_solves() {
     let oracle = env::var_os("WARP_REFERENCE_PYTHON").unwrap();
     let python = env::var_os("WARP_TEST_PYTHON").unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
-    let backend = match device.as_str() {
-        "arc" | "vulkan-software" => "vulkan",
-        other if other.starts_with("vulkan:") => "vulkan",
-        other => other,
-    };
+    let backend = warp_import::build_backend(&device).unwrap();
     let module = output.join("extension");
     let start = Instant::now();
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));

@@ -210,6 +210,7 @@ mod tests {
             device_id: 0,
             kind,
             shader_float64,
+            shader_int64: true,
         }
     }
 

@@ -134,7 +134,7 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
             _ => return Err(USAGE.into()),
         }
     }
-    let feature = feature.unwrap_or("cpu");
+    let feature = warp_import::build_backend(feature.unwrap_or("cpu"))?;
     let features = match feature {
         "cpu" => "python".into(),
         "vulkan" | "cuda" | "rocm" => format!("python,{feature}"),

@@ -26,6 +26,25 @@ use symbols::{Aliases, Symbols};
 pub use values::vector;
 
 pub type Result<T> = std::result::Result<T, String>;
+
+/// Pick a compilation target without changing the runtime device selector.
+pub fn build_backend(device: &str) -> Result<&'static str> {
+    match device {
+        "cpu" => Ok("cpu"),
+        "cuda" => Ok("cuda"),
+        "rocm" => Ok("rocm"),
+        "arc" | "vulkan" | "vulkan-software" => Ok("vulkan"),
+        other => {
+            if let Some(index) = other.strip_prefix("vulkan:") {
+                if index.parse::<usize>().is_ok() && index.as_bytes().iter().all(u8::is_ascii_digit)
+                {
+                    return Ok("vulkan");
+                }
+            }
+            Err(format!("invalid device selector {other}"))
+        }
+    }
+}
 type Ty = &'static str;
 
 /// Portable change detector for reports. The dispatch registry still compares
