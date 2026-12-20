@@ -1948,6 +1948,43 @@ with wp.ScopedCapture() as outer:
     wp.copy(item,final)
 wp.capture_launch(outer.graph)
 np.testing.assert_array_equal(item.numpy(),[24.,56.,22.])
+if wp.get_device().is_vulkan:
+    import os
+    norm_value=wp.zeros(1,dtype=wp.float64)
+    # Repeated reads share one fence. Snapshots are private copies.
+    flag.fill_(5)
+    norm_value.fill_(2.25)
+    for _ in range(2):
+        assert flag.numpy()[0]==5 and norm_value.numpy()[0]==2.25
+    flag.fill_(6)
+    norm_value.fill_(-7.5)
+    before=wp.device_stats()
+    first=flag.numpy()
+    first[0]=0
+    assert norm_value.numpy()[0]==-7.5
+    after=wp.device_stats()
+    policy=wp.tuning_profile()
+    tuned=policy["enabled"] and policy["fixed"] is None and any(
+        row["workload"]["family"]=="readback" and row["workload"]["precision"]=="f64"
+        and row["strategy"]["items"]==2 for row in policy["profile"]["choices"])
+    mode=os.environ.get("GPU_EXECUTION_PAIRED_READS","auto")
+    expected=1 if mode=="on" or (mode=="auto" and tuned) else 2
+    assert after["synchronizations"]-before["synchronizations"]==expected,(before,after)
+    assert after["paired_readbacks"]-before["paired_readbacks"]==2-expected
+    assert after["d2h_bytes"]-before["d2h_bytes"]==12
+    assert flag.numpy()[0]==6
+    norm_value.reshape((1,1)).fill_(8.5)
+    assert norm_value.numpy()[0]==8.5
+    # Mutate the second buffer via graph replay.
+    norm_input=wp.array(np.array([9.]),dtype=wp.float64)
+    with wp.ScopedCapture() as norm_graph:
+        wp.launch(norm,1,inputs=[norm_input],outputs=[norm_value])
+    flag.fill_(4)
+    for _ in range(2):
+        assert flag.numpy()[0]==4 and norm_value.numpy()[0]==8.5
+    assert flag.numpy()[0]==4
+    wp.capture_launch(norm_graph.graph)
+    assert norm_value.numpy()[0]==3.
 try:
     wp.launch(scatter,dim=1,inputs=[])
 except NotImplementedError as err:

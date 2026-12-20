@@ -425,6 +425,43 @@ impl<T: Element> Buffer<T> {
         }
     }
 
+    /// Read two one-element buffers from one session with a single
+    /// synchronization. Both logical transfers count towards device stats.
+    pub fn read_scalar_pair<U: Element>(&self, other: &Buffer<U>) -> Result<(T, U)> {
+        if self.len != 1 || other.len != 1 {
+            return Err("expected two one-element buffers".into());
+        }
+        if !self.owner.same_session(&other.owner) {
+            return Err("scalar buffers belong to different sessions".into());
+        }
+        match (&self.storage, &other.storage) {
+            (Storage::Cpu(a), Storage::Cpu(b)) => Ok((a[0], b[0])),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            (Storage::Gpu(a), Storage::Gpu(b)) => {
+                let client = &self.owner.accelerator().unwrap().client;
+                let data = client
+                    .read(vec![a.handle(), b.handle()])
+                    .map_err(|e| format!("scalar readback failed: {e:?}"))?;
+                let [first, second] = data.as_slice() else {
+                    return Err("device returned an unexpected scalar count".into());
+                };
+                if first.len() != size_of::<T>() || second.len() != size_of::<U>() {
+                    return Err("device returned an unexpected scalar size".into());
+                }
+                let stats = &self.owner.0.metrics;
+                stats.d2h_count.fetch_add(2, Ordering::Relaxed);
+                stats.paired_readbacks.fetch_add(1, Ordering::Relaxed);
+                stats
+                    .d2h_bytes
+                    .fetch_add(first.len() + second.len(), Ordering::Relaxed);
+                stats.synchronizations.fetch_add(1, Ordering::Relaxed);
+                Ok((T::from_bytes(first)[0], U::from_bytes(second)[0]))
+            }
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => Err("inconsistent scalar storage".into()),
+        }
+    }
+
     pub fn write(&mut self, values: &[T]) -> Result<()> {
         if self.len != values.len() {
             return Err("buffer length mismatch".into());

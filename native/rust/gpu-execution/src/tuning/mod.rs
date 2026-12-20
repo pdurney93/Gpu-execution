@@ -39,6 +39,7 @@ pub enum Family {
     SumTail,
     PairTail,
     Graph,
+    Readback,
     Matvec,
     Nonlinear,
     Iterative,
@@ -77,6 +78,10 @@ impl Default for Strategy {
 }
 impl Strategy {
     pub const DEFAULT_BATCH: u32 = 8;
+    /// One host request for an integer flag and a floating-point value.
+    pub const fn paired_reads() -> Self {
+        Self::linear(1, 2)
+    }
     pub const fn batched(iterations: u32) -> Self {
         Self {
             batch: iterations,
@@ -358,6 +363,18 @@ impl Device {
 impl Device {
     #[cfg(feature = "vulkan")]
     pub(crate) fn fuse_tail(&self, family: Family, precision: Precision) -> bool {
+        // One lane owns exactly one scalar output per channel.
+        self.select_tiny(family, precision, Strategy::linear(1, 1))
+    }
+    /// Select a read strategy immediately before reading an i32 and a
+    /// floating-point scalar. Count one adjustment per selected pair.
+    #[cfg(feature = "vulkan")]
+    pub fn pair_scalar_reads(&self, precision: Precision) -> bool {
+        matches!(precision, Precision::F32 | Precision::F64)
+            && self.select_tiny(Family::Readback, precision, Strategy::paired_reads())
+    }
+    #[cfg(feature = "vulkan")]
+    fn select_tiny(&self, family: Family, precision: Precision, candidate: Strategy) -> bool {
         let (Some(policy), None) = (&self.0.policy, &self.1) else {
             return false;
         };
@@ -372,9 +389,7 @@ impl Device {
             kernel: None,
         };
         let strategy = state.fixed.or_else(|| state.choices.get(&key).copied());
-        // The one-lane alternative owns exactly one scalar output per
-        // channel. All other geometries keep the multi-pass tree.
-        if state.enabled && strategy == Some(Strategy::linear(1, 1)) {
+        if state.enabled && strategy == Some(candidate) {
             policy.selected.fetch_add(1, Ordering::Relaxed);
             return true;
         }

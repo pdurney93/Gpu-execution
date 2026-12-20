@@ -19,7 +19,7 @@ Use vulkan-software explicitly for software tests.
 Filters: --seconds N --family NAME --precision f32|f64|mixed|integer
          --size tiny|small|medium|large|huge
 Families: elementwise stencil2d stencil3d irregular sparse gather_scatter
-          atomic reduction sum_tail pair_tail graph matvec nonlinear iterative";
+          atomic reduction sum_tail pair_tail graph readback matvec nonlinear iterative";
 fn option<T: DeserializeOwned>(arg: Option<String>) -> Result<T> {
     let Some(value) = arg else {
         return Err("missing option value".into());

@@ -149,6 +149,24 @@ fn strided_records(d: &Device) -> Result<()> {
     d.zeros(0)?.copy_strided(&root, empty, false)?;
     Ok(())
 }
+fn scalar_pair(d: &Device) -> Result<()> {
+    let flag = d.upload(&[1_i32])?;
+    let mut value = d.upload(&[-3.125_f64])?;
+    let start = d.stats();
+    assert_eq!(flag.read_scalar_pair(&value)?, (1, -3.125));
+    if d.target() != Target::Cpu {
+        let end = d.stats();
+        assert_eq!(end.synchronizations - start.synchronizations, 1);
+        assert_eq!(end.d2h_count - start.d2h_count, 2);
+        assert_eq!(end.d2h_bytes - start.d2h_bytes, 12);
+    }
+    value.write(&[4.5])?;
+    assert_eq!(value.read_scalar_pair(&flag)?, (4.5, 1));
+    assert!(flag.read_scalar_pair(&d.upload(&[1_i32, 2])?).is_err());
+    assert!(d.zeros::<i32>(0)?.read_scalar_pair(&flag).is_err());
+    assert!(flag.read_scalar_pair(&Device::cpu().upload(&[1])?).is_err());
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
     let mut a = d.empty::<f64>(1031)?;
     a.fill(-2.)?;
@@ -258,6 +276,7 @@ fn exercise(d: &Device) -> Result<()> {
     #[cfg(feature = "views")]
     check_views(d)?;
     strided_records(d)?;
+    scalar_pair(d)?;
     d.synchronize()?;
     Ok(())
 }

@@ -30,6 +30,7 @@ or clear only the selected hardware and runtime profile, use e.g.
 gpu-execution tune --device vulkan:0 --exhaustive --seconds 180
 gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size large
 gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
+gpu-execution tune --device vulkan:0 --family readback
 gpu-execution tune --device vulkan:0 --reset
 ```
 
@@ -79,6 +80,21 @@ each replay. Each nondefault loop counts once in `adjusted_launches`.
 This does not enable capture in additional models or spatial local time
 stepping. Use `Strategy::batched(4)` for a fixed Rust override. Profile
 format 2 isolates these choices and the new tiny bucket from older runs.
+
+The `readback` family measures 64 pairs of one-element buffers per batch.
+The first buffer contains an i32 flag. The second contains an FP32 or
+FP64 value. The generic path reads each buffer separately. A paired
+request uses one CubeCL read and preserves both types. The two precisions
+are calibrated independently. The paired strategy has one host request
+and two items. Each selected pair contributes one to `adjusted_launches`
+and submits no numerical kernel. `paired_readbacks` counts actual pairs
+including manual requests. `d2h_count` still counts both transfers.
+The benchmark also records the final batch fence.
+
+The Warp bridge can use this choice after observing a recurring
+`.numpy()` read pattern. See the [compatibility guide](warp_compatibility.md)
+for invalidation and overrides. Check solver time separately because
+fewer waits do not guarantee faster solves.
 
 ## Reuse and overrides
 

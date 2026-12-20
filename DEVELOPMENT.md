@@ -2570,3 +2570,21 @@ with advisory DB c5d0516f. No physical adapter was available.
 Add matched-methods.csv to model acceptance. Verified all 472 intervals
 in 158 rows against the separate records. Reject duplicate timings and
 conflicting scopes, split different settings and preserve missing values.
+
+### Scalar readback scheduling
+
+Profiling the 100k solve showed 1,501 synchronizations, mostly for a
+one-element flag followed by a one-element residual. Use CubeCL's
+multi-buffer read after a repeated pair and an independent measured win
+for the precision. Cache only the second value until consumed or any
+mutable storage access. Use weak references to the backing storage.
+The fallback stays separate, and paired_readbacks counts actual pairs.
+
+On llvmpipe, 2,000 isolated pairs fell from 220 to 123 ms estimated
+uncontended. With generic launches, forced pairing cut the PCG fences
+to 754 at a cost of eight unused bytes on the final iteration. All
+100,000 heads and 750 history entries matched the separate reads bit
+for bit. The two orders of the comparison gave separate/paired estimates
+of 1.765/2.153 s and 2.203/2.093 s. No consistent solver speedup.
+Host tests covered replay, alias writes and overrides. The tuner tests
+cover FP32 and FP64 contents, counters and invalid profile geometries.

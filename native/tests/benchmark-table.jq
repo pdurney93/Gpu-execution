@@ -17,8 +17,9 @@ def measurements:
         peak_engine_bytes: .finished.peak_bytes
     } + .timing +
     (reduce ("dispatches","validation_dispatches","synchronizations","allocations",
-             "scratch_hits","h2d_bytes","d2h_bytes","d2d_bytes") as $key
-        ({}; .[$key] = ($sample.finished[$key] - $sample.initial[$key])));
+             "scratch_hits","h2d_bytes","d2h_bytes","d2d_bytes","paired_readbacks") as $key
+        ({}; .[$key] = (if $sample.finished | has($key)
+                        then $sample.finished[$key] - $sample.initial[$key] else null end)));
 [measurements] as $rows |
 ($rows[0] | keys_unsorted) as $columns |
 ($columns, ($rows[] as $row | $columns | map($row[.]))) | @tsv

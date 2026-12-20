@@ -29,7 +29,7 @@ impl Case {
                 [
                     1,
                     1,
-                    if matches!(family, Graph | Elementwise) {
+                    if matches!(family, Graph | Elementwise | Readback) {
                         1
                     } else {
                         31
@@ -82,6 +82,7 @@ impl Case {
             Reduction | SumTail => (1, 0, 1),
             PairTail => (2, 0, 2),
             Graph => (2 * LOOP_STEPS as u64, 0, 0),
+            Readback => (1, 1, 0),
         };
         let mut bytes = count as u64 * (size * values + 4 * indices);
         let mut flops = count as u64 * ops;
@@ -125,6 +126,17 @@ impl Case {
                 .is_none_or(|limit| bytes <= limit / 16)
     }
     pub fn create(self, d: &Device) -> Result<Box<dyn Sample>> {
+        if self.key.family == Family::Readback {
+            return match self.key.precision {
+                Precision::F32 => Ok(Box::new(ScalarReads::new(d, -7.5f32, Precision::F32)?)),
+                Precision::F64 => Ok(Box::new(ScalarReads::new(
+                    d,
+                    -7.5f64 + 1e-12,
+                    Precision::F64,
+                )?)),
+                _ => Err("expected a floating-point readback value".into()),
+            };
+        }
         match self.key.precision {
             Precision::F32 => Ok(Box::new(single::Fields::new(d, self)?)),
             Precision::F64 => Ok(Box::new(double::Fields::new(d, self)?)),
@@ -138,6 +150,48 @@ impl Case {
 }
 
 use super::Trial as Sample;
+
+struct ScalarReads<T: crate::Element> {
+    flag: Buffer<i32>,
+    value: Buffer<T>,
+    precision: Precision,
+    observed: Option<(i32, u64)>,
+}
+impl<T: crate::Element> ScalarReads<T> {
+    fn new(d: &Device, value: T, precision: Precision) -> Result<Self> {
+        Ok(Self {
+            flag: d.upload(&[17])?,
+            value: d.upload(&[value])?,
+            precision,
+            observed: None,
+        })
+    }
+}
+impl<T: crate::Element + Into<f64>> Sample for ScalarReads<T> {
+    fn clear(&mut self) -> Result<()> {
+        self.observed = None;
+        Ok(())
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        let (flag, value) = if d.pair_scalar_reads(self.precision) {
+            self.flag.read_scalar_pair(&self.value)?
+        } else {
+            (self.flag.read()?[0], self.value.read()?[0])
+        };
+        let value = value.into();
+        let output = (flag, value.to_bits());
+        if !value.is_finite() || self.observed.is_some_and(|prior| prior != output) {
+            return Err("invalid or inconsistent scalar readback".into());
+        }
+        self.observed = Some(output);
+        Ok(())
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        let (flag, value) = self.observed.ok_or("missing scalar readback")?;
+        Ok(vec![integer_bits(flag), value])
+    }
+}
+
 fn index(i: usize) -> i32 {
     (i % 251) as i32 - 125
 }
@@ -326,7 +380,7 @@ macro_rules! fields {
                     let x = &self.x;
                     let out = &mut self.out;
                     match self.spec.key.family {
-                        Graph => Err("expected integer loop state".into()),
+                        Graph | Readback => Err("unexpected array workload".into()),
                         Elementwise => affine(d, n, x, out),
                         Stencil2d => plane(d, [h, w], x, out, w as i32),
                         Stencil3d => volume(d, self.spec.shape, x, out, h as i32, w as i32),

@@ -186,13 +186,20 @@ impl Profile {
                         || key.rank != 1
                         || key.precision != Precision::Integer
                         || c.strategy != Strategy::batched(c.strategy.batch)))
-                || (matches!(key.family, Family::SumTail | Family::PairTail)
-                    && (key.rank != 1
-                        || key.size != Size::Tiny
-                        || key.kernel.is_some()
-                        || !matches!(key.precision, Precision::F32 | Precision::F64)
-                        || (c.strategy != Strategy::default()
-                            && c.strategy != Strategy::linear(1, 1))))
+                || (matches!(
+                    key.family,
+                    Family::SumTail | Family::PairTail | Family::Readback
+                ) && (key.rank != 1
+                    || key.size != Size::Tiny
+                    || key.kernel.is_some()
+                    || (key.family == Family::Readback && c.elements != 1)
+                    || !matches!(key.precision, Precision::F32 | Precision::F64)
+                    || (c.strategy != Strategy::default()
+                        && c.strategy
+                            != match key.family {
+                                Family::Readback => Strategy::paired_reads(),
+                                _ => Strategy::linear(1, 1),
+                            })))
                 || index.insert(key, c.strategy).is_some()
             {
                 return Err("invalid or duplicate tuning measurement".into());
@@ -383,6 +390,18 @@ mod tests {
         invalid.workload.precision = Precision::Integer;
         assert!(profile.index(&card).is_ok());
         profile.choices[0].strategy = Strategy::linear(64, 1);
+        assert!(profile.index(&card).is_err());
+        let readback = &mut profile.choices[0];
+        readback.workload.family = Family::Readback;
+        readback.workload.size = Size::Tiny;
+        readback.workload.precision = Precision::F32;
+        readback.elements = 1;
+        readback.strategy = Strategy::paired_reads();
+        assert!(profile.index(&card).is_ok());
+        profile.choices[0].elements = 2;
+        assert!(profile.index(&card).is_err());
+        profile.choices[0].elements = 1;
+        profile.choices[0].strategy = Strategy::linear(128, 2);
         assert!(profile.index(&card).is_err());
         Ok(())
     }

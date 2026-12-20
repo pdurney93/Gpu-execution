@@ -287,3 +287,51 @@ fn conditional_batches_preserve_partial_iterations_and_change_poll_counts() -> R
     d.set_strategy(None)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an explicit Vulkan selector"]
+fn paired_scalar_reads_preserve_values_and_reduce_fences() -> Result<()> {
+    use gpu_execution::tuning::{Family, Options, Precision};
+    let target = std::env::var("DW_TEST_DEVICE")
+        .map_err(|e| e.to_string())?
+        .parse()?;
+    let d = Device::open(target)?;
+    let options = Options {
+        family: Some(Family::Readback),
+        ..Default::default()
+    };
+    d.set_strategy(Some(Strategy::paired_reads()))?;
+    let report = d.benchmark(&options)?;
+    assert_eq!(
+        report.comparisons.len(),
+        if d.tuning_profile()?.profile.hardware.fp64 {
+            2
+        } else {
+            1
+        }
+    );
+    for row in report.comparisons {
+        assert_eq!(row.max_abs_error, 0.);
+        let bytes = if row.workload.precision == Precision::F64 {
+            12
+        } else {
+            8
+        };
+        for (run, fences) in [(&row.generic, 2), (&row.selected, 1)] {
+            let (a, b) = (&run.initial, &run.finished);
+            assert_eq!(
+                b.synchronizations - a.synchronizations,
+                fences * run.repeats + 1
+            );
+            assert_eq!(b.d2h_count - a.d2h_count, 2 * run.repeats);
+            assert_eq!(b.d2h_bytes - a.d2h_bytes, bytes * run.repeats);
+            assert_eq!(
+                b.paired_readbacks - a.paired_readbacks,
+                run.adjusted_launches
+            );
+            assert_eq!(b.dispatches, a.dispatches);
+        }
+        assert_eq!(row.selected.adjusted_launches, row.selected.repeats);
+    }
+    Ok(())
+}

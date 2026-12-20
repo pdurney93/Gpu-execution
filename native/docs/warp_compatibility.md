@@ -140,8 +140,17 @@ Use trusted projects for differential tests.
   C-contiguous input via a synchronized mirror. A dtype conversion can
   allocate separate storage. Use one shared array for overlapping writes.
   General strided device slicing remains unsupported. An escaped writable CPU NumPy view requires
-  reconciliation at operation boundaries. Reading a device array with
-  `.numpy()` entails a transfer.
+  reconciliation at operation boundaries. Device `.numpy()` calls return
+  independent host copies.
+* On Vulkan a [calibrated profile](tuning.md) can pair repeated reads
+  of a one-element int32 array followed by a one-element float32 or
+  float64 array. Each pair reads fresh values. Any mutable storage
+  access, including a fill, alias write or replay, discards a pending
+  value. A changed control path can cost one unused 4 or 8 byte
+  transfer. Windows are excluded. Without a measured win, reads stay
+  separate. Set `GPU_EXECUTION_PAIRED_READS=off` or `on` before starting
+  the process to disable or explicitly test pairing independently of
+  scheduling. Rust callers can use `Buffer::read_scalar_pair` directly.
 * Direct writes, checked injective scatters, selected segmented layouts
   and reductions have separate validation. Empty optional maps can mean
   dense order. Ordinary scatter assignments require unique destinations. Adjacency

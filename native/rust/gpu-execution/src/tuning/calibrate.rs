@@ -54,6 +54,7 @@ impl Options {
                 SumTail,
                 PairTail,
                 Graph,
+                Readback,
                 Iterative,
                 Stencil2d,
                 Matvec,
@@ -64,7 +65,15 @@ impl Options {
                 Irregular,
                 Atomic,
             ] {
-                if scale == 4 && !matches!(family, Elementwise | Iterative | Reduction | Graph) {
+                if family == Readback && scale != 4 {
+                    continue;
+                }
+                if scale == 4
+                    && !matches!(
+                        family,
+                        Elementwise | Iterative | Reduction | Graph | Readback
+                    )
+                {
                     continue;
                 }
                 if matches!(family, SumTail | PairTail) && scale != 1 {
@@ -78,7 +87,14 @@ impl Options {
                     && !self.exhaustive
                     && !matches!(
                         family,
-                        Elementwise | Reduction | SumTail | PairTail | Matvec | Stencil2d | Graph
+                        Elementwise
+                            | Reduction
+                            | SumTail
+                            | PairTail
+                            | Matvec
+                            | Stencil2d
+                            | Graph
+                            | Readback
                     )
                 {
                     continue;
@@ -157,6 +173,9 @@ pub struct Benchmark {
     pub comparisons: Vec<Comparison>,
 }
 fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strategy> {
+    if key.family == Family::Readback {
+        return vec![Strategy::paired_reads()];
+    }
     if key.family == Family::Graph {
         let mut variants = vec![Strategy::batched(4), Strategy::batched(16)];
         if exhaustive {
@@ -213,6 +232,9 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     valid
 }
 fn repeats(case: Case) -> usize {
+    if case.key.family == Family::Readback {
+        return 64;
+    }
     if matches!(case.key.family, Family::Atomic | Family::Graph) {
         return 1;
     }

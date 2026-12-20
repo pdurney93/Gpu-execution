@@ -5,6 +5,8 @@
 mod api;
 mod binding;
 mod graph;
+#[cfg(feature = "vulkan")]
+mod readback;
 mod records;
 mod scalars;
 mod trace;
@@ -345,6 +347,10 @@ impl Array {
     }
     fn data_mut(&self) -> PyResult<RefMut<'_, Storage>> {
         let mut storage = self.storage.try_borrow_mut().map_err(alias_error)?;
+        // The sole mutable storage borrow, also used by alias writes,
+        // copies, fills and generated launches during graph replay.
+        #[cfg(feature = "vulkan")]
+        readback::invalidate();
         storage.activate(&self.dtype_name)?;
         Ok(storage)
     }
@@ -434,6 +440,13 @@ impl Array {
     }
     fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         let numpy = py.import("numpy")?.getattr("frombuffer")?;
+        let storage = self.data()?;
+        #[cfg(feature = "vulkan")]
+        if let Some(bytes) = readback::snapshot(self, &storage).map_err(value_error)? {
+            return numpy
+                .call1((PyByteArray::new(py, &bytes), base(&self.dtype_name)))?
+                .call_method1("reshape", (self.numpy_shape(py)?,));
+        }
         macro_rules! read {
             ($buf:expr) => {
                 numpy.call1((
@@ -442,7 +455,7 @@ impl Array {
                 ))?
             };
         }
-        let array = match &*self.data()? {
+        let array = match &*storage {
             Storage::F64(b) => read!(b),
             Storage::F32(b) => read!(b),
             Storage::I32(b) => read!(b),
