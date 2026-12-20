@@ -204,3 +204,14 @@ different x and y face shapes, free and closed boundaries and scalar control.
 The four CPU aggregate builds reached 203 + 100 + 110 + 4 = 417 of 1,388.
 This counts compilation only. The suite exercises selected paths in each
 project, with two full solver runs in DarcyWarp.
+
+## NumPy transfers and views
+
+`e919d33` added both generic specialisations. The optional host now
+uses contiguous byte transfers through already-locked bytemuck and PyO3
+instead of constructing a Python number per element. Reshape, flatten and
+contiguous views share storage and writable CPU mirrors. The host test
+checks unchanged allocation and transfer counters, C-order byte strides,
+sliced NumPy input, write propagation and alias protection. CPU and Mesa
+passed. Arbitrary strided device slices are still unsupported.
+`--test projects` reproduces the external 32-array differential check.

@@ -103,24 +103,19 @@ fn main() {
         {
             let mut args = String::new();
             let mut exports = String::new();
+            let mut release = String::new();
             for (i, a) in kernel.arguments.iter().enumerate() {
                 let ty = a.ty;
                 if a.array {
-                    if a.field.is_some() {
-                        writeln!(
-                        dispatch,
-                        "args[{i}].extract::<PyRefMut<'_, Array>>()?.import_view(args[{i}].py())?;"
-                    )
-                        .unwrap();
-                        if a.writable {
+                    let (borrow, reference) = if a.writable {
+                        if a.field.is_some() {
                             writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
                         }
-                    }
-                    let (borrow, reference) = if a.writable {
-                        ("PyRefMut", "&mut")
+                        ("data_mut", "&mut")
                     } else {
-                        ("PyRef", "&")
+                        ("data", "&")
                     };
+                    writeln!(release, "drop(storage{i});").unwrap();
                     let variant = ty.to_ascii_uppercase();
                     let expected = if a.uniform {
                         "&[1]"
@@ -132,9 +127,10 @@ fn main() {
                         "dims"
                     };
                     let mutable = if a.writable { "mut" } else { "" };
-                    writeln!(dispatch,"let {mutable} a{i}: {borrow}<'_,Array> = args[{i}].extract()?;
+                    writeln!(dispatch,"let a{i}: PyRef<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;
-                    let Storage::{variant}(arg{i})={reference} a{i}.storage else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
+                    let {mutable} storage{i}=a{i}.{borrow}()?;
+                    let Storage::{variant}(arg{i})={reference} *storage{i} else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
                 } else {
                     writeln!(dispatch, "let arg{i}: {ty} = args[{i}].extract()?;").unwrap();
                 }
@@ -147,7 +143,7 @@ fn main() {
             };
             writeln!(
                 dispatch,
-                "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {exports} Ok(())",
+                "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {release} {exports} Ok(())",
                 kernel.name
             )
             .unwrap();

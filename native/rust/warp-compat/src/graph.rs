@@ -51,9 +51,10 @@ fn no_capture() -> PyErr {
     value_error("no active graph capture")
 }
 fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
-    let mut array = condition.bind(py).try_borrow_mut()?;
+    let array = condition.bind(py).try_borrow()?;
     array.import_view(py)?;
-    match &array.storage {
+    let storage = array.data()?;
+    match &*storage {
         Storage::I32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
         Storage::U32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
         _ => Err(value_error("expected one int32 condition")),
@@ -187,7 +188,7 @@ fn capture_if(
 ) -> PyResult<()> {
     let target = {
         let test = condition.bind(py).try_borrow()?;
-        if !matches!(test.storage, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
+        if !matches!(*test.data()?, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
             return Err(value_error(
                 "capture_if requires a one-element integer array",
             ));

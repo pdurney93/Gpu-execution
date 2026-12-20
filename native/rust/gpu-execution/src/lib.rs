@@ -228,7 +228,10 @@ impl<T: Element> Buffer<T> {
         if n != self.len {
             return Err("reshape changes the number of elements".into());
         }
-        self.shape = shape.to_vec();
+        if self.shape != shape {
+            self.shape.clear();
+            self.shape.extend_from_slice(shape);
+        }
         Ok(())
     }
 

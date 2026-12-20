@@ -92,6 +92,28 @@ stage.fill_(2.)
 np.testing.assert_array_equal(view,np.full((2,2),2.))
 wp.copy(stage,copied)
 np.testing.assert_array_equal(view,[[1.,2.],[3.,4.]])
+flat = stage.flatten()
+assert flat.ptr==stage.ptr and flat.strides==(8,) and stage.strides==(16,8)
+assert np.shares_memory(view,flat.numpy())
+flat.numpy()[1]=11.
+wp.copy(copied,stage)
+np.testing.assert_array_equal(copied.numpy(),[[1.,11.],[3.,4.]])
+raw=np.arange(20,dtype=np.float64).reshape(4,5)
+on_device=wp.array(raw[:,::2])
+before=wp.device_stats()
+reshaped=on_device.reshape((2,6))
+line=reshaped.flatten()
+after=wp.device_stats()
+assert before==after and line.ptr==on_device.ptr
+np.testing.assert_array_equal(line.numpy(),raw[:,::2].ravel())
+line.fill_(9.)
+np.testing.assert_array_equal(on_device.numpy(),np.full((4,3),9.))
+try:
+    line.reshape((4,4))
+except ValueError:
+    pass
+else:
+    raise AssertionError("invalid reshape")
 assert wp.types.vector(3,wp.float64).itemsize==24
 before=wp.device_stats()
 buf=wp.empty(11,dtype=wp.float32)

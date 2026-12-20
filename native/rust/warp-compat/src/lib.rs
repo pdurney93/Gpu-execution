@@ -5,13 +5,16 @@
 mod api;
 mod graph;
 use gpu_execution::{Buffer, Device, Target};
+use pyo3::types::{PyByteArray, PyBytes};
 use pyo3::{
     exceptions::{PyNotImplementedError, PyValueError},
     prelude::*,
     types::{PyAny, PyModule, PyTuple},
 };
 use std::{
+    cell::{Ref, RefCell, RefMut},
     collections::HashMap,
+    rc::Rc,
     sync::{Mutex, OnceLock},
 };
 include!(concat!(env!("OUT_DIR"), "/kernels.rs"));
@@ -156,51 +159,107 @@ enum Storage {
 
 #[pyclass(name = "array", unsendable)]
 struct Array {
-    host_view: std::cell::OnceCell<Py<PyAny>>,
-    storage: Storage,
+    host_view: Rc<std::cell::OnceCell<Py<PyAny>>>,
+    storage: Rc<RefCell<Storage>>,
     dims: Vec<usize>,
     dtype_name: String,
     target: String,
 }
 
+// Avoid allocating one Python number per cell. Copy the typed values from
+// NumPy's C-order snapshot, which may be unaligned and non-native originally.
+fn typed<T: bytemuck::Pod>(value: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
+    let packed = value.call_method0("tobytes")?;
+    let bytes = packed.downcast::<PyBytes>()?.as_bytes();
+    if !bytes.len().is_multiple_of(size_of::<T>()) {
+        return Err(value_error("invalid array bytes"));
+    }
+    let mut host = vec![T::zeroed(); bytes.len() / size_of::<T>()];
+    bytemuck::cast_slice_mut(&mut host).copy_from_slice(bytes);
+    Ok(host)
+}
+fn too_large() -> PyErr {
+    value_error("stride overflow")
+}
 fn view_error(_: Py<PyAny>) -> PyErr {
     value_error("host view already initialized")
 }
+fn alias_error<E>(_: E) -> PyErr {
+    value_error("array is already bound for a conflicting access")
+}
 impl Array {
+    fn data(&self) -> PyResult<Ref<'_, Storage>> {
+        self.storage.try_borrow().map_err(alias_error)
+    }
+    fn data_mut(&self) -> PyResult<RefMut<'_, Storage>> {
+        self.storage.try_borrow_mut().map_err(alias_error)
+    }
+    #[allow(dead_code)]
+    fn prepare(&self, py: Python<'_>) -> PyResult<()> {
+        self.import_view(py)?;
+        match &mut *self.data_mut()? {
+            Storage::F64(b) => b.reshape(&self.dims),
+            Storage::F32(b) => b.reshape(&self.dims),
+            Storage::I32(b) => b.reshape(&self.dims),
+            Storage::U32(b) => b.reshape(&self.dims),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        }
+        .map_err(value_error)
+    }
+    fn view(&self, dims: Vec<usize>) -> PyResult<Self> {
+        if array_size(&dims)? != self.size() {
+            return Err(value_error("reshape changes the element count"));
+        }
+        Ok(Self {
+            storage: self.storage.clone(),
+            host_view: self.host_view.clone(),
+            dims,
+            dtype_name: self.dtype_name.clone(),
+            target: self.target.clone(),
+        })
+    }
     // NumPy owns a safe mirror once a CPU view escapes. Reconcile only those
     // buffers at the Python boundary. GPU numpy() is an explicit snapshot.
-    fn import_view(&mut self, py: Python<'_>) -> PyResult<()> {
+    fn import_view(&self, py: Python<'_>) -> PyResult<()> {
         let Some(view) = self.host_view.get() else {
             return Ok(());
         };
-        let data = view
-            .bind(py)
-            .call_method0("ravel")?
-            .call_method0("tolist")?;
-        match &mut self.storage {
-            Storage::F64(b) => b.write(&data.extract::<Vec<f64>>()?),
-            Storage::F32(b) => b.write(&data.extract::<Vec<f32>>()?),
-            Storage::I32(b) => b.write(&data.extract::<Vec<i32>>()?),
-            Storage::U32(b) => b.write(&data.extract::<Vec<u32>>()?),
+        let data = view.bind(py);
+        self.replace_values(data)
+    }
+    fn replace_values(&self, data: &Bound<'_, PyAny>) -> PyResult<()> {
+        match &mut *self.data_mut()? {
+            Storage::F64(b) => b.write(&typed::<f64>(data)?),
+            Storage::F32(b) => b.write(&typed::<f32>(data)?),
+            Storage::I32(b) => b.write(&typed::<i32>(data)?),
+            Storage::U32(b) => b.write(&typed::<u32>(data)?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
     }
     fn export_view(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(view) = self.host_view.get() {
-            py.import("numpy")?
-                .call_method1("copyto", (view.bind(py), self.snapshot(py)?))?;
+            py.import("numpy")?.call_method1(
+                "copyto",
+                (
+                    view.bind(py).call_method0("ravel")?,
+                    self.snapshot(py)?.call_method0("ravel")?,
+                ),
+            )?;
         }
         Ok(())
     }
     fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let numpy = py.import("numpy")?.getattr("array")?;
+        let numpy = py.import("numpy")?.getattr("frombuffer")?;
         macro_rules! read {
             ($buf:expr) => {
-                numpy.call1(($buf.read().map_err(value_error)?, &self.dtype_name))?
+                numpy.call1((
+                    PyByteArray::new(py, bytemuck::cast_slice(&$buf.read().map_err(value_error)?)),
+                    &self.dtype_name,
+                ))?
             };
         }
-        let array = match &self.storage {
+        let array = match &*self.data()? {
             Storage::F64(b) => read!(b),
             Storage::F32(b) => read!(b),
             Storage::I32(b) => read!(b),
@@ -236,20 +295,14 @@ impl Array {
         let device = open(&target)?;
         let len = array_size(&dims)?;
         let values = if let Some(data) = data {
-            Some(
-                py.import("numpy")?
-                    .getattr("asarray")?
-                    .call1((data, &ty))?
-                    .call_method0("ravel")?
-                    .call_method0("tolist")?,
-            )
+            Some(py.import("numpy")?.getattr("asarray")?.call1((data, &ty))?)
         } else {
             None
         };
         macro_rules! allocate {
             ($ty:ty,$kind:ident) => {{
                 let mut buf = if let Some(values) = values {
-                    let host = values.extract::<Vec<$ty>>()?;
+                    let host = typed::<$ty>(&values)?;
                     if host.len() != len {
                         return Err(value_error("array data and shape disagree"));
                     }
@@ -273,7 +326,7 @@ impl Array {
         };
         Ok(Self {
             host_view: Default::default(),
-            storage,
+            storage: Rc::new(RefCell::new(storage)),
             dims,
             dtype_name: ty,
             target,
@@ -310,7 +363,7 @@ impl Array {
         } else {
             return Ok(Self {
                 host_view: Default::default(),
-                storage: Storage::Annotation,
+                storage: Rc::new(RefCell::new(Storage::Annotation)),
                 dims: vec![0; ndim.unwrap_or(1)],
                 dtype_name: ty,
                 target,
@@ -345,8 +398,35 @@ impl Array {
     }
     /// Identity only. Never expose a host address as a device pointer.
     #[getter]
-    fn ptr(slf: PyRef<'_, Self>) -> (&'static str, usize) {
-        ("opaque-buffer", slf.as_ptr() as usize)
+    fn ptr(&self) -> (&'static str, usize) {
+        ("opaque-buffer", Rc::as_ptr(&self.storage) as usize)
+    }
+    #[getter]
+    fn is_contiguous(&self) -> bool {
+        true
+    }
+    #[getter]
+    fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut stride = if self.dtype_name == "float64" {
+            8usize
+        } else {
+            4
+        };
+        let mut steps = Vec::new();
+        for d in self.dims.iter().rev() {
+            steps.push(stride);
+            stride = stride.checked_mul(*d).ok_or_else(too_large)?;
+        }
+        PyTuple::new(py, steps.into_iter().rev())
+    }
+    fn reshape(&self, shape: &Bound<'_, PyAny>) -> PyResult<Array> {
+        self.view(crate::shape(shape)?)
+    }
+    fn flatten(&self) -> PyResult<Array> {
+        self.view(vec![self.size()])
+    }
+    fn contiguous(&self) -> PyResult<Array> {
+        self.view(self.dims.clone())
     }
     fn __len__(&self) -> usize {
         self.dims[0]
@@ -357,7 +437,7 @@ impl Array {
             return self.snapshot(py);
         }
         if let Some(v) = self.host_view.get() {
-            return Ok(v.bind(py).clone());
+            return v.bind(py).call_method1("reshape", (self.shape(py)?,));
         }
         let v = self.snapshot(py)?;
         self.host_view.set(v.clone().unbind()).map_err(view_error)?;
@@ -382,7 +462,7 @@ impl Array {
 }
 impl Array {
     fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
-        match &mut self.storage {
+        match &mut *self.data_mut()? {
             Storage::F64(b) => b.fill(0.),
             Storage::F32(b) => b.fill(0.),
             Storage::I32(b) => b.fill(0),
@@ -393,7 +473,7 @@ impl Array {
         self.export_view(py)
     }
     fn fill_(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        match &mut self.storage {
+        match &mut *self.data_mut()? {
             Storage::F64(b) => b.fill(value.extract()?),
             Storage::F32(b) => b.fill(value.extract()?),
             Storage::I32(b) => b.fill(value.extract()?),
@@ -407,17 +487,8 @@ impl Array {
         let data = py
             .import("numpy")?
             .getattr("asarray")?
-            .call1((src, &self.dtype_name))?
-            .call_method0("ravel")?
-            .call_method0("tolist")?;
-        match &mut self.storage {
-            Storage::F64(b) => b.write(&data.extract::<Vec<f64>>()?),
-            Storage::F32(b) => b.write(&data.extract::<Vec<f32>>()?),
-            Storage::I32(b) => b.write(&data.extract::<Vec<i32>>()?),
-            Storage::U32(b) => b.write(&data.extract::<Vec<u32>>()?),
-            Storage::Annotation => return Err(value_error("annotation has no array data")),
-        }
-        .map_err(value_error)?;
+            .call1((src, &self.dtype_name))?;
+        self.replace_values(&data)?;
         self.export_view(py)
     }
 }
@@ -512,7 +583,15 @@ fn copy(
     if n != dest.size() {
         dest.import_view(py)?;
     }
-    match (&mut dest.storage, &src.storage) {
+    if Rc::ptr_eq(&dest.storage, &src.storage) {
+        if dest_offset == src_offset || n == 0 {
+            return Ok(());
+        }
+        return Err(unsupported(
+            "overlapping array copies require a separate temporary",
+        ));
+    }
+    match (&mut *dest.data_mut()?, &*src.data()?) {
         (Storage::F64(d), Storage::F64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::F32(d), Storage::F32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
@@ -532,9 +611,18 @@ fn snapshot_aliases<'py>(
     let mut bound = args.to_vec();
     for &out in outputs {
         for (i, value) in args.iter().enumerate() {
-            if i == out || !value.is(&args[out]) {
+            if i == out {
                 continue;
             }
+            let Ok(input) = value.extract::<PyRef<'_, Array>>() else {
+                continue;
+            };
+            let output = args[out].extract::<PyRef<'_, Array>>()?;
+            if !Rc::ptr_eq(&input.storage, &output.storage) {
+                continue;
+            }
+            drop(input);
+            drop(output);
             if outputs.contains(&i) {
                 return Err(value_error("two writable arguments alias"));
             }
@@ -542,6 +630,17 @@ fn snapshot_aliases<'py>(
             let mut temp = empty_like(value.py(), &src)?;
             copy(value.py(), &mut temp, &mut src, 0, 0, None)?;
             bound[i] = Bound::new(value.py(), temp)?.into_any();
+        }
+    }
+    let mut views = HashMap::new();
+    for item in &bound {
+        if let Ok(a) = item.extract::<PyRef<'_, Array>>() {
+            if let Some(previous) = views.insert(a.ptr(), a.dims.clone()) {
+                if previous != a.dims {
+                    return Err(unsupported("different input shapes on a shared allocation"));
+                }
+            }
+            a.prepare(item.py())?;
         }
     }
     Ok(bound)
@@ -740,11 +839,6 @@ fn execute(
     dims: &[usize],
     args: &[Bound<'_, PyAny>],
 ) -> PyResult<()> {
-    for arg in args {
-        if let Ok(mut array) = arg.extract::<PyRefMut<'_, Array>>() {
-            array.import_view(py)?;
-        }
-    }
     dispatch(id, selected, dims, args)?;
     for arg in args {
         if let Ok(array) = arg.extract::<PyRef<'_, Array>>() {

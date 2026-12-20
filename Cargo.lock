@@ -5118,6 +5118,7 @@ dependencies = [
 name = "warp-compat"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "gpu-execution",
  "pyo3",
  "warp-import",

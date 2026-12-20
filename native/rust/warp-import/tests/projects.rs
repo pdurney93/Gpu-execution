@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Differential test with seven trusted user-supplied Python modules. The
+//! synthetic host here contains no model kernel or reference implementation.
+use std::{env, fs, path::PathBuf, process::Command};
+
+const MODEL_INPUTS: &str = r#"
+import os, sys, json
+import numpy as np, warp as wp
+from shanz.coupling.local_inertial_lead_in import collect_sources
+from richardswarp.parflow.kernels import temporal_increment
+from richardswarp.local_exchange import _mix
+from floodwarp.local_inertial_kernels import set_scaled_rainfall_kernel, predict_depth_for_cfl_kernel, max_active_depth_kernel, accumulate_max_active_depth_kernel
+from DARCY_WARP_PACKAGE.solvers.npf662_fgmres import gather_vector, scatter_vector, masked_copy
+dev, oracle, report = sys.argv[1:]
+assert hasattr(wp, 'device_stats') == bool(report)
+seen = {}
+shape=(7,11)
+n=77
+rng=np.random.default_rng(923)
+def data(a,ty=wp.float64):
+    return wp.array(a,dtype=ty,device=dev)
+def zeros(dims=shape):
+    return wp.zeros(dims,dtype=wp.float64,device=dev)
+def launch(k,dims,*args):
+    wp.launch(k,dim=dims,inputs=list(args),device=dev)
+    seen[k.key] = seen.get(k.key, 0) + 1
+w=data(rng.uniform(.2,1.2,shape))
+active=data(rng.integers(0,2,shape),wp.int32)
+depth=data(rng.random(shape))
+rain,soil,r_sum,s_sum,peak,maxcell,pred=zeros(),data(rng.random(shape)*.0001),zeros(),zeros(),zeros(1),zeros(),zeros()
+launch(set_scaled_rainfall_kernel,shape,rain,w,wp.float64(1.e-4))
+for _ in range(5):
+    launch(predict_depth_for_cfl_kernel,shape,depth,rain,soil,rain,active,wp.float64(0.2),pred)
+    launch(max_active_depth_kernel,shape,pred,active,peak)
+    launch(accumulate_max_active_depth_kernel,shape,pred,active,maxcell)
+    launch(collect_sources,shape,rain,soil,r_sum,s_sum)
+    depth,pred=pred,depth
+rain1=data(rng.random(n))
+total=data(rng.random(n)+.25)
+bnd=data(rng.random(n))
+con=data(rng.random(n))
+delta=zeros(n)
+cap=data(rng.random(n))
+launch(_mix,n,rain1,total,bnd,con)
+launch(temporal_increment,n,con,bnd,wp.float64(1.5),wp.float64(.5),delta,cap)
+ix=data(rng.permutation(n)[:31],wp.int32)
+packed=zeros(31)
+out=zeros(n)
+copy=zeros(n)
+mask=data(np.arange(n)%2,wp.int32)
+launch(gather_vector,31,delta,packed,ix)
+launch(scatter_vector,31,packed,out,ix)
+launch(masked_copy,n,out,mask,copy,wp.float64(-.125))
+output=dict(rain=rain.numpy(),soil=s_sum.numpy(),sum=r_sum.numpy(),depth=depth.numpy(),peak=peak.numpy(),maxcell=maxcell.numpy(),mixture=con.numpy(),delta=delta.numpy(),cap=cap.numpy(),packed=packed.numpy(),out=out.numpy(),copy=copy.numpy())
+
+from DARCY_WARP_PACKAGE.solvers.npf662_fgmres import masked_axpy,accumulate_correction,RestartState
+for kind in (wp.float32, wp.float64):
+    for length in (0, n):
+        key=str(kind.__name__)+str(length)
+        state=RestartState()
+        state.columns=data([4],wp.int32)
+        state.weights=data(np.array([2.,-.5,1.25,.125]))
+        basis=data(rng.standard_normal((4,n)),kind)
+        m=data(rng.integers(0,2,length),wp.int32)
+        coeff=data(rng.normal(size=n),kind)
+        y=data(rng.standard_normal(n))
+        launch(masked_axpy,n,y,coeff,m,wp.float64(.03125))
+        output["axpy"+key]=y.numpy().copy()
+        launch(accumulate_correction,n,y,basis,m,state)
+        output["correct"+key]=y.numpy().copy()
+from richardswarp.fv3d import nmpfa_krylov as kry
+from shanz.coupling.multiresolution.device_supply import RoutedSupply,relax_exchange
+from floodwarp.local_inertial_kernels import apply_limiter_qx_kernel,apply_limiter_qy_kernel,store_cfl_timestep_control_kernel
+group=kry.NmpfaKrylovData()
+for name in ["candidate","x","rhs","solution","residual","equilibrated_residual","physical_direction","w"]:
+    setattr(group,name,zeros(n))
+group.normalization=data([0.,1.3,.75])
+group.cycle=data([0.,2.,-.5])
+diag=data(rng.uniform(.2,2.4,n))
+launch(kry.initialize,n,group,delta,1)
+launch(kry.equilibrate_rhs,n,group,diag,1)
+launch(kry.physical_direction,n,group,diag,bnd)
+launch(kry.equilibrate_product,n,group,diag,con)
+launch(kry.recover_candidate,n,group,diag,group.equilibrated_residual)
+launch(kry.true_residual,n,group,group.w)
+for name in ["candidate","rhs","solution","residual","equilibrated_residual","physical_direction","w"]:
+    output[name]=getattr(group,name).numpy()
+supply=RoutedSupply()
+supply.stage=group.solution
+supply.previous_stage=zeros(n)
+proposal=zeros(n)
+for _ in range(6):
+    launch(relax_exchange,n,supply,con,bnd,wp.float64(.375),proposal)
+output["stage"]=supply.previous_stage.numpy()
+output["exchange"]=proposal.numpy()
+lim=data(rng.uniform(0,1,shape))
+free=data(rng.uniform(0,1,shape))
+for label,dims,method in [("qx",(7,12),apply_limiter_qx_kernel),("qy",(8,11),apply_limiter_qy_kernel)]:
+    flux=data(rng.normal(size=dims))
+    btype=data(rng.integers(0,4,dims),wp.int32)
+    launch(method,dims,flux,lim,free,btype)
+    output[label]=flux.numpy()
+control=data([0.,6.])
+launch(store_cfl_timestep_control_kernel,1,peak,control)
+output["control"]=control.numpy()
+wp.synchronize_device(dev)
+if not report:
+    np.savez(oracle, **output)
+else:
+    ref = np.load(oracle)
+    assert set(ref.files) == set(output)
+    metrics = {}
+    for key, y in output.items():
+        diff = y - ref[key]
+        norm = float(np.linalg.norm(ref[key]))
+        metrics[key] = dict(max_abs=float(np.abs(diff).max()),
+            rms=float(np.mean(diff**2)**.5),
+            relative_l2=float(np.linalg.norm(diff))/norm if norm else None)
+        np.testing.assert_allclose(y,ref[key],rtol=1e-14,atol=1e-15)
+    result = dict(device=dev,launches=seen,metrics=metrics,counters=wp.device_stats(dev))
+    with open(report,"w") as f:
+        json.dump(result,f,indent=2,sort_keys=True)
+    print(json.dumps(result,sort_keys=True))
+"#;
+
+fn root(name: &str) -> PathBuf {
+    fs::canonicalize(env::var_os(name).expect("missing reference root"))
+        .expect("invalid reference root")
+}
+
+#[test]
+#[ignore = "requires trusted checkouts of all four projects and two separate Python interpreters"]
+fn cross_project_sequence() {
+    let dw = root("DARCYWARP_ROOT");
+    let fw = root("FLOODWARP_ROOT").join("src");
+    let rw = root("RICHARDSWARP_ROOT");
+    let sh = root("SHANZ_ROOT");
+    let mut paths = vec![fw.clone(), sh.clone(), rw.clone(), dw.clone()];
+    let files = [
+        fw.join("floodwarp/local_inertial_kernels.py"),
+        sh.join("shanz/coupling/local_inertial_lead_in.py"),
+        rw.join("richardswarp/parflow/kernels.py"),
+        rw.join("richardswarp/local_exchange.py"),
+        dw.join("DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
+        sh.join("shanz/coupling/multiresolution/device_supply.py"),
+        rw.join("richardswarp/fv3d/nmpfa_krylov.py"),
+    ];
+    let output = PathBuf::from(env::var_os("WARP_RESULTS").expect("set WARP_RESULTS"));
+    fs::create_dir_all(&output).unwrap();
+    let output = fs::canonicalize(output).unwrap();
+    let oracle = output.join("cross-reference.npz");
+    let module = output.join("cross-extension");
+    let dev = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
+    let backend = if dev.starts_with("vulkan") || dev == "arc" {
+        "vulkan"
+    } else {
+        dev.as_str()
+    };
+    let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+    build
+        .arg("build")
+        .arg(&files[0])
+        .arg(&module)
+        .arg(backend)
+        .env("WARP_FLOAT", "f64");
+    for file in &files[1..] {
+        build.arg("--also").arg(file);
+    }
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+    for reference in [true, false] {
+        let (python, device, report) = if reference {
+            ("WARP_REFERENCE_PYTHON", "cpu", PathBuf::new())
+        } else {
+            paths.insert(0, module.clone());
+            (
+                "WARP_TEST_PYTHON",
+                dev.as_str(),
+                output.join("cross-converted.json"),
+            )
+        };
+        let status = Command::new(env::var_os(python).unwrap())
+            .args(["-B", "-c", MODEL_INPUTS, device])
+            .arg(&oracle)
+            .arg(report)
+            .env("PYTHONPATH", env::join_paths(&paths).unwrap())
+            .current_dir(&output)
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "failed original kernel sequence on {device}"
+        );
+    }
+}
