@@ -16,6 +16,7 @@ pub(super) struct Effects {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Definition {
     Once,
+    Unpacked,
     Unstable,
 }
 
@@ -36,6 +37,12 @@ impl Effects {
         match place {
             Expr::Tuple(t) => {
                 for e in &t.elts {
+                    if let Some(id) = ident(e) {
+                        if single && !self.bindings.contains_key(id) {
+                            self.bindings.insert(id.to_string(), Definition::Unpacked);
+                            continue;
+                        }
+                    }
                     self.write(e, false);
                 }
             }
@@ -94,6 +101,9 @@ impl Effects {
     }
     pub fn stable(&self, key: &str) -> bool {
         self.bindings.get(key) == Some(&Definition::Once) && !self.elements.contains(key)
+    }
+    pub fn unpacked_once(&self, key: &str) -> bool {
+        self.bindings.get(key) == Some(&Definition::Unpacked) && !self.elements.contains(key)
     }
     pub fn rebinds(&self, key: &str) -> bool {
         self.bindings.contains_key(key)

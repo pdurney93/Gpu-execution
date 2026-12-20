@@ -692,6 +692,7 @@ impl Compiler<'_> {
         if !(2..=16).contains(&keys.len()) {
             return Err("unsupported product size".into());
         }
+        self.split_worker(target, value);
         let (bindings, fields) = self.bind_fields(value, keys.len())?;
         let mut code = String::from("{\n");
         code.push_str(&bindings);

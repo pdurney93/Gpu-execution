@@ -1161,6 +1161,20 @@ impl Compiler<'_> {
                 _ => arg.ty.into(),
             };
             let sweep = self.line_check(&arg.name)?;
+            if self.grids.contains_key(&arg.name)
+                && arg.writable
+                && arg.width == 1
+                && (self.neighbours.contains(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || self.tables.contains_key(&arg.name)
+                    || self.column_tables.contains_key(&arg.name)
+                    || self.band_accesses.contains_key(&arg.name)
+                    || !sweep.is_empty()
+                    || self.packed.contains_key(&arg.name)
+                    || self.gathers.contains_key(&arg.name))
+            {
+                return Err("cannot mix split record axes and other storage mappings".into());
+            }
             let uniform = if !sweep.is_empty() {
                 arg.layout = Layout::Shaped {
                     rank: self.ranks[&arg.name],
@@ -1199,7 +1213,9 @@ impl Compiler<'_> {
                     "#[optional_lookup(v_{},{},{})] ",
                     lookup.map, arg.width, lookup.guarded
                 )
-            } else if arg.width > 1 && arg.rank > 1 {
+            } else if arg.rank > 1
+                && (arg.width > 1 || arg.writable && self.grids.contains_key(&arg.name))
+            {
                 if arg.uniform || reduction || self.ordered || self.tile_width.is_some() {
                     return Err("invalid record grid layout".into());
                 }
@@ -1409,6 +1425,9 @@ impl Compiler<'_> {
                     String::new()
                 };
                 let mut checks = prefix;
+                if arg.width == 1 && !arg.writable && self.grids.contains_key(&arg.name) {
+                    checks.push_str(&self.record_policy(&arg.name)?);
+                }
                 checks.push_str(&self.gather_checks(&arg.name)?);
                 checks.push_str(&self.orientation_checks(&arg.name)?);
                 if let Some(n) = self.lane_limits.remove(&arg.name) {

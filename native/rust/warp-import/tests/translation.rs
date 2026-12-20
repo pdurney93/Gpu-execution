@@ -408,6 +408,37 @@ def fill(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),data:wp.array(dtype
 }
 
 #[test]
+fn a_split_grid_needs_both_immutable_coordinates_from_one_stride() {
+    let source = r#"
+@wp.kernel
+def transpose_chunks(data:wp.array2d(dtype=int),stride:int,out:wp.array3d(dtype=int)):
+    i=wp.tid()
+    column,layer=i%stride,i//stride
+    for slot in range(3):
+        out[column,layer,slot]=data[i,slot]+data[column,slot]
+"#;
+    let result = translate(source, "transpose_chunks").unwrap();
+    assert!(result.rust.contains("#[record_grid(1,"));
+    assert!(result.rust.contains("#[record_input(1,"));
+    for invalid in [
+        source.replace("i//stride", "i//3"),
+        source.replace("    for slot", "    layer=0\n    for slot"),
+        source.replace(
+            "    for slot",
+            "    if i>1:\n        column+=1\n    for slot",
+        ),
+        source.replace("    for slot", "    layer,column=0,0\n    for slot"),
+        source.replace("out[column,layer,slot]", "out[column,0,slot]"),
+        format!("{source}        out[layer,column,slot]=0\n"),
+    ] {
+        assert!(
+            translate(&invalid, "transpose_chunks").is_err(),
+            "{invalid}"
+        );
+    }
+}
+
+#[test]
 fn selector_sources_are_immutable_and_forwarded_with_their_bounds() {
     let code = r#"
 @wp.func

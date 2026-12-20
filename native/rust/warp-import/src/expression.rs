@@ -441,6 +441,10 @@ impl Compiler<'_> {
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
         }
+        if axes.len() > 1 && self.uses_split(axes) {
+            let offset = self.grid_offset(name, &s.slice, write)?;
+            return Ok((format!("v_{name}[({offset}) as usize]"), ty));
+        }
         if let Some(offset) = self.band_access(name, axes, write)? {
             return Ok((offset, ty));
         }

@@ -437,7 +437,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                     checks.push(quote!{if #ident.dimensions(#rank,&__gpu_shape)?[#axis]==0{return Err("loop stride must be positive".into());}});
                 }
-                if attr.path().is_ident("record_grid") {
+                if attr.path().is_ident("record_grid") || attr.path().is_ident("record_input") {
                     let args = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
                     )?;
@@ -451,7 +451,14 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                             "expected two or three record axes",
                         ));
                     }
-                    record_grid = true;
+                    if attr.path().is_ident("record_grid") {
+                        record_grid = true;
+                    } else if mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "extra input extents require immutable storage",
+                        ));
+                    }
                     checks.push(quote! {
                         #ident.check(__gpu_device,0,false,stringify!(#ident))?;
                         #ident.check_records(#width,&[#(#axes),*])?;

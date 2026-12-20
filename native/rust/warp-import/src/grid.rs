@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Axis {
     Worker(usize),
+    Remainder(String),
+    Quotient(String),
     Fixed(usize),
     Input(String),
     Dimension(String, usize, usize),
@@ -15,6 +17,10 @@ pub(super) enum Axis {
 impl Axis {
     fn extent(&self) -> String {
         match self {
+            Self::Remainder(divisor) => format!("__gpu_shape[0].min(v_{divisor} as usize)"),
+            Self::Quotient(divisor) => {
+                format!("__gpu_shape[0].div_ceil((v_{divisor} as usize).max(1usize))")
+            }
             Self::Worker(i) => format!("__gpu_shape[{i}]"),
             Self::Fixed(n) => format!("{n}usize"),
             Self::Input(id) => format!("v_{id} as usize"),
@@ -56,6 +62,68 @@ impl Compiler<'_> {
             return None;
         }
         Some(Axis::Dimension(key, rank, axis))
+    }
+    // A one-to-one decomposition of a flat worker survives tuple
+    // unpacking only when both names have a single dominating definition.
+    // Keep the divisor as a binding identity, not its textual spelling.
+    pub(super) fn split_worker(&mut self, target: &Expr, value: &Expr) {
+        let (Expr::Tuple(lhs), Expr::Tuple(rhs)) = (target, value) else {
+            return;
+        };
+        let ([first, second], [Expr::BinOp(a), Expr::BinOp(b)]) =
+            (lhs.elts.as_slice(), rhs.elts.as_slice())
+        else {
+            return;
+        };
+        let (Some(first), Some(second)) = (ident(first), ident(second)) else {
+            return;
+        };
+        let [tid] = self.indices.as_slice() else {
+            return;
+        };
+        if self.depth != 0
+            || self.expanded
+            || !self.effects.unpacked_once(first)
+            || !self.effects.unpacked_once(second)
+            || self.locals.contains_key(first)
+            || self.locals.contains_key(second)
+            || ident(&a.left) != Some(tid.as_str())
+            || ident(&b.left) != Some(tid.as_str())
+        {
+            return;
+        }
+        let (col, layer) = match (a.op, b.op) {
+            (ast::Operator::Mod, ast::Operator::FloorDiv) => (first, second),
+            (ast::Operator::FloorDiv, ast::Operator::Mod) => (second, first),
+            _ => return,
+        };
+        let Some(width) = self.reference(&a.right) else {
+            return;
+        };
+        if self.reference(&b.right).as_ref() != Some(&width)
+            || !self.params.contains(&width)
+            || self.locals.get(&width) != Some(&"i32")
+            || self.effects.modifies(&width)
+        {
+            return;
+        }
+        self.positive.insert(width.clone());
+        self.grid_ranges
+            .insert(col.into(), Axis::Remainder(width.clone()));
+        self.grid_ranges.insert(layer.into(), Axis::Quotient(width));
+    }
+    pub(super) fn uses_split(&self, axes: &[Expr]) -> bool {
+        for e in axes {
+            if let Some(name) = ident(e) {
+                if matches!(
+                    self.grid_ranges.get(name),
+                    Some(Axis::Remainder(_) | Axis::Quotient(_))
+                ) {
+                    return true;
+                }
+            }
+        }
+        false
     }
     fn grid_axis(&self, e: &Expr) -> Option<Axis> {
         if let Some(key) = ident(e) {
@@ -112,7 +180,7 @@ impl Compiler<'_> {
     }
     pub(super) fn record_policy(&self, name: &str) -> Result<String> {
         let rank = self.ranks[name];
-        let width = self.vectors[name];
+        let width = self.vectors.get(name).copied().unwrap_or(1);
         let mut checks = String::new();
         let mut owner = None;
         let Some(grid) = self.grids.get(name) else {
@@ -122,25 +190,55 @@ impl Compiler<'_> {
         for access in &grid.accesses {
             let mut extents = Vec::new();
             let mut positions = vec![None; self.indices.len()];
+            let mut remainder = None;
+            let mut quotient = None;
             for (axis, bound) in access.iter().enumerate() {
                 if let Axis::Worker(id) = bound {
                     if positions[*id].replace(axis).is_some() {
                         return Err("repeated record launch axis".into());
                     }
                 }
+                match bound {
+                    Axis::Remainder(id) => {
+                        if remainder.replace((axis, id)).is_some() {
+                            return Err("repeated remainder axis".into());
+                        }
+                    }
+                    Axis::Quotient(id) => {
+                        if quotient.replace((axis, id)).is_some() {
+                            return Err("repeated quotient axis".into());
+                        }
+                    }
+                    _ => {}
+                }
                 extents.push(bound.extent());
             }
             if self.writes.contains(name) {
-                if positions.contains(&None)
-                    || matches!(&owner,Some(previous) if *previous!=positions)
-                {
+                let split = match (remainder, quotient) {
+                    (Some((col, a)), Some((layer, b))) if a == b && positions == [None] => {
+                        Some((col, layer, a))
+                    }
+                    (None, None) if !positions.contains(&None) => None,
+                    _ => {
+                        return Err(
+                            "a split worker must own both quotient and remainder axes".into()
+                        )
+                    }
+                };
+                let current = (positions, split);
+                if matches!(&owner,Some(previous) if *previous!=current) {
                     return Err(
                         "writable records require a common owner on every launch axis".into(),
                     );
                 }
-                owner = Some(positions);
+                owner = Some(current);
             }
-            checks.push_str(&format!("#[record_grid({width},{})] ", extents.join(",")));
+            let policy = if width == 1 && !self.writes.contains(name) {
+                "record_input"
+            } else {
+                "record_grid"
+            };
+            checks.push_str(&format!("#[{policy}({width},{})] ", extents.join(",")));
         }
         Ok(checks)
     }

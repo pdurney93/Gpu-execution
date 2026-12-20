@@ -1279,3 +1279,18 @@ exactly and the largest absolute material-stage difference was
 5.684342e−14, within rtol 1e−13 and atol 1e−14. These were isolated
 replays of original inputs, with no replacement of an intermediate
 calculation inside a converted solve.
+
+### Split records and partial layers
+
+A unique top-level tuple unpacking can divide a worker into quotient and
+remainder coordinates. Both must come from the same immutable positive
+stride. Array shapes are checked for the partial final layer. A writable
+record must keep the same coordinate ordering for every access. A shared
+input may still need separate cell and column extents. Tests cover eleven
+records, four columns, five rejected launches and six invalid source
+variations on top of the previous ownership cases. Both backend extension
+tests and all 41 active importer tests passed.
+
+39 of 46 traced column kernels translate in standard mode. Replaying
+the first assembly and freeze launches from the saturated and unsaturated
+cases gave exact matches on all four snapshots on both CPU and Mesa.

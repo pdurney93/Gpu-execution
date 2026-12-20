@@ -28,6 +28,12 @@ import warp as wp
 import numpy as np
 wp.init()
 @wp.kernel
+def transpose_chunks(data:wp.array2d(dtype=int),stride:int,out:wp.array3d(dtype=int)):
+    i=wp.tid()
+    column,layer=i%stride,i//stride
+    for slot in range(3):
+        out[column,layer,slot]=data[i,slot]+data[column,slot]
+@wp.kernel
 def short_vectors(left:wp.array(dtype=wp.int16),right:wp.array(dtype=wp.int32),out:wp.array2d(dtype=wp.vec2s)):
     i=wp.tid()
     out[i,0]=wp.vec2s(left[i],wp.int16(right[i]))
@@ -1142,6 +1148,23 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+rows_split=np.arange(33,dtype=np.int32).reshape((11,3))
+input_split=wp.array(rows_split,dtype=wp.int32)
+output_split=wp.zeros((4,3,3),dtype=wp.int32)
+wp.launch(transpose_chunks,11,inputs=[input_split,4,output_split])
+answer_split=np.zeros((4,3,3),dtype=np.int32)
+for i in range(11):
+    answer_split[i%4,i//4]=rows_split[i]+rows_split[i%4]
+np.testing.assert_array_equal(output_split.numpy(),answer_split)
+for columns,layer_count,stride,count in [(3,3,4,11),(4,2,4,11),(4,3,0,11),(4,3,-2,11),(4,3,4,12)]:
+    short_split=wp.zeros((columns,layer_count,3),dtype=wp.int32)
+    try:
+        wp.launch(transpose_chunks,count,inputs=[input_split,stride,short_split])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted incomplete split grid")
+    np.testing.assert_array_equal(short_split.numpy(),np.zeros((columns,layer_count,3),dtype=np.int32))
 if wp.get_device().supports_int16:
     negatives=np.array([-32768,-199,-1,0,1,256,32767],np.int16)
     first_short=wp.array(negatives,dtype=wp.int16)
