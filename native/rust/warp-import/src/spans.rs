@@ -276,19 +276,7 @@ impl Span<'_> {
         rows == self.rows
     }
     pub fn launcher(&self, name: &str, inner: &str, args: &[Argument]) -> String {
-        let mut parameters = String::new();
-        let mut inputs = String::new();
-        for a in args {
-            let id = &a.name;
-            let typ = if a.array {
-                let access = if a.writable { "mut " } else { "" };
-                format!("&{access}gpu_execution::Buffer<{}>", a.ty)
-            } else {
-                a.ty.into()
-            };
-            parameters.push_str(&format!(",v_{id}:{typ}"));
-            inputs.push_str(&format!(",v_{id}"));
-        }
+        let (parameters, inputs) = wrapper_args(args);
         let (rows, array, lanes, batch) = (self.rows, self.array, self.lanes, self.batch);
         format!(
             "#[allow(non_snake_case,clippy::too_many_arguments)]

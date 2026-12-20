@@ -181,6 +181,49 @@ wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
 @wp.kernel
+def reservations(keys:wp.array(dtype=int),states:wp.array(dtype=int),out:wp.array(dtype=int)):
+    i=wp.tid()
+    key=keys[i]
+    if key<0:
+        return
+    pos=wp.atomic_add(states,key,1)
+    out[i]=pos
+@wp.kernel
+def collect_nonnegative(keys:wp.array(dtype=int),counter:wp.array(dtype=int),even:wp.array(dtype=wp.vec2i)):
+    i=wp.tid()
+    if keys[i]>=0:
+        index=wp.atomic_add(counter,0,1)
+        even[index]=wp.vec2i(keys[i],i)
+assert collect_nonnegative.execution_mode=="ordered"
+assert reservations.execution_mode=="ordered"
+assert norm.execution_mode=="standard"
+keys=wp.array([1,0,-1,1,0,2,0,2],dtype=wp.int32)
+counter=wp.zeros(1,dtype=wp.int32)
+recorded_ids=wp.zeros(7,dtype=wp.vec2i)
+wp.launch(collect_nonnegative,8,inputs=[keys,counter,recorded_ids])
+np.testing.assert_array_equal(recorded_ids.numpy(),[[1,0],[0,1],[1,3],[0,4],[2,5],[0,6],[2,7]])
+assert int(counter.numpy()[0])==7
+counter.zero_()
+try:
+    wp.launch(collect_nonnegative,8,inputs=[keys,counter,wp.empty(6,dtype=wp.vec2i)])
+except ValueError as error:
+    assert "ordered atomic index" in str(error)
+else:
+    raise AssertionError("unguarded append")
+states=wp.array([10,4,-2],dtype=wp.int32)
+positions=wp.zeros(8,dtype=wp.int32)
+wp.launch(reservations,8,inputs=[keys,states,positions])
+np.testing.assert_array_equal(positions.numpy(),[4,10,0,5,11,-2,12,-1])
+np.testing.assert_array_equal(states.numpy(),[13,6,0])
+try:
+    wp.launch(reservations,1,inputs=[wp.array([3],dtype=wp.int32),states,positions])
+except ValueError as error:
+    assert "ordered atomic index" in str(error)
+else:
+    raise AssertionError("unchecked atomic index")
+np.testing.assert_array_equal(states.numpy(),[13,6,0])
+
+@wp.kernel
 def switched(first:wp.array(dtype=int),second:wp.array(dtype=int),mode:int,output:wp.array(dtype=int)):
     i=wp.tid()
     if mode!=0:
@@ -561,6 +604,7 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     };
     let build = Command::new(env!("CARGO_BIN_EXE_warp-import"))
         .arg("build")
+        .env("WARP_ORDERED", "1")
         .arg(&script)
         .arg(&module)
         .arg(feature)

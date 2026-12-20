@@ -4,6 +4,15 @@ use gpu_execution::{
     Device, Result, Target,
 };
 
+#[gpu_execution::kernel(ordered)]
+fn reserve(i: usize, keys: &[i32], #[minimum(4)] totals: &mut [i32], ranks: &mut [i32]) {
+    let key = keys[i];
+    if key >= 0 {
+        ranks[i] = totals[key as usize];
+        totals[key as usize] += 1i32;
+    }
+}
+
 #[gpu_execution::kernel]
 fn code_mask(i: usize, flag: &[u8], out: &mut [u8]) {
     out[i] = flag[i] ^ 0xa5u8;
@@ -150,6 +159,12 @@ fn exercise(d: &Device) -> Result<()> {
     } else {
         assert!(d.empty::<i64>(1).is_err());
     }
+    let keys = d.upload(&[2, -1, 0, 1, 3, 2, 2, 3, 1, -1, 1])?;
+    let mut totals = d.upload(&[1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0])?;
+    let mut ranks = d.zeros(11)?;
+    reserve(d, 11, &keys, &mut totals, &mut ranks)?;
+    assert_eq!(ranks.read()?, [2, 0, 1, 0, 0, 3, 4, 1, 1, 0, 2]);
+    assert_eq!(&totals.read()?[..4], &[2, 3, 5, 2]);
     #[cfg(feature = "views")]
     check_views(d)?;
     d.synchronize()?;

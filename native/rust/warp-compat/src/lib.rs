@@ -831,6 +831,10 @@ struct Kernel {
 #[pymethods]
 impl Kernel {
     #[getter]
+    fn execution_mode(&self) -> Option<&'static str> {
+        Some(execution_mode(*self.compiled.as_ref().ok()?))
+    }
+    #[getter]
     fn translation_id(&self) -> Option<&'static str> {
         translation_stamp(*self.compiled.as_ref().ok()?)
     }
@@ -892,11 +896,12 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
     };
     if !current {
         let mut registry = Registry::new();
-        let linked = warp_import::audit_path_with_roots(
+        let linked = warp_import::audit_configured(
             std::path::Path::new(&path),
             &source,
             option_env!("WARP_FLOAT"),
             option_env!("WARP_IMPORT_ROOTS"),
+            option_env!("WARP_ORDERED"),
         )?;
         for f in linked.findings {
             let status = match f.result {

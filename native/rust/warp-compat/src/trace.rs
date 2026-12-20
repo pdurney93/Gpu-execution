@@ -70,6 +70,7 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         row.set_item("module", item.module)?;
         row.set_item("name", item.name)?;
         row.set_item("translation_id", translation_stamp(item.id))?;
+        row.set_item("execution_mode", super::execution_mode(item.id))?;
         row.set_item("launches", item.launches)?;
         out.push(row.unbind());
     }

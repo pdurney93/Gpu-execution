@@ -745,3 +745,24 @@ receipts. Dense and reversed packed layouts included an incomplete
 batch on 513 cells. The source fields agreed exactly on Rust CPU and
 within 4.34e-19 on lavapipe. Depth plus soil storage balanced supply
 to 2e-16 per cell. These runs do not yet advance the complete FV2 model.
+
+### Opt-in ordered atomics after a212ed0
+
+The standard inventory at a212ed0 compiled 312 DarcyWarp, 215
+RichardsWarp, 276 FloodWarp and 21 SHANZ definitions (824 of 1,388).
+All four generated crates passed Vulkan type checking.
+
+With `WARP_ORDERED=1`, only a failed standard translation can select
+an ordered atomic implementation. Report the mode in inventory and
+execution evidence. Preserve old values, dynamic collisions and
+bounded reservations. Dynamic checks incur one error readback.
+One device invocation processes increasing indices. A nested loop
+with early breaks caused a lavapipe error, so per-item guards now
+handle early exits. This path is for small validation cases.
+
+On 391 cells, the original shock flags, donor budget and Euler update
+ran in this mode. Parallel face limiting followed the budget. Both
+backends selected the same 132 donors in the same order as Warp CPU.
+CPU matched all seven fields exactly. Maximum error on lavapipe was
+1.12e-16. Depth stayed nonnegative and closed-grid volume agreed to
+5e-14 with both empty and populated donor counters.

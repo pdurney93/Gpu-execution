@@ -10,7 +10,7 @@ use syn::{parse_macro_input, Error, FnArg, ItemFn, Pat, Type};
 pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
     let option = attr.to_string();
     let exact = match option.as_str() {
-        "" | "single" => false,
+        "" | "single" | "ordered" => false,
         "exact" => true,
         _ => {
             return Error::new(
@@ -25,6 +25,7 @@ pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
         parse_macro_input!(input as ItemFn),
         exact,
         option == "single",
+        option == "ordered",
     )
     .unwrap_or_else(Error::into_compile_error)
     .into()
@@ -78,7 +79,7 @@ impl syn::parse::Parse for Axis {
         })
     }
 }
-fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
+fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<Tokens> {
     let double = uses_type(quote!(#f), "f64");
     let wide_integer = uses_type(quote!(#f), "i64");
     let byte = uses_type(quote!(#f), "u8");
@@ -146,6 +147,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
             let mut segments = None;
+            let mut ordered_target = false;
             let mut optional = false;
             let mut condition = None;
             let mut vector = None;
@@ -167,6 +169,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
                 }
+                ordered_target |= attr.path().is_ident("ordered_target");
                 optional |= attr.path().is_ident("optional");
                 if attr.path().is_ident("required_if") {
                     condition = Some(attr.parse_args::<syn::Expr>()?);
@@ -223,6 +226,17 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                         let entries=#offsets.segment_end(__gpu_device,__gpu_n)?;
                         #rows.validate_indices(__gpu_device,entries,#ident.len(),#unique)?;
                     }
+                });
+            } else if ordered_target {
+                if !ordered || mutability.is_none() {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "ordered destination requires an ordered kernel",
+                    ));
+                }
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    #ident.dimensions(1,&__gpu_shape)?;
                 });
             } else if full_grid {
                 checks.push(quote! {
@@ -472,8 +486,43 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     coords.push(position);
     coords.reverse();
     let mut device_body = block.clone();
-    syn::visit_mut::VisitMut::visit_block_mut(&mut DeviceReturn, &mut device_body);
+    let mut returns = DeviceReturn {
+        ordered,
+        error: None,
+    };
+    syn::visit_mut::VisitMut::visit_block_mut(&mut returns, &mut device_body);
+    if let Some(error) = returns.error {
+        return Err(error);
+    }
     let body = &device_body.stmts;
+    // One ordered stream is a portable (slow) way to preserve the
+    // previous value of an atomic operation. A local exit must only
+    // end that iteration. All normal validation uses the logical size.
+    let (execution, count, lanes) = if ordered {
+        (
+            quote! {
+                for __gpu_i in 0u32..__gpu_count{
+                    let __gpu_pos=__gpu_i as usize;
+                    #(let #indices=#coords;)*
+                    #(#body)*
+                }
+            },
+            quote!(1usize),
+            quote!(1u32),
+        )
+    } else {
+        (
+            quote! {
+                let __gpu_pos = ABSOLUTE_POS;
+                if __gpu_pos < __gpu_count as usize {
+                    #(let #indices = #coords;)*
+                    #(#body)*
+                }
+            },
+            quote!(__gpu_n),
+            quote!(::gpu_execution::LANES),
+        )
+    };
     let accel = if cfg!(feature = "accelerator") {
         quote! {
             if let Some(__gpu_accel) = __gpu_device.accelerator() {
@@ -482,16 +531,12 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     use cubecl::prelude::*;
                     #[cube(launch)]
                     pub fn run(__gpu_count: u32, #(#axes: u32,)* #(#params),*) {
-                        let __gpu_pos = ABSOLUTE_POS;
-                        if __gpu_pos < __gpu_count as usize {
-                            #(let #indices = #coords;)*
-                            #(#body)*
-                        }
+                        #execution
                     }
                 }
                 __gpu_compiled::run::launch(&__gpu_accel.client,
-                    ::gpu_execution::accelerator::count(__gpu_n),
-                    ::gpu_execution::cubecl::prelude::CubeDim::new_1d(::gpu_execution::LANES),
+                    ::gpu_execution::accelerator::count(#count),
+                    ::gpu_execution::cubecl::prelude::CubeDim::new_1d(#lanes),
                     __gpu_n as u32, #(#axis_values,)* #(#gpu),*);
                 __gpu_device.submitted();
                 return Ok(());
@@ -597,11 +642,21 @@ pub fn import_warp(input: TokenStream) -> TokenStream {
 
 // CubeCL spells an early exit from one invocation as terminate!(). Normal
 // Rust return remains inside the per-element host function.
-struct DeviceReturn;
+struct DeviceReturn {
+    ordered: bool,
+    error: Option<Error>,
+}
 impl syn::visit_mut::VisitMut for DeviceReturn {
     fn visit_expr_mut(&mut self, expr: &mut syn::Expr) {
         if matches!(expr, syn::Expr::Return(r) if r.expr.is_none()) {
-            *expr = syn::parse_quote!(terminate!());
+            if self.ordered {
+                self.error = Some(Error::new_spanned(
+                    expr,
+                    "use a per-item guard instead of return inside ordered kernels",
+                ));
+            } else {
+                *expr = syn::parse_quote!(terminate!());
+            }
         } else {
             syn::visit_mut::visit_expr_mut(self, expr);
         }

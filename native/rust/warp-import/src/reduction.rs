@@ -39,6 +39,10 @@ impl Compiler<'_> {
         let Expr::Call(c) = e else {
             return Err("expected a reduction call".into());
         };
+        if self.ordered {
+            let (operation, _) = self.ordered_atomic(c)?;
+            return Ok(format!("{{let __gpu_prior={operation};}}"));
+        }
         let op = match warp(&c.func) {
             Some("atomic_add" | "atomic_sub") => "Sum",
             Some("atomic_or") => "BitOr",
@@ -221,13 +225,7 @@ impl Compiler<'_> {
         let mut finish = String::new();
         for arg in arguments {
             let (id, ty) = (&arg.name, arg.ty);
-            let parameter = if arg.array {
-                let mutable = if arg.writable { "mut " } else { "" };
-                format!("&{mutable}gpu_execution::Buffer<{ty}>")
-            } else {
-                ty.to_owned()
-            };
-            parameters.push_str(&format!(",v_{id}:{parameter}"));
+            parameters.push_str(&arg.parameter());
             if let Some(channels) = self.reductions.get(id) {
                 if self.slots.contains_key(id) || self.lengths.contains(id) {
                     args.push_str(&format!(", v_{id}"));

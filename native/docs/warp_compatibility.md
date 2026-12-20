@@ -100,10 +100,21 @@ Use trusted projects for differential tests.
   Python expressions.
 * A deterministic 32-way reduction tree handles supported scalar slots
   and bounded histograms without floating-point atomics. This changes
-  addition order. Returning the old value of an atomic, unconstrained
-  scatter-add and arbitrary tile programs remain limitations. Selected
-  tile reductions use a logical tile loop. Memory and timing details
+  addition order. Selected tile reductions use a logical tile loop.
+  Arbitrary tile programs remain unsupported. Memory and timing details
   are in the [benchmark guide](benchmark.md).
+* Set `WARP_ORDERED=1` at inventory, conversion and extension build
+  time to admit an additional deterministic implementation when ordinary
+  parallel lowering fails. Supported 1D kernels with atomic operations
+  can read the old value, accumulate at runtime indices and reserve
+  bounded list slots. Inspect `execution_mode` in the inventory, kernel
+  object or trace. An ordered Vulkan launch uses one invocation looping
+  over logical items in ascending order. This is for correctness checks
+  on small inputs. A large ordered launch can exceed driver watchdog
+  limits. The order is one possible serialization and can differ from
+  a CUDA or parallel reduction order. Dynamic atomic index and append
+  checks read one error flag back. Discard partial outputs on failure.
+  Ordinary conflicting scatter writes remain unsupported.
 * Graph capture records launches, fills and copies. Replaying a graph
   retains its arrays and avoids rerunning Python capture callbacks.
   `capture_if` and `capture_while` read a device predicate on the host.

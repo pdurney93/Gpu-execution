@@ -14,6 +14,7 @@ mod imports;
 mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
+mod ordered;
 mod reduction;
 mod registrations;
 mod rows;
@@ -60,8 +61,31 @@ pub struct Argument {
     pub writable: bool,
 }
 
+impl Argument {
+    fn parameter(&self) -> String {
+        let ty = if self.array {
+            let access = if self.writable { "mut " } else { "" };
+            format!("&{access}gpu_execution::Buffer<{}>", self.ty)
+        } else {
+            self.ty.into()
+        };
+        format!(",v_{}:{ty}", self.name)
+    }
+}
+fn wrapper_args(args: &[Argument]) -> (String, String) {
+    let mut parameters = String::new();
+    let mut inputs = String::new();
+    for a in args {
+        parameters.push_str(&a.parameter());
+        inputs.push_str(&format!(",v_{}", a.name));
+    }
+    (parameters, inputs)
+}
+
 #[derive(Debug, Clone)]
 pub struct Translation {
+    /// Logical invocations execute in increasing order to preserve atomic results.
+    pub ordered: bool,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
     pub generic: Option<usize>,
@@ -143,7 +167,7 @@ pub fn audit_with_globals(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
 ) -> Result<Vec<Finding>> {
-    Ok(audit_module(None, source, wp_float, globals, None)?.findings)
+    Ok(audit_module(None, source, wp_float, globals, None, false)?.findings)
 }
 
 pub fn audit_path(path: &std::path::Path, source: &str, wp_float: Option<&str>) -> Result<Audit> {
@@ -157,7 +181,28 @@ pub fn audit_path_with_roots(
     wp_float: Option<&str>,
     roots: Option<&str>,
 ) -> Result<Audit> {
-    audit_module(Some(path), source, wp_float, &HashMap::new(), roots)
+    audit_configured(path, source, wp_float, roots, None)
+}
+pub fn audit_configured(
+    path: &std::path::Path,
+    source: &str,
+    wp_float: Option<&str>,
+    roots: Option<&str>,
+    ordered: Option<&str>,
+) -> Result<Audit> {
+    let enabled = match ordered {
+        None | Some("0") => false,
+        Some("1") => true,
+        _ => return Err("WARP_ORDERED must be 0 or 1".into()),
+    };
+    audit_module(
+        Some(path),
+        source,
+        wp_float,
+        &HashMap::new(),
+        roots,
+        enabled,
+    )
 }
 fn audit_module(
     path: Option<&std::path::Path>,
@@ -165,6 +210,7 @@ fn audit_module(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
     roots: Option<&str>,
+    allow_ordered: bool,
 ) -> Result<Audit> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
@@ -212,6 +258,7 @@ fn audit_module(
             alias,
             constants: constants.clone(),
             line: start,
+            allow_ordered,
             ..Default::default()
         };
         let translated = if let Some(registration) = custom {
@@ -377,6 +424,10 @@ struct Compiler<'a> {
     column_tables: HashMap<String, rows::ColumnTable>,
     fixed: HashMap<String, usize>,
     expanded: bool,
+    allow_ordered: bool,
+    ordered: bool,
+    ordered_targets: HashSet<String>,
+    ordered_checked: bool,
     extra_rows: HashMap<String, String>,
     extended: HashMap<String, String>,
     literal_args: HashMap<String, usize>,
@@ -453,6 +504,30 @@ impl Compiler<'_> {
         code
     }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        let primary = self.precisions(f);
+        if primary.is_ok() || !self.allow_ordered {
+            return primary;
+        }
+        let mut alternative = Compiler {
+            symbols: self.symbols,
+            lines: self.lines,
+            alias: self.alias,
+            constants: self.constants.clone(),
+            line: self.line,
+            ordered: true,
+            ..Default::default()
+        };
+        match alternative.precisions(f) {
+            Ok(t) => Ok(t),
+            Err(error) if !alternative.ordered_targets.is_empty() => Err(format!(
+                "{} (ordered translation at {} also failed with {error})",
+                primary.unwrap_err(),
+                alternative.line
+            )),
+            Err(_) => primary,
+        }
+    }
+    fn precisions(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let mut main = self.translate(f)?;
         if self.generic.is_some() {
             let mut second = Compiler {
@@ -461,6 +536,7 @@ impl Compiler<'_> {
                 alias: self.alias,
                 constants: self.constants.clone(),
                 single_precision: true,
+                ordered: self.ordered,
                 ..Default::default()
             };
             let mut f32 = second.translate(f)?;
@@ -578,6 +654,7 @@ impl Compiler<'_> {
                 arg.ty = "i32";
             }
         }
+        self.local_return = self.ordered;
         let mut prelude = String::new();
         if let Some(plan) = &span {
             prelude = self.statements(plan.prefix)?;
@@ -607,13 +684,28 @@ impl Compiler<'_> {
         };
         body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
+        if self.ordered {
+            body.push_str("let mut __gpu_done0=false;\n");
+        }
         body.push_str(&prelude);
-        body.push_str(&code);
+        if self.ordered && prelude.contains("__gpu_done0 = true;") {
+            body.push_str(&format!("if !__gpu_done0 {{ {code} }}\n"));
+        } else {
+            body.push_str(&code);
+        }
         for (key, axis) in &self.axes {
             let rank = self.ranks[key];
             signature.push(format!(
                 "#[axis(v_{key},{rank},{axis})] size_{key}_{axis}:i32"
             ));
+        }
+        if self.ordered
+            && (self.ordered_targets.is_empty()
+                || rank != 1
+                || self.single
+                || self.tile_width.is_some())
+        {
+            return Err("ordered execution requires a one-dimensional kernel with atomics".into());
         }
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
@@ -624,6 +716,24 @@ impl Compiler<'_> {
         for arg in &mut arguments {
             arg.writable = self.writes.contains(&arg.name);
             let reduction = self.reductions.contains_key(&arg.name);
+            if self.ordered_targets.contains(&arg.name) {
+                if self.constant_writes.contains(&arg.name)
+                    || self.packed.contains_key(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || self.tables.contains_key(&arg.name)
+                    || self.segmented.contains_key(&arg.name)
+                    || self.spans.contains_key(&arg.name)
+                {
+                    return Err("ordered atomic target cannot have other mappings".into());
+                }
+                let required = self.required_lengths.get(&arg.name).copied().unwrap_or(0);
+                arg.layout = Layout::Shaped { rank: 1 };
+                signature.push(format!(
+                    "#[ordered_target] #[minimum({required})] v_{}: &mut [{}]",
+                    arg.name, arg.ty
+                ));
+                continue;
+            }
             arg.uniform = self.uniform.contains(&arg.name);
             if !reduction && self.lengths.contains(&arg.name) {
                 self.indexed.insert(arg.name.clone());
@@ -886,13 +996,20 @@ impl Compiler<'_> {
             }
             name = format!("__batched_{name}");
         }
+        let ordered_name = name.clone();
+        if self.ordered_checked {
+            signature.push("#[ordered_target] #[minimum(1)] v___gpu_error:&mut [i32]".into());
+            name = format!("__checked_{name}");
+        }
         let wrapper = self.tile_width.is_some() || !self.reductions.is_empty();
         let kernel_name = if !wrapper {
             name.clone()
         } else {
             format!("__map_{name}")
         };
-        let mode = if self.single {
+        let mode = if self.ordered {
+            "(ordered)"
+        } else if self.single {
             "(single)"
         } else if rank == 1 {
             ""
@@ -920,6 +1037,10 @@ impl Compiler<'_> {
                 );
             }
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments, &shortcut));
+        }
+        if self.ordered_checked {
+            rust.push_str(&self.ordered_wrapper(&ordered_name, &name, &arguments));
+            name = ordered_name;
         }
         if let Some(plan) = span {
             rust.push_str(&plan.launcher(&outer_name, &name, &arguments));
@@ -949,6 +1070,7 @@ impl Compiler<'_> {
             }
         }
         Ok(Translation {
+            ordered: self.ordered,
             tile_width,
             generic: self.generic,
             float32: None,
@@ -992,7 +1114,14 @@ impl Compiler<'_> {
                 }
                 Stmt::Return(r) if r.value.is_none() => "return;".into(),
                 Stmt::Assign(a) if a.targets.len() == 1 => {
-                    let mut lowered = self.assign(&a.targets[0], &a.value, None)?;
+                    let mut lowered = if self.ordered && position > 0 {
+                        match self.append(stmts.get(position - 1), a)? {
+                            Some(code) => code,
+                            None => self.assign(&a.targets[0], &a.value, None)?,
+                        }
+                    } else {
+                        self.assign(&a.targets[0], &a.value, None)?
+                    };
                     if let Some(key) = guards::compensated(a, stmts.get(position + 1)) {
                         self.observe_sum(key, &mut lowered);
                     }
@@ -1079,6 +1208,7 @@ impl Compiler<'_> {
                 }
                 Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
                 Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
+                Stmt::Continue(_) if self.expanded && self.ordered => exit.clone(),
                 Stmt::Continue(_) if self.expanded => "return;".into(),
                 Stmt::Expr(e) => self.procedure(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),

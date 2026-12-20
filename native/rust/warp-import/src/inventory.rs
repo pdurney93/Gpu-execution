@@ -110,6 +110,7 @@ struct Inventory<'a> {
     counts: Counts,
     status: BTreeMap<usize, Option<String>>,
     stamps: BTreeMap<usize, String>,
+    ordered: std::collections::BTreeSet<usize>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
     imports: BTreeMap<String, Vec<String>>,
@@ -230,6 +231,13 @@ impl Visitor for Inventory<'_> {
                 if translated {
                     add(&mut self.counts, "translated");
                     self.items[id]["translation_id"] = json!(self.stamps.remove(&line));
+                    let mode = if self.ordered.contains(&line) {
+                        "ordered"
+                    } else {
+                        "standard"
+                    };
+                    add(&mut self.counts, mode);
+                    self.items[id]["execution_mode"] = json!(mode);
                 }
                 let issue = match finding {
                     Some(issue) => issue,
@@ -376,6 +384,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             Ok(body) => {
                 inv.status.clear();
                 inv.stamps.clear();
+                inv.ordered.clear();
                 if source.contains("kernel") {
                     let report = audit_path(file, source, alias.as_deref())?;
                     for dep in &report.dependencies {
@@ -388,6 +397,9 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                     }
                     for f in report.findings {
                         if let Ok(t) = &f.result {
+                            if t.ordered {
+                                inv.ordered.insert(f.line);
+                            }
                             inv.stamps
                                 .insert(f.line, warp_import::translation_id(&t.rust));
                         }
@@ -449,7 +461,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             }
         }
     }
-    let data = json!({"schema":2,"package":package,"import_roots":packages,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
+    let data = json!({"schema":2,"package":package,"import_roots":packages,"precision_alias":alias,"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

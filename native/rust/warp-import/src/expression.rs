@@ -574,6 +574,16 @@ impl Compiler<'_> {
                 self.inline(&key, c)
             }
             Expr::Call(c) => {
+                if self.ordered
+                    && matches!(
+                        warp(&c.func),
+                        Some(
+                            "atomic_add" | "atomic_sub" | "atomic_min" | "atomic_max" | "atomic_or"
+                        )
+                    )
+                {
+                    return self.ordered_atomic(c);
+                }
                 if let Expr::Call(type_call) = c.func.as_ref() {
                     if ident(&type_call.func) == Some("type") && type_call.keywords.is_empty() {
                         if let ([Expr::Subscript(sample)], [arg]) =

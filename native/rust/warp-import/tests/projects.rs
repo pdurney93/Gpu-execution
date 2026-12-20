@@ -746,6 +746,63 @@ def fv2_sources():
                 output[f"fv2_source_{packed}_{ranged}_{name}"]=field.numpy().copy()
 fv2_sources()
 
+def advance_faces():
+    from floodwarp import fv2_kernels as flux
+    from floodwarp.hancock_tiles import CPU_BATCH
+    rng=np.random.default_rng(14340)
+    nx,ny=23,17
+    n=nx*ny
+    dt=.0625
+    p=(n+CPU_BATCH-1)//CPU_BATCH if wp.get_device(dev).is_cpu else n
+    j,i=np.indices((ny,nx))
+    h=np.where((i+j)%6<3,.15,.4).ravel()
+    vel=np.where(h<.2,.65,-.12)
+    raw=np.column_stack((h,vel,vel*.9))
+    q=data(raw.copy(),wp.vec3d)
+    active=data(np.ones(n),wp.int32)
+    v=wp.zeros(n,dtype=wp.int32,device=dev)
+    rows=data(np.empty(0,dtype=np.int32),wp.int32)
+    dx,dy=wp.float64(1.),wp.float64(1.)
+    g,eps=wp.float64(9.81),wp.float64(1.e-7)
+    launch(flux.mark_compressive_stencils,p,q,active,v,nx,ny,eps,g,rows)
+    output["fv2_shock"]=v.numpy().copy()
+    assert np.any(output["fv2_shock"]==3)
+    m=(nx+1)*ny
+    l=nx*(ny+1)
+    metrics=wp.zeros(0,dtype=wp.vec3d,device=dev)
+    slopes=[wp.zeros(n,dtype=wp.vec4d,device=dev) for _ in range(2)]
+    pressures=[wp.zeros(size,dtype=wp.vec2d,device=dev) for size in (m,l)]
+    ax=np.zeros((ny,nx+1,3))
+    ay=np.zeros((ny+1,nx,3))
+    ax[:,1:-1,:]=rng.uniform(-3.,3.,size=(ny,nx-1,3))
+    ay[1:-1,:,:]=rng.uniform(-3.,3.,size=(ny-1,nx,3))
+    for compact in (0,1):
+        a=np.zeros(18)
+        a[2]=dt
+        a[17]=2.
+        state=data(a)
+        fs=[data(field.reshape((-1,3)).copy(),wp.vec3d) for field in (ax,ay)]
+        theta=zeros(n)
+        donors=wp.zeros(n,dtype=wp.vec2i,device=dev)
+        count=wp.zeros(compact,dtype=wp.int32,device=dev)
+        launch(flux.donor_budget,p,q,theta,*fs,state,nx,dx,dy,active,donors,count,metrics,rows)
+        assert np.any(theta.numpy()<1.)
+        if compact:
+            assert count.numpy()[0]==np.count_nonzero(theta.numpy()<1.)
+            output["fv2_donors"]=donors.numpy().copy()
+            output["fv2_ndonors"]=count.numpy().copy()
+        for axis,arr in enumerate(fs):
+            launch(flux.limit_faces,arr.size,arr,theta,active,nx,ny,axis,rows)
+        dest=wp.zeros_like(q)
+        scale=data(np.full((compact,2),dt),wp.vec2d)
+        launch(flux.euler,p,q,q,dest,zeros(n),v,0,active,*slopes,*fs,*pressures,state,nx,dx,dy,g,eps,scale,metrics,rows)
+        result=dest.numpy().copy()
+        assert state.numpy()[7]==0. and np.min(result[:,0])>=0.
+        assert abs(np.sum(result[:,0])-h.sum())<5.e-14
+        output[f"fv2_theta_{compact}"]=theta.numpy().copy()
+        output[f"fv2_euler_{compact}"]=result
+advance_faces()
+
 from richardswarp import _heat_tvd as heat, _heat_geometry as thermal
 from richardswarp._transport_core.transport import adjoint as transport
 
@@ -970,6 +1027,7 @@ fn cross_project_sequence() {
         .arg(&module)
         .arg(backend)
         .env("WARP_FLOAT", "f64")
+        .env("WARP_ORDERED", "1")
         .env(
             "WARP_IMPORT_ROOTS",
             env::join_paths([rw.join("richardswarp"), fw.join("floodwarp")]).unwrap(),

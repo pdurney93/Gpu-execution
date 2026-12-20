@@ -10,6 +10,7 @@ fn main() {
     use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=WARP_SOURCES");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
+    println!("cargo:rerun-if-env-changed=WARP_ORDERED");
     println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
@@ -22,11 +23,12 @@ fn main() {
                 if !text.contains("kernel") {
                     continue;
                 }
-                let entries = warp_import::audit_path_with_roots(
+                let entries = warp_import::audit_configured(
                     &path,
                     &text,
                     env::var("WARP_FLOAT").ok().as_deref(),
                     env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
+                    env::var("WARP_ORDERED").ok().as_deref(),
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 for dep in entries.dependencies {
@@ -55,6 +57,7 @@ fn main() {
     let mut functions = String::new();
     let mut registry = String::new();
     let mut stamps = String::new();
+    let mut ordered = String::new();
     let mut dispatch = String::new();
     let mut parameters = String::new();
     let mut tiles = String::new();
@@ -67,6 +70,9 @@ fn main() {
             warp_import::translation_id(code)
         )
         .unwrap();
+        if kernel.ordered {
+            writeln!(ordered, "{id}=>\"ordered\",").unwrap();
+        }
         let rank = kernel.rank;
         let count = kernel.arity;
         if let Some(param) = kernel.tile_width {
@@ -189,6 +195,8 @@ fn main() {
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
             match (id,name) {{ {parameters} _=>None }}
         }}
+        #[allow(clippy::match_single_binding)]
+        fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
         #[allow(clippy::match_single_binding)]

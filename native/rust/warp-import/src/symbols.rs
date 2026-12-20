@@ -214,6 +214,8 @@ impl<'a> Compiler<'a> {
             guarded_lengths,
             extended,
             required_lengths,
+            ordered_targets,
+            ordered_checked,
             slots,
             constant_writes,
             unstable,
@@ -390,8 +392,9 @@ impl<'a> Compiler<'a> {
         }
         let mut inner = Compiler {
             depth: self.depth + 1,
+            ordered: self.ordered,
             pure: self.pure || (!procedure && outputs.is_empty()),
-            local_return: procedure && !self.tail_call,
+            local_return: procedure && (self.ordered || !self.tail_call),
             exclude: self.exclude.clone(),
             results: vec![""; outputs.len()],
             projection,
