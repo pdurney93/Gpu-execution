@@ -295,16 +295,55 @@ mod accelerated {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub use accelerated::Ops;
 
+#[derive(Default)]
+pub(super) struct IndexValidation {
+    rows: Option<(usize, usize, bool)>,
+    offsets: Option<(usize, usize)>,
+}
+
 impl<T: Element> Buffer<T> {
     #[doc(hidden)]
     pub fn invalidate(&mut self) {
         if let Ok(cache) = self.index_cache.get_mut() {
-            *cache = None;
+            *cache = IndexValidation::default();
         }
     }
 }
 
 impl Buffer<i32> {
+    /// Validate the monotone partition used by a segmented scatter.
+    /// The returned count is the required length of the row-ID list.
+    #[doc(hidden)]
+    pub fn segment_end(&self, device: &Device, groups: usize) -> Result<usize> {
+        let required = groups.checked_add(1).ok_or("invalid segment count")?;
+        self.check(device, required, false, "offsets")?;
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("offset cache unavailable".into());
+        };
+        if let Some((checked, end)) = cache.offsets {
+            if checked == groups {
+                return Ok(end);
+            }
+        }
+        let data;
+        let offsets = if self.device().target() == super::Target::Cpu {
+            self.host()
+        } else {
+            data = self.read()?;
+            &data
+        };
+        if offsets[0] != 0 {
+            return Err("segment offsets must start at zero".into());
+        }
+        for pair in offsets[..required].windows(2) {
+            if pair[1] < pair[0] {
+                return Err("segment offsets must be nondecreasing".into());
+            }
+        }
+        let end = offsets[groups] as usize;
+        cache.offsets = Some((groups, end));
+        Ok(end)
+    }
     /// Check a packed map once per version, including injectivity for writes.
     /// The first check of a device-generated map performs a visible readback.
     #[doc(hidden)]
@@ -319,8 +358,8 @@ impl Buffer<i32> {
         let Ok(mut cache) = self.index_cache.lock() else {
             return Err("index cache unavailable".into());
         };
-        if let Some((checked, bound, distinct)) = *cache {
-            if checked == count && bound == limit && (!unique || distinct) {
+        if let Some((checked, bound, distinct)) = cache.rows {
+            if checked == count && bound <= limit && (!unique || distinct) {
                 return Ok(());
             }
         }
@@ -349,7 +388,7 @@ impl Buffer<i32> {
                 bits[i / 64] |= mask;
             }
         }
-        *cache = Some((count, limit, unique));
+        cache.rows = Some((count, limit, unique));
         Ok(())
     }
 }

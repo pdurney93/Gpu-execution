@@ -44,6 +44,18 @@ fn uses_type(tokens: Tokens, scalar: &str) -> bool {
 fn is_shaped(a: &&syn::Attribute) -> bool {
     a.path().is_ident("independent") || a.path().is_ident("covers")
 }
+struct Segments {
+    offsets: syn::Ident,
+    rows: syn::Ident,
+}
+impl syn::parse::Parse for Segments {
+    fn parse(s: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let offsets = s.parse()?;
+        s.parse::<syn::Token![,]>()?;
+        let rows = s.parse()?;
+        Ok(Self { offsets, rows })
+    }
+}
 struct Axis {
     buffer: syn::Ident,
     rank: usize,
@@ -125,6 +137,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mutability = reference.mutability;
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
+            let mut segments = None;
             let mut optional = false;
             let mut vector = None;
             let mut full_grid = false;
@@ -133,6 +146,9 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             for attr in &p.attrs {
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
+                }
+                if attr.path().is_ident("segmented") {
+                    segments = Some(attr.parse_args::<Segments>()?);
                 }
                 if attr.path().is_ident("minimum") {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
@@ -154,7 +170,16 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
                 }
             }
-            if full_grid {
+            if let Some(Segments { offsets, rows }) = segments {
+                let unique = mutability.is_some();
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    {
+                        let entries=#offsets.segment_end(__gpu_device,__gpu_n)?;
+                        #rows.validate_indices(__gpu_device,entries,#ident.len(),#unique)?;
+                    }
+                });
+            } else if full_grid {
                 checks.push(quote! {
                     #ident.check(__gpu_device,__gpu_n,true,stringify!(#ident))?;
                     if #ident.dimensions(__gpu_shape.len(),&__gpu_shape)?!=__gpu_shape {

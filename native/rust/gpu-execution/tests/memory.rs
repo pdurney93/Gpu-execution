@@ -8,6 +8,38 @@ use gpu_execution::{
 fn code_mask(i: usize, flag: &[u8], out: &mut [u8]) {
     out[i] = flag[i] ^ 0xa5u8;
 }
+#[gpu_execution::kernel]
+fn partition(
+    i: usize,
+    #[independent(1)] offsets: &[i32],
+    #[independent(1)] rows: &[i32],
+    #[segmented(offsets, rows)] out: &mut [i32],
+) {
+    for slot in offsets[i]..offsets[i + 1] {
+        out[rows[slot as usize] as usize] = i as i32;
+    }
+}
+fn check_partition(d: &Device) -> Result<()> {
+    let mut offsets = d.upload(&[0, 2, 2, 4])?;
+    let mut rows = d.upload(&[2, 0, 1, 3])?;
+    let mut y = d.zeros(4)?;
+    partition(d, 3, &offsets, &rows, &mut y)?;
+    let warm = d.stats();
+    partition(d, 3, &offsets, &rows, &mut y)?;
+    assert_eq!(d.stats().d2h_bytes, warm.d2h_bytes);
+    assert_eq!(y.read()?, [0, 2, 0, 2]);
+    let count = d.stats().dispatches;
+    rows.write(&[2, 0, 1, 2])?;
+    assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
+    rows.write(&[2, 0, 1, 3])?;
+    offsets.write(&[0, 2, 1, 4])?;
+    assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
+    offsets.write(&[0, 2, 4, 5])?;
+    assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
+    assert_eq!(d.stats().dispatches, count);
+    assert_eq!(y.read()?, [0, 2, 0, 2]);
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
     let mut a = d.empty::<f64>(1031)?;
     a.fill(-2.)?;
@@ -65,6 +97,7 @@ fn exercise(d: &Device) -> Result<()> {
         assert_eq!(stats.d2h_bytes, (1033 + 5) * 8 + 4);
     }
     eprintln!("byte storage and arithmetic available {}", d.supports_u8());
+    check_partition(d)?;
     if d.supports_u8() {
         let flags = [0u8, 1, 255, 3, 4, 129, 87];
         let input = d.upload(&flags)?;

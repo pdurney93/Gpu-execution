@@ -232,7 +232,7 @@ pub struct Buffer<T: Element> {
     storage: Storage<T>,
     recycle: bool,
     shape: Vec<usize>,
-    index_cache: std::sync::Mutex<Option<(usize, usize, bool)>>,
+    index_cache: std::sync::Mutex<memory::IndexValidation>,
 }
 
 impl<T: Element> Buffer<T> {

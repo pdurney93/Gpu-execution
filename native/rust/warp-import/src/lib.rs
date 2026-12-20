@@ -316,6 +316,8 @@ struct Compiler<'a> {
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
     row_aliases: HashMap<String, String>,
+    segment_locals: HashMap<String, (usize, rows::Segment)>,
+    segmented: HashMap<String, rows::Segment>,
     bypass: Option<String>,
     exclude: Option<String>,
     single_precision: bool,
@@ -639,6 +641,24 @@ impl Compiler<'_> {
                     "vector_input"
                 };
                 format!("{policy}#[{marker}({})] ", arg.width)
+            } else if let Some(plan) = self.segmented.get(&arg.name) {
+                if self.packed.contains_key(&arg.name)
+                    || self.tables.contains_key(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || self.spans.contains_key(&arg.name)
+                    || self.linear.contains(&arg.name)
+                    || arg.uniform
+                    || reduction
+                    || self.writes.contains(&plan.offsets)
+                    || self.writes.contains(&plan.rows)
+                {
+                    return Err(
+                        "a segment requires immutable offsets and rows with a single mapping"
+                            .into(),
+                    );
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                format!("#[segmented(v_{},v_{})] ", plan.offsets, plan.rows)
             } else if self.linear.contains(&arg.name) {
                 if self.packed.contains_key(&arg.name)
                     || self.tables.contains_key(&arg.name)

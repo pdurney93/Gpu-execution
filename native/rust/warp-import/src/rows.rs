@@ -34,7 +34,97 @@ fn condition(e: &Expr) -> Option<&str> {
     ident(&a.value)
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Segment {
+    pub offsets: String,
+    pub rows: String,
+}
 impl Compiler<'_> {
+    // One thread owns [offsets[i],offsets[i+1]). The first statement
+    // binds the row ID. Freeze it for this lexical loop only.
+    pub(super) fn segment(
+        &self,
+        bounds: &[Expr],
+        index: &str,
+        body: &[Stmt],
+    ) -> Option<(String, usize, Segment)> {
+        let [tid] = self.indices.as_slice() else {
+            return None;
+        };
+        let [Expr::Subscript(a), Expr::Subscript(b)] = bounds else {
+            return None;
+        };
+        let offsets = self.reference(&a.value)?;
+        if self.reference(&b.value)? != offsets || ident(&a.slice) != Some(tid.as_str()) {
+            return None;
+        }
+        let Expr::BinOp(end) = b.slice.as_ref() else {
+            return None;
+        };
+        if end.op != ast::Operator::Add
+            || ident(&end.left) != Some(tid.as_str())
+            || symbols::integer(&end.right) != Some(1)
+        {
+            return None;
+        }
+        let Stmt::Assign(set) = body.first()? else {
+            return None;
+        };
+        let [target] = set.targets.as_slice() else {
+            return None;
+        };
+        let key = ident(target)?;
+        if self.locals.contains_key(key) || self.params.contains(key) || key == index {
+            return None;
+        }
+        let Expr::Subscript(slot) = set.value.as_ref() else {
+            return None;
+        };
+        if ident(&slot.slice) != Some(index) {
+            return None;
+        }
+        let rows = self.reference(&slot.value)?;
+        for name in [&offsets, &rows] {
+            if self.arrays.get(name) != Some(&"i32")
+                || self.ranks.get(name) != Some(&1)
+                || self.vectors.contains_key(name)
+            {
+                return None;
+            }
+        }
+        Some((
+            key.into(),
+            target.start().to_usize(),
+            Segment { offsets, rows },
+        ))
+    }
+
+    pub(super) fn segment_access(
+        &mut self,
+        name: &str,
+        index: &Expr,
+        write: bool,
+    ) -> Result<Option<String>> {
+        let Some(id) = ident(index) else {
+            return Ok(None);
+        };
+        let Some((_, plan)) = self.segment_locals.get(id) else {
+            return Ok(None);
+        };
+        if self.locals.get(id) != Some(&"i32") {
+            return Err("undefined segment row".into());
+        }
+        if let Some(previous) = self.segmented.insert(name.into(), plan.clone()) {
+            if previous != *plan {
+                return Err("incompatible segmented indexing".into());
+            }
+        }
+        self.indexed.insert(name.into());
+        if write {
+            self.writes.insert(name.into());
+        }
+        Ok(Some(format!("v_{name}[v_{id} as usize]")))
+    }
     // A local bound once to rows[tid] preserves the same injectivity
     // requirement as the inline expression. Never infer this from a name.
     pub(super) fn row_source(&self, expr: &Expr) -> Option<String> {

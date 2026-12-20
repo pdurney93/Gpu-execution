@@ -44,6 +44,11 @@ impl Compiler<'_> {
         for item in items(target) {
             if let Some(name) = ident(item) {
                 self.row_aliases.remove(name);
+                if let Some((position, _)) = self.segment_locals.get(name) {
+                    if item.start().to_usize() != *position {
+                        return Err("cannot modify a segment row".into());
+                    }
+                }
             }
         }
         let component = matches!(target,Expr::Subscript(s) if matches!(ident(&s.value),Some(id) if self.products.contains_key(id)));
@@ -226,6 +231,9 @@ impl Compiler<'_> {
             }
         }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if let Some(code) = self.segment_access(name, &s.slice, write)? {
+                return Ok((code, ty));
+            }
             if (write || self.packed.contains_key(name))
                 && ident(&s.slice).is_some()
                 && self.use_rows(name, &s.slice)?
@@ -743,7 +751,17 @@ impl Compiler<'_> {
                 }
             }
         }
+        let segment = self.segment(bounds, index, &f.body);
+        if let Some((key, position, plan)) = &segment {
+            self.segment_locals
+                .insert(key.clone(), (*position, plan.clone()));
+            self.params.insert(index.into());
+        }
         let body = self.loop_body(&f.body)?;
+        if let Some((key, _, _)) = segment {
+            self.segment_locals.remove(&key);
+            self.params.remove(index);
+        }
         self.fixed.remove(index);
         self.locals = previous;
         self.iterators.remove(index);

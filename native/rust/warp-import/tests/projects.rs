@@ -575,6 +575,54 @@ launch(routing.begin_supply,5,old_q,routed,ceiling,data(np.arange(5)/8.),wp.floa
 assert np.all(np.isposinf(ceiling.numpy()))
 output["entry_depth"]=routed.previous_stage.numpy().copy()
 output["supply_start"]=exchange.numpy().copy()
+from shanz.coupling.multiresolution import device_supply as routing
+pool=routing.ContactPoolGeometry()
+pool.owner=data([1,2,0,3,3,1,0],wp.int32)
+pool.ground=data([1.,.5,.5,.75,.25,.125,1.5])
+pool.center=data([.125,.25,.125,0.])
+pool.conductance=data([.5,.02,.25,.0625,2.,1.,.005])
+pool.relative=data([1.,.75,.5,.5,.25,1.,.125])
+pool.enabled=data([1,1,1,1,1,0,1],wp.uint8)
+pool.top_half=wp.float64(.25)
+pool.datum=wp.float64(.25)
+off=np.array([0,2,3,6,7],dtype=np.int32)
+perm=np.array([1,5,2,6,4,0,3],dtype=np.int32)
+partition=np.zeros(7)
+partition[perm]=[.25,.75,1.,.125,.75,.125,1.]
+entry=data([[.5,0.,0.],[.25,.25,0.],[.5,0.,0.],[.375,0.,0.]],wp.vec3d)
+final_q=data([[.375,.5,0.],[.25,0.,0.],[.0,0.,0.],[.25,0.,0.]],wp.vec3d)
+for shared in [0,1]:
+    allocation=routing.RoutedSupply()
+    allocation.stage=zeros(4)
+    allocation.limited=wp.zeros(4,dtype=wp.int32,device=dev)
+    allocation.available=zeros(4)
+    volumes=zeros(7)
+    heads=zeros(7)
+    failure=wp.zeros(1,dtype=wp.int32,device=dev)
+    uptake=zeros(4)
+    capacity=zeros(7)
+    inputs=[entry,final_q,zeros(4),data([.125,0.,.0625,.125]),data([1.,0.,.25,.625]),
+            data([.03125,0.,0.,.125]),data([.5,0.,.125,.125]),wp.float64(2.),wp.float64(.00001),
+            wp.float64(1.e-10),1,data(off,wp.int32),data(perm,wp.int32),data(partition),allocation,
+            data(np.full(4,5.)),uptake,heads,volumes,failure,shared,pool,data([.25,0.,.25,.75]),wp.float64(1.),capacity]
+    launch(routing.routed_contact_supply,4,*inputs)
+    assert failure.numpy()[0]==0
+    np.testing.assert_allclose(np.add.reduceat(volumes.numpy()[perm],off[:-1]),allocation.available.numpy(),
+                               atol=1.e-15,rtol=1.e-14)
+    for label,field in [("volumes",volumes),("head",heads),("surface_in",uptake),("limited",allocation.limited),
+                        ("stage",allocation.stage),("available",allocation.available),("capacity",capacity)]:
+        output["supply_"+label+str(shared)]=field.numpy().copy()
+    if report and shared:
+        for pos,bad in [(11,[0,2,1,6,7]),(11,[0,2,3,6,8]),(12,[1,5,2,6,4,0,5]),(12,[1,5,2,6,4,0,7])]:
+            invalid=list(inputs)
+            invalid[pos]=data(bad,wp.int32)
+            before=wp.device_stats(dev)
+            try:
+                launch(routing.routed_contact_supply,4,*invalid)
+            except ValueError:
+                assert wp.device_stats(dev)["dispatches"]==before["dispatches"]
+            else:
+                raise AssertionError("invalid contact partition accepted")
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)

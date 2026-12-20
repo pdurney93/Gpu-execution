@@ -539,3 +539,20 @@ including 0, 127 and 255 survived NumPy input, masking, fill, bitwise
 XOR, device copy and readback. The non-word-multiple size checks
 alignment handling. Kernels requiring bytes fail explicitly on
 adapters missing 8-bit arithmetic or storage.
+
+## Segmented contact routing
+
+At `41a3fe0`, CPU builds reached 284/463 DarcyWarp, 176/365
+RichardsWarp, 219/529 FloodWarp and 15/31 SHANZ (694/1,388),
+with the RichardsWarp and FloodWarp package roots set. All four built.
+The next addition recognizes segmented access through monotonically
+increasing offsets and a row-ID list. Checks include empty segments,
+endpoints, output bounds, and unique destinations for every write.
+Validation is cached until a map changes. A warm test confirmed no
+repeat readback, and invalid maps failed before dispatch.
+
+SHANZ routed contact supply across seven contacts and four surface
+cells conserved the available amount per cell. Both pooling modes
+passed, including an inactive byte flag and withdrawal-limited cells.
+All 14 arrays matched Warp CPU exactly on Rust CPU and Mesa. This
+test covers the exchange kernels, not a complete coupled solve.

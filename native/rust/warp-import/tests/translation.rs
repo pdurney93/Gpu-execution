@@ -380,3 +380,29 @@ def apply(a:wp.array(dtype=wp.float64)):
     assert!(warp_import::audit_path_with_roots(&path, code, None, repeated.to_str()).is_err());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn segmented_writes_require_an_immutable_partition() {
+    let code = r#"
+@wp.kernel
+def fill(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),data:wp.array(dtype=int)):
+    i=wp.tid()
+    for j in range(offsets[i],offsets[i+1]):
+        cell=ids[j]
+        data[cell]=i
+"#;
+    assert!(translate(code, "fill")
+        .unwrap()
+        .rust
+        .contains("#[segmented("));
+    for bad in [
+        code.replace("i+1", "i+2"),
+        code.replace("ids[j]", "ids[i+j]"),
+        code.replace("        data[cell]", "        cell+=1\n        data[cell]"),
+        format!("{code}    offsets[i]=0\n"),
+        format!("{code}    ids[i]=0\n"),
+        format!("{code}    data[i]=0\n"),
+    ] {
+        assert!(translate(&bad, "fill").is_err());
+    }
+}

@@ -186,6 +186,7 @@ impl<'a> Compiler<'a> {
             spans,
             single,
             packed,
+            segmented,
             lengths,
             optional,
             direct
