@@ -112,6 +112,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut args = vec![];
     let mut host = vec![];
     let mut cpu_batch = None;
+    let mut tile_width = None;
     let mut gpu = vec![];
     let mut checks = vec![];
     let mut output_checks = vec![];
@@ -431,6 +432,18 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut dimension = None;
             let mut batch = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("tile_width") {
+                    if ordered
+                        || indices.len() != 1
+                        || tile_width.replace(ident.clone()).is_some()
+                        || !matches!(&*ty, Type::Path(t) if t.path.is_ident("i32"))
+                    {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected one i32 lane count on a 1D tile kernel",
+                        ));
+                    }
+                }
                 if attr.path().is_ident("cpu_batch") {
                     let width = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     if !ordered
@@ -596,18 +609,33 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         quote!()
     };
     let cpu_step = cpu_batch.unwrap_or(1usize);
+    // Tile launches receive the full logical extent. All read-only inputs
+    // (including gather tables) are checked against it before shadowing
+    // the shape with the number of complete, non-overlapping groups.
+    let validation = if let Some(width) = tile_width {
+        quote! {
+            if #width<=0 || !__gpu_n.is_multiple_of(#width as usize){
+                return Err("launch must contain complete logical tiles".into());
+            }
+            #(#checks)*
+            let __gpu_n=__gpu_n/(#width as usize);
+            let __gpu_shape=[__gpu_n];
+            #(#output_checks)*
+        }
+    } else {
+        quote! {#(#output_checks)* #(#checks)*}
+    };
     Ok(quote! {
         #(#attrs)*
         #[allow(clippy::too_many_arguments)]
         #vis fn #name(__gpu_device: &::gpu_execution::Device, __gpu_dim: #dim_type, #(#args),*) -> ::gpu_execution::Result<()> {
             let __gpu_shape = #shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
-            if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             __gpu_device.require(#double,#bindings)?;
             if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
-            #(#output_checks)*
-            #(#checks)*
+            #validation
+            if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             #(#invalidate)*
             #accel
             #[allow(clippy::too_many_arguments)]

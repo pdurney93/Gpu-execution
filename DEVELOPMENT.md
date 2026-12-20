@@ -816,3 +816,14 @@ snapshot reads across partial CPU batches. Five ownership tests,
 20 translation tests and the extension tests on Rust CPU and lavapipe
 passed. The extension test covers a five-item group, a partial group,
 a skipped item and a mutable control observed at worker entry.
+
+### Logical tile extents after 1e54ec6
+
+Reproduced the standalone panic on input element 4 of a 128-item
+launch with tile width 32 and four stored values. The common Rust
+launcher checks logical inputs and maps first and validates reduced
+outputs before submitting either backend. The importer test passed
+on Rust CPU and lavapipe, covering short inputs, short outputs,
+bad last-row indices, overflowing extents and valid duplicate reads.
+Invalid calls left the output sentinels unchanged. Model-specific
+data-dependent neighbour validity remains the caller's responsibility.

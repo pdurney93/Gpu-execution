@@ -159,6 +159,46 @@ fn run(d: &Device) -> Result<()> {
     assert!(extrema(d, 7, &inputs, &mut low, &mut high, 4).is_err());
     assert!(extrema(d, 8, &inputs, &mut low, &mut high, 0).is_err());
     assert!(extrema(d, 8, &inputs, &mut low, &mut high, -1).is_err());
+
+    let tiny = d.upload(&[1., 2., 3., 4.])?;
+    let mut minima = d.upload(&[-40.; 4])?;
+    let mut maxima = d.upload(&[-50.; 4])?;
+    let before = d.stats().dispatches;
+    let error = extrema(d, 128, &tiny, &mut minima, &mut maxima, 32).unwrap_err();
+    assert!(error.to_string().contains("src"), "{error}");
+    assert_eq!(before, d.stats().dispatches);
+    assert_eq!(minima.read()?, [-40.; 4]);
+    assert_eq!(maxima.read()?, [-50.; 4]);
+    let all = d.upload(&[1.; 128])?;
+    assert!(extrema(d, 128, &all, &mut minima, &mut high, 32).is_err());
+    assert_eq!(minima.read()?, [-40.; 4]);
+    assert!(extrema(
+        d,
+        i32::MAX as usize + 1,
+        &tiny,
+        &mut minima,
+        &mut maxima,
+        32
+    )
+    .is_err());
+    extrema(d, 128, &all, &mut minima, &mut maxima, 32)?;
+    assert_eq!(minima.read()?, [1.; 4]);
+    assert_eq!(maxima.read()?, [1.; 4]);
+    let mut bins = d.upload(&[11., 12.])?;
+    for invalid in [
+        vec![0, 1],
+        vec![1, 1, 0, 1, 0, 1, 2, 4],
+        vec![1, 1, 1, 1, 0, 1, 2, -1],
+    ] {
+        let ids = d.upload(&invalid)?;
+        let previous = d.stats().dispatches;
+        assert!(fold_rows(d, 8, &tiny, &ids, &mut bins, 4).is_err());
+        assert_eq!(previous, d.stats().dispatches);
+        assert_eq!(bins.read()?, [11., 12.]);
+    }
+    let ids = d.upload(&[3, 2, 3, 2, 1, 0, 0, 1])?;
+    fold_rows(d, 8, &tiny, &ids, &mut bins, 4)?;
+    assert_eq!(bins.read()?, [14., 6.]);
     let mut rows = d.upload(&[3, 1])?;
     let mut table = d.zeros::<i32>(8)?;
     table.reshape(&[4, 2])?;
@@ -401,5 +441,20 @@ def moments(x:wp.array(dtype=wp.float64),stats:wp.array(dtype=wp.float64)):
     wp.atomic_add(stats,1,x[i])
     wp.atomic_max(stats,2,x[i])
     wp.atomic_min(stats,LOW,x[i])
+"#
+);
+
+warp_source!(
+    fold_rows,
+    r#"
+@wp.kernel
+def fold_rows(values:wp.array(dtype=wp.float64),rows:wp.array(dtype=wp.int32),out:wp.array(dtype=wp.float64),width:int):
+    i=wp.tid()
+    group=i//width
+    v=values[rows[i]]
+    if width==1:
+        out[group]=v
+    else:
+        wp.tile_store(out,wp.tile_sum(wp.tile(v)),offset=group)
 "#
 );

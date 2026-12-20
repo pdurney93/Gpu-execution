@@ -1126,6 +1126,9 @@ impl Compiler<'_> {
                     String::new()
                 };
                 let mut checks = prefix;
+                if self.tile_width.as_ref() == Some(&arg.name) {
+                    checks.push_str("#[tile_width] ");
+                }
                 if let Some(n) = self.index_limits.get(&arg.name) {
                     checks.push_str(&format!("#[index_limit({n})] "));
                 }
@@ -1145,7 +1148,7 @@ impl Compiler<'_> {
             signature.push("#[ordered_target] #[minimum(1)] v___gpu_error:&mut [i32]".into());
             name = format!("__checked_{name}");
         }
-        let wrapper = self.tile_width.is_some() || !self.reductions.is_empty();
+        let wrapper = !self.reductions.is_empty();
         let kernel_name = if !wrapper {
             name.clone()
         } else {
