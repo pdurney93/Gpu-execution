@@ -2525,3 +2525,20 @@ and two CPU fusion tests passed. The CLI rejected a Vulkan request.
 The first CPU diagnostic wrapper omitted the Canterbury boundary-policy
 argument. Pass the output directory before sea_precedence for this driver.
 The corrected run reproduced all 70 cycles, heads, residual and budget.
+
+### Adaptive confirmation
+
+An FP64 stencil candidate won calibration but took 12.91 ms against
+10.09 ms generic for a separate three-launch batch. A targeted isolated
+check reversed the result at 7.92 versus 10.31 ms. Confirm short wins
+with a longer synchronized comparison before persisting them. Only
+repeatable built-in cases that cleared both existing screens are eligible.
+Keep single-launch trials unchanged, cap growth at four times the
+original count and validate each result. Reject incomplete searches.
+
+Fresh llvmpipe calibration took 51.00 s for 557 configurations in
+111 classes. The longer check ran 35 times and restored the generic
+plan four times. Forty-one classes selected other schedules. The large
+FP64 stencil kept the generic plan. No numerical mismatches occurred.
+The corrected CPU diagnostic script completed all three scale cases
+and reported exact fields and histories separately.

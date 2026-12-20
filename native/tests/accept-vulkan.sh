@@ -68,7 +68,8 @@ if $calibrate; then
       (.result.comparisons | length > 0) and all(.result.comparisons[]; .max_abs_error == 0)' \
         "$out/benchmark.json" >/dev/null
     jq -r -f native/tests/benchmark-table.jq "$out/benchmark.json" > "$out/kernel-times.tsv"
-    jq '.result | {elapsed_s, budget_exhausted, reused, skipped_memory, rejected, calibrated:(.trials|length)}' \
+    jq '.result | {elapsed_s, budget_exhausted, reused, skipped_memory, rejected,
+        extended_confirmations, reverted, calibrated:(.trials|length)}' \
         "$out/calibration.json"
 fi
 cargo build --locked "${flags[@]}" -p gpu-execution --features vulkan --example benchmark --example registers

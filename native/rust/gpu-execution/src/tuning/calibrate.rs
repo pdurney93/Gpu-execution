@@ -120,6 +120,8 @@ pub struct Calibration {
     pub reused: usize,
     pub skipped_memory: usize,
     pub rejected: usize,
+    pub extended_confirmations: usize,
+    pub reverted: usize,
     pub trials: Vec<Choice>,
 }
 #[derive(Debug, Serialize)]
@@ -244,12 +246,28 @@ fn score(t: &Timing, reps: usize) -> f64 {
     t.estimated_uncontended_s.unwrap_or(t.wall_s) / reps as f64
 }
 
+/// Only the built-in idempotent workloads run more than once per trial.
+/// Keep the original count for custom kernels, atomic writes, graph state
+/// and batches long enough to resolve a scheduling interruption.
+fn confirmation_repeats(reps: usize, seconds: f64) -> Option<usize> {
+    let mut count = reps;
+    if reps <= 1 {
+        return None;
+    }
+    while count < reps.saturating_mul(4) && (count as f64) * seconds < 0.012 {
+        count = count.checked_mul(2)?;
+    }
+    (count > reps).then_some(count)
+}
+
 struct Search<'a> {
     device: &'a Device,
     hardware: &'a Hardware,
     options: &'a Options,
     start: Instant,
     rejected: usize,
+    extended_confirmations: usize,
+    reverted: usize,
 }
 impl Search<'_> {
     fn expired(&self) -> bool {
@@ -335,6 +353,29 @@ impl Search<'_> {
                 .ok_or("generic confirmation failed")?;
             best.baseline_s = baseline.min(confirm);
             best.selected_s = best.selected_s.max(follow.unwrap_or(f64::INFINITY));
+            if best.selected_s < best.baseline_s * 0.95 {
+                if let Some(more) = confirmation_repeats(reps, best.selected_s) {
+                    // The two short windows agreed. Check that the gain
+                    // survives amortizing synchronization over a longer
+                    // batch with the generic strategy submitted first.
+                    if self.expired() {
+                        return Ok(None);
+                    }
+                    best.baseline_s = self
+                        .timed(trial, expected, more)?
+                        .ok_or("extended generic confirmation failed")?;
+                    if self.expired() {
+                        return Ok(None);
+                    }
+                    d.set_strategy(Some(best.strategy))?;
+                    best.selected_s = self.timed(trial, expected, more)?.unwrap_or(f64::INFINITY);
+                    d.set_strategy(Some(Strategy::default()))?;
+                    self.extended_confirmations += 1;
+                    if best.selected_s >= best.baseline_s * 0.95 {
+                        self.reverted += 1;
+                    }
+                }
+            }
             if best.selected_s >= best.baseline_s * 0.95 {
                 best.strategy = Strategy::default();
                 best.selected_s = best.baseline_s;
@@ -429,6 +470,8 @@ impl Device {
             options,
             start,
             rejected: 0,
+            extended_confirmations: 0,
+            reverted: 0,
         };
         let mut trials = vec![];
         let mut reused = std::collections::BTreeSet::new();
@@ -484,6 +527,8 @@ impl Device {
             reused: reused.len(),
             skipped_memory,
             rejected: search.rejected,
+            extended_confirmations: search.extended_confirmations,
+            reverted: search.reverted,
             trials,
         })
     }
@@ -535,6 +580,8 @@ impl Device {
             options,
             start,
             rejected: 0,
+            extended_confirmations: 0,
+            reverted: 0,
         };
         if let Some(choice) = search.search(&mut sample, &expected, key, workers, 1)? {
             let trace = record.lock().map_err(|_| "invalid calibration trace")?;
@@ -640,4 +687,16 @@ pub fn devices() -> Vec<Adapter> {
         devices.push(entry);
     }
     devices
+}
+
+#[cfg(test)]
+mod tests {
+    use super::confirmation_repeats;
+    #[test]
+    fn extend_only_short_repeatable_windows() {
+        assert_eq!(confirmation_repeats(1, 0.0001), None);
+        assert_eq!(confirmation_repeats(3, 0.005), None);
+        assert_eq!(confirmation_repeats(3, 0.0025), Some(6));
+        assert_eq!(confirmation_repeats(16, 0.0001), Some(64));
+    }
 }

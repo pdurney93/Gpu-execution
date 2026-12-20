@@ -57,7 +57,14 @@ Checked programs keep their validation and instruction schedules.
 Candidate runs include synchronization. The Rust reference and generic
 path must agree. A candidate must reproduce all observed finite results
 bit for bit. The search confirms substantial improvements in reverse
-order and keeps the generic plan on close calls. A family win is a
+order and keeps the generic plan on close calls. If both comparisons
+favor a candidate but the faster batch takes under 12 ms, repeatable
+built-in workloads get one longer confirmation, up to four times the
+original batch size. Both paths must still match the CPU and the
+candidate must retain a 5% margin. Calibration reports the number of
+these checks in `extended_confirmations` and how often the generic path
+was restored in `reverted`. Single-run trials keep their call counts.
+A family win is a
 heuristic. Check `adjusted_launches` and measure the actual solver.
 The tuner does not change accuracy, convergence, boundary conditions
 or precision. Shared-memory caching, subgroup arithmetic and occupancy
