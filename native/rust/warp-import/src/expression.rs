@@ -142,7 +142,9 @@ impl Compiler<'_> {
         if self.params.contains(key) {
             // Keep integer and boolean parameters immutable. Their values
             // can be used in launch-time range, stride and switch proofs.
-            if !matches!(self.locals.get(key).copied(), Some("f32" | "f64")) {
+            if !matches!(self.locals.get(key).copied(), Some("f32" | "f64"))
+                && !self.mutable_inputs.contains(key)
+            {
                 return Err("cannot reassign a parameter or thread index".into());
             }
             self.mutable_inputs.insert(key.into());
@@ -178,6 +180,9 @@ impl Compiler<'_> {
                 };
                 i.to_string().parse::<i32>().ok()?
             }
+            Expr::Name(n) if self.literal_args.contains_key(n.id.as_str()) => {
+                return self.literal_args.get(n.id.as_str()).copied()
+            }
             Expr::Name(n) if !self.locals.contains_key(n.id.as_str()) => {
                 *self.constants.get(n.id.as_str())?
             }
@@ -201,7 +206,6 @@ impl Compiler<'_> {
                             .map_err(|_| "invalid shape axis")?;
                         let rank = *self.ranks.get(&name).ok_or("unknown array")?;
                         if axis < rank {
-                            self.indexed.insert(name.clone());
                             if rank == 1 {
                                 self.lengths.insert(name.clone());
                                 if let Some(width) = self.vectors.get(&name) {
@@ -209,6 +213,7 @@ impl Compiler<'_> {
                                 }
                                 return Ok((format!("length_{name}"), "i32"));
                             }
+                            self.indexed.insert(name.clone());
                             self.axes.insert((name.clone(), axis));
                             return Ok((format!("size_{name}_{axis}"), "i32"));
                         }
@@ -296,6 +301,7 @@ impl Compiler<'_> {
         }
         if self.ranks[name] == 1 {
             if let Some(slot) = self.constant_index(&s.slice) {
+                self.require_slot(name, slot);
                 self.slots.entry(name.into()).or_default().insert(slot);
                 if self.guard_read != Some(s.start().to_usize()) {
                     self.unstable.insert((name.into(), slot));
@@ -311,8 +317,9 @@ impl Compiler<'_> {
             }
             if write && self.single {
                 if let Some(var) = ident(&s.slice) {
-                    if let Some(max) = self.clamped.get(var) {
-                        self.slots.entry(name.into()).or_default().insert(*max);
+                    if let Some(&max) = self.clamped.get(var) {
+                        self.require_slot(name, max);
+                        self.slots.entry(name.into()).or_default().insert(max);
                         self.constant_writes.insert(name.into());
                         self.writes.insert(name.into());
                         return Ok((format!("v_{name}[v_{var} as usize]"), ty));
@@ -656,18 +663,28 @@ impl Compiler<'_> {
                         Ok((format!("{t}::min({t}::max({v},{a}),{b})"), t))
                     }
                     (Some(predicate @ ("isfinite" | "isnan" | "isinf")), [x]) => {
+                        if let Some(n) = self.width(x) {
+                            let (bindings, types) = self.bind_product(x, n)?;
+                            let mut components = Vec::new();
+                            for (i, ty) in types.into_iter().enumerate() {
+                                components.push(classify(
+                                    predicate,
+                                    &format!("__gpu_tuple_{i}"),
+                                    ty,
+                                )?);
+                            }
+                            let join = if predicate == "isfinite" {
+                                " && "
+                            } else {
+                                " || "
+                            };
+                            return Ok((
+                                format!("{{{bindings} {} }}", components.join(join)),
+                                "bool",
+                            ));
+                        }
                         let (v, t) = self.expr(x)?;
-                        let max = match t {
-                            "f32" => "3.4028235e38f32",
-                            "f64" => "1.7976931348623157e308f64",
-                            _ => return Err("expected floating point argument".into()),
-                        };
-                        let test = match predicate {
-                            "isnan" => format!("({v}).is_nan()"),
-                            "isinf" => format!("(({v}).abs() > {max})"),
-                            _ => format!("(({v}).abs() <= {max})"),
-                        };
-                        Ok((test, "bool"))
+                        Ok((classify(predicate, &v, t)?, "bool"))
                     }
                     (Some("dot"), [x, y]) => self.inner_product(x, Some(y), false),
                     (Some(method @ ("length" | "length_sq")), [x]) => {
@@ -778,7 +795,10 @@ impl Compiler<'_> {
             let name = ident(stride).ok_or("expected a positive integer parameter as step")?;
             if self.locals.get(name) == Some(&"i32") && self.ones.contains(name) {
                 // A portable host-width intrinsic resolved to one.
-            } else if self.locals.get(name) == Some(&"i32") && self.params.contains(name) {
+            } else if self.depth == 0
+                && self.locals.get(name) == Some(&"i32")
+                && self.params.contains(name)
+            {
                 self.positive.insert(name.into());
                 step = Some(name);
             } else {
@@ -869,4 +889,17 @@ fn mask_guard(e: &Expr, op: BoolOp) -> Option<&str> {
         return None;
     }
     ident(&a.value)
+}
+
+fn classify(predicate: &str, v: &str, t: Ty) -> Result<String> {
+    let max = match t {
+        "f32" => "3.4028235e38f32",
+        "f64" => "1.7976931348623157e308f64",
+        _ => return Err("expected floating point argument".into()),
+    };
+    Ok(match predicate {
+        "isnan" => format!("({v}).is_nan()"),
+        "isinf" => format!("(({v}).abs() > {max})"),
+        _ => format!("(({v}).abs() <= {max})"),
+    })
 }

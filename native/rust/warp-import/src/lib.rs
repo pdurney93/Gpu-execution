@@ -375,6 +375,9 @@ struct Compiler<'a> {
     tables: HashMap<String, rows::Table>,
     column_tables: HashMap<String, rows::ColumnTable>,
     fixed: HashMap<String, usize>,
+    literal_args: HashMap<String, usize>,
+    guarded_lengths: HashMap<String, usize>,
+    required_lengths: HashMap<String, usize>,
     row: Option<(String, String)>,
     vectors: HashMap<String, usize>,
     full_grid: HashSet<String>,
@@ -563,8 +566,18 @@ impl Compiler<'_> {
                 arg.ty = "i32";
             }
         }
+        let mut prelude = String::new();
+        // A uniform early exit can precede the optional active-index lookup.
+        // Evaluate it before touching a potentially empty map.
+        while let Some(Stmt::If(guard)) = stmts.first() {
+            if !guard.orelse.is_empty() || !matches!(guard.body.as_slice(), [Stmt::Return(_)]) {
+                break;
+            }
+            prelude.push_str(&self.statements(&stmts[..1])?);
+            stmts = &stmts[1..];
+        }
         if let Some((alias, consumed)) = self.optional_rows(stmts) {
-            body.push_str(&alias);
+            prelude.push_str(&alias);
             stmts = &stmts[consumed..];
         }
         self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
@@ -574,6 +587,7 @@ impl Compiler<'_> {
         };
         body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
+        body.push_str(&prelude);
         body.push_str(&code);
         for (key, axis) in &self.axes {
             let rank = self.ranks[key];
@@ -591,6 +605,9 @@ impl Compiler<'_> {
             arg.writable = self.writes.contains(&arg.name);
             let reduction = self.reductions.contains_key(&arg.name);
             arg.uniform = self.uniform.contains(&arg.name);
+            if !reduction && self.lengths.contains(&arg.name) {
+                self.indexed.insert(arg.name.clone());
+            }
             let slots = self.slots.get(&arg.name);
             let required = slots
                 .and_then(std::collections::BTreeSet::last)
@@ -660,8 +677,9 @@ impl Compiler<'_> {
                 let mut policy = String::new();
                 if let Some(rows) = self.packed.get(&arg.name) {
                     if self.writes.contains(rows)
-                        || self.direct.contains(&arg.name)
-                        || self.neighbours.contains(&arg.name)
+                        || (arg.writable
+                            && (self.direct.contains(&arg.name)
+                                || self.neighbours.contains(&arg.name)))
                     {
                         return Err("cannot mix mapped vector writes with other indexing".into());
                     }
@@ -671,7 +689,9 @@ impl Compiler<'_> {
                         format!("#[scatter(v_{rows})] ")
                     };
                 }
-                let marker = if arg.writable || self.direct.contains(&arg.name) {
+                let marker = if self.direct.contains(&arg.name)
+                    || arg.writable && !self.packed.contains_key(&arg.name)
+                {
                     "vectors"
                 } else {
                     "vector_input"
@@ -813,8 +833,9 @@ impl Compiler<'_> {
             if self.tile_width.is_some() && self.single && arg.writable {
                 arg.layout = Layout::Shaped { rank: 1 };
             }
+            let required = self.required_lengths.get(&arg.name).copied().unwrap_or(1);
             if let Some(channels) = self.reductions.get(&arg.name) {
-                if slots.is_some() {
+                if slots.is_some() || self.lengths.contains(&arg.name) {
                     signature.push(format!(
                         "#[minimum({required})] #[independent(1)] v_{}: &[{}]",
                         arg.name, arg.ty
@@ -969,7 +990,10 @@ impl Compiler<'_> {
                     if outer.is_none() {
                         self.branch = self.scalar_test(&test.test);
                     }
+                    let previous = self.guarded_lengths.clone();
+                    self.assume_length(&test.test);
                     let yes = self.statements(&test.body)?;
+                    self.guarded_lengths = previous;
                     let branch = std::mem::replace(&mut self.branch, outer.clone());
                     if let Some(slot) = inserted {
                         self.nonnegative.remove(&slot);

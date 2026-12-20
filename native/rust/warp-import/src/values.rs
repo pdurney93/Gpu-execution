@@ -383,6 +383,33 @@ impl Compiler<'_> {
         op: Option<ast::Operator>,
     ) -> Result<Option<String>> {
         let width = self.width(value);
+        if width.is_none() && matches!(op, Some(ast::Operator::Mult | ast::Operator::Div)) {
+            if let Expr::Subscript(s) = target {
+                if let Some(name) = self.reference(&s.value) {
+                    if let Some(&n) = self.vectors.get(&name) {
+                        let index = self.vector_index(&name, &s.slice, true)?;
+                        let (scale, t) = self.expr(value)?;
+                        if !matches!(t, "f32" | "f64") || self.arrays[&name] != t {
+                            return Err("expected matching vector scale".into());
+                        }
+                        let update = if op == Some(ast::Operator::Mult) {
+                            "*="
+                        } else {
+                            "/="
+                        };
+                        let mut code =
+                            format!("{{let __gpu_scale={scale};let __gpu_at=({index})*{n}i32;\n");
+                        for j in 0..n {
+                            code.push_str(&format!(
+                                "v_{name}[(__gpu_at+{j}i32) as usize]{update}__gpu_scale;\n"
+                            ));
+                        }
+                        code.push('}');
+                        return Ok(Some(code));
+                    }
+                }
+            }
+        }
         let assign = match op {
             None => "=",
             Some(_) if width.is_none() => return Ok(None),

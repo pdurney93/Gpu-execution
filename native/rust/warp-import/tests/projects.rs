@@ -655,6 +655,31 @@ def fv2_reconstruction():
             if scenario:
                 assert not np.any(np.delete(check,selected,axis=0))
             output[f"fv2_slope_{direction}_{scenario}"]=check
+        from floodwarp import fv1_plus_kernels as midpoint
+        for fused in (False,True):
+            ctrl=np.zeros(20 if scenario==1 else 18)
+            ctrl[2]=.02
+            ctrl[17]=10.
+            state=data(ctrl)
+            out=wp.zeros(n,dtype=wp.vec3d,device=dev)
+            inv_mid=zeros(n)
+            fallback=wp.zeros(n,dtype=wp.uint8,device=dev)
+            flow=[q,out,inv,inv_mid,sx,sy,active,fallback,state,
+                  wp.float64(1.25),wp.float64(.875),wp.float64(9.81),eps,wp.float64(.45),int(scenario==2)]
+            if fused:
+                launch(midpoint.slopes_predict,count,*flow,flags,bed,nx,ny,2,tx,ty,1,metrics,rows)
+            else:
+                launch(midpoint.predict,count,*flow,nx,metrics,rows)
+            assert np.any(out.numpy()) and np.any(inv_mid.numpy())
+            if scenario==1:
+                assert np.all(state.numpy()[18:]>0)
+            else:
+                assert 0<state.numpy()[17]<10.
+            for label,field in (("midpoint",out),("reciprocal",inv_mid),("fallback",fallback),("cfl",state),("x",sx),("y",sy)):
+                output[f"predict_{scenario}_{int(fused)}_{label}"]=field.numpy().copy()
+        flux=data(np.column_stack((h,-.25*h,h*.5)),wp.vec3d)
+        launch(recon.limit_faces,count,flux,data(np.linspace(.2,.8,n)),active,nx-1,ny,0,rows)
+        output[f"limited_{scenario}"]=flux.numpy()
 fv2_reconstruction()
 
 from richardswarp import _heat_tvd as heat, _heat_geometry as thermal
@@ -842,6 +867,7 @@ fn cross_project_sequence() {
         fw.join("floodwarp/full_swe_kernels.py"),
         fw.join("floodwarp/fv1_cfl.py"),
         fw.join("floodwarp/fv2_kernels.py"),
+        fw.join("floodwarp/fv1_plus_kernels.py"),
         fw.join("floodwarp/static_fv1_kernels.py"),
         fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),

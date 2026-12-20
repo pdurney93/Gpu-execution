@@ -139,6 +139,30 @@ pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
     }
 }
 
+// A helper can change an integer copy. Do not propagate a proof about
+// the caller's argument to an expression using the changed local value.
+fn assigns_integer(stmts: &[Stmt], name: &str) -> bool {
+    for statement in stmts {
+        match statement {
+            Stmt::Assign(a) => {
+                for t in &a.targets {
+                    if ident(t) == Some(name) {
+                        return true;
+                    }
+                }
+            }
+            Stmt::AugAssign(a) if ident(&a.target) == Some(name) => return true,
+            Stmt::If(b) if assigns_integer(&b.body, name) || assigns_integer(&b.orelse, name) => {
+                return true
+            }
+            Stmt::For(b) if assigns_integer(&b.body, name) => return true,
+            Stmt::While(b) if assigns_integer(&b.body, name) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
 enum Operand<'a> {
     Scalar(String, Ty, Option<usize>),
     Vector(Vec<String>, Ty),
@@ -187,6 +211,8 @@ impl<'a> Compiler<'a> {
             ranks,
             vectors,
             uniform,
+            guarded_lengths,
+            required_lengths,
             slots,
             constant_writes,
             unstable,
@@ -396,6 +422,11 @@ impl<'a> Compiler<'a> {
             match input {
                 Operand::Scalar(_, ty, axis) => {
                     inner.locals.insert(key.into(), *ty);
+                    if *ty == "i32" && assigns_integer(&f.body, key) {
+                        inner.mutable_inputs.insert(key.into());
+                        block.push_str(&format!("let v_{key}=argument_{i};\n"));
+                        continue;
+                    }
                     let actual = if i < call.args.len() {
                         &call.args[i]
                     } else {
@@ -404,7 +435,15 @@ impl<'a> Compiler<'a> {
                     if let Some(rows) = self.row_source(actual) {
                         inner.row_aliases.insert(key.into(), rows);
                     }
+                    if let Some(n) = self.constant_index(actual) {
+                        inner.literal_args.insert(key.into(), n);
+                    }
                     if let Some(id) = ident(actual) {
+                        if let Some((local, map)) = &self.row {
+                            if id == local {
+                                inner.row = Some((key.into(), map.clone()));
+                            }
+                        }
                         if let Some(bound) = self.fixed.get(id) {
                             inner.fixed.insert(key.into(), *bound);
                         }

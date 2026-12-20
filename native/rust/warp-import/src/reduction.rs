@@ -67,6 +67,9 @@ impl Compiler<'_> {
                 };
                 i.to_string().parse::<i32>().ok()
             }
+            Expr::Name(name) if self.literal_args.contains_key(name.id.as_str()) => {
+                Some(self.literal_args[name.id.as_str()] as i32)
+            }
             Expr::Name(name) if !self.locals.contains_key(name.id.as_str()) => {
                 self.constants.get(name.id.as_str()).copied()
             }
@@ -114,6 +117,7 @@ impl Compiler<'_> {
             code.push_str(&format!("{{let __gpu_bin={index};\n"));
         }
         for slot in first..=last {
+            self.require_slot(id, slot);
             let address = (id.to_string(), slot);
             if !self.stable_addition(&address, c, value) {
                 self.unstable.insert(address);
@@ -225,10 +229,10 @@ impl Compiler<'_> {
             };
             parameters.push_str(&format!(",v_{id}:{parameter}"));
             if let Some(channels) = self.reductions.get(id) {
-                if self.slots.contains_key(id) {
+                if self.slots.contains_key(id) || self.lengths.contains(id) {
                     args.push_str(&format!(", v_{id}"));
                 }
-                let required = channels.keys().next_back().unwrap() + 1;
+                let required = self.required_lengths.get(id).copied().unwrap_or(1);
                 check.push_str(&format!(
                     "v_{id}.check(device,{required},false,\"{id}\")?;\n"
                 ));
@@ -237,7 +241,12 @@ impl Compiler<'_> {
                         "let mut tmp_{slot}_{id}=device.scratch_empty::<{ty}>(n)?;\n"
                     ));
                     args.push_str(&format!(", &mut tmp_{slot}_{id}"));
-                    finish.push_str(&format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n"));
+                    let fold=format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n");
+                    if slot >= required {
+                        finish.push_str(&format!("if v_{id}.len()>{slot} {{{fold}}}\n"));
+                    } else {
+                        finish.push_str(&fold);
+                    }
                 }
             } else {
                 args.push_str(&format!(", v_{id}"));

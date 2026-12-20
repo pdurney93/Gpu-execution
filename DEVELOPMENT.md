@@ -716,3 +716,14 @@ Vulkan recorded no additional allocation, transfer or synchronization
 in that launch. Both targets passed the NumPy, copy and fill checks.
 CPU type changes copy bytes into aligned storage. Simultaneous
 incompatible read-only layouts on one buffer remain unsupported.
+
+### Hancock midpoint after ec9ec1a
+
+Compile finite, infinite and NaN predicates across vector components,
+in-place scaling of checked mapped vectors, integer argument copies in
+helpers and reductions whose slots exist only at selected control
+array lengths. The fused and separate original FloodWarp predictors
+and face limiter now run alongside slope and inverse reconstruction.
+All 46 arrays in three dense, packed and mixed predictor cases matched
+Warp CPU exactly on Rust CPU. Lavapipe maximum absolute error was
+5.56e-17. This exercises midpoint prediction and limiting in isolation.

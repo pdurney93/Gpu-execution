@@ -209,3 +209,53 @@ impl Compiler<'_> {
         }
     }
 }
+
+// A branch on a one-dimensional length can prove that an optional
+// counter exists. Keep this proof lexical, including across helper calls.
+impl Compiler<'_> {
+    pub(super) fn assume_length(&mut self, test: &Expr) {
+        if let Expr::BoolOp(and) = test {
+            if and.op == ast::BoolOp::And {
+                for expr in &and.values {
+                    self.assume_length(expr);
+                }
+            }
+            return;
+        }
+        let Expr::Compare(c) = test else {
+            return;
+        };
+        let Expr::Subscript(shape) = &*c.left else {
+            return;
+        };
+        let Expr::Attribute(a) = &*shape.value else {
+            return;
+        };
+        if a.attr.as_str() != "shape" || self.constant_index(&shape.slice) != Some(0) {
+            return;
+        }
+        let Some(name) = self.reference(&a.value) else {
+            return;
+        };
+        if self.ranks.get(&name) != Some(&1) {
+            return;
+        }
+        let Some(n) = self.constant_index(&c.comparators[0]) else {
+            return;
+        };
+        let length = match c.ops.as_slice() {
+            [ast::CmpOp::Eq | ast::CmpOp::GtE] => n,
+            [ast::CmpOp::Gt] => n + 1,
+            [ast::CmpOp::NotEq] if n == 0 => 1,
+            _ => return,
+        };
+        let bound = self.guarded_lengths.entry(name).or_default();
+        *bound = (*bound).max(length);
+    }
+    pub(super) fn require_slot(&mut self, name: &str, slot: usize) {
+        if slot >= self.guarded_lengths.get(name).copied().unwrap_or_default() {
+            let min = self.required_lengths.entry(name.into()).or_default();
+            *min = (*min).max(slot + 1);
+        }
+    }
+}

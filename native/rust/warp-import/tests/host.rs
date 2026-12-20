@@ -82,6 +82,17 @@ def consult(box:ext.Box,i:int):
 def scale_one(gain:wp.float64,amount:wp.float64):
     gain+=amount
     return gain
+@wp.func
+def update_max(state:wp.array(dtype=wp.float64),index:int,amount:wp.float64):
+    wp.atomic_max(state,index,amount)
+@wp.kernel
+def summarize_vector(values:wp.array(dtype=wp.vec3d),result:wp.array(dtype=int),state:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    x=values[i]
+    result[i]=int(wp.isfinite(x))+2*int(wp.isnan(x))+4*int(wp.isinf(x))
+    if state.shape[0]==3:
+        update_max(state,2,wp.float64(i))
+    wp.atomic_add(state,0,wp.float64(1.))
 @wp.kernel
 def store_pair(a:wp.array(dtype=wp.vec2i)):
     i=wp.tid()
@@ -338,6 +349,13 @@ wp.launch(nested,2,inputs=[scratch])
 np.testing.assert_array_equal(scratch.numpy(),[[2.,3.],[-2.,4.]])
 wp.copy(pairs,rotated,dest_offset=1,count=1)
 np.testing.assert_array_equal(pairs.numpy(),[[1.,2.],[-2.,1.]])
+v=wp.array([[0.,1.,2.],[np.nan,3.,4.],[1.,-np.inf,2.],[1.,np.inf,np.nan]],dtype=wp.vec3d)
+for length in (1,2,3):
+    state_short=wp.zeros(length,dtype=wp.float64)
+    classification=wp.zeros(4,dtype=wp.int32)
+    wp.launch(summarize_vector,4,inputs=[v,classification,state_short])
+    np.testing.assert_array_equal(classification.numpy(),[1,2,4,6])
+    np.testing.assert_array_equal(state_short.numpy(),[4.,0.,3.][:length])
 aliased=wp.zeros(61,dtype=wp.float64)
 original_view=aliased.numpy()
 before=wp.device_stats()
