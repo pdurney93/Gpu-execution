@@ -2319,3 +2319,14 @@ trial and reproduced the uninterrupted continuation after restart.
 The partially full circular link exercised acos. All 91 arrays and step
 records matched Warp CPU on Rust CPU and differed by at most 6.21e-25
 on Mesa. Final residual was 4.44e-16. Tile scheduling remains separate.
+
+### Production acceptance checks
+
+Fixed a shadowed group name that skipped the mixed-resolution SHANZ
+schedule and correction assertions. Both supply paths matched Warp CPU
+through both exchange directions, with 25 fields exact on Rust CPU and
+maximum difference 1.33e-23 on Mesa. The three coupled controls share
+one freshly built registry. The packed reference now initializes Warp
+before synchronization. Included packed FGMRES and terrain flow tests in
+the hardware suite. Both passed on CPU and Mesa, including graph restart
+and the 393-layer line solve.

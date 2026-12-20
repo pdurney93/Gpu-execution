@@ -2,7 +2,12 @@
 //! Execute intact external coupled scenarios. Observe the model returned
 //! by the original case factory to compare paired state after each test.
 mod common;
-use std::{env, fs, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+};
 const DRIVER: &str = r#"
 from host_timing import Measurement
 import collections,importlib.util,json,os,sys,time
@@ -69,10 +74,10 @@ def snapshot():
         fields[name]=np.asarray(state[name]).copy()
     fields["surface"]=model.surface.get_conservative_state().copy()
     fields["pressure"]=model.richards.system.state.pressure.numpy().copy()
-    for group in ("arrays","temporal","forcing"):
-        for key,value in (state["native"][group] or {}).items():
+    for section in ("arrays","temporal","forcing"):
+        for key,value in (state["native"][section] or {}).items():
             if isinstance(value,np.ndarray):
-                fields[group+"."+key]=value.copy()
+                fields[section+"."+key]=value.copy()
     for key in ("inward","outward","inward_compensation","outward_compensation"):
         fields["exchange."+key]=getattr(model,key).numpy().copy()
     if group=="mixed":
@@ -81,6 +86,7 @@ def snapshot():
         for i,row in enumerate(model.records):
             fields[f"interval.{i}.steps"]=np.asarray(row["native_dts_days"])
         assert fields["pressure"].size==2 and fields["surface"].shape[:2]==(1,1)
+        assert all(x>0. for x in (model.infiltration_m3.item(),model.exfiltration_m3.item()))
     return fields
 
 def compare(data,scenario):
@@ -92,7 +98,10 @@ def compare(data,scenario):
         for key,x in data.items():
             y=oracle[key]
             assert x.shape==y.shape and x.dtype==y.dtype,key
-            if x.dtype.kind=="f":
+            if key.startswith("interval."):
+                assert np.isfinite(x).all() and np.isfinite(y).all(),key
+                np.testing.assert_array_equal(x,y,err_msg=key)
+            elif x.dtype.kind=="f":
                 assert np.isfinite(x).all() and np.isfinite(y).all(),key
                 np.testing.assert_allclose(x,y,rtol=1.e-13,atol=1.e-14,err_msg=key,equal_nan=False)
                 errors[key]=float(np.max(np.abs(x-y),initial=0.))
@@ -197,7 +206,42 @@ fn verify(group: &str) {
     let output = fs::canonicalize(output).unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
-    let extension = output.join(format!("{group}-extension"));
+    // All three controls use the same immutable registry. Only share it
+    // inside this test process, never by trusting a pre-existing file.
+    static EXTENSION: OnceLock<PathBuf> = OnceLock::new();
+    let extension =
+        EXTENSION.get_or_init(|| build_extension(&output, &sh, &rw, &fw, backend, group));
+    let mut labels = vec!["reference", "cpu"];
+    if device != "cpu" {
+        labels.push(device.as_str());
+    }
+    for label in labels {
+        let (python, selected, paths) = if label == "reference" {
+            ("WARP_REFERENCE_PYTHON", "cpu", vec![&sh, &rw, &fw])
+        } else {
+            ("WARP_TEST_PYTHON", label, vec![extension, &sh, &rw, &fw])
+        };
+        let status = Command::new(env::var_os(python).unwrap())
+            .args(["-B", "-c", DRIVER, selected, label, group])
+            .env("GPU_EXECUTION_DEVICE", selected)
+            .env("PYTHONPATH", common::python_path(paths))
+            .env("SHANZ_SUITE", sh.join("tests/coupling/test_fv1_native.py"))
+            .current_dir(&output)
+            .status()
+            .unwrap();
+        assert!(status.success(), "coupled scenarios failed for {label}");
+    }
+}
+
+fn build_extension(
+    output: &Path,
+    sh: &Path,
+    rw: &Path,
+    fw: &Path,
+    backend: &str,
+    group: &str,
+) -> PathBuf {
+    let extension = output.join("coupled-extension");
     let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
     let surface = fw.join("floodwarp");
     let soil = rw.join("richardswarp");
@@ -214,7 +258,11 @@ fn verify(group: &str) {
         .env("WARP_FLOAT", "f64")
         .env("WARP_ORDERED", "0")
         .env("WARP_CHECKED", "1");
-    if group != "column" {
+    if group != "column"
+        || interface
+            .join("coupling/multiresolution/device_supply.py")
+            .is_file()
+    {
         for file in ["device_supply", "device_acceptance"] {
             build
                 .arg("--also")
@@ -254,24 +302,5 @@ fn verify(group: &str) {
         build.arg("--release");
     }
     assert!(build.status().unwrap().success());
-    let mut labels = vec!["reference", "cpu"];
-    if device != "cpu" {
-        labels.push(device.as_str());
-    }
-    for label in labels {
-        let (python, selected, paths) = if label == "reference" {
-            ("WARP_REFERENCE_PYTHON", "cpu", vec![&sh, &rw, &fw])
-        } else {
-            ("WARP_TEST_PYTHON", label, vec![&extension, &sh, &rw, &fw])
-        };
-        let status = Command::new(env::var_os(python).unwrap())
-            .args(["-B", "-c", DRIVER, selected, label, group])
-            .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", common::python_path(paths))
-            .env("SHANZ_SUITE", sh.join("tests/coupling/test_fv1_native.py"))
-            .current_dir(&output)
-            .status()
-            .unwrap();
-        assert!(status.success(), "coupled scenarios failed for {label}");
-    }
+    extension
 }

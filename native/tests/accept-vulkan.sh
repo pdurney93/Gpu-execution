@@ -123,7 +123,7 @@ if $models; then
     export WARP_IMPORT_ROOTS="$RICHARDSWARP_ROOT/richardswarp:$FLOODWARP_ROOT/src/floodwarp:$SHANZ_ROOT/shanz"
     export WARP_COUPLED_WARMUP=1
     cargo test --locked "${flags[@]}" -p warp-import --test flood --test production --test fgmres \
-        --test history --test transport --test newton --test coupled \
+        --test history --test packed --test flow --test transport --test newton --test coupled \
         -- --ignored --nocapture --test-threads=1 2>&1 | tee "$out/models.log"
     # Keep reference paths separate from the compiled extension. Execute both
     # candidates even if just one comparison fails, retaining the failed report.

@@ -14,6 +14,7 @@ from DARCY_WARP_PACKAGE.validation.npf662_benchmark_cases import generate_case,m
 dev,mode=sys.argv[1:]
 converted=mode!="reference"
 assert hasattr(wp,"device_stats")==converted
+wp.init()
 
 def create_case(name):
     if name.startswith("dry"):
