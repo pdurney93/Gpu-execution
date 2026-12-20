@@ -1700,3 +1700,29 @@ tuples, columns, integer axes and nested views share the existing device
 gather/scatter path. Negative strides remain unsupported. Extension checks
 passed on Rust CPU and Mesa Vulkan, including writes through a column and
 alternate rows, out-of-range axes and a transposed subview.
+
+### Shared helpers and stream routing
+
+If inline checked translation exceeds the existing 131,072 instruction or
+register budget, retry with shared helper bodies. Specialise by declaration,
+numeric shape, known integer values and exact storage identity. Each worker
+keeps its own caller selector. Static returns are visible to the verifier
+and register allocator. A later call cannot overwrite an earlier result.
+Two routing kernels that exceeded the budget now use 4,029 and 3,819
+instructions with 480 and 472 allocated registers respectively.
+
+Added typed local record vectors, one-time unconditional array field
+binding, scalar power and FP64 vector atomics through checked component
+offsets. A checked rank-one scalar buffer whose length is queried can be
+absent. Its length is zero and any actual access fails before commit.
+Twenty-three-kernel extension checks passed on Rust CPU and Mesa Vulkan
+including an eight-level call tree, conflicting writes, null output and
+1,031 workers each submitting twelve FP64 additions across seven rows.
+
+The original DarcyWarp stream history test now runs 38 distinct kernels,
+with individual, contiguous, split and restored steps. All 36 observed
+arrays agreed with Warp 1.17 CPU at the original absolute 1e-9 tolerance.
+Rust CPU was exact (878 standard, 518 checked launches). Mesa software
+Vulkan reached 3.56e-15 maximum absolute error (832 standard, 588 checked).
+Both used zero ordered launches. The routing module translates 12/14 with
+checked execution. A native barrier and a separate sampling kernel remain.

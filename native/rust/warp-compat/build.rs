@@ -137,7 +137,8 @@ fn main() {
                 }
             }
             let nullable = !selectors.is_empty()
-                || ((matches!(a.layout, warp_import::Layout::Optional) && !a.writable)
+                || ((matches!(a.layout, warp_import::Layout::Optional)
+                    && (!a.writable || kernel.checked))
                     || (kernel.checked && a.field.is_some()))
                     && a.rank == 1
                     && a.width == 1

@@ -39,6 +39,7 @@ fn operator(op: Operator, ty: Ty) -> Result<Code> {
         (Sub, "f64" | "f32") => Code::SUB,
         (Mult, "f64" | "f32") => Code::MUL,
         (Div, "f64" | "f32") => Code::DIV,
+        (Pow, "f64" | "f32") => Code::POW,
         _ => return Err(format!("unsupported {ty} arithmetic {op:?}")),
     })
 }

@@ -247,6 +247,129 @@ def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
     y[i]=total
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
+const RECORDS: &str = r#"
+import warp as wp
+Wide=wp.types.vector(length=7,dtype=wp.float64)
+@wp.struct
+class Request:
+    data:wp.array(dtype=wp.vec3d)
+    components:Wide
+@wp.func
+def read_vector(entry:Request,i:int):
+    v=entry.data[i]
+    return wp.vec3d(v[0]**wp.float64(2.),v[1]+entry.components[6],v[2])
+@wp.kernel
+def group_channels(data:wp.array(dtype=wp.vec3d),idx:wp.array(dtype=int),out:wp.array(dtype=wp.vec3d),unsafe:int):
+    i=wp.tid()
+    request=Request()
+    request.data=data
+    request.components[6]=wp.float64(1.)
+    v=read_vector(request,i)
+    dest=idx[i]
+    for k in range(4):
+        wp.atomic_add(out,dest,v)
+    if unsafe!=0 and i==0:
+        out[dest]=v
+
+@wp.kernel
+def optional_result(index:wp.array(dtype=int),value:wp.array(dtype=wp.float64),extra:wp.array(dtype=wp.float64),force:int):
+    i=wp.tid()
+    j=index[i]+1-1
+    value[j]=wp.float64(i)
+    if extra.shape[0]>0 or force!=0:
+        extra[j]=wp.float64(i+3)
+
+@wp.func
+def tree0(x:wp.float64,table:wp.array(dtype=wp.float64),kind:int):
+    if kind==1:
+        return x+table[0]
+    if x<wp.float64(0.):
+        return -x+table[1]
+    return x-table[1]
+"#;
+
+// A small source with an exponentially large inline expansion. Each
+// caller needs three distinct return snapshots, including across a loop.
+fn shared_source() -> String {
+    use std::fmt::Write;
+    let mut source = String::from(RECORDS);
+    for k in 1..=8 {
+        let prev = k - 1;
+        writeln!(source,r#"
+@wp.func
+def tree{k}(x:wp.float64,table:wp.array(dtype=wp.float64),kind:int):
+    return tree{prev}(x,table,kind)+tree{prev}(x+wp.float64(2.),table,kind)-tree{prev}(x-wp.float64(1.),table,kind)
+"#).unwrap();
+    }
+    source.push_str(r#"
+@wp.kernel
+def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float64),index:wp.array(dtype=int),result:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    v=wp.float64(i-4)
+    for k in range(2):
+        v=tree8(v,left,0)-tree8(v,right,1)
+    result[index[i]+1-1]=v
+"#);
+    source
+}
+const VERIFY_RECORDS: &str = r#"
+assert group_channels.execution_mode=="checked_parallel"
+n=1031
+channels=np.arange(3*n,dtype=np.float64).reshape(n,3)%17-8.
+indices=np.arange(n,dtype=np.int32)%7
+orig=np.arange(21,dtype=np.float64).reshape(7,3)-7.
+expected=orig.copy()
+values=channels.copy()
+values[:,0]**=2
+values[:,1]+=1.
+np.add.at(expected,indices,values*4.)
+u=wp.array(channels,dtype=wp.vec3d)
+idx=wp.array(indices,dtype=int)
+out=wp.array(orig.copy(),dtype=wp.vec3d)
+wp.launch(group_channels,n,inputs=[u,idx,out,0])
+np.testing.assert_array_equal(out.numpy(),expected)
+for bad,mixed in [(idx,1),(wp.array(np.where(indices==4,7,indices),dtype=int),0)]:
+    try:
+        wp.launch(group_channels,n,inputs=[u,bad,out,mixed])
+        raise AssertionError("invalid channel write")
+    except (ValueError,RuntimeError):
+        pass
+    np.testing.assert_array_equal(out.numpy(),expected)
+
+ids=wp.array([2,1,0],dtype=int)
+value=wp.zeros(3,dtype=wp.float64)
+extra=wp.zeros(3,dtype=wp.float64)
+assert optional_result.execution_mode=="checked_parallel"
+wp.launch(optional_result,3,inputs=[ids,value,None,0])
+np.testing.assert_array_equal(value.numpy(),[2,1,0])
+wp.launch(optional_result,3,inputs=[ids,value,extra,0])
+np.testing.assert_array_equal(extra.numpy(),[5,4,3])
+value.zero_()
+try:
+    wp.launch(optional_result,3,inputs=[ids,value,None,1])
+    raise AssertionError("unguarded null write")
+except (ValueError,RuntimeError):
+    pass
+np.testing.assert_array_equal(value.numpy(),[0,0,0])
+
+def tree(depth,x,t,mode):
+    if depth==0:
+        if mode:
+            return x+t[0]
+        return np.where(x<0.,-x+t[1],x-t[1])
+    return tree(depth-1,x,t,mode)+tree(depth-1,x+2.,t,mode)-tree(depth-1,x-1.,t,mode)
+assert repeated_calls.execution_mode=="checked_parallel"
+left=np.array([2.,-3.])
+right=np.array([4.,6.])
+v=np.arange(9,dtype=np.float64)-4.
+for k in range(2):
+    v=tree(8,v,left,0)-tree(8,v,right,1)
+index=wp.array(np.arange(8,-1,-1,dtype=np.int32))
+result=wp.zeros(9,dtype=wp.float64)
+wp.launch(repeated_calls,9,inputs=[wp.array(left),wp.array(right),index,result])
+np.testing.assert_array_equal(result.numpy(),v[::-1])
+"#;
+
 const REDUCTIONS: &str = r#"
 # A paired width-one program takes no collective, even on a GPU.
 samples=wp.array([1.,3.,-4.,6.],dtype=wp.float64)
@@ -637,6 +760,45 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
         assert!(translate(&changed, Some("1")).is_err(), "{changed}");
     }
 }
+fn record(source: &str) -> warp_import::Result<warp_import::Translation> {
+    let report = warp_import::audit_modes(
+        Path::new("tests/checked.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )?;
+    warp_import::select(report.findings, "group_channels")
+}
+
+#[test]
+fn local_array_members_require_one_unconditional_typed_binding() {
+    assert!(record(RECORDS).unwrap().checked);
+    for change in [
+        "",
+        "if i>0:\n        request.data=data",
+        "request.data=idx",
+        "request.data=data\n    request.data=out",
+        "for p in range(2):\n        request.data=data",
+    ] {
+        let invalid = RECORDS.replace("request.data=data", change);
+        assert!(record(&invalid).is_err(), "{change}");
+    }
+    for (before, after) in [
+        ("wp.atomic_add(out,dest,v)", "wp.atomic_add(out,dest,v[0])"),
+        (
+            "    data:wp.array(dtype=wp.vec3d)",
+            "    data:wp.array2d(dtype=wp.vec3d)",
+        ),
+        ("v=read_vector(request,i)", "v=read_vector(request,i)[0]"),
+    ] {
+        let invalid = RECORDS.replace(before, after);
+        assert_ne!(invalid, RECORDS);
+        assert!(record(&invalid).is_err(), "{after}");
+    }
+}
+
 #[test]
 fn conditional_locals_require_the_same_unchanged_predicate() {
     let src = SOURCE.replace(
@@ -663,7 +825,12 @@ fn dynamic_records_and_rollback() {
     fs::create_dir(&dir).unwrap();
     let script = dir.join("case.py");
     let ext = dir.join("ext");
-    fs::write(&script, format!("{SOURCE}\n{DRIVER}\n{REDUCTIONS}")).unwrap();
+    let programs = shared_source();
+    fs::write(
+        &script,
+        format!("{SOURCE}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"),
+    )
+    .unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_warp-import"))

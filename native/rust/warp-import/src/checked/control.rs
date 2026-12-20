@@ -4,6 +4,32 @@
 //! used after the join if it dominates all remaining paths.
 use super::*;
 impl Frame<'_> {
+    // Local record array members are references to existing bindings.
+    // Form aliases once, in unconditional code, never on just one branch
+    // or across an iteration boundary. Numeric members remain values.
+    fn bind_array(&mut self, target: &Expr, source: Array) -> Result<()> {
+        let Expr::Attribute(attr) = target else {
+            return Err("only local record fields can bind arrays".into());
+        };
+        let root = ident(&attr.value).ok_or("expected a local record")?;
+        if self.nesting != 1 || !self.defined.contains(root) {
+            return Err("array fields require an unconditional binding".into());
+        }
+        let Some(Value::Object(_, fields)) = self.locals.get_mut(root) else {
+            return Err("expected a local record".into());
+        };
+        let member = fields
+            .get_mut(attr.attr.as_str())
+            .ok_or("unknown array field")?;
+        let Value::Unbound(shape, rank) = member else {
+            return Err("array field is already bound or has a different type".into());
+        };
+        if *shape != Shape::vector(source.ty, source.width) || *rank != source.rank {
+            return Err("incompatible local array field".into());
+        }
+        *member = Value::Array(source);
+        Ok(())
+    }
     fn forget(&mut self, body: &[Stmt]) {
         let effects = flow::Effects::of(body);
         for (key, v) in &mut self.locals {
@@ -39,7 +65,10 @@ impl Builder {
         Ok(value)
     }
     fn save<'a>(&mut self, s: &mut Frame<'a>, target: &Expr, v: &Value<'a>) -> Result<()> {
-        if matches!(v, Value::Void | Value::Array(_)) {
+        if let Value::Array(source) = v {
+            return s.bind_array(target, *source);
+        }
+        if matches!(v, Value::Void | Value::Unbound(..)) {
             return Err("array aliases and void assignments are unsupported".into());
         }
         if let Expr::Tuple(t) = target {
@@ -184,6 +213,12 @@ impl Builder {
         Ok(())
     }
     fn block<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
+        s.nesting += 1;
+        let result = self.statements(s, stmts);
+        s.nesting -= 1;
+        result
+    }
+    fn statements<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
         let mut facts = guards::Facts::<()>::default();
         for stmt in stmts {
             self.limit()?;

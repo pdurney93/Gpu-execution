@@ -11,6 +11,7 @@ mod control;
 mod expression;
 mod memory;
 mod numeric;
+mod outline;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shape {
@@ -81,6 +82,7 @@ struct Array {
 enum Value<'a> {
     Number(Number),
     Array(Array),
+    Unbound(Shape, u32),
     Object(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Tuple(Vec<Self>),
     Void,
@@ -138,9 +140,11 @@ struct Frame<'a> {
     effects: flow::Effects,
     locals: BTreeMap<String, Value<'a>>,
     defined: HashSet<String>,
+    nesting: usize,
     result: Option<Value<'a>>,
     exits: Vec<usize>,
     loops: Vec<Loop>,
+    routines: Vec<outline::Routine<'a>>,
 }
 #[derive(Default)]
 struct Loop {
@@ -155,9 +159,11 @@ impl<'a> Frame<'a> {
             effects: flow::Effects::of(body),
             locals: BTreeMap::new(),
             defined: HashSet::new(),
+            nesting: 0,
             result: None,
             exits: vec![],
             loops: vec![],
+            routines: vec![],
         }
     }
     fn local(&mut self, name: &str, v: Value<'a>) {
@@ -167,6 +173,7 @@ impl<'a> Frame<'a> {
 }
 #[derive(Default)]
 struct Builder {
+    share: bool,
     rank: usize,
     instructions: Vec<Instruction>,
     constants: Vec<f64>,
@@ -276,6 +283,7 @@ impl Builder {
                 Value::Tuple(result)
             }
             Value::Array(a) => Value::Array(*a),
+            Value::Unbound(shape, rank) => Value::Unbound(*shape, *rank),
             Value::Void => Value::Void,
         })
     }
@@ -294,6 +302,7 @@ impl Builder {
                     self.assign(x, y)?;
                 }
             }
+            (Value::Array(a), Value::Array(b)) if a.slot == b.slot => {}
             (Value::Void, Value::Void) => {}
             _ => return Err("incompatible value or storage rebinding".into()),
         }
@@ -401,7 +410,19 @@ impl Builder {
             &self.storage,
         )?;
         let mut bindings = String::new();
-        for (a, layout) in args.iter_mut().zip(&self.storage) {
+        let mut queried = HashSet::new();
+        for inst in &self.instructions {
+            if inst.code == Code::SIZE && inst.right == 0 {
+                queried.insert(inst.left as usize);
+            }
+        }
+        for (slot, (a, layout)) in args.iter_mut().zip(&self.storage).enumerate() {
+            // A null optional argument behaves as a zero-length binding.
+            // Every actual load, store and atomic in checked mode still
+            // passes through per-axis bounds checks and staged commit.
+            if a.rank == 1 && a.width == 1 && queried.contains(&slot) {
+                a.layout = Layout::Optional;
+            }
             let id = &a.name;
             a.writable = layout.access != Access::Input;
             let binding = match layout.access {
@@ -443,14 +464,31 @@ pub(super) fn compile<'a>(
     compiler: &Compiler<'a>,
     f: &ast::StmtFunctionDef,
     name: String,
+    args: Vec<Argument>,
+) -> Result<Translation> {
+    let mut b = Builder::default();
+    let result = lower(compiler, f, name.clone(), args.clone(), &mut b);
+    if b.limit().is_err() {
+        // Only the largest kernels pay the cost of shared return paths.
+        drop(b);
+        let mut shared = Builder {
+            share: true,
+            ..Default::default()
+        };
+        return lower(compiler, f, name, args, &mut shared);
+    }
+    result
+}
+fn lower<'a>(
+    compiler: &Compiler<'a>,
+    f: &'a ast::StmtFunctionDef,
+    name: String,
     mut args: Vec<Argument>,
+    b: &mut Builder,
 ) -> Result<Translation> {
     let rank = compiler.indices.len();
-    let mut b = Builder {
-        rank,
-        alias: compiler.alias,
-        ..Default::default()
-    };
+    b.rank = rank;
+    b.alias = compiler.alias;
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
     let mut parameters = vec![];
     for formal in &f.args.args {
@@ -484,6 +522,7 @@ pub(super) fn compile<'a>(
         return Err("kernel cannot return a value".into());
     }
     b.emit(Code::END, 0, 0, 0);
+    b.link_returns(scope.routines)?;
     b.prune(&mut args)?;
     let rust = b.render(&name, &mut args)?;
     Ok(Translation {

@@ -14,6 +14,11 @@ fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Op
                         cols: 3,
                     };
             }
+            if let Some(key) = ident(annotation) {
+                if let Some((count, kind)) = module.constructors.get(key) {
+                    return n.shape == Shape::vector(kind, *count as u32);
+                }
+            }
             let Ok(ty) = dtype(annotation, alias, &module.types) else {
                 return false;
             };
@@ -151,6 +156,12 @@ impl Builder {
             };
             return Ok(Value::Number(number));
         }
+        if self.share {
+            return match self.shared_call(s, child, f, values) {
+                Err(e) => Err(format!("{name} -> {e}")),
+                Ok(value) => Ok(value),
+            };
+        }
         for (arg, v) in f.args.args.iter().zip(values) {
             let key = arg.def.arg.as_str();
             // Read-only values can share registers. Caller mutations are
@@ -192,13 +203,33 @@ impl Builder {
                 return Err("unsupported record default".into());
             }
             let key = ident(&field.target).ok_or("invalid record member")?;
-            let ty = dtype(&field.annotation, self.alias, &module.types)?;
+            if let Some(name) = ident(&field.annotation) {
+                if let Some(&(count, ty)) = module.constructors.get(name) {
+                    fields.insert(
+                        key.into(),
+                        Value::Number(self.zero(Shape::vector(ty, count as u32))),
+                    );
+                    continue;
+                }
+            }
+            let (ty, rank) = parameter(&field.annotation, self.alias, &module.types)?;
+            if !matches!(
+                ty,
+                "f64" | "f32" | "i32" | "u8" | "u16" | "i16" | "u32" | "bool"
+            ) && vector(ty).is_none()
+            {
+                return Err("unsupported local record field".into());
+            }
             let shape = match vector(ty) {
                 Some((n, t)) => Shape::vector(t, n as u32),
                 None if ty != "i64" => Shape::scalar(ty),
                 _ => return Err("unsupported local record field".into()),
             };
-            fields.insert(key.into(), Value::Number(self.zero(shape)));
+            if rank == 0 {
+                fields.insert(key.into(), Value::Number(self.zero(shape)));
+            } else {
+                fields.insert(key.into(), Value::Unbound(shape, rank as u32));
+            }
         }
         Ok(Value::Object(class, fields))
     }

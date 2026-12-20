@@ -172,7 +172,7 @@ pub fn verify(
                         LOAD => b < registers && layout.access != Access::AtomicI32,
                         STORE => b < registers && layout.access == Access::Update,
                         F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
-                            b < registers && layout.access == Access::Update && layout.width == 1
+                            b < registers && layout.access == Access::Update
                         }
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
