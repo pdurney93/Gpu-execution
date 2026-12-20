@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Double precision transcendental operations for imported kernels.
+//! GLSL.std.450 Exp, Log and Pow take 16/32-bit operands. Use ordinary
+//! host libm on the CPU and a fully FP64 range reduction on the device.
+//! CubeCL resolves the expansion module in the type namespace.
+#[inline]
+pub fn log64(x: f64) -> f64 {
+    x.ln()
+}
+#[inline]
+pub fn log2_64(x: f64) -> f64 {
+    x.log2()
+}
+#[inline]
+pub fn exp64(x: f64) -> f64 {
+    x.exp()
+}
+#[inline]
+pub fn pow64(x: f64, y: f64) -> f64 {
+    x.powf(y)
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+#[allow(clippy::approx_constant)]
+mod expanded {
+    use cubecl::prelude::*;
+
+    // Scale by exact powers of two. Bound the loops even with a non-IEEE
+    // implementation of denormals or a nonfinite input.
+    #[cube]
+    pub fn normal_log(x: f64, base_two: bool) -> f64 {
+        let mut result = x;
+        if x == 0.0f64 {
+            result = f64::NEG_INFINITY;
+        } else if x < 0.0f64 {
+            result = f64::NAN;
+        } else if x > 0.0f64 && x <= 1.7976931348623157e308f64 {
+            let mut m = x;
+            let mut e = 0.0f64;
+            while m >= 65536.0f64 {
+                m *= 0.0000152587890625f64;
+                e += 16.0f64;
+            }
+            while m < 0.0000152587890625f64 && e > -1088.0f64 {
+                m *= 65536.0f64;
+                e -= 16.0f64;
+            }
+            while m > 1.4142135623730951f64 {
+                m *= 0.5f64;
+                e += 1.0f64;
+            }
+            while m < 0.7071067811865476f64 && e > -1088.0f64 {
+                m *= 2.0f64;
+                e -= 1.0f64;
+            }
+            // log(m) = 2 atanh((m-1)/(m+1)). |t| <= 0.171573.
+            let t = (m - 1.0f64) / (m + 1.0f64);
+            let tt = t * t;
+            let mut p = 0.0f64;
+            for i in 0..11 {
+                p = 1.0f64 / (23.0f64 - 2.0f64 * (i as f64)) + tt * p;
+            }
+            let r = 2.0f64 * (t + t * tt * p);
+            if base_two {
+                result = e + r * 1.4426950408889634f64;
+            } else {
+                result = e * 0.6931471803691238f64 + (r + e * 1.9082149292705877e-10f64);
+            }
+        }
+        result
+    }
+
+    #[cube]
+    pub fn log64(x: f64) -> f64 {
+        normal_log(x, false)
+    }
+    #[cube]
+    pub fn log2_64(x: f64) -> f64 {
+        normal_log(x, true)
+    }
+
+    #[cube]
+    pub fn exp64(x: f64) -> f64 {
+        let mut result = x;
+        if x > 709.782712893384f64 {
+            result = f64::INFINITY;
+        } else if x < -745.1332191019411f64 {
+            result = 0.0f64;
+        } else if !x.is_nan() {
+            let n = (x * 1.4426950408889634f64 + 0.5f64).floor();
+            // Split ln(2) leaves enough zero mantissa bits for n*hi to be exact.
+            let r = (x - n * 0.6931471803691238f64) - n * 1.9082149292705877e-10f64;
+            let mut p = 1.0f64;
+            for i in 0..14 {
+                p = 1.0f64 + r * p / (14.0f64 - i as f64);
+            }
+            let mut unit = 2.0f64;
+            if n < 0.0f64 {
+                unit = 0.5f64;
+            }
+            let mut count = n.abs() as i32;
+            // Keep the final squaring representable. Multiplying two
+            // constant factors of 2^512 is folded to infinity by some drivers.
+            while count >= 1024i32 {
+                p *= unit;
+                count -= 1i32;
+            }
+            while count > 0i32 {
+                if count % 2i32 != 0i32 {
+                    p *= unit;
+                }
+                count /= 2i32;
+                if count > 0i32 {
+                    unit *= unit;
+                }
+            }
+            result = p;
+        }
+        result
+    }
+
+    #[cube]
+    pub fn pow64(x: f64, y: f64) -> f64 {
+        let a = x.abs();
+        let mut result = x;
+        if !result.is_nan() {
+            result = f64::NAN;
+        }
+        if y == 0.0f64 || x == 1.0f64 {
+            result = 1.0f64;
+        } else if !x.is_nan() && !y.is_nan() {
+            let integer = y == y.floor();
+            let odd = integer && (0.5f64 * y).floor() != 0.5f64 * y;
+            if y.abs() == f64::INFINITY {
+                if a == 1.0f64 {
+                    result = 1.0f64;
+                } else if (a > 1.0f64 && y > 0.0f64) || (a < 1.0f64 && y < 0.0f64) {
+                    result = f64::INFINITY;
+                } else {
+                    result = 0.0f64;
+                }
+            } else if a == 0.0f64 || a == f64::INFINITY {
+                if (a == 0.0f64 && y > 0.0f64) || (a != 0.0f64 && y < 0.0f64) {
+                    result = 0.0f64;
+                } else {
+                    result = f64::INFINITY;
+                }
+                if odd && (x < 0.0f64 || 1.0f64 / x < 0.0f64) {
+                    result = -result;
+                }
+            } else if x > 0.0f64 || integer {
+                if y == 1.0f64 {
+                    result = a;
+                } else if y == 2.0f64 {
+                    result = a * a;
+                } else if y == -1.0f64 {
+                    result = 1.0f64 / a;
+                } else if y == 0.5f64 {
+                    result = a.sqrt();
+                } else {
+                    result = exp64(y * log64(a));
+                }
+                if x < 0.0f64 && odd {
+                    result = -result;
+                }
+            }
+        }
+        result
+    }
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod log64 {
+    pub use super::expanded::log64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod log2_64 {
+    pub use super::expanded::log2_64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod exp64 {
+    pub use super::expanded::exp64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod pow64 {
+    pub use super::expanded::pow64::*;
+}

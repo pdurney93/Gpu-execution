@@ -349,3 +349,29 @@ no new allocations, transfers or synchronization. The comparison now
 includes 55 original kernels and 69 output arrays, all identical on
 both Rust CPU and Mesa for these inputs. Only directly launched kernels
 count in the trace.
+
+## Portable FP64 math
+
+After `17d9ce3`, four CPU crates built 239, 124, 131 and 11 definitions.
+The standard GLSL extended instructions for logarithm, exponential and
+power have no FP64 signature. The new FP64 shader path scales by powers
+of two, uses an odd series for log and a reduced exponential series.
+The CPU entry points use Rust's native functions. This is approximate
+math. The differential test exercises 279 input pairs, including negative
+bases, signed zeros, infinities, NaNs and exponent limits. It exposed a
+CubeCL boolean comparison lowering failure and early overflow near
+exp(709.78). Both are fixed. Maximum observed relative errors on Mesa for
+log, exp, power and log2 were 1.58e-16, 6.96e-14, 8.22e-15 and 2.19e-16
+respectively. These are sample results, not global bounds. No floating
+point type is narrowed. True subnormal support still depends on the driver.
+
+Added coverage for tuple annotations, pure helper loops and explicit
+boolean comparison control flow. The original RichardsWarp NMPFA material
+base and old storage functions ran for four materials and 11 pressures
+per material. Rust CPU matched the Warp reference. The maximum Mesa
+differences were 2.22e-16 and 5.55e-17 respectively. Saturated values
+also passed the analytic check. The original ParFlow residual assembly
+conserved the signed periodic face fluxes exactly. Both NPF relaxation
+kernels and the initial inlet, correction and repair counter from SFR
+passed on both targets. These test their constituent operations, leaving
+full routing and full Richards solves unverified.

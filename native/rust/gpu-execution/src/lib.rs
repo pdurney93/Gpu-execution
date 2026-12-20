@@ -17,6 +17,7 @@
 //! ```
 
 extern crate self as gpu_execution;
+pub mod math;
 mod memory;
 pub use memory::DeviceStats;
 pub mod reduction;

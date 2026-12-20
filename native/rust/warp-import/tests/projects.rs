@@ -233,6 +233,76 @@ for storage,accum in [(np.float32,np.float32),(np.float32,np.float64),(np.float6
         for metric in ("allocations","h2d_bytes","d2h_bytes","synchronizations"):
             assert before[metric]==after[metric],(metric,before,after)
         np.testing.assert_array_equal(output[label+"dot"],scalar.numpy())
+from richardswarp.fv3d import nmpfa_kernels as material_ops
+from DARCY_WARP_PACKAGE.solvers import npf662_relaxation as relax
+from DARCY_WARP_PACKAGE.physics import sfr_parallel as route
+from richardswarp.parflow.kernels import balance
+
+pressures=np.array([-75.,-5.,-.5,-.02001,-.02,-.01999,-.001,-1.e-8,0.,.1,2.])
+law=np.zeros((4,11),np.float64)
+law[:,0]=[.35,.44,.48,.42]
+law[:,1]=[.03,.04,.05,.1]
+law[:,2]=[.5,1.,2.,4.]
+law[:,3]=[1.3,1.65,2.,2.5]
+law[:,4]=1.-1./law[:,3]
+law[:,6]=[0.,1.e-5,3.e-6,.0001]
+sp=np.tile(pressures,4)
+ids=np.repeat(np.arange(4,dtype=np.int32),pressures.size)
+geo=material_ops.NmpfaGeometry()
+geo.law=data(law)
+geo.material=data(ids,wp.int32)
+geo.material_base=zeros(4)
+state=material_ops.NmpfaState()
+state.pressure_old=data(sp)
+state.water_old=zeros(sp.size)
+launch(material_ops.initialize_material_base,4,geo)
+launch(material_ops.prepare_old_storage,sp.size,geo,state)
+output["material_base"]=geo.material_base.numpy()
+output["old_storage"]=state.water_old.numpy()
+wet=sp>=0
+np.testing.assert_allclose(output["old_storage"][wet],(law[ids,0]+law[ids,6]*sp)[wet],rtol=1.e-14,atol=1.e-15)
+# Periodic incidence pairs have cancelling signed fluxes.
+cells=19
+face_ids=np.arange(1,3*cells+1,dtype=np.int32).reshape(cells,3)
+incidence=np.concatenate((face_ids,-np.roll(face_ids,1,axis=0)),axis=1)
+values=data(rng.integers(-32,33,3*cells)/16.)
+resid=zeros(cells)
+launch(balance,cells,data(incidence,wp.int32),values,zeros(cells),zeros(cells),wp.float64(.125),resid)
+output["residual"]=resid.numpy()
+assert float(output["residual"].sum())==0.
+
+head_values=np.full(cells,.375)
+new_values=np.full(cells,.25)
+new_values[0:3]=[-.5,1.25,.375]
+boundary=np.zeros(cells)
+boundary[-1]=.125
+rev=data(np.ones(cells,dtype=np.int32),wp.int32)
+old_step=data(np.full(cells,.125))
+factor=data(np.ones(cells))
+on=data(np.ones(cells,dtype=np.int32),wp.int32)
+launch(relax.record_accepted_correction,cells,on,on,zeros(cells),data(np.ones(cells)),
+       data(head_values),data(new_values),zeros(cells),data(boundary),old_step,factor,rev,
+       wp.float64(1.e-7),wp.float64(.5),wp.float64(.125),wp.float64(.15))
+step=data(np.full(cells,.25))
+changed=wp.zeros(1,dtype=wp.int32,device=dev)
+launch(relax.relax_oscillating_correction,cells,step,old_step,factor,rev,changed,
+       wp.float64(1.e-7),wp.float64(.5),wp.float64(.15))
+assert changed.numpy()[0]==1
+for name,field in [("previous",old_step),("relaxed",step),("reversing",rev),("factor",factor),("changed",changed)]:
+    output[name]=field.numpy()
+ch=route.ChannelData()
+ch.dt=data([.125])
+ch.upstream=data(rng.integers(0,16,cells)/16.)
+inlet,trial=zeros(cells),zeros(cells)
+count=wp.zeros(1,dtype=wp.int32,device=dev)
+launch(route.initial_chain_inlet,cells,data([1.5]),ch,inlet)
+launch(route.correct_inlets,cells,inlet,data(rng.integers(-40,32,cells)/16.),trial)
+for i in range(3):
+    launch(route.count_fallback,1,count)
+assert count.numpy()[0]==3 and min(trial.numpy())==0.
+output["initial_inlet"]=inlet.numpy()
+output["corrected_inlet"]=trial.numpy()
+output["fallback"]=count.numpy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -277,6 +347,9 @@ fn cross_project_sequence() {
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
         sh.join("shanz/coupling/multiresolution/device_supply.py"),
         rw.join("richardswarp/fv3d/nmpfa_krylov.py"),
+        rw.join("richardswarp/fv3d/nmpfa_kernels.py"),
+        dw.join("DARCY_WARP_PACKAGE/solvers/npf662_relaxation.py"),
+        dw.join("DARCY_WARP_PACKAGE/physics/sfr_parallel.py"),
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_kernels.py"),
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_mixed_kernels.py"),
     ];

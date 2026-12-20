@@ -34,6 +34,8 @@ pub fn returns(stmts: &[Stmt]) -> bool {
     for s in stmts {
         match s {
             Stmt::Return(_) => return true,
+            Stmt::While(w) if returns(&w.body) => return true,
+            Stmt::For(f) if returns(&f.body) => return true,
             Stmt::If(b) if returns(&b.body) || returns(&b.orelse) => return true,
             _ => {}
         }

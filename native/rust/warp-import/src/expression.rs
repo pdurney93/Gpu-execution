@@ -349,6 +349,17 @@ impl Compiler<'_> {
                 } else if t != u {
                     return Err("comparison requires matching types".into());
                 }
+                if t == "bool" {
+                    let test = match c.ops[0] {
+                        CmpOp::Eq => "if first {second} else {!second}",
+                        CmpOp::NotEq => "if first {!second} else {second}",
+                        _ => return Err("boolean ordering is unsupported".into()),
+                    };
+                    return Ok((
+                        format!("{{let first={left};let second={right};{test}}}"),
+                        "bool",
+                    ));
+                }
                 let op = match c.ops[0] {
                     CmpOp::Lt => "<",
                     CmpOp::LtE => "<=",
@@ -487,8 +498,50 @@ impl Compiler<'_> {
                         };
                         Ok((test, "bool"))
                     }
-                    (Some(method @ ("sqrt" | "abs")), [x]) => {
+                    (Some("pow"), [x, y]) => {
+                        let (value, t) = self.expr(x)?;
+                        let (exponent, u) = self.expr(y)?;
+                        if t != u {
+                            return Err("power requires matching floating point types".into());
+                        }
+                        match t {
+                            "f64" => Ok((
+                                format!("::gpu_execution::math::pow64({value},{exponent})"),
+                                t,
+                            )),
+                            "f32" => Ok((format!("({value}).powf({exponent})"), t)),
+                            _ => Err("expected floating point power".into()),
+                        }
+                    }
+                    (Some(method @ ("log" | "log2" | "exp")), [x]) => {
+                        let (value, t) = self.expr(x)?;
+                        match t {
+                            "f64" => {
+                                let function = match method {
+                                    "log" => "log64",
+                                    "log2" => "log2_64",
+                                    _ => "exp64",
+                                };
+                                Ok((format!("::gpu_execution::math::{function}({value})"), t))
+                            }
+                            "f32" => {
+                                if method == "log2" {
+                                    return Ok((
+                                        format!("(({value}).ln()*::std::f32::consts::LOG2_E)"),
+                                        t,
+                                    ));
+                                }
+                                let op = if method == "log" { "ln" } else { method };
+                                Ok((format!("({value}).{op}()"), t))
+                            }
+                            _ => Err("floating point argument required".into()),
+                        }
+                    }
+                    (Some(method @ ("sqrt" | "abs" | "floor" | "ceil")), [x]) => {
                         let (v, t) = self.expr(x)?;
+                        if t == "i32" && method == "abs" {
+                            return Ok((format!("({v}).abs()"), t));
+                        }
                         if !t.starts_with('f') {
                             return Err("floating point operand required".into());
                         }

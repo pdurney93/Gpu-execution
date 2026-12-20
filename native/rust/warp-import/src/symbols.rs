@@ -349,7 +349,27 @@ impl<'a> Compiler<'a> {
         self.swap_access(&mut inner);
         block.push_str(&inner.local_declarations());
         if let Some(r) = &f.returns {
-            if dtype(r, self.alias, &scope.types)? != ty {
+            let declared = if let Some((part, count)) = projection {
+                if let Expr::Subscript(args) = r.as_ref() {
+                    let members = items(&args.slice);
+                    if !matches!(ident(&args.value), Some("tuple" | "Tuple"))
+                        || members.len() != count
+                    {
+                        return Err("invalid tuple return annotation".into());
+                    }
+                    dtype(&members[part], self.alias, &scope.types)?
+                } else {
+                    let (width, element) = vector(dtype(r, self.alias, &scope.types)?)
+                        .ok_or("expected result vector type")?;
+                    if width != count {
+                        return Err("incorrect vector return width".into());
+                    }
+                    element
+                }
+            } else {
+                dtype(r, self.alias, &scope.types)?
+            };
+            if declared != ty {
                 return Err(format!("incorrect return type for helper {name}"));
             }
         }
@@ -372,11 +392,20 @@ impl<'a> Compiler<'a> {
                     };
                     return Ok((format!("{code}{result}"), ty));
                 }
-                Stmt::Assign(a) if a.targets.len() == 1 && ident(&a.targets[0]).is_some() => {
+                Stmt::Assign(a)
+                    if a.targets.len() == 1
+                        && matches!(a.targets[0], Expr::Name(_) | Expr::Tuple(_)) =>
+                {
                     code.push_str(&self.assign(&a.targets[0], &a.value, None)?);
                 }
                 Stmt::AugAssign(a) if ident(&a.target).is_some() => {
                     code.push_str(&self.assign(&a.target, &a.value, Some(a.op))?);
+                }
+                Stmt::For(f) if !values::returns(&f.body) => {
+                    code.push_str(&self.range(f)?);
+                }
+                Stmt::While(w) if !values::returns(&w.body) => {
+                    code.push_str(&self.statements(std::slice::from_ref(stmt))?);
                 }
                 Stmt::If(branch)
                     if !values::returns(&branch.body) && !values::returns(&branch.orelse) =>
