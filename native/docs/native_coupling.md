@@ -55,6 +55,26 @@ Python ABI, platform or device feature set. Use `--features cpu` for a
 CPU-only build and `--release` to enable release optimizations. For
 multiple builds use separate output directories with `--out`.
 
+### Check against live MODFLOW 6
+
+The [optional transient test](../tests/test_native_mf6_gpu.py) runs without
+Warp. Use Python 3.12 with the extension and put the project's pinned
+[MODFLOW 6.6.2 executable](../.github/workflows/rust-cpu.yml) on `PATH`.
+From the checkout run
+
+```bash
+python -m pip install flopy 'pytest>=9'
+DW_TEST_DEVICE=arc python -m pytest -q -rs tests/test_native_mf6_gpu.py
+```
+
+Look for two passes. The test skips if the reference executable, FloPy
+or the extension is missing. It checks the executable digest before use.
+The model has spatial recharge, two fixed-head edges, duplicate well
+entries and two unequal periods with reversed well rates. Both Picard
+and semismooth Newton passed on CPU and software Vulkan at both endpoints.
+The maximum absolute tolerances are 1e-8 m for heads, 1e-7 m³/day for
+storage and fixed-head rates and 1e-12 m³/day for wells and total recharge.
+
 ## Which interfaces are covered
 
 | Consumer or producer | Working interface | Limits |
