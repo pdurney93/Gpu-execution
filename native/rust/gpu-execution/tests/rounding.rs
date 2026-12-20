@@ -48,8 +48,72 @@ def roundtrip(x:wp.array(dtype=wp.float64), out:wp.array(dtype=wp.float64)):
 "#
 );
 
+warp_source!(
+    cancellation,
+    r#"
+@wp.func
+def recovered(x:wp.float64):
+    rounded=wp.float64(1.)+x
+    if rounded==wp.float64(0.):
+        return wp.float64(-1.)
+    return rounded-wp.float64(1.)
+
+@wp.kernel
+def cancellation(x:wp.array(dtype=wp.float64),a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),c:wp.array(dtype=wp.float32),d:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    v=x[i]
+    a[i]=recovered(v)
+    b[i]=wp.float64(1.)-(v+wp.float64(1.))
+    tmp=wp.float32(v)-wp.float32(1.)
+    tmp+=wp.float32(1.)
+    c[i]=tmp
+    s=wp.float64(-1.)+v
+    d[i]=s-wp.float64(-1.)
+"#
+);
+
+fn check_cancellation(device: &Device) -> Result<()> {
+    let values = [
+        2f64.powi(-54),
+        -2f64.powi(-55),
+        2f64.powi(-26),
+        -2f64.powi(-26),
+        0.5,
+        -2.25,
+        f64::INFINITY,
+        f64::NAN,
+    ];
+    let n = values.len();
+    let mut a = device.empty(n)?;
+    let mut b = device.empty(n)?;
+    let mut c = device.empty(n)?;
+    let mut d = device.empty(n)?;
+    cancellation(
+        device,
+        n,
+        &device.upload(&values)?,
+        &mut a,
+        &mut b,
+        &mut c,
+        &mut d,
+    )?;
+    let (a, b, c, d) = (a.read()?, b.read()?, c.read()?, d.read()?);
+    for (i, v) in values.into_iter().enumerate() {
+        if v.is_nan() {
+            assert!(a[i].is_nan() && b[i].is_nan() && c[i].is_nan() && d[i].is_nan());
+        } else {
+            assert_eq!(a[i], (1. + v) - 1.);
+            assert_eq!(b[i], 1. - (v + 1.));
+            assert_eq!(c[i], (v as f32 - 1.) + 1.);
+            assert_eq!(d[i], (-1. + v) - (-1.));
+        }
+    }
+    Ok(())
+}
+
 fn exercise(target: Target) -> Result<()> {
     let d = Device::open(target)?;
+    check_cancellation(&d)?;
     let inputs = [0.44f64, -0.123, 1.0 + 2.0f64.powi(-24), 16777217.0];
     let mut converted = d.zeros(inputs.len())?;
     roundtrip(&d, inputs.len(), &d.upload(&inputs)?, &mut converted)?;

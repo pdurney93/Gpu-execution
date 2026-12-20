@@ -104,13 +104,18 @@ mod expanded {
                 e -= 1.0f64;
             }
             // log(m) = 2 atanh((m-1)/(m+1)). |t| <= 0.171573.
-            let t = (m - 1.0f64) / (m + 1.0f64);
+            let f = m - 1.0f64;
+            let t = f / (m + 1.0f64);
             let tt = t * t;
             let mut p = 0.0f64;
             for i in 0..11 {
                 p = 1.0f64 / (23.0f64 - 2.0f64 * (i as f64)) + tt * p;
             }
-            let r = 2.0f64 * (t + t * tt * p);
+            // 2t = f - h + t*h with h=f²/2. Correct the exactly
+            // representable f by the smaller remainder. Rounding the
+            // quotient directly to 2t loses low bits near one.
+            let h = 0.5f64 * f * f;
+            let r = f - (h - t * (h + 2.0f64 * tt * p));
             if base_two {
                 result = e + r * 1.4426950408889634f64;
             } else {
@@ -139,7 +144,13 @@ mod expanded {
         } else if !x.is_nan() {
             let n = (x * 1.4426950408889634f64 + 0.5f64).floor();
             // Split ln(2) leaves enough zero mantissa bits for n*hi to be exact.
-            let r = (x - n * 0.6931471803691238f64) - n * 1.9082149292705877e-10f64;
+            // Observe the high remainder before applying the low product.
+            // Mesa can merge both products even with explicit FMA calls.
+            let mut hi = x - n * 0.6931471803691238f64;
+            if hi < 0.0f64 {
+                hi = -hi.abs();
+            }
+            let r = hi - n * 1.9082149292705877e-10f64;
             let mut p = 1.0f64;
             for i in 0..14 {
                 p = 1.0f64 + r * p / (14.0f64 - i as f64);

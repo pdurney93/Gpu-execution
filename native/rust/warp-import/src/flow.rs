@@ -9,6 +9,7 @@ use super::*;
 pub(super) struct Effects {
     bindings: HashMap<String, Definition>,
     elements: HashSet<String>,
+    pub sums: guards::Sums,
     pub exits: bool,
     pub breaks: bool,
     pub continues: bool,
@@ -72,11 +73,20 @@ impl Effects {
             match stmt {
                 Stmt::Assign(a) => {
                     for dst in &a.targets {
+                        self.sums.assign(dst, &a.value);
                         self.write(dst, depth == 0 && a.targets.len() == 1);
                     }
                 }
-                Stmt::AnnAssign(a) => self.write(&a.target, false),
-                Stmt::AugAssign(a) => self.write(&a.target, false),
+                Stmt::AnnAssign(a) => {
+                    if let Some(value) = &a.value {
+                        self.sums.assign(&a.target, value);
+                    }
+                    self.write(&a.target, false);
+                }
+                Stmt::AugAssign(a) => {
+                    self.sums.note(&a.target, a.op, &a.target, &a.value);
+                    self.write(&a.target, false);
+                }
                 Stmt::If(b) => {
                     self.scan(&b.body, depth + 1, loops);
                     self.scan(&b.orelse, depth + 1, loops);

@@ -1969,18 +1969,14 @@ impl Compiler<'_> {
                     }
                     Stmt::Return(r) if r.value.is_none() => "return;".into(),
                     Stmt::Assign(a) if a.targets.len() == 1 => {
-                        let mut lowered = if self.ordered && position > 0 {
+                        if self.ordered && position > 0 {
                             match self.append(stmts.get(position - 1), a)? {
                                 Some(code) => code,
                                 None => self.assign(&a.targets[0], &a.value, None)?,
                             }
                         } else {
                             self.assign(&a.targets[0], &a.value, None)?
-                        };
-                        if let Some(key) = guards::compensated(a, stmts.get(position + 1)) {
-                            self.observe_sum(key, &mut lowered);
                         }
-                        lowered
                     }
                     Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
                     Stmt::If(test)

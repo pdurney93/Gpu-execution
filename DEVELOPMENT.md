@@ -2357,3 +2357,49 @@ allocating a replacement. Enabled PyO3 weak references on the bridge array
 and tested both retained and released ownership. The original promotion,
 checkpoint restore to FP32, and replay now pass on Rust CPU, matching the
 Warp CPU state, step schedule and work counts. No solver changes.
+
+### Release calibration and availability
+
+At e414fdd, llvmpipe with three workers and one BLAS thread calibrated
+111 choices in 49.35 s. Forty-six differed from generic. A later invocation
+reused all entries in 6.8 ms. All 55 paired native comparisons agreed
+exactly and 20 changed strategy. That correctness run shared CPU with a
+test. The solver measurements below ran separately, without other builds.
+
+Each cell gives elapsed / estimated uncontended / process CPU seconds.
+The latter can exceed elapsed time. Retain the measured scheduler delays,
+guest-wide steal and quota counters. The adjusted value is an estimate.
+The original Warp 1.17 controls and comparable earlier Rust CPU controls
+(Canterbury 926c18b and million-cell bf6a787) were reused.
+
+| Solve | Warp CPU | Rust CPU | Software Vulkan generic | Software Vulkan profile |
+|---|---|---|---|---|
+| 100k PCG | 3.430 / 3.400 / 3.400 | 2.330 / 2.318 / 2.318 | 2.359 / 2.281 / 4.700 | 2.261 / 2.209 / 4.606 |
+| Canterbury | 9.701 / 9.664 / 9.664 | 9.803 / 9.766 / 9.766 | 9.192 / 8.557 / 24.561 | 8.551 / 8.010 / 23.153 |
+| 1M PCG | 107.063 / 106.884 / 106.884 | 120.423 / 120.155 / 120.155 | 55.522 / 54.461 / 143.864 | 56.018 / 54.816 / 144.644 |
+
+PCG used identical zero heads. The 749-iteration comparison passed
+(maximum head difference 3.42e-11 m). The 2,585-iteration case met
+the head limit at 1.74e-8 m but missed the history check at 5.99e-10.
+Both Canterbury runs used the archived model top and took 70 cycles.
+Two net budget terms differed from Warp CPU by 4.84e-8 m³/day.
+The maximum head difference was 7.96e-13 m. Preserve both strict failures.
+Tuning removed 749, 3,500 and zero dispatches respectively. There was
+no consistent solver gain. These timings say nothing about physical GPUs.
+
+### Preserving cancellation and FP64 range reduction
+
+Mesa simplified (1 + x) − 1 to x at x = 2⁻⁵⁴ and folded the split
+log(2) products in exponential range reduction. An explicit FMA alone
+did not restore precision. Observe the intermediate using its sign and
+magnitude before cancelling a term. Extend the previous adjacent Kahan
+pattern to nested expressions, helper returns, scalar and vector locals,
+branches and augmented assignments. No application names enter the rule.
+
+Correct the exact reduced mantissa difference in log. In a million-point
+near-one Vulkan sweep, exact matches to host ln increased from 648,071
+to 926,879 with no remaining two-ulp differences. Peak relative exp
+error in the math regression fell from 6.95e-14 to 2.09e-16. Host and
+Mesa rounding, math and local importer tests passed. An isolated storage
+calculation matched the source after guarding cancellation. A ten-step
+test still diverged at step three before fixing the exp range reduction.

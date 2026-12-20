@@ -147,60 +147,63 @@ fn literal(expr: &Expr) -> Option<f64> {
     None
 }
 
-// A compensated sum needs a rounded intermediate. An unconstrained
-// backend may reassociate (new_sum - old_sum) - increment to zero.
-// Recognise the data flow, independent of local names and vector width.
-pub(super) fn compensated<'a>(
-    assignment: &'a ast::StmtAssign,
-    next: Option<&Stmt>,
-) -> Option<&'a str> {
-    let name = ident(assignment.targets.first()?)?;
-    let Expr::BinOp(add) = assignment.value.as_ref() else {
-        return None;
-    };
-    let Stmt::Assign(next) = next? else {
-        return None;
-    };
-    let Expr::BinOp(sub) = next.value.as_ref() else {
-        return None;
-    };
-    let Expr::BinOp(first) = sub.left.as_ref() else {
-        return None;
-    };
-    if add.op != ast::Operator::Add
-        || first.op != ast::Operator::Sub
-        || sub.op != ast::Operator::Sub
-        || ident(&first.left) != Some(name)
-    {
-        return None;
-    }
-    let a = ident(&add.left)?;
-    let b = ident(&add.right)?;
-    let x = ident(&first.right)?;
-    let y = ident(&sub.right)?;
-    if (a == x && b == y) || (a == y && b == x) {
-        Some(name)
-    } else {
-        None
-    }
+// Track additions and differences that can be cancelled by a subsequent
+// operation. Include definitions in branches and previous loop iterations.
+// Treat non-name operands (including typed literals) as one class. A false
+// match only costs a rounding guard, never a change in alias or range proofs.
+#[derive(Default)]
+pub(super) struct Sums {
+    // name -> (outer operator is addition, possibly cancelled operand)
+    terms: HashMap<String, HashSet<(bool, String)>>,
 }
-
-impl Compiler<'_> {
-    pub(super) fn observe_sum(&self, local: &str, code: &mut String) {
-        // Canonicalise NaNs at this rounding point. The classification
-        // consumes the actual rounded sum before compensation is applied.
-        // Finite numbers, signed zero and infinities remain unchanged.
-        let lanes = self.products.get(local).copied().unwrap_or(1);
-        for i in 0..lanes {
-            let key = if lanes == 1 {
-                local.to_owned()
-            } else {
-                values::lane_name(local, i)
-            };
-            if let Some(t @ ("f32" | "f64")) = self.locals.get(&key).copied() {
-                code.push_str(&format!("if v_{key}.is_nan(){{v_{key}={t}::NAN;}}\n"));
-            }
+impl Sums {
+    pub fn assign(&mut self, dst: &Expr, value: &Expr) {
+        if let Expr::BinOp(b) = value {
+            self.note(dst, b.op, &b.left, &b.right);
         }
+    }
+    pub fn note(&mut self, dst: &Expr, op: ast::Operator, a: &Expr, b: &Expr) {
+        use ast::Operator::{Add, Sub};
+        let Some(key) = ident(dst) else { return };
+        if matches!(op, Add | Sub) {
+            let terms = self.terms.entry(key.into()).or_default();
+            terms.insert((false, ident(a).unwrap_or_default().into()));
+            terms.insert((op == Sub, ident(b).unwrap_or_default().into()));
+        }
+    }
+
+    fn cancels(&self, inner: &Expr, outer: ast::Operator, other: &Expr) -> bool {
+        use ast::Operator::{Add, Sub};
+        if !matches!(outer, Add | Sub) {
+            return false;
+        }
+        match inner {
+            Expr::Name(n) => self.terms.get(n.id.as_str()).is_some_and(|terms| {
+                terms.contains(&(outer == Add, ident(other).unwrap_or_default().into()))
+            }),
+            Expr::BinOp(b) if matches!(b.op, Add | Sub) => {
+                (outer == Sub && ident(&b.left) == ident(other))
+                    || ((outer == Add) == (b.op == Sub) && ident(&b.right) == ident(other))
+            }
+            _ => false,
+        }
+    }
+    pub fn observe(
+        &self,
+        inner: &Expr,
+        outer: ast::Operator,
+        other: &Expr,
+        ty: Ty,
+        value: String,
+    ) -> String {
+        if !matches!(ty, "f32" | "f64") || !self.cancels(inner, outer, other) {
+            return value;
+        }
+        // Without consuming the rounded intermediate, Vulkan can simplify
+        // (x + y) - x to y. A NaN-only guard also disappeared on Mesa.
+        // Restore the sign of negative values from their magnitude. Both
+        // zeros and NaNs bypass this identity, which evaluates its input once.
+        format!("{{let mut __gpu_sum={value};if __gpu_sum<0{ty}{{__gpu_sum=-__gpu_sum.abs();}} __gpu_sum}}")
     }
 }
 

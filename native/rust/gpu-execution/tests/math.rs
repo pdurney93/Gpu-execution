@@ -141,6 +141,11 @@ fn exercise(device: &Device) -> Result<()> {
         x.push((i as f64 / 8. - 16.).exp());
         y.push(i as f64 / 43. - 2.5);
     }
+    let near_one = x.len();
+    for i in 0..=4096 {
+        x.push(0.75 + (i as f64) / 8192.);
+        y.push(-1.5);
+    }
     let n = x.len();
     let mut a = device.empty(n)?;
     let mut b = device.empty(n)?;
@@ -160,6 +165,14 @@ fn exercise(device: &Device) -> Result<()> {
     let [log, exp, pow, log2] = [a.read()?, b.read()?, c.read()?, d.read()?];
     for i in 0..n {
         let (x, y) = (x[i], y[i]);
+        if i >= near_one {
+            assert!(
+                log[i].to_bits().abs_diff(x.ln().to_bits()) <= 1,
+                "ln({x}) = {} vs {}",
+                log[i],
+                x.ln()
+            );
+        }
         for (idx, v, w, key) in [
             (0, log[i], x.ln(), "log"),
             (1, exp[i], x.exp(), "exp"),
@@ -169,6 +182,13 @@ fn exercise(device: &Device) -> Result<()> {
             peak[idx] = peak[idx].max(compare(v, w, key, x, y));
         }
     }
+    // Recombining the two range-reduction products loses several hundred
+    // ulps toward the high end of the finite exponential range.
+    assert!(
+        peak[1] <= 4. * f64::EPSILON,
+        "exp relative error {}",
+        peak[1]
+    );
     println!("maximum finite relative errors for log, exp, pow and log2 {peak:?}");
     Ok(())
 }

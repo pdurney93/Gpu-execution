@@ -298,6 +298,8 @@ impl Compiler<'_> {
                 if t != u {
                     return Err("incompatible vector element types".into());
                 }
+                let left = self.effects.sums.observe(&b.left, b.op, &b.right, t, left);
+                let right = self.effects.sums.observe(&b.right, b.op, &b.left, t, right);
                 Ok((format!("({left} {op} {right})"), t))
             }
             Expr::Subscript(s) => {

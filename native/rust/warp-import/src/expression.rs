@@ -247,6 +247,16 @@ impl Compiler<'_> {
             if prev != ty {
                 return Err(format!("assignment changes type of {key}"));
             }
+            if let Some(op) = op {
+                if matches!(ty, "f32" | "f64") && matches!(op, Op::Add | Op::Sub) {
+                    let lhs = self
+                        .effects
+                        .sums
+                        .observe(target, op, value, ty, format!("v_{key}"));
+                    let rhs = self.effects.sums.observe(value, op, target, ty, rhs);
+                    return Ok(format!("v_{key} = {lhs} {} {rhs};", operator(op, ty)?));
+                }
+            }
             Ok(format!("v_{key} {assignment} {rhs};"))
         } else if op.is_some() {
             Err(format!("undefined local {key}"))
@@ -660,6 +670,8 @@ impl Compiler<'_> {
                         "mixed {t} and {u} arithmetic requires an explicit cast"
                     ));
                 }
+                let left = self.effects.sums.observe(&b.left, b.op, &b.right, t, left);
+                let right = self.effects.sums.observe(&b.right, b.op, &b.left, t, right);
                 Ok((format!("({left} {} {right})", operator(b.op, t)?), t))
             }
             Expr::UnaryOp(u) => {
