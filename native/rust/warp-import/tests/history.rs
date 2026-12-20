@@ -257,6 +257,8 @@ fn transient_history() {
         "solvers/face_kernels_3d_f64",
         "kernels_3d",
         "physics/sfr_kernels",
+        "physics/sfr2_wave_routing",
+        "physics/sfr2_eight_point",
     ] {
         build.arg("--also").arg(package.join(format!("{name}.py")));
     }
@@ -268,22 +270,37 @@ fn transient_history() {
     if device != "cpu" {
         labels.push(device.as_str());
     }
+    let scripts = fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests")).unwrap();
     let mut failed = vec![];
     for (scenario, suite, driver) in [
         ("sfr-history", "tests/test_sfr_history.py", DRIVER),
         ("sfr-extra", "tests/test_sfr_history.py", EXTRA),
+        (
+            "sfr2-waves",
+            "tests/test_sfr2_wave_routing.py",
+            include_str!("../../../tests/sfr_waves.py"),
+        ),
         ("npf-history-refresh", "tests/test_npf_packed.py", DRIVER),
         ("npf-history-fgmres", "tests/test_npf_packed.py", DRIVER),
     ] {
+        if scenario == "sfr2-waves"
+            && !root
+                .join("benchmark_results/sfr_mf662_audit/sfr2_native_wave_columns.json")
+                .is_file()
+        {
+            eprintln!("Skipping SFR2 wave receipt check. Include benchmark_results/sfr_mf662_audit in the DarcyWarp checkout.");
+            continue;
+        }
         for &label in &labels {
             if scenario == "npf-history-refresh" && label != "cpu" && label != "reference" {
                 continue;
             }
-            let (python, selected, paths) = if label == "reference" {
+            let (python, selected, mut paths) = if label == "reference" {
                 ("WARP_REFERENCE_PYTHON", "cpu", vec![&root])
             } else {
                 ("WARP_TEST_PYTHON", label, vec![&extension, &root])
             };
+            paths.push(&scripts);
             let status = Command::new(env::var_os(python).unwrap())
                 .args(["-B", "-c", driver, selected, label, scenario])
                 .env("GPU_EXECUTION_DEVICE", selected)

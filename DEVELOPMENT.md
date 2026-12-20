@@ -2206,3 +2206,15 @@ The bf6a787 release calibration on llvmpipe took 44.30 s for 94 classes.
 Three resident FP64 affine launches on 1,000,003 items took 8.78 ms
 generic and 6.23 ms selected. The two full groundwater cases still chose
 generic strategies. No whole-solver tuning gain established.
+
+### DarcyWarp native SFR2 wave history
+
+Included the original wetting, wave merging, checkpoint, rising water
+table and tabulated section checks in the history runner. The receipt
+requires benchmark_results/sfr_mf662_audit from the DarcyWarp tree.
+On ccf66c0, all 13 routing calls passed. Compared 117 arrays with Warp
+CPU, including the full wave history and five budget terms. Maximum
+absolute differences were zero on Rust CPU and 1.67e-15 on Mesa. The
+original maximum compartment residual of 1.043e-6 was reproduced.
+All three kernel definitions ran in checked parallel mode. This is
+sequence evidence, separate from a full watershed run.
