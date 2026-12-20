@@ -69,6 +69,7 @@ impl syn::parse::Parse for Axis {
 fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     let double = uses_type(quote!(#f), "f64");
     let wide_integer = uses_type(quote!(#f), "i64");
+    let byte = uses_type(quote!(#f), "u8");
     let mut bindings = 0usize;
     let ItemFn {
         attrs,
@@ -305,11 +306,11 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             gpu.push(value);
             &ty
         };
-        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32"].iter().any(|s|t.path.is_ident(s)))
+        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32","u8"].iter().any(|s|t.path.is_ident(s)))
         {
             return Err(Error::new_spanned(
                 scalar,
-                "supported kernel types are f32, f64, i32, i64, u32",
+                "supported kernel types are f32, f64, i32, i64, u32, u8",
             ));
         }
     }
@@ -372,6 +373,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             __gpu_device.require(#double,#bindings)?;
+            if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
             #(#checks)*
             #(#invalidate)*

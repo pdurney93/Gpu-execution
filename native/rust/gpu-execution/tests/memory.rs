@@ -4,6 +4,10 @@ use gpu_execution::{
     Device, Result, Target,
 };
 
+#[gpu_execution::kernel]
+fn code_mask(i: usize, flag: &[u8], out: &mut [u8]) {
+    out[i] = flag[i] ^ 0xa5u8;
+}
 fn exercise(d: &Device) -> Result<()> {
     let mut a = d.empty::<f64>(1031)?;
     a.fill(-2.)?;
@@ -59,6 +63,20 @@ fn exercise(d: &Device) -> Result<()> {
     if d.target() != Target::Cpu {
         assert_eq!(stats.h2d_bytes, 72);
         assert_eq!(stats.d2h_bytes, (1033 + 5) * 8 + 4);
+    }
+    eprintln!("byte storage and arithmetic available {}", d.supports_u8());
+    if d.supports_u8() {
+        let flags = [0u8, 1, 255, 3, 4, 129, 87];
+        let input = d.upload(&flags)?;
+        let mut destination = d.empty::<u8>(7)?;
+        destination.fill(250)?;
+        assert_eq!(destination.read()?, [250; 7]);
+        code_mask(d, 7, &input, &mut destination)?;
+        let mut copied = d.empty::<u8>(7)?;
+        copied.copy_from(&destination, 0, 0, 7)?;
+        assert_eq!(copied.read()?, [0xa5, 0xa4, 0x5a, 0xa6, 0xa1, 0x24, 0xf2]);
+    } else {
+        assert!(d.empty::<u8>(7).is_err());
     }
     if d.supports_i64() {
         let mut wide = d.empty::<i64>(33)?;

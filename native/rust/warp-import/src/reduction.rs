@@ -89,6 +89,9 @@ impl Compiler<'_> {
             );
         };
         let (mut rhs, ty) = self.expr(value)?;
+        if ty == "u8" {
+            return Err("byte atomics require a wider counter".into());
+        }
         if warp(&c.func) == Some("atomic_sub") {
             if ty == "u32" {
                 return Err("unsigned atomic_sub is unsupported".into());

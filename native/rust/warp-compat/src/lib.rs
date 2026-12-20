@@ -150,6 +150,10 @@ impl DeviceInfo {
         self.alias == "vulkan-software"
     }
     #[getter]
+    fn supports_uint8(&self) -> PyResult<bool> {
+        Ok(open(&self.alias)?.supports_u8())
+    }
+    #[getter]
     fn supports_int64(&self) -> PyResult<bool> {
         Ok(open(&self.alias)?.supports_i64())
     }
@@ -187,6 +191,7 @@ enum Storage {
     I32(Buffer<i32>),
     I64(Buffer<i64>),
     U32(Buffer<u32>),
+    U8(Buffer<u8>),
 }
 
 #[pyclass(name = "array", unsendable)]
@@ -238,6 +243,7 @@ impl Array {
             Storage::I32(b) => b.reshape(&self.dims),
             Storage::I64(b) => b.reshape(&self.dims),
             Storage::U32(b) => b.reshape(&self.dims),
+            Storage::U8(b) => b.reshape(&self.dims),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
@@ -270,6 +276,7 @@ impl Array {
             Storage::I32(b) => b.write(&typed::<i32>(data)?),
             Storage::I64(b) => b.write(&typed::<i64>(data)?),
             Storage::U32(b) => b.write(&typed::<u32>(data)?),
+            Storage::U8(b) => b.write(&typed::<u8>(data)?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
@@ -302,6 +309,7 @@ impl Array {
             Storage::I32(b) => read!(b),
             Storage::I64(b) => read!(b),
             Storage::U32(b) => read!(b),
+            Storage::U8(b) => read!(b),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         };
         array.call_method1("reshape", (self.numpy_shape(py)?,))
@@ -378,6 +386,7 @@ impl Array {
             "int32" => allocate!(i32, I32),
             "int64" => allocate!(i64, I64),
             "uint32" => allocate!(u32, U32),
+            "uint8" => allocate!(u8, U8),
             _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
         };
         Ok(Self {
@@ -475,10 +484,10 @@ impl Array {
     }
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let mut stride = if matches!(base(&self.dtype_name), "float64" | "int64") {
-            8usize
-        } else {
-            4
+        let mut stride = match base(&self.dtype_name) {
+            "float64" | "int64" => 8usize,
+            "uint8" => 1,
+            _ => 4,
         };
         stride *= width(&self.dtype_name);
         let mut steps = Vec::new();
@@ -537,6 +546,7 @@ impl Array {
             Storage::I32(b) => b.fill(0),
             Storage::I64(b) => b.fill(0),
             Storage::U32(b) => b.fill(0),
+            Storage::U8(b) => b.fill(0),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;
@@ -549,6 +559,7 @@ impl Array {
             Storage::I32(b) => b.fill(value.extract()?),
             Storage::I64(b) => b.fill(value.extract()?),
             Storage::U32(b) => b.fill(value.extract()?),
+            Storage::U8(b) => b.fill(value.extract()?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;
@@ -673,6 +684,7 @@ fn copy(
         (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I64(d), Storage::I64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U32(d), Storage::U32(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::U8(d), Storage::U8(s)) => transfer(d, s, dest_offset, src_offset, n),
         _ => Err(value_error("copy dtype mismatch")),
     }?;
     dest.export_view(py)

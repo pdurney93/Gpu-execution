@@ -3,7 +3,7 @@ use crate::{Result, Target, LANES};
 use cubecl::{
     bytes::Bytes,
     features::TypeUsage,
-    ir::{FloatKind, IntKind},
+    ir::{FloatKind, IntKind, UIntKind},
     prelude::*,
     server::Handle,
 };
@@ -14,6 +14,7 @@ pub struct Accelerator {
     pub driver: Option<String>,
     pub supports_f64: bool,
     pub supports_i64: bool,
+    pub supports_u8: bool,
     pub storage_bindings: usize,
     fp64_check: std::sync::Arc<std::sync::OnceLock<Result<()>>>,
 }
@@ -128,6 +129,8 @@ impl Accelerator {
         let integer = client.features().type_usage(ElemType::Int(IntKind::I64));
         let supports_i64 =
             integer.contains(TypeUsage::Arithmetic) && integer.contains(TypeUsage::Buffer);
+        let byte = client.features().type_usage(ElemType::UInt(UIntKind::U8));
+        let supports_u8 = byte.contains(TypeUsage::Arithmetic) && byte.contains(TypeUsage::Buffer);
         let fp32 = client
             .features()
             .type_usage(ElemType::Float(FloatKind::F32));
@@ -146,6 +149,7 @@ impl Accelerator {
             driver,
             supports_f64,
             supports_i64,
+            supports_u8,
             storage_bindings: usize::MAX,
             fp64_check: Default::default(),
         })

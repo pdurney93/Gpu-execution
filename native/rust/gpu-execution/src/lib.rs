@@ -52,6 +52,7 @@ pub trait Element: Default + Copy + Send + Sync + 'static {}
 impl Element for i32 {}
 impl Element for i64 {}
 impl Element for u32 {}
+impl Element for u8 {}
 impl Element for f32 {}
 impl Element for f64 {}
 
@@ -133,6 +134,13 @@ impl Device {
         }
         true
     }
+    pub fn supports_u8(&self) -> bool {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            return a.supports_u8;
+        }
+        true
+    }
     pub fn supports_f64(&self) -> bool {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(a) = self.accelerator() {
@@ -164,6 +172,9 @@ impl Device {
         )?;
         if std::any::TypeId::of::<T>() == std::any::TypeId::of::<i64>() && !self.supports_i64() {
             return Err("device lacks signed 64-bit integer support".into());
+        }
+        if std::any::TypeId::of::<T>() == std::any::TypeId::of::<u8>() && !self.supports_u8() {
+            return Err("device lacks 8-bit unsigned storage or arithmetic".into());
         }
         let bytes = len
             .checked_mul(size_of::<T>())

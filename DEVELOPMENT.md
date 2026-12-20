@@ -529,3 +529,13 @@ and routed supply initialization against Warp CPU. Six arrays matched
 exactly on CPU and lavapipe. Duplicate screen rows failed before
 mutation. The synthetic extension tests rejected repeated and out-of-
 range vector rows on both devices. This is partial coupling coverage.
+
+## Byte masks
+
+After `44b86ce`, added native `u8` storage, arithmetic capability
+checks, Python uint8 arrays with byte strides, and explicit casts.
+Byte atomics are rejected. On Rust CPU and lavapipe, seven bytes
+including 0, 127 and 255 survived NumPy input, masking, fill, bitwise
+XOR, device copy and readback. The non-word-multiple size checks
+alignment handling. Kernels requiring bytes fail explicitly on
+adapters missing 8-bit arithmetic or storage.
