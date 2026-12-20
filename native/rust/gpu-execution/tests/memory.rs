@@ -111,6 +111,35 @@ fn validate_large_map(d: &Device) -> Result<()> {
     selected.validate_indices(d, 0, 0, true)?;
     Ok(())
 }
+fn strided_records(d: &Device) -> Result<()> {
+    use gpu_execution::StridedLayout;
+    assert!(StridedLayout::new(&[2, 3], &[1, 1], 0, 1).is_err());
+    assert!(StridedLayout::new(&[5], &[0], 0, 2).is_err());
+    assert!(StridedLayout::new(&[3], &[usize::MAX], 0, 3).is_err());
+    let layout = StridedLayout::new(&[2, 3], &[1, 4], 1, 2)?;
+    let mut root = d.from_vec((0..24i32).collect())?;
+    let mut stage = d.zeros(12)?;
+    let before = d.stats();
+    stage.copy_strided(&root, layout, false)?;
+    let after = d.stats();
+    assert_eq!(after.d2h_bytes, before.d2h_bytes);
+    if d.target() != Target::Cpu {
+        assert_eq!(after.d2d_bytes - before.d2d_bytes, 48);
+    }
+    assert_eq!(stage.read()?, [2, 3, 10, 11, 18, 19, 4, 5, 12, 13, 20, 21]);
+    stage.fill(-1)?;
+    root.copy_strided(&stage, layout, true)?;
+    let expected = [
+        0, 1, -1, -1, -1, -1, 6, 7, 8, 9, -1, -1, -1, -1, 14, 15, 16, 17, -1, -1, -1, -1, 22, 23,
+    ];
+    assert_eq!(root.read()?, expected);
+    let out_of_bounds = StridedLayout::new(&[2, 3], &[1, 4], 3, 2)?;
+    assert!(root.copy_strided(&stage, out_of_bounds, true).is_err());
+    assert_eq!(root.read()?, expected);
+    let empty = StridedLayout::new(&[2, 0], &[0, 1], 0, 1)?;
+    d.zeros(0)?.copy_strided(&root, empty, false)?;
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
     let mut a = d.empty::<f64>(1031)?;
     a.fill(-2.)?;
@@ -203,6 +232,7 @@ fn exercise(d: &Device) -> Result<()> {
     assert_eq!(&totals.read()?[..4], &[2, 3, 5, 2]);
     #[cfg(feature = "views")]
     check_views(d)?;
+    strided_records(d)?;
     d.synchronize()?;
     Ok(())
 }

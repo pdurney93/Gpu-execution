@@ -939,6 +939,42 @@ for kernel,dims,args in [
     else:
         raise AssertionError("invalid record dimensions were accepted")
 np.testing.assert_array_equal(gz.numpy(),expected_volume)
+permuted=gz.transpose((2,0,1))
+assert permuted.shape==(3,4,7) and permuted.strides==(16,336,48)
+assert permuted.ptr==gz.ptr and not permuted.is_contiguous
+np.testing.assert_array_equal(permuted.numpy(),np.transpose(expected_volume,(2,0,1,3)))
+dense=permuted.contiguous()
+assert dense.ptr!=gz.ptr and dense.is_contiguous
+permuted[1].zero_()
+expected_volume[:,:,1,:]=0.
+np.testing.assert_array_equal(gz.numpy(),expected_volume)
+assert dense.numpy()[1].any()
+np.testing.assert_array_equal(permuted.transpose((1,2,0)).numpy(),expected_volume)
+for axes in [(0,1),(1,1,0),(2,0,3)]:
+    try:
+        gz.transpose(axes)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid transpose permutation")
+parent=wp.zeros((7,3),dtype=wp.vec2d)
+transposed=parent.transpose()
+assert transposed.strides==(16,48)
+with wp.ScopedCapture() as batch_transpose:
+    wp.launch(transpose_grid,(7,3),inputs=[gx,transposed])
+prior_stats=wp.device_stats()
+wp.capture_launch(batch_transpose.graph)
+wp.capture_launch(batch_transpose.graph)
+after_stats=wp.device_stats()
+if not wp.get_device().is_cpu:
+    for key in ("d2h_bytes","h2d_bytes"):
+        assert prior_stats[key]==after_stats[key]
+np.testing.assert_array_equal(parent.numpy(),expected_grid)
+if wp.get_device().is_cpu:
+    transposed.numpy()[2,0]=[77.,98.]
+    np.testing.assert_array_equal(parent.numpy()[0,2],[77.,98.])
+    transposed[0].zero_()
+    np.testing.assert_array_equal(parent.numpy()[:,0],np.zeros((7,2)))
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

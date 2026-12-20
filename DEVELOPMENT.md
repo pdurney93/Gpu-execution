@@ -1189,3 +1189,18 @@ The original RichardsWarp 3-test column trace exercises 46 distinct
 kernels in 423 Warp launches. The current standard translation covers
 all five compact flat-donor stages. A successful model comparison still
 requires boundary search, convergence and additional packed stages.
+
+### Shared transpose views
+
+Checked rectangular gathers and scatters now support one to three axes
+and up to four scalars per record. Each device copy uses one dispatch.
+A transposed view shares its original allocation and stages into a
+persistent contiguous buffer for kernel access. The Python API exposes
+the logical strides, separate contiguous copies and shared NumPy CPU
+views. Potentially overlapping write intervals are conservatively
+rejected, including some disjoint interleaved columns.
+
+CPU and Mesa passed a 3D vector permutation, zero through a nested
+slice, inverse permutation and two graph replays through a transposed
+destination with no H2D or D2H traffic during replay. Native tests also
+check padded strided writes, empty extents, overflow and overlap.

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Contiguous leading-axis views. Keep a persistent, device-local binding
-//! for unaligned offsets. Pull the selected interval before a command and
-//! publish only its writable intervals. No host transfer on Vulkan.
+//! Shared leading slices and permutations. The root stays authoritative.
+//! Synchronize a packed device-local window at command boundaries only.
 use super::*;
 use pyo3::types::{PySlice, PySliceMethods};
 
 pub(super) struct Window {
     root: Array,
     start: usize,
+    steps: Option<Vec<usize>>,
+    span: usize,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Interval {
@@ -23,28 +24,114 @@ impl Interval {
         ("opaque-buffer", self.owner, self.start)
     }
 }
+fn dense(dims: &[usize]) -> Vec<usize> {
+    let mut steps = vec![1; dims.len()];
+    for i in (1..dims.len()).rev() {
+        steps[i - 1] = dims[i].saturating_mul(steps[i]);
+    }
+    steps
+}
 impl Array {
     pub(super) fn interval(&self) -> Interval {
-        let (root, start) = if let Some(view) = &self.window {
-            (&view.root, view.start)
+        let (root, start, span) = if let Some(view) = &self.window {
+            (&view.root, view.start, view.span)
         } else {
-            (self, 0)
+            (self, 0, self.size())
         };
         Interval {
             owner: Rc::as_ptr(&root.storage) as usize,
             start,
-            end: start + self.size(),
+            end: start + span,
         }
     }
-    pub(super) fn select(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
-        if matches!(&*self.data()?, Storage::Annotation) {
-            return Err(value_error("cannot slice a type annotation"));
+    pub(super) fn steps(&self) -> Vec<usize> {
+        if let Some(view) = &self.window {
+            if let Some(steps) = &view.steps {
+                return steps.clone();
+            }
         }
+        dense(&self.dims)
+    }
+    fn rectangle(
+        &self,
+        py: Python<'_>,
+        shape: Vec<usize>,
+        steps: Vec<usize>,
+        offset: usize,
+    ) -> PyResult<Self> {
+        if matches!(&*self.data()?, Storage::Annotation) {
+            return Err(value_error("a type annotation has no view"));
+        }
+        let (parent, base) = if let Some(view) = &self.window {
+            (&view.root, view.start)
+        } else {
+            (self, 0)
+        };
+        let mut root = parent.reshaped(parent.dims.clone())?;
+        root.dtype_name = self.dtype_name.clone();
+        let mut start = base.checked_add(offset).ok_or_else(too_large)?;
+        let mut span = 0usize;
+        if shape.contains(&0) {
+            start = start.min(root.size());
+        } else {
+            span = 1;
+            for (&dim, &step) in shape.iter().zip(&steps) {
+                let delta = (dim - 1).checked_mul(step).ok_or_else(too_large)?;
+                span = span.checked_add(delta).ok_or_else(too_large)?;
+            }
+            if start > root.size() || span > root.size() - start {
+                return Err(value_error("view exceeds allocation"));
+            }
+        }
+        let steps = if steps == dense(&shape) {
+            None
+        } else {
+            Some(steps)
+        };
+        let mut result = Self::allocate(
+            py,
+            shape,
+            self.dtype_name.clone(),
+            self.target.clone(),
+            None,
+            false,
+        )?;
+        result.window = Some(Rc::new(Window {
+            root,
+            start,
+            steps,
+            span,
+        }));
+        Ok(result)
+    }
+    pub(super) fn permuted(&self, py: Python<'_>, axes: Option<Vec<usize>>) -> PyResult<Self> {
+        let n = self.dims.len();
+        if n == 1 {
+            return self.reshaped(self.dims.clone());
+        }
+        let order = axes.unwrap_or((0..n).rev().collect());
+        let mut valid = order.clone();
+        valid.sort_unstable();
+        if valid.iter().copied().ne(0..n) {
+            return Err(value_error("transpose axes must permute all dimensions"));
+        }
+        let prior = self.steps();
+        let mut shape = Vec::new();
+        let mut steps = Vec::new();
+        for axis in order {
+            shape.push(self.dims[axis]);
+            steps.push(prior[axis]);
+        }
+        self.rectangle(py, shape, steps, 0)
+    }
+    pub(super) fn select(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
         let length = self.dims[0] as isize;
+        let mut steps = self.steps();
+        let stride = steps[0];
         let (first, shape) = if let Ok(slice) = key.downcast::<PySlice>() {
             let range = slice.indices(length)?;
             if range.step != 1 {
-                return Err(unsupported("only contiguous slices are implemented"));
+                return Err(unsupported("only unit-stride slices are implemented"));
             }
             let mut dims = self.dims.clone();
             dims[0] = range.slicelength;
@@ -62,55 +149,68 @@ impl Array {
                     "host scalar indexing is unavailable, use numpy() for readback",
                 ));
             }
+            steps.remove(0);
             (i as usize, self.dims[1..].to_vec())
         };
-        let offset = first * self.dims[1..].iter().product::<usize>();
-        let (parent, base) = if let Some(view) = &self.window {
-            (&view.root, view.start)
-        } else {
-            (self, 0)
-        };
-        let mut root = parent.reshaped(parent.dims.clone())?;
-        root.dtype_name = self.dtype_name.clone();
-        let mut result = Self::allocate(
+        self.rectangle(
             key.py(),
             shape,
-            self.dtype_name.clone(),
-            self.target.clone(),
-            None,
-            false,
-        )?;
-        result.window = Some(Rc::new(Window {
-            root,
-            start: base + offset,
-        }));
-        Ok(result)
+            steps,
+            first.checked_mul(stride).ok_or_else(too_large)?,
+        )
     }
 }
 impl Window {
+    pub fn contiguous(&self) -> bool {
+        self.steps.is_none()
+    }
     pub fn numpy<'py>(&self, py: Python<'py>, child: &Array) -> PyResult<Bound<'py, PyAny>> {
-        let lanes = width(&child.dtype_name);
-        let start = self.start * lanes;
-        let end = start + child.size() * lanes;
-        let sl = PySlice::new(py, start as isize, end as isize, 1);
-        self.root
-            .numpy(py)?
-            .call_method0("ravel")?
-            .call_method1("view", (base(&child.dtype_name),))?
-            .get_item(sl)?
-            .call_method1("reshape", (child.numpy_shape(py)?,))
+        let bytes = element_bytes(&child.dtype_name)?;
+        let mut strides = Vec::new();
+        for step in child.steps() {
+            strides.push(step.checked_mul(bytes).ok_or_else(too_large)?);
+        }
+        if width(&child.dtype_name) > 1 {
+            strides.push(bytes / width(&child.dtype_name));
+        }
+        let root = self.root.numpy(py)?.call_method0("ravel")?;
+        let offset = self.start.checked_mul(bytes).ok_or_else(too_large)?;
+        py.import("numpy")?.getattr("ndarray")?.call1((
+            child.numpy_shape(py)?,
+            base(&child.dtype_name),
+            root,
+            offset,
+            PyTuple::new(py, strides)?,
+        ))
     }
     pub fn transfer(&self, py: Python<'_>, child: &Array, store: bool) -> PyResult<()> {
         self.root.import_view(py)?;
         let lanes = width(&child.dtype_name);
         let n = child.size() * lanes;
+        if n == 0 {
+            return Ok(());
+        }
         let offset = self.start * lanes;
+        let layout = if let Some(steps) = &self.steps {
+            Some(
+                gpu_execution::StridedLayout::new(&child.dims, steps, self.start, lanes)
+                    .map_err(value_error)?,
+            )
+        } else {
+            None
+        };
         {
             let mut root = self.root.data_mut()?;
             let mut scratch = child.data_mut()?;
             macro_rules! copy {
                 ($r:ident,$s:ident) => {{
-                    if store {
+                    if let Some(plan) = layout {
+                        if store {
+                            $r.copy_strided($s, plan, true)
+                        } else {
+                            $s.copy_strided($r, plan, false)
+                        }
+                    } else if store {
                         $r.copy_from($s, offset, 0, n)
                     } else {
                         $s.copy_from($r, 0, offset, n)
@@ -140,6 +240,8 @@ impl Window {
         Ok(Rc::new(Self {
             root,
             start: self.start,
+            steps: self.steps.clone(),
+            span: self.span,
         }))
     }
 }

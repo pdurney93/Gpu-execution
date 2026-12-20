@@ -327,6 +327,9 @@ impl Array {
         .map_err(value_error)
     }
     fn reshaped(&self, dims: Vec<usize>) -> PyResult<Self> {
+        if dims != self.dims && !self.is_contiguous() {
+            return Err(value_error("reshape requires a contiguous array"));
+        }
         if array_size(&dims)? != self.size() {
             return Err(value_error("reshape changes the element count"));
         }
@@ -576,17 +579,22 @@ impl Array {
     }
     #[getter]
     fn is_contiguous(&self) -> bool {
-        true
+        self.window
+            .as_deref()
+            .is_none_or(window::Window::contiguous)
+    }
+    #[pyo3(signature=(axes=None))]
+    fn transpose(&self, py: Python<'_>, axes: Option<Vec<usize>>) -> PyResult<Array> {
+        self.permuted(py, axes)
     }
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let mut stride = element_bytes(&self.dtype_name)?;
-        let mut steps = Vec::new();
-        for d in self.dims.iter().rev() {
-            steps.push(stride);
-            stride = stride.checked_mul(*d).ok_or_else(too_large)?;
+        let bytes = element_bytes(&self.dtype_name)?;
+        let mut strides = Vec::new();
+        for step in self.steps() {
+            strides.push(step.checked_mul(bytes).ok_or_else(too_large)?);
         }
-        PyTuple::new(py, steps.into_iter().rev())
+        PyTuple::new(py, strides)
     }
     fn view(&self, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
         let name = dtype_name(dtype.py(), Some(dtype))?;
@@ -606,8 +614,21 @@ impl Array {
     fn flatten(&self) -> PyResult<Array> {
         self.reshaped(vec![self.size()])
     }
-    fn contiguous(&self) -> PyResult<Array> {
-        self.reshaped(self.dims.clone())
+    fn contiguous(&self, py: Python<'_>) -> PyResult<Array> {
+        let mut src = self.reshaped(self.dims.clone())?;
+        if self.is_contiguous() {
+            return Ok(src);
+        }
+        let mut dest = Self::allocate(
+            py,
+            self.dims.clone(),
+            self.dtype_name.clone(),
+            self.target.clone(),
+            None,
+            false,
+        )?;
+        copy(py, &mut dest, &mut src, 0, 0, None)?;
+        Ok(dest)
     }
     fn __len__(&self) -> usize {
         self.dims[0]

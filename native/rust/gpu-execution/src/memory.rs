@@ -345,9 +345,46 @@ mod accelerated {
         accelerator::{count, Accelerator},
         LANES,
     };
+    use crate::StridedLayout;
     use cubecl::prelude::*;
+    #[cube(launch)]
+    fn permute<T: Numeric>(
+        dst: &mut [T],
+        src: &[T],
+        n: u32,
+        offset: u32,
+        lanes: u32,
+        mid: u32,
+        inner: u32,
+        stride0: u32,
+        stride1: u32,
+        stride2: u32,
+        #[comptime] scatter: bool,
+    ) {
+        let i = ABSOLUTE_POS;
+        if i < n as usize {
+            let item = (i as u32) / lanes;
+            let addr = offset
+                + (i as u32) % lanes
+                + item % inner * stride2
+                + item / inner % mid * stride1
+                + item / inner / mid * stride0;
+            if scatter {
+                dst[addr as usize] = src[i];
+            } else {
+                dst[i] = src[addr as usize];
+            }
+        }
+    }
     #[doc(hidden)]
     pub trait Ops: Copy + Send + Sync + 'static {
+        fn dispatch_strided(
+            gpu: &Accelerator,
+            dst: BufferArg,
+            src: BufferArg,
+            layout: StridedLayout,
+            scatter: bool,
+        );
         fn dispatch_fill(gpu: &Accelerator, dst: BufferArg, value: Self, len: usize);
         fn dispatch_copy(
             gpu: &Accelerator,
@@ -375,6 +412,31 @@ mod accelerated {
                 }
             }
             impl Ops for $ty {
+                fn dispatch_strided(
+                    gpu: &Accelerator,
+                    dst: BufferArg,
+                    src: BufferArg,
+                    layout: StridedLayout,
+                    scatter: bool,
+                ) {
+                    let [s0, s1, s2] = layout.steps;
+                    permute::launch::<$ty>(
+                        &gpu.client,
+                        count(layout.count),
+                        CubeDim::new_1d(LANES),
+                        dst,
+                        src,
+                        layout.count as u32,
+                        layout.offset as u32,
+                        layout.lanes as u32,
+                        layout.dims[1] as u32,
+                        layout.dims[2] as u32,
+                        s0 as u32,
+                        s1 as u32,
+                        s2 as u32,
+                        scatter,
+                    );
+                }
                 fn dispatch_fill(gpu: &Accelerator, dst: BufferArg, value: Self, len: usize) {
                     $fill::launch(&gpu.client, count(len), CubeDim::new_1d(LANES), dst, value);
                 }
