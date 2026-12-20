@@ -431,10 +431,10 @@ impl Builder {
     }
     fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
         self.limit()?;
-        let (code, registers) = execution_ir::optimize(
+        let (code, registers, window) = execution_ir::specialize(
             &self.instructions,
             self.next.max(1),
-            self.constants.len(),
+            &self.constants,
             &self.storage,
         )?;
         let mut bindings = String::new();
@@ -537,7 +537,7 @@ impl Builder {
             }
         }
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window});\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(

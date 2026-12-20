@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 /// values, ownership aliases and devices, subject to the usual checks.
 pub struct Program<'a> {
     pub(super) registers: u32,
+    pub(super) window_registers: u32,
     pub(super) code: &'a [u32],
     pub(super) constants: &'a [f64],
     verified: OnceLock<Verification>,
@@ -23,10 +24,18 @@ impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
         Self {
             registers,
+            window_registers: registers,
             code,
             constants,
             verified: OnceLock::new(),
         }
+    }
+    // Compact programs may use fewer physical slots. Retain the old
+    // window so a packet reduction still sees the same groups of workers.
+    #[doc(hidden)]
+    pub const fn with_window_registers(mut self, previous: u32) -> Self {
+        self.window_registers = previous;
+        self
     }
     pub fn execute(&self, device: &Device, n: usize, bindings: &mut [Binding<'_>]) -> Result<()> {
         self.execute_with_aliases(device, n, bindings, &[])

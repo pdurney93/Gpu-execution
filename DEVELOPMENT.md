@@ -2700,3 +2700,19 @@ Estimated software Vulkan times with tuning off were 198.06 and
 177.43 ms. The original restart passed with maximum state difference
 2.22e-16. Seven importer checks passed on CPU and software Vulkan,
 including partial batches, packed indices and an invalid write.
+
+### Direct private vector components
+
+Resolve an in-range literal component only inside its basic block.
+Invalidate facts at indirect writes. Keep the runtime check for every
+other index. Copy removal now also covers floating reductions when
+every path is forward-only and fits in one instruction quantum.
+Retain the original bank boundaries even with fewer register slots.
+
+The checked face program fell from 3,595 instructions and 193 private
+slots to 2,399 and 72. Its 40 instrumented CPU calls fell from 14.26
+to 9.00 ms. The 20-step Hancock dense and sparse intervals measured
+19.39 and 17.03 ms on Rust CPU, 146.32 and 145.68 ms on llvmpipe
+after adjustment. Both changes preserved all seven fields bitwise per
+backend against the starting release. The IR, checked engine and
+importer suites passed, including packet boundaries and bad indices.

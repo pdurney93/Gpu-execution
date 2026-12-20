@@ -105,6 +105,11 @@ fn prune(code: &mut Vec<Instruction>, registers: usize) {
     }
 }
 
+pub(super) fn compact(work: &mut Vec<Instruction>, registers: usize) {
+    replace_reads(work, registers);
+    prune(work, registers);
+}
+
 /// Validate the complete input before removing copies. Keep the original
 /// instruction schedule for floating atomic packets, whose grouping can
 /// depend on the number of instructions issued between resumptions.
@@ -126,7 +131,6 @@ pub fn optimize(
     }
     verify(&words, registers, literals, bindings)?;
     let mut work = code.to_vec();
-    replace_reads(&mut work, registers as usize);
-    prune(&mut work, registers as usize);
+    compact(&mut work, registers as usize);
     allocate(&work, registers, literals, bindings)
 }

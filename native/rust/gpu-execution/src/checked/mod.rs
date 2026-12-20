@@ -75,7 +75,11 @@ fn dispatch(
     } else {
         1 + 2 * execution_ir::PACKET
     };
-    let per_worker = registers as usize + 1 + extra;
+    let window = program.window_registers.max(registers);
+    if window > 0x00ff_ffff {
+        return Err("checked window exceeds register limit".into());
+    }
+    let per_worker = window as usize + 1 + extra;
     let active = if device.target() == crate::Target::Cpu {
         1
     } else {

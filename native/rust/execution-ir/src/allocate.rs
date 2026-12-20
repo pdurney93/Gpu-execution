@@ -6,7 +6,9 @@
 use super::{lanes, verify, Code, Instruction, Layout};
 use std::collections::BTreeSet;
 mod forward;
+mod lanes;
 pub use forward::optimize;
+pub use lanes::specialize;
 
 struct Block {
     start: usize,
