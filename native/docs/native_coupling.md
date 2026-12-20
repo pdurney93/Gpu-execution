@@ -33,7 +33,7 @@ is absent, so check the example as well.
 | --- | --- | --- |
 | DarcyWarp | `create_solver(dim=2, backend="rust-native", device=...)`, `build_from_fields`, `solve`, update methods, WEL, GHB, fixed-conductance DRN/RIV and accepted water receipts | Square uniform cells. No SFR routing on this path. |
 | RichardsWarp | `richardswarp_interval` and the v1 grid and flow payloads. Native top-down arrays and integrated face volumes. | Orthogonal grids aligned to integer subdivisions of each groundwater cell. The theta-based conversion requires zero specific storage. |
-| FloodWarp | `floodwarp_interval`, explicit or cumulative face volumes, finite-volume surface reservoir and returned depth | One co-located coarse layer. No SGS or structures. A predictor excludes the new groundwater exchange. |
+| FloodWarp | `floodwarp_interval`, explicit or cumulative face volumes, finite-volume surface reservoir, live checkpoint replay and returned depth | One co-located coarse layer. No SGS or structures. A predictor excludes the new groundwater exchange. |
 | SHANZ | [Published DarcyWarp contact contract](https://github.com/pdurney93/DarcyWarp/blob/3fe45a5a70655c2936896448fbb075e9f2c324b7/DARCY_WARP_PACKAGE/solvers/SHANZ_COUPLING.md), production secant settings, bounded contact, accepted DRN/RIV rates and replay from previous heads | Picard intervals and semismooth Newton with an active set. The private scheduler and coastal hot start remain unverified. |
 
 Only personal and public sources were used. The interfaces do not establish
@@ -141,7 +141,7 @@ See [the runnable example](../examples/native_coupling.py) and
   `area * max(head - bed, 0)`. A dry surface can supply only the predictor's
   available water. The surface volume change enters groundwater with the
   opposite sign. Use `trial.surface_volume_end_m3 / dx**2` for corrected
-  depth. The driver owns application of this field and any momentum change.
+  depth. For a manual packet handoff the driver owns application of this field and any momentum change. The live helper below replays the full FloodWarp step.
 * If FloodWarp extraction and return already include Richards top exchange,
   set `link_soil_surface=True`. The session replaces these gross sources and
   the Richards top face with one set of shared links. Direct groundwater
@@ -183,6 +183,55 @@ The public CPU producer was exercised with `fv1_hancock`, `fv1`, `li` and
 `fv2`. The native consumer ran on Mesa software Vulkan. In all four tests
 the absolute closed water error was below 6 × 10⁻¹⁵ m³. The tests use
 synthetic Richards fields and the published DarcyWarp contact contract.
+
+## Advance a running public FloodWarp solver
+
+For live coupling install the extension in the Python 3.14 environment with
+public FloodWarp 0.3.0, its Warp dependency and the Python dependencies at
+the top of this guide. Run from the personal DarcyWarp checkout.
+
+```bash
+maturin develop --locked -m rust/dw-python/Cargo.toml --features vulkan
+DW_TEST_DEVICE=vulkan-software python -m pytest -q rust/tests/test_live_floodwarp.py
+```
+
+[The integration test](../rust/tests/test_live_floodwarp.py) is a complete
+example. With `surface` initialized and the grids and clocks aligned, each
+call advances one CFL-limited step. All surface times are seconds.
+
+```python
+from DARCY_WARP_PACKAGE.floodwarp_coupling import advance_floodwarp
+
+step = advance_floodwarp(
+    session=water, surface=surface, grid=grid, surface_bed=bed,
+    remaining_time=0.05,
+    solve_arguments=dict(K_field=1., zbot_field=0., ztop_field=5., sy=0.25),
+)
+print(step.trial.end_time, step.iterations)
+```
+
+The adapter owns the public rain and infiltration rate fields. Supply their
+background values on every call in m/s, including zeros. The live surface
+receives groundwater return through rain and groundwater withdrawal through
+infiltration. Its built-in source counters include these exchanges. Use
+`step.trial.exchanges` for the shared ledger. Each correction starts at the
+same checkpoint and uses the new horizontal face volumes. FloodWarp evolves
+momentum, wetting and source accounting. The driver requires unmodified
+source amounts and a common duration. A failed correction or failed solute
+step restores the surface and discards the groundwater trial.
+
+Use a coarse, globally stepped domain without additional source laws,
+structures or open boundaries. Enable cumulative face volumes for LI.
+External Richards packets must match the actual interval. For transport
+pass the transport solver and a `groundwater_inventory(head)` function that
+returns the physical mobile water in m³ per cell, shaped `(1, ny, nx)`.
+
+The public `li`, `fv1`, `fv1_hancock` and `fv2` solvers passed live CPU
+tests with both CPU and software Vulkan groundwater and solute solves. Each
+case rejected two trials, then completed three steps with signed exchange
+in both directions. The closed water and relative solute errors stayed
+below 1e-10 m³ and 1e-10 respectively. This test uses Warp in FloodWarp.
+The separate numeric packet interface keeps Warp out of the native process.
 
 ## Optional Warp comparison
 
