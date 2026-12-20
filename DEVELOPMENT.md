@@ -2155,3 +2155,18 @@ checks. All three level matrices and all three vertical solutions matched
 Warp CPU exactly on Rust CPU and Mesa. The trace had nine standard and
 nine checked definitions. The two flux stages require empty search
 counters. This small heterogeneous case is a correctness check only.
+
+### Checked execution on long-running terrain workers
+
+Profiled two synchronized rolling terrain setups in one process. On the
+warm pass internal flux used 297 separate status reads. After two short
+probes, batch up to 16 ticks while retaining sticky errors, per-lane
+termination, cumulative completion checks, staging and the existing
+instruction cap. Packet reductions still drain every tick.
+
+On Mesa, internal flux went from 622 dispatches and 297 reads to 355 and
+23. Its warm elapsed time went from 0.311 to 0.204 s, whole warm setup
+from 0.400 to 0.292 s. Single diagnostic runs with synchronization after
+each launch, including scheduler delays. No cold compilation benefit
+established. Six terrain arrays remained exact. CPU and software Vulkan
+tests covered long loops, a fault inside a batch and rollback.

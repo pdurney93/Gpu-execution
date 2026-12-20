@@ -98,6 +98,33 @@ fn resume(d: &Device) -> Result<()> {
         &mut [Binding::Update(&mut out, 1, 1), Binding::Scalar(3179.)],
     )?;
     assert_eq!(out.read()?, [3179, 3180, 3181, 3182, 3183, 3184, 3185]);
+    let before = d.stats();
+    execute(
+        d,
+        7,
+        7,
+        &code,
+        &[0., 1.],
+        &mut [Binding::Update(&mut out, 1, 1), Binding::Scalar(50000.)],
+    )?;
+    // About 49 ticks. Status reads must be amortized without losing
+    // failed or incomplete lanes inside a batch.
+    assert!(d.stats().d2h_count - before.d2h_count <= 10);
+    let expected = [50000, 50001, 50002, 50003, 50004, 50005, 50006];
+    assert_eq!(out.read()?, expected);
+    let mut fault = code.clone();
+    fault[9 * 4 + 3] = 0; // tid 2..6 out of range, inside a multi-tick batch
+    let err = execute(
+        d,
+        7,
+        7,
+        &fault,
+        &[0., 1.],
+        &mut [Binding::Update(&mut out, 1, 1), Binding::Scalar(17000.)],
+    )
+    .unwrap_err();
+    assert!(err.contains("index"), "{err}");
+    assert_eq!(out.read()?, expected);
     Ok(())
 }
 fn errors(d: &Device) -> Result<()> {

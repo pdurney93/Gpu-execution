@@ -426,6 +426,7 @@ mod gpu {
         n: u32,
         first: u32,
         packet: u32,
+        last: u32,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
@@ -444,8 +445,14 @@ mod gpu {
             if packet > 0u32 {
                 report[2].fetch_max(regs[packet as usize + lane] as i32);
             }
+            // An error is sticky for the whole batch. Never resume a lane
+            // after a failed bounds, ownership or conversion instruction.
+            // Completed lanes already have a negative program counter.
+            if status > 1i32 {
+                regs[lane] = -1.0f64;
+            }
             report[1].fetch_add(1i32);
-            if status != 0i32 {
+            if status > 1i32 || (status == 1i32 && last != 0u32) {
                 report[0].fetch_max(status);
             }
         }

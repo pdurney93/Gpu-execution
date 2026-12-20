@@ -307,28 +307,46 @@ impl Job<'_> {
                 self.registers.fill(0.)?;
             }
             let mut status = 1;
-            for tick in 0..MAX_TICKS {
+            // Probe short programs first. Long-running workers share one
+            // completion count and sticky error across several ticks.
+            // Floating packets still need draining before every resume.
+            let mut tick = 0;
+            let mut batch = 1;
+            while tick < MAX_TICKS {
                 if tick != 0 || first != 0 {
                     report.fill(0)?;
                 }
-                machine::tick::launch(
-                    &gpu.client,
-                    count(self.active),
-                    CubeDim::new_1d(LANES),
-                    code.arg(),
-                    table.arg(),
-                    self.input.arg(),
-                    self.staged.arg(),
-                    self.registers.arg(),
-                    self.tags.arg(),
-                    report.arg(),
-                    self.active as u32,
-                    first as u32,
-                    self.packet as u32,
-                );
-                device.submitted();
+                let steps = batch.min(MAX_TICKS - tick);
+                let expected = self
+                    .active
+                    .checked_mul(steps)
+                    .and_then(|count| i32::try_from(count).ok())
+                    .ok_or("checked completion count overflow")?;
+                for part in 0..steps {
+                    machine::tick::launch(
+                        &gpu.client,
+                        count(self.active),
+                        CubeDim::new_1d(LANES),
+                        code.arg(),
+                        table.arg(),
+                        self.input.arg(),
+                        self.staged.arg(),
+                        self.registers.arg(),
+                        self.tags.arg(),
+                        report.arg(),
+                        self.active as u32,
+                        first as u32,
+                        self.packet as u32,
+                        u32::from(part + 1 == steps),
+                    );
+                    device.submitted();
+                }
+                tick += steps;
+                if self.packet == 0 && tick >= 2 {
+                    batch = (batch * 2).min(16);
+                }
                 let result = report.read()?;
-                if result[1] as usize != self.active {
+                if result[1] != expected {
                     return Err("incomplete checked dispatch".into());
                 }
                 status = result[0];
