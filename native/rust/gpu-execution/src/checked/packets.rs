@@ -53,9 +53,10 @@ mod gpu {
         let slot = i % width;
         regs[base + lane + (slot * 2usize + 2usize) * n]
     }
-    // A direct check for <=32 records avoids sorting tiny launches.
-    // Every lane can inspect the packet but only the first claimant for
-    // its key can touch the staged array.
+    // Bound the quadratic key search to two 128-lane workgroups.
+    // Only the first claimant for each key touches its staged cell.
+    // Avoid building a sorted inverse map or reading its counts on host.
+    const DIRECT_LIMIT: usize = 256;
     #[cube(launch)]
     fn small(regs: &[f64], tags: &[i32], staged: &mut [f64], base: u32, n: u32, width: u32) {
         let i = ABSOLUTE_POS;
@@ -71,14 +72,39 @@ mod gpu {
                 }
                 if first {
                     let dst = key as usize;
-                    let mut acc = staged[dst];
                     let mode = tags[dst];
+                    let mut acc = staged[dst];
+                    let mut block = 0.0f64;
+                    let mut members = 0u32;
                     for j in i..size {
                         if destination(regs, j, base as usize, n as usize, width as usize) == key {
                             let value =
                                 contribution(regs, j, base as usize, n as usize, width as usize);
-                            acc = combine(mode, acc, value);
+                            if size <= 32usize {
+                                // Preserve the original tiny-packet left fold.
+                                acc = combine(mode, acc, value);
+                            } else {
+                                // Match fold's stable 32-way tree, including
+                                // the position of the prior staged value.
+                                if (members & 31u32) == 0u32 {
+                                    if members == 32u32 {
+                                        acc = block;
+                                    } else if members > 32u32 {
+                                        acc = combine(mode, acc, block);
+                                    }
+                                    block = value;
+                                } else {
+                                    block = combine(mode, block, value);
+                                }
+                                members += 1u32;
+                            }
                         }
+                    }
+                    if size > 32usize {
+                        if members > 32u32 {
+                            block = combine(mode, acc, block);
+                        }
+                        acc = combine(mode, staged[dst], block);
                     }
                     staged[dst] = acc;
                 }
@@ -169,7 +195,7 @@ mod gpu {
             let base = self.packet as u32;
             let n = self.active as u32;
             let width = width as u32;
-            if size <= 32 {
+            if size <= DIRECT_LIMIT {
                 small::launch(
                     &gpu.client,
                     count(size),

@@ -2716,3 +2716,14 @@ to 9.00 ms. The 20-step Hancock dense and sparse intervals measured
 after adjustment. Both changes preserved all seven fields bitwise per
 backend against the starting release. The IR, checked engine and
 importer suites passed, including packet boundaries and bad indices.
+
+### Bounded device reductions
+
+Short floating packets of 33 to 256 slots now elect a sole writer per key
+and reproduce the stable 32-way tree directly. This removes inverse map
+construction and count readbacks. Keep the original left fold through
+32 and sorted groups above 256. Checked CPU and Mesa tests cover
+cancellation at both cutoffs, mixed keys, tail slots, conflicts and resume.
+The 20-step cases each fell to 2,401 dispatches and 181 waits. Estimated
+llvmpipe times were 111.07 and 114.27 ms. All seven final arrays and
+restart and budget checks still matched the baseline per backend.

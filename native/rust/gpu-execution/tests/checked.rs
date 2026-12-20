@@ -268,6 +268,49 @@ fn floating(d: &Device) -> Result<()> {
             assert_eq!(out.read()?, answer);
         }
     }
+    // Cancellation distinguishes a left fold from the stable 32-way
+    // reduction. The direct and sorted paths must agree across the cutoff.
+    for n in [32usize, 33, 65, 256, 257] {
+        let mut values = vec![0.0f64; n];
+        values[0] = 1e20;
+        values[if n == 32 { 1 } else { 32 }] = -1e20;
+        if n != 33 {
+            values[if n == 32 { 2 } else { 33 }] = 1.0;
+        }
+        let src = d.upload(&values)?;
+        let mut total = d.upload(&[2.0f64])?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [F_ATOMIC_ADD, 1, 1, 2],
+            [END, 0, 0, 0],
+        ]
+        .concat();
+        let start = d.stats();
+        execute(
+            d,
+            n,
+            3,
+            &code,
+            &[0.],
+            &mut [
+                Binding::Input(&src, 1, 1),
+                Binding::Update(&mut total, 1, 1),
+            ],
+        )?;
+        if d.target() != Target::Cpu && n <= 256 {
+            assert_eq!(d.stats().d2h_count - start.d2h_count, 1);
+        }
+        let expected = if d.target() != Target::Cpu && n > 32 {
+            2.
+        } else if n == 33 {
+            0.
+        } else {
+            1.
+        };
+        assert_eq!(total.read()?, [expected]);
+    }
     let mut out = d.upload(&[9i32])?;
     assert!(execute(
         d,
