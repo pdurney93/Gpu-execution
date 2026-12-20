@@ -111,6 +111,9 @@ pub struct Controls {
     pub min_coarse_cells: usize,
     pub max_cycles: usize,
     pub max_outer_iterations: usize,
+    /// Begin Picard at the supplied head, without a separate linear predictor.
+    /// Useful when a transient retry budget must cover every Picard update.
+    pub warm_start_picard: bool,
     pub check_every_no: usize,
     /// Use weighted Jacobi with omega instead of the Chebyshev sequence.
     pub jacobi: bool,
@@ -171,6 +174,7 @@ impl Controls {
             min_coarse_cells: 500,
             max_cycles: 80,
             max_outer_iterations: 60,
+            warm_start_picard: false,
             check_every_no: 5,
             jacobi: false,
             nu_pre: 2,
@@ -1269,16 +1273,20 @@ impl Model {
             }
         }
         let mut work = Workspace::new(c, free);
-        let start = self.linear(
-            (&h, &rhs),
-            &mut backend,
-            c,
-            c.max_cycles,
-            &mut work,
-            forcing,
-        )?;
-        let mut cycles = start.cycles;
-        work.recycle(std::mem::replace(&mut h, start.head));
+        let predictor = c.confined || !c.warm_start_picard;
+        let mut cycles = 0;
+        if predictor {
+            let start = self.linear(
+                (&h, &rhs),
+                &mut backend,
+                c,
+                c.max_cycles,
+                &mut work,
+                forcing,
+            )?;
+            cycles = start.cycles;
+            work.recycle(std::mem::replace(&mut h, start.head));
+        }
         if c.confined {
             let balance = self.balance(&h, c, &components, forcing)?;
             ensure!(
@@ -1302,7 +1310,7 @@ impl Model {
             });
         }
         for i in 0..n {
-            if self.active[i] != 0 && self.fixed[i] == 0 {
+            if predictor && self.active[i] != 0 && self.fixed[i] == 0 {
                 h[i] = h[i].clamp(self.bottom[i] + c.min_saturated_thickness, self.top[i]);
             }
         }
@@ -1387,7 +1395,11 @@ impl Model {
                         balance,
                         outer_iterations: outer,
                         cycles,
-                        band_solves: if cycles == 0 { outer + 1 } else { 0 },
+                        band_solves: if cycles == 0 {
+                            outer + usize::from(predictor)
+                        } else {
+                            0
+                        },
                         max_change: change,
                     });
                 }

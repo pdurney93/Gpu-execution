@@ -62,6 +62,7 @@ fn settings(
         min_coarse_cells,
         max_cycles,
         max_outer_iterations,
+        warm_start_picard,
         check_every_no,
         jacobi,
         nu_pre,

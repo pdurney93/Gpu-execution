@@ -341,3 +341,103 @@ def test_previous_storage_and_dry_receipt_geometry():
     assert dry.cell_top is None
     np.testing.assert_array_equal(dry.saturated_thickness_end, 0.0)
     np.testing.assert_array_equal(dry.hydraulic_thickness_end, 0.25)
+
+
+@pytest.mark.parametrize("newton", [False, True])
+def test_native_history_preserves_scheduled_sources_and_accepted_clock(newton):
+    m = model(shape=(7, 9), dx=2.0)
+    m.enable_water_receipts()
+    controls = (
+        {"experimental_max_dt": 0.25, "newton_fallback_to_picard": False}
+        if newton
+        else {
+            "use_device_transient_fast_path": True,
+            "adaptive_dt_strict_max_outer": 1,
+            "adaptive_dt_min_fraction": 0.25,
+            "adaptive_dt_max_growth_steps": 0,
+        }
+    )
+    controls.update(hclose=1e-10, flow_atol=1e-9, flow_rtol=1e-9)
+    bc = np.zeros(m.shape, np.int32)
+    bc[:, 0] = 1
+    rates = [0.005, -0.003]
+    times = [1.0, 0.5]
+    fields = np.stack([np.full(m.shape, r) for r in rates])
+    fixed = np.stack([np.full(m.shape, h) for h in (2.04, 2.05)])
+    options = {
+        "initial_head": 2.0,
+        "recharge_rates": None,
+        "source_fields_per_period": fields,
+        "wel_rates": [[((2, 3), 0.007)], [((4, 6), -0.004)]],
+        "k_field": 0.4,
+        "zbot_field": 0.0,
+        "ztop_field": 5.0,
+        "bc_mask": bc,
+        "bc_values_per_period": fixed,
+        "sy": 0.20,
+        "ss": 0.01,
+        "dt": times,
+        "solver": "unconfined_semismooth_newton_kcycle" if newton else "unconfined_picard_kcycle",
+        "solve_controls": controls,
+        "save_diagnostics": True,
+    }
+    heads, info = m.solve_transient_2d_unconfined(**options)
+    np.testing.assert_array_equal(heads[:, :, 0], fixed[:, :, 0])
+    assert info["accepted_periods"] == info["requested_periods"] == 2
+    assert info["accepted_time"] == sum(times)
+    assert len(info["water_receipt_steps"]) == (6 if newton else 8)
+    m.update_wel_in_place(None)
+    m.update_R_in_place(0.0)
+    elapsed = 0.0
+    previous = np.full(m.shape, 2.0)
+    for i, period in enumerate(info["period_infos"]):
+        np.testing.assert_array_equal(
+            m.accepted_wel_rates(head=heads[i], info=period), [0.007 if i == 0 else -0.004]
+        )
+        for entry in period["water_receipt_steps"]:
+            assert entry["start_time"] == elapsed
+            receipt = m.accepted_water_receipt(head=entry["head"], info=entry)
+            np.testing.assert_array_equal(receipt.head_start, previous)
+            assert receipt.dt == entry["end_time"] - elapsed
+            r = receipt.source_components["recharge"]
+            np.testing.assert_allclose((r.injection_rate - r.extraction_rate)[:, 1:], 4 * rates[i])
+            assert np.abs(receipt.cell_residual_rate).max() < 1e-8
+            previous, elapsed = receipt.head_end, entry["end_time"]
+        np.testing.assert_array_equal(heads[i], previous)
+        np.testing.assert_allclose(
+            info["storage_terms_per_period"][i] * 4, period["storage_total_array"]
+        )
+    assert elapsed == sum(times)
+    bad = dict(options, wel_rates=[None, [((42, 0), 1.0)]])
+    with pytest.raises(ValueError):
+        m.solve_transient_2d_unconfined(**bad)
+    np.testing.assert_array_equal(m.R_field_host, 0.0)
+
+
+def test_history_failure_cannot_publish_a_partial_period():
+    m = fields(model(shape=(4, 5)))
+    opts = {
+        "initial_head": 4.0,
+        "recharge_rates": [0.0, 0.2],
+        "k_field": 1.0,
+        "zbot_field": 0.0,
+        "ztop_field": 10.0,
+        "sy": 0.2,
+        "ss": 0.1,
+        "dt": 2.0,
+        "solve_controls": {
+            "use_device_transient_fast_path": True,
+            "unconfined_max_picard_iter": 1,
+            "unconfined_head_tol": 1e-12,
+            "allow_unaccepted_transient_period": True,
+        },
+    }
+    heads, info = m.solve_transient_2d_unconfined(**opts)
+    assert info["accepted_periods"] == 1 and info["accepted_time"] == 2.0
+    assert len(info["water_receipt_steps"]) == 1
+    assert not info["last_info"]["converged"] and "water_receipt_id" not in info["last_info"]
+    np.testing.assert_array_equal(heads[-1], heads[0])
+    np.testing.assert_array_equal(m.R_field_host, 0.0)
+    with pytest.raises(RuntimeError, match="Picard did not converge"):
+        m.solve_transient_2d_unconfined(**opts, return_info=False)
+    np.testing.assert_array_equal(m.R_field_host, 0.0)

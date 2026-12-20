@@ -481,3 +481,28 @@ fn exchange_is_independent_of_transmissivity_and_initial_guess() {
             .is_err());
     }
 }
+
+#[test]
+fn transient_warm_start_counts_the_first_linear_update() {
+    let mut m = strip(4, 5);
+    m.initial_head.fill(2.);
+    m.fixed.fill(0);
+    m.recharge.fill(0.02);
+    let storage = Storage {
+        dt: 2.,
+        sy: 0.2,
+        ss: 0.,
+    };
+    let mut controls = Controls {
+        warm_start_picard: true,
+        max_outer_iterations: 1,
+        omega: 1.,
+        omega_max: 1.,
+        ..Controls::default()
+    };
+    assert!(m.solve_step(&controls, storage).is_err());
+    controls.max_outer_iterations = 4;
+    let solution = m.solve_step(&controls, storage).unwrap();
+    assert_eq!(solution.band_solves, 2);
+    assert!(solution.head.iter().all(|h| (h - 2.2).abs() < 1e-11));
+}

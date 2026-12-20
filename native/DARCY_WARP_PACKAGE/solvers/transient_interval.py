@@ -21,7 +21,6 @@ def solve_picard_transient_interval(*, model, **arguments):
     trial never becomes the starting head for a smaller step. A successful
     split period returns chronological receipts and time-weighted budgets.
     """
-    started = perf_counter()
     if not arguments.get("transient") or not arguments.pop("use_device_transient_fast_path", False):
         raise ValueError("set transient=True and use_device_transient_fast_path=True")
     initial = arguments.pop("initial_head", None)
@@ -39,6 +38,12 @@ def solve_picard_transient_interval(*, model, **arguments):
         for k in ("fixed_contact_mask", "fixed_contact_head", "fixed_contact_flux", "surface_reservoir")
     ):
         raise ValueError("the coupling driver must schedule surface contact intervals")
+    return _advance_period(model, head, arguments)
+
+
+def _advance_period(model, head, arguments, *, start_time=None, maximum_dt=None):
+    """Run the accepted steps of one period with fixed forcing and geometry."""
+    started = perf_counter()
     period = float(arguments.pop("dt", np.nan))
     return_info = arguments.pop("return_info", True)
     defaults = default_solve_controls()
@@ -68,14 +73,30 @@ def solve_picard_transient_interval(*, model, **arguments):
     if minimum <= 0.0:
         raise ValueError("adaptive minimum time step below clock resolution")
     limit = index(arguments.get("max_outer_iterations", defaults["max_outer_iterations"]))
+    alias = arguments.pop("unconfined_max_picard_iter", None)
+    if alias is not None:
+        limit = index(alias)
+    cap = period if maximum_dt is None else float(maximum_dt)
+    if not isfinite(cap) or cap <= 0:
+        raise ValueError("maximum_dt must be finite and positive")
+    if adaptive:
+        arguments["warm_start_picard"] = True
     elapsed = 0.0
-    step = period
+    step = min(cap, period)
     rejected = growth_steps = 0
     worst = dict.fromkeys(("budget_ratio", "max_cell_ratio", "max_cell_residual"), 0.0)
-    durations, receipts = [], []
+    durations, receipts, history = [], [], []
     volumes, totals = {}, {}
     weighted = {}
-    counts = ("n_outer_iterations", "n_cycles_used", "band_solves")
+    counts = (
+        "n_outer_iterations",
+        "n_cycles_used",
+        "band_solves",
+        "newton_backtracks",
+        "newton_iterations",
+        "krylov_iterations",
+        "backtrack_count",
+    )
     while elapsed < period:
         left = period - elapsed
         # Avoid a spurious final step from floating-point accumulation.
@@ -97,11 +118,22 @@ def solve_picard_transient_interval(*, model, **arguments):
             step = reduced
             continue
         head = candidate
+        if start_time is not None and "water_receipt_id" in info and return_info:
+            history.append(
+                {
+                    "head": head.copy(),
+                    "dt": step,
+                    "converged": True,
+                    "start_time": start_time + elapsed,
+                    "end_time": start_time + (period if step == left else elapsed + step),
+                    "water_receipt_id": info["water_receipt_id"],
+                }
+            )
         durations.append(step)
         elapsed = period if step == left else elapsed + step
         for key in worst:
             worst[key] = max(worst[key], info[key])
-        if getattr(model, "_record_water_receipts", False) and step < period and return_info:
+        if start_time is None and "water_receipt_id" in info and step < period and return_info:
             receipts.append(model.accepted_water_receipt(head=head, info=info))
         if step < period:
             for name in (
@@ -122,24 +154,26 @@ def solve_picard_transient_interval(*, model, **arguments):
             if name != "case":
                 volumes[name] = volumes.get(name, 0.0) + step * rate
         for name in counts:
-            totals[name] = totals.get(name, 0) + info[name]
+            if name in info:
+                totals[name] = totals.get(name, 0) + info[name]
         for name in ("systems", "batches"):
             if name in info["compute"]:
                 totals[name] = totals.get(name, 0) + info["compute"][name]
         # Do not grow into a trial which would have to be immediately
         # subdivided again. The public control caps the number of doublings.
-        if info["n_outer_iterations"] < strict and growth_steps < max_growth:
+        if adaptive and info["n_outer_iterations"] < strict and growth_steps < max_growth:
             growth_steps += 1
-            step = min(period, step * grow)
+            step = min(cap, period, step * grow)
     if not return_info:
         return head
     if len(durations) > 1:
         # Only the final substep's native boundary token refers to the
         # endpoint. A sequence of FV equations has no single water receipt.
         info.pop("water_receipt_id", None)
-        info["accepted_water_receipts"] = tuple(receipts)
+        if start_time is None:
+            info["accepted_water_receipts"] = tuple(receipts)
         info.update({k: v / period for k, v in weighted.items()})
-        info.update({k: totals[k] for k in counts})
+        info.update({k: totals[k] for k in counts if k in totals})
         for k in ("systems", "batches"):
             if k in totals:
                 info["compute"][k] = totals[k]
@@ -168,6 +202,8 @@ def solve_picard_transient_interval(*, model, **arguments):
             drn_out_rate=summary["drn_out"],
         )
         wel.attach_accepted_well_state(model=model, head=head, info=info, dt=period)
+    if start_time is not None:
+        info["water_receipt_steps"] = history
     info.update(
         runtime_seconds=perf_counter() - started,
         period_dt=period,

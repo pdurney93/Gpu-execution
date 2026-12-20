@@ -109,6 +109,34 @@ physical history. Transient contact requires an explicit `head_prev`. The
 caller schedules contact and external packet intervals. These are indivisible
 so the producer and groundwater clocks stay aligned.
 
+## Replay stress periods
+
+`model.solve_transient_2d_unconfined` accepts scalar recharge per period
+or `source_fields_per_period`, `bc_values_per_period`, `wel_rates` and
+either a scalar duration or one duration per period. For example, after
+building the model above, run
+
+```python
+heads, history = m.solve_transient_2d_unconfined(
+    initial_head=previous, k_field=1., zbot_field=0., ztop_field=5.,
+    sy=.25, ss=0., dt=[1., .5], recharge_rates=[.001, -.0005],
+    wel_rates=[[((2, 3), .001)], None],
+    solve_controls={"use_device_transient_fast_path": True},
+)
+for step in history["water_receipt_steps"]:
+    water = m.accepted_water_receipt(head=step["head"], info=step)
+    print(step["start_time"], step["end_time"], water.storage_uptake_rate.sum())
+```
+
+Adaptive Picard starts at the accepted head and counts the first linear
+update toward the retry budget. Newton histories can set
+`experimental_max_dt` to cap substep length. Set `save_diagnostics=True`
+for full per-area storage arrays. With `allow_unaccepted_transient_period=True`
+and `return_info=True`, numerical nonconvergence can return a failed last
+period for diagnosis. Its head is the last accepted head, it has no receipt,
+and `accepted_periods` and `accepted_time` exclude that period. SFR, FAS
+and legacy Warp-specific scheduling remain outside this 2D history path.
+
 ## Coupled transport
 
 Use `CoupledTransportSolver(grids, backend="rust-native", device="arc")`

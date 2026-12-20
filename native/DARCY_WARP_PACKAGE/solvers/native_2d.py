@@ -84,6 +84,14 @@ def _controls(options):
         alias = options.pop(name, None)
         if alias is not None:
             options[target] = alias
+    if not options.pop("transient_face_operator_enabled", True):
+        raise ValueError("native transient flow always uses the face operator")
+    for name in ("adaptive_dt_extension_enabled", "adaptive_dt_early_shrink_enabled"):
+        if options.get(name) is False:
+            options.pop(name)
+    strict = options.get("strict_head_residual_tol")
+    if strict is not None and strict < 1e-6:
+        options["hclose"] = min(options.get("hclose", 1e-4), options.pop("strict_head_residual_tol"))
     # The public replay profile carries scheduling parameters for the Warp
     # engine. Allow its unmodified defaults and disclose them separately.
     defaults = default_solve_controls()
@@ -340,6 +348,12 @@ class NativeDarcySolver2D:
 
     def accepted_drn_discharge_2d(self, *, head, info):
         return self._accepted_rate("drn", head, info)
+
+    def solve_transient_2d_unconfined(self, **kwargs):
+        """Advance scheduled 2D stress periods and return the accepted history."""
+        from .native_history import solve_history
+
+        return solve_history(self, **kwargs)
 
     def _iterate(
         self,
