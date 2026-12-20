@@ -1091,3 +1091,22 @@ The Python extension passed both targets. Device::configure_scratch and
 wp.configure_scratch set per-session byte and entry limits. Defaults
 remain 256 MiB and 32 entries. Tests exercised eviction while another
 lease was live, disabled caching and allocation accounting.
+
+### Vulkan conditional plans after 14209db
+
+Captured direct 1D launches now use device-prepared indirect grids where
+the binding contract establishes the extents. All required counts for
+both branches are prepared before either arm runs. Overlapping arguments,
+views, copies, fills and complex validation keep host decisions. Evidence
+tracing deliberately keeps exact host decisions too. Indirect submissions
+and predicate preparation have separate counters.
+
+On lavapipe, two if replays with an in-body predicate change read zero
+bytes from the device. A 17-step countdown submitted 24 bodies in three
+groups of eight. It read 12 bytes for host termination decisions. Short
+loops may pay for extra inactive submissions. A separate native test
+retained the grid generator and indirect dispatch in a CubeCL graph,
+replayed it seven times on the same stream and observed exactly three
+enabled updates. The WGPU backend re-encodes dispatches from retained
+state. The compatibility extension still submits from a Rust plan. These
+tests establish functionality only.

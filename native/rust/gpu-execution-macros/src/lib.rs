@@ -955,7 +955,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                 }
                 __gpu_compiled::run::launch(&__gpu_accel.client,
-                    ::gpu_execution::accelerator::count(#count),
+                    __gpu_device.dispatch_count(#count)?,
                     ::gpu_execution::cubecl::prelude::CubeDim::new_1d(#lanes),
                     __gpu_n as u32, #extra_args #(#axis_values,)* #(#gpu),*);
                 __gpu_device.submitted();

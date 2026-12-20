@@ -22,6 +22,14 @@ thread_local! {
     static TRACE:RefCell<Option<Trace>>=const {RefCell::new(None)};
 }
 
+#[cfg(feature = "vulkan")]
+pub(super) fn active() -> bool {
+    let saved = TRACE.take();
+    let enabled = saved.is_some();
+    TRACE.set(saved);
+    enabled
+}
+
 pub(super) fn record(
     contract: &binding::Contract,
     dims: &[usize],

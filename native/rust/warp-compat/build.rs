@@ -100,7 +100,8 @@ fn main() {
             Some(other) => other.precision(),
             None => default,
         };
-        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
+        let indirect = kernel.indirect && !matches!(&kernel.float32,Some(other) if !other.indirect);
+        write!(signatures,"{id}=>Some(&binding::Signature{{indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }

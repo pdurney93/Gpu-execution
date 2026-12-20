@@ -1002,8 +1002,37 @@ with wp.ScopedCapture() as body:
     wp.launch(tick,1,inputs=[flag])
 with wp.ScopedCapture() as from_graph:
     wp.capture_while(flag,body.graph)
-flag.fill_(4)
+flag.fill_(17)
+before=wp.device_stats()
 wp.capture_launch(from_graph.graph)
+after=wp.device_stats()
+assert int(flag.numpy()[0])==0
+if wp.get_device().is_vulkan:
+    assert after["d2h_bytes"]-before["d2h_bytes"]==12,(before,after)
+    assert after["indirect_submissions"]-before["indirect_submissions"]==24
+    assert after["predicate_dispatches"]-before["predicate_dispatches"]==24
+
+@wp.kernel
+def add_gate(cells:wp.array(dtype=int),delta:int):
+    i=wp.tid()
+    cells[i]+=delta
+marker=wp.zeros(131,dtype=wp.int32)
+def if_enabled():
+    wp.launch(tick,1,inputs=[flag])
+    wp.launch(add_gate,131,inputs=[marker,7])
+def if_disabled():
+    wp.launch(add_gate,131,inputs=[marker,-3])
+with wp.ScopedCapture() as indirect_plan:
+    wp.capture_if(flag,if_enabled,if_disabled)
+flag.fill_(1)
+before=wp.device_stats()
+wp.capture_launch(indirect_plan.graph)
+wp.capture_launch(indirect_plan.graph)
+after=wp.device_stats()
+if wp.get_device().is_vulkan:
+    assert after["d2h_bytes"]==before["d2h_bytes"],(before,after)
+    assert after["indirect_submissions"]-before["indirect_submissions"]==6
+np.testing.assert_array_equal(marker.numpy(),np.full(131,4))
 assert int(flag.numpy()[0])==0
 flag.fill_(2)
 wp.capture_while(flag,while_body=countdown,counter=flag)

@@ -121,6 +121,8 @@ pub struct Translation {
     pub single: bool,
     /// Logical invocations execute in increasing order to preserve atomic results.
     pub ordered: bool,
+    /// One direct dispatch with all array extents checked at binding time.
+    pub indirect: bool,
     pub requires_empty: Option<String>,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
@@ -1505,7 +1507,30 @@ impl Compiler<'_> {
                 arg.position, arg.rank, arg.width, arg.uniform, arg.layout
             ));
         }
+        let mut indirect = rank == 1
+            && !self.checked_single
+            && !self.ordered
+            && self.scatter.is_none()
+            && self.reductions.is_empty()
+            && self.append_plan.is_none()
+            && !self.expanded
+            && self.grouped.is_none()
+            && self.combine.is_none()
+            && tile_width.is_none()
+            && self.positive.is_empty()
+            && self.index_limits.is_empty();
+        for a in &arguments {
+            if a.array
+                && (a.rank != 1
+                    || a.uniform
+                    || a.layout != Layout::Direct
+                    || self.required_lengths.get(&a.name).copied().unwrap_or(0) > 1)
+            {
+                indirect = false;
+            }
+        }
         Ok(Translation {
+            indirect,
             parameters,
             single: self.single,
             ordered: self.ordered,

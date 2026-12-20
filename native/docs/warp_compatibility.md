@@ -136,10 +136,21 @@ Use trusted projects for differential tests.
   the same storage are visible on replay.
 * Graph capture records launches, fills and copies. Replaying a graph
   retains its arrays and avoids rerunning Python capture callbacks.
-  `capture_if` and `capture_while` read a device predicate on the host.
-  They incur a synchronization per decision. This is a Rust replay plan.
-  The backend still submits the dispatches and caches compiled pipelines.
-  There is no native indirect, device-only graph execution.
+  In a captured Vulkan plan, eligible direct 1D kernels can use
+  device-written indirect workgroup counts. A conditional snapshots
+  its choice for the entire body. A loop submits groups of eight bodies
+  and checks termination on the host once per group. The predicate can
+  disable any of those iterations. A short loop can cost extra submissions.
+  `predicate_dispatches` counts grid preparation. `indirect_submissions`
+  includes zero-workgroup submissions. `launch_count` excludes indirect
+  work whose actual execution is unknown to the host.
+* Tracing needs exact evidence and uses host decisions. Windows, copies,
+  fills, overlapping arguments, nested conditions and complex validation
+  also keep the ordinary Rust plan. Outside capture, Python callbacks
+  can have arbitrary effects and run only after a host predicate read.
+  The native `indirect` integration test separately exercises CubeCL
+  graph retention on Vulkan. That API re-encodes dispatches with cached
+  bindings. The Python compatibility path retains Rust operations.
 * Hardware support depends on the Vulkan driver, binding limits and
   capabilities of each compiled kernel. Use `wp.get_device("vulkan:0")`,
   `wp.list_vulkan()`, `wp.device_stats(device)` and

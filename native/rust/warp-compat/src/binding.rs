@@ -14,6 +14,8 @@ pub(crate) struct Field {
     pub output: bool,
 }
 pub(crate) struct Signature {
+    #[cfg_attr(not(feature = "vulkan"), allow(dead_code))]
+    pub indirect: bool,
     pub precision: [&'static str; 2],
     pub arity: usize,
     pub rank: usize,
@@ -258,6 +260,11 @@ impl Contract {
         }
         Ok(())
     }
+    #[cfg(feature = "vulkan")]
+    pub fn supports_indirect(&self) -> bool {
+        self.schema.indirect
+    }
+
     pub fn run(&self, py: Python<'_>, dims: &[usize], flat: &[Bound<'_, PyAny>]) -> PyResult<()> {
         execute(py, self.id, &self.device, dims, flat)?;
         let specialization = if self.schema.generic.is_none() {

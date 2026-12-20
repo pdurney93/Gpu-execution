@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Ordered replay of Rust dispatches. Callbacks are used only to record a
-//! branch. A condition is one explicit scalar read at replay, never a
-//! speculative execution of both sides.
+//! branch. Simple Vulkan branches use device-controlled indirect grids.
+//! Other conditions use an explicit scalar read before executing one plan.
+#[cfg(feature = "vulkan")]
+#[path = "indirect.rs"]
+mod indirect;
 use super::*;
 use pyo3::types::PyDict;
 use std::{cell::RefCell, rc::Rc};
@@ -80,12 +83,20 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
             }
             Op::Replay(sub) => replay(py, sub)?,
             Op::While(test, body) => {
+                #[cfg(feature = "vulkan")]
+                if indirect::conditional(py, test, body, &[], true)? {
+                    continue;
+                }
                 while check_condition(py, test)? {
                     py.check_signals()?;
                     replay(py, body)?;
                 }
             }
             Op::Conditional(test, yes, no) => {
+                #[cfg(feature = "vulkan")]
+                if indirect::conditional(py, test, yes, no, false)? {
+                    continue;
+                }
                 let branch = if check_condition(py, test)? { yes } else { no };
                 replay(py, branch)?;
             }

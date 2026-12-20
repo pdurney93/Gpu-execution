@@ -45,6 +45,8 @@ pub const LANES: u32 = 128;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod accelerator;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod predicate;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod validation;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub use cubecl;
@@ -72,7 +74,11 @@ struct Session {
 
 /// Clones share the same session. Device selection never silently falls back.
 #[derive(Clone)]
-pub struct Device(Arc<Session>);
+pub struct Device(
+    Arc<Session>,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    Option<Arc<predicate::Grids>>,
+);
 
 impl Device {
     pub fn open(target: Target) -> Result<Self> {
@@ -80,13 +86,16 @@ impl Device {
             return Ok(Self::cpu());
         }
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-        return Ok(Self(Arc::new(Session {
-            target,
-            launches: AtomicUsize::new(0),
-            metrics: Default::default(),
-            pool: Default::default(),
-            gpu: Some(accelerator::Accelerator::open_compute(target)?),
-        })));
+        return Ok(Self(
+            Arc::new(Session {
+                target,
+                launches: AtomicUsize::new(0),
+                metrics: Default::default(),
+                pool: Default::default(),
+                gpu: Some(accelerator::Accelerator::open_compute(target)?),
+            }),
+            None,
+        ));
         #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
         Err(format!(
             "{target:?} requires a build with vulkan, cuda or rocm"
@@ -94,14 +103,18 @@ impl Device {
     }
 
     pub fn cpu() -> Self {
-        Self(Arc::new(Session {
-            target: Target::Cpu,
-            launches: AtomicUsize::new(0),
-            metrics: Default::default(),
-            pool: Default::default(),
+        Self(
+            Arc::new(Session {
+                target: Target::Cpu,
+                launches: AtomicUsize::new(0),
+                metrics: Default::default(),
+                pool: Default::default(),
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                gpu: None,
+            }),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-            gpu: None,
-        }))
+            None,
+        )
     }
 
     pub fn target(&self) -> Target {
@@ -124,6 +137,14 @@ impl Device {
     #[doc(hidden)]
     pub fn submitted(&self) {
         self.0.metrics.dispatches.fetch_add(1, Ordering::Relaxed);
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if self.1.is_some() {
+            self.0
+                .metrics
+                .indirect_submissions
+                .fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         self.0.launches.fetch_add(1, Ordering::Relaxed);
     }
 

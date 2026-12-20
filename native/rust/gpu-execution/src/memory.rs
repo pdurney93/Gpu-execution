@@ -37,6 +37,8 @@ counters!(
     d2d_bytes,
     dispatches,
     validation_dispatches,
+    indirect_submissions,
+    predicate_dispatches,
     synchronizations
 );
 
