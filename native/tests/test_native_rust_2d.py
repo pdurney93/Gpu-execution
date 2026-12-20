@@ -199,3 +199,145 @@ def test_contact_rejects_boundary_and_invalid_forcing():
         m.solve(**step(m), mystery=42)
     with pytest.raises(ValueError, match="binary"):
         model().build_from_fields(1.0, 0.0, 0.5 * mask, mask, 5.0)
+
+
+def test_newton_sparse_contact_and_storage_match_picard_without_fallback():
+    shape = (7, 9)
+    rr, cc = np.indices(shape)
+    mask = np.zeros(shape, bool)
+    mask[3, 4] = True
+    with fields(model(shape=shape), 0.001 + 0.0002 * rr, fixed=True) as m:
+        m.update_bc_in_place(2.0 + 0.1 * cc)
+        options = step(m, prev=2.3, ss=0.001, K_field=0.08 + cc * 0.015, dt=0.25, hclose=1e-10)
+        contact = {
+            "model": m,
+            "contact_mask": mask,
+            "surface_head": np.full(shape, 2.6),
+            "ponded_mask": mask,
+            "maximum_inflow_rate_m3_per_day": np.full(shape, 0.004),
+        }
+        expected, old = solve_surface_contact_2d(**contact, solve_arguments=options)
+        options.update(
+            solver="unconfined_semismooth_newton_kcycle",
+            newton_fallback_to_picard=False,
+            newton_fgmres_relative_tolerance=1.0e-8,
+            newton_fgmres_max_iterations=100,
+            newton_residual_rms_tolerance=1e-10,
+        )
+        solved, info = solve_surface_contact_2d(**contact, solve_arguments=options)
+        assert info["profile"] == "newton-gmres" and not info["newton_fallback_used"]
+        assert info["newton_iterations"] > 0 and info["krylov_iterations"] > 0
+        assert info["contact_supply_limited_mask"][3, 4]
+        np.testing.assert_allclose(solved, expected, atol=2e-8, rtol=0.0)
+        np.testing.assert_allclose(old["storage_total_array"], info["storage_total_array"], atol=2e-8)
+        receipt = m.accepted_water_receipt(head=solved, info=info)
+        assert np.abs(receipt.cell_residual_rate).max() < 1e-9
+        assert info["contact_discharge_rate_array"][3, 4] == -0.004
+        with pytest.raises(RuntimeError, match="iteration limit"):
+            m.solve(**dict(options, newton_max_iterations=1))
+        retry, report = m.solve(**dict(options, newton_max_iterations=1, newton_fallback_to_picard=True))
+        assert report["newton_fallback_used"] and "iteration limit" in report["newton_failure_reason"]
+        np.testing.assert_allclose(
+            retry,
+            m.solve(**step(m, prev=2.3, ss=0.001, K_field=0.08 + cc * 0.015, dt=0.25, hclose=1.0e-10))[
+                0
+            ],
+        )
+    with pytest.raises(RuntimeError, match="closed"):
+        m.solve(**options)
+
+
+def test_interval_retries_publish_only_accepted_history_and_period_volumes():
+    shape = (7, 9)
+    m = model(shape=shape)
+    bc = np.zeros(shape, np.int32)
+    bc[:, [0, -1]] = 1
+    m.build_from_fields(5.0, 0.01, np.ones(shape), bc, 2.0, wel_entries=[((2, 3), 0.01)])
+    m.enable_water_receipts()
+    options = step(
+        m,
+        K_field=0.4,
+        sy=0.2,
+        ss=0.01,
+        use_device_transient_fast_path=True,
+        adaptive_dt_strict_max_outer=1,
+        adaptive_dt_min_fraction=0.25,
+    )
+    with pytest.raises(RuntimeError, match="Picard did not converge"):
+        m.solve(**options, max_outer_iterations=1)
+    assert not m._accepted_water_receipts
+    h, info = m.solve(**options)
+    assert info["adaptive_dt_substep_dts"] == (0.25,) * 4
+    assert info["adaptive_dt_rejected_trials"] == 2
+    assert info["period_dt"] == info["accepted_source_dt"] == info["dt"] == 1.0
+    assert info["accepted_steps"] == len(info["accepted_water_receipts"]) == 4
+    with pytest.raises(RuntimeError, match="No accepted water receipt"):
+        m.accepted_water_receipt(head=h, info=info)
+    budget = info["budget"].iloc[0].to_dict()
+    assert budget == info["budget_summary"]
+    assert budget["wel_in"] == 0.01
+    assert budget["rcha_in"] == pytest.approx(0.49)
+    assert abs(budget["total_out"] - 0.5) < 1e-7
+    np.testing.assert_array_equal(m.accepted_wel_rates(head=h, info=info), [0.01])
+    storage = np.zeros(shape)
+    qx = np.zeros_like(info["qx_rate"])
+    start = options["head_prev"]
+    for receipt in info["accepted_water_receipts"]:
+        np.testing.assert_array_equal(receipt.head_start, start)
+        assert receipt.dt == 0.25
+        storage += receipt.dt * receipt.storage_uptake_rate
+        qx += receipt.dt * receipt.qx_rate
+        start = receipt.head_end
+    np.testing.assert_array_equal(h, start)
+    np.testing.assert_allclose(info["storage_total_array"], storage)
+    np.testing.assert_allclose(info["qx_rate"], qx)
+    np.testing.assert_array_equal(options["initial_head"], 2.0)
+    with pytest.raises(ValueError, match="adaptive"):
+        m.solve(**options, adaptive_dt_shrink_factor=1.0)
+    # A failed rebuild must leave all previous physical inputs intact.
+    with pytest.raises(ValueError, match="negative transmissivity"):
+        m.build_from_fields(-1.0, -1.0, np.ones(shape), bc, 8.0)
+    np.testing.assert_array_equal(m.bc_values_host, 2.0)
+    assert m.wel_budget()["inflow"] == 0.01
+    m.build_from_fields(5.0, 0.0, np.ones(shape), bc, 2.0)
+    np.testing.assert_allclose(m.solve(**options, return_info=False), 2.0)
+    np.testing.assert_array_equal(m.accepted_wel_rates(head=h, info=info), [0.01])
+
+
+def test_previous_storage_and_dry_receipt_geometry():
+    m = fields(model(dx=2.0), recharge=0.025)
+    args = step(
+        m,
+        prev=5.0,
+        ztop_field=10.0,
+        ss=0.01,
+        sy=0.2,
+        unconfined_head_tol=1e-10,
+        solver="unconfined_picard_kcycle",
+        unconfined_relax=1.0,
+        omega_max=1.0,
+    )
+    for reference in ("current_picard", "previous_period"):
+        h, info = m.solve(**args, storage_reference=reference)
+        receipt = m.accepted_water_receipt(head=h, info=info)
+        np.testing.assert_allclose(receipt.storage_uptake_rate, 0.1, atol=1e-8)
+        if reference == "previous_period":
+            np.testing.assert_allclose(h, 5.1, atol=1e-8, rtol=0)
+            np.testing.assert_allclose(info["storage_sy_array"], 0.08, atol=1e-8)
+            np.testing.assert_allclose(info["storage_ss_array"], 0.02, atol=1e-8)
+        else:
+            assert (h < 5.1).all()
+    mask = np.ones(m.shape, np.int32)
+    m.build_from_fields(1.0, 0.0, mask, mask, -1.0)
+    h, info = m.solve(
+        formulation="unconfined",
+        initial_head=-1.0,
+        K_field=1.0,
+        zbot_field=0.0,
+        min_saturated_thickness=0.25,
+        solver="newton-gmres",
+    )
+    dry = m.accepted_water_receipt(head=h, info=info)
+    assert dry.cell_top is None
+    np.testing.assert_array_equal(dry.saturated_thickness_end, 0.0)
+    np.testing.assert_array_equal(dry.hydraulic_thickness_end, 0.25)

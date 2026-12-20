@@ -1,7 +1,7 @@
 # Native DarcyWarp and hydraulic coupling
 
 This experimental path runs in the personal DarcyWarp fork. It needs the
-Rust extension and NumPy for the solver. The coupled example also uses
+Rust extension and the Python dependencies listed below. The example uses
 DarcyWarp's existing transport package. No NVIDIA Warp import or installation
 is needed in this process. An external producer may have its own dependencies.
 
@@ -34,7 +34,7 @@ is absent, so check the example as well.
 | DarcyWarp | `create_solver(dim=2, backend="rust-native", device=...)`, `build_from_fields`, `solve`, update methods, WEL, GHB, fixed-conductance DRN/RIV and accepted water receipts | Square uniform cells. No SFR routing on this path. |
 | RichardsWarp | `richardswarp_interval` and the v1 grid and flow payloads. Native top-down arrays and integrated face volumes. | Orthogonal grids aligned to integer subdivisions of each groundwater cell. The theta-based conversion requires zero specific storage. |
 | FloodWarp | `floodwarp_interval`, explicit or cumulative face volumes, finite-volume surface reservoir and returned depth | One co-located coarse layer. No SGS or structures. A predictor excludes the new groundwater exchange. |
-| SHANZ | [Published DarcyWarp contact contract](https://github.com/pdurney93/DarcyWarp/blob/3fe45a5a70655c2936896448fbb075e9f2c324b7/DARCY_WARP_PACKAGE/solvers/SHANZ_COUPLING.md), production secant settings, bounded contact, accepted DRN/RIV rates and replay from previous heads | Native Picard iterations with an active set and a single backward Euler interval. The private scheduler, original Newton iteration, adaptive substeps and coastal hot start have not been reproduced. |
+| SHANZ | [Published DarcyWarp contact contract](https://github.com/pdurney93/DarcyWarp/blob/3fe45a5a70655c2936896448fbb075e9f2c324b7/DARCY_WARP_PACKAGE/solvers/SHANZ_COUPLING.md), production secant settings, bounded contact, accepted DRN/RIV rates and replay from previous heads | Picard intervals and semismooth Newton with an active set. The private scheduler and coastal hot start remain unverified. |
 
 Only personal and public sources were used. The interfaces do not establish
 end-to-end execution of private applications. Richards flow and surface
@@ -63,7 +63,7 @@ print(head.mean(), info["compute"], np.abs(receipt.cell_residual_rate).max())
 Here time is in days, heads and widths in metres, recharge in m/day and
 well entries in m³/day. Positive wells inject. Positive DRN, RIV and contact
 discharge leaves groundwater. Unconfined Sy and Ss are scalar and use
-current-Picard secant storage. Confined `storage_coeff` can be a field. The
+exact nonlinear storage by default. For Picard, `storage_reference="previous_period"` freezes both coefficients at the accepted previous head. Confined `storage_coeff` can be a field. The
 accepted water receipt retains the physical storage change and separate
 gross sources. An imposed contact is accounted as a reaction with storage,
 separately from genuine constant-head cells.
@@ -73,18 +73,41 @@ use the existing `build_from_layers` API with `dim=3`. The hydraulic packet
 session in this guide currently couples to a 2D water table.
 
 The native 2D solver uses V-FCG by default. Select `v`, `v-fcg`, `k` or
-`k-fcg` explicitly if needed. The historical unconfined solver names select
-the native Picard implementation. Check `solver_backend`, `requested_solver`
-and `profile` in the returned information. Legacy scheduler defaults read
-from `production_secant_sy_settings()` are listed in `warp_profile_defaults`.
-The native solver rejects changes to those unsupported controls.
+`k-fcg` explicitly if needed. `solver="unconfined_picard_kcycle"` uses V-FCG.
+`solver="unconfined_semismooth_newton_kcycle"` and `solver="newton-gmres"`
+select the Rust semismooth Newton solver. The Jacobian includes the derivatives
+of saturated flow, exact storage and general-head exchange. The linear solver
+is diagonally preconditioned restarted GMRES. The historical selector does
+not imply the legacy K-cycle preconditioner. Set
+`newton_fallback_to_picard=False` to require Newton convergence. With the
+default enabled, selected numerical breakdowns can retry Picard from the
+same history on the requested device. Check `profile`, `newton_fallback_used`
+and `newton_failure_reason` in the returned information.
+
+For an ordinary Picard interval use `transient=True` and
+`use_device_transient_fast_path=True`. Supply the accepted head as
+`head_prev`. An explicit initial guess must agree with it. A failed strict
+Picard solve retries with a shorter step, down to `adaptive_dt_min_fraction`
+of the original duration. The solver uses the full outer iteration limit at
+the minimum and requires physical closure for every accepted step. Check
+`adaptive_dt_substep_dts` and `adaptive_dt_rejected_trials`. Rates in
+`budget_summary` and face and storage arrays are time averages. Accepted
+DRN and RIV accessors return the endpoint rates. With water recording enabled,
+a split interval returns `accepted_water_receipts` in order. Only single
+steps support `accepted_water_receipt(head=head, info=info)`.
+
+The native scheduler accepts `production_secant_sy_settings()`. It implements
+the step limit, shrink and growth controls. Other inherited scheduler options
+such as Warp's early shrink and iteration extension heuristics appear in
+`warp_profile_defaults` and must retain their published defaults.
 
 The [contact helper](../DARCY_WARP_PACKAGE/solvers/surface_contact_2d.py)
 accepts the published argument names. For finite supply `b` it enforces
 `h <= stage`, `q >= -b` and `(stage - h) * (q + b) = 0`. A dry cell
 defaults to zero supply. Each active-set attempt starts from the same
-physical history. The transient interval helper requires an explicit
-`head_prev` equal to `initial_head`.
+physical history. Transient contact requires an explicit `head_prev`. The
+caller schedules contact and external packet intervals. These are indivisible
+so the producer and groundwater clocks stay aligned.
 
 ## Coupled transport
 
@@ -128,6 +151,8 @@ See [the runnable example](../examples/native_coupling.py) and
   `reject(trial)` discards them. `checkpoint()` and `restore(state)` cover
   the hydraulic session. Checkpoint external solvers and transport separately
   when rolling back a previously committed interval. Stale trials are refused.
+  Rebuilding the groundwater grid requires a new session. A failed rebuild
+  leaves the existing fields intact.
 * `accept_with_transport` advances the coupled solute ledger before
   committing water. Supply actual mobile groundwater inventories in m³ with
   shape `(1, ny, nx)`. Their change must equal accepted storage. Their
@@ -158,3 +183,12 @@ The public CPU producer was exercised with `fv1_hancock`, `fv1`, `li` and
 `fv2`. The native consumer ran on Mesa software Vulkan. In all four tests
 the absolute closed water error was below 6 × 10⁻¹⁵ m³. The tests use
 synthetic Richards fields and the published DarcyWarp contact contract.
+
+## Optional Warp comparison
+
+In a separate test environment that also has NVIDIA Warp installed, run
+`DARCY_FLOAT=float64 DW_TEST_DEVICE=vulkan-software python -m pytest -q rust/tests/test_warp_parity.py`
+to compare native heads, storage, horizontal fluxes and external rates with
+DarcyWarp's Warp CPU solver on a heterogeneous grid. Choose `arc` on that
+hardware. The comparison covers a semismooth Newton solve with a river and
+a frozen-storage Picard solve. Warp is only used as the reference here.

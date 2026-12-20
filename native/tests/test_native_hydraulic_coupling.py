@@ -347,3 +347,17 @@ def test_native_sparse_solute_matches_reference_with_restarts_and_rollback():
     repeat = tr.advance(packets, t.exchanges, record_exchange=True)
     for a, b in zip(result.exchange_masses, repeat.exchange_masses, strict=True):
         np.testing.assert_array_equal(a, b)
+
+
+def test_rebuilding_model_invalidates_pending_hydraulic_commit():
+    s = session()
+    args = {"end_time": DAY, "solve_arguments": ARGS, "richards": soil()}
+    trial = s.trial(**args)
+    s.model.build_from_fields(1.0, 0.0, np.ones(SHAPE), np.zeros(SHAPE), 0.0)
+    with pytest.raises(RuntimeError, match="rebuilt"):
+        s.accept(trial)
+    s.reject(trial)
+    assert s.current_time == 0.0
+    np.testing.assert_array_equal(s.head, 2.0)
+    with pytest.raises(RuntimeError, match="rebuilt"):
+        s.trial(**args)

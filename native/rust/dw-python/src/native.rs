@@ -5,7 +5,7 @@ use super::{data, value, Array, Int};
 use dw_core::{
     kcycle::{
         backend::CycleBackend,
-        unconfined::{Conditions, Controls, Exchange, GeneralHead, Model, Storage},
+        unconfined::{newton::Newton, Conditions, Controls, Exchange, GeneralHead, Model, Storage},
         CycleKind,
     },
     sparse, ThreadPool,
@@ -21,14 +21,26 @@ pub(crate) struct NativeCompute {
     gpu: Option<dw_gpu::Gpu>,
 }
 
-fn settings(confined: bool, profile: &str, overrides: &Bound<'_, PyDict>) -> PyResult<Controls> {
+fn settings(
+    confined: bool,
+    profile: &str,
+    overrides: &Bound<'_, PyDict>,
+) -> PyResult<(Controls, Option<Newton>)> {
     let mut c = if confined {
         Controls::confined()
     } else {
         Controls::default()
     };
+    let newton = if profile == "newton-gmres" {
+        if confined {
+            return Err(value("Newton requires unconfined flow".into()));
+        }
+        Some(newton_controls(overrides)?)
+    } else {
+        None
+    };
     c.kind = match profile {
-        "v" | "v-fcg" => CycleKind::V,
+        "v" | "v-fcg" | "newton-gmres" => CycleKind::V,
         "k" | "k-fcg" => CycleKind::K,
         _ => return Err(value("expected v-fcg, k-fcg, v or k".into())),
     };
@@ -39,6 +51,7 @@ fn settings(confined: bool, profile: &str, overrides: &Bound<'_, PyDict>) -> PyR
                 let key = key.extract::<String>()?;
                 match key.as_str() {
                     $(stringify!($field) => c.$field = v.extract()?,)+
+                    _ if newton.is_some() && key.starts_with("newton_") => (),
                     _ => return Err(value(format!("unsupported native control {key}"))),
                 }
             }
@@ -75,7 +88,48 @@ fn settings(confined: bool, profile: &str, overrides: &Bound<'_, PyDict>) -> PyR
         cheby_lambda_min,
         cheby_lambda_max
     );
-    Ok(c)
+    Ok((c, newton))
+}
+
+fn newton_controls(overrides: &Bound<'_, PyDict>) -> PyResult<Newton> {
+    let mut n = Newton::default();
+    if overrides.contains("newton_fgmres_relative_tolerance")? {
+        n.inexact_forcing_enabled = false;
+    }
+    macro_rules! assign {
+        ($($field:ident),+) => {
+            for (key,v) in overrides.iter() {
+                let key=key.extract::<String>()?;
+                let Some(name) = key.strip_prefix("newton_") else {continue};
+                match name {
+                    $(stringify!($field) => n.$field=v.extract()?,)+
+                    "fgmres_max_iterations" => n.linear.maximum_iterations=v.extract()?,
+                    "fgmres_restart" => n.linear.restart=v.extract()?,
+                    "fgmres_relative_tolerance" => n.linear.relative_tolerance=v.extract()?,
+                    "fgmres_absolute_tolerance" => n.linear.absolute_tolerance=v.extract()?,
+                    _ => return Err(value(format!("unsupported native Newton control {key}"))),
+                }
+            }
+        }
+    }
+    assign!(
+        max_iterations,
+        max_backtracks,
+        min_step_length,
+        armijo_coefficient,
+        max_head_change,
+        residual_rms_tolerance,
+        head_equivalent_rms_tolerance,
+        inexact_forcing_enabled,
+        forcing_eta_initial,
+        forcing_eta_min,
+        forcing_eta_max,
+        forcing_eta_power,
+        forcing_safeguard_backtracks,
+        forcing_final_tighten_ratio
+    );
+    n.validate().map_err(value)?;
+    Ok(n)
 }
 
 #[pymethods]
@@ -175,6 +229,7 @@ impl NativeCompute {
         controls: &Bound<'_, PyDict>,
     ) -> PyResult<()> {
         settings(confined, profile, controls)?
+            .0
             .validate()
             .map_err(value)
     }
@@ -212,7 +267,7 @@ impl NativeCompute {
         exchange: Option<[Array<'_>; 2]>,
         guess: Option<Array<'_>>,
     ) -> PyResult<Bound<'py, PyDict>> {
-        let settings = settings(confined, profile, controls)?;
+        let (settings, newton) = settings(confined, profile, controls)?;
         let [active, fixed] = masks;
         let [values, conductivity, bottom, top, recharge, previous] = fields;
         let model = Model {
@@ -247,14 +302,37 @@ impl NativeCompute {
             stage,
         });
         let guess = guess.map(data).transpose()?;
-        let result = py
+        let (result, backtracks) = py
             .detach(|| {
                 super::coupled(Some(&self.workers), || {
+                    if let Some(options) = newton {
+                        let mut cpu = sparse::Cpu;
+                        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                        let backend = self
+                            .gpu
+                            .as_mut()
+                            .map(|g| g as &mut dyn sparse::SparseBackend)
+                            .unwrap_or(&mut cpu);
+                        #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+                        let backend = &mut cpu;
+                        return model
+                            .solve_newton(
+                                &settings,
+                                options,
+                                terms,
+                                boundary,
+                                guess.as_deref(),
+                                backend,
+                            )
+                            .map(|r| (r.solution, r.backtracks));
+                    }
                     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                     let backend = self.gpu.as_mut().map(|g| g as &mut dyn CycleBackend);
                     #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
                     let backend: Option<&mut dyn CycleBackend> = None;
-                    model.solve_with_exchange(&settings, terms, boundary, guess.as_deref(), backend)
+                    model
+                        .solve_with_exchange(&settings, terms, boundary, guess.as_deref(), backend)
+                        .map(|s| (s, 0))
                 })
             })
             .map_err(PyRuntimeError::new_err)?;
@@ -262,6 +340,7 @@ impl NativeCompute {
         d.set_item("head", result.head.into_pyarray(py))?;
         d.set_item("n_cycles_used", result.cycles)?;
         d.set_item("n_outer_iterations", result.outer_iterations)?;
+        d.set_item("newton_backtracks", backtracks)?;
         d.set_item("max_change", result.max_change)?;
         d.set_item("band_solves", result.band_solves)?;
         let b = result.balance;

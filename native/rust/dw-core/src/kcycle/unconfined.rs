@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Native steady and transient 2D confined and water table solves on a square finite-volume mesh.
 //! All arrays are row-major. Outside and inactive faces are impermeable.
+pub mod newton;
 use super::{backend::CycleBackend, each, fcg::Krylov, Cycle, CycleKind, Field, Grid, Result};
 
 pub struct Model {
@@ -719,6 +720,17 @@ impl Model {
         let Conditions { storage, ghb } = forcing.conditions;
         let exchange = forcing.exchange;
         c.validate()?;
+        if let Some(storage) = forcing.conditions.storage {
+            ensure!(
+                storage.dt.is_finite()
+                    && storage.dt > 0.
+                    && (0.0..=1.).contains(&storage.sy)
+                    && (!c.confined || storage.sy == 0.)
+                    && storage.ss.is_finite()
+                    && storage.ss >= 0.,
+                "invalid storage or step length"
+            );
+        }
         let [height, w] = self.shape;
         let n = height.checked_mul(w).ok_or("mesh dimensions overflow")?;
         ensure!(
@@ -1229,17 +1241,6 @@ impl Model {
             conditions,
             exchange,
         };
-        if let Some(storage) = conditions.storage {
-            ensure!(
-                storage.dt.is_finite()
-                    && storage.dt > 0.
-                    && (0.0..=1.).contains(&storage.sy)
-                    && (!c.confined || storage.sy == 0.)
-                    && storage.ss.is_finite()
-                    && storage.ss >= 0.,
-                "invalid storage or step length"
-            );
-        }
         let components = self.validate(c, forcing)?;
         let free = components.free;
         let n = self.active.len();

@@ -9,9 +9,13 @@ aquifer. Positive DRN, RIV and surface contact rates leave the aquifer.
 from __future__ import annotations
 
 import operator
+from copy import copy
+from functools import wraps
+from time import perf_counter
 from uuid import uuid4
 
 import numpy as np
+import pandas as pd
 
 from .._retained import RetainedStateIdentifier
 from ..physics import (
@@ -21,6 +25,10 @@ from ..physics import (
 )
 from ..physics.budgets_2d import confined_face_fields, modflow_percent_discrepancy
 from ..physics.inputs_3d import binary_mask
+from ..physics.storage_2d import (
+    secant_specific_storage_coeff,
+    secant_specific_yield_coeff,
+)
 from ..transport_receipts import (
     accepted_water_receipt,
     attach_water_receipt,
@@ -48,9 +56,10 @@ def _profile(name):
         "mg",
         "confined_kcycle",
         "unconfined_picard_kcycle",
-        "unconfined_semismooth_newton_kcycle",
     ):
         return "v-fcg"
+    if name in ("unconfined_semismooth_newton_kcycle", "newton-gmres"):
+        return "newton-gmres"
     if name in ("v", "v-fcg", "k", "k-fcg"):
         return name
     raise ValueError(f"unsupported native 2D solver {name!r}")
@@ -66,8 +75,15 @@ def _controls(options):
         if smoother not in ("chebyshev", "jacobi"):
             raise ValueError("unsupported native smoother")
         options["jacobi"] = smoother == "jacobi"
-    if "unconfined_min_sat" in options:
-        options["min_saturated_thickness"] = options.pop("unconfined_min_sat")
+    for name, target in (
+        ("unconfined_min_sat", "min_saturated_thickness"),
+        ("unconfined_max_picard_iter", "max_outer_iterations"),
+        ("unconfined_head_tol", "hclose"),
+        ("unconfined_relax", "omega"),
+    ):
+        alias = options.pop(name, None)
+        if alias is not None:
+            options[target] = alias
     # The public replay profile carries scheduling parameters for the Warp
     # engine. Allow its unmodified defaults and disclose them separately.
     defaults = default_solve_controls()
@@ -92,6 +108,19 @@ def _controls(options):
                 raise ValueError(f"native 2D cannot apply nondefault Warp control {key}")
             inherited[key] = options.pop(key)
     return options, inherited
+
+
+def _build_atomically(build):
+    """Keep the original geometry and rates if a replacement fails validation."""
+
+    @wraps(build)
+    def prepare(model, *args, **kwargs):
+        candidate = copy(model)
+        build(candidate, *args, **kwargs)
+        model.__dict__.update(candidate.__dict__)
+        model._grid_revision = object()
+
+    return prepare
 
 
 class NativeDarcySolver2D:
@@ -126,13 +155,26 @@ class NativeDarcySolver2D:
             raise ValueError("native 2D uses physical heads and its own preconditioner")
         _profile(solver_type)
         self.solver_type = solver_type
-        self.device_str = str(device)
+        self.device = self.device_str = str(device)
+        self.backend = "rust-native"
         self.use_ghb, self.use_drn, self.use_riv = use_ghb, use_drn, use_riv
         self.aq_thickness = _grid(aq_thickness, self.shape, "aq_thickness")
         self.sfr_packages = ()
         self.T_field_host = None
         self._accepted_boundaries = {}
         self._engine = NativeCompute(self.device_str, model_width(threads, self.nx * self.ny))
+
+    def __enter__(self):
+        if self._engine is None:
+            raise RuntimeError("native solver is closed")
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
+    def close(self):
+        """Release the worker pool and device workspace."""
+        self._engine = None
 
     def _field(self, value, name):
         return _grid(value, self.shape, name)
@@ -149,6 +191,7 @@ class NativeDarcySolver2D:
             raise ValueError(f"negative {name} conductance or width")
         return selected, *arrays
 
+    @_build_atomically
     def build_from_fields(
         self,
         T_field,
@@ -171,10 +214,10 @@ class NativeDarcySolver2D:
         wel_entries=None,
         sfr_packages=None,
     ):
+        if self._engine is None:
+            raise RuntimeError("native solver is closed")
         if sfr_packages:
             raise NotImplementedError("native 2D does not route SFR packages")
-        if self.T_field_host is not None:
-            raise RuntimeError("use update methods or a new solver to change grid topology")
         self.active_host = self._mask(active, "active")
         self.bc_mask_host = self._mask(bc_mask, "bc_mask")
         self.bc_values_host = self._field(bc_values, "bc_values")
@@ -241,6 +284,12 @@ class NativeDarcySolver2D:
         if np.any(t[self.active_host != 0] < 0):
             raise ValueError("negative transmissivity")
         self.T_field_host = t
+
+    def update_T_in_place_fast(self, T_truth, update_diag_preconditioner=False):
+        # Every native solve rebuilds its diagonal from the current fields.
+        self.update_T_in_place(T_truth)
+
+    update_T_in_place_ultrafast = update_T_in_place_fast
 
     def update_bc_in_place(self, bc_values):
         self.bc_values_host = self._field(bc_values, "bc_values")
@@ -318,6 +367,7 @@ class NativeDarcySolver2D:
                 "n_outer_iterations": 0,
                 "n_cycles_used": 0,
                 "band_solves": 0,
+                "newton_backtracks": 0,
                 "max_change": 0.0,
                 "max_component_ratio": 0.0,
                 "max_head_residual": 0.0,
@@ -333,7 +383,7 @@ class NativeDarcySolver2D:
             return drn & (h >= self.drn_elev_host), riv & (h >= self.riv_rbot_host), wet
 
         draining, connected, wet = switches(guess)
-        counts = {"n_cycles_used": 0, "n_outer_iterations": 0, "band_solves": 0}
+        counts = {"n_cycles_used": 0, "n_outer_iterations": 0, "band_solves": 0, "newton_backtracks": 0}
         for trial in range(1, 33):
             # Below its bottom a river supplies a constant rate. Above it
             # both river and drain enter the diagonal and stage term.
@@ -409,8 +459,11 @@ class NativeDarcySolver2D:
         surface_reservoir=None,
         **kwargs,
     ):
+        if self._engine is None:
+            raise RuntimeError("native solver is closed")
         if self.T_field_host is None:
             raise RuntimeError("call build_from_fields before solving")
+        started = perf_counter()
         if formulation not in ("confined", "unconfined"):
             raise ValueError("expected confined or unconfined flow")
         confined = formulation == "confined"
@@ -427,6 +480,49 @@ class NativeDarcySolver2D:
             raise ValueError("transient interval requested for a steady solve")
         if not refresh_diag_with_transient_storage:
             raise ValueError("native flow always refreshes storage on each solve")
+        if (
+            use_device_transient_fast_path
+            and not confined
+            and profile != "newton-gmres"
+            and fixed_contact_mask is None
+            and fixed_contact_head is None
+            and fixed_contact_flux is None
+            and surface_reservoir is None
+        ):
+            from .transient_interval import solve_picard_transient_interval
+
+            return solve_picard_transient_interval(
+                model=self,
+                formulation=formulation,
+                solver=requested,
+                initial_head=initial_head,
+                K_field=K_field,
+                zbot_field=zbot_field,
+                ztop_field=ztop_field,
+                return_info=return_info,
+                transient=transient,
+                dt=dt,
+                head_prev=head_prev,
+                storage_coeff=storage_coeff,
+                sy=sy,
+                ss=ss,
+                unconfined_storage_mode_2d=unconfined_storage_mode_2d,
+                storage_reference=storage_reference,
+                use_device_transient_fast_path=True,
+                **kwargs,
+            )
+        newton = profile == "newton-gmres"
+        allow_fallback = False
+        if newton:
+            if confined:
+                raise ValueError("Newton requires unconfined flow")
+            allow_fallback = kwargs.pop("newton_fallback_to_picard", True)
+            if not isinstance(allow_fallback, (bool, np.bool_)):
+                raise ValueError("newton_fallback_to_picard must be boolean")
+            if "max_head_change_per_outer_iteration" in kwargs:
+                kwargs.setdefault(
+                    "newton_max_head_change", kwargs["max_head_change_per_outer_iteration"]
+                )
         controls, inherited = _controls(kwargs)
         floor = float(controls.get("min_saturated_thickness", 0.1))
         active = self.active_host != 0
@@ -453,6 +549,7 @@ class NativeDarcySolver2D:
             raise ValueError("interval initial_head must equal accepted head_prev")
         storage = None
         diagonal = np.zeros(self.shape)
+        frozen_yield = None
         if transient:
             if dt is None or not np.isfinite(dt) or dt <= 0:
                 raise ValueError("transient flow requires dt > 0")
@@ -462,15 +559,34 @@ class NativeDarcySolver2D:
                     raise ValueError("negative storage coefficient")
             else:
                 if (
-                    storage_reference != "current_picard"
+                    storage_reference not in ("current_picard", "previous_period")
                     or unconfined_storage_mode_2d != "mf6_convertible_secant_sy"
                 ):
-                    raise ValueError("native unconfined flow requires current-Picard secant storage")
+                    raise ValueError("native unconfined flow requires secant Sy storage")
                 if storage_coeff is not None:
-                    raise ValueError("use sy and ss for native unconfined storage")
+                    if not newton or np.ndim(storage_coeff) or sy != 0.0:
+                        raise ValueError("use sy and ss for native unconfined storage")
+                    sy = float(storage_coeff)
                 if not (0 <= sy <= 1 and np.isfinite(ss) and ss >= 0):
                     raise ValueError("invalid specific yield or specific storage")
-                storage = (float(dt), float(sy), float(ss))
+                if storage_reference == "previous_period":
+                    if newton:
+                        raise ValueError("Newton uses exact nonlinear storage")
+                    # Frozen storage is a linear exchange with the previous
+                    # head. Resolve both coefficients before the first iterate.
+                    ref = {"head_old": previous, "head_ref": previous, "bottom": bottom, "top": top}
+                    frozen_yield = secant_specific_yield_coeff(**ref, specific_yield=sy)
+                    inward = ((previous == bottom) & (self.R_field_host > 0.0)) | (
+                        (previous == top) & (self.R_field_host < 0.0)
+                    )
+                    frozen_yield[inward] = sy
+                    frozen_yield *= area / dt
+                    diagonal = (
+                        frozen_yield
+                        + secant_specific_storage_coeff(**ref, specific_storage=ss) * area / dt
+                    )
+                else:
+                    storage = (float(dt), float(sy), float(ss))
         else:
             dt = None
         contact = np.zeros(self.shape, dtype=bool)
@@ -502,22 +618,47 @@ class NativeDarcySolver2D:
                 raise ValueError("surface water must be nonnegative and connect to free cells")
             reservoir = mask, bed, volume, dt
         before = self._engine.report()
-        h, info = self._iterate(
-            prescribed=(self.bc_mask_host != 0) | contact,
-            values=values,
-            contact_flux=contact_flux,
-            previous=previous,
-            guess=guess,
-            conductivity=conductivity,
-            bottom=bottom,
-            top=top,
-            diagonal=diagonal,
-            storage=storage,
-            confined=confined,
-            profile=profile,
-            controls=controls,
-            reservoir=reservoir,
-        )
+        fields = {
+            "prescribed": (self.bc_mask_host != 0) | contact,
+            "values": values,
+            "contact_flux": contact_flux,
+            "previous": previous,
+            "guess": guess,
+            "conductivity": conductivity,
+            "bottom": bottom,
+            "top": top,
+            "diagonal": diagonal,
+            "storage": storage,
+            "confined": confined,
+            "reservoir": reservoir,
+        }
+        fallback = None
+        try:
+            h, info = self._iterate(profile=profile, controls=controls, **fields)
+        except RuntimeError as error:
+            # Only recover from numerical breakdown. Driver, device, input
+            # and independent physical validation failures must propagate.
+            recoverable = (
+                "Newton line search stalled",
+                "Newton iteration limit",
+                "zero Newton step",
+                "GMRES did not converge",
+                "GMRES Arnoldi breakdown",
+                "missing or singular CSR diagonal",
+            )
+            if not allow_fallback or not str(error).startswith(recoverable):
+                raise
+            fallback = str(error)
+            profile = "v-fcg"
+            controls = {k: v for k, v in controls.items() if not k.startswith("newton_")}
+            h, info = self._iterate(profile=profile, controls=controls, **fields)
+        if newton:
+            info.update(
+                newton_iterations=info["n_outer_iterations"] if fallback is None else 0,
+                newton_fallback_used=fallback is not None,
+                newton_failure_reason=fallback,
+                krylov_iterations=info["n_cycles_used"] if fallback is None else 0,
+            )
         device = self._engine.report()
         for key in ("systems", "batches"):
             if key in device:
@@ -540,14 +681,20 @@ class NativeDarcySolver2D:
                 np.where(self.free, ss_field * area, 0.0),
             )
         else:
-            sy_rate = np.zeros(self.shape)
-            ss_rate = np.where(self.free, diagonal * (h - previous), 0.0)
+            change = np.where(self.free, h - previous, 0.0)
+            sy_rate = np.zeros(self.shape) if frozen_yield is None else frozen_yield * change
+            ss_rate = diagonal * change - sy_rate
         info.update(
             converged=True,
             formulation=formulation,
             transient=bool(transient),
             dt=dt,
             solver_backend="rust_native_2d",
+            solver_type=requested,
+            stop_reason="converged",
+            backtrack_count=info["newton_backtracks"],
+            active_mask=active.copy(),
+            dry_mask=active & (h <= bottom + floor) if not confined else np.zeros(self.shape, bool),
             requested_solver=requested,
             profile=profile,
             compute=device,
@@ -574,6 +721,7 @@ class NativeDarcySolver2D:
             fixed_contact_mask is not None or reservoir is not None,
         )
         if return_info:
+            info["budget"] = pd.DataFrame([info["budget_summary"]])
             options = {
                 "formulation": formulation,
                 "transient": transient,
@@ -588,6 +736,7 @@ class NativeDarcySolver2D:
             context = prepare_2d_receipt(model=self, options=options, confined_diagonal=diagonal)
             attach_water_receipt(model=self, context=context, head=h, info=info)
             wel.attach_accepted_well_state(model=self, head=h, info=info, dt=dt)
+            info["runtime_seconds"] = perf_counter() - started
             return h, info
         return h
 
@@ -648,6 +797,39 @@ class NativeDarcySolver2D:
             qx_rate=qx,
             qy_rate=qy,
             residual_array=residual,
+        )
+        components = {
+            "rcha": recharge,
+            "chd": chd,
+            "ghb": ghb,
+            "drn": -drn,
+            "riv": -riv,
+            "storage": -info["storage_total_array"],
+            "contact": -discharge,
+            "wel": np.empty(0) if self.wel_entries is None else self.wel_entries.rates,
+        }
+        summary = {"case": info["requested_solver"]}
+        for name, rate in components.items():
+            summary[name + "_in"] = float(np.maximum(rate, 0.0).sum())
+            summary[name + "_out"] = float(np.maximum(-rate, 0.0).sum())
+            summary[name + "_net_out_positive"] = summary[name + "_out"] - summary[name + "_in"]
+        throughflow = 0.5 * (incoming + outgoing)
+        summary.update(
+            total_in=incoming,
+            total_out=outgoing,
+            in_minus_out=incoming - outgoing,
+            throughflow=throughflow,
+            percent_discrepancy=info["budget_discrepancy_pct"],
+            imbalance_fraction=info["budget_discrepancy_pct"] / 100.0,
+        )
+        rms = float(np.sqrt(np.mean(np.square(residual[self.free])))) if self.free.any() else 0.0
+        info.update(
+            budget_summary=summary,
+            drn_out_rate=summary["drn_out"],
+            drn_volume=summary["drn_out"] * (info["dt"] or 0.0),
+            true_nonlinear_residual_rms=rms,
+            final_residual=rms,
+            contact_active_set_iterations=0,
         )
         snapshots = {}
         for name, rate, enabled in (

@@ -197,6 +197,7 @@ class HydraulicSession:
         if not np.isfinite(start_time):
             raise ValueError("start_time must be finite")
         self.model = model
+        self._grid_revision = model._grid_revision
         self.groundwater_grid = StructuredGrid3D(
             model.nx,
             model.ny,
@@ -272,6 +273,8 @@ class HydraulicSession:
         those fluxes to separate shared links. Then direct groundwater contact
         is off unless an explicit contact mask selects it.
         """
+        if self.model._grid_revision is not self._grid_revision:
+            raise RuntimeError("model was rebuilt, start a new hydraulic session")
         end_time = float(end_time)
         if not np.isfinite(end_time) or end_time <= self.current_time:
             raise ValueError("end_time must advance the hydraulic clock")
@@ -367,6 +370,10 @@ class HydraulicSession:
             bed = m._field(0.0 if surface_bed is None else surface_bed, "surface_bed")
             predictor = p.water_end.reshape(m.shape)
             args["surface_reservoir"] = (mask, bed, predictor)
+        # A producer packet is indivisible. Any retry must use a new
+        # common interval from all producers, including soil and surface.
+        if args.pop("use_device_transient_fast_path", False):
+            args.pop("adaptive_dt_enabled", None)
         args.setdefault("formulation", "unconfined")
         head, info = m.solve(
             **args,
@@ -402,9 +409,11 @@ class HydraulicSession:
         self._pending = trial, candidate
         return trial
 
-    def _check(self, trial):
+    def _check(self, trial, *, committing=True):
         if self._pending is None or self._pending[0] is not trial:
             raise ValueError("foreign or stale hydraulic trial")
+        if committing and self.model._grid_revision is not self._grid_revision:
+            raise RuntimeError("model was rebuilt, start a new hydraulic session")
 
     def accept(self, trial):
         """Publish only the current candidate after the other domains agree."""
@@ -433,5 +442,5 @@ class HydraulicSession:
 
     def reject(self, trial):
         """Discard the candidate. The next trial starts at the last accepted head."""
-        self._check(trial)
+        self._check(trial, committing=False)
         self._pending = None
