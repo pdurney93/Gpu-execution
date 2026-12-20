@@ -556,3 +556,16 @@ cells conserved the available amount per cell. Both pooling modes
 passed, including an inactive byte flag and withdrawal-limited cells.
 All 14 arrays matched Warp CPU exactly on Rust CPU and Mesa. This
 test covers the exchange kernels, not a complete coupled solve.
+
+## Resident benchmark
+
+After `84a05e0`, the combined reference sequence executed 92 distinct
+kernels from 18 original modules and checked 192 arrays. All values
+matched exactly on Rust CPU. Maximum absolute difference on lavapipe
+was 8.88e-16, largest RMS 1.57e-16 and largest defined relative L2
+1.83e-16. The sequence includes readbacks for validation.
+
+The [resident benchmark](native/docs/benchmark.md) measures a separate
+workload with a checked row permutation, masked squared norm and
+reusable reduction buffers. Debug smoke tests on 1,031 elements passed
+in all three precision modes on CPU and lavapipe.

@@ -1984,6 +1984,7 @@ version = "0.1.0"
 dependencies = [
  "cubecl",
  "gpu-execution-macros",
+ "serde_json",
 ]
 
 [[package]]
