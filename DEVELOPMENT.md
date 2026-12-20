@@ -2026,3 +2026,13 @@ rank is bounded before allocating shape metadata. CPU and Mesa passed the
 and volumes. Active access to a missing matrix rolled back all writes on
 both backends. The original DarcyWarp river case then reached a separate
 problem with postponed scalar annotations.
+
+### Guarded vector grids and postponed struct annotations
+
+Look up deferred scalar, vector and record names without evaluating
+annotation strings. A guarded flattened vector read can omit storage
+when disabled. Validate the last padded record and int32 address range
+on the active path. The 63-kernel host tests passed on CPU and Mesa.
+All three mobile-geometry subtests from DarcyWarp now passed their
+original assertions on Warp CPU, Rust CPU and Mesa, including the
+transient semismooth Newton river case with retained storage and fluxes.

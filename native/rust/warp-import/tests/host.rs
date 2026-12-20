@@ -10,12 +10,16 @@ def extra(v:wp.float64):
     return v+wp.float64(0.0)
 "#;
 const DEPENDENCY: &str = r#"
+from __future__ import annotations
 import warp as wp
 from imported_leaf import extra
 SHIFT=wp.constant(3)
 @wp.struct
 class Box:
     data:wp.array(dtype=wp.float64)
+    enabled:int
+    scale:wp.float64
+    start:wp.vec3d
 @wp.func
 def shift(x:wp.float64):
     return extra(x)+wp.float64(SHIFT)
@@ -1001,6 +1005,8 @@ for ids in ([0,0],[0,3],[-1,1]):
     else:
         raise AssertionError("invalid optional row map")
 box=ext.Box()
+assert box.data is None and box.enabled==0 and box.scale==0.
+np.testing.assert_array_equal(box.start,[0.,0.,0.])
 box.data=wp.zeros(4,dtype=wp.float64)
 wp.launch(offset,4,inputs=[box])
 np.testing.assert_array_equal(box.data.numpy(),np.full(4,9.))
@@ -1067,6 +1073,32 @@ def rejected_edit(method,*args):
     except (ValueError, TypeError, OverflowError):
         return
     raise AssertionError("accepted incompatible command parameters")
+
+@wp.struct
+class OptionalTable:
+    enabled:int
+    items:wp.array(dtype=wp.vec4d)
+
+@wp.kernel
+def sample_grid(table:OptionalTable,stride:int,result:wp.array2d(dtype=wp.float64)):
+    r,c=wp.tid()
+    value=wp.float64(-1.)
+    if table.enabled != 0:
+        value=table.items[r*stride+c][1]
+    result[r,c]=value
+
+table_arg=OptionalTable()
+grid_result=wp.zeros((2,2),dtype=wp.float64)
+wp.launch(sample_grid,(2,2),inputs=[table_arg,3,grid_result])
+np.testing.assert_array_equal(grid_result.numpy(),-np.ones((2,2)))
+table_arg.enabled=1
+rejected_edit(wp.launch,sample_grid,(2,2),[table_arg,3,grid_result])
+table_arg.items=wp.array(np.arange(20,dtype=np.float64).reshape(5,4),dtype=wp.vec4d)
+for stride in (-1,4,2**31-1):
+    rejected_edit(wp.launch,sample_grid,(2,2),[table_arg,stride,grid_result])
+np.testing.assert_array_equal(grid_result.numpy(),-np.ones((2,2)))
+wp.launch(sample_grid,(2,2),inputs=[table_arg,3,grid_result])
+np.testing.assert_array_equal(grid_result.numpy(),[[1.,5.],[13.,17.]])
 
 rejected_edit(edited.set_param_at_index,0,fp64)
 rejected_edit(edited.set_param_by_name,"x",fp64)

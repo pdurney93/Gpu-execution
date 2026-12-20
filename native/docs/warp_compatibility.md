@@ -97,7 +97,14 @@ Use trusted projects for differential tests.
   A two-dimensional table can be absent if every use is guarded by a
   nonnegative test on its own immutable row selector, and the selectors
   are all negative. Launch and command editing check the selected rows
-  and column count before any worker runs.
+  and column count before any worker runs. A read-only vector table
+  indexed by row × immutable stride + column can be missing under a
+  proven inactive scalar guard. Active launches check the final record,
+  including padding, and signed index capacity.
+* Postponed struct annotations can name numeric types, vectors or nested
+  records in the module namespace or use a Warp alias such as `wp.float64`.
+  The bridge never evaluates annotation strings. Missing checked record
+  arrays have zero extent. Any actual access aborts before output commit.
 * Native snippets are never compiled. The intrinsic recognizer accepts a
   typed scalar identity, a no-argument integer or boolean literal and
   matching host branches of restricted CUDA preprocessor guards.
@@ -107,9 +114,11 @@ Use trusted projects for differential tests.
 * Arrays may have independent dimensions. Contiguous reshape and flatten
   share storage. Equal-size dtype views reuse one device allocation,
   including FP64 and two-component int32 views. A CPU change of storage
-  type repacks bytes for alignment. Strided NumPy inputs are packed.
-  General strided device
-  slicing remains unsupported. An escaped writable CPU NumPy view requires
+  type repacks bytes for alignment. Strided NumPy inputs are packed by
+  default. On CPU, `copy=False` preserves aliasing of compatible writable
+  C-contiguous input via a synchronized mirror. A dtype conversion can
+  allocate separate storage. Use one shared array for overlapping writes.
+  General strided device slicing remains unsupported. An escaped writable CPU NumPy view requires
   reconciliation at operation boundaries. Reading a device array with
   `.numpy()` entails a transfer.
 * Direct writes, checked injective scatters, selected segmented layouts

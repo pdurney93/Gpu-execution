@@ -91,6 +91,48 @@ fn constant(value: Py<PyAny>) -> Py<PyAny> {
     value
 }
 
+// Postponed annotations are strings. Resolve only an identifier from
+// the existing module namespace or a single attribute of the Warp module.
+// Array calls keep their null default. Never evaluate an annotation.
+fn record_type<'py>(
+    class: &Bound<'py, PyAny>,
+    kind: Bound<'py, PyAny>,
+    warp: &Bound<'py, PyModule>,
+    builtins: &Bound<'py, PyModule>,
+) -> PyResult<Bound<'py, PyAny>> {
+    use pyo3::types::{PyDict, PyString};
+    let Ok(text) = kind.cast::<PyString>() else {
+        return Ok(kind);
+    };
+    let name = text.to_str()?;
+    let valid =
+        |key: &str| !key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let (key, attr) = match name.split_once('.') {
+        Some((prefix, attr)) if valid(prefix) && valid(attr) => (prefix, Some(attr)),
+        None if valid(name) => (name, None),
+        _ => return Ok(kind),
+    };
+    let modules = class.py().import("sys")?.getattr("modules")?;
+    if let Some(module) = modules
+        .cast::<PyDict>()?
+        .get_item(class.getattr("__module__")?)?
+    {
+        if let Ok(module) = module.cast::<PyModule>() {
+            if let Some(value) = module.dict().get_item(key)? {
+                return match attr {
+                    None => Ok(value),
+                    Some(attr) if value.is(warp) => Ok(warp.dict().get_item(attr)?.unwrap_or(kind)),
+                    _ => Ok(kind),
+                };
+            }
+        }
+    }
+    if attr.is_none() && matches!(key, "int" | "float" | "bool") {
+        return builtins.getattr(key);
+    }
+    Ok(kind)
+}
+
 // The static compiler decides whether a call inside a kernel can be translated.
 /// Keep ordinary Python classes as the host representation. Factories
 /// give each instance fresh nested structures and vector defaults.
@@ -104,6 +146,7 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let annotations = class.getattr("__annotations__")?;
     let fields = annotations.cast::<PyDict>()?;
     for (name, kind) in fields.iter() {
+        let kind = record_type(class, kind, &warp, &builtins)?;
         let attribute = name.extract::<String>()?;
         let settings = PyDict::new(py);
         let mut factory = None;

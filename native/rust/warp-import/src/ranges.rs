@@ -13,6 +13,7 @@ pub(super) struct Ranges {
     // Reads left without a corresponding guarded addressing proof.
     unproven: HashMap<String, usize>,
     links: BTreeSet<(String, String, String)>,
+    flat_records: BTreeSet<(String, String, String)>,
 }
 
 impl Ranges {
@@ -106,6 +107,41 @@ impl Compiler<'_> {
         Ok(())
     }
 
+    // A read at row * immutable_stride + column has a launch-wide
+    // bound even when the stride includes padding between rows.
+    pub(super) fn flat_record_read(&mut self, name: &str, slice: &Expr) -> Result<()> {
+        let [row, col] = self.indices.as_slice() else {
+            return Ok(());
+        };
+        let Expr::BinOp(sum) = slice else {
+            return Ok(());
+        };
+        let Expr::BinOp(product) = sum.left.as_ref() else {
+            return Ok(());
+        };
+        let Some(stride) = ident(&product.right) else {
+            return Ok(());
+        };
+        if self.depth != 0
+            || self.expanded
+            || self.tile_width.is_some()
+            || sum.op != ast::Operator::Add
+            || ident(&sum.right) != Some(col)
+            || product.op != ast::Operator::Mult
+            || ident(&product.left) != Some(row)
+            || !self.params.contains(stride)
+            || self.locals.get(stride) != Some(&"i32")
+            || self.effects.modifies(stride)
+        {
+            return Ok(());
+        }
+        let active = self.branch.clone().unwrap_or_else(|| "true".into());
+        self.ranges
+            .flat_records
+            .insert((name.into(), stride.into(), active));
+        self.ranges.prove_mapping(name)
+    }
+
     pub(super) fn range_checks(&self, a: &mut Argument) -> Result<String> {
         let mut checks = String::new();
         for (name, guard) in &self.ranges.bounds {
@@ -132,10 +168,23 @@ impl Compiler<'_> {
         {
             return Err("conditional offset ranges require read-only scalar buffers".into());
         }
+        for (name, stride, guard) in &self.ranges.flat_records {
+            if name == &a.name {
+                if a.writable || a.rank != 1 || a.width <= 1 {
+                    return Err("a flattened record input must be read-only".into());
+                }
+                checks.push_str(&format!("#[flat_records(v_{stride},{},{guard})] ", a.width));
+            }
+        }
         // An inactive uniform branch may omit storage only when all reads
         // are guarded and the active branch has a corresponding check.
         if !a.writable
-            && a.width == 1
+            && (a.width == 1
+                || self
+                    .ranges
+                    .flat_records
+                    .iter()
+                    .any(|(name, _, _)| name == &a.name))
             && matches!(a.layout, Layout::Shaped { rank: 1 })
             && matches!(self.ranges.guards.get(&a.name), Some(Some(_)))
             && (csr || self.ranges.unproven.get(&a.name) == Some(&0))

@@ -293,6 +293,30 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         }
                     });
                 }
+                if attr.path().is_ident("flat_records") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 3 || mutability.is_some() || indices.len() != 2 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected stride, record width and guard on a read-only 2D launch",
+                        ));
+                    }
+                    let (stride, lanes, active) = (&parts[0], &parts[1], &parts[2]);
+                    checks.push(quote! {
+                        if __gpu_n != 0 && (#active) {
+                            let stride=usize::try_from(#stride).map_err(|_|"negative record stride")?;
+                            let required=(__gpu_shape[0]-1).checked_mul(stride)
+                                .and_then(|last|last.checked_add(__gpu_shape[1]))
+                                .and_then(|records|records.checked_mul(#lanes))
+                                .ok_or("record extent overflow")?;
+                            if required > i32::MAX as usize || required > #ident.len() {
+                                return Err("flattened record grid exceeds input or int32 indexing".into());
+                            }
+                        }
+                    });
+                }
                 if attr.path().is_ident("checked_width") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
