@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Shared instruction format for checked parallel programs. One invocation
+//! has a private register file and an independent program counter.
+#![forbid(unsafe_code)]
+
+/// Logical addressing always counts records, excluding vector lanes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    Input,
+    Update,
+    AtomicI32,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    pub rank: u32,
+    pub width: u32,
+    pub access: Access,
+}
+pub const WORDS: usize = 4;
+pub const HEADER: usize = 8;
+pub const QUANTUM: u32 = 4096;
+
+// Four words per instruction. The compiler and both backends use the
+// same discriminants. Operands denoting registers are checked before any
+// allocation or dispatch. Dynamic indices are checked by each worker.
+macro_rules! operations {
+    ($($id:ident),+ $(,)?) => {
+        #[allow(non_camel_case_types)]
+        #[repr(u32)]
+        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
+        pub enum Code { $($id),+ }
+        pub mod op { $(pub const $id:u32=super::Code::$id as u32;)+ }
+    };
+}
+operations!(
+    END,
+    TID,
+    LITERAL,
+    SIZE,
+    BOUNDS,
+    LOAD,
+    STORE,
+    I_ATOMIC_MAX,
+    I_ATOMIC_ADD,
+    LANE_GET,
+    LANE_SET,
+    JUMP,
+    BRANCH_ZERO,
+    MOV,
+    NEG,
+    ABS,
+    SQRT,
+    LOG,
+    EXP,
+    FLOOR,
+    FINITE,
+    IS_NAN,
+    NOT,
+    INT,
+    SHORT,
+    BYTE,
+    USHORT,
+    FLOAT,
+    ADD,
+    SUB,
+    MUL,
+    DIV,
+    POW,
+    MIN,
+    MAX,
+    EQ,
+    NE,
+    LT,
+    LE,
+    GT,
+    GE,
+    I_ADD,
+    I_SUB,
+    I_MUL,
+    I_DIV,
+    I_MOD,
+    I_AND,
+    I_OR,
+    I_XOR,
+    I_SHL,
+    I_SHR,
+);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Instruction {
+    pub code: Code,
+    pub dest: u32,
+    pub left: u32,
+    pub right: u32,
+}
+impl Instruction {
+    pub fn words(self) -> [u32; WORDS] {
+        [self.code as u32, self.dest, self.left, self.right]
+    }
+}
+pub fn lanes(first: u32, count: u32) -> Result<u32, String> {
+    if !(1..=255).contains(&count) || first > 0x00ff_ffff {
+        return Err("invalid local component range".into());
+    }
+    Ok((first << 8) | count)
+}
+/// The instruction stream is statically generated, but remains an
+/// untrusted input to the runtime, including unreachable instructions.
+pub fn verify(
+    code: &[u32],
+    registers: u32,
+    literals: usize,
+    bindings: &[Layout],
+) -> Result<(), String> {
+    use op::*;
+    if code.is_empty()
+        || !code.len().is_multiple_of(WORDS)
+        || code.len() > i32::MAX as usize
+        || registers == 0
+        || registers > 0x00ff_ffff
+        || bindings.len() > i32::MAX as usize / HEADER
+        || literals > i32::MAX as usize
+    {
+        return Err("invalid checked program size".into());
+    }
+    for binding in bindings {
+        if binding.rank > 3
+            || !(1..=4).contains(&binding.width)
+            || binding.rank == 0 && (binding.width != 1 || binding.access != Access::Input)
+        {
+            return Err("invalid checked argument layout".into());
+        }
+    }
+    let steps = code.len() / WORDS;
+    if code[code.len() - WORDS] != END {
+        return Err("checked program lacks a final exit".into());
+    }
+    for (i, word) in code.as_chunks::<WORDS>().0.iter().enumerate() {
+        let (op, d, a, b) = (word[0], word[1], word[2], word[3]);
+        let valid = match op {
+            END => true,
+            TID => d < registers,
+            LITERAL => d < registers && (a as usize) < literals,
+            JUMP => (d as usize) < steps,
+            BRANCH_ZERO => (d as usize) < steps && a < registers,
+            LANE_GET | LANE_SET => {
+                let count = a & 255;
+                d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
+            }
+            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD => {
+                let layout = bindings
+                    .get(a as usize)
+                    .ok_or("invalid checked buffer reference")?;
+                d < registers
+                    && match op {
+                        BOUNDS | SIZE => b < layout.rank,
+                        LOAD => b < registers && layout.access != Access::AtomicI32,
+                        STORE => b < registers && layout.access == Access::Update,
+                        _ => b < registers && layout.access == Access::AtomicI32,
+                    }
+            }
+            MOV..=FLOAT => d < registers && a < registers,
+            ADD..=I_SHR => d < registers && a < registers && b < registers,
+            _ => false,
+        };
+        if !valid {
+            return Err(format!("invalid checked instruction {i} (operation {op})"));
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use op::*;
+    #[test]
+    fn invalid_storage_and_control_fail_even_in_dead_code() {
+        let inputs = [
+            Layout {
+                rank: 1,
+                width: 1,
+                access: Access::Input,
+            },
+            Layout {
+                rank: 0,
+                width: 1,
+                access: Access::Input,
+            },
+            Layout {
+                rank: 1,
+                width: 1,
+                access: Access::AtomicI32,
+            },
+        ];
+        for invalid in [
+            [STORE, 0, 0, 0],
+            [SIZE, 0, 0, 1],
+            [SIZE, 1, 1, 0],
+            [LOAD, 0, 2, 1],
+            [LOAD, 0, 3, 0],
+            [I_ATOMIC_ADD, 0, 0, 0],
+            [MOV, 2, 1, 0],
+            [JUMP, 3, 0, 0],
+            [BRANCH_ZERO, 1, 2, 0],
+            [LITERAL, 1, 1, 0],
+            [LANE_SET, 0, lanes(1, 2).unwrap(), 1],
+            [u32::MAX, 0, 0, 0],
+        ] {
+            let code = [[END, 0, 0, 0], invalid, [END, 0, 0, 0]].concat();
+            assert!(verify(&code, 2, 1, &inputs).is_err(), "{invalid:?}");
+        }
+        assert!(verify(
+            &[LITERAL, 0, 0, 0, LOAD, 1, 0, 0, END, 0, 0, 0],
+            2,
+            1,
+            &inputs
+        )
+        .is_ok());
+    }
+}

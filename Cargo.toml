@@ -1,5 +1,5 @@
 [workspace]
-members = ["native/rust/dw-core", "native/rust/dw-coupling", "native/rust/dw-cli", "native/rust/dw-gpu", "native/rust/gpu-execution", "native/rust/gpu-execution-macros", "native/rust/warp-import", "native/rust/warp-compat"]
+members = ["native/rust/dw-core", "native/rust/dw-coupling", "native/rust/dw-cli", "native/rust/dw-gpu", "native/rust/execution-ir", "native/rust/gpu-execution", "native/rust/gpu-execution-macros", "native/rust/warp-import", "native/rust/warp-compat"]
 resolver = "2"
 
 [workspace.package]

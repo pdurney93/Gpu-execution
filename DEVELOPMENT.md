@@ -1347,3 +1347,24 @@ were 2.78e−17, 5.56e−17 and 1.78e−15 for the integral and two derivatives,
 respectively, within rtol 1e−13 and atol 1e−14. Standard translation
 covers 43 of 46 traced kernels. Boundary search, flux and its derivative
 are the remaining three.
+
+### Checked parallel execution for dynamic addressing
+
+Added a small shared instruction format, verifier and CPU and CubeCL
+evaluators. Each logical invocation has private registers and a program
+counter. Seven storage bindings accommodate many mixed-type arguments.
+This path needs FP64, stages arrays on their existing device, and uses
+more memory and dispatches than directly compiled code. It currently
+has a limit of 1,024 dispatches of 4,096 instructions each. A status
+and completion count are read after each dispatch.
+
+For every updated scalar, an atomic writer claim allows repeated writes
+by one invocation. Other readers use immutable snapshots. Reader extrema
+are checked after all writers finish. Integer atomic add and max use
+separate scratch storage. Invalid accesses, arithmetic, conflicting
+readers or writers and instruction-limit failures discard all changes
+before commit. Rust CPU and Mesa passed the 137-worker permutation,
+five rollback tests, 3,179-iteration resumed loop, NaN and infinity,
+axis and conversion checks. The verifier rejected twelve malformed
+instruction streams. This is a runtime prerequisite only and adds no
+entries to standard or ordered compatibility counts.

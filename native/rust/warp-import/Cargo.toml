@@ -6,6 +6,7 @@ edition.workspace = true
 description = "Static source translation of typed NVIDIA Warp array kernels to Rust"
 
 [dependencies]
+execution-ir = { path = "../execution-ir" }
 rustpython-parser = { version = "0.4.0", default-features = false, features = ["num-bigint"] }
 syn = { version = "2", features = ["full"] }
 serde_json = "1"

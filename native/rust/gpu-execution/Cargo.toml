@@ -13,6 +13,7 @@ rocm = ["dep:cubecl", "cubecl/rocm", "gpu-execution-macros/accelerator"]
 warp = ["gpu-execution-macros/warp"]
 
 [dependencies]
+execution-ir = { path = "../execution-ir" }
 bytemuck = { version = "1", optional = true }
 gpu-execution-macros = { path = "../gpu-execution-macros" }
 cubecl = { version = "=0.11.4", default-features = false, features = ["std"], optional = true }

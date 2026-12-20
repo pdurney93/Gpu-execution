@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One worker per logical invocation. The first row holds resumable
+//! program counters. Registers are interleaved by worker so simultaneous
+//! accesses to the same operand are contiguous on the device.
+// CubeCL needs explicit range tests and an outer lane guard on reads.
+#![allow(clippy::too_many_arguments, clippy::manual_range_contains)]
+
+macro_rules! evaluator {
+    ($(#[$attr:meta])*) => {
+        $(#[$attr])*
+        pub(in crate::checked) fn run(
+            lane: usize,
+            count: usize,
+            code: &[u32],
+            bind: &[u32],
+            input: &[f64],
+            staged: &mut [f64],
+            regs: &mut [f64],
+            tags: &mut [Atomic<i32>],
+        ) -> i32 {
+            let owner = lane as i32 + 1i32;
+            let mut pc = regs[lane] as i32;
+            let mut error = 0i32;
+            let mut work = 0u32;
+            while pc >= 0i32 && error == 0i32 && work < execution_ir::QUANTUM {
+                let start = (pc as usize) * 4usize;
+                let inst = code[start];
+                let d = code[start + 1usize] as usize;
+                let a = code[start + 2usize] as usize;
+                let b = code[start + 3usize] as usize;
+                let mut target = lane;
+                if inst != op::END && inst != op::JUMP && inst != op::BRANCH_ZERO {
+                    target = lane + (d + 1usize) * count;
+                }
+                pc += 1i32;
+                work += 1u32;
+                if inst >= op::MOV {
+                    let x = regs[lane + (a + 1usize) * count];
+                    let mut y = 0.0f64;
+                    if inst >= op::ADD {
+                        y = regs[lane + (b + 1usize) * count];
+                    }
+                    let mut value = 0.0f64;
+                    match inst {
+                        op::MOV => {
+                            value = x;
+                        }
+                        op::NEG => {
+                            value = -x;
+                        }
+                        op::ABS => {
+                            value = x.abs();
+                        }
+                        op::SQRT => {
+                            value = x.sqrt();
+                        }
+                        op::LOG => {
+                            value = crate::math::log64(x);
+                        }
+                        op::EXP => {
+                            value = crate::math::exp64(x);
+                        }
+                        op::FLOOR => {
+                            value = x.floor();
+                        }
+                        op::FINITE => {
+                            if x.abs() <= 1.7976931348623157e308f64 {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::IS_NAN => {
+                            if x.is_nan() {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::NOT => {
+                            if x == 0.0f64 {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::INT | op::SHORT | op::BYTE | op::USHORT => {
+                            if x >= -2147483648.0f64 && x < 2147483648.0f64 {
+                                let bits = x as i32;
+                                if inst == op::BYTE {
+                                    value = (bits & 255i32) as f64;
+                                } else if inst == op::USHORT {
+                                    value = (bits & 65535i32) as f64;
+                                } else if inst == op::SHORT {
+                                    value = (((bits & 65535i32) ^ 32768i32) - 32768i32) as f64;
+                                } else {
+                                    value = bits as f64;
+                                }
+                            } else {
+                                error = 6i32;
+                            }
+                        }
+                        op::FLOAT => {
+                            value = (x as f32) as f64;
+                        }
+                        op::ADD | op::I_ADD => {
+                            value = x + y;
+                        }
+                        op::SUB | op::I_SUB => {
+                            value = x - y;
+                        }
+                        op::MUL | op::I_MUL => {
+                            value = x * y;
+                        }
+                        op::DIV => {
+                            value = x / y;
+                        }
+                        op::POW => {
+                            value = crate::math::pow64(x, y);
+                        }
+                        op::MIN => {
+                            value = x.min(y);
+                        }
+                        op::MAX => {
+                            value = x.max(y);
+                        }
+                        op::EQ => {
+                            if x == y {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::NE => {
+                            if x != y {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::LT => {
+                            if x < y {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::LE => {
+                            if x <= y {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::GT => {
+                            if x > y {
+                                value = 1.0f64;
+                            }
+                        }
+                        op::GE => {
+                            if x >= y {
+                                value = 1.0f64;
+                            }
+                        }
+                        _ => {
+                            if x >= -2147483648.0f64
+                                && x < 2147483648.0f64
+                                && y >= -2147483648.0f64
+                                && y < 2147483648.0f64
+                            {
+                                let left = x as i32;
+                                let right = y as i32;
+                                if inst == op::I_DIV || inst == op::I_MOD {
+                                    if right == 0i32 || (x == -2147483648.0f64 && right == -1i32) {
+                                        error = 6i32;
+                                    } else if inst == op::I_DIV {
+                                        value = (left / right) as f64;
+                                    } else {
+                                        value = (left % right) as f64;
+                                    }
+                                } else if inst == op::I_AND {
+                                    value = (left & right) as f64;
+                                } else if inst == op::I_OR {
+                                    value = (left | right) as f64;
+                                } else if inst == op::I_XOR {
+                                    value = (left ^ right) as f64;
+                                } else if right < 0i32 || right >= 32i32 {
+                                    error = 6i32;
+                                } else if inst == op::I_SHL {
+                                    value = (left << right) as f64;
+                                } else {
+                                    value = (left >> right) as f64;
+                                }
+                            } else {
+                                error = 6i32;
+                            }
+                        }
+                    }
+                    if inst >= op::I_ADD && !(value >= -2147483648.0f64 && value < 2147483648.0f64) {
+                        error = 6i32;
+                    }
+                    regs[target] = value;
+                } else if inst == op::END {
+                    pc = -1i32;
+                } else if inst == op::JUMP {
+                    pc = d as i32;
+                } else if inst == op::BRANCH_ZERO {
+                    if regs[lane + (a + 1usize) * count] == 0.0f64 {
+                        pc = d as i32;
+                    }
+                } else if inst == op::TID {
+                    regs[target] = lane as f64;
+                } else if inst == op::LITERAL {
+                    regs[target] = input[a];
+                } else if inst == op::LANE_GET || inst == op::LANE_SET {
+                    let index = regs[lane + (b + 1usize) * count];
+                    let width = a % 256usize;
+                    if index >= 0.0f64 && index < (width as f64) && index == index.floor() {
+                        let slot = lane + ((a / 256usize) + index as usize + 1usize) * count;
+                        if inst == op::LANE_GET {
+                            let value = regs[slot];
+                            regs[target] = value;
+                        } else {
+                            let value = regs[target];
+                            regs[slot] = value;
+                        }
+                    } else {
+                        error = 2i32;
+                    }
+                } else {
+                    let base = a * 8usize;
+                    if inst == op::SIZE || inst == op::BOUNDS {
+                        let n = bind[base + 4usize + b] as f64;
+                        if inst == op::SIZE {
+                            regs[target] = n;
+                        } else {
+                            let pos = regs[target];
+                            if !(pos >= 0.0f64 && pos < n && pos == pos.floor()) {
+                                error = 2i32;
+                            }
+                        }
+                    } else {
+                        let index = regs[lane + (b + 1usize) * count];
+                        if index >= 0.0f64 && index < (bind[base + 1usize] as f64) && index == index.floor()
+                        {
+                            let local = index as usize;
+                            let offset = bind[base + 2usize] as usize + local;
+                            if inst == op::LOAD {
+                                let mut value = input[bind[base] as usize + local];
+                                if bind[base + 3usize] == 1u32 {
+                                    // Separate extrema avoid assuming memory ordering
+                                    // between invocations in the same dispatch.
+                                    let token = offset * 3usize;
+                                    tags[token + 1usize].fetch_max(owner);
+                                    tags[token + 2usize].fetch_max(2147483647i32 - owner);
+                                    if tags[token].load() == owner {
+                                        value = staged[offset];
+                                    }
+                                }
+                                regs[target] = value;
+                            } else if inst == op::STORE {
+                                let prior = tags[offset * 3usize].fetch_max(owner);
+                                if prior == 0i32 || prior == owner {
+                                    let kind = bind[base + 7usize];
+                                    let mut value = regs[target];
+                                    if kind == 1u32 {
+                                        value = (value as f32) as f64;
+                                    }
+                                    if kind >= 2u32 {
+                                        let valid = (kind == 2u32
+                                            && value >= -2147483648.0f64
+                                            && value < 2147483648.0f64)
+                                            || (kind == 3u32 && value >= 0.0f64 && value < 256.0f64)
+                                            || (kind == 4u32 && value >= 0.0f64 && value < 65536.0f64)
+                                            || (kind == 5u32 && value >= -32768.0f64 && value < 32768.0f64)
+                                            || (kind == 6u32 && value >= 0.0f64 && value < 4294967296.0f64);
+                                        if !(valid && value == value.floor()) {
+                                            error = 6i32;
+                                        }
+                                    }
+                                    staged[offset] = value;
+                                } else {
+                                    error = 3i32;
+                                }
+                            } else {
+                                let value = regs[target];
+                                if value >= -2147483648.0f64
+                                    && value < 2147483648.0f64
+                                    && value == value.floor()
+                                {
+                                    if inst == op::I_ATOMIC_MAX {
+                                        tags[offset].fetch_max(value as i32);
+                                    } else {
+                                        let old = tags[offset].fetch_add(value as i32);
+                                        let sum = old as f64 + value;
+                                        if !(sum >= -2147483648.0f64 && sum < 2147483648.0f64) {
+                                            error = 6i32;
+                                        }
+                                    }
+                                } else {
+                                    error = 6i32;
+                                }
+                            }
+                        } else {
+                            error = 2i32;
+                        }
+                    }
+                }
+            }
+            regs[lane] = pc as f64;
+            if pc >= 0i32 && error == 0i32 {
+                error = 1i32;
+            }
+            error
+        }
+
+        $(#[$attr])*
+        pub(in crate::checked) fn conflict(tags: &[i32], index: usize) -> bool {
+            let base = index * 3usize;
+            let writer = tags[base];
+            let highest = tags[base + 1usize];
+            let lowest = 2147483647i32 - tags[base + 2usize];
+            writer != 0i32 && highest != 0i32 && (highest != writer || lowest != writer)
+        }
+    };
+}
+pub(super) mod cpu {
+    use execution_ir::op;
+    use std::cell::Cell;
+    pub(in crate::checked) struct Atomic<T>(pub Cell<T>);
+    impl Atomic<i32> {
+        pub fn load(&self) -> i32 {
+            self.0.get()
+        }
+        fn fetch_max(&self, v: i32) -> i32 {
+            let prior = self.load();
+            self.0.set(prior.max(v));
+            prior
+        }
+        fn fetch_add(&self, v: i32) -> i32 {
+            let prior = self.load();
+            self.0.set(prior.wrapping_add(v));
+            prior
+        }
+    }
+    evaluator!();
+}
+pub(super) use cpu::{conflict, run};
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod gpu {
+    use cubecl::prelude::*;
+    use execution_ir::op;
+    evaluator!(#[cube]);
+    #[cube(launch)]
+    pub(crate) fn tick(
+        code: &[u32],
+        bind: &[u32],
+        input: &[f64],
+        staged: &mut [f64],
+        regs: &mut [f64],
+        tags: &mut [Atomic<i32>],
+        report: &mut [Atomic<i32>],
+        n: u32,
+    ) {
+        let lane = ABSOLUTE_POS;
+        if lane < n as usize {
+            let status = run(lane, n as usize, code, bind, input, staged, regs, tags);
+            report[1].fetch_add(1i32);
+            if status != 0i32 {
+                report[0].fetch_max(status);
+            }
+        }
+    }
+
+    #[allow(clippy::collapsible_if)]
+    #[cube(launch)]
+    pub(crate) fn validate(tags: &[i32], report: &mut [Atomic<i32>], n: u32) {
+        let i = ABSOLUTE_POS;
+        if i < n as usize {
+            if conflict(tags, i) {
+                report[0].fetch_max(4i32);
+            }
+        }
+    }
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub(super) use gpu::{tick, validate};

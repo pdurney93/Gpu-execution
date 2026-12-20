@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Bind resident buffers without giving the evaluator a writable alias
+//! of any caller storage. Numeric conversions happen on the same device.
+use super::*;
+use execution_ir::{Access, Layout, HEADER};
+
+#[doc(hidden)]
+pub trait Array: sealed::Supported {
+    fn describe(&self, device: &Device, rank: u32, width: u32, n: usize) -> Result<[u32; HEADER]>;
+    fn snapshot(&self, target: &mut Buffer<f64>, start: usize);
+    fn commit(&mut self, source: &Buffer<f64>, start: usize);
+}
+mod sealed {
+    pub trait Supported {}
+}
+fn describe<T: crate::Element>(
+    buffer: &Buffer<T>,
+    device: &Device,
+    rank: u32,
+    width: u32,
+    n: usize,
+    kind: u32,
+) -> Result<[u32; HEADER]> {
+    if !(1..=3).contains(&rank) || !(1..=4).contains(&width) {
+        return Err("invalid rank or record width".into());
+    }
+    buffer.check(device, 0, false, "checked program input")?;
+    let width = width as usize;
+    let rank = rank as usize;
+    let fallback = [n];
+    let dims = buffer.dimensions(rank, &fallback)?;
+    if buffer.len() > i32::MAX as usize || !buffer.len().is_multiple_of(width) {
+        return Err("invalid checked storage length".into());
+    }
+    let mut entry = [0, buffer.len() as u32, 0, 0, 0, 0, 0, kind];
+    if rank == 1 {
+        entry[4] = (buffer.len() / width) as u32;
+    } else {
+        buffer.check_records(width, &[0; 3][..rank])?;
+        for (index, &size) in dims.iter().enumerate() {
+            if size > i32::MAX as usize {
+                return Err("axis exceeds int32".into());
+            }
+            entry[4 + index] = size as u32;
+        }
+    }
+    Ok(entry)
+}
+macro_rules! array {
+    ($ty:ty,$kind:literal) => {
+        impl sealed::Supported for Buffer<$ty> {}
+        impl Array for Buffer<$ty> {
+            fn describe(
+                &self,
+                device: &Device,
+                rank: u32,
+                width: u32,
+                n: usize,
+            ) -> Result<[u32; HEADER]> {
+                describe(self, device, rank, width, n, $kind)
+            }
+            fn snapshot(&self, target: &mut Buffer<f64>, start: usize) {
+                if self.is_empty() {
+                    return;
+                }
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                if let Some(gpu) = self.device().accelerator() {
+                    gpu::pack::launch::<$ty>(
+                        &gpu.client,
+                        crate::accelerator::count(self.len()),
+                        cubecl::prelude::CubeDim::new_1d(crate::LANES),
+                        self.arg(),
+                        target.arg(),
+                        start as u32,
+                        self.len() as u32,
+                    );
+                    self.device().submitted();
+                    return;
+                }
+                let dst = target.host_mut();
+                for (i, &value) in self.host().iter().enumerate() {
+                    dst[start + i] = value as f64;
+                }
+            }
+            fn commit(&mut self, source: &Buffer<f64>, start: usize) {
+                if self.is_empty() {
+                    return;
+                }
+                self.invalidate();
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                if let Some(gpu) = self.device().accelerator() {
+                    gpu::unpack::launch::<$ty>(
+                        &gpu.client,
+                        crate::accelerator::count(self.len()),
+                        cubecl::prelude::CubeDim::new_1d(crate::LANES),
+                        source.arg(),
+                        self.arg(),
+                        start as u32,
+                        self.len() as u32,
+                    );
+                    self.device().submitted();
+                    return;
+                }
+                let src = source.host();
+                for (i, value) in self.host_mut().iter_mut().enumerate() {
+                    *value = src[start + i] as $ty;
+                }
+            }
+        }
+    };
+}
+array!(f64, 0);
+array!(f32, 1);
+array!(i32, 2);
+array!(u8, 3);
+array!(u16, 4);
+array!(i16, 5);
+array!(u32, 6);
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod gpu {
+    use cubecl::prelude::*;
+    #[cube(launch)]
+    pub(super) fn pack<T: Numeric>(source: &[T], target: &mut [f64], base: u32, n: u32) {
+        let i = ABSOLUTE_POS;
+        if i < n as usize {
+            target[base as usize + i] = f64::cast_from(source[i]);
+        }
+    }
+    #[cube(launch)]
+    pub(super) fn unpack<T: Numeric>(source: &[f64], target: &mut [T], base: u32, n: u32) {
+        let i = ABSOLUTE_POS;
+        if i < n as usize {
+            target[i] = T::cast_from(source[base as usize + i]);
+        }
+    }
+}
+pub enum Binding<'a> {
+    Scalar(f64),
+    Input(&'a dyn Array, u32, u32),
+    Update(&'a mut dyn Array, u32, u32),
+    Atomic(&'a mut Buffer<i32>, u32),
+}
+impl Binding<'_> {
+    pub(super) fn layout(&self) -> Layout {
+        match self {
+            Self::Scalar(_) => Layout {
+                rank: 0,
+                width: 1,
+                access: Access::Input,
+            },
+            Self::Input(_, rank, width) => Layout {
+                rank: *rank,
+                width: *width,
+                access: Access::Input,
+            },
+            Self::Update(_, rank, width) => Layout {
+                rank: *rank,
+                width: *width,
+                access: Access::Update,
+            },
+            Self::Atomic(_, rank) => Layout {
+                rank: *rank,
+                width: 1,
+                access: Access::AtomicI32,
+            },
+        }
+    }
+}
