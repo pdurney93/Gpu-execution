@@ -7,10 +7,12 @@ use rustpython_parser::{
     Parse,
 };
 use std::collections::{HashMap, HashSet};
+mod bands;
 mod bins;
 pub mod discovery;
 mod expression;
 mod flow;
+mod gathers;
 mod guards;
 mod imports;
 mod intrinsics;
@@ -475,6 +477,10 @@ struct Compiler<'a> {
     indexed: HashSet<String>,
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
+    bands: bands::Scope,
+    gathers: HashMap<String, gathers::Reads>,
+    width_guard: Option<gathers::WidthGuard>,
+    band_accesses: HashMap<String, bands::Access>,
     regions: HashMap<usize, partition::Region>,
     active_region: Option<partition::Region>,
     partitions: HashMap<String, partition::Access>,
@@ -1029,6 +1035,11 @@ impl Compiler<'_> {
             };
             let uniform = if self.positive.contains(&arg.name) {
                 "#[positive] ".into()
+            } else if self.band_accesses.contains_key(&arg.name) {
+                arg.layout = Layout::Shaped {
+                    rank: self.ranks[&arg.name],
+                };
+                self.band_policy(&arg.name)?
             } else if self.partitions.contains_key(&arg.name) {
                 arg.layout = Layout::Shaped { rank: 1 };
                 self.partition_attribute(&arg.name)?
@@ -1233,6 +1244,7 @@ impl Compiler<'_> {
                     String::new()
                 };
                 let mut checks = prefix;
+                checks.push_str(&self.gather_checks(&arg.name)?);
                 if self.tile_width.as_ref() == Some(&arg.name) {
                     checks.push_str(if self.partial_tile {
                         "#[tile_tail] "
@@ -1448,7 +1460,15 @@ impl Compiler<'_> {
                         self.assume_second_block(&test.test);
                         let previous = self.guarded_lengths.clone();
                         self.assume_length(&test.test);
+                        let valid = self.bands.nonnegative.clone();
+                        self.bands.assume(&test.test);
+                        let width = self.width_guard.clone();
+                        if let Some(guard) = self.width_guard(&test.test) {
+                            self.width_guard = Some(guard);
+                        }
                         let yes = self.statements(&test.body)?;
+                        self.width_guard = width;
+                        self.bands.nonnegative = valid;
                         self.guarded_lengths = previous;
                         self.extra_rows = blocks;
                         let branch = std::mem::replace(&mut self.branch, outer.clone());

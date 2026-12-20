@@ -944,3 +944,22 @@ needed 4 bytes of readback on a cold validation and zero on a cache hit.
 Separate mutations to either the map or the links invalidated the proof.
 Repeated destinations, out-of-range rows, nonmonotone segment offsets,
 neighbour conflicts and empty selections were exercised.
+
+### Packed multigrid after 42a470c
+
+A table loop may split columns into read and write bands. An indirect
+reader cannot touch a different row in a written band. The launcher
+checks selected row IDs, adjacent table widths and negative sentinels.
+Mapped relaxation retains a parallel launch with a validated independent
+set. Both intrinsic and helper-based loads are tracked.
+
+The packed module builds 12/12 with ordered mode enabled. Two accumulation
+kernels use that reference path. The original one-layer and three-layer
+row-major Galerkin and symmetry tests passed on Rust CPU. The integrated
+FGMRES test now also constructs original packed hierarchies on 1×21×31
+and 3×15×21 inputs and checks two V cycles including symmetry and positive
+quadratic forms. Eight kernels ran per case. Rust CPU reproduced Warp CPU
+exactly, with maximum absolute error 2.22e-16 on lavapipe. The optimizer
+guard and array hints now support CUDA availability checks, target-specific
+empty_like and default stream synchronization. Host copies are synchronous,
+so pinned=True on CPU is an allocation hint with no page-lock guarantee.

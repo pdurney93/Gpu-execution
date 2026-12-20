@@ -156,6 +156,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut ordered_target = None;
             let mut leader = None;
             let mut partition = None;
+            let mut bands = None;
             let mut serial_array = None;
             let mut optional = false;
             let mut condition = None;
@@ -173,6 +174,77 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 }
                 if attr.path().is_ident("segmented") {
                     segments = Some(attr.parse_args::<Segments>()?);
+                }
+                if attr.path().is_ident("independent_rows") {
+                    let pair = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if pair.len() != 2 || mutability.is_none() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected row IDs and an adjacency table for a writable field",
+                        ));
+                    }
+                    let (ids, adj) = (&pair[0], &pair[1]);
+                    checks.push(
+                        quote!(#ids.validate_independent(__gpu_device,__gpu_n,#ident.len(),#adj)?;),
+                    );
+                }
+                if attr.path().is_ident("checked_width") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    let required = match parts.len() {
+                        1 => quote!(true),
+                        3 => {
+                            let (source, width) = (&parts[1], &parts[2]);
+                            quote!(#source.dimensions(2,&__gpu_shape)?[1]==#width)
+                        }
+                        _ => {
+                            return Err(Error::new_spanned(
+                                attr,
+                                "expected a column count and optional width guard",
+                            ))
+                        }
+                    };
+                    let n = &parts[0];
+                    checks.push(quote! {
+                        if #required && #ident.dimensions(2,&__gpu_shape)?[1]<#n {
+                            return Err("mapped table has too few columns".into());
+                        }
+                    });
+                }
+                if attr.path().is_ident("bands") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 3 || indices.len() != 1 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected a band table, side and direct flag",
+                        ));
+                    }
+                    bands = Some(parts);
+                }
+                if attr.path().is_ident("row_bounds") || attr.path().is_ident("link_bounds") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    let linked = attr.path().is_ident("link_bounds");
+                    if parts.len() != 2 + usize::from(linked) {
+                        return Err(Error::new_spanned(attr, "invalid row check"));
+                    }
+                    let map = &parts[0];
+                    let rank = &parts[1];
+                    let limit = quote!(#ident.dimensions(#rank,&__gpu_shape)?[0]);
+                    if linked {
+                        let signed = &parts[2];
+                        checks.push(quote!(#map.validate_links(__gpu_device,#limit,#signed)?;));
+                    } else {
+                        checks.push(
+                            quote!(#map.validate_indices(__gpu_device,__gpu_n,#limit,false)?;),
+                        );
+                    }
                 }
                 if attr.path().is_ident("partition") {
                     let values = attr.parse_args_with(
@@ -272,6 +344,18 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 });
             } else if p.attrs.iter().any(is_empty_argument) {
                 checks.push(quote! {#ident.check(__gpu_device,0,true,stringify!(#ident))?;});
+            } else if let Some(parts) = bands {
+                let (reference, upper, direct) = (&parts[0], &parts[1], &parts[2]);
+                checks.push(quote! {
+                    {
+                        #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                        let shape=#ident.dimensions(2,&__gpu_shape)?;
+                        let width=#reference.dimensions(2,&__gpu_shape)?[1];
+                        if (#direct && shape[0]<__gpu_n) || shape[1]<(width/2)*(1+usize::from(#upper)){
+                            return Err(concat!("invalid table bands for ",stringify!(#ident)).into());
+                        }
+                    }
+                });
             } else if let Some(region) = partition {
                 let (reference, span, lanes, optional) =
                     (&region[0], &region[1], &region[2], &region[3]);

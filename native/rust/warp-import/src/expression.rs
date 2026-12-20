@@ -176,6 +176,7 @@ impl Compiler<'_> {
             }
         }
         if stable {
+            self.track_half(key, value);
             self.track_linear_index(key, value)?;
         }
         self.upper_bounds.remove(key);
@@ -297,6 +298,7 @@ impl Compiler<'_> {
             let index = self.serial_offset(name, &s.slice, write)?;
             return Ok((format!("v_{name}[({index}) as usize]"), ty));
         }
+        let linked = !write && self.note_gather(name, s);
         if self.ranks[name] == 1 && self.indices.len() == 2 {
             if let Some(grid) = self.linear_key(&s.slice) {
                 let (index, t) = self.expr(&s.slice)?;
@@ -404,6 +406,9 @@ impl Compiler<'_> {
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
         }
+        if let Some(offset) = self.band_access(name, axes, write)? {
+            return Ok((offset, ty));
+        }
         if let Some(offset) = self.column_access(name, axes, write)? {
             return Ok((offset, ty));
         }
@@ -432,7 +437,9 @@ impl Compiler<'_> {
                     return Err("scatter writes require a dedicated kernel".into());
                 }
                 direct = false;
-                self.neighbours.insert(name.to_owned());
+                if !linked {
+                    self.neighbours.insert(name.to_owned());
+                }
             }
             let (index, t) = self.expr(expr)?;
             if t != "i32" {
@@ -612,8 +619,12 @@ impl Compiler<'_> {
                 let conjunction = b.op == BoolOp::And;
                 let mut parts = vec![];
                 let previous = self.guarded.clone();
+                let valid = self.bands.nonnegative.clone();
                 for v in &b.values {
                     let (value, ty) = self.expr(v)?;
+                    if conjunction {
+                        self.bands.assume(v);
+                    }
                     if let Some(name) = mask_guard(v, b.op) {
                         self.guarded.insert(name.into());
                     }
@@ -623,6 +634,7 @@ impl Compiler<'_> {
                     parts.push(value);
                 }
                 self.guarded = previous;
+                self.bands.nonnegative = valid;
                 // A CubeCL logical operator can eagerly evaluate both operands.
                 // Use real control flow for a bounds guard or an empty mask.
                 let mut code = parts.pop().ok_or("empty boolean expression")?;
@@ -941,7 +953,14 @@ impl Compiler<'_> {
         if let Some(region) = self.regions.get(&f.start().to_usize()) {
             self.active_region = Some(region.clone());
         }
+        let band = if bounds.len() == 1 {
+            self.band_loop(index, upper, &f.body)
+        } else {
+            None
+        };
+        let prior_band = std::mem::replace(&mut self.bands.active, band);
         let body = self.loop_body(&f.body)?;
+        self.bands.active = prior_band;
         self.active_region = prior;
         if let Some((key, _, _)) = segment {
             self.segment_locals.remove(&key);

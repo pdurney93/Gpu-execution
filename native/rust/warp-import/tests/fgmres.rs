@@ -185,6 +185,48 @@ def vectors():
                 np.testing.assert_array_equal(new.numpy(),old)
 vectors()
 
+def cycle():
+    from types import SimpleNamespace
+    from DARCY_WARP_PACKAGE.solvers.npf662_packed import PackedHierarchy
+    from DARCY_WARP_PACKAGE.solvers.npf662_kcycle import NPF662KCycleControls
+    for shape in ((1,21,31),(3,15,21)):
+        n=int(np.prod(shape))
+        flat=np.arange(n,dtype=np.int32)
+        z,y,x=np.indices(shape)
+        fixed=x==shape[2]-1
+        neighbors=np.empty((n,3),dtype=np.int32)
+        faces=np.empty((n,3),dtype=np.float64)
+        for col,coordinate in enumerate((x,y,z)):
+            step=int(np.prod(shape[3-col:]))
+            neighbors[:,col]=np.where(coordinate.ravel()==shape[2-col]-1,-1,flat+step)
+            faces[:,col]=.5+((flat+col)%5)/8.
+        opposite=np.full_like(neighbors,-1)
+        cell,axis=np.where(neighbors>=0)
+        opposite[neighbors[cell,axis],axis]=cell
+        workspace=SimpleNamespace(active_snapshot=np.ones(shape,bool),fixed_snapshot=fixed,shape=shape,
+            left=load(opposite,wp.int32),right=load(neighbors,wp.int32),device=device,c0=load(faces),
+            previous_operator_tangent=load(np.ones(n)*.125))
+        begin()
+        hierarchy=PackedHierarchy(workspace,NPF662KCycleControls())
+        assert hierarchy.invalid_count==0 and len(hierarchy.levels)>=3
+        selected=hierarchy.rows.numpy()
+        levels=len(hierarchy.levels)
+        outputs=dict(rows=selected.copy(),levels=np.array(levels))
+        for j,level in enumerate(hierarchy.levels):
+            for attr in ("adj","weights","anchor","diag","inv"):
+                outputs[f"{j}_"+attr]=getattr(level,attr).numpy().copy()
+        u=(selected%13-6)/8.
+        v=(selected%9-4)/4.
+        for field,probe in (("u",u),("v",v)):
+            out=zeros(selected.size)
+            hierarchy.apply(vector=load(probe),out=out,diagonal=load(np.ones(n)),free=None,rows=hierarchy.rows,slots=hierarchy.slots)
+            outputs[field]=out.numpy().copy()
+            assert np.dot(probe,outputs[field])>0.
+        np.testing.assert_allclose(u@outputs["v"],v@outputs["u"],rtol=1.e-12,atol=1.e-13)
+        compare(outputs,f"packed_cycle_{shape[0]}","original multilevel hierarchy construction and two red-black V cycles")
+        hierarchy.close()
+cycle()
+
 "#;
 
 #[test]
@@ -204,6 +246,9 @@ fn fgmres_solutions() {
         .arg(package.join("npf662_fgmres.py"))
         .arg(&extension)
         .arg(backend)
+        .arg("--also")
+        .arg(package.join("npf662_packed.py"))
+        .env("WARP_ORDERED", "1")
         .env("WARP_FLOAT", "f64");
     if !cfg!(debug_assertions) {
         build.arg("--release");

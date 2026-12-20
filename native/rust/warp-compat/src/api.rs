@@ -58,7 +58,7 @@ fn ones(
 
 #[pyfunction]
 fn ones_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
-    let mut a = empty_like(py, src)?;
+    let mut a = empty_like(py, src, None, false)?;
     a.fill_(&1i32.into_pyobject(py)?.into_any())?;
     Ok(a)
 }
@@ -411,6 +411,14 @@ fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
     Ok(devices)
 }
 #[pyfunction]
+fn is_cuda_available() -> bool {
+    cfg!(feature = "cuda") && open("cuda:0").is_ok()
+}
+#[pyfunction(signature=(stream_or_device=None))]
+fn synchronize_stream(stream_or_device: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    synchronize_device(stream_or_device)
+}
+#[pyfunction]
 fn get_devices() -> Vec<DeviceInfo> {
     #[allow(unused_mut)]
     let mut devices = vec![DeviceInfo {
@@ -431,6 +439,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
     m.add_function(wrap_pyfunction!(list_vulkan, m)?)?;
     m.add_function(wrap_pyfunction!(get_devices, m)?)?;
+    m.add_function(wrap_pyfunction!(is_cuda_available, m)?)?;
+    m.add_function(wrap_pyfunction!(synchronize_stream, m)?)?;
     m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
     for name in [
         "int64", "uint64", "int8", "int16", "uint8", "uint16", "nan", "inf",

@@ -719,13 +719,28 @@ fn empty(
         false,
     )
 }
-#[pyfunction]
-fn empty_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
+#[pyfunction(signature=(src,device=None,*,pinned=false))]
+fn empty_like(
+    py: Python<'_>,
+    src: &Array,
+    device: Option<&Bound<'_, PyAny>>,
+    pinned: bool,
+) -> PyResult<Array> {
+    let target = if device.is_some() {
+        device_name(device)?
+    } else {
+        src.target.clone()
+    };
+    // All host transfers are synchronous. Accept the allocation hint on
+    // host buffers only. No promise of CUDA page-locked memory is made.
+    if pinned && target != "cpu" {
+        return Err(value_error("pinned applies only to host buffers"));
+    }
     Array::allocate(
         py,
         src.dims.clone(),
         src.dtype_name.clone(),
-        src.target.clone(),
+        target,
         None,
         false,
     )
@@ -820,7 +835,7 @@ fn snapshot_aliases<'py>(
                 return Err(value_error("two writable arguments alias"));
             }
             let mut src = value.extract::<PyRefMut<'_, Array>>()?;
-            let mut temp = empty_like(value.py(), &src)?;
+            let mut temp = empty_like(value.py(), &src, None, false)?;
             copy(value.py(), &mut temp, &mut src, 0, 0, None)?;
             bound[i] = Bound::new(value.py(), temp)?.into_any();
         }

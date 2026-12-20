@@ -223,3 +223,38 @@ def partial(a:wp.array(dtype=wp.float64),summary:wp.array(dtype=wp.float64),
         assert!(translate(&invalid, "partial").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn indirect_reads_need_disjoint_bands_or_an_independent_set() {
+    let source = r#"
+@wp.kernel
+def stage(v:wp.array2d(dtype=wp.float64),links:wp.array2d(dtype=int)):
+    i=wp.tid()
+    n=v.shape[1]//2
+    for k in range(n):
+        j=links[i,k]
+        v[i,k+n]=v[j,k]
+
+@wp.func
+def incident(x:wp.array(dtype=int),adj:wp.array2d(dtype=int),i:int):
+    return x[adj[i,0]]
+
+@wp.kernel
+def smooth(x:wp.array(dtype=int),adj:wp.array2d(dtype=int),ids:wp.array(dtype=int)):
+    i=ids[wp.tid()]
+    x[i]=incident(x,adj,i)
+"#;
+    let stage = translate(source, "stage").unwrap();
+    assert!(stage.rust.contains("link_bounds(v_links,2,false)"));
+    let smooth = translate(source, "smooth").unwrap();
+    assert!(smooth.rust.contains("independent_rows(v_ids,v_adj)"));
+    for invalid in [
+        source.replace("v[j,k]", "v[j,k+n]"),
+        source.replace("    for k", "    n+=1\n    for k"),
+        source.replace("        v[i", "        k+=1\n        v[i"),
+        source.replace("        v[i", "        j+=1\n        v[i"),
+    ] {
+        assert!(translate(&invalid, "stage").is_err());
+    }
+    assert!(translate(&source.replace("adj[i,0]", "adj[i+1,0]"), "smooth").is_err());
+}

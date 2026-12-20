@@ -249,6 +249,7 @@ impl<'a> Compiler<'a> {
             arrays,
             ranks,
             vectors,
+            gathers,
             uniform,
             guarded_lengths,
             index_limits,
