@@ -38,8 +38,24 @@ def rounded_scale(x:wp.array(dtype=wp.vec2f),scale:wp.array(dtype=wp.float32),of
 "#
 );
 
+warp_source!(
+    roundtrip,
+    r#"
+@wp.kernel
+def roundtrip(x:wp.array(dtype=wp.float64), out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    out[i]=wp.float64(wp.float32(x[i]))
+"#
+);
+
 fn exercise(target: Target) -> Result<()> {
     let d = Device::open(target)?;
+    let inputs = [0.44f64, -0.123, 1.0 + 2.0f64.powi(-24), 16777217.0];
+    let mut converted = d.zeros(inputs.len())?;
+    roundtrip(&d, inputs.len(), &d.upload(&inputs)?, &mut converted)?;
+    for (actual, original) in converted.read()?.iter().zip(inputs) {
+        assert_eq!(*actual, f64::from(original as f32));
+    }
     let base = 1.0f32 + 2.0f32.powi(-12);
     let rounded = base * base;
     let mut out = d.empty(2)?;

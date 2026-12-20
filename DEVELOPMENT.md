@@ -2182,3 +2182,27 @@ with mapped outputs, grouped writes and indirect launches. Add the shared
 IR to profile invalidation. Software Vulkan scheduling, import, indirect,
 grouping, fusion and dispatch tests passed, including a 37 by 23 Warp
 grid and 5 by 11 by 19 field with partial four-item groups.
+
+### Preserve intermediate precision, vector copies and signed orientation
+
+The Warp CPU probe returned +1 for integer sign at zero and preserved
+the original vector when a copy was mutated. Implement int32 sign in
+both paths and checked vector copies with lane-wise conversion. Resolve
+stable module decimals, distinguishing explicit double literals from
+ordinary FP32 arithmetic. Fold finite NumPy single-precision constants
+only through recognized constructors and typed arithmetic.
+
+A new test caught a numerical issue on Mesa in both standard and checked
+kernels. Widening a narrowed 0.44 kept the original value instead of
+0.4399999976158142. Observe the FP32 result by classifying NaNs at the
+conversion boundary. CPU and Mesa now agree exactly on the round trip,
+including half-way cases. All 28 translation and six checked tests passed.
+Source scans reached 428 DarcyWarp, 344 RichardsWarp and 413 FloodWarp
+kernels, including wave routing, geometry screening and two Hancock
+endpoint operators. Arrays of structures still block link requests.
+
+The bf6a787 release calibration on llvmpipe took 44.30 s for 94 classes.
+18 of 40 paired benchmarks used different launches with exact outputs.
+Three resident FP64 affine launches on 1,000,003 items took 8.78 ms
+generic and 6.23 ms selected. The two full groundwater cases still chose
+generic strategies. No whole-solver tuning gain established.

@@ -805,3 +805,33 @@ def scaled(out:wp.array(dtype=int)):
     }
     assert!(translate(&source.replace("SIZE", "mutable_input"), "scaled").is_err());
 }
+
+#[test]
+fn static_numerical_literals_reject_unresolved_or_shadowed_calls() {
+    let source = r#"
+import warp as wp
+import numpy as numbers
+_K=wp.constant(wp.float64(float(numbers.float32(1.)-numbers.float32(.495))))
+_R=0.4
+
+@wp.kernel
+def apply(a:wp.array(dtype=wp.int32),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    out[i]=wp.float64(wp.sign(a[i]))*wp.float64(_R)+_K
+"#;
+    let rust = translate(source, "apply").unwrap().rust;
+    assert!(rust.contains("0.4f64"));
+    assert!(rust.contains("0.5049999952316284f64"));
+    for change in [
+        "other.float32(.495)",
+        "numbers.unknown(.495)",
+        ".495",
+        "numbers.float32(1.e100)",
+    ] {
+        assert!(translate(&source.replace("numbers.float32(.495)", change), "apply").is_err());
+    }
+    for shadow in ["float = other", "numbers = other", "def float(x): return x"] {
+        let value = source.replace("_K=wp", &format!("{shadow}\n_K=wp"));
+        assert!(translate(&value, "apply").is_err());
+    }
+}

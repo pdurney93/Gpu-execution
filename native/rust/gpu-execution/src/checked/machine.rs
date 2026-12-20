@@ -137,7 +137,11 @@ macro_rules! evaluator {
                             }
                         }
                         op::FLOAT => {
-                            value = (x as f32) as f64;
+                            // Keep the narrowing visible to CubeCL. Nested
+                            // casts can collapse to an identity conversion.
+                            let mut narrowed = x as f32;
+                            if narrowed.is_nan() { narrowed = f32::NAN; }
+                            value = narrowed as f64;
                         }
                         op::ADD | op::I_ADD => {
                             value = x + y;
@@ -301,7 +305,9 @@ macro_rules! evaluator {
                                     let kind = bind[base + 7usize];
                                     let mut value = regs[target];
                                     if kind == 1u32 {
-                                        value = (value as f32) as f64;
+                                        let mut narrowed = value as f32;
+                                        if narrowed.is_nan() { narrowed = f32::NAN; }
+                                        value = narrowed as f64;
                                     }
                                     if kind >= 2u32 {
                                         let valid = (kind == 2u32

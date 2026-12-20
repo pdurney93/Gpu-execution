@@ -609,7 +609,8 @@ impl Compiler<'_> {
                     if let Some(k) = self.constants.get(&name) {
                         return Ok((format!("{k}i32"), "i32"));
                     }
-                    if let Some(&(v, t)) = self.module().constants.get(&name) {
+                    if let Some(k) = self.module().constants.get(&name) {
+                        let (v, t) = k.operand();
                         return Ok((format!("({v:?}{t})"), t));
                     }
                 }
@@ -619,7 +620,8 @@ impl Compiler<'_> {
             }
             Expr::Name(n) => {
                 if !self.locals.contains_key(n.id.as_str()) {
-                    if let Some(&(v, t)) = self.module().constants.get(n.id.as_str()) {
+                    if let Some(k) = self.module().constants.get(n.id.as_str()) {
+                        let (v, t) = k.operand();
                         return Ok((format!("({v:?}{t})"), t));
                     }
                     if let Some(k) = self.constants.get(n.id.as_str()) {
@@ -810,7 +812,9 @@ impl Compiler<'_> {
                         return Err("type query must select one scalar array element".into());
                     }
                     let arg = &c.args[0];
-                    if let Some(x) = symbols::decimal(arg) {
+                    if let Some(x) = self.module().double_literal(arg, |root| {
+                        self.effects.rebinds(root) || self.locals.contains_key(root)
+                    }) {
                         if t.starts_with('f') && x.is_finite() {
                             return Ok((format!("({x:?}{t})"), t));
                         }
@@ -842,13 +846,20 @@ impl Compiler<'_> {
                     };
                     // An explicit double constant must not pass through f32.
                     if t == "f64" {
-                        if let Some(x) = symbols::decimal(value) {
+                        if let Some(x) = self.module().double_literal(value, |root| {
+                            self.effects.rebinds(root) || self.locals.contains_key(root)
+                        }) {
                             if x.is_finite() {
                                 return Ok((format!("({x:?}f64)"), t));
                             }
                         }
                     }
                     let (arg, ty) = self.expr(value)?;
+                    // Consume the rounded value before a subsequent widening
+                    // can erase this cast during shader optimization.
+                    if t == "f32" && ty == "f64" {
+                        return Ok((format!("{{let mut __gpu_narrow=({arg}) as f32; if __gpu_narrow.is_nan(){{__gpu_narrow=f32::NAN;}} __gpu_narrow}}"),t));
+                    }
                     if t == "bool" && ty != "bool" {
                         return Ok((format!("({arg} != 0{ty})"), t));
                     }
@@ -921,8 +932,8 @@ impl Compiler<'_> {
                     }
                     (Some("sign"), [x]) => {
                         let (value, t) = self.expr(x)?;
-                        if !matches!(t, "f32" | "f64") {
-                            return Err("expected floating point sign".into());
+                        if !matches!(t, "i32" | "f32" | "f64") {
+                            return Err("expected int32 or floating point sign".into());
                         }
                         Ok((
                             conditional(

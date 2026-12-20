@@ -74,7 +74,8 @@ impl Builder {
             if let Some(&n) = s.integers.get(&key) {
                 return Ok(Value::Number(self.int(n)));
             }
-            if let Some(&(v, ty)) = s.module.constants.get(&key) {
+            if let Some(k) = s.module.constants.get(&key) {
+                let (v, ty) = k.operand();
                 let x = if ty == "f32" { f64::from(v as f32) } else { v };
                 return Ok(Value::Number(self.literal(ty, x)));
             }

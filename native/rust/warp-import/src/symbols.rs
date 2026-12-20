@@ -14,7 +14,42 @@ pub(super) struct Symbols<'a> {
     pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
     pub structs: HashMap<&'a str, &'a ast::StmtClassDef>,
-    pub constants: HashMap<String, (f64, Ty)>,
+    pub constants: HashMap<String, FloatConstant>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FloatConstant {
+    // Warp expressions default to fp32. A direct explicit cast of a
+    // Python literal can instead take the original binary64 value.
+    Literal(f64),
+    Typed(f64, Ty),
+}
+impl FloatConstant {
+    pub(super) fn operand(self) -> (f64, Ty) {
+        match self {
+            Self::Literal(x) => (x, "f32"),
+            Self::Typed(x, t) => (x, t),
+        }
+    }
+}
+impl Symbols<'_> {
+    pub(super) fn double_literal(
+        &self,
+        expr: &Expr,
+        shadows: impl FnOnce(&str) -> bool,
+    ) -> Option<f64> {
+        if let Some(x) = decimal(expr) {
+            return Some(x);
+        }
+        let key = qualified(expr)?;
+        if shadows(key.split('.').next()?) {
+            return None;
+        }
+        match self.constants.get(&key)? {
+            FloatConstant::Literal(x) => Some(*x),
+            FloatConstant::Typed(..) => None,
+        }
+    }
 }
 
 // Resolve names before binding typed operands. Report only formal names
@@ -172,6 +207,47 @@ fn finfo(e: &Expr, aliases: &HashSet<String>) -> Option<f64> {
         _ => None,
     }
 }
+// Static NumPy scalar arithmetic rounds at every operation. Both operands
+// must be explicitly typed. Reject arbitrary functions and mixed arithmetic.
+fn numpy_single(expr: &Expr, numpy: &HashSet<String>) -> Option<f32> {
+    let x = match expr {
+        Expr::Call(c) if c.keywords.is_empty() => {
+            let Expr::Attribute(f) = &*c.func else {
+                return None;
+            };
+            let [arg] = c.args.as_slice() else {
+                return None;
+            };
+            if f.attr.as_str() != "float32" || !numpy.contains(ident(&f.value)?) {
+                return None;
+            }
+            decimal(arg).or_else(|| integer(arg).map(f64::from))? as f32
+        }
+        Expr::BinOp(b) => {
+            let a = numpy_single(&b.left, numpy)?;
+            let bval = numpy_single(&b.right, numpy)?;
+            match b.op {
+                ast::Operator::Add => a + bval,
+                ast::Operator::Sub => a - bval,
+                ast::Operator::Mult => a * bval,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    x.is_finite().then_some(x)
+}
+fn widened_single(expr: &Expr, numpy: &HashSet<String>, builtin: bool) -> Option<f64> {
+    let Expr::Call(c) = expr else { return None };
+    let [arg] = c.args.as_slice() else {
+        return None;
+    };
+    if !builtin || ident(&c.func) != Some("float") || !c.keywords.is_empty() {
+        return None;
+    }
+    numpy_single(arg, numpy).map(f64::from)
+}
+
 // A Python float constructed at module scope is binary64. Keep this
 // separate from a float annotation inside a Warp function (binary32).
 fn scaled_epsilon(e: &Expr, numpy: &HashSet<String>) -> Option<f64> {
@@ -375,6 +451,12 @@ impl<'a> Symbols<'a> {
                         integers.insert(id.into(), k);
                         continue;
                     }
+                    if let Some(x) = decimal(expr) {
+                        if x.is_finite() && (x as f32).is_finite() {
+                            table.constants.insert(id.into(), FloatConstant::Literal(x));
+                        }
+                        continue;
+                    }
                     if let Expr::Call(c) = expr {
                         if c.args.len() != 1 || !c.keywords.is_empty() {
                             continue;
@@ -387,18 +469,25 @@ impl<'a> Symbols<'a> {
                                     .or_else(|| module_integer(&c.args[0], integers).map(f64::from))
                                 {
                                     if x.is_finite() {
-                                        table.constants.insert(id.into(), (x, "f64"));
+                                        table
+                                            .constants
+                                            .insert(id.into(), FloatConstant::Typed(x, "f64"));
                                     }
                                 }
                             }
                             continue;
                         }
                         if let Ok(t) = dtype(&c.func, alias, &table.types) {
-                            if let Some(x) = decimal(&c.args[0]).or(finfo(&c.args[0], &numpy)) {
+                            if let Some(x) = decimal(&c.args[0])
+                                .or(finfo(&c.args[0], &numpy))
+                                .or_else(|| widened_single(&c.args[0], &numpy, builtin_float))
+                            {
                                 if x.is_finite()
                                     && (t == "f64" || t == "f32" && (x as f32).is_finite())
                                 {
-                                    table.constants.insert(id.into(), (x, t));
+                                    table
+                                        .constants
+                                        .insert(id.into(), FloatConstant::Typed(x, t));
                                 }
                             }
                         }

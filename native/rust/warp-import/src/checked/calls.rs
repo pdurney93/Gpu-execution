@@ -212,11 +212,27 @@ impl Builder {
         }
         let mut values = vec![];
         for e in args {
-            let arg = if let ("f64", Some(x)) = (shape.ty, symbols::decimal(e)) {
+            let arg = if let ("f64", Some(x)) = (
+                shape.ty,
+                s.module.double_literal(e, |root| {
+                    s.defined.contains(root) || s.effects.rebinds(root)
+                }),
+            ) {
                 self.literal("f64", x)
             } else {
                 self.expr(s, e)?.number()?
             };
+            if args.len() == 1 && arg.shape.len() > 1 {
+                if shape.cols != 1 || shape.rows != arg.shape.rows || arg.shape.cols != 1 {
+                    return Err("vector copy requires matching lengths".into());
+                }
+                let out = self.alloc(shape);
+                for i in 0..shape.len() {
+                    let v = self.cast(shape.ty, arg.component(i))?;
+                    self.copy(out.component(i), v)?;
+                }
+                return Ok(out);
+            }
             values.push(self.cast(shape.ty, arg)?);
         }
         if shape.len() == 1 {
@@ -404,7 +420,7 @@ impl Builder {
                 self.patch(end);
                 Ok(out)
             }
-            ("sign", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+            ("sign", [x]) if x.shape.len() == 1 && matches!(x.shape.ty, "i32" | "f32" | "f64") => {
                 let zero = self.literal(x.shape.ty, 0.);
                 let neg = self.calc(Code::LT, *x, zero)?;
                 let one = self.literal(x.shape.ty, 1.);

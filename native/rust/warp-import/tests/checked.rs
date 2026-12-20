@@ -181,6 +181,27 @@ def process(s:State,data:wp.array(dtype=wp.vec3d),start:int):
             s.table[at,1]=wp.cross(q,data[i])
         wp.atomic_add(s.visits,0,v.count)
 
+_RADIUS = 0.4
+_FACTOR = 5.e-4
+_GAIN = 16.
+_CLOSE = wp.constant(wp.float64(float(np.float32(1.e-15))))
+_WEIGHT = wp.constant(wp.float64(float(np.float32(1.) - np.float32(.495))))
+
+@wp.kernel
+def copy_vectors(x:wp.array(dtype=int),v:wp.array(dtype=wp.vec3d),out:wp.array2d(dtype=wp.float64)):
+    i=wp.tid()
+    a=wp.vec3d(v[i])
+    a[0]+=wp.float64(2.)
+    b=wp.vec3f(a)
+    out[i,0]=wp.float64(wp.sign(x[i]))
+    out[i,1]=wp.float64(_RADIUS)
+    out[i,2]=wp.float64(1. / (_FACTOR*_GAIN))
+    out[i,3]=a[0]
+    out[i,4]=wp.float64(b[1])
+    out[i,5]=v[i][0]
+    out[i,6]=_CLOSE
+    out[i,7]=_WEIGHT
+
 _ROWS = 36
 LocalTable = wp.types.matrix(shape=(_ROWS,4),dtype=wp.float64)
 LocalIndices = wp.types.vector(length=_ROWS,dtype=wp.int32)
@@ -1160,6 +1181,15 @@ np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127]
 assert alias_values.execution_mode=="checked_parallel"
 array=wp.zeros(n,dtype=wp.float64)
 rev=wp.array(np.arange(n,dtype=np.int32)[::-1].copy(),dtype=wp.int32)
+sign_input=wp.array([-2147483648,-1,0,1,2147483647],dtype=wp.int32)
+vector_input=wp.array(np.repeat([[1.,0.44,2.]],5,axis=0),dtype=wp.vec3d)
+copy_output=wp.zeros((5,8),dtype=wp.float64)
+wp.launch(copy_vectors,5,inputs=[sign_input,vector_input,copy_output])
+expected_copy=np.repeat([[1.,0.4,124.99999237060547,3.,float(np.float32(.44)),1.,
+                          float(np.float32(1.e-15)),float(np.float32(1.)-np.float32(.495))]],5,axis=0)
+expected_copy[:2,0]=-1.
+np.testing.assert_array_equal(copy_output.numpy(),expected_copy)
+
 table_output=wp.zeros(3,dtype=wp.float64)
 table_indices=wp.array([-1,0,35],dtype=wp.int32)
 wp.launch(table_rows,3,inputs=[table_indices,table_output])
@@ -1260,6 +1290,7 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
         ("s.table[at,0]=q", "s.table[at]=q"),
         ("s.table[at,0]=q", "s.table[at,0]=v.count"),
         ("q=v.value", "q=wp.unknown(v.value)"),
+        ("q=v.value", "q=wp.vec2d(v.value)"),
     ] {
         let changed = SOURCE.replace(a, b);
         assert_ne!(changed, SOURCE);
