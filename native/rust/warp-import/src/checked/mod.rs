@@ -386,8 +386,8 @@ impl Builder {
         for x in &self.constants {
             write!(constants, "f64::from_bits({}),", x.to_bits()).unwrap();
         }
-        let (params, _) = wrapper_args(args);
-        Ok(format!("#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\ngpu_execution::checked::execute(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}])\n}}\n"))
+        let (params, inputs) = wrapper_args(args);
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\n__gpu_checked_aliases(device,n{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn __gpu_checked_aliases(device:&gpu_execution::Device,n:usize{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(

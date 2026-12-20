@@ -135,6 +135,13 @@ fn main() {
             .filter_map(|(i, a)| a.writable.then_some(i))
             .collect();
         writeln!(dispatch, "{id} => {{").unwrap();
+        if kernel.checked {
+            writeln!(
+                dispatch,
+                "let aliases=binding::checked_aliases(args,&{outputs:?})?;"
+            )
+            .unwrap();
+        }
         writeln!(dispatch, "let args=snapshot_aliases(args,&{outputs:?})?;").unwrap();
         if let Some(index) = kernel.generic {
             let mut flat = None;
@@ -194,10 +201,16 @@ fn main() {
             } else {
                 format!("<[usize;{rank}]>::try_from(dims).unwrap()")
             };
+            let entry = if kernel.checked {
+                args.push_str(",&aliases");
+                "__gpu_checked_aliases"
+            } else {
+                &kernel.name
+            };
             writeln!(
                 dispatch,
                 "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {release} {exports} Ok(())",
-                kernel.name
+                entry
             )
             .unwrap();
             if kernel.generic.is_some() && kernel.float32.is_none() {

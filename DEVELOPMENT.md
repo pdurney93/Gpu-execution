@@ -1456,3 +1456,22 @@ Conflicting operations, reads, writes and incompatible storage were
 rejected without publishing results. Ordered mode off translates 21 of
 22 FV2 definitions including seven checked kernels. CPU MUSCL–Euler
 passed. RK2 stopped at an input/output alias, addressed separately.
+
+### Checked aliases and fully parallel flood restart traces
+
+The original RK2 orchestration intentionally reuses an intermediate
+array for its destination. Exact checked aliases now share the staged
+owner, immutable snapshot and conflict checks. Distinct overlapping
+windows, multiple writers and aliases of isolated integer atomics are
+rejected. On Rust CPU and Mesa an in-place permutation of 137 records
+saw its own preceding writes. A cross-worker variant failed with the
+original storage intact.
+
+All four original adaptive flood oracle and restart tests passed with
+`WARP_CHECKED=1 WARP_ORDERED=0` and the original tolerances on CPU and
+software Vulkan. Launch counts across the four were 1,786 standard CPU,
+1,794 standard Mesa and 1,396 checked per backend. Ordered count zero.
+Some source kernels group several cells per worker on the CPU scheduling
+path. Counts alone say nothing about occupancy or speed. One further
+reproducer for standard code with two argument names for the same array
+found that snapshotting could hide a preceding write.

@@ -72,6 +72,17 @@ def process(s:State,data:wp.array(dtype=wp.vec3d),start:int):
         wp.atomic_add(s.visits,0,v.count)
 
 @wp.kernel
+def alias_values(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:wp.array(dtype=int),peer:int):
+    i=wp.tid()
+    j=rows[i]
+    point=transform(wp.vec3d(wp.float64(i+1)),1)
+    b[j]=point.value[2]
+    if peer!=0:
+        b[j]+=a[i]
+    else:
+        b[j]+=a[j]
+
+@wp.kernel
 def signal(data:wp.array(dtype=wp.vec3d),flags:wp.array(dtype=int)):
     i=wp.tid()
     v=transform(data[i],2)
@@ -131,6 +142,17 @@ data[9,2]=np.inf
 x=wp.array(data,dtype=wp.vec3d)
 wp.launch(signal,n,inputs=[x,flags])
 np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127])
+assert alias_values.execution_mode=="checked_parallel"
+array=wp.zeros(n,dtype=wp.float64)
+rev=wp.array(np.arange(n,dtype=np.int32)[::-1].copy(),dtype=wp.int32)
+wp.launch(alias_values,n,inputs=[array,array,rev,0])
+np.testing.assert_array_equal(array.numpy(),2*np.arange(n,0,-1))
+try:
+    wp.launch(alias_values,n,inputs=[array,array,rev,1])
+    raise AssertionError("read through another worker's alias")
+except (ValueError,RuntimeError) as exc:
+    assert "conflict" in str(exc)
+np.testing.assert_array_equal(array.numpy(),2*np.arange(n,0,-1))
 "#;
 fn translate(source: &str, enabled: Option<&str>) -> warp_import::Result<warp_import::Translation> {
     let report = warp_import::audit_modes(

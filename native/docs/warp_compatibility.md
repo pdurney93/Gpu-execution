@@ -135,18 +135,24 @@ Use trusted projects for differential tests.
   fixed-type 1D launch bodies and helper calls to verified instructions.
   A Vulkan worker interprets one invocation, with explicit branches,
   private registers, 1D–3D array addressing, fixed vectors, 3×3 matrix
-  arithmetic and local value records. Integer atomic add and max support
-  discarded return values. Dynamic bounds, overlapping input and
-  output arguments, integer overflow, duplicate writers and conflicting
-  reads fail before staged writes are published. Repeated writes to a
-  scalar by the same worker are legal.
+  arithmetic and local value records. Integer atomic add, max and OR
+  and FP64 add, min and max support discarded return values. FP64
+  updates use bounded packets and a segmented reduction. The order
+  of floating sums can differ from sequential execution.
+
+  The same input and output handle can refer to one staged array.
+  Reads through either name see the worker's own writes. Different
+  overlapping windows, multiple output handles, cross-worker conflicts,
+  out-of-bounds indices and invalid integer arithmetic fail before
+  publishing staged changes.
 
   The interpreter needs FP64, uses separate input and output storage
   and costs eight register bytes per worker per scalar temporary.
   It rejects live int64 bindings, generic parameters, unsupported
   operations and programs exceeding the instruction or memory limits.
-  Each 4,096-instruction quantum reads an eight-byte status, up to
-  1,024 quanta. Directly lowered kernels are preferable for large
+  Each quantum runs up to 4,096 instructions or eight FP64 updates.
+  It reads an eight-byte status, or 12 bytes plus grouping metadata
+  with FP64 reductions. At most 1,024 quanta are allowed. Directly lowered kernels are preferable for large
   launches. Checked dispatches have their own inventory and trace
   counts and are excluded from standard parallel performance results.
 * Command edits validate the selected specialization, target, rank and

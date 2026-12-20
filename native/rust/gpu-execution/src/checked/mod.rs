@@ -26,6 +26,21 @@ pub fn execute(
     constants: &[f64],
     bindings: &mut [Binding<'_>],
 ) -> Result<()> {
+    execute_with_aliases(device, n, registers, code, constants, bindings, &[])
+}
+/// The bridge can expose one array in more than one parameter position.
+/// Resolve exact read-only aliases to their writable owner's snapshot and
+/// ownership tags. The Rust API normally enforces exclusivity by borrowing.
+#[doc(hidden)]
+pub fn execute_with_aliases(
+    device: &Device,
+    n: usize,
+    registers: u32,
+    code: &[u32],
+    constants: &[f64],
+    bindings: &mut [Binding<'_>],
+    aliases: &[(usize, usize)],
+) -> Result<()> {
     crate::launch_size(&[n])?;
     let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
     execution_ir::verify(code, registers, constants.len(), &layouts)?;
@@ -85,6 +100,25 @@ pub fn execute(
         }
         table.extend(shape);
     }
+    let headers = table.as_chunks_mut::<HEADER>().0;
+    for &(input, output) in aliases {
+        let Some(&writer) = headers.get(output) else {
+            return Err("invalid checked alias destination".into());
+        };
+        let Some(reader) = headers.get_mut(input) else {
+            return Err("invalid checked alias source".into());
+        };
+        if reader[3] != 0
+            || writer[3] != 1
+            || layouts[input].rank != layouts[output].rank
+            || layouts[input].width != layouts[output].width
+            || reader[1] != writer[1]
+            || reader[4..] != writer[4..]
+        {
+            return Err("checked input overlaps incompatible or atomic output".into());
+        }
+        *reader = writer;
+    }
     let mut tag_len = staged_len.checked_mul(3).ok_or("tag size overflow")?;
     size(&mut tag_len, 0)?;
     for (arg, header) in bindings
@@ -107,6 +141,7 @@ pub fn execute(
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
             Binding::Scalar(_) => {}
+            Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
             Binding::Update(x, _, _) => {
                 x.snapshot(&mut inputs, start);

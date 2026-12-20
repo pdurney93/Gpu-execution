@@ -268,16 +268,13 @@ impl Contract {
             }
         }
         if execution_mode(self.id) == "checked_parallel" {
-            for (field, value) in self.schema.fields.iter().zip(flat) {
-                if field.ndim > 0 && !field.output {
-                    let array = value.extract::<PyRef<'_, Array>>()?;
-                    for writer in &writers {
-                        if writer.overlaps(&array.interval()) {
-                            return Err(value_error("checked input overlaps writable storage"));
-                        }
-                    }
+            let mut indices = vec![];
+            for (i, field) in self.schema.fields.iter().enumerate() {
+                if field.output {
+                    indices.push(i);
                 }
             }
+            checked_aliases(flat, &indices)?;
         }
         Ok(())
     }
@@ -306,4 +303,34 @@ impl Contract {
 }
 fn missing_schema() -> PyErr {
     value_error("unknown compiled kernel")
+}
+
+pub(crate) fn checked_aliases(
+    args: &[Bound<'_, PyAny>],
+    outputs: &[usize],
+) -> PyResult<Vec<(usize, usize)>> {
+    let mut aliases = vec![];
+    for &output in outputs {
+        let writer = args[output].extract::<PyRef<'_, Array>>()?;
+        for (index, arg) in args.iter().enumerate() {
+            if outputs.contains(&index) {
+                continue;
+            }
+            let Ok(input) = arg.extract::<PyRef<'_, Array>>() else {
+                continue;
+            };
+            if writer.interval().overlaps(&input.interval()) {
+                if !Rc::ptr_eq(&writer.storage, &input.storage)
+                    || writer.dims != input.dims
+                    || writer.dtype_name != input.dtype_name
+                {
+                    return Err(value_error(
+                        "checked input overlaps writable storage without an identical layout",
+                    ));
+                }
+                aliases.push((index, output));
+            }
+        }
+    }
+    Ok(aliases)
 }
