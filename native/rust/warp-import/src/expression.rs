@@ -10,7 +10,13 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
         Op::Add => Ok("+"),
         Op::Sub => Ok("-"),
         Op::Mult => Ok("*"),
-        Op::Div if ty.starts_with('f') => Ok("/"),
+        Op::Div => Ok("/"),
+        // Warp native integer floordiv uses C truncation, including for negatives.
+        Op::FloorDiv if matches!(ty, "i32" | "u32") => Ok("/"),
+        Op::Mod if matches!(ty, "i32" | "u32") => Ok("%"),
+        Op::BitAnd if matches!(ty, "i32" | "u32") => Ok("&"),
+        Op::BitOr if matches!(ty, "i32" | "u32") => Ok("|"),
+        Op::BitXor if matches!(ty, "i32" | "u32") => Ok("^"),
         _ => Err("unsupported arithmetic operator or integer division".into()),
     }
 }
@@ -71,6 +77,13 @@ impl Compiler<'_> {
             Ok(format!("v_{key} {assignment} {rhs};"))
         } else if op.is_some() {
             Err(format!("undefined local {key}"))
+        } else if self.depth == 0 {
+            if let Some(old) = self.declarations.insert(key.into(), ty) {
+                if old != ty {
+                    return Err(format!("inconsistent types of {key} across scopes"));
+                }
+            }
+            Ok(format!("v_{key} = {rhs};"))
         } else {
             Ok(format!("let mut v_{key} = {rhs};"))
         }
@@ -93,7 +106,8 @@ impl Compiler<'_> {
                                 self.lengths.insert(name.clone());
                                 return Ok((format!("length_{name}"), "i32"));
                             }
-                            return Ok((format!("len_{axis}"), "i32"));
+                            self.axes.insert((name.clone(), axis));
+                            return Ok((format!("size_{name}_{axis}"), "i32"));
                         }
                     }
                 }
@@ -154,31 +168,23 @@ impl Compiler<'_> {
             return Ok((format!("v_{name}[0]"), ty));
         }
         self.indexed.insert(name.to_owned());
-        if self.guarded.contains(name) {
-            self.optional.insert(name.into());
-        } else {
-            self.direct.insert(name.into());
-        }
         let axes = items(&s.slice);
-        if axes.len() != self.indices.len() {
+        if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
+        }
+        let mut direct = axes.len() == self.indices.len();
+        if write && !direct {
+            return Err("a write must cover every launch axis".into());
         }
         let mut offset = String::new();
         for (axis, expr) in axes.iter().enumerate() {
-            let expected = self.indices[axis].as_str();
-            if ident(expr) != Some(expected) && !(is_tid(expr) && self.indices.len() == 1) {
+            let aligned =
+                ident(expr).is_some() && self.indices.get(axis).map(String::as_str) == ident(expr);
+            if !(aligned || is_tid(expr) && self.indices.len() == 1) {
                 if write {
                     return Err("scatter writes require a dedicated kernel".into());
                 }
-                // Only fixed neighbour offsets on read-only inputs. As with
-                // Warp, the source must guard boundary reads explicitly.
-                if !matches!(expr,Expr::BinOp(b) if matches!(b.op,Op::Add|Op::Sub) && ident(&b.left)==Some(expected)
-                    && matches!(b.right.as_ref(),Expr::Constant(c) if matches!(c.value, Constant::Int(_))))
-                {
-                    return Err(
-                        "only thread indices and fixed neighbour reads are supported".into(),
-                    );
-                }
+                direct = false;
                 self.neighbours.insert(name.to_owned());
             }
             let (index, t) = self.expr(expr)?;
@@ -188,8 +194,14 @@ impl Compiler<'_> {
             offset = if axis == 0 {
                 index
             } else {
-                format!("(({offset}) * len_{axis} + ({index}))")
+                self.axes.insert((name.to_owned(), axis));
+                format!("(({offset}) * size_{name}_{axis} + ({index}))")
             };
+        }
+        if self.guarded.contains(name) {
+            self.optional.insert(name.into());
+        } else if direct {
+            self.direct.insert(name.into());
         }
         if write {
             self.writes.insert(name.to_owned());
@@ -444,10 +456,11 @@ impl Compiler<'_> {
         if self.locals.get(&count) != Some(&"i32") {
             return Err("expected int32 range bound".into());
         }
+        let previous = self.locals.clone();
         self.locals.insert(index.into(), "i32");
         self.iterators.insert(index.into(), count);
         let body = self.statements(&f.body)?;
-        self.locals.remove(index);
+        self.locals = previous;
         self.iterators.remove(index);
         Ok(format!("for v_{index} in {lo}..v_{end} {{\n{body}}}"))
     }

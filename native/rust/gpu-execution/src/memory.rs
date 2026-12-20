@@ -83,6 +83,7 @@ impl Device {
             storage,
             recycle: false,
             index_cache: Default::default(),
+            shape: Vec::new(),
         }
     }
     /// Exact-sized, bounded scratch reuse. The caller must write the full range.
@@ -104,6 +105,7 @@ impl Device {
                         storage: *storage,
                         recycle: true,
                         index_cache: Default::default(),
+                        shape: Vec::new(),
                     });
                 }
             }

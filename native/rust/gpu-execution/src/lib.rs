@@ -208,10 +208,56 @@ pub struct Buffer<T: Element> {
     len: usize,
     storage: Storage<T>,
     recycle: bool,
+    shape: Vec<usize>,
     index_cache: std::sync::Mutex<Option<(usize, usize, bool)>>,
 }
 
 impl<T: Element> Buffer<T> {
+    /// Attach checked, contiguous row-major metadata without moving data.
+    pub fn reshape(&mut self, shape: &[usize]) -> Result<()> {
+        if !(1..=3).contains(&shape.len()) {
+            return Err("expected one to three axes".into());
+        }
+        let mut n = 1usize;
+        for &d in shape {
+            if d > i32::MAX as usize {
+                return Err("array axis exceeds int32".into());
+            }
+            n = n.checked_mul(d).ok_or("array size overflow")?;
+        }
+        if n != self.len {
+            return Err("reshape changes the number of elements".into());
+        }
+        self.shape = shape.to_vec();
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    pub fn dimensions<'s>(&'s self, rank: usize, launch: &'s [usize]) -> Result<&'s [usize]> {
+        if self.shape.is_empty() {
+            if rank == 1 {
+                return Ok(std::slice::from_ref(&self.len));
+            }
+            if launch.len() == rank && launch_size(launch)? == self.len {
+                return Ok(launch);
+            }
+            return Err("use reshape to specify independent array dimensions".into());
+        }
+        if self.shape.len() != rank {
+            return Err(format!("expected a {rank}D array"));
+        }
+        Ok(&self.shape)
+    }
+    #[doc(hidden)]
+    pub fn covers(&self, launch: &[usize]) -> Result<()> {
+        let dims = self.dimensions(launch.len(), launch)?;
+        for (d, n) in dims.iter().zip(launch) {
+            if d < n {
+                return Err("array is smaller than the launch along an axis".into());
+            }
+        }
+        Ok(())
+    }
     pub fn len(&self) -> usize {
         self.len
     }

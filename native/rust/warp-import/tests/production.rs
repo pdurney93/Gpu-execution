@@ -9,7 +9,8 @@ start = time.perf_counter()
 import numpy as np
 import warp as wp
 from DARCY_WARP_PACKAGE.warped_darcy import WarpDarcySolver
-dev, out, reference = sys.argv[1:]
+dev, out, reference = sys.argv[1:4]
+solver = sys.argv[4] if len(sys.argv)>4 else "confined_pcg"
 if reference:
     assert hasattr(wp, "launch_count"), wp.__file__
 else:
@@ -27,24 +28,33 @@ setup = time.perf_counter()
 model.build_from_truth_inputs(T_truth=50.,R_truth=0.00025)
 wp.synchronize_device(dev)
 built = time.perf_counter()
-head, info = model.solve(solver="confined_pcg",max_iter=300,history_every=1)
+if solver=="confined_kcycle":
+    head, info = model.solve(solver=solver,max_cycles=60,check_every_no=2,min_coarse_cells=12,
+        fallback_to_pcg=False)
+    assert info["n_levels"] == 3 and info["solver_type"] == "kcycle"
+    residual, tolerance = info["r_rms_end"], info["tol_abs"]
+    iterations, history_key = info["n_cycles_used"], "r_rms"
+else:
+    head, info = model.solve(solver=solver,max_iter=300,history_every=1)
+    residual, tolerance = info["rms_res_final_phys"], info["tol_abs_phys"]
+    iterations, history_key = info["n_iter_used"], "rms_res_phys"
 wp.synchronize_device(dev)
 end = time.perf_counter()
-history = np.array([x["rms_res_phys"] for x in info["history"]])
-assert info["converged"] and info["rms_res_final_phys"] <= info["tol_abs_phys"]
+history = np.array([x[history_key] for x in info["history"]])
+assert info["converged"] and residual <= tolerance
 assert np.isfinite(head).all() and np.isfinite(history).all()
-result = dict(device=dev, launches=seen, iterations=info["n_iter_used"],
-    residual=info["rms_res_final_phys"], tolerance=info["tol_abs_phys"],
+result = dict(solver=solver, device=dev, launches=seen, iterations=iterations,
+    residual=residual, tolerance=tolerance,
     seconds=dict(imports=ready-start,construction=setup-ready,assembly_and_upload=built-setup,
         solve_and_sync=end-built,end_to_end=end-start),
     process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 if hasattr(wp,"device_stats"):
     result["counters"]=wp.device_stats(dev)
 if not reference:
-    np.savez(out+".npz",head=head,history=history,n=info["n_iter_used"])
+    np.savez(out+".npz",head=head,history=history,n=iterations)
 else:
     data = np.load(reference+".npz")
-    assert data["n"] == info["n_iter_used"]
+    assert data["n"] == iterations
     for key, value in [("head",head),("history",history)]:
         delta = value-data[key]
         result[key]=dict(max_abs=float(np.abs(delta).max()),rms=float(np.mean(delta**2)**.5),
@@ -58,12 +68,12 @@ print(json.dumps(result,sort_keys=True))
 
 #[test]
 #[ignore = "requires a trusted external DarcyWarp dev checkout and a separate Warp CPU reference"]
-fn confined_pcg() {
+fn confined_pcg_and_multigrid() {
     let repo = fs::canonicalize(env::var("DARCYWARP_ROOT").unwrap()).unwrap();
     let output = env::var("WARP_RESULTS").unwrap_or_else(default_output);
     fs::create_dir_all(&output).unwrap();
     let output = fs::canonicalize(output).unwrap();
-    let reference = output.join("reference");
+
     let source = repo.join("DARCY_WARP_PACKAGE/warped_darcy.py");
     assert!(source.is_file());
     let oracle = env::var_os("WARP_REFERENCE_PYTHON").unwrap();
@@ -91,25 +101,35 @@ fn confined_pcg() {
         "extension build including translation {:.3}s",
         start.elapsed().as_secs_f64()
     );
-    for (interp, dev, location, expected, imports) in [
-        (oracle, "cpu", reference.clone(), Path::new(""), vec![&repo]),
-        (
-            python,
-            &*device,
-            output.join("converted"),
-            reference.as_path(),
-            vec![&module, &repo],
-        ),
-    ] {
-        let status = Command::new(interp)
-            .args(["-B", "-c", PCG, dev])
-            .arg(location)
-            .arg(expected)
-            .env("PYTHONPATH", env::join_paths(imports).unwrap())
-            .current_dir(&output)
-            .status()
-            .unwrap();
-        assert!(status.success(), "PCG failed on {dev}");
+    for solver in ["confined_pcg", "confined_kcycle"] {
+        let reference = output.join(format!("{solver}-reference"));
+        for (interp, dev, location, expected, imports) in [
+            (
+                &oracle,
+                "cpu",
+                reference.clone(),
+                Path::new(""),
+                vec![&repo],
+            ),
+            (
+                &python,
+                &*device,
+                output.join(format!("{solver}-converted")),
+                reference.as_path(),
+                vec![&module, &repo],
+            ),
+        ] {
+            let status = Command::new(interp)
+                .args(["-B", "-c", PCG, dev])
+                .arg(location)
+                .arg(expected)
+                .arg(solver)
+                .env("PYTHONPATH", env::join_paths(imports).unwrap())
+                .current_dir(&output)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{solver} failed on {dev}");
+        }
     }
 }
 fn default_output(_: env::VarError) -> String {

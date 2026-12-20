@@ -19,6 +19,7 @@ type Ty = &'static str;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layout {
     Direct,
+    Shaped { rank: usize },
     Optional,
     Packed { rows: String, unique: bool },
 }
@@ -233,6 +234,8 @@ struct Compiler<'a> {
     uniform: HashSet<String>,
     reductions: HashMap<String, &'static str>,
     indexed: HashSet<String>,
+    declarations: std::collections::BTreeMap<String, Ty>,
+    axes: std::collections::BTreeSet<(String, usize)>,
     locals: HashMap<String, Ty>,
     params: HashSet<String>,
     writes: HashSet<String>,
@@ -350,7 +353,22 @@ impl Compiler<'_> {
             signature.push(format!("#[extent({i})] len_{i}: i32"));
             body.push_str(&format!("let v_{id} = tid_{i} as i32;\n"));
         }
-        body.push_str(&self.statements(stmts)?);
+        let code = self.statements(stmts)?;
+        for (key, t) in &self.declarations {
+            let zero = if *t == "bool" {
+                "false".to_string()
+            } else {
+                format!("0{t}")
+            };
+            body.push_str(&format!("let mut v_{key}={zero};\n"));
+        }
+        body.push_str(&code);
+        for (key, axis) in &self.axes {
+            let rank = self.ranks[key];
+            signature.push(format!(
+                "#[axis(v_{key},{rank},{axis})] size_{key}_{axis}:i32"
+            ));
+        }
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
         }
@@ -370,11 +388,12 @@ impl Compiler<'_> {
             if self.single && arg.writable && !reduction {
                 arg.uniform = false;
             }
+            if arg.uniform && !arg.writable && self.indexed.contains(&arg.name) {
+                self.neighbours.insert(arg.name.clone());
+                arg.uniform = false;
+            }
             if arg.uniform && (self.indexed.contains(&arg.name) || arg.writable) {
                 return Err("a control array cannot also be indexed by thread".into());
-            }
-            if arg.array && !arg.uniform && !reduction && self.ranks[&arg.name] != rank {
-                return Err("array rank must match wp.tid() rank".into());
             }
             if arg.writable && self.neighbours.contains(&arg.name) {
                 return Err("in-place neighbour reads are not race-free".into());
@@ -414,6 +433,20 @@ impl Compiler<'_> {
                     return Err("a range input cannot be written".into());
                 }
                 format!("#[span(v_{count})] ")
+            } else if arg.array
+                && !reduction
+                && (self.ranks[&arg.name] > 1
+                    || self.neighbours.contains(&arg.name)
+                    || self.ranks[&arg.name] != rank)
+            {
+                let ndim = self.ranks[&arg.name];
+                let policy = if self.direct.contains(&arg.name) || arg.writable {
+                    "covers"
+                } else {
+                    "independent"
+                };
+                arg.layout = Layout::Shaped { rank: ndim };
+                format!("#[{policy}({ndim})] ")
             } else {
                 String::new()
             };
@@ -432,7 +465,7 @@ impl Compiler<'_> {
         } else {
             "(exact)"
         };
-        let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
+        let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens,unused_assignments)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
         if !self.reductions.is_empty() {
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments));
         }
@@ -459,7 +492,6 @@ impl Compiler<'_> {
 
     fn statements(&mut self, stmts: &[Stmt]) -> Result<String> {
         let mut code = String::new();
-        let previous = self.locals.clone();
         for s in stmts {
             self.line = line(self.source, s);
             let stmt = match s {
@@ -473,11 +505,19 @@ impl Compiler<'_> {
                     if ty != "bool" {
                         return Err("expected a boolean condition".into());
                     }
+                    let before = self.locals.clone();
                     let yes = self.statements(&test.body)?;
+                    let defined = std::mem::replace(&mut self.locals, before.clone());
                     let mut statement = format!("if {cond} {{\n{yes}}}");
                     if !test.orelse.is_empty() {
-                        statement
-                            .push_str(&format!(" else {{\n{}}}", self.statements(&test.orelse)?));
+                        let no = self.statements(&test.orelse)?;
+                        let other = std::mem::replace(&mut self.locals, before);
+                        for (id, ty) in defined {
+                            if other.get(&id) == Some(&ty) {
+                                self.locals.insert(id, ty);
+                            }
+                        }
+                        statement.push_str(&format!(" else {{\n{no}}}"));
                     }
                     statement
                 }
@@ -488,7 +528,6 @@ impl Compiler<'_> {
             code.push_str(&stmt);
             code.push('\n');
         }
-        self.locals = previous;
         Ok(code)
     }
 }

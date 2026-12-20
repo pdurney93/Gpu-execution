@@ -210,6 +210,10 @@ impl Array {
     }
     #[allow(dead_code)]
     fn check(&self, dims: &[usize]) -> PyResult<()> {
+        // Shaped buffers are checked by the generated Rust launcher.
+        if dims.is_empty() {
+            return Ok(());
+        }
         let prefix = dims.len() == 1 && self.dims.len() == 1 && self.dims[0] >= dims[0];
         if !prefix && self.dims != dims {
             return Err(value_error(
@@ -242,7 +246,7 @@ impl Array {
         };
         macro_rules! allocate {
             ($ty:ty,$kind:ident) => {{
-                let buf = if let Some(values) = values {
+                let mut buf = if let Some(values) = values {
                     let host = values.extract::<Vec<$ty>>()?;
                     if host.len() != len {
                         return Err(value_error("array data and shape disagree"));
@@ -254,6 +258,7 @@ impl Array {
                     device.empty(len)
                 }
                 .map_err(value_error)?;
+                buf.reshape(&dims).map_err(value_error)?;
                 Storage::$kind(buf)
             }};
         }

@@ -150,3 +150,22 @@ now flatten accessed fields in declaration order with typed read/write
 bindings. Scalar and array fields, including an uninitialised unused field,
 passed the isolated Python test on both CPU and Mesa. Imported or nested
 structs and arrays of structs remain unsupported.
+
+## Independent grids and multigrid
+
+`afb1a45` added structure bindings. Buffers now carry optional row-major
+shapes. Direct writes must cover every launch axis, while inputs can have
+different ranks and shapes. The source is responsible for guarding dynamic
+neighbour reads. The launcher checks rank, owner and direct extents.
+Thread-indexed writes cannot also read neighbours from the same binding.
+Integer division follows Warp's native signed truncation. Local names
+assigned on both sides of a branch can be used after the branch.
+
+The original confined K-cycle solver ran with three levels (221, 63 and 20
+cells), PCG fallback disabled, and the original stopping criteria. All
+21 distinct kernels dispatched. Warp CPU, Rust CPU and Mesa took 36 cycles.
+The largest head difference from Warp was 1.706e-13 on both Rust backends.
+Head RMS error was 4.354e-14 and relative L2 error was 2.715e-16. The largest
+residual history difference was 1.104e-12. Mesa recorded 9,615 dispatches,
+2,050 scratch hits and 76 readbacks, including the model's convergence
+checks. The external production regression exercises both confined solvers.

@@ -41,6 +41,31 @@ fn uses_f64(tokens: Tokens) -> bool {
     }
     false
 }
+fn is_shaped(a: &&syn::Attribute) -> bool {
+    a.path().is_ident("independent") || a.path().is_ident("covers")
+}
+struct Axis {
+    buffer: syn::Ident,
+    rank: usize,
+    index: usize,
+}
+impl syn::parse::Parse for Axis {
+    fn parse(s: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let buffer = s.parse()?;
+        s.parse::<syn::Token![,]>()?;
+        let rank = s.parse::<syn::LitInt>()?.base10_parse()?;
+        s.parse::<syn::Token![,]>()?;
+        let index = s.parse::<syn::LitInt>()?.base10_parse()?;
+        if !(1..=3).contains(&rank) || index >= rank {
+            return Err(s.error("invalid axis"));
+        }
+        Ok(Self {
+            buffer,
+            rank,
+            index,
+        })
+    }
+}
 fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     let double = uses_f64(quote!(#f));
     let mut bindings = 0usize;
@@ -111,6 +136,23 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
                     #rows.validate_indices(__gpu_device,__gpu_n,#ident.len(),#unique)?;
                 });
+            } else if let Some(layout) = p.attrs.iter().find(is_shaped) {
+                let rank = layout
+                    .parse_args::<syn::LitInt>()?
+                    .base10_parse::<usize>()?;
+                if mutability.is_some() && layout.path().is_ident("independent") {
+                    return Err(Error::new_spanned(
+                        layout,
+                        "independent buffers must be read-only",
+                    ));
+                }
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    #ident.dimensions(#rank,&__gpu_shape)?;
+                });
+                if layout.path().is_ident("covers") {
+                    checks.push(quote!(#ident.covers(&__gpu_shape)?;));
+                }
             } else if optional {
                 checks.push(quote!(#ident.check(__gpu_device,if #ident.is_empty(){0}else{__gpu_n},false,stringify!(#ident))?;));
             } else if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
@@ -143,12 +185,26 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             scalar
         } else {
             let mut length = None;
+            let mut dimension = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("axis") {
+                    dimension = Some(attr.parse_args::<Axis>()?);
+                }
                 if attr.path().is_ident("length") {
                     length = Some(attr.parse_args::<syn::Ident>()?);
                 }
             }
-            let value = if let Some(buffer) = length {
+            let value = if let Some(Axis {
+                buffer,
+                rank,
+                index,
+            }) = dimension
+            {
+                checks.push(
+                    quote! {let #ident=#buffer.dimensions(#rank,&__gpu_shape)?[#index] as i32;},
+                );
+                quote!(#ident)
+            } else if let Some(buffer) = length {
                 quote!(#buffer.len() as i32)
             } else if let Some(extent) = p.attrs.iter().find(|a| a.path().is_ident("extent")) {
                 let axis = extent

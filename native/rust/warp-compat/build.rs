@@ -96,6 +96,8 @@ fn main() {
                 let variant = ty.to_ascii_uppercase();
                 let expected = if a.uniform {
                     "&[1]"
+                } else if matches!(a.layout, warp_import::Layout::Shaped { .. }) {
+                    "&[]"
                 } else if a.layout != warp_import::Layout::Direct {
                     "&[0]"
                 } else {

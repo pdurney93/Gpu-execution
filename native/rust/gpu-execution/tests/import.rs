@@ -33,6 +33,18 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let mut coarse = d.upload(&[10, 20, 30, 40, 50, 60])?;
+    assert!(coarse.reshape(&[2, 2]).is_err());
+    coarse.reshape(&[2, 3])?;
+    let mut fine = d.zeros::<i32>(20)?;
+    fine.reshape(&[4, 5])?;
+    let scale = d.upload(&[1, -1, 2, -2])?;
+    interpolate(d, [4, 4], &coarse, &scale, &mut fine)?;
+    assert_eq!(
+        fine.read()?,
+        [10, 11, 20, 21, 0, -10, -9, -20, -19, 0, 80, 81, 100, 101, 0, -80, -79, -100, -99, 0]
+    );
+    assert!(interpolate(d, [2, 6], &coarse, &scale, &mut fine).is_err());
     let source = d.upload(&[-3., 1., 5., f64::NAN])?;
     let mut dst = d.empty(4)?;
     filtered(d, 4, &source, &mut dst)?;
@@ -135,5 +147,23 @@ def flux(amount: wp.float64):
 def filtered(q: Vector, out: Vector):
     i = wp.tid()
     out[i] = wp.where(wp.isnan(q[i]), wp.float64(0.), flux(q[i]))
+"#
+);
+
+warp_source!(
+    interpolate,
+    r#"
+@wp.kernel
+def interpolate(data: wp.array2d(dtype=int), scale: wp.array(dtype=int), out: wp.array2d(dtype=int)):
+    j, i = wp.tid()
+    r = j // 2
+    c = i // 2
+    if r >= data.shape[0] or c >= data.shape[1]:
+        return
+    if (i & 1) == 0:
+        bias = 0
+    else:
+        bias = 1
+    out[j, i] = data[r,c] * scale[j] + bias
 "#
 );
