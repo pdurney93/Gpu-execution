@@ -16,6 +16,66 @@ pub(super) struct Symbols<'a> {
     pub constants: HashMap<String, (f64, Ty)>,
 }
 
+// Resolve names before binding typed operands. Report only formal names
+// and counts, never the supplied expressions, source lines or values.
+pub(super) fn helper_positions(
+    f: &ast::StmtFunctionDef,
+    call: &ast::ExprCall,
+) -> Result<Vec<Option<usize>>> {
+    if !f.args.posonlyargs.is_empty()
+        || !f.args.kwonlyargs.is_empty()
+        || f.args.kwarg.is_some()
+        || f.args.vararg.is_some()
+    {
+        return Err("expected fixed positional or named helper arguments".into());
+    }
+    let formals = &f.args.args;
+    if call.args.len() > formals.len() {
+        return Err(format!(
+            "expected at most {} positional arguments, received {}",
+            formals.len(),
+            call.args.len()
+        ));
+    }
+    let mut positions = vec![None; formals.len()];
+    for (i, slot) in positions.iter_mut().take(call.args.len()).enumerate() {
+        *slot = Some(i);
+    }
+    for (i, key) in call.keywords.iter().enumerate() {
+        let name = key.arg.as_ref().ok_or("keyword expansion is unsupported")?;
+        let Some(index) = formals.iter().position(|f| &f.def.arg == name) else {
+            return Err("unexpected helper keyword".into());
+        };
+        if positions[index].replace(call.args.len() + i).is_some() {
+            return Err(format!("duplicate argument {}", formals[index].def.arg));
+        }
+    }
+    for (arg, position) in formals.iter().zip(&positions) {
+        if position.is_none() && arg.default.is_none() {
+            return Err(format!(
+                "missing required argument {} (received {} arguments)",
+                arg.def.arg,
+                call.args.len() + call.keywords.len()
+            ));
+        }
+    }
+    Ok(positions)
+}
+pub(super) fn mismatch(
+    name: &str,
+    functions: &[&ast::StmtFunctionDef],
+    call: &ast::ExprCall,
+) -> String {
+    let mut reason = format!("no matching typed overload of {name}");
+    if let [f] = functions {
+        if let Err(detail) = helper_positions(f, call) {
+            reason.push_str(": ");
+            reason.push_str(&detail);
+        }
+    }
+    reason
+}
+
 fn value(e: &Expr) -> &Expr {
     if let Expr::Call(c) = e {
         if warp(&c.func) == Some("constant") && c.args.len() == 1 && c.keywords.is_empty() {
@@ -515,30 +575,20 @@ impl<'a> Compiler<'a> {
         }
         let mut selected = None;
         'overloads: for f in candidates {
-            if f.args.args.len() < inputs.len()
-                || !f.args.posonlyargs.is_empty()
-                || !f.args.kwonlyargs.is_empty()
-                || f.args.kwarg.is_some()
-                || f.args.vararg.is_some()
-            {
+            let Ok(slots) = helper_positions(f, call) else {
                 continue;
-            }
-            // Bind each formal to one source position without reordering
-            // argument evaluation. Repeated and unknown names fail the match.
+            };
+            // Defaults are appended only for the selected exact overload.
+            // All supplied arguments keep their source evaluation order.
             let mut positions = Vec::new();
             let mut defaults = Vec::new();
-            for (index, arg) in f.args.args.iter().enumerate() {
-                let mut pos = index;
-                if index >= call.args.len() {
-                    let mut found = None;
-                    for (i, kw) in call.keywords.iter().enumerate() {
-                        if kw.arg.as_ref() == Some(&arg.def.arg) {
-                            found = Some(call.args.len() + i);
-                        }
-                    }
-                    if let Some(i) = found {
-                        pos = i;
-                    } else if let Some(value) = arg.default.as_deref() {
+            for (arg, slot) in f.args.args.iter().zip(slots) {
+                let pos = match slot {
+                    Some(index) => index,
+                    None => {
+                        let Some(value) = arg.default.as_deref() else {
+                            continue 'overloads;
+                        };
                         // Never evaluate a Python default, or resolve a name in the caller.
                         // Only closed scalar literals are safe to bind at compile time.
                         if !literal_default(value) {
@@ -552,12 +602,11 @@ impl<'a> Compiler<'a> {
                         let Ok((expression, ty)) = literals.expr(value) else {
                             continue 'overloads;
                         };
-                        pos = inputs.len() + defaults.len();
+                        let index = inputs.len() + defaults.len();
                         defaults.push((value, Operand::Scalar(expression, ty, None)));
-                    } else {
-                        continue 'overloads;
+                        index
                     }
-                }
+                };
                 positions.push(pos);
                 let operand = if pos < inputs.len() {
                     &inputs[pos]
@@ -580,7 +629,7 @@ impl<'a> Compiler<'a> {
             selected = Some((*f, positions, defaults));
         }
         let Some((f, positions, defaults)) = selected else {
-            return Err(format!("no matching typed overload of {name}"));
+            return Err(mismatch(name, candidates, call));
         };
         for (actual, value) in defaults {
             actuals.push(actual);

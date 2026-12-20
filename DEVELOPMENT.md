@@ -2121,3 +2121,11 @@ stage-two 100 m case with sea precedence reached 70 cycles on all three
 paths, active heads within 7.96e-13 m and discrepancy about -5.48e-6%.
 Keep this optional control failed. Two net budget fields differed by
 4.85e-8 m³/day on flows near 1.38e7 m³/day. No budget tolerance changed.
+
+### Imported helper diagnostics
+
+Both lowerings now check required, duplicate and unknown arguments with
+one static binder. SHANZ's stationary diagnostic passes eight arguments
+to the current nine-argument FloodWarp water exchange helper. Report the
+missing `dry` parameter and keep the kernel unsupported. Tested 32
+translation and checked-path cases and verified the actual diagnostic.

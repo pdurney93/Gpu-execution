@@ -43,36 +43,6 @@ fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Op
         _ => false,
     }
 }
-fn signature(f: &ast::StmtFunctionDef, call: &ast::ExprCall) -> Option<Vec<Option<usize>>> {
-    if !f.args.posonlyargs.is_empty()
-        || !f.args.kwonlyargs.is_empty()
-        || f.args.kwarg.is_some()
-        || f.args.vararg.is_some()
-        || call.args.len() + call.keywords.len() > f.args.args.len()
-    {
-        return None;
-    }
-    let mut positions = vec![None; f.args.args.len()];
-    for (i, v) in positions.iter_mut().take(call.args.len()).enumerate() {
-        *v = Some(i);
-    }
-    for (i, key) in call.keywords.iter().enumerate() {
-        let name = key.arg.as_ref()?;
-        let mut found = false;
-        for (index, formal) in f.args.args.iter().enumerate() {
-            if &formal.def.arg == name {
-                if positions[index].replace(call.args.len() + i).is_some() {
-                    return None;
-                }
-                found = true;
-            }
-        }
-        if !found {
-            return None;
-        }
-    }
-    Some(positions)
-}
 impl Builder {
     fn helper<'a>(
         &mut self,
@@ -104,7 +74,7 @@ impl Builder {
             {
                 continue;
             }
-            let Some(positions) = signature(f, call) else {
+            let Ok(positions) = symbols::helper_positions(f, call) else {
                 continue;
             };
             let mut child = Frame::new(module, integers.clone(), &f.body);
@@ -136,7 +106,7 @@ impl Builder {
             found = Some((f, child, values));
         }
         let Some((f, mut child, values)) = found else {
-            return Err(format!("no typed checked overload of {name}"));
+            return Err(symbols::mismatch(name, candidates, call));
         };
         if let Some(declaration) = intrinsics::declaration(f) {
             use intrinsics::Forward;

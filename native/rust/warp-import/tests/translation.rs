@@ -585,6 +585,10 @@ def evaluate(output:wp.array(dtype=int)):
             "{invalid}"
         );
     }
+    let incomplete = template.replace("offset(i,factor=5)", "offset(n=54321)");
+    let reason = translate(&incomplete, "evaluate").unwrap_err();
+    assert!(reason.contains("missing required argument x"), "{reason}");
+    assert!(!reason.contains("54321"));
     for expr in ["i", "read_default()", "2.0", "True"] {
         assert!(translate(
             &template.replace("n:int=2", &format!("n:int={expr}")),
