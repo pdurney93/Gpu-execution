@@ -23,7 +23,8 @@ impl Compiler<'_> {
         let [arr, index, value] = c.args.as_slice() else {
             return Err("expected three atomic arguments".into());
         };
-        let id = ident(arr).ok_or("expected reduction array")?;
+        let key = self.reference(arr).ok_or("expected reduction array")?;
+        let id = key.as_str();
         if self.ranks.get(id) != Some(&1)
             || !c.keywords.is_empty()
             || !matches!(index,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))

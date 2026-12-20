@@ -25,6 +25,8 @@ pub enum Layout {
 
 #[derive(Debug, Clone)]
 pub struct Argument {
+    pub position: usize,
+    pub field: Option<String>,
     pub name: String,
     pub layout: Layout,
     pub ty: Ty,
@@ -35,6 +37,7 @@ pub struct Argument {
 
 #[derive(Debug, Clone)]
 pub struct Translation {
+    pub arity: usize,
     pub name: String,
     pub rank: usize,
     pub arguments: Vec<Argument>,
@@ -224,6 +227,7 @@ struct Compiler<'a> {
     alias: Option<Ty>,
     line: usize,
     indices: Vec<String>,
+    members: HashMap<(String, String), String>,
     arrays: HashMap<String, Ty>,
     ranks: HashMap<String, usize>,
     uniform: HashSet<String>,
@@ -316,7 +320,7 @@ impl Compiler<'_> {
             return Err("expected 1 to 3 wp.tid() indices".into());
         }
         let mut arguments = vec![];
-        for arg in &a.args {
+        for (position, arg) in a.args.iter().enumerate() {
             self.line = line(self.source, &arg.def);
             let id = checked_name(arg.def.arg.as_str())?.to_string();
             if !self.params.insert(id.clone())
@@ -330,22 +334,13 @@ impl Compiler<'_> {
                 .annotation
                 .as_deref()
                 .ok_or("expected a typed argument")?;
-            let (ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
-            let array = ndim > 0;
-            if array {
-                self.arrays.insert(id.clone(), ty);
-                self.ranks.insert(id.clone(), ndim);
-            } else {
-                self.locals.insert(id.clone(), ty);
+            if let Some(key) = ident(annotation) {
+                if let Some(class) = self.module().structs.get(key) {
+                    arguments.extend(self.flatten(position, &id, class, stmts)?);
+                    continue;
+                }
             }
-            arguments.push(Argument {
-                name: id,
-                layout: Layout::Direct,
-                ty,
-                array,
-                writable: false,
-                uniform: false,
-            });
+            arguments.push(self.argument(position, None, id, annotation)?);
         }
         let mut signature = (0..rank)
             .map(|i| format!("tid_{i}: usize"))
@@ -441,8 +436,20 @@ impl Compiler<'_> {
         if !self.reductions.is_empty() {
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments));
         }
+        // The host ABI is part of the registry key even when two functions
+        // differ only in their field order or unused arguments.
+        for arg in &arguments {
+            if let Some(field) = &arg.field {
+                rust.push_str(&format!(
+                    "// field {}.{field} of {}\n",
+                    arg.position,
+                    a.args.len()
+                ));
+            }
+        }
         syn::parse_file(&rust).map_err(|e| format!("invalid Rust translation: {e}"))?;
         Ok(Translation {
+            arity: a.args.len(),
             name,
             rank,
             arguments,

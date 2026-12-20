@@ -141,3 +141,12 @@ A single release solve and sync of the 221-cell confined problem took
 0.335 s with Warp CPU, 0.156 s with Rust CPU and 1.262 s with Mesa
 software Vulkan. All converged in 39 iterations. The runs included first
 dispatch and concurrent build load. These figures are diagnostic only.
+
+## Structure bindings
+
+After `5245cc3`, aggregate CPU builds succeeded for 152, 63, 68 and
+3 kernels respectively (286 of 1,388). Local `wp.struct` parameters
+now flatten accessed fields in declaration order with typed read/write
+bindings. Scalar and array fields, including an uninitialised unused field,
+passed the isolated Python test on both CPU and Mesa. Imported or nested
+structs and arrays of structs remain unsupported.

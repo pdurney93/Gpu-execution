@@ -46,7 +46,7 @@ fn main() {
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
         let rank = kernel.rank;
-        let count = kernel.arguments.len();
+        let count = kernel.arity;
         let outputs: Vec<_> = kernel
             .arguments
             .iter()
@@ -55,13 +55,39 @@ fn main() {
             .collect();
         writeln!(
             dispatch,
-            "{id} => {{ validate_call(args, dims, {rank}, {count})?; let args=snapshot_aliases(args,&{outputs:?})?;"
+            "{id} => {{ validate_call(args, dims, {rank}, {count})?;"
         )
         .unwrap();
+        let mut fields = String::new();
+        let mut structured = false;
+        for a in &kernel.arguments {
+            let pos = a.position;
+            if let Some(field) = &a.field {
+                structured = true;
+                write!(fields, "args[{pos}].getattr({field:?})?,").unwrap();
+            } else {
+                write!(fields, "args[{pos}].clone(),").unwrap();
+            }
+        }
+        if structured {
+            writeln!(dispatch, "let args=&[{fields}];").unwrap();
+        }
+        writeln!(dispatch, "let args=snapshot_aliases(args,&{outputs:?})?;").unwrap();
         let mut args = String::new();
+        let mut exports = String::new();
         for (i, a) in kernel.arguments.iter().enumerate() {
             let ty = a.ty;
             if a.array {
+                if a.field.is_some() {
+                    writeln!(
+                        dispatch,
+                        "args[{i}].extract::<PyRefMut<'_, Array>>()?.import_view(args[{i}].py())?;"
+                    )
+                    .unwrap();
+                    if a.writable {
+                        writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
+                    }
+                }
                 let (borrow, reference) = if a.writable {
                     ("PyRefMut", "&mut")
                 } else {
@@ -91,7 +117,7 @@ fn main() {
         };
         writeln!(
             dispatch,
-            "k{id}::{}(device,{shape}{args}).map_err(value_error) }},",
+            "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {exports} Ok(()) }},",
             kernel.name
         )
         .unwrap();

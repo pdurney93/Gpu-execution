@@ -27,6 +27,18 @@ def accumulate(x: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp
 def norm(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64)):
     b[0] = magnitude(a[0])
 
+@wp.struct
+class Fields:
+    x: wp.array(dtype=wp.float64)
+    result: wp.array(dtype=wp.float64)
+    factor: wp.float64
+    unused: wp.array(dtype=wp.int32)
+
+@wp.kernel
+def evaluate(state: Fields, bias: wp.float64):
+    i = wp.tid()
+    state.result[i] = state.factor * state.x[i] + bias
+
 @wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
@@ -41,6 +53,12 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+state=Fields()
+state.x=out
+state.result=wp.empty_like(out)
+state.factor=wp.float64(2.)
+wp.launch(evaluate,3,inputs=[state,3.])
+np.testing.assert_array_equal(state.result.numpy(),[23.,55.,21.])
 stage=wp.zeros((2,2),dtype=wp.float64,device="cpu")
 view=stage.numpy()
 view[:]=[[1.,2.],[3.,4.]]

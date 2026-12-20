@@ -78,37 +78,35 @@ impl Compiler<'_> {
 
     fn subscript(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
         if let Expr::Attribute(a) = s.value.as_ref() {
-            if !write
-                && a.attr.as_str() == "shape"
-                && ident(&a.value).is_some_and(|v| self.arrays.contains_key(v))
-            {
+            if !write && a.attr.as_str() == "shape" {
+                let name = self.reference(&a.value).ok_or("expected an array name")?;
                 if let Expr::Constant(v) = s.slice.as_ref() {
                     if let Constant::Int(i) = &v.value {
                         let axis = i
                             .to_string()
                             .parse::<usize>()
                             .map_err(|_| "invalid shape axis")?;
-                        if let Some(name) = ident(&a.value) {
-                            self.indexed.insert(name.to_owned());
-                        }
-                        if axis < self.indices.len() {
-                            if self.indices.len() == 1 {
-                                let name = ident(&a.value).unwrap();
-                                self.lengths.insert(name.to_string());
+                        let rank = *self.ranks.get(&name).ok_or("unknown array")?;
+                        if axis < rank {
+                            self.indexed.insert(name.clone());
+                            if rank == 1 {
+                                self.lengths.insert(name.clone());
                                 return Ok((format!("length_{name}"), "i32"));
                             }
                             return Ok((format!("len_{axis}"), "i32"));
                         }
                     }
                 }
+                return Err("unsupported shape axis".into());
             }
-            return Err("unsupported attribute or shape axis".into());
         }
-        let name = ident(&s.value).ok_or("expected an array name")?;
+        let key = self.reference(&s.value).ok_or("expected an array name")?;
+        let name = key.as_str();
         let ty = *self.arrays.get(name).ok_or("unknown array")?;
         if self.ranks[name] == 1 && self.indices.len() == 1 {
             if let Expr::Subscript(map) = s.slice.as_ref() {
-                let rows = ident(&map.value).ok_or("expected row indices")?;
+                let row_key = self.reference(&map.value).ok_or("expected row indices")?;
+                let rows = row_key.as_str();
                 if self.ranks.get(rows) != Some(&1)
                     || self.arrays.get(rows) != Some(&"i32")
                     || !(ident(&map.slice) == Some(self.indices[0].as_str()) || is_tid(&map.slice))
@@ -203,6 +201,11 @@ impl Compiler<'_> {
         match e {
             _ if is_tid(e) && self.indices.len() == 1 => {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
+            }
+            Expr::Attribute(_) => {
+                let key = self.reference(e).ok_or("unresolved attribute")?;
+                let ty = *self.locals.get(&key).ok_or("expected a scalar field")?;
+                Ok((format!("v_{key}"), ty))
             }
             Expr::Name(n) => {
                 if !self.locals.contains_key(n.id.as_str()) {

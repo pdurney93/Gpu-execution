@@ -238,3 +238,91 @@ impl<'a> Compiler<'a> {
         Err("helper is missing a return value".into())
     }
 }
+
+struct Fields<'a> {
+    owner: &'a str,
+    used: HashSet<String>,
+}
+impl ast::Visitor for Fields<'_> {
+    fn visit_expr_attribute(&mut self, a: ast::ExprAttribute) {
+        if ident(&a.value) == Some(self.owner) {
+            self.used.insert(a.attr.to_string());
+        }
+        self.generic_visit_expr_attribute(a);
+    }
+}
+
+impl Compiler<'_> {
+    pub(super) fn reference(&self, expr: &Expr) -> Option<String> {
+        if let Expr::Attribute(a) = expr {
+            let key = (ident(&a.value)?.to_owned(), a.attr.to_string());
+            return self.members.get(&key).cloned();
+        }
+        Some(ident(expr)?.to_owned())
+    }
+
+    pub(super) fn argument(
+        &mut self,
+        position: usize,
+        field: Option<String>,
+        id: String,
+        annotation: &Expr,
+    ) -> Result<Argument> {
+        let (ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
+        let array = ndim > 0;
+        if array {
+            self.arrays.insert(id.clone(), ty);
+            self.ranks.insert(id.clone(), ndim);
+        } else {
+            self.locals.insert(id.clone(), ty);
+        }
+        Ok(Argument {
+            position,
+            field,
+            name: id,
+            layout: Layout::Direct,
+            ty,
+            array,
+            writable: false,
+            uniform: false,
+        })
+    }
+
+    /// Lower only accessed fields, in declaration order. Keep scalar arguments
+    /// by value and array bindings by reference, including writable arrays.
+    pub(super) fn flatten(
+        &mut self,
+        position: usize,
+        owner: &str,
+        class: &ast::StmtClassDef,
+        stmts: &[Stmt],
+    ) -> Result<Vec<Argument>> {
+        use ast::Visitor;
+        let mut fields = Fields {
+            owner,
+            used: HashSet::new(),
+        };
+        for s in stmts {
+            fields.visit_stmt(s.clone());
+        }
+        if fields.used.is_empty() {
+            return Err(format!("no directly accessed fields of {owner}"));
+        }
+        let mut args = Vec::new();
+        for stmt in without_doc(&class.body) {
+            if let Stmt::AnnAssign(field) = stmt {
+                let key = checked_name(ident(&field.target).ok_or("expected named field")?)?;
+                if fields.used.remove(key) {
+                    let id = format!("__gpu_field_{position}_{key}");
+                    self.members.insert((owner.into(), key.into()), id.clone());
+                    self.params.insert(id.clone());
+                    args.push(self.argument(position, Some(key.into()), id, &field.annotation)?);
+                }
+            }
+        }
+        if !fields.used.is_empty() {
+            return Err(format!("unknown member of {owner}"));
+        }
+        Ok(args)
+    }
+}
