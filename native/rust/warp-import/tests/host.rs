@@ -78,6 +78,19 @@ def lookup(box:ext.Box,i:int):
 @wp.func
 def consult(box:ext.Box,i:int):
     return lookup(box=box,i=i)
+@wp.func
+def scale_one(gain:wp.float64,amount:wp.float64):
+    gain+=amount
+    return gain
+@wp.kernel
+def lane_copy(gain:wp.float64,table:wp.array(dtype=wp.vec3d)):
+    i=wp.tid()
+    if i%2==1:
+        gain*=wp.float64(-2.)
+    q=table[i]
+    for k in range(1,3):
+        q[k]=scale_one(gain,q[k])
+    table[i]=q
 @wp.kernel
 def columns_for(parts:Bundle,table:wp.array2d(dtype=wp.float64),extra:wp.array2d(dtype=wp.float64),slot:int):
     i=wp.tid()
@@ -222,6 +235,12 @@ box=ext.Box()
 box.data=wp.zeros(4,dtype=wp.float64)
 wp.launch(offset,4,inputs=[box])
 np.testing.assert_array_equal(box.data.numpy(),np.full(4,9.))
+values=np.arange(39,dtype=np.float64).reshape(13,3)
+lanes=wp.array(values.copy(),dtype=wp.vec3d)
+wp.launch(lane_copy,13,inputs=[wp.float64(2.5),lanes])
+values[::2,1:]+=2.5
+values[1::2,1:]-=5.
+np.testing.assert_array_equal(lanes.numpy(),values)
 bundle=Bundle()
 bundle.left=box
 bundle.right=ext.Box()

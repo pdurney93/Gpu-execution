@@ -695,3 +695,13 @@ step rollback, three flux modes and nested temporal state. Seven arrays
 were identical to Warp CPU on both Rust CPU and lavapipe. The signed
 interface history balanced inflow and outflow to 3e-16 per column.
 This covers exchange accounting, with synthetic flux inputs.
+
+### Per-invocation scalar copies after a74e89c
+
+Support reassignment of FP32 and FP64 parameters without changing other
+invocations. Keep integer launch bounds and row selectors immutable.
+Nonnegative constant range starts can index vector components. The host
+tests cover alternating branches, helper argument copies and vector
+updates on both targets. SHANZ now translates 21 of 31 definitions.
+One remaining call supplies eight arguments to a nine-argument helper
+with no default in the reviewed FloodWarp revision. It fails explicitly.

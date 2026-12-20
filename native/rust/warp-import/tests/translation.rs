@@ -482,3 +482,23 @@ def unguarded(values:wp.array2d(dtype=wp.float64),row:int):
         .rust
         .contains("required_row(v_row)"));
 }
+
+#[test]
+fn preserve_integer_proofs_when_mutating_float_parameters() {
+    let source = r#"
+import warp as wp
+@wp.kernel
+def bump(a:wp.array(dtype=wp.vec3d),bound:int):
+    i=wp.tid()
+    value=a[i]
+    for k in range(1,3):
+        value[k]+=wp.float64(1.)
+    a[i]=value
+"#;
+    translate(source, "bump").unwrap();
+    for invalid in ["-1,3", "1,4", "bound,3"] {
+        assert!(translate(&source.replace("1,3", invalid), "bump").is_err());
+    }
+    let modified = source.replace("value=a[i]", "bound+=1\n    value=a[i]");
+    assert!(translate(&modified, "bump").is_err());
+}

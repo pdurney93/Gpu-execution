@@ -386,6 +386,7 @@ struct Compiler<'a> {
     projection: Option<(usize, usize)>,
     results: Vec<Ty>,
     declarations: std::collections::BTreeMap<String, Ty>,
+    mutable_inputs: std::collections::BTreeSet<String>,
     axes: std::collections::BTreeSet<(String, usize)>,
     locals: HashMap<String, Ty>,
     params: HashSet<String>,
@@ -430,6 +431,10 @@ fn checked_name(s: &str) -> Result<&str> {
 impl Compiler<'_> {
     fn local_declarations(&self) -> String {
         let mut code = String::new();
+        // Parameters are uniform inputs. Mutations belong to a per-lane copy.
+        for key in &self.mutable_inputs {
+            code.push_str(&format!("let mut v_{key}=v_{key};\n"));
+        }
         for (key, t) in &self.declarations {
             let zero = if *t == "bool" {
                 "false".to_string()

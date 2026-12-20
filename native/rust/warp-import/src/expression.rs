@@ -139,9 +139,16 @@ impl Compiler<'_> {
                 }
             }
         }
+        if self.params.contains(key) {
+            // Keep integer and boolean parameters immutable. Their values
+            // can be used in launch-time range, stride and switch proofs.
+            if !matches!(self.locals.get(key).copied(), Some("f32" | "f64")) {
+                return Err("cannot reassign a parameter or thread index".into());
+            }
+            self.mutable_inputs.insert(key.into());
+        }
         if self.iterators.contains_key(key)
             || self.fixed.contains_key(key)
-            || self.params.contains(key)
             || self.indices.iter().any(|i| i == key)
         {
             return Err("cannot reassign a parameter or thread index".into());
@@ -807,12 +814,12 @@ impl Compiler<'_> {
                 }
             }
         }
-        if range.args.len() == 1 {
-            if let Expr::Constant(c) = upper {
-                if let Constant::Int(k) = &c.value {
-                    if let Ok(width) = k.to_string().parse::<u16>() {
-                        self.fixed.insert(index.into(), usize::from(width));
-                    }
+        // A nonnegative start and positive step keep every visited index
+        // in [0, upper). Use the conservative envelope for vector lanes.
+        if bounds.len() == 1 || self.constant_index(&bounds[0]).is_some() {
+            if let Some(width) = self.constant_index(upper) {
+                if width <= usize::from(u16::MAX) {
+                    self.fixed.insert(index.into(), width);
                 }
             }
         }
