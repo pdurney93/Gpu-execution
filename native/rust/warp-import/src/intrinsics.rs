@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Forward-only intrinsic replacements. Never compile foreign snippets.
-//! The only recognized host branches are typed identities and integer
-//! or boolean literals. In particular, an empty host barrier is NOT an identity.
+//! The host grammar recognizes typed identities, sums of two floating
+//! arguments and integer or boolean literals. An empty barrier is rejected.
 use super::*;
 
 pub(super) fn declaration(f: &ast::StmtFunctionDef) -> Option<&ast::ExprCall> {
@@ -60,13 +60,19 @@ fn host_return(text: &str) -> Option<&str> {
     result
 }
 
-pub(super) fn lower(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Forward {
+    Bool(bool),
+    Integer(i32),
+    Copy(usize),
+    Sum(usize, usize),
+}
+pub(super) fn classify(
     f: &ast::StmtFunctionDef,
     d: &ast::ExprCall,
-    inputs: &[(String, Ty)],
     alias: Option<Ty>,
     types: &Aliases,
-) -> Result<(String, Ty)> {
+) -> Result<(Forward, Ty)> {
     let unsupported = format!(
         "native function {} requires a portable forward intrinsic",
         f.name
@@ -84,26 +90,68 @@ pub(super) fn lower(
     }
     let value = host_return(source).ok_or(&unsupported)?;
     let ty = dtype(f.returns.as_deref().ok_or(&unsupported)?, alias, types)?;
-    if inputs.is_empty() && ty == "bool" && matches!(value, "true" | "false") {
-        return Ok((value.to_owned(), ty));
+    let args = &f.args.args;
+    if args.is_empty() && ty == "bool" && matches!(value, "true" | "false") {
+        return Ok((Forward::Bool(value == "true"), ty));
     }
-    if inputs.is_empty() && ty == "i32" {
+    if args.is_empty() && ty == "i32" {
         if let Ok(n) = value.parse::<i32>() {
             if n.to_string() == value {
-                return Ok((format!("{n}i32"), ty));
+                return Ok((Forward::Integer(n), ty));
             }
         }
     }
-    for (i, (_, t)) in inputs.iter().enumerate() {
-        if value == f.args.args[i].def.arg.as_str() && ty == *t && vector(ty).is_none() {
-            let mut code = String::new();
-            for (index, (arg, _)) in inputs.iter().enumerate() {
-                code.push_str(&format!("let intrinsic_{index}={arg};"));
+    let mut positions = HashMap::new();
+    for (i, arg) in args.iter().enumerate() {
+        let kind = dtype(
+            arg.def.annotation.as_deref().ok_or(&unsupported)?,
+            alias,
+            types,
+        )?;
+        if kind == ty && vector(ty).is_none() {
+            positions.insert(arg.def.arg.as_str(), i);
+        }
+    }
+    if let Some(&i) = positions.get(value) {
+        return Ok((Forward::Copy(i), ty));
+    }
+    // Only the exact two-argument floating return is accepted. Never
+    // re-emit a foreign identifier or parse an arbitrary expression.
+    if args.len() == 2 && matches!(ty, "f64" | "f32") {
+        if let Some((left, right)) = value.split_once('+') {
+            if let (Some(&a), Some(&b)) = (positions.get(left.trim()), positions.get(right.trim()))
+            {
+                return Ok((Forward::Sum(a, b), ty));
             }
-            return Ok((format!("{{{code}intrinsic_{i}}}"), ty));
         }
     }
     Err(unsupported)
+}
+
+pub(super) fn lower(
+    f: &ast::StmtFunctionDef,
+    d: &ast::ExprCall,
+    inputs: &[(String, Ty)],
+    alias: Option<Ty>,
+    types: &Aliases,
+) -> Result<(String, Ty)> {
+    if inputs.len() != f.args.args.len() {
+        return Err("invalid native intrinsic arity".into());
+    }
+    let (op, ty) = classify(f, d, alias, types)?;
+    let mut code = String::new();
+    for (index, (arg, _)) in inputs.iter().enumerate() {
+        code.push_str(&format!("let intrinsic_{index}={arg};"));
+    }
+    Ok((
+        match op {
+            Forward::Bool(x) => x.to_string(),
+            Forward::Integer(i) => format!("{i}i32"),
+            Forward::Copy(i) => format!("{{{code}intrinsic_{i}}}"),
+            Forward::Sum(a, b) => format!("{{{code}intrinsic_{a}+intrinsic_{b}}}"),
+        },
+        ty,
+    ))
 }
 
 #[test]

@@ -84,6 +84,7 @@ operations!(
     I_XOR,
     I_SHL,
     I_SHR,
+    I_ATOMIC_OR,
 );
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Instruction {
@@ -146,7 +147,7 @@ pub fn verify(
                 let count = a & 255;
                 d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
             }
-            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD => {
+            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;

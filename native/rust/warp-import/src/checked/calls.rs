@@ -99,7 +99,9 @@ impl Builder {
         }
         let mut found = None;
         'candidates: for &f in candidates {
-            if !matches!(f.decorator_list.as_slice(),[x] if warp(x)==Some("func")) {
+            if !matches!(f.decorator_list.as_slice(),[x] if warp(x)==Some("func"))
+                && intrinsics::declaration(f).is_none()
+            {
                 continue;
             }
             let Some(positions) = signature(f, call) else {
@@ -136,6 +138,19 @@ impl Builder {
         let Some((f, mut child, values)) = found else {
             return Err(format!("no typed checked overload of {name}"));
         };
+        if let Some(declaration) = intrinsics::declaration(f) {
+            use intrinsics::Forward;
+            let (op, _) = intrinsics::classify(f, declaration, self.alias, &module.types)?;
+            let number = match op {
+                Forward::Bool(x) => self.literal("bool", f64::from(x)),
+                Forward::Integer(x) => self.int(x),
+                Forward::Copy(i) => values[i].number()?.scalar()?,
+                Forward::Sum(i, j) => {
+                    self.calc(Code::ADD, values[i].number()?, values[j].number()?)?
+                }
+            };
+            return Ok(Value::Number(number));
+        }
         for (arg, v) in f.args.args.iter().zip(values) {
             let key = arg.def.arg.as_str();
             // Read-only values can share registers. Caller mutations are
@@ -287,7 +302,7 @@ impl Builder {
         for arg in &c.args {
             args.push(self.expr(s, arg)?);
         }
-        if matches!(op, "atomic_add" | "atomic_max") && args.len() >= 3 {
+        if matches!(op, "atomic_add" | "atomic_max" | "atomic_or") && args.len() >= 3 {
             let output = args[0].array()?;
             let mut indices = vec![];
             for v in &args[1..args.len() - 1] {
@@ -295,6 +310,8 @@ impl Builder {
             }
             let code = if op == "atomic_add" {
                 Code::I_ATOMIC_ADD
+            } else if op == "atomic_or" {
+                Code::I_ATOMIC_OR
             } else {
                 Code::I_ATOMIC_MAX
             };
@@ -335,8 +352,19 @@ impl Builder {
             ("max", [x, y]) => self.calc(Code::MAX, *x, *y),
             ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),
-            ("isfinite", [x]) => Ok(self.unary(Code::FINITE, x.scalar()?, "bool")),
-            ("isnan", [x]) => Ok(self.unary(Code::IS_NAN, x.scalar()?, "bool")),
+            ("isfinite" | "isnan", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                let (test, combine) = if op == "isfinite" {
+                    (Code::FINITE, Code::I_AND)
+                } else {
+                    (Code::IS_NAN, Code::I_OR)
+                };
+                let mut result = self.unary(test, x.component(0), "bool");
+                for i in 1..x.shape.len() {
+                    let flag = self.unary(test, x.component(i), "bool");
+                    result = self.calc(combine, result, flag)?;
+                }
+                Ok(result)
+            }
             ("sign", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 let zero = self.literal(x.shape.ty, 0.);
                 let neg = self.calc(Code::LT, *x, zero)?;

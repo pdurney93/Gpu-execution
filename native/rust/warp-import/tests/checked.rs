@@ -6,6 +6,26 @@ import warp as wp
 import numpy as np
 wp.init()
 
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return false;
+#else
+    return true;
+#endif
+""")
+def on_host()->bool:
+    pass
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    return __dadd_rn(a,b);
+#else
+    return a + b;
+#endif
+""")
+def pair(a:wp.float64,b:wp.float64)->wp.float64:
+    pass
+
 @wp.struct
 class Result:
     value: wp.vec3d
@@ -22,9 +42,12 @@ def transform(x: wp.vec3d, limit: int, scale: int = 2):
     result=Result()
     result.value=wp.vec3d(wp.float64(0.))
     result.count=int(0)
+    if not on_host():
+        return result
     if limit < 0:
         return result
     unit=wp.vec3d(wp.float64(1.),wp.float64(0.),wp.float64(0.))
+    unit[0]=pair(wp.float64(0.75),wp.float64(0.25))
     m=wp.identity(n=3,dtype=wp.float64)+wp.outer(unit,unit)
     for j in range(limit,-1,-1):
         if j>4:
@@ -47,6 +70,17 @@ def process(s:State,data:wp.array(dtype=wp.vec3d),start:int):
         if at<s.table.shape[0] and s.table[at,0]==q:
             s.table[at,1]=wp.cross(q,data[i])
         wp.atomic_add(s.visits,0,v.count)
+
+@wp.kernel
+def signal(data:wp.array(dtype=wp.vec3d),flags:wp.array(dtype=int)):
+    i=wp.tid()
+    v=transform(data[i],2)
+    if wp.isfinite(v.value):
+        wp.atomic_or(flags,i%3,1<<(i%7))
+    elif wp.isnan(data[i]):
+        wp.atomic_or(flags,i%3,256)
+    else:
+        wp.atomic_or(flags,i%3,512)
 "#;
 const DRIVER: &str = r#"
 n=137
@@ -91,6 +125,12 @@ s.rows=wp.array(rows,dtype=wp.int32)
 wp.launch(process,work,inputs=[s,x,work])
 np.testing.assert_array_equal(s.table.numpy(),expected)
 np.testing.assert_array_equal(s.visits.numpy(),[2*total-9])
+flags=wp.array([1024,2048,4096],dtype=wp.int32)
+data[4,1]=np.nan
+data[9,2]=np.inf
+x=wp.array(data,dtype=wp.vec3d)
+wp.launch(signal,n,inputs=[x,flags])
+np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127])
 "#;
 fn translate(source: &str, enabled: Option<&str>) -> warp_import::Result<warp_import::Translation> {
     let report = warp_import::audit_modes(
@@ -111,6 +151,9 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
     let kernel = translate(SOURCE, Some("1")).unwrap();
     assert!(kernel.checked && !kernel.ordered && !kernel.indirect);
     for (a, b) in [
+        ("return a + b;", "return a + b + b;"),
+        ("return a + b;", "return a + sub(b);"),
+        ("return a + b;", "return a + b; b++;"),
         ("limit=i-1", "limit=wp.float64(i)"),
         ("limit=i-1", "lim=i-1"),
         (

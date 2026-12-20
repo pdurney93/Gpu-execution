@@ -181,6 +181,7 @@ fn storage_op(op: Code) -> bool {
         op,
         Code::LOAD
             | Code::STORE
+            | Code::I_ATOMIC_OR
             | Code::I_ATOMIC_ADD
             | Code::I_ATOMIC_MAX
             | Code::SIZE

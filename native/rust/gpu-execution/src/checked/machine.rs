@@ -34,7 +34,7 @@ macro_rules! evaluator {
                 }
                 pc += 1i32;
                 work += 1u32;
-                if inst >= op::MOV {
+                if inst >= op::MOV && inst <= op::I_SHR {
                     let x = regs[lane + (a + 1usize) * count];
                     let mut y = 0.0f64;
                     if inst >= op::ADD {
@@ -276,6 +276,8 @@ macro_rules! evaluator {
                                 {
                                     if inst == op::I_ATOMIC_MAX {
                                         tags[offset].fetch_max(value as i32);
+                                    } else if inst == op::I_ATOMIC_OR {
+                                        tags[offset].fetch_or(value as i32);
                                     } else {
                                         let old = tags[offset].fetch_add(value as i32);
                                         let sum = old as f64 + value;
@@ -321,6 +323,11 @@ pub(super) mod cpu {
         fn fetch_max(&self, v: i32) -> i32 {
             let prior = self.load();
             self.0.set(prior.max(v));
+            prior
+        }
+        fn fetch_or(&self, v: i32) -> i32 {
+            let prior = self.load();
+            self.0.set(prior | v);
             prior
         }
         fn fetch_add(&self, v: i32) -> i32 {

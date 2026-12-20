@@ -1410,3 +1410,30 @@ restored the entry state exactly. Unsaturated pressure reached
 −0.9876606400809405 in four iterations with an independent budget error
 of 3.31e−15 m³. These are one-cell column tests with an FP32 Krylov
 basis in the two successful solves.
+
+### Column solve on Mesa and adaptive flood restarts
+
+Mesa ran the same three RichardsWarp Newton scenarios, including 376
+standard and 47 checked launches. Saturated and rollback outputs matched
+exactly. Unsaturated results differed by at most 2.23e−16 across the
+22 final state arrays, with a budget error of 3.33e−15 m³. The debug
+saturated run including initial setup took 175.14 seconds on software
+Vulkan. These timings are unsuitable for hardware performance estimates.
+
+Added a typed host intrinsic for adding two declared floating inputs and
+reused the restricted host grammar for checked calls. Arbitrary native
+statements and expressions are rejected. The checked evaluator also
+supports discarded int32 atomic OR and vector finite/NaN checks. All 46
+active importer tests and the explicit CPU and software Vulkan dynamic
+record tests passed, including three initialized flag words with 137
+contending workers.
+
+The external `flood` test now includes `adaptive_restart`. With ordered
+and checked modes enabled, the original 8 × 15 adaptive fixture passed
+on both devices for MUSCL–Euler, FV2–RK2, Hancock and low-Froude Hancock.
+It checks conservative state and soil against an independent first step
+(rtol 2e−13 and atol 2e−14), exact dense/sparse checkpoint continuation,
+face volumes, nonnegative depth and absolute residual below 2e−12.
+Ordered launches were 282, 550, 188 and 188 respectively on each device.
+Each Hancock scenario used 94 checked launches. This result includes
+serial reference execution and is not an acceleration benchmark.

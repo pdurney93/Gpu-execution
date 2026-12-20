@@ -160,3 +160,94 @@ fn flood_solutions() {
         }
     }
 }
+
+const RESTART: &str = r#"
+import collections,json,sys,time
+from pathlib import Path
+import test_fv2 as suite
+import warp as wp
+device=sys.argv[1]
+assert hasattr(wp,"device_stats")
+for method,integration in [("fv1_muscl_euler","euler"),("fv2","rk2"),
+                           ("fv1_hancock","hancock"),("fv1_hancock","hancock_low_froude")]:
+    scenario="fv2-restart-"+integration
+    key=scenario+"-"+device
+    target=Path(key)
+    target.mkdir(exist_ok=True)
+    wp.start_kernel_trace(device)
+    start=time.perf_counter()
+    try:
+        suite.test_fv2_oracle_and_restart(device,target,method,integration)
+        wp.synchronize_device(device)
+    finally:
+        trace=wp.stop_kernel_trace()
+    counts=collections.Counter()
+    for item in trace:
+        counts[item["execution_mode"]]+=item["launches"]
+    assert trace
+    print(key,counts,flush=True)
+    report=dict(device=device,scenario=scenario,level="model",validated=True,
+                scope="Original FloodWarp adaptive oracle, accounting and dense/sparse restart checks",
+                method=method,integration=integration,launch_modes=counts,elapsed=time.perf_counter()-start,trace=trace)
+    Path(key+".json").write_text(json.dumps(report,allow_nan=False,sort_keys=True,indent=2))
+"#;
+
+#[test]
+#[ignore = "requires a trusted FloodWarp checkout with its tests, NumPy, SciPy and pytest"]
+fn adaptive_restart() {
+    let root = fs::canonicalize(env::var_os("FLOODWARP_ROOT").unwrap()).unwrap();
+    let dir = env::var_os("WARP_RESULTS").unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let output = fs::canonicalize(dir).unwrap();
+    let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
+    let backend = warp_import::build_backend(&device).unwrap();
+    let interpreter = env::var_os("WARP_TEST_PYTHON").unwrap();
+    let extension = output.join("restart-extension");
+    let package = root.join("src/floodwarp");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+    build
+        .arg("build")
+        .arg(package.join("fv2_kernels.py"))
+        .arg(&extension)
+        .arg(backend)
+        .env("WARP_FLOAT", "f64")
+        .env("WARP_CHECKED", "1")
+        .env(
+            "WARP_ORDERED",
+            env::var("WARP_ORDERED").unwrap_or("1".into()),
+        );
+    for name in [
+        "fv1_plus_kernels",
+        "full_swe_kernels",
+        "fv1_cfl",
+        "fv2_diagnostics",
+        "_swe_readback",
+    ] {
+        build.arg("--also").arg(package.join(format!("{name}.py")));
+    }
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+    let mut targets = vec!["cpu"];
+    if device != "cpu" {
+        targets.push(device.as_str());
+    }
+    let paths = env::join_paths([
+        extension,
+        root.join("src"),
+        root.clone(),
+        root.join("tests"),
+    ])
+    .unwrap();
+    for target in targets {
+        let status = Command::new(&interpreter)
+            .args(["-B", "-c", RESTART, target])
+            .env("GPU_EXECUTION_DEVICE", target)
+            .env("PYTHONPATH", &paths)
+            .current_dir(&output)
+            .status()
+            .unwrap();
+        assert!(status.success(), "restart scenarios failed on {target}");
+    }
+}
