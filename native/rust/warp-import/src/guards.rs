@@ -152,3 +152,60 @@ fn literal(expr: &Expr) -> Option<f64> {
     }
     None
 }
+
+// A compensated sum needs a rounded intermediate. An unconstrained
+// backend may reassociate (new_sum - old_sum) - increment to zero.
+// Recognise the data flow, independent of local names and vector width.
+pub(super) fn compensated<'a>(
+    assignment: &'a ast::StmtAssign,
+    next: Option<&Stmt>,
+) -> Option<&'a str> {
+    let name = ident(assignment.targets.first()?)?;
+    let Expr::BinOp(add) = assignment.value.as_ref() else {
+        return None;
+    };
+    let Stmt::Assign(next) = next? else {
+        return None;
+    };
+    let Expr::BinOp(sub) = next.value.as_ref() else {
+        return None;
+    };
+    let Expr::BinOp(first) = sub.left.as_ref() else {
+        return None;
+    };
+    if add.op != ast::Operator::Add
+        || first.op != ast::Operator::Sub
+        || sub.op != ast::Operator::Sub
+        || ident(&first.left) != Some(name)
+    {
+        return None;
+    }
+    let a = ident(&add.left)?;
+    let b = ident(&add.right)?;
+    let x = ident(&first.right)?;
+    let y = ident(&sub.right)?;
+    if (a == x && b == y) || (a == y && b == x) {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+impl Compiler<'_> {
+    pub(super) fn observe_sum(&self, local: &str, code: &mut String) {
+        // Canonicalise NaNs at this rounding point. The classification
+        // consumes the actual rounded sum before compensation is applied.
+        // Finite numbers, signed zero and infinities remain unchanged.
+        let lanes = self.products.get(local).copied().unwrap_or(1);
+        for i in 0..lanes {
+            let key = if lanes == 1 {
+                local.to_owned()
+            } else {
+                values::lane_name(local, i)
+            };
+            if let Some(t @ ("f32" | "f64")) = self.locals.get(&key).copied() {
+                code.push_str(&format!("if v_{key}.is_nan(){{v_{key}={t}::NAN;}}\n"));
+            }
+        }
+    }
+}

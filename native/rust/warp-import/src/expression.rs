@@ -575,7 +575,19 @@ impl Compiler<'_> {
                         }
                     }
                 }
-                if let Ok(t) = dtype(&c.func, self.alias, &self.module().types) {
+                let mut cast = dtype(&c.func, self.alias, &self.module().types);
+                if let Expr::Attribute(attribute) = c.func.as_ref() {
+                    if attribute.attr.as_str() == "dtype" {
+                        let key = self
+                            .reference(&attribute.value)
+                            .ok_or("expected an array for dtype")?;
+                        if self.vectors.contains_key(&key) {
+                            return Err("expected scalar array dtype".into());
+                        }
+                        cast = Ok(*self.arrays.get(&key).ok_or("expected array dtype")?);
+                    }
+                }
+                if let Ok(t) = cast {
                     if vector(t).is_some() {
                         return Err("select a vector component or assign to a vector".into());
                     }

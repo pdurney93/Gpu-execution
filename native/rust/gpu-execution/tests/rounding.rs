@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#![cfg(feature = "warp")]
+use gpu_execution::{warp_source, Device, Result, Target};
+
+warp_source!(
+    accurate,
+    r#"
+@wp.kernel
+def accurate(terms:wp.array(dtype=wp.float64), count:int, sums:wp.array(dtype=wp.float64), pair:wp.array(dtype=wp.vec2f)):
+    i=wp.tid()
+    total=wp.float64(0.0)
+    error=wp.float64(0.0)
+    xy=wp.vec2f()
+    correction=wp.vec2f()
+    for j in range(count):
+        adjusted=terms[j]-error
+        rounded=total+adjusted
+        error=(rounded-total)-adjusted
+        total=rounded
+        value=wp.float32(terms[j])
+        delta=wp.vec2f(value,-value)-correction
+        combined=xy+delta
+        correction=(combined-xy)-delta
+        xy=combined
+    sums[i]=total
+    pair[i]=xy
+"#
+);
+
+fn exercise(target: Target) -> Result<()> {
+    let d = Device::open(target)?;
+    let mut terms = vec![1.; 256];
+    let mut y = d.zeros(1)?;
+    let mut p = d.zeros(2)?;
+    for x in [1e16, 16_777_216., -1e16, f64::INFINITY, f64::NAN] {
+        terms[0] = x;
+        accurate(&d, 1, &d.upload(&terms)?, 256, &mut y, &mut p)?;
+        let result = y.read()?[0];
+        let pair = p.read()?;
+        if x.is_finite() {
+            assert_eq!(result, x + 255.);
+            let fp = (x as f32 as f64 + 255.) as f32;
+            assert_eq!(pair, [fp, -fp]);
+        } else {
+            assert!(result.is_nan());
+            assert!(pair[0].is_nan() && pair[1].is_nan());
+        }
+    }
+    Ok(())
+}
+#[test]
+fn compensated_host() -> Result<()> {
+    exercise(Target::Cpu)
+}
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn compensated_device() -> Result<()> {
+    exercise(
+        std::env::var("DW_TEST_DEVICE")
+            .expect("set DW_TEST_DEVICE")
+            .parse()?,
+    )
+}

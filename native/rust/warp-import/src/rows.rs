@@ -6,6 +6,7 @@ use super::*;
 #[derive(Clone)]
 pub(super) struct Table {
     pub map: Option<String>,
+    pub origin: Option<String>,
     pub width: usize,
 }
 
@@ -296,13 +297,39 @@ impl Compiler<'_> {
         if self.indices.len() != 1 || axes.len() > 2 {
             return Ok(None);
         }
-        let Some(index) = ident(&axes[0]) else {
+        let (index, map, origin) = if let Some(index) = ident(&axes[0]) {
+            let map = match &self.row {
+                Some((key, map)) if key == index => Some(map.clone()),
+                _ if axes.len() == 2 && index == self.indices[0] => None,
+                _ => return Ok(None),
+            };
+            (format!("v_{index}"), map, None)
+        } else if let Expr::BinOp(b) = &axes[0] {
+            if b.op != ast::Operator::Add || axes.len() != 2 {
+                return Ok(None);
+            }
+            let thread = self.indices[0].as_str();
+            let (left, right) = (ident(&b.left), ident(&b.right));
+            let scalar = if left == Some(thread) {
+                right
+            } else if right == Some(thread) {
+                left
+            } else {
+                None
+            };
+            let Some(base) = scalar else {
+                return Ok(None);
+            };
+            let Some(original) = self.scalar_names.get(base) else {
+                return Ok(None);
+            };
+            (
+                format!("(v_{base}+v_{thread})"),
+                None,
+                Some(original.clone()),
+            )
+        } else {
             return Ok(None);
-        };
-        let map = match &self.row {
-            Some((key, map)) if key == index => Some(map.clone()),
-            _ if axes.len() == 2 && index == self.indices[0] => None,
-            _ => return Ok(None),
         };
         let (width, offset) = if axes.len() == 2 {
             let (n, col) = match &axes[1] {
@@ -322,14 +349,14 @@ impl Compiler<'_> {
                 _ => return Ok(None),
             };
             self.axes.insert((name.into(), 1));
-            (n, format!("v_{index}*size_{name}_1+{col}"))
+            (n, format!("{index}*size_{name}_1+{col}"))
         } else {
-            (1, format!("v_{index}"))
+            (1, index)
         };
-        let mut entry = Table { map, width };
+        let mut entry = Table { map, width, origin };
         if let Some(prior) = self.tables.get(name) {
-            if prior.map != entry.map {
-                return Err("cannot mix packed and dense writes in a row table".into());
+            if prior.map != entry.map || prior.origin != entry.origin {
+                return Err("cannot mix row mappings in a table".into());
             }
             entry.width = entry.width.max(prior.width);
         }

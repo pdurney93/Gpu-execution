@@ -82,7 +82,42 @@ def paired(a:wp.array(dtype=wp.int32), result:wp.array(dtype=wp.int32)):
 "#
 );
 
+warp_source!(
+    store_column,
+    r#"
+from typing import Any
+@wp.kernel
+def store_column(values:wp.array(dtype=Any), part:wp.array2d(dtype=Any), offset:int):
+    i=wp.tid()
+    part[offset+i,1]=part.dtype(wp.float64(values[i])+wp.float64(0.125))
+"#
+);
+
+fn offset_table(d: &Device) -> Result<()> {
+    let x = d.upload(&[0.25, 0.75])?;
+    let y = d.upload(&[0.25f32, 0.75])?;
+    let mut double = d.zeros(12)?;
+    let mut single = d.zeros(12)?;
+    double.reshape(&[4, 3])?;
+    single.reshape(&[4, 3])?;
+    store_column(d, 2, &x, &mut double, 1)?;
+    store_column__f32(d, 2, &y, &mut single, 1)?;
+    let expected = [0., 0., 0., 0., 0.375, 0., 0., 0.875, 0., 0., 0., 0.];
+    assert_eq!(double.read()?, expected);
+    assert_eq!(single.read()?, expected.map(f64_to_single));
+    for bad in [-1, 3, i32::MAX] {
+        assert!(store_column(d, 2, &x, &mut double, bad).is_err());
+    }
+    assert_eq!(double.read()?, expected);
+    Ok(())
+}
+
+fn f64_to_single(value: f64) -> f32 {
+    value as f32
+}
+
 fn run(d: &Device) -> Result<()> {
+    offset_table(d)?;
     let mut a = d.upload(&[-3i32, 0, 7])?;
     let mut combined = d.empty(3)?;
     paired(d, 3, &mut a, &mut combined)?;

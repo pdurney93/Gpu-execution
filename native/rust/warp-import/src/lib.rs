@@ -284,6 +284,13 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
     }
 }
 
+fn array_element(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
+    if matches!(qualified(expr).as_deref(), Some("Any" | "typing.Any")) {
+        return Ok("generic");
+    }
+    dtype(expr, alias, aliases)
+}
+
 fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, usize)> {
     if let Some(name) = qualified(expr) {
         if let Some(&item) = aliases.get(&name) {
@@ -302,12 +309,12 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
     };
     let mut ty = match call.args.as_slice() {
         [] => None,
-        [e] => Some(dtype(e, alias, aliases)?),
+        [e] => Some(array_element(e, alias, aliases)?),
         _ => return Err("invalid array annotation".into()),
     };
     for kw in &call.keywords {
         match kw.arg.as_ref().map(|v| v.as_str()) {
-            Some("dtype") if ty.is_none() => ty = Some(dtype(&kw.value, alias, aliases)?),
+            Some("dtype") if ty.is_none() => ty = Some(array_element(&kw.value, alias, aliases)?),
             Some("ndim") if ndim.is_none() => {
                 let Expr::Constant(v) = &kw.value else {
                     return Err("expected constant ndim".into());
@@ -711,7 +718,9 @@ impl Compiler<'_> {
                 let width = table.width;
                 let ndim = self.ranks[&arg.name];
                 arg.layout = Layout::Shaped { rank: ndim };
-                if let Some(rows) = &table.map {
+                if let Some(origin) = &table.origin {
+                    format!("#[offset_table(v_{origin},2,{width})] ")
+                } else if let Some(rows) = &table.map {
                     if self.writes.contains(rows) {
                         return Err("a row map must be immutable".into());
                     }
@@ -891,7 +900,7 @@ impl Compiler<'_> {
         let exit = format!("{returned} = true;");
         let mut after_return = false;
         let mut facts = guards::Facts::default();
-        for s in stmts {
+        for (position, s) in stmts.iter().enumerate() {
             self.line = self.lines.unwrap().line(s);
             let stmt = match s {
                 Stmt::Return(r) if r.value.is_none() && self.local_return => {
@@ -902,7 +911,11 @@ impl Compiler<'_> {
                 }
                 Stmt::Return(r) if r.value.is_none() => "return;".into(),
                 Stmt::Assign(a) if a.targets.len() == 1 => {
-                    self.assign(&a.targets[0], &a.value, None)?
+                    let mut lowered = self.assign(&a.targets[0], &a.value, None)?;
+                    if let Some(key) = guards::compensated(a, stmts.get(position + 1)) {
+                        self.observe_sum(key, &mut lowered);
+                    }
+                    lowered
                 }
                 Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
                 Stmt::If(test)

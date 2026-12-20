@@ -640,3 +640,23 @@ The release benchmark of `d1584a2` confirmed one cold map readback on
 Mesa at both problem sizes. At 10,000,001 rows this halves initial map
 traffic from 80,000,008 to 40,000,004 bytes. Timings and memory counters
 are in the [benchmark guide](native/docs/benchmark.md).
+
+## Specialization, budget rows and compensated sums
+
+After `3fa61f3`, explicit `dtype=Any` annotations specialize in FP32 and
+FP64, including casts via the array's dtype. Table writes can use a
+checked scalar row offset plus the thread index. Tests reject negative,
+overflowing and out-of-range offsets. All 33 definitions in the three
+RichardsWarp transport backend modules compiled with Vulkan enabled,
+along with 23 original vector operations.
+
+A narrow differential check caught a 1.40e-14 disagreement in the
+near-zero mass residual despite identical FP64 concentrations. A
+256-term cancellation test confirmed that Mesa lost the compensated
+correction, returning 1e16 instead of 1e16 + 256. For the adjacent
+add and correction idiom the compiler now classifies the rounded
+intermediate and canonicalizes NaN before subtracting. On CPU and
+Mesa, scalar and vector cancellation, NaN and infinity tests passed.
+The original statistics kernel recovered the exact expected sum.
+Both explicit and implicit model comparisons then passed unchanged
+at rtol 1e-14 and atol 1e-15. Test the same rounding case on hardware.

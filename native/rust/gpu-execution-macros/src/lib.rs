@@ -152,6 +152,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut full_grid = false;
             let mut mapped = None;
             let mut table = None;
+            let mut origin = None;
             for attr in &p.attrs {
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
@@ -177,6 +178,18 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 }
                 if attr.path().is_ident("row_map") {
                     mapped = Some(attr.parse_args::<Axis>()?);
+                }
+                if attr.path().is_ident("offset_table") {
+                    let Axis {
+                        buffer,
+                        rank,
+                        index,
+                    } = attr.parse_args::<Axis>()?;
+                    if rank != 2 {
+                        return Err(Error::new_spanned(attr, "offset table must have rank two"));
+                    }
+                    origin = Some(buffer);
+                    table = Some(index);
                 }
                 if attr.path().is_ident("table") {
                     table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
@@ -250,11 +263,17 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     }
                 });
             } else if let Some(width) = table {
+                let start = if let Some(base) = origin {
+                    quote! {usize::try_from(#base).ok().ok_or("negative table row offset")?}
+                } else {
+                    quote! {0usize}
+                };
                 checks.push(quote!{
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
                     {
                         let shape=#ident.dimensions(2,&__gpu_shape)?;
-                        if shape[0]<__gpu_n || shape[1]<#width{return Err("insufficient table dimensions".into());}
+                        let start=#start;
+                        if start>shape[0] || shape[0]-start<__gpu_n || shape[1]<#width{return Err("insufficient table dimensions".into());}
                     }
                 });
             } else if let Some(rows) = packed {
