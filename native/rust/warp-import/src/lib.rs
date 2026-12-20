@@ -14,6 +14,7 @@ pub use imports::{Audit, Dependency};
 mod reduction;
 mod rows;
 mod symbols;
+mod tiles;
 mod values;
 use symbols::{Aliases, Symbols};
 pub use values::vector;
@@ -49,6 +50,7 @@ pub struct Translation {
     pub float32: Option<Box<Translation>>,
     pub generic: Option<usize>,
     pub arity: usize,
+    pub tile_width: Option<usize>,
     pub name: String,
     pub rank: usize,
     pub arguments: Vec<Argument>,
@@ -296,6 +298,9 @@ struct Compiler<'a> {
     uniform: HashSet<String>,
     reductions: HashMap<String, &'static str>,
     indexed: HashSet<String>,
+    tile_width: Option<String>,
+    tile_outputs: HashSet<String>,
+    positive: HashSet<String>,
     tables: HashMap<String, rows::Table>,
     fixed: HashMap<String, usize>,
     row: Option<(String, String)>,
@@ -462,7 +467,10 @@ impl Compiler<'_> {
             body.push_str(&alias);
             stmts = &stmts[2..];
         }
-        let code = self.statements(stmts)?;
+        let code = match self.tiled(stmts)? {
+            Some(tiled) => tiled,
+            None => self.statements(stmts)?,
+        };
         body.push_str(&self.local_declarations());
         body.push_str(&code);
         for (key, axis) in &self.axes {
@@ -505,7 +513,15 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if arg.width > 1 {
+            let uniform = if self.positive.contains(&arg.name) {
+                "#[positive] ".into()
+            } else if self.tile_outputs.contains(&arg.name) {
+                if self.indexed.contains(&arg.name) || self.uniform.contains(&arg.name) {
+                    return Err("tile outputs must be write-only".into());
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                String::new()
+            } else if arg.width > 1 {
                 if arg.uniform || reduction {
                     return Err("expected ordinary vector array access".into());
                 }
@@ -601,10 +617,16 @@ impl Compiler<'_> {
             } else {
                 String::new()
             };
+            // The finalizer receives a scalar for one complete logical tile.
+            // Its Rust launcher checks the post-fold dimensions.
+            if self.tile_width.is_some() && self.single && arg.writable {
+                arg.layout = Layout::Shaped { rank: 1 };
+            }
             signature.push(format!("{uniform}v_{}: {ty}", arg.name));
             arg.uniform |= reduction;
         }
-        let kernel_name = if self.reductions.is_empty() {
+        let wrapper = self.tile_width.is_some() || !self.reductions.is_empty();
+        let kernel_name = if !wrapper {
             name.clone()
         } else {
             format!("__map_{name}")
@@ -617,7 +639,7 @@ impl Compiler<'_> {
             "(exact)"
         };
         let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens,unused_assignments)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
-        if !self.reductions.is_empty() {
+        if wrapper {
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments));
         }
         // The host ABI is part of the registry key even when two functions
@@ -632,7 +654,19 @@ impl Compiler<'_> {
             }
         }
         syn::parse_file(&rust).map_err(|e| format!("invalid Rust translation: {e}"))?;
+        let mut tile_width = None;
+        if let Some(width) = &self.tile_width {
+            for a in &arguments {
+                if &a.name == width && a.field.is_none() {
+                    tile_width = Some(a.position);
+                }
+            }
+            if tile_width.is_none() {
+                return Err("expected explicit tile width".into());
+            }
+        }
         Ok(Translation {
+            tile_width,
             generic: self.generic,
             float32: None,
             arity: a.args.len(),

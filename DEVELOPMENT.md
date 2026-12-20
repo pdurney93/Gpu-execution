@@ -276,3 +276,17 @@ the local-inertial coupling module ran, including a wet/dry cell pack,
 face pack and both unpack operations. The cross-project test now covers
 30 original kernels and 54 arrays. All were identical to the CPU oracle on
 Rust CPU and Mesa. A depth and face-discharge round trip also passed.
+
+## Logical tiles
+
+`a0eca9e` added vector storage. The next pass recognised matched scalar
+and tile stores and single-tile finalizers. A Rust invocation folds a
+logical tile in lane order. Only converged, independent contributions with
+explicit widths are supported. Nonpositive or partial tile launches fail.
+The original mixed energy pair ran with width one in Warp CPU and width
+eight in Rust CPU and Mesa. Both FP32 and FP64 inputs accumulated in FP64,
+with a partially filled last span. No allocations, host transfers or sync
+events occurred across either launch pair. An initial shape error in the
+finalizer was fixed by checking the output after the fold. The 60-array
+comparison passed on both backends. This ordered implementation has no
+subgroup acceleration.

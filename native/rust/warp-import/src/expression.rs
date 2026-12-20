@@ -372,6 +372,27 @@ impl Compiler<'_> {
                 Ok((format!("(if {cond} {{{left}}} else {{{right}}})"), a))
             }
             Expr::Call(c) if c.keywords.is_empty() => {
+                if let Expr::Call(type_call) = c.func.as_ref() {
+                    if ident(&type_call.func) == Some("type") && type_call.keywords.is_empty() {
+                        if let ([Expr::Subscript(sample)], [arg]) =
+                            (type_call.args.as_slice(), c.args.as_slice())
+                        {
+                            let key = self.reference(&sample.value).ok_or("unknown typed array")?;
+                            let t = *self.arrays.get(&key).ok_or("unknown typed array")?;
+                            if !self.vectors.contains_key(&key) && zero(&sample.slice) {
+                                if let Some(x) = symbols::decimal(arg) {
+                                    if t.starts_with('f') && x.is_finite() {
+                                        return Ok((format!("({x:?}{t})"), t));
+                                    }
+                                }
+                                let (x, src) = self.expr(arg)?;
+                                if src != "bool" {
+                                    return Ok((format!("(({x}) as {t})"), t));
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Ok(t) = dtype(&c.func, self.alias, &self.module().types) {
                     if vector(t).is_some() {
                         return Err("select a vector component or assign to a vector".into());
@@ -483,7 +504,18 @@ impl Compiler<'_> {
         if ident(&range.func) != Some("range") || !range.keywords.is_empty() {
             return Err("expected range".into());
         }
-        let (lo, upper) = match range.args.as_slice() {
+        let mut step = None;
+        let mut bounds = range.args.as_slice();
+        if let [_, _, stride] = bounds {
+            let name = ident(stride).ok_or("expected a positive integer parameter as step")?;
+            if self.locals.get(name) != Some(&"i32") || !self.params.contains(name) {
+                return Err("step must be a positive kernel parameter".into());
+            }
+            self.positive.insert(name.into());
+            step = Some(name);
+            bounds = &bounds[..2];
+        }
+        let (lo, upper) = match bounds {
             [hi] => ("0i32".into(), hi),
             [lo, hi] => {
                 let (arg, ty) = self.expr(lo)?;
@@ -522,6 +554,9 @@ impl Compiler<'_> {
         self.fixed.remove(index);
         self.locals = previous;
         self.iterators.remove(index);
+        if let Some(step) = step {
+            return Ok(format!("{{let mut v_{index}={lo}; let upper_{index}={end}; while v_{index}<upper_{index} {{\n{body}if v_{index}>2147483647i32-v_{step} {{break;}} v_{index}+=v_{step};}}}}"));
+        }
         Ok(format!("for v_{index} in {lo}..{end} {{\n{body}}}"))
     }
 }

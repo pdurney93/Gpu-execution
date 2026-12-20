@@ -51,11 +51,15 @@ fn main() {
     let mut registry = String::new();
     let mut dispatch = String::new();
     let mut parameters = String::new();
+    let mut tiles = String::new();
     for (id, (code, kernel)) in kernels.iter().enumerate() {
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
         let rank = kernel.rank;
         let count = kernel.arity;
+        if let Some(param) = kernel.tile_width {
+            writeln!(tiles, "{id}=>Some({param}),").unwrap();
+        }
         let outputs: Vec<_> = kernel
             .arguments
             .iter()
@@ -163,6 +167,8 @@ fn main() {
     }
     let generated = format!(
         r#"{functions}
+        #[allow(clippy::match_single_binding)]
+        fn tile_param(id:usize)->Option<usize>{{match id {{ {tiles} _=>None }} }}
         #[allow(clippy::match_single_binding)]
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
             match (id,name) {{ {parameters} _=>None }}

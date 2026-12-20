@@ -896,6 +896,13 @@ fn launch(
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
     args.extend(outputs.unwrap_or_default());
+    if let (Some(index), Some(width)) = (tile_param(*id), block_dim) {
+        if let Some(arg) = args.get(index) {
+            if arg.extract::<usize>()? != width {
+                return Err(value_error("block_dim must match the logical tile width"));
+            }
+        }
+    }
     for (index, expected) in &kernel.constraints {
         let Some(arg) = args.get(*index) else {
             return Err(value_error("missing overload argument"));

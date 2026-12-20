@@ -33,6 +33,19 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let inputs = d.upload(&[-2., -7., -3., -1., -6., -5., -9., -4.])?;
+    let mut low = d.zeros(2)?;
+    let mut high = d.zeros(2)?;
+    let before = d.stats();
+    extrema(d, 8, &inputs, &mut low, &mut high, 4)?;
+    let after = d.stats();
+    assert_eq!(before.allocations, after.allocations);
+    assert_eq!(before.synchronizations, after.synchronizations);
+    assert_eq!(low.read()?, [-7., -9.]);
+    assert_eq!(high.read()?, [-1., -4.]);
+    assert!(extrema(d, 7, &inputs, &mut low, &mut high, 4).is_err());
+    assert!(extrema(d, 8, &inputs, &mut low, &mut high, 0).is_err());
+    assert!(extrema(d, 8, &inputs, &mut low, &mut high, -1).is_err());
     let mut rows = d.upload(&[3, 1])?;
     let mut table = d.zeros::<i32>(8)?;
     table.reshape(&[4, 2])?;
@@ -243,5 +256,22 @@ def mapped(rows:wp.array(dtype=int), table:wp.array2d(dtype=int)):
         row = rows[tid]
     for j in range(2):
         table[row,j] = row + j
+"#
+);
+
+warp_source!(
+    extrema,
+    r#"
+@wp.kernel
+def extrema(src:wp.array(dtype=wp.float64),lo:wp.array(dtype=wp.float64),hi:wp.array(dtype=wp.float64),width:int):
+    i=wp.tid()
+    group=i//width
+    v=src[i]
+    if width==1:
+        lo[group]=v
+        hi[group]=v
+    else:
+        wp.tile_store(lo,wp.tile_min(wp.tile(v)),offset=group)
+        wp.tile_store(hi,wp.tile_max(wp.tile(v)),offset=group)
 "#
 );

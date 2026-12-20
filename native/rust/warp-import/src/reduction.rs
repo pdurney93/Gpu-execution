@@ -102,6 +102,9 @@ impl Compiler<'_> {
                 args.push_str(&format!(", v_{id}"));
             }
         }
+        if let Some(lanes) = &self.tile_width {
+            check.push_str(&format!("if v_{lanes}<=0 || !n.is_multiple_of(v_{lanes} as usize){{return Err(\"launch must contain complete logical tiles\".into());}}\nlet dim=n/(v_{lanes} as usize);\n"));
+        }
         format!("#[allow(non_snake_case,clippy::too_many_arguments)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{parameters})->gpu_execution::Result<()> {{\nlet n=gpu_execution::launch_size({size})?;\n{check}{setup}__map_{name}(device,dim{args})?;\n{finish}Ok(())\n}}\n")
     }
 }

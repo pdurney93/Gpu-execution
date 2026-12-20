@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Differential test with eight trusted user-supplied Python modules. The
+//! Differential test with nine trusted user-supplied Python modules. The
 //! synthetic host here contains no model kernel or reference implementation.
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -152,6 +152,35 @@ np.testing.assert_array_equal(discharge.numpy(),fx)
 for key,value in [("water",water),("face",face),("inflow",qin),("outflow",qout),("ledger",ledger),
                   ("unpacked",unpacked),("discharge",discharge)]:
     output[key]=value.numpy()
+from DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels import energy_partials, energy_weight
+# The reference CPU implementation uses its width-one path. The
+# replacement folds eight logical lanes over the same 16-cell spans.
+# Dyadic inputs separate layout and precision bugs from summation order.
+span = 16
+blocks = (n+span-1)//span
+lanes = 8 if report else 1
+for kind in (wp.float32,wp.float64):
+    x = data(rng.integers(-30,31,n)/32.,kind)
+    rhs = data(rng.integers(-12,13,n)/16.,kind)
+    indices = np.arange(n)
+    weights = []
+    for valid in [indices%11<10, indices%11>0, indices<n-11, indices>=11,
+                  indices<0,indices<0]:
+        weights.append(data(valid*.125,kind))
+    diagonal = data(np.full(n,2.),kind)
+    flags = data((indices%9!=0).astype(np.int32),wp.int32)
+    fixed = data((indices%13==0).astype(np.int32),wp.int32)
+    a,b,scale = zeros(blocks),zeros(blocks),zeros(1)
+    before=wp.device_stats(dev) if report else None
+    wp.launch(energy_partials,dim=blocks*lanes,device=dev,block_dim=lanes,
+        inputs=[x,rhs,*weights,diagonal,flags,fixed,a,b,11,n,span,lanes])
+    wp.launch(energy_weight,dim=lanes,device=dev,block_dim=lanes,inputs=[a,b,scale,lanes])
+    if report:
+        after=wp.device_stats(dev)
+        for metric in ("synchronizations","h2d_bytes","d2h_bytes","allocations"):
+            assert before[metric]==after[metric], metric
+    for key,value in [("numerator",a),("denominator",b),("alpha",scale)]:
+        output[key+kind.__name__]=value.numpy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -194,6 +223,7 @@ fn cross_project_sequence() {
         sh.join("shanz/coupling/multiresolution/device_supply.py"),
         rw.join("richardswarp/fv3d/nmpfa_krylov.py"),
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_kernels.py"),
+        dw.join("DARCY_WARP_PACKAGE/solvers/npf662_mixed_kernels.py"),
     ];
     let output = PathBuf::from(env::var_os("WARP_RESULTS").expect("set WARP_RESULTS"));
     fs::create_dir_all(&output).unwrap();

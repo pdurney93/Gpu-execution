@@ -246,6 +246,11 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut length = None;
             let mut dimension = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("positive") {
+                    checks.push(
+                        quote!(if #ident<=0{return Err("range stride must be positive".into());}),
+                    );
+                }
                 if attr.path().is_ident("axis") {
                     let pos = attr.parse_args::<Axis>()?;
                     if pos.index >= pos.rank {
