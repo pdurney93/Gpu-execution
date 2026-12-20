@@ -220,3 +220,24 @@ fn fused_device_map_and_reductions() -> Result<()> {
     assert_ne!(target, Target::Cpu);
     exercise(&Device::open(target)?)
 }
+
+#[test]
+fn input_order_cpu_reference_keeps_each_addition_and_slot() -> Result<()> {
+    let d = Device::cpu();
+    let mut terms = vec![0f64; 33];
+    terms[..3].copy_from_slice(&[2f64.powi(54), -2f64.powi(54), 1.]);
+    let input = d.upload(&terms)?;
+    let mut sums = d.upload(&[0., 0., 7.])?;
+    input.reduce_at(&mut sums, 0, Reduce::Sum)?;
+    input.sum_in_order_at(&mut sums, 1)?;
+    d.upload(&[3f64, 4.])?.sum_in_order_at(&mut sums, 2)?;
+    assert_eq!(sums.read()?, [0., 1., 14.]);
+    assert!(input.sum_in_order_at(&mut sums, 3).is_err());
+    let mut foreign = Device::cpu().upload(&[3.])?;
+    assert!(input.sum_in_order_at(&mut foreign, 0).is_err());
+    let mut f = d.upload(&[1f32])?;
+    d.upload(&[2f32.powi(25), -2f32.powi(25)])?
+        .sum_in_order_at(&mut f, 0)?;
+    assert_eq!(f.read()?, [0.]);
+    Ok(())
+}

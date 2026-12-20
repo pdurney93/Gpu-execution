@@ -280,6 +280,7 @@ impl Compiler<'_> {
         }
         let mut fast = Compiler {
             fixed_generic: self.fixed_generic,
+            sums: self.sums,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -341,7 +342,8 @@ impl Compiler<'_> {
                     // Only pair mandatory, independently bound scalar
                     // sums. Keep optional channels and multi-slot outputs
                     // on their existing per-slot paths.
-                    if channels.len() == 1
+                    if self.sums == SumOrder::Tree
+                        && channels.len() == 1
                         && slot == 0
                         && required > 0
                         && op == "Sum"
@@ -357,7 +359,14 @@ impl Compiler<'_> {
                         }
                         continue;
                     }
-                    let fold=format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n");
+                    let fold = if self.sums == SumOrder::Input
+                        && op == "Sum"
+                        && matches!(ty, "f32" | "f64")
+                    {
+                        format!("tmp_{slot}_{id}.sum_in_order_at(v_{id},{slot})?;\n")
+                    } else {
+                        format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n")
+                    };
                     if slot >= required {
                         finish.push_str(&format!("if v_{id}.len()>{slot} {{{fold}}}\n"));
                     } else {

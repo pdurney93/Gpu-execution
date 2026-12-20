@@ -62,6 +62,13 @@ An application hard-coded to CUDA may need a device configuration change.
 Check that the printed module path points to the newly built extension.
 Use a fresh process after a rebuild.
 
+For CPU comparisons sensitive to summation order, add
+`--cpu-reference-sums` to `warp-import build PATH NEW_DIR cpu`.
+Use a dedicated output directory. The resulting module reports
+`wp.cpu_reference_sums` and marks each launch trace. Accelerator builds
+reject this option. See [the reference control](benchmark.md#isolate-floating-point-summation-order)
+for its scope and memory cost.
+
 Use new report paths and a new directory for each converted crate. The
 extension installer requires an empty directory for the first build.
 It atomically replaces its own library on rebuild. Keep the output and

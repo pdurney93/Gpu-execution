@@ -143,6 +143,29 @@ macro_rules! paired_sums {
         }
 
         impl Buffer<$ty> {
+            /// Reference only. Add one contribution per logical worker in
+            /// increasing input order, starting with the existing accumulator.
+            /// This deliberately retains the rounding of each addition.
+            pub fn sum_in_order_at(&self, out: &mut Self, slot: usize) -> Result<()> {
+                let device = self.device();
+                if device.target() != crate::Target::Cpu {
+                    return Err("input-order reference sums require a CPU device".into());
+                }
+                if slot >= out.len() {
+                    return Err("accumulator index out of bounds".into());
+                }
+                out.check(device, 1, false, "reference sum accumulator")?;
+                if !self.is_empty() {
+                    let mut value = out.host()[slot];
+                    for &term in self.host() {
+                        value += term;
+                    }
+                    out.host_mut()[slot] = value;
+                    device.submitted();
+                }
+                Ok(())
+            }
+
             /// Add two equal-length inputs to slot zero of distinct accumulators.
             pub fn sum_pair(&self, other: &Self, a: &mut Self, b: &mut Self) -> Result<()> {
                 let device = self.device();

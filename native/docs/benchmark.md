@@ -195,6 +195,27 @@ include compilation. The 35 additional routing controls have separate
 rows. The deliberate FGMRES versus PCG comparison reuses measurements
 and is excluded from this table.
 
+### Isolate floating-point summation order
+
+For the groundwater scale cases, reuse the unmodified Warp CPU arrays
+from a trusted `--models` run, including optional `--large` and
+`--canterbury` inputs where present.
+
+```sh
+bash native/tests/cpu-reference-sums.sh "$run/models"
+```
+
+The script checks the DarcyWarp revision and builds a separate CPU
+module. It writes a new result directory next to `models`. Each worker
+materializes its contribution to a mapped FP32 or FP64 sum. The CPU
+adds those contributions in increasing logical index order, starting
+with the existing accumulator. This avoids the fused first pass and
+the 32-way tree, at the cost of full-size temporary arrays. It cannot
+reconstruct multiple additions already combined within one worker.
+Grouped writes, tile reductions and checked operations retain their
+own semantics. This is a numerical control. Its traces are rejected
+by the production evidence command.
+
 ### Matching dispatch evidence to inventory
 
 After `--models`, pass the reported run's `models` directory to the

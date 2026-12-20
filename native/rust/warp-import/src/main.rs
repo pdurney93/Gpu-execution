@@ -16,7 +16,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--also PATH ...]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -155,12 +155,14 @@ fn extension_lock(manifest: &Path) -> Result<fs::File> {
 fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     let mut feature = None;
     let mut release = false;
+    let mut reference_sums = false;
     let mut strict = false;
     let mut paths = vec![root.to_path_buf()];
     let mut parts = args.iter();
     while let Some(arg) = parts.next() {
         match arg.as_str() {
             "--release" => release = true,
+            "--cpu-reference-sums" => reference_sums = true,
             "--strict" => strict = true,
             "--also" => paths.push(parts.next().ok_or(USAGE)?.into()),
             other if feature.is_none() => feature = Some(other),
@@ -168,6 +170,12 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
         }
     }
     let feature = warp_import::build_backend(feature.unwrap_or("cpu"))?;
+    if reference_sums && feature != "cpu" {
+        return Err("--cpu-reference-sums requires the CPU backend".into());
+    }
+    if reference_sums {
+        eprintln!("Reference build with input-order CPU sums. Excluded from production evidence.");
+    }
     let features = match feature {
         "cpu" => "python".into(),
         "vulkan" | "cuda" | "rocm" => format!("python,{feature}"),
@@ -194,6 +202,10 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     }
     let output = command
         .env("WARP_SOURCES", source)
+        .env(
+            "WARP_CPU_REFERENCE_SUMS",
+            if reference_sums { "1" } else { "0" },
+        )
         .env("WARP_STRICT", if strict { "1" } else { "0" })
         .args(["--locked", "--manifest-path"])
         .arg(manifest)

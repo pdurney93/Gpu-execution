@@ -865,3 +865,27 @@ def setup(p:Params, q:Params, out:Params):
         assert!(translate(&code.replace("wp.float64(1.0)", invalid), "setup").is_err());
     }
 }
+
+#[test]
+fn cpu_reference_sums_disable_both_early_fusion_and_pairing() {
+    use warp_import::{audit_with_sum_order, select, SumOrder};
+    let source = r#"
+@wp.kernel
+def sums(x:wp.array(dtype=wp.float64),a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    wp.atomic_add(a,0,x[i])
+    wp.atomic_add(b,0,x[i]*x[i])
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sums.py");
+    fs::write(&file, source).unwrap();
+    let audit =
+        audit_with_sum_order(&file, source, None, None, None, None, SumOrder::Input).unwrap();
+    let input = select(audit.findings, "sums").unwrap();
+    assert_eq!(input.rust.matches("sum_in_order_at").count(), 2);
+    assert!(!input.rust.contains("n.div_ceil(32)"));
+    assert!(!input.rust.contains("sum_pair("));
+    let usual = translate(source, "sums").unwrap();
+    assert!(usual.rust.contains("sum_pair("));
+    assert!(usual.rust.contains("n.div_ceil(32)"));
+}

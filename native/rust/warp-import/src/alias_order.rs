@@ -106,6 +106,7 @@ impl Compiler<'_> {
                 {
                     let mut alternate = Compiler {
                         fixed_generic: self.fixed_generic,
+                        sums: self.sums,
                         symbols: self.symbols,
                         lines: self.lines,
                         constants: self.constants.clone(),

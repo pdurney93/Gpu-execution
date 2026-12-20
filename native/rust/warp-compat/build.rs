@@ -9,6 +9,20 @@ fn main() {}
 fn main() {
     use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=WARP_SOURCES");
+    println!("cargo:rerun-if-env-changed=WARP_CPU_REFERENCE_SUMS");
+    println!("cargo:rustc-check-cfg=cfg(cpu_reference_sums)");
+    let order = match env::var("WARP_CPU_REFERENCE_SUMS").as_deref() {
+        Ok("0") | Err(env::VarError::NotPresent) => warp_import::SumOrder::Tree,
+        Ok("1") => {
+            assert!(
+                !cfg!(any(feature = "vulkan", feature = "cuda", feature = "rocm")),
+                "input-order sums require a CPU-only reference build"
+            );
+            println!("cargo:rustc-cfg=cpu_reference_sums");
+            warp_import::SumOrder::Input
+        }
+        _ => panic!("WARP_CPU_REFERENCE_SUMS must be 0 or 1"),
+    };
     println!("cargo:rerun-if-env-changed=WARP_STRICT");
     let strict = env::var("WARP_STRICT").as_deref() == Ok("1");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
@@ -34,13 +48,14 @@ fn main() {
                 if !text.contains("kernel") {
                     continue;
                 }
-                let entries = warp_import::audit_modes(
+                let entries = warp_import::audit_with_sum_order(
                     &path,
                     &text,
                     env::var("WARP_FLOAT").ok().as_deref(),
                     env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
                     env::var("WARP_ORDERED").ok().as_deref(),
                     env::var("WARP_CHECKED").ok().as_deref(),
+                    order,
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 for dep in entries.dependencies {

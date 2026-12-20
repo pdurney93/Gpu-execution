@@ -1073,13 +1073,18 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
     };
     if !current {
         let mut registry = Registry::new();
-        let linked = warp_import::audit_modes(
+        let linked = warp_import::audit_with_sum_order(
             std::path::Path::new(&path),
             &source,
             precision,
             option_env!("WARP_IMPORT_ROOTS"),
             option_env!("WARP_ORDERED"),
             option_env!("WARP_CHECKED"),
+            if cfg!(cpu_reference_sums) {
+                warp_import::SumOrder::Input
+            } else {
+                warp_import::SumOrder::Tree
+            },
         )?;
         for f in linked.findings {
             let status = match f.result {
@@ -1241,6 +1246,7 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     graph::register(m)?;
     m.add_function(wrap_pyfunction!(empty, m)?)?;
     m.add_function(wrap_pyfunction!(empty_like, m)?)?;
+    m.add("cpu_reference_sums", cfg!(cpu_reference_sums))?;
     m.add("from_numpy", m.getattr("array")?)?;
     let partial = m.py().import("functools")?.getattr("partial")?;
     for rank in 1..=3 {

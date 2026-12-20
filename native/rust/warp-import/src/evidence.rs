@@ -30,6 +30,12 @@ fn revision(data: &Value, key: &str) -> Result<()> {
     Ok(())
 }
 fn check_run(inv: &Value, trace: &Value, device: &str) -> Result<()> {
+    if trace
+        .get("cpu_reference_sums")
+        .is_some_and(|flag| flag != false)
+    {
+        return Err("input-order CPU reference sums cannot certify production execution".into());
+    }
     if trace["schema"] != 3 || trace["completed"] != true || trace["device"] != device {
         return Err("expected a completed schema 3 launch on the reported device".into());
     }
@@ -316,6 +322,7 @@ mod tests {
             ("launches", json!(0)),
             ("translation_id", json!("v2")),
             ("execution_mode", json!("ordered")),
+            ("cpu_reference_sums", json!(true)),
         ] {
             let mut log = record("cpu", "kernel", Some(true));
             log["trace"][0][field] = bad;

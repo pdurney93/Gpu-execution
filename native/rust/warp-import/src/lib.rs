@@ -285,9 +285,19 @@ pub fn audit_configured(
 }
 #[derive(Clone, Copy, Default)]
 struct Modes {
+    sums: SumOrder,
     ordered: bool,
     checked: bool,
 }
+/// Reduction order for statically mapped floating-point sums.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SumOrder {
+    #[default]
+    Tree,
+    /// CPU reference using materialized contributions in logical index order.
+    Input,
+}
+
 pub fn audit_modes(
     path: &std::path::Path,
     source: &str,
@@ -295,6 +305,26 @@ pub fn audit_modes(
     roots: Option<&str>,
     ordered: Option<&str>,
     checked: Option<&str>,
+) -> Result<Audit> {
+    audit_with_sum_order(
+        path,
+        source,
+        wp_float,
+        roots,
+        ordered,
+        checked,
+        SumOrder::Tree,
+    )
+}
+
+pub fn audit_with_sum_order(
+    path: &std::path::Path,
+    source: &str,
+    wp_float: Option<&str>,
+    roots: Option<&str>,
+    ordered: Option<&str>,
+    checked: Option<&str>,
+    sums: SumOrder,
 ) -> Result<Audit> {
     let checked = match checked {
         None | Some("0") => false,
@@ -313,6 +343,7 @@ pub fn audit_modes(
         &HashMap::new(),
         roots,
         Modes {
+            sums,
             ordered: enabled,
             checked,
         },
@@ -372,6 +403,7 @@ fn audit_module(
             alias,
             constants: constants.clone(),
             line: start,
+            sums: modes.sums,
             allow_ordered: modes.ordered,
             allow_checked: modes.checked,
             ..Default::default()
@@ -610,6 +642,7 @@ struct Compiler<'a> {
     column_tables: HashMap<String, rows::ColumnTable>,
     fixed: HashMap<String, usize>,
     expanded: bool,
+    sums: SumOrder,
     allow_ordered: bool,
     allow_checked: bool,
     checked: bool,
@@ -711,6 +744,7 @@ impl Compiler<'_> {
             for ty in ["f64", "f32"] {
                 let mut fixed = Compiler {
                     fixed_generic: Some(ty),
+                    sums: self.sums,
                     symbols: self.symbols,
                     lines: self.lines,
                     alias: self.alias,
@@ -733,6 +767,7 @@ impl Compiler<'_> {
         }
         let mut checked = Compiler {
             fixed_generic: self.fixed_generic,
+            sums: self.sums,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -754,6 +789,7 @@ impl Compiler<'_> {
         if primary.is_err() {
             let mut grouped = Compiler {
                 fixed_generic: self.fixed_generic,
+                sums: self.sums,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -769,6 +805,7 @@ impl Compiler<'_> {
         if primary.is_err() && serial::candidate(f) {
             let mut control = Compiler {
                 fixed_generic: self.fixed_generic,
+                sums: self.sums,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -792,6 +829,7 @@ impl Compiler<'_> {
         }
         let mut alternative = Compiler {
             fixed_generic: self.fixed_generic,
+            sums: self.sums,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -825,6 +863,7 @@ impl Compiler<'_> {
         self.alias_plans(f, &mut main);
         if self.generic.is_some() {
             let mut second = Compiler {
+                sums: self.sums,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -1109,6 +1148,7 @@ impl Compiler<'_> {
             return Err("early exits must not bypass a tile collective".into());
         }
         if !self.fusing
+            && self.sums == SumOrder::Tree
             && !self.reductions.is_empty()
             && !self.single
             && self.exclude.is_none()
@@ -1121,6 +1161,7 @@ impl Compiler<'_> {
             // Retain the materialized tree if that control flow is unsupported.
             let mut fused = Compiler {
                 fixed_generic: self.fixed_generic,
+                sums: self.sums,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,

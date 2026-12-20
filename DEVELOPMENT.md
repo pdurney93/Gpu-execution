@@ -2504,3 +2504,20 @@ count to 149. The two failures involve 24 definitions and reduce its
 model-validated count to 121. The separate FGMRES versus PCG control
 is excluded. Matched FGMRES history differed by at most 1.78e-15.
 No physical GPU or complete catchment workflow was verified.
+
+### Input-order CPU reference
+
+A first diagnostic changed only the final fold and left a nonzero error
+in the first dot product. The generated map had already summed 32 items
+per partial. Materializing one contribution per logical worker and
+adding in index order from the existing accumulator eliminated the
+differences in both PCG histories, both head fields and the Canterbury
+budget. The diagnostic ran 749 and 2,585 PCG iterations and 70 K-cycles.
+This isolates reduction order in these cases. Keep the production checks
+and the parallel implementation intact.
+
+Expose the diagnostic through --cpu-reference-sums, a CPU-only build
+option. Preserve it through precision specialization and alias variants.
+Trace every launch from these modules and reject it from production
+evidence. Thirty translation tests, six evidence and publication tests
+and two CPU fusion tests passed. The CLI rejected a Vulkan request.

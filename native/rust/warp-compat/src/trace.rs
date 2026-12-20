@@ -132,6 +132,9 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         row.set_item("adapter", device.adapter())?;
         row.set_item("driver", driver)?;
         row.set_item("software", device.target() == Target::VulkanSoftware)?;
+        if cfg!(cpu_reference_sums) {
+            row.set_item("cpu_reference_sums", true)?;
+        }
         row.set_item("completed", true)?;
         row.set_item("module", item.module)?;
         row.set_item("name", item.name)?;

@@ -112,7 +112,8 @@ def report(directory):
             if path.name.endswith("-reference.json"):
                 mode = "Warp CPU"
             elif mode == "cpu":
-                mode = "Rust CPU"
+                diagnostic = any(item.get("cpu_reference_sums") for item in data.get("trace", []))
+                mode = "Rust CPU input-order control" if diagnostic else "Rust CPU"
             items = data.get("columns", data.get("runs", data.get("cases", [data])))
             for index, item in enumerate(items):
                 key = next((k for k in ("solve_timing", "workflow_timing", "end_to_end_timing")
