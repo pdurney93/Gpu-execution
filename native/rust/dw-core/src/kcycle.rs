@@ -5,6 +5,7 @@
 use crate::{Field, Result};
 use rayon::prelude::*;
 
+pub mod backend;
 mod fcg;
 pub mod unconfined;
 

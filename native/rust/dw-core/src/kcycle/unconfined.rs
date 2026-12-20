@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Native steady and transient 2D confined and water table solves on a square finite-volume mesh.
 //! All arrays are row-major. Outside and inactive faces are impermeable.
-use super::{each, fcg::Krylov, Cycle, CycleKind, Field, Grid, Result};
+use super::{backend::CycleBackend, each, fcg::Krylov, Cycle, CycleKind, Field, Grid, Result};
 
 pub struct Model {
     pub shape: [usize; 2],
@@ -340,6 +340,7 @@ impl Workspace {
         h: &[f64],
         c: &Controls,
         limit: usize,
+        backend: &mut Option<&mut dyn CycleBackend>,
     ) -> Result<(Inner, bool, f64, f64)> {
         let Self {
             cycle,
@@ -369,13 +370,26 @@ impl Workspace {
             abs /= fine.a.inv.iter().copied().fold(1., f64::max);
         }
         let tol = abs.max(initial * c.rel_tol);
-        accel.restart();
+        if let Some(device) = backend {
+            device.begin(cycle.system(c.fcg))?;
+        } else {
+            accel.restart();
+        }
         let mut count = 0;
         checked.resize(h.len(), 0.);
         checked.copy_from_slice(h);
         loop {
             let batch = c.check_every_no.min(limit - count);
-            if c.fcg {
+            if let Some(device) = backend {
+                let f = &mut cycle.levels[0];
+                device.advance(batch, &mut f.x)?;
+                ensure!(
+                    f.x.iter()
+                        .enumerate()
+                        .all(|(i, &x)| x.is_finite() && (f.a.free[i] || x == h[i])),
+                    "invalid backend result or changed boundary"
+                );
+            } else if c.fcg {
                 accel.advance(cycle, batch)?;
             } else {
                 cycle.advance(batch)?;
@@ -549,7 +563,7 @@ impl FrozenVfcg {
         self.work
             .refresh(&head, rhs.as_ref().unwrap_or(&self.rhs), &self.settings)?;
         let (inner, converged, residual, tolerance) =
-            self.work.iterate(&head, &self.settings, limit)?;
+            self.work.iterate(&head, &self.settings, limit, &mut None)?;
         let fine = &self.work.cycle.levels[0];
         let (mut dh2, mut e2, mut peak) = (0., 0., 0_f64);
         for i in 0..n {
@@ -1033,8 +1047,8 @@ impl Model {
 
     fn linear(
         &self,
-        h: &[f64],
-        rhs: &[f64],
+        (h, rhs): (&[f64], &[f64]),
+        backend: &mut Option<&mut dyn CycleBackend>,
         c: &Controls,
         limit: usize,
         work: &mut Workspace,
@@ -1094,7 +1108,7 @@ impl Model {
                 }
             });
         }
-        let (inner, converged, _, _) = work.iterate(h, c, limit)?;
+        let (inner, converged, _, _) = work.iterate(h, c, limit, backend)?;
         ensure!(
             !c.confined || converged,
             "confined linear solve did not converge"
@@ -1122,6 +1136,17 @@ impl Model {
 
     /// Solve a steady or transient problem with optional general-head data.
     pub fn solve_with(&self, c: &Controls, conditions: Conditions<'_>) -> Result<Solution> {
+        self.solve_on(c, conditions, None)
+    }
+
+    /// Optionally delegate multigrid batches. The host still owns assembly,
+    /// nonlinear updates, the narrow-grid band solver and physical checks.
+    pub fn solve_on(
+        &self,
+        c: &Controls,
+        conditions: Conditions<'_>,
+        mut backend: Option<&mut dyn CycleBackend>,
+    ) -> Result<Solution> {
         if let Some(storage) = conditions.storage {
             ensure!(
                 storage.dt.is_finite()
@@ -1149,7 +1174,14 @@ impl Model {
             }
         }
         let mut work = Workspace::new(c, free);
-        let start = self.linear(&h, &rhs, c, c.max_cycles, &mut work, conditions)?;
+        let start = self.linear(
+            (&h, &rhs),
+            &mut backend,
+            c,
+            c.max_cycles,
+            &mut work,
+            conditions,
+        )?;
         let mut cycles = start.cycles;
         work.recycle(std::mem::replace(&mut h, start.head));
         if c.confined {
@@ -1197,7 +1229,7 @@ impl Model {
             } else {
                 60
             };
-            let inner = self.linear(&h, &rhs, c, limit, &mut work, conditions)?;
+            let inner = self.linear((&h, &rhs), &mut backend, c, limit, &mut work, conditions)?;
             cycles += inner.cycles;
             if inner.usable {
                 accepted += 1;

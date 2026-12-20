@@ -382,3 +382,55 @@ fn steady_confined_preserves_pressure_heads() {
         assert!((h - expected).abs() < 1e-8);
     }
 }
+
+#[test]
+fn backend_cannot_bypass_fixed_heads_or_host_convergence() {
+    use dw_core::kcycle::{
+        backend::{CycleBackend, System},
+        unconfined::Conditions,
+    };
+
+    struct Fault(&'static str);
+    impl CycleBackend for Fault {
+        fn begin(&mut self, s: System<'_>) -> dw_core::Result<()> {
+            assert_eq!(s.initial.len(), 17 * 19);
+            assert!(s.fcg && s.levels.len() > 1);
+            assert!(!s.levels[0].free[0]);
+            assert_eq!(s.levels[1].width, 10);
+            assert_eq!(s.rhs[1], 0.004);
+            Ok(())
+        }
+        fn advance(&mut self, _: usize, x: &mut [f64]) -> dw_core::Result<()> {
+            match self.0 {
+                "fixed" => x[0] += 1.,
+                "nan" => x[1] = f64::NAN,
+                "stall" => (),
+                _ => return Err("readback failed".into()),
+            }
+            Ok(())
+        }
+    }
+    let model = strip(17, 19);
+    for (fault, msg) in [
+        ("fixed", "invalid backend result"),
+        ("nan", "invalid backend result"),
+        ("stall", "did not converge"),
+        ("error", "readback failed"),
+    ] {
+        let result = model.solve_on(
+            &Controls::confined(),
+            Conditions::default(),
+            Some(&mut Fault(fault)),
+        );
+        assert!(result.err().unwrap().contains(msg));
+    }
+    // Narrow problems still use the host banded solve.
+    let result = strip(4, 17)
+        .solve_on(
+            &Controls::confined(),
+            Conditions::default(),
+            Some(&mut Fault("error")),
+        )
+        .unwrap();
+    assert_eq!(result.band_solves, 1);
+}
