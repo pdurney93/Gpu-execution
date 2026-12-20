@@ -33,6 +33,23 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let mut rows = d.upload(&[3, 1])?;
+    let mut table = d.zeros::<i32>(8)?;
+    table.reshape(&[4, 2])?;
+    mapped(d, 2, &rows, &mut table)?;
+    assert_eq!(table.read()?, [0, 0, 1, 2, 0, 0, 3, 4]);
+    for invalid in [[2, 2], [-1, 1], [4, 0]] {
+        rows.write(&invalid)?;
+        assert!(mapped(d, 2, &rows, &mut table).is_err());
+    }
+    assert_eq!(table.read()?, [0, 0, 1, 2, 0, 0, 3, 4]);
+    mapped(d, 4, &d.empty(0)?, &mut table)?;
+    assert_eq!(table.read()?, [0, 1, 1, 2, 2, 3, 3, 4]);
+    table.reshape(&[8, 1])?;
+    assert!(mapped(d, 4, &d.empty(0)?, &mut table).is_err());
+    let mut result = d.zeros::<f64>(4)?;
+    products(d, 4, &d.upload(&[-2., 0., 1., 4.])?, &mut result)?;
+    assert_eq!(result.read()?, [5., 3., 4., 7.]);
     let mut totals = d.zeros::<i32>(5)?;
     count_items(d, 5, &d.upload(&[0, 1, 5, 11, 24])?, &mut totals)?;
     assert_eq!(totals.read()?, [0, 1, 9, 16, 16]);
@@ -187,5 +204,44 @@ def count_items(limits:wp.array(dtype=int), out:wp.array(dtype=int)):
             continue
         total += j
     out[i] = total
+"#
+);
+
+warp_source!(
+    products,
+    r#"
+@wp.func
+def pair(x:wp.float64):
+    d = x
+    if d < wp.float64(0.):
+        d = -x
+    return wp.vec2d(d,wp.float64(1.))
+
+@wp.func
+def split(x:wp.float64):
+    return x, wp.float64(2.)
+
+@wp.kernel
+def products(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    p=pair(x[i])
+    a,b=split(p[0])
+    a,b=b,a
+    p[1]+=a
+    out[i]=p[1]+b
+"#
+);
+
+warp_source!(
+    mapped,
+    r#"
+@wp.kernel
+def mapped(rows:wp.array(dtype=int), table:wp.array2d(dtype=int)):
+    tid = wp.tid()
+    row = tid
+    if rows.shape[0] > 0:
+        row = rows[tid]
+    for j in range(2):
+        table[row,j] = row + j
 "#
 );

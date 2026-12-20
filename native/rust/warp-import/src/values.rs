@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Fixed-size products are kept in scalar registers. A projection of a
+//! pure helper can be recomputed without side effects. Destructuring first
+//! evaluates every RHS into temporaries, including for a swap.
+use super::*;
+
+pub fn vector(name: &str) -> Option<(usize, Ty)> {
+    let suffix = name.strip_prefix("vec")?;
+    let ty = match suffix.as_bytes().last()? {
+        b'd' => "f64",
+        b'f' => "f32",
+        b'i' => "i32",
+        _ => return None,
+    };
+    let width = suffix.get(..1)?.parse().ok()?;
+    if suffix.len() != 2 || !(2..=4).contains(&width) {
+        return None;
+    }
+    Some((width, ty))
+}
+fn arity(e: &Expr) -> Option<usize> {
+    match e {
+        Expr::Call(c) => Some(vector(warp(&c.func)?)?.0),
+        Expr::Tuple(t) => Some(t.elts.len()),
+        _ => None,
+    }
+}
+
+fn lane_name(base: &str, i: usize) -> String {
+    format!("__gpu_lane_{i}_{base}")
+}
+
+pub fn returns(stmts: &[Stmt]) -> bool {
+    for s in stmts {
+        match s {
+            Stmt::Return(_) => return true,
+            Stmt::If(b) if returns(&b.body) || returns(&b.orelse) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+impl Compiler<'_> {
+    fn width(&self, e: &Expr) -> Option<usize> {
+        if let Some(n) = arity(e) {
+            return Some(n);
+        }
+        if let Some(id) = ident(e) {
+            return self.products.get(id).copied();
+        }
+        if let Expr::Call(c) = e {
+            let key = qualified(&c.func)?;
+            let scope = self.module();
+            let candidates = if let Some((idx, name)) = scope.imported.get(&key) {
+                scope.dependencies[*idx].0.helpers.get(name.as_str())?
+            } else {
+                scope.helpers.get(key.as_str())?
+            };
+            let mut width = None;
+            for function in candidates {
+                let Some(Stmt::Return(ret)) = function.body.last() else {
+                    return None;
+                };
+                let n = arity(ret.value.as_deref()?)?;
+                if let Some(previous) = width.replace(n) {
+                    if previous != n {
+                        return None;
+                    }
+                }
+            }
+            return width;
+        }
+        None
+    }
+
+    pub fn project(&mut self, e: &Expr, part: usize, count: usize) -> Result<(String, Ty)> {
+        if part >= count || !(2..=8).contains(&count) {
+            return Err("invalid component".into());
+        }
+        if let Some(name) = ident(e) {
+            if self.products.get(name) != Some(&count) {
+                return Err("incompatible product type".into());
+            }
+            let id = lane_name(name, part);
+            let ty = *self.locals.get(&id).ok_or("uninitialised component")?;
+            return Ok((format!("v_{id}"), ty));
+        }
+        match e {
+            Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
+            Expr::Call(c) if c.keywords.is_empty() => {
+                if let Some(name) = warp(&c.func) {
+                    let (width, ty) = vector(name).ok_or("expected vector constructor")?;
+                    if width != count || c.args.len() != width {
+                        return Err("vector arity mismatch".into());
+                    }
+                    let (code, actual) = self.expr(&c.args[part])?;
+                    if actual != ty {
+                        return Err("vector component type mismatch".into());
+                    }
+                    return Ok((code, ty));
+                }
+                let name = qualified(&c.func).ok_or("expected tuple helper")?;
+                self.inline_part(&name, c, Some((part, count)))
+            }
+            _ => Err("expected tuple or vector value".into()),
+        }
+    }
+
+    pub fn component(
+        &mut self,
+        s: &ast::ExprSubscript,
+        write: bool,
+    ) -> Result<Option<(String, Ty)>> {
+        let Some(count) = self.width(&s.value) else {
+            return Ok(None);
+        };
+        let Expr::Constant(v) = s.slice.as_ref() else {
+            return Err("expected constant component".into());
+        };
+        let Constant::Int(i) = &v.value else {
+            return Err("expected integer component".into());
+        };
+        if write && ident(&s.value).is_none() {
+            return Err("component target must be a local".into());
+        }
+        let lane = i.to_string().parse().map_err(|_| "invalid component")?;
+        Ok(Some(self.project(&s.value, lane, count)?))
+    }
+
+    pub fn product(&mut self, target: &Expr, value: &Expr) -> Result<Option<String>> {
+        let width = self.width(value);
+        let mut keys = Vec::new();
+        if let Expr::Tuple(tuple) = target {
+            if width != Some(tuple.elts.len()) {
+                return Err("assignment arity mismatch".into());
+            }
+            for t in &tuple.elts {
+                let name = checked_name(ident(t).ok_or("destructure into local names")?)?;
+                if self.params.contains(name)
+                    || self.indices.contains(&name.to_owned())
+                    || self.iterators.contains_key(name)
+                {
+                    return Err("cannot destructure into kernel parameters or indices".into());
+                }
+                keys.push(name.to_owned());
+            }
+        } else if let (Some(name), Some(count)) = (ident(target), width) {
+            checked_name(name)?;
+            if self.params.contains(name)
+                || self.locals.contains_key(name)
+                || self.iterators.contains_key(name)
+            {
+                return Err("cannot replace a scalar with a product".into());
+            }
+            if let Some(previous) = self.products.get(name) {
+                if *previous != count {
+                    return Err("cannot change component count".into());
+                }
+            }
+            for i in 0..count {
+                keys.push(lane_name(name, i));
+            }
+        } else {
+            return Ok(None);
+        }
+        if !(2..=8).contains(&keys.len()) {
+            return Err("unsupported product size".into());
+        }
+        let mut values = Vec::new();
+        let mut code = String::from("{\n");
+        for i in 0..keys.len() {
+            let (expr, ty) = self.project(value, i, keys.len())?;
+            code.push_str(&format!("let __gpu_tuple_{i}={expr};\n"));
+            values.push(ty);
+        }
+        if let Some(name) = ident(target) {
+            self.products.insert(name.into(), keys.len());
+        }
+        for (i, (key, ty)) in keys.into_iter().zip(values).enumerate() {
+            for previous in [
+                self.locals.insert(key.clone(), ty),
+                self.declarations.insert(key.clone(), ty),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if previous != ty {
+                    return Err("destructuring changes a local type".into());
+                }
+            }
+            code.push_str(&format!("v_{key}=__gpu_tuple_{i};\n"));
+        }
+        code.push('}');
+        Ok(Some(code))
+    }
+}

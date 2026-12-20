@@ -23,6 +23,11 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 
 impl Compiler<'_> {
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
+        if op.is_none() {
+            if let Some(product) = self.product(target, value)? {
+                return Ok(product);
+            }
+        }
         let (rhs, ty) = self.expr(value)?;
         let assignment = if let Some(op) = op {
             format!("{}=", operator(op, ty)?)
@@ -77,19 +82,20 @@ impl Compiler<'_> {
             Ok(format!("v_{key} {assignment} {rhs};"))
         } else if op.is_some() {
             Err(format!("undefined local {key}"))
-        } else if self.depth == 0 {
+        } else {
             if let Some(old) = self.declarations.insert(key.into(), ty) {
                 if old != ty {
                     return Err(format!("inconsistent types of {key} across scopes"));
                 }
             }
             Ok(format!("v_{key} = {rhs};"))
-        } else {
-            Ok(format!("let mut v_{key} = {rhs};"))
         }
     }
 
     fn subscript(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
+        if let Some(component) = self.component(s, write)? {
+            return Ok(component);
+        }
         if let Expr::Attribute(a) = s.value.as_ref() {
             if !write && a.attr.as_str() == "shape" {
                 let name = self.reference(&a.value).ok_or("expected an array name")?;
@@ -171,6 +177,9 @@ impl Compiler<'_> {
         let axes = items(&s.slice);
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
+        }
+        if let Some(offset) = self.table_access(name, axes, write)? {
+            return Ok((offset, ty));
         }
         let mut direct = axes.len() == self.indices.len();
         if write && !direct {
@@ -474,7 +483,17 @@ impl Compiler<'_> {
                 }
             }
         }
+        if range.args.len() == 1 {
+            if let Expr::Constant(c) = upper {
+                if let Constant::Int(k) = &c.value {
+                    if let Ok(width) = k.to_string().parse::<u16>() {
+                        self.fixed.insert(index.into(), usize::from(width));
+                    }
+                }
+            }
+        }
         let body = self.loop_body(&f.body)?;
+        self.fixed.remove(index);
         self.locals = previous;
         self.iterators.remove(index);
         Ok(format!("for v_{index} in {lo}..{end} {{\n{body}}}"))

@@ -56,7 +56,7 @@ impl syn::parse::Parse for Axis {
         let rank = s.parse::<syn::LitInt>()?.base10_parse()?;
         s.parse::<syn::Token![,]>()?;
         let index = s.parse::<syn::LitInt>()?.base10_parse()?;
-        if !(1..=3).contains(&rank) || index >= rank {
+        if !(1..=3).contains(&rank) {
             return Err(s.error("invalid axis"));
         }
         Ok(Self {
@@ -124,13 +124,48 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
             let mut optional = false;
+            let mut mapped = None;
+            let mut table = None;
             for attr in &p.attrs {
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
                 }
                 optional |= attr.path().is_ident("optional");
+                if attr.path().is_ident("row_map") {
+                    mapped = Some(attr.parse_args::<Axis>()?);
+                }
+                if attr.path().is_ident("table") {
+                    table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
+                }
             }
-            if let Some(rows) = packed {
+            if let Some(Axis {
+                buffer,
+                rank,
+                index,
+            }) = mapped
+            {
+                let unique = mutability.is_some();
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    {
+                        let shape=#ident.dimensions(#rank,&__gpu_shape)?;
+                        if shape.len()==2 && shape[1]<#index{return Err("row table is too narrow".into());}
+                        if #buffer.is_empty() {
+                            if shape[0]<__gpu_n{return Err("too few dense rows".into());}
+                        }else{
+                            #buffer.validate_indices(__gpu_device,__gpu_n,shape[0],#unique)?;
+                        }
+                    }
+                });
+            } else if let Some(width) = table {
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    {
+                        let shape=#ident.dimensions(2,&__gpu_shape)?;
+                        if shape[0]<__gpu_n || shape[1]<#width{return Err("insufficient table dimensions".into());}
+                    }
+                });
+            } else if let Some(rows) = packed {
                 let unique = mutability.is_some();
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
@@ -188,7 +223,11 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut dimension = None;
             for attr in &p.attrs {
                 if attr.path().is_ident("axis") {
-                    dimension = Some(attr.parse_args::<Axis>()?);
+                    let pos = attr.parse_args::<Axis>()?;
+                    if pos.index >= pos.rank {
+                        return Err(Error::new_spanned(attr, "invalid array axis"));
+                    }
+                    dimension = Some(pos);
                 }
                 if attr.path().is_ident("length") {
                     length = Some(attr.parse_args::<syn::Ident>()?);

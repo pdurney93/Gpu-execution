@@ -126,6 +126,14 @@ impl<'a> Compiler<'a> {
         self.symbols.expect("compiler has module symbols")
     }
     pub(super) fn inline(&mut self, name: &str, call: &ast::ExprCall) -> Result<(String, Ty)> {
+        self.inline_part(name, call, None)
+    }
+    pub(super) fn inline_part(
+        &mut self,
+        name: &str,
+        call: &ast::ExprCall,
+        projection: Option<(usize, usize)>,
+    ) -> Result<(String, Ty)> {
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
             let (scope, constants) = &module.dependencies[*unit];
@@ -169,6 +177,7 @@ impl<'a> Compiler<'a> {
         };
         let mut inner = Compiler {
             depth: self.depth + 1,
+            projection,
             symbols: Some(scope),
             alias: self.alias,
             lines: self.lines,
@@ -187,6 +196,7 @@ impl<'a> Compiler<'a> {
             block.push_str(&format!("let v_{key}=argument_{i};\n"));
         }
         let (body, ty) = inner.return_body(without_doc(&f.body))?;
+        block.push_str(&inner.local_declarations());
         if let Some(r) = &f.returns {
             if dtype(r, self.alias, &scope.types)? != ty {
                 return Err(format!("incorrect return type for helper {name}"));
@@ -203,11 +213,12 @@ impl<'a> Compiler<'a> {
         for (pos, stmt) in stmts.iter().enumerate() {
             match stmt {
                 Stmt::Return(ret) if pos + 1 == stmts.len() => {
-                    let (result, ty) = self.expr(
-                        ret.value
-                            .as_deref()
-                            .ok_or("expected scalar helper result")?,
-                    )?;
+                    let value = ret.value.as_deref().ok_or("expected helper result")?;
+                    let (result, ty) = if let Some((part, count)) = self.projection {
+                        self.project(value, part, count)?
+                    } else {
+                        self.expr(value)?
+                    };
                     return Ok((format!("{code}{result}"), ty));
                 }
                 Stmt::Assign(a) if a.targets.len() == 1 && ident(&a.targets[0]).is_some() => {
@@ -215,6 +226,11 @@ impl<'a> Compiler<'a> {
                 }
                 Stmt::AugAssign(a) if ident(&a.target).is_some() => {
                     code.push_str(&self.assign(&a.target, &a.value, Some(a.op))?);
+                }
+                Stmt::If(branch)
+                    if !values::returns(&branch.body) && !values::returns(&branch.orelse) =>
+                {
+                    code.push_str(&self.statements(std::slice::from_ref(stmt))?);
                 }
                 Stmt::If(branch) => {
                     let (test, t) = self.expr(&branch.test)?;

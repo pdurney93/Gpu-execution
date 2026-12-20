@@ -23,12 +23,28 @@ def trace(kernel,*args,**kwargs):
     return answer
 wp.launch = trace
 ready = time.perf_counter()
-model = WarpDarcySolver(nx=17,ny=13,dx=100.,device=dev,diag_preconditioner_backend="device")
+picard = solver == "unconfined_picard_kcycle"
+nx, ny = (9,7) if picard else (17,13)
+model = WarpDarcySolver(nx=nx,ny=ny,dx=100.,device=dev,diag_preconditioner_backend="device")
 setup = time.perf_counter()
-model.build_from_truth_inputs(T_truth=50.,R_truth=0.00025)
+if picard:
+    base = np.broadcast_to(np.linspace(25.,24.,nx),(ny,nx)).copy()
+    fixed = np.zeros_like(base,dtype=np.int32)
+    fixed[:,[0,-1]] = 1
+    model.build_from_fields(T_field=2.*base,R_field=.0001,active=np.ones_like(fixed),
+        bc_mask=fixed,bc_values=base)
+else:
+    model.build_from_truth_inputs(T_truth=50.,R_truth=0.00025)
 wp.synchronize_device(dev)
 built = time.perf_counter()
-if solver=="confined_kcycle":
+if picard:
+    head, info = model.solve(solver=solver,formulation="unconfined",max_cycles=60,check_every_no=2,
+        min_coarse_cells=500,fallback_to_pcg=False,K_field=np.full_like(base,2.),
+        zbot_field=np.zeros_like(base),initial_head=base,max_outer_iterations=40)
+    assert info["picard_converged"] and info["production_acceptance_passed"]
+    residual, tolerance = info["final_max_abs_head_change"],info["picard_head_tol"]
+    iterations, history_key = info["outer_iterations"],"max_abs_head_change"
+elif solver=="confined_kcycle":
     head, info = model.solve(solver=solver,max_cycles=60,check_every_no=2,min_coarse_cells=12,
         fallback_to_pcg=False)
     assert info["n_levels"] == 3 and info["solver_type"] == "kcycle"
@@ -40,7 +56,8 @@ else:
     iterations, history_key = info["n_iter_used"], "rms_res_phys"
 wp.synchronize_device(dev)
 end = time.perf_counter()
-history = np.array([x[history_key] for x in info["history"]])
+records=info["outer_history"] if picard else info["history"]
+history = np.array([x[history_key] for x in records])
 assert info["converged"] and residual <= tolerance
 assert np.isfinite(head).all() and np.isfinite(history).all()
 result = dict(solver=solver, device=dev, launches=seen, iterations=iterations,
@@ -48,6 +65,9 @@ result = dict(solver=solver, device=dev, launches=seen, iterations=iterations,
     seconds=dict(imports=ready-start,construction=setup-ready,assembly_and_upload=built-setup,
         solve_and_sync=end-built,end_to_end=end-start),
     process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+result["history_key"]=history_key
+if picard:
+    result["final_head_residual_rms"]=info["final_head_residual_rms"]
 if hasattr(wp,"device_stats"):
     result["counters"]=wp.device_stats(dev)
 if not reference:
@@ -68,7 +88,7 @@ print(json.dumps(result,sort_keys=True))
 
 #[test]
 #[ignore = "requires a trusted external DarcyWarp dev checkout and a separate Warp CPU reference"]
-fn confined_pcg_and_multigrid() {
+fn groundwater_solves() {
     let repo = fs::canonicalize(env::var("DARCYWARP_ROOT").unwrap()).unwrap();
     let output = env::var("WARP_RESULTS").unwrap_or_else(default_output);
     fs::create_dir_all(&output).unwrap();
@@ -101,7 +121,11 @@ fn confined_pcg_and_multigrid() {
         "extension build including translation {:.3}s",
         start.elapsed().as_secs_f64()
     );
-    for solver in ["confined_pcg", "confined_kcycle"] {
+    for solver in [
+        "confined_pcg",
+        "confined_kcycle",
+        "unconfined_picard_kcycle",
+    ] {
         let reference = output.join(format!("{solver}-reference"));
         for (interp, dev, location, expected, imports) in [
             (

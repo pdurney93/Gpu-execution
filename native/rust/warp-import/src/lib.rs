@@ -12,7 +12,9 @@ mod imports;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod reduction;
+mod rows;
 mod symbols;
+mod values;
 use symbols::{Aliases, Symbols};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -283,6 +285,11 @@ struct Compiler<'a> {
     uniform: HashSet<String>,
     reductions: HashMap<String, &'static str>,
     indexed: HashSet<String>,
+    tables: HashMap<String, rows::Table>,
+    fixed: HashMap<String, usize>,
+    row: Option<(String, String)>,
+    products: HashMap<String, usize>,
+    projection: Option<(usize, usize)>,
     declarations: std::collections::BTreeMap<String, Ty>,
     axes: std::collections::BTreeSet<(String, usize)>,
     locals: HashMap<String, Ty>,
@@ -324,6 +331,18 @@ fn checked_name(s: &str) -> Result<&str> {
 }
 
 impl Compiler<'_> {
+    fn local_declarations(&self) -> String {
+        let mut code = String::new();
+        for (key, t) in &self.declarations {
+            let zero = if *t == "bool" {
+                "false".to_string()
+            } else {
+                format!("0{t}")
+            };
+            code.push_str(&format!("let mut v_{key}={zero};\n"));
+        }
+        code
+    }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let mut main = self.translate(f)?;
         if self.generic.is_some() {
@@ -423,15 +442,12 @@ impl Compiler<'_> {
             signature.push(format!("#[extent({i})] len_{i}: i32"));
             body.push_str(&format!("let v_{id} = tid_{i} as i32;\n"));
         }
-        let code = self.statements(stmts)?;
-        for (key, t) in &self.declarations {
-            let zero = if *t == "bool" {
-                "false".to_string()
-            } else {
-                format!("0{t}")
-            };
-            body.push_str(&format!("let mut v_{key}={zero};\n"));
+        if let Some(alias) = self.optional_rows(stmts) {
+            body.push_str(&alias);
+            stmts = &stmts[2..];
         }
+        let code = self.statements(stmts)?;
+        body.push_str(&self.local_declarations());
         body.push_str(&code);
         for (key, axis) in &self.axes {
             let rank = self.ranks[key];
@@ -473,7 +489,27 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if let Some(rows) = self.packed.get(&arg.name) {
+            let uniform = if let Some(table) = self.tables.get(&arg.name) {
+                if self.packed.contains_key(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || self.spans.contains_key(&arg.name)
+                    || arg.uniform
+                    || reduction
+                {
+                    return Err("incompatible row binding".into());
+                }
+                let width = table.width;
+                let ndim = self.ranks[&arg.name];
+                arg.layout = Layout::Shaped { rank: ndim };
+                if let Some(rows) = &table.map {
+                    if self.writes.contains(rows) {
+                        return Err("a row map must be immutable".into());
+                    }
+                    format!("#[row_map(v_{rows},{ndim},{width})] ")
+                } else {
+                    format!("#[table({width})] ")
+                }
+            } else if let Some(rows) = self.packed.get(&arg.name) {
                 if self.writes.contains(rows)
                     || self.direct.contains(&arg.name)
                     || arg.uniform

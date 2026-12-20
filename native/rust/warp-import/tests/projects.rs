@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Differential test with seven trusted user-supplied Python modules. The
+//! Differential test with eight trusted user-supplied Python modules. The
 //! synthetic host here contains no model kernel or reference implementation.
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -103,6 +103,35 @@ for label,dims,method in [("qx",(7,12),apply_limiter_qx_kernel),("qy",(8,11),app
 control=data([0.,6.])
 launch(store_cfl_timestep_control_kernel,1,peak,control)
 output["control"]=control.numpy()
+from DARCY_WARP_PACKAGE.solvers import npf662_kernels as npf
+H = rng.uniform(-.1,1.1,n)
+H[:8]=[0.,1.e-8,1.e-6,.2,.999999,.99999999,1.,1.25]
+head = data(H)
+prev = data(rng.uniform(-.1,1.2,n))
+bottom = zeros(n)
+thickness = data(np.ones(n))
+types=data(np.arange(n)%4,wp.int32)
+free_rows=data((np.arange(n)%7!=0).astype(np.int32),wp.int32)
+ss,sy=data(rng.uniform(0.,1.e-4,n)),data(rng.uniform(0.,.4,n))
+adj=np.full((n,3),-1,dtype=np.int32)
+for j,step in enumerate([1,11,33]):
+    adj[:-step,j]=np.arange(step,n)
+right=data(adj,wp.int32)
+c0=data(rng.uniform(-.1,2.,(n,3)))
+dr0=zeros((n,3))
+launch(npf.confined_right_derivative,n,c0,dr0)
+output["reference_derivative"]=dr0.numpy()
+for count in (0,29):
+    rows=data(rng.permutation(n)[:count],wp.int32)
+    shape2=(n,3)
+    dense=zeros(shape2)
+    flux,cond,dl,dr=zeros(shape2),zeros(shape2),zeros(shape2),zeros(shape2)
+    rate,tangent=zeros(n),zeros(n)
+    launch(npf.confined_fluxes,count or n,head,right,c0,dense,rows)
+    launch(npf.physical_faces,count or n,head,bottom,types,right,c0,flux,cond,dl,dr,thickness,1,rows)
+    launch(npf.storage_terms,count or n,head,prev,bottom,thickness,types,ss,sy,free_rows,rate,tangent,wp.float64(.125),rows)
+    for key,field in [("saturated",dense),("flux",flux),("conductance",cond),("left",dl),("right",dr),("storage",rate),("tangent",tangent)]:
+        output[key+str(count)]=field.numpy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -144,6 +173,7 @@ fn cross_project_sequence() {
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
         sh.join("shanz/coupling/multiresolution/device_supply.py"),
         rw.join("richardswarp/fv3d/nmpfa_krylov.py"),
+        dw.join("DARCY_WARP_PACKAGE/solvers/npf662_kernels.py"),
     ];
     let output = PathBuf::from(env::var_os("WARP_RESULTS").expect("set WARP_RESULTS"));
     fs::create_dir_all(&output).unwrap();

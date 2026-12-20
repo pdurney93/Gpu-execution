@@ -225,3 +225,42 @@ the dependency paths. Tests changed an imported value alone and verified
 stale-code rejection on Rust CPU and Mesa. Wildcards, dynamic imports,
 Python search path hooks and transitive dependencies are outside this
 resolver. The inventory records direct source dependencies.
+
+## Convertible flow components and unconfined solve
+
+`ecf1522` linked package declarations. Pure helper projections now
+support local fixed vectors, multiple results and swaps. Row tables support
+bounded columns and optional dense or packed indices. Duplicate writes and
+negative or out-of-range rows fail before launch. The eight-module differential
+test exercised 26 kernels. It checked 47 arrays including flux, conductance,
+both derivatives, storage and tangent across dense and packed layouts.
+The Rust CPU and Mesa arrays matched Warp CPU exactly.
+
+The unmodified unconfined Picard K-cycle backend solved a 9 by 7 aquifer
+with heads 25 and 24 m at the sides, zero bottom, K = 2 and R = 0.0001.
+Both strict Picard and production acceptance passed after 10 outer iterations
+with fallback disabled. Maximum head error was 1.422e-14, RMS 5.854e-15
+and relative L2 2.380e-16 on both Rust backends. A separate 300 to 0 m
+steep-gradient case with sloping bottom did not converge in 40 outer
+iterations on the original Warp CPU solver. It is excluded from passes.
+These solve tests do not establish full packed NPF or SFR solver support.
+
+## Clean release measurements at 0b1b4cd
+
+A fresh detached checkout built the importer in 45.59 s and the
+Vulkan extension in 423.99 s using cached dependencies. Static discovery
+and translation took 0.918 s of the latter. Single-process runs used
+Python 3.14 with NumPy and the extension first on the import path for
+the converted builds. Each timed run used a fresh interpreter. Times
+include first dispatch. No other builds were running during the solves.
+
+| 17 by 13 grid | Warp CPU | Rust CPU | Mesa software Vulkan |
+|---|---:|---:|---:|
+| PCG solve and sync (s) | 0.203 | 0.088 | 0.948 |
+| PCG end to end (s) | 3.109 | 1.737 | 2.964 |
+| K-cycle solve and sync (s) | 0.372 | 0.124 | 2.604 |
+| K-cycle end to end (s) | 2.837 | 1.897 | 4.482 |
+
+These timings are small-fixture diagnostics. They cannot establish a
+hardware speedup. Production validation also uses a separate interpreter
+without NVIDIA Warp installed.
