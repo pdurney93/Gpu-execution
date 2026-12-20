@@ -6,6 +6,7 @@ mod api;
 mod binding;
 mod graph;
 mod trace;
+mod utils;
 mod window;
 use gpu_execution::{Buffer, Device, Target};
 use pyo3::types::{PyByteArray, PyBytes, PyFloat, PyInt};
@@ -89,9 +90,9 @@ fn shape(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
 // Warp fixes both at 32 bits. Explicit NumPy classes keep their own widths.
 fn warp_dtype<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let py = value.py();
-    if value.is(&py.get_type::<PyInt>()) {
+    if value.is(py.get_type::<PyInt>()) {
         py.import("numpy")?.getattr("int32")
-    } else if value.is(&py.get_type::<PyFloat>()) {
+    } else if value.is(py.get_type::<PyFloat>()) {
         py.import("numpy")?.getattr("float32")
     } else {
         Ok(value.clone())
@@ -1177,6 +1178,7 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
+    utils::register(m)?;
     trace::register(m)?;
     let np = m.py().import("numpy")?;
     for name in ["float64", "float32", "int32", "uint32"] {

@@ -160,6 +160,14 @@ def optional_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
     out[i]=v
 
 @wp.kernel
+def paired(a:wp.array(dtype=int), b:wp.array(dtype=int), out:wp.array(dtype=int)):
+    i=wp.tid()
+    v=int(7)
+    if a.shape[0]>0:
+        v+=a[i]*b[i]
+    out[i]=v
+
+@wp.kernel
 def required_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
     i=wp.tid()
     v=int(11)
@@ -167,7 +175,88 @@ def required_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
         v+=rows[i,0]
     out[i]=v+rows[i,1]
 "#;
+// Shared reductions follow the same device and capture rules as imported programs.
+const REDUCTIONS: &str = r#"
+from warp.utils import array_inner,array_sum
+for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
+    x=np.arange(3*1031*5,dtype=np.int32).reshape(3,1031,5)
+    raw=((x%13)-6).astype(np.float64)*0.25
+    val=wp.array(raw,dtype=precision)
+    out=wp.zeros(1,dtype=precision)
+    assert array_inner(val,val)==(raw*raw).sum()
+    assert array_inner(val,val,count=1030)==(raw.ravel()[:1030]**2).sum()
+    assert array_sum(val,value_count=1030)==raw.ravel()[:1030].sum()
+    assert array_inner(val,val,out=out,count=0) is out
+    np.testing.assert_array_equal(out.numpy(),[0.])
+    assert array_inner(val,val,out=out) is out
+    np.testing.assert_array_equal(out.numpy(),[(raw**2).sum()])
+    for dim in (0,1,2):
+        r=array_sum(val,axis=dim)
+        np.testing.assert_array_equal(r.numpy(),raw.sum(axis=dim,keepdims=True))
+        array_inner(a=val,b=val,out=r,axis=dim)
+        np.testing.assert_array_equal(r.numpy(),(raw**2).sum(axis=dim,keepdims=True))
+    vec=np.stack([raw,raw+1.,-raw],axis=-1)
+    a=wp.array(vec,dtype=vector)
+    b=wp.array(-vec,dtype=vector)
+    np.testing.assert_array_equal(array_sum(a,axis=1,value_count=1017).numpy(),vec[:,:1017].sum(axis=1,keepdims=True))
+    np.testing.assert_array_equal(array_inner(a,b,axis=1,count=1017).numpy(),(-vec[:,:1017]**2).sum(axis=-1).sum(axis=1,keepdims=True))
+    np.testing.assert_array_equal(array_sum(a),vec.sum(axis=(0,1,2)))
+    assert array_inner(a,b)==-(vec**2).sum()
+    empty=wp.zeros((3,0,7),dtype=precision)
+    assert array_inner(empty,empty)==0.
+    np.testing.assert_array_equal(array_sum(empty,axis=1).numpy(),np.zeros((3,1,7)))
+    matrix=wp.array(raw[:,0,:],dtype=precision).transpose((1,0))
+    np.testing.assert_array_equal(array_sum(matrix,axis=1).numpy(),raw[:,0,:].sum(axis=0)[:,None])
+    mutable=wp.array(raw,dtype=precision)
+    first=wp.zeros(1,dtype=precision)
+    second=wp.zeros((3,1,5),dtype=precision)
+    with wp.ScopedCapture() as reductions:
+        assert array_inner(mutable,mutable,out=first) is first
+        assert array_sum(mutable,out=second,axis=1) is second
+    np.testing.assert_array_equal(first.numpy(),[0.])
+    np.testing.assert_array_equal(second.numpy(),np.zeros((3,1,5)))
+    for delta in [0.,1.,-2.]:
+        updated=raw+delta
+        mutable.assign(updated)
+        before=wp.device_stats()
+        wp.capture_launch(reductions.graph)
+        after=wp.device_stats()
+        assert after["d2h_bytes"]==before["d2h_bytes"]
+        assert after["h2d_bytes"]==before["h2d_bytes"]
+        if delta:
+            assert after["allocations"]==before["allocations"]
+        np.testing.assert_array_equal(first.numpy(),[(updated**2).sum()])
+        np.testing.assert_array_equal(second.numpy(),updated.sum(axis=1,keepdims=True))
+    original=first.numpy().copy()
+    for args in [(val,val,first,raw.size+1,None),(val,val,first,None,3),
+                 (val,val,first,None,2),(val,first,first,None,None),(first,first,first,None,None)]:
+        try:
+            array_inner(*args)
+            raise AssertionError("invalid reduction accepted")
+        except ValueError:
+            pass
+        np.testing.assert_array_equal(first.numpy(),original)
+    if wp.get_device().is_cpu:
+        view=first.numpy()
+        array_inner(val,val,out=first)
+        np.testing.assert_array_equal(view,[(raw**2).sum()])
+"#;
 const DRIVER: &str = r#"
+enabled=wp.array(np.arange(7,dtype=np.int32))
+disabled=wp.zeros(0,dtype=int)
+paired_result=wp.zeros(7,dtype=int)
+cmd=wp.launch(paired,7,inputs=[disabled,disabled,paired_result],record_cmd=True)
+cmd.launch()
+np.testing.assert_array_equal(paired_result.numpy(),np.full(7,7))
+try:
+    cmd.set_param_at_index(0,enabled)
+    cmd.launch()
+    raise AssertionError("missing companion array")
+except (ValueError,RuntimeError):
+    pass
+np.testing.assert_array_equal(paired_result.numpy(),np.full(7,7))
+wp.launch(paired,7,inputs=[enabled,enabled,paired_result])
+np.testing.assert_array_equal(paired_result.numpy(),7+np.arange(7)**2)
 assert optional_layer.execution_mode==required_layer.execution_mode=="standard"
 values=wp.zeros(7,dtype=int)
 empty_rows=wp.zeros((0,3),dtype=int)
@@ -381,7 +470,7 @@ fn dynamic_records_and_rollback() {
     fs::create_dir(&dir).unwrap();
     let script = dir.join("case.py");
     let ext = dir.join("ext");
-    fs::write(&script, format!("{SOURCE}\n{DRIVER}")).unwrap();
+    fs::write(&script, format!("{SOURCE}\n{DRIVER}\n{REDUCTIONS}")).unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
     let build = Command::new(env!("CARGO_BIN_EXE_warp-import"))

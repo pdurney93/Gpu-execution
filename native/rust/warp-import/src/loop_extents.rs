@@ -33,6 +33,25 @@ impl Requirement {
 }
 impl Compiler<'_> {
     pub(super) fn uniform_test(&self, test: &Expr) -> Option<String> {
+        // A condition on a rank-one leading extent is fixed for this
+        // dispatch. Retain the source binding so a sibling input guarded
+        // by the same condition is required exactly when its branch runs.
+        if let Some(grid::Axis::Dimension(key, 1, 0)) = self.grid_extent(test) {
+            return Some(format!("!v_{key}.is_empty()"));
+        }
+        if let Expr::Compare(c) = test {
+            if let Some(grid::Axis::Dimension(key, 1, 0)) = self.grid_extent(&c.left) {
+                if c.comparators.len() == 1 && expression::zero(&c.comparators[0]) {
+                    match c.ops.as_slice() {
+                        [ast::CmpOp::Gt | ast::CmpOp::NotEq] => {
+                            return Some(format!("!v_{key}.is_empty()"))
+                        }
+                        [ast::CmpOp::Eq] => return Some(format!("v_{key}.is_empty()")),
+                        _ => {}
+                    }
+                }
+            }
+        }
         let Expr::BoolOp(b) = test else {
             return self.scalar_test(test);
         };

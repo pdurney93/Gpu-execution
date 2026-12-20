@@ -1605,3 +1605,24 @@ reads still require full dimensions. An eleven-kernel CPU and Mesa build
 exercised the new rule. A short table, a nonempty row count with zero
 columns, a partially missing last row and a missing mandatory table
 all failed without changing the destination.
+
+### Device array utilities and companion inputs
+
+The bridge exposes array_inner and array_sum through warp.utils. They
+use the same Rust FP32 and FP64 kernels on both backends. A 32-way
+first pass combines products without a full array of contributions.
+Capture stores the array handles, axis and prefix count for replay. A
+persistent CPU NumPy output view receives updates immediately.
+
+The first Mesa shader failed CubeCL validation on an accumulator initialized
+by a cast. Seeding each nonempty group from the first element fixed this.
+The native axis test passed a 100,003-element dot product, a 100,002-element
+prefix, vector sums and inner products along an axis, and empty input
+handling on CPU and Mesa. The warm call used no additional allocations
+or host transfers. The Python CPU tests also cover all three dimensions,
+a transposed input, shape errors, overlap and three graph replays.
+
+A rank-one zero-length test can guard a companion array. The generated
+wrapper checks the companion on every launch where the guard is active.
+The original packed balance kernel needs this rule when a whole pair of
+optional inputs is empty.

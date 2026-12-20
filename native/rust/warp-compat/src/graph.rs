@@ -14,6 +14,7 @@ enum Op {
     Launch(Rc<Invocation>),
     Copy(Py<Array>, Py<Array>, usize, usize, Option<usize>),
     Fill(Py<Array>, Option<Py<PyAny>>),
+    Reduction(utils::Reduction),
     Replay(Plan),
     Conditional(Py<Array>, Plan, Plan),
     While(Py<Array>, Plan),
@@ -69,6 +70,7 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
     for op in plan {
         match op {
             Op::Launch(invocation) => invocation.run(py)?,
+            Op::Reduction(op) => op.run(py)?,
             Op::Copy(dest, src, d, s, n) => {
                 let mut dest = dest.bind(py).try_borrow_mut()?;
                 let mut src = src.bind(py).try_borrow_mut()?;
@@ -296,6 +298,9 @@ fn capture_while(
     Ok(())
 }
 
+pub(super) fn reduction(device: &str, op: utils::Reduction) -> PyResult<()> {
+    append(device, Op::Reduction(op))
+}
 #[pyfunction(name="copy",signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
 pub fn copy_bound(
     dest: &Bound<'_, Array>,

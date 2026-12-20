@@ -115,6 +115,15 @@ Use trusted projects for differential tests.
   addition order. Selected tile reductions use a logical tile loop.
   Arbitrary tile programs remain unsupported. Memory and timing details
   are in the [benchmark guide](benchmark.md).
+* `wp.utils.array_inner` and `wp.utils.array_sum` support FP32 and FP64
+  scalars and vectors. Use a nonnegative axis to keep that dimension
+  at size one, or omit it to reduce all records. A prefix count is in
+  records. The inner product also sums the components. A full sum
+  retains the vector width. The first pass accumulates up to 32 terms
+  per output lane. Later passes reduce the partials on the same device.
+  Supplying a separate `out` buffer avoids a host scalar read and allows
+  graph capture. The output type, shape and device must match the result.
+  Overlapping inputs and outputs are rejected.
 * A single fixed INT32 unit reservation followed immediately by a
   record store can use parallel stable compaction. It supports scalar
   and vector lists and an inline count header. A nonzero starting count
@@ -177,7 +186,7 @@ Use trusted projects for differential tests.
   mutable command reads the structure's fields at launch. Capture keeps
   the field values and array bindings at that point. Later writes to
   the same storage are visible on replay.
-* Graph capture records launches, fills and copies. Replaying a graph
+* Graph capture records launches, fills, copies and array reductions. Replaying a graph
   retains its arrays and avoids rerunning Python capture callbacks.
   In a captured Vulkan plan, eligible direct 1D kernels can use
   device-written indirect workgroup counts. A conditional snapshots
