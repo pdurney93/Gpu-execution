@@ -146,11 +146,7 @@ impl Builder {
                 }
                 return Ok(Value::Tuple(items));
             }
-            Expr::Call(_) if is_tid(e) => {
-                let lane = self.scalar("i32");
-                self.emit(Code::TID, lane.base, 0, 0);
-                lane
-            }
+            Expr::Call(_) if is_tid(e) => return self.coordinates(),
             Expr::Call(c) => return self.call(s, c),
             _ => return Err("unsupported checked expression".into()),
         };

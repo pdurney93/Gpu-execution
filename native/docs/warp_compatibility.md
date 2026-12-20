@@ -153,7 +153,10 @@ Use trusted projects for differential tests.
 * Set `WARP_CHECKED=1` for an additional opt-in `checked_parallel`
   implementation after the other enabled modes fail translation. Use
   `WARP_ORDERED=0` to exclude serial references. This path compiles
-  fixed-type 1D launch bodies and helper calls to verified instructions.
+  1D, 2D and 3D launch bodies and helper calls to verified instructions.
+  Generic scalar array parameters specialize to FP32 or FP64. Every
+  dispatch uses the current trailing extents to derive coordinates from
+  a global row-major worker number.
   A Vulkan worker interprets one invocation, with explicit branches,
   private registers, 1D–3D array addressing, fixed vectors, 3×3 matrix
   arithmetic and local value records. Integer atomic add, max and OR
@@ -174,7 +177,10 @@ Use trusted projects for differential tests.
   and uses eight register bytes per worker per allocated slot. It
   reuses slots after the last possible read across branches and loops.
   Dynamic vector component addressing keeps contiguous slots.
-  It rejects live int64 bindings, generic parameters, unsupported
+  Per-worker storage is reused serially on CPU. GPU register banks
+  are bounded to 32 MiB including program counters and pending FP64
+  reductions. Ownership checks cover the full launch across banks.
+  It rejects live int64 bindings, unsupported
   operations and programs exceeding the instruction or memory limits.
   Each quantum runs up to 4,096 instructions or eight FP64 updates.
   It reads an eight-byte status, or 12 bytes plus grouping metadata

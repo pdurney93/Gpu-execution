@@ -167,6 +167,7 @@ impl<'a> Frame<'a> {
 }
 #[derive(Default)]
 struct Builder {
+    rank: usize,
     instructions: Vec<Instruction>,
     constants: Vec<f64>,
     pool: BTreeMap<u64, u32>,
@@ -329,6 +330,30 @@ impl Builder {
         self.emit(Code::LOAD, x.base, slot, zero.base);
         Ok(Value::Number(x))
     }
+    // Derive row-major coordinates from the same global ID used by
+    // ownership tags. Hidden trailing extents are immutable scalar inputs,
+    // so recorded launches with a new shape derive new coordinates.
+    fn coordinates<'a>(&mut self) -> Result<Value<'a>> {
+        let rank = self.rank;
+        let mut worker = self.scalar("i32");
+        self.emit(Code::TID, worker.base, 0, 0);
+        if rank == 1 {
+            return Ok(Value::Number(worker));
+        }
+        let zero = self.int(0);
+        let mut result = Vec::with_capacity(rank);
+        for axis in (1..rank).rev() {
+            let extent = self.scalar("i32");
+            let slot = self.storage.len() + axis - 1;
+            self.emit(Code::LOAD, extent.base, slot as u32, zero.base);
+            let col = self.calc(Code::I_MOD, worker, extent)?;
+            result.push(Value::Number(col));
+            worker = self.calc(Code::I_DIV, worker, extent)?;
+        }
+        result.push(Value::Number(worker));
+        result.reverse();
+        Ok(Value::Tuple(result))
+    }
     fn prune(&mut self, args: &mut Vec<Argument>) -> Result<()> {
         let mut live = HashSet::new();
         for inst in &self.instructions {
@@ -351,6 +376,14 @@ impl Builder {
             remap[i] = args.len() as u32;
             args.push(arg);
             self.storage.push(spec);
+        }
+        for _ in 1..self.rank {
+            remap.push(self.storage.len() as u32);
+            self.storage.push(Storage {
+                rank: 0,
+                width: 1,
+                access: Access::Input,
+            });
         }
         for inst in &mut self.instructions {
             if storage_op(inst.code) {
@@ -382,13 +415,28 @@ impl Builder {
             };
             write!(bindings, "gpu_execution::checked::Binding::{binding},").unwrap();
         }
+        for axis in 1..self.rank {
+            write!(
+                bindings,
+                "gpu_execution::checked::Binding::Scalar(dim[{axis}] as f64),"
+            )
+            .unwrap();
+        }
+        let (shape, launch) = if self.rank == 1 {
+            ("usize".to_owned(), "let n=dim;")
+        } else {
+            (
+                format!("[usize;{}]", self.rank),
+                "let n=gpu_execution::launch_size(&dim)?;",
+            )
+        };
         let mut constants = String::new();
         for x in &self.constants {
             write!(constants, "f64::from_bits({}),", x.to_bits()).unwrap();
         }
         let (params, inputs) = wrapper_args(args);
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,n{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,n:usize{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
@@ -397,10 +445,9 @@ pub(super) fn compile<'a>(
     name: String,
     mut args: Vec<Argument>,
 ) -> Result<Translation> {
-    if compiler.indices.len() != 1 {
-        return Err("only one-dimensional checked launches are supported".into());
-    }
+    let rank = compiler.indices.len();
     let mut b = Builder {
+        rank,
         alias: compiler.alias,
         ..Default::default()
     };
@@ -454,7 +501,7 @@ pub(super) fn compile<'a>(
         partial_tile: false,
         fixed_tile: None,
         name,
-        rank: 1,
+        rank,
         arguments: args,
         rust,
     })

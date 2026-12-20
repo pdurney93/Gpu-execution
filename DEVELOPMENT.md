@@ -1626,3 +1626,14 @@ A rank-one zero-length test can guard a companion array. The generated
 wrapper checks the companion on every launch where the guard is active.
 The original packed balance kernel needs this rule when a whole pair of
 optional inputs is empty.
+
+### Multidimensional checked dispatch
+
+Hidden read-only stride arguments retain the trailing extents of 2D and
+3D launches. Global worker IDs still drive read and write ownership.
+A 14-kernel CPU and Mesa extension verified an indirect 2D rotation,
+a 3D structure input with a pruned member, a recorded command resized
+from 3 × 5 × 11 to 2 × 3 × 7 and rollback on each invalid axis. The
+same tests verified the new axis sums, inner products and three graph
+replays in both precisions on both devices. Direct and checked programs
+remain separate modes in the trace.

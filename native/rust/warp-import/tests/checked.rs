@@ -174,6 +174,22 @@ def required_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
     if rows.shape[0]:
         v+=rows[i,0]
     out[i]=v+rows[i,1]
+@wp.struct
+class Plane:
+    unused:wp.array(dtype=wp.int64)
+    data:wp.array3d(dtype=int)
+
+@wp.kernel
+def rotate3(x:Plane, y:wp.array3d(dtype=int),bias:int):
+    d,r,c=wp.tid()
+    col=(c+1)%y.shape[2]+bias
+    y[d,r,col]=x.data[d,r,c]+10000*d+100*r+c
+
+@wp.kernel
+def rotate2(x:wp.array2d(dtype=wp.float64), y:wp.array2d(dtype=wp.float64)):
+    r,c=wp.tid()
+    v=x[r,c]
+    y[r,(c+1)%y.shape[1]]=v+wp.float64(100*r+c)
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
 const REDUCTIONS: &str = r#"
@@ -242,6 +258,33 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+assert rotate3.execution_mode==rotate2.execution_mode=="checked_parallel"
+shape=(3,5,11)
+d,r,c=np.indices(shape,dtype=np.int32)
+planes=Plane()
+planes.data=wp.array(d-r+c,dtype=int)
+result=wp.zeros(shape,dtype=int)
+launch=wp.launch(rotate3,shape,inputs=[planes,result,0],record_cmd=True)
+launch.launch()
+expected=np.roll(d-r+c+10000*d+100*r+c,1,axis=2)
+np.testing.assert_array_equal(result.numpy(),expected)
+result.zero_()
+launch.set_dim((2,3,7))
+launch.launch()
+partial=np.zeros(shape,dtype=np.int32)
+partial[:2,:3,1:8]=expected[:2,:3,1:8]
+np.testing.assert_array_equal(result.numpy(),partial)
+for dims,bias in [(shape,1),((3,5,12),0),((3,6,10),0),((4,2,1),0)]:
+    try:
+        wp.launch(rotate3,dims,inputs=[planes,result,bias])
+        raise AssertionError("invalid 3D launch")
+    except (RuntimeError,ValueError):
+        pass
+    np.testing.assert_array_equal(result.numpy(),partial)
+src=wp.array(r[0]+c[0],dtype=wp.float64)
+out=wp.zeros_like(src)
+wp.launch(rotate2,shape[1:],inputs=[src,out])
+np.testing.assert_array_equal(out.numpy(),np.roll(101*r[0]+2*c[0],1,axis=1))
 enabled=wp.array(np.arange(7,dtype=np.int32))
 disabled=wp.zeros(0,dtype=int)
 paired_result=wp.zeros(7,dtype=int)
