@@ -9,7 +9,7 @@ import time
 from host_timing import Measurement, launch_policy
 
 
-def main(label, output, policy):
+def main(label, output, boundary_policy):
     started = time.perf_counter()
     import numpy as np
     import warp as wp
@@ -29,7 +29,7 @@ def main(label, output, policy):
     # The numerical fit is also supplied as plain JSON in the original archive.
     archive = Path(study.__file__).parent / "results"
     best = json.loads((archive / "results_summary.json").read_text())["stage2"]
-    case = load_case_inputs(grid_size=100, boundary_policy=policy)
+    case = load_case_inputs(grid_size=100, boundary_policy=boundary_policy)
     ny, nx = best["pilot_shape"]
     cache = study.precompute_rbf_cache(nx=case.nx, ny=case.ny, nx_p=nx, ny_p=ny,
                                        epsilon=best["rbf_epsilon"])
@@ -73,7 +73,7 @@ def main(label, output, policy):
     seconds = dict(imports=ready-started, inputs_and_interpolation=prepared-ready,
                    construction=constructed-prepared, assembly_and_upload=assembled-constructed,
                    solve_and_sync=timing["wall_s"], end_to_end=time.perf_counter()-started)
-    scenario = "canterbury-100m-" + policy
+    scenario = "canterbury-100m-" + boundary_policy
     values = head[active]
     cycles = int(info["n_cycles_used"])
     residual = float(info["r_rms_end"])
