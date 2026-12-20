@@ -2642,3 +2642,44 @@ index. The device cancellation test distinguishes time order from
 merged lane order. Isolated the existing duplicate-writer test from
 a simultaneous read/write fault that could take diagnostic precedence.
 Both still require an error and intact outputs.
+
+### Release validation at 468cf55
+
+Starting from c73eb0fe on main, retained the upstream dev revisions
+listed above. All 1,388 production definitions, translation IDs and
+diagnostics matched 8a29099. CPU-built and Vulkan-checked 1,220.
+The standard suite dispatched 331 definitions on llvmpipe with no
+ordered launches. Five had isolated kernel comparisons. The remaining
+evidence is at sequence or workflow level.
+
+Passed 136 default and 150 combined-feature workspace tests, the
+isolated host test, 40 release engine tests, all 14 model test groups
+and the standalone controls. CUDA and ROCm passed type checking only.
+Physical validation remains pending.
+
+Mesa tested 561 candidates in 113 classes over 54.05 s. Reuse took
+4.7 ms. All 57 independent batch comparisons matched Rust CPU bitwise.
+Seventeen changed execution. Twelve had lower adjusted times and two
+stencils had higher times. Three lacked an estimate.
+
+| Current software Vulkan solve | Wall s | Estimated s | CPU s | Dispatches | Fences |
+|---|---:|---:|---:|---:|---:|
+| 100k PCG | 1.914 | 1.883 | 3.995 | 10,508 | 754 |
+| Canterbury | 8.619 | 8.065 | 23.412 | 122,315 | 33 |
+| 1M PCG | 57.785 | 56.550 | 148.852 | 38,798 | 2,590 |
+
+The extended Canterbury budget and 1M residual-history comparisons
+still failed at their original limits. The 100k solve passed. All three
+met the head criterion. The input-order CPU control remains separate.
+
+With tuning off, isolated 20-step Hancock restarts on 8a29099 and
+468cf55 gave adjusted dense times of 251.48 and 269.54 ms and sparse
+times of 286.99 and 211.82 ms. All seven fields matched bitwise.
+Both layouts went from 541 to 441 fences and 7,520 to 6,320 readback
+bytes. Dispatches rose from 3,761 to 3,781. These single measurements
+do not establish a hardware speedup.
+
+Reprocessed the saved reports without rerunning models. The expanded
+TSV preserved the previous 15 columns and 158 matched rows across 472
+intervals, including 215 solves. 45 short windows lacked estimates.
+Keep layout setup only once and absolute peaks separate from deltas.

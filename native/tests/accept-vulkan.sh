@@ -174,10 +174,7 @@ if $models; then
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
     jq -r -f "$root/native/tests/matched-methods.jq" "$out/solve-times.json" > "$out/matched-methods.csv"
-    jq -r '["case","method","interval","layout","run","layers","subcase","validated","wall_s",
-        "estimated_uncontended_s","process_cpu_s","estimated_lost_s","scheduler_wait_s",
-        "vm_steal_fraction","cgroup_throttled_s"] as $fields |
-        ($fields, (.[] as $run | $fields | map($run[.]))) | @tsv' "$out/solve-times.json" \
+    jq -r -f "$root/native/tests/solve-times.jq" "$out/solve-times.json" \
         | tee "$out/solve-times.tsv"
     if $calibrate; then
         jq -e --arg id "$device" --slurpfile profile "$out/profile.json" '

@@ -203,6 +203,22 @@ include compilation. The 35 additional routing controls have separate
 rows. The deliberate FGMRES versus PCG comparison reuses measurements
 and is excluded from this table.
 
+The TSV includes optional setup, compilation, capture, end-to-end and
+memory columns. Layout setup appears only on the first timed call for
+each layout. Model-reported compilation and graph capture may overlap
+the solver call. Avoid summing the columns. A blank means unavailable.
+Columns prefixed with `reported_` preserve each test's counter scope.
+The groundwater scale controls, steady columns and adaptive restarts
+take differences around individual solves. Other tests can include
+model construction or earlier work in the session. A peak is an absolute
+high-water mark. The exporter leaves it blank for a difference of peaks.
+To inspect a fresh table from retained model JSON, run
+
+```sh
+"$WARP_TEST_PYTHON" -B native/tests/host_timing.py "$run/models" |
+    jq -r -f native/tests/solve-times.jq
+```
+
 ### Isolate floating-point summation order
 
 For the groundwater scale cases, reuse the unmodified Warp CPU arrays

@@ -115,6 +115,7 @@ def report(directory):
                 diagnostic = any(item.get("cpu_reference_sums") for item in data.get("trace", []))
                 mode = "Rust CPU input-order control" if diagnostic else "Rust CPU"
             items = data.get("columns", data.get("runs", data.get("cases", [data])))
+            layouts = set()
             for index, item in enumerate(items):
                 key = next((k for k in ("solve_timing", "workflow_timing", "end_to_end_timing")
                             if k in item), None)
@@ -132,16 +133,30 @@ def report(directory):
                 if "cases" in data:
                     row.update(subcase=item["name"], validated=item["passed"], settings=item["options"])
                 if "layout" in item:
-                    row["layout"] = item["layout"]
+                    layout = item["layout"]
+                    row["layout"] = layout
+                    # Each layout is constructed once, even across restarts.
+                    setup = data.get("setup")
+                    if isinstance(setup, dict) and layout in setup and layout not in layouts:
+                        row["layout_setup"] = setup[layout]
+                        layouts.add(layout)
                 # Keep counters and error metrics at the scope that produced
                 # them. A workflow total cannot be attributed to each step.
                 for field in ("duration_s", "layers", "tuning", "execution", "receipts", "calls",
                               "balance_m3", "be_steps", "bdf2_steps", "restarts", "graph_solves",
+                              "construction_and_upload_s", "krylov_iterations", "balance_m3_day",
                               "compilation_s", "graph_capture_s", "counters", "stats", "seconds",
                               "process_maxrss", "signed_imbalance", "maximum_residual", "residual",
                               "metrics", "max_errors", "max_error", "budget", "rejected"):
                     if field in item:
                         row[field] = item[field]
+                # High-water marks are absolute. A difference of two peaks
+                # (such as a workflow stats delta) is not a memory reading.
+                for source in ("final", "counters"):
+                    stats = item.get(source)
+                    if isinstance(stats, dict) and stats.get("peak_bytes") is not None:
+                        row["peak_engine_bytes"] = stats["peak_bytes"]
+                        break
                 yield row
 
 

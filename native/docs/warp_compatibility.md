@@ -249,10 +249,13 @@ Use trusted projects for differential tests.
   counters, unsupported operations and programs exceeding instruction
   or memory limits fail before publishing staged writes.
   Each quantum runs up to 4,096 instructions or eight FP64 updates.
-  Workers without FP64 packets keep faults across dispatches and
-  probe an eight-byte status after batches of 1, 1, 2, 4, 8 and then
-  16 quanta. FP64 reductions use 12 bytes plus grouping metadata.
-  At most 1,024 quanta are allowed. Prefer directly lowered kernels for large
+  Faults persist across dispatches. Status probes follow batches of
+  1, 1, 2, 4, 8 and then 16 quanta. The status takes eight bytes or
+  twelve for programs with FP64 reductions. The first nonempty packet
+  pauses later quanta in the batch until the host drains it. This
+  preserves packet order and avoids polling after each empty quantum.
+  FP64 reductions also need grouping storage. At most 1,024 quanta
+  are allowed. Prefer directly lowered kernels for large
   launches. Checked dispatches have their own inventory and trace
   counts and are excluded from standard parallel performance results.
 * Command edits validate the selected specialization, target, rank and
