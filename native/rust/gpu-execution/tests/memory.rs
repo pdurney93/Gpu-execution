@@ -164,13 +164,16 @@ fn exercise(d: &Device) -> Result<()> {
     let before = d.stats();
     b.reduce_into(&mut acc, Reduce::Sum)?;
     let warm = d.stats();
-    assert_eq!(warm.dispatches - before.dispatches, 3);
+    let passes = warm.dispatches - before.dispatches;
+    // A calibrated final pass may fold the 33 partials in one launch.
+    assert!(passes == 3 || (passes == 2 && d.target() != Target::Cpu));
     for _ in 0..9 {
         b.reduce_into(&mut acc, Reduce::Sum)?;
     }
     let repeated = d.stats();
     assert_eq!(repeated.allocations, warm.allocations);
-    assert_eq!(repeated.scratch_hits - warm.scratch_hits, 18);
+    assert_eq!(repeated.dispatches - warm.dispatches, 9 * passes);
+    assert_eq!(repeated.scratch_hits - warm.scratch_hits, 9 * (passes - 1));
     assert_eq!(repeated.h2d_bytes, 0);
     assert_eq!(repeated.d2h_bytes, 0);
     assert_eq!(repeated.synchronizations, 0);

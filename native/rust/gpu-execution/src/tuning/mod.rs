@@ -36,6 +36,8 @@ pub enum Family {
     GatherScatter,
     Atomic,
     Reduction,
+    SumTail,
+    PairTail,
     Matvec,
     Nonlinear,
     Iterative,
@@ -307,6 +309,30 @@ impl Device {
     }
 }
 impl Device {
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn fuse_tail(&self, family: Family, precision: Precision) -> bool {
+        let (Some(policy), None) = (&self.0.policy, &self.1) else {
+            return false;
+        };
+        let Ok(state) = policy.state.read() else {
+            return false;
+        };
+        let key = Workload {
+            family,
+            precision,
+            rank: 1,
+            size: Size::Small,
+            kernel: None,
+        };
+        let strategy = state.fixed.or_else(|| state.choices.get(&key).copied());
+        // The one-lane alternative owns exactly one scalar output per
+        // channel. All other geometries keep the multi-pass tree.
+        if state.enabled && strategy == Some(Strategy::linear(1, 1)) {
+            policy.selected.fetch_add(1, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
     #[cfg(feature = "vulkan")]
     pub fn adjusted_launches(&self) -> usize {
         match &self.0.policy {

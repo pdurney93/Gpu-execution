@@ -198,3 +198,52 @@ fn kernel_calibration_is_private_and_incremental() -> Result<()> {
         .is_empty());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an explicit Vulkan selector"]
+fn fused_sum_tails_retain_the_exact_tree_and_accumulator() -> Result<()> {
+    use gpu_execution::reduction::Reduce;
+    let target = std::env::var("DW_TEST_DEVICE")
+        .map_err(|e| e.to_string())?
+        .parse()?;
+    let d = Device::open(target)?;
+    macro_rules! compare {
+        ($ty:ty) => {
+            for n in [32, 33, 63, 64, 65, 97, 127, 128, 129] {
+                let pattern: [$ty; 7] = [1e18, 1.125, -1e18, -2.2, 0.3125, -0., 1e-10];
+                let mut data: Vec<_> = pattern.into_iter().cycle().take(n).collect();
+                let x = d.upload(&data)?;
+                data.reverse();
+                let y = d.upload(&data)?;
+                let mut answers = vec![];
+                let mut dispatches = vec![];
+                for strategy in [Strategy::default(), Strategy::linear(1, 1)] {
+                    d.set_strategy(Some(strategy))?;
+                    let mut a = d.upload(&[0.25 as $ty, 3.75 as $ty])?;
+                    let mut b = d.upload(&[-1.5 as $ty])?;
+                    let before = d.stats();
+                    x.reduce_at(&mut a, 1, Reduce::Sum)?;
+                    x.sum_pair(&y, &mut a, &mut b)?;
+                    let after = d.stats();
+                    dispatches.push(after.dispatches - before.dispatches);
+                    assert_eq!(before.d2h_bytes, after.d2h_bytes);
+                    let a = a.read()?;
+                    let b = b.read()?;
+                    answers.push([a[0].to_bits(), a[1].to_bits(), b[0].to_bits()]);
+                }
+                assert_eq!(answers[0], answers[1], "length {n}");
+                if (33..=128).contains(&n) {
+                    assert_eq!(dispatches, [4, 2]);
+                } else {
+                    assert_eq!(dispatches[0], dispatches[1]);
+                }
+            }
+        };
+    }
+    compare!(f32);
+    if d.tuning_profile()?.profile.hardware.fp64 {
+        compare!(f64);
+    }
+    d.set_strategy(None)?;
+    Ok(())
+}

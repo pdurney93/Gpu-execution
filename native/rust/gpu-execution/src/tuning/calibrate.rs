@@ -51,6 +51,8 @@ impl Options {
             for family in [
                 Elementwise,
                 Reduction,
+                SumTail,
+                PairTail,
                 Iterative,
                 Stencil2d,
                 Matvec,
@@ -61,13 +63,19 @@ impl Options {
                 Irregular,
                 Atomic,
             ] {
+                if matches!(family, SumTail | PairTail) && scale != 1 {
+                    continue;
+                }
                 if self.family.is_some_and(|f| f != family) {
                     continue;
                 }
                 if benchmark
                     && self.family.is_none()
                     && !self.exhaustive
-                    && !matches!(family, Elementwise | Reduction | Matvec | Stencil2d)
+                    && !matches!(
+                        family,
+                        Elementwise | Reduction | SumTail | PairTail | Matvec | Stencil2d
+                    )
                 {
                     continue;
                 }
@@ -140,6 +148,9 @@ pub struct Benchmark {
     pub comparisons: Vec<Comparison>,
 }
 fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strategy> {
+    if matches!(key.family, Family::SumTail | Family::PairTail) {
+        return vec![Strategy::linear(1, 1)];
+    }
     let mut set = vec![Strategy::linear(64, 1), Strategy::linear(256, 1)];
     let [min, max] = hardware.limits.subgroup_sizes;
     if min == max && min != 0 && min < 64 {

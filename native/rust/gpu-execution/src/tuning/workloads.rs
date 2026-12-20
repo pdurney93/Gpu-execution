@@ -23,6 +23,7 @@ impl Case {
     pub fn new(family: Family, precision: Precision, scale: usize) -> Self {
         use Family::*;
         let (rank, shape) = match family {
+            SumTail | PairTail => (1, [1, 1, 127]),
             Stencil2d => (
                 2,
                 [[1, 97, 103], [1, 313, 321], [1, 997, 1003], [1, 3163, 3167]][scale],
@@ -38,7 +39,7 @@ impl Case {
         };
         let count: usize = shape.into_iter().product();
         let workers = match family {
-            Reduction => count.div_ceil(32),
+            Reduction | SumTail | PairTail => count.div_ceil(32),
             Atomic => count.div_ceil(3),
             _ => count,
         };
@@ -66,7 +67,8 @@ impl Case {
             Nonlinear => (2, 0, 0), // data-dependent
             Iterative => (3, 0, 2),
             Atomic => (3, 1, 1),
-            Reduction => (1, 0, 1),
+            Reduction | SumTail => (1, 0, 1),
+            PairTail => (2, 0, 2),
         };
         let mut bytes = count as u64 * (size * values + 4 * indices);
         let mut flops = count as u64 * ops;
@@ -75,6 +77,14 @@ impl Case {
         }
         if precision == Precision::Integer {
             flops = 0;
+        }
+        if matches!(family, SumTail | PairTail) {
+            // Include the reset, accumulator load and output store.
+            bytes += if family == SumTail {
+                3 * size
+            } else {
+                6 * size
+            };
         }
         if family == Reduction {
             bytes += workers as u64 * size;
@@ -229,6 +239,7 @@ macro_rules! fields {
                 y: Option<Buffer<$ty>>,
                 ids: Option<Buffer<i32>>,
                 out: Buffer<$ty>,
+                second: Option<Buffer<$ty>>,
             }
             impl Fields {
                 pub(super) fn new(d: &Device, spec: Case) -> Result<Self> {
@@ -238,8 +249,13 @@ macro_rules! fields {
                     for i in 0..n {
                         data.push(input(i) as $ty);
                     }
+                    // Force a rounding-sensitive partial sum on both trees.
+                    if matches!(spec.key.family, SumTail | PairTail) {
+                        data[0] = 1e18 as $ty;
+                        data[8] = -1e18 as $ty;
+                    }
                     let x = d.upload(&data)?;
-                    let y = if matches!(spec.key.family, Matvec | Sparse | Iterative) {
+                    let y = if matches!(spec.key.family, Matvec | Sparse | Iterative | PairTail) {
                         data.reverse();
                         Some(d.upload(&data)?)
                     } else {
@@ -264,7 +280,16 @@ macro_rules! fields {
                         x,
                         y,
                         ids,
-                        out: d.zeros(spec.workers)?,
+                        out: d.zeros(if matches!(spec.key.family, SumTail | PairTail) {
+                            1
+                        } else {
+                            spec.workers
+                        })?,
+                        second: if spec.key.family == PairTail {
+                            Some(d.zeros(1)?)
+                        } else {
+                            None
+                        },
                     })
                 }
             }
@@ -294,12 +319,25 @@ macro_rules! fields {
                         Matvec => product(d, n, x, y?, ids?, out),
                         Iterative => axpy(d, n, x, y?, out, 0.375),
                         Nonlinear => piecewise(d, n, x, out),
+                        SumTail => {
+                            out.fill(1.25)?;
+                            x.reduce_into(out, Reduce::Sum)
+                        }
+                        PairTail => {
+                            let b = self.second.as_mut().ok_or("missing paired accumulator")?;
+                            out.fill(1.25)?;
+                            b.fill(-2.5)?;
+                            x.sum_pair(y?, out, b)
+                        }
                         Reduction => <$ty as Reducible>::pass(x, out, Reduce::Sum, None),
                         Atomic => accumulate(d, n, x, ids?, out),
                     }
                 }
                 fn bits(&self) -> Result<Vec<u64>> {
-                    let values = self.out.read()?;
+                    let mut values = self.out.read()?;
+                    if let Some(second) = &self.second {
+                        values.extend(second.read()?);
+                    }
                     let mut result = Vec::with_capacity(values.len());
                     for v in values {
                         if !v.is_finite() {

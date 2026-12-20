@@ -178,6 +178,13 @@ impl Profile {
                 || (key.rank < 3 && c.strategy.group[2] > 1)
                 || (key.rank < 2 && c.strategy.group[1] > 1)
                 || (key.family == Family::Atomic && c.strategy.items > 1)
+                || (matches!(key.family, Family::SumTail | Family::PairTail)
+                    && (key.rank != 1
+                        || key.size != Size::Small
+                        || key.kernel.is_some()
+                        || !matches!(key.precision, Precision::F32 | Precision::F64)
+                        || (c.strategy != Strategy::default()
+                            && c.strategy != Strategy::linear(1, 1))))
                 || index.insert(key, c.strategy).is_some()
             {
                 return Err("invalid or duplicate tuning measurement".into());

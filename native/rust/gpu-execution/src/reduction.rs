@@ -4,6 +4,8 @@
 //! subgroup size assumptions, host staging or workgroup barriers are needed.
 //! CubeCL 0.11's SPIR-V backend has a known shared-pointer lowering issue.
 use crate::{kernel, Buffer, Element, Result};
+#[cfg(feature = "vulkan")]
+mod tail;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -101,6 +103,10 @@ impl<T: Reducible> Buffer<T> {
         if self.len() <= 32 {
             return T::pass(self, out, op, Some(slot));
         }
+        #[cfg(feature = "vulkan")]
+        if op == Reduce::Sum && tail::submit(self, out, slot, None) {
+            return Ok(());
+        }
         let mut reduced = self.device().scratch_empty(self.len().div_ceil(32))?;
         T::pass(self, &mut reduced, op, None)?;
         reduced.reduce_at(out, slot, op)
@@ -154,6 +160,10 @@ macro_rules! paired_sums {
                 }
                 if self.len() <= 32 {
                     return $step(device, 1, self, other, a, b, 1);
+                }
+                #[cfg(feature = "vulkan")]
+                if tail::submit(self, a, 0, Some((other, b))) {
+                    return Ok(());
                 }
                 let n = self.len().div_ceil(32);
                 let mut left = device.scratch_empty(n)?;

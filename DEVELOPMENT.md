@@ -2267,3 +2267,21 @@ This small operator test includes preparation and observations. End-to-end
 elapsed times were 0.088 s Warp CPU, 1.724 s Rust CPU and 13.201 s Mesa.
 All checked tests passed, including loop backedges, invalid dead operands
 and vector overwrites. Removed a redundant selector match in grid setup.
+
+### Two-pass sum fusion and contention controls
+
+The 100k, 1M and Canterbury release solves at bf6a787 selected no alternative
+launches. On 1M FP64 cells, Warp CPU, Rust CPU and three-worker Mesa took
+107.063, 120.423 and 56.778 s elapsed. Estimated uncontended durations
+were 106.884, 120.155 and 55.181 s. Mesa consumed 144.857 CPU seconds.
+All ran 2,585 iterations. The converted head difference was 1.74e-8 m.
+The history control remains red at 5.99e-10. Preserve the original limits.
+
+Try folding the last two levels of a sum into the single output lane when
+33 through 128 inputs remain. Preserve the exact 32-way tree, accumulator
+and slot. The new SumTail and PairTail tuning families use separate FP32
+and FP64 measurements. Disabled, indirect and uncalibrated launches keep
+the generic path. Boundary and cancellation tests on Mesa gave identical
+bits with four dispatches reduced to two for the two operations together.
+The first FP64 paired calibration selected fusion at 90 vs 116 microseconds
+including resets. The scalar calibration retained its generic plan.

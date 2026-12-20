@@ -70,7 +70,8 @@ fn paired(d: &Device, n: usize) -> Result<()> {
     assert_eq!(start.d2h_bytes, after.d2h_bytes);
     if n == 100003 {
         if d.target() != Target::Cpu {
-            assert_eq!(after.dispatches - before.dispatches, 4);
+            // One map plus either three passes or two with a fused tail.
+            assert!(matches!(after.dispatches - before.dispatches, 3 | 4));
         }
         eprintln!(
             "two sums n={n} warm={elapsed:?} dispatches={} scratch_bytes={}",
