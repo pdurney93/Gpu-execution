@@ -76,6 +76,13 @@ macro_rules! evaluator {
                         }
                     } else { error = 6i32; }
                     regs[target] = value;
+                } else if inst == op::ACOS || inst == op::LOG2 {
+                    let x = regs[lane + (a + 1usize) * count];
+                    if inst == op::ACOS {
+                        regs[target] = crate::math::acos64(x);
+                    } else {
+                        regs[target] = crate::math::log2_64(x);
+                    }
                 } else if inst >= op::MOV && inst <= op::I_SHR {
                     let x = regs[lane + (a + 1usize) * count];
                     let mut y = 0.0f64;

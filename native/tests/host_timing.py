@@ -94,7 +94,7 @@ def report(directory):
     patterns = ("confined-pcg-*.json", "canterbury-100m-*.json", "nmpfa-*.json",
                 "confined_pcg-*.json", "confined_kcycle-*.json", "unconfined_picard_kcycle-*.json",
                 "npf_fgmres_*.json", "solute_*.json", "fv1_*.json", "fv2-restart-*.json",
-                "fv1-native-*.json")
+                "fv1-native-*.json", "hancock-structures-*.json")
     for pattern in patterns:
         for path in sorted(directory.glob(pattern)):
             data = json.loads(path.read_text())

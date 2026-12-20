@@ -44,7 +44,44 @@ def small_float(x:wp.array(dtype=wp.float32),out:wp.array(dtype=wp.float32)):
 "#
 );
 
+warp_source!(
+    angles,
+    r#"
+@wp.kernel
+def angles(x:wp.array(dtype=wp.float64),a:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    a[i]=wp.acos(x[i])
+"#
+);
+
 fn exercise(device: &Device) -> Result<()> {
+    let mut domain = vec![
+        -1.0001,
+        -1.,
+        -1.0000000000000002,
+        -0.,
+        0.,
+        1.,
+        1.0001,
+        1. - f64::EPSILON / 2.,
+        -1. + f64::EPSILON / 2.,
+        f64::INFINITY,
+        f64::NAN,
+    ];
+    for i in -1025..=1025 {
+        domain.push(f64::from(i) / 1025.);
+    }
+    let mut angles_out = device.empty(domain.len())?;
+    angles(
+        device,
+        domain.len(),
+        &device.upload(&domain)?,
+        &mut angles_out,
+    )?;
+    for (v, value) in angles_out.read()?.into_iter().zip(domain) {
+        let relative = compare(v, value.acos(), "acos", value, 0.);
+        assert!(relative <= 2e-15, "acos({value}) relative error {relative}");
+    }
     let samples = [0.125f32, 0.5, 1., 1.1, 2.01, 3.5];
     let mut out = device.empty(samples.len())?;
     small_float(device, samples.len(), &device.upload(&samples)?, &mut out)?;

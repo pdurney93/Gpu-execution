@@ -145,9 +145,19 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let builtins = py.import("builtins")?;
     let annotations = class.getattr("__annotations__")?;
     let fields = annotations.cast::<PyDict>()?;
+    let columns = PyDict::new(py);
     for (name, kind) in fields.iter() {
         let kind = record_type(class, kind, &warp, &builtins)?;
         let attribute = name.extract::<String>()?;
+        let scalar = warp_dtype(&kind)?;
+        for ty in [
+            "float32", "float64", "int32", "uint32", "uint8", "int16", "uint16",
+        ] {
+            if scalar.is(&warp.getattr(ty)?) {
+                columns.set_item(&name, ty)?;
+                break;
+            }
+        }
         let settings = PyDict::new(py);
         let mut factory = None;
         if kind.is_instance_of::<VectorType>() || kind.hasattr("__warp_record__")? {
@@ -182,6 +192,13 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let config = PyDict::new(py);
     config.set_item("eq", false)?;
     config.set_item("repr", false)?;
+    if !fields.is_empty() && columns.len() == fields.len() {
+        class.setattr("__warp_columns__", columns)?;
+        if !class.hasattr("numpy_value")? {
+            // A tuple in declaration order matches Warp for scalar records.
+            class.setattr("numpy_value", module.getattr("astuple")?)?;
+        }
+    }
     class.setattr("__warp_record__", true)?;
     module.getattr("dataclass")?.call((class,), Some(&config))
 }

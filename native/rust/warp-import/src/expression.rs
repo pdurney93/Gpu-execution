@@ -960,6 +960,13 @@ impl Compiler<'_> {
                             _ => Err("expected floating point power".into()),
                         }
                     }
+                    (Some("acos"), [x]) => {
+                        let (v, t) = self.expr(x)?;
+                        if t != "f64" {
+                            return Err("acos requires a float64 argument".into());
+                        }
+                        Ok((format!("::gpu_execution::math::acos64({v})"), t))
+                    }
                     (Some(method @ ("log" | "log2" | "exp")), [x]) => {
                         let (value, t) = self.expr(x)?;
                         match t {

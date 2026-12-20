@@ -1379,6 +1379,56 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    /// A numerical record array crosses the host boundary as immutable
+    /// typed columns. No user-defined byte offsets or padding enter a kernel.
+    pub(super) fn columns(
+        &mut self,
+        position: usize,
+        owner: &str,
+        class: &'a ast::StmtClassDef,
+        scope: &'a Symbols<'a>,
+    ) -> Result<Vec<Argument>> {
+        let name = checked_name(&class.name)?;
+        let mut fields = HashSet::new();
+        let mut args = Vec::new();
+        self.structures.insert(owner.into(), class);
+        for item in without_doc(&class.body) {
+            let Stmt::AnnAssign(field) = item else {
+                return Err("expected typed scalar record fields".into());
+            };
+            let key = checked_name(ident(&field.target).ok_or("expected named field")?)?;
+            if !fields.insert(key) || fields.len() > 32 || field.value.is_some() {
+                return Err(
+                    "record arrays require up to 32 distinct fields without defaults".into(),
+                );
+            }
+            let (ty, rank, width) = record_parameter(&field.annotation, self.alias, scope)?;
+            if rank != 0
+                || width != 1
+                || !matches!(ty, "f32" | "f64" | "i32" | "u32" | "i16" | "u16" | "u8")
+            {
+                return Err("record arrays require explicit numerical scalar fields".into());
+            }
+            args.push(Argument {
+                rank: 1,
+                width: 1,
+                position,
+                field: Some(format!("[{name}].{key}")),
+                component: None,
+                name: format!("__gpu_column_{position}_{key}"),
+                layout: Layout::Shaped { rank: 1 },
+                ty,
+                array: true,
+                writable: false,
+                uniform: false,
+            });
+        }
+        if args.is_empty() {
+            return Err("empty record array dtype".into());
+        }
+        Ok(args)
+    }
+
     /// Lower only accessed fields, in declaration order. Keep scalar arguments
     /// by value and array bindings by reference, including writable arrays.
     pub(super) fn flatten(

@@ -194,6 +194,17 @@ impl Builder {
         let indices = self.indices(s, &sub.slice)?;
         match parent {
             Value::Array(a) => Ok(Place::Cell(a, self.offset(a, &indices)?)),
+            Value::Table(class, columns) => {
+                if write {
+                    return Err("record arrays are read-only".into());
+                }
+                let mut fields = BTreeMap::new();
+                for (name, array) in columns {
+                    let index = self.offset(array, &indices)?;
+                    fields.insert(name, Value::Number(self.load(array, index)?));
+                }
+                Ok(Place::Local(Value::Row(class, fields)))
+            }
             Value::Number(v) => {
                 if write && qualified(&sub.value).is_none() {
                     return Err("cannot mutate a temporary component".into());
@@ -225,7 +236,12 @@ impl Builder {
     ) -> Result<Value<'a>> {
         if let Expr::Attribute(attr) = &*sub.value {
             if attr.attr.as_str() == "shape" {
-                let a = self.expr(s, &attr.value)?.array()?;
+                let a = match self.expr(s, &attr.value)? {
+                    Value::Table(_, fields) => {
+                        *fields.values().next().ok_or("empty record table")?
+                    }
+                    value => value.array()?,
+                };
                 let index = symbols::integer(&sub.slice).ok_or("expected literal shape axis")?;
                 // A shape-only specialization can remove an unreachable
                 // wide-integer branch. The generated entry checks this
@@ -249,6 +265,9 @@ impl Builder {
         }
         let key = qualified(target).ok_or("expected addressable location")?;
         let root = key.split('.').next().ok_or("missing target")?;
+        if key.contains('.') && matches!(s.locals.get(root), Some(Value::Row(..))) {
+            return Err("record array elements are read-only".into());
+        }
         if !s.defined.contains(root) {
             return Err(format!("undefined target {key}"));
         }

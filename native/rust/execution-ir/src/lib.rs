@@ -103,6 +103,8 @@ operations!(
     U_XOR,
     U_SHL,
     U_SHR,
+    LOG2,
+    ACOS,
 );
 
 pub const PACKET: usize = 8;
@@ -195,7 +197,7 @@ pub fn verify(
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }
-            MOV..=FLOAT | U_CAST | U_TO_INT => d < registers && a < registers,
+            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS => d < registers && a < registers,
             ADD..=I_SHR | U_AND..=U_SHR => d < registers && a < registers && b < registers,
             _ => false,
         };

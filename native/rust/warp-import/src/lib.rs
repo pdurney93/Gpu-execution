@@ -106,6 +106,8 @@ pub struct Argument {
     pub rank: usize,
     pub width: usize,
     pub position: usize,
+    /// A dotted by-value field path, or `[Class].member` for a
+    /// read-only column of a one-dimensional numerical record array.
     pub field: Option<String>,
     /// Zero-based lane and number of lanes of a by-value vector.
     pub component: Option<(usize, usize)>,
@@ -118,6 +120,9 @@ pub struct Argument {
 }
 
 impl Argument {
+    pub fn record_column(&self) -> Option<(&str, &str)> {
+        self.field.as_deref()?.strip_prefix('[')?.split_once("].")
+    }
     fn parameter(&self) -> String {
         let ty = if self.array {
             let access = if self.writable { "mut " } else { "" };
@@ -939,6 +944,21 @@ impl Compiler<'_> {
                 if let Some((class, scope)) = self.module().structure(&key) {
                     arguments.extend(self.flatten(position, &id, class, scope, &f.body)?);
                     continue;
+                }
+            }
+            if let Expr::Call(call) = annotation {
+                if let (Some(element), rank) = array_annotation(call)? {
+                    if let Some((class, scope)) =
+                        qualified(element).and_then(|key| self.module().structure(&key))
+                    {
+                        if !self.checked || rank != 1 {
+                            return Err(
+                                "record arrays require checked execution and rank one".into()
+                            );
+                        }
+                        arguments.extend(self.columns(position, &id, class, scope)?);
+                        continue;
+                    }
                 }
             }
             if let Ok((ty, 0)) = parameter(annotation, self.alias, &self.module().types) {

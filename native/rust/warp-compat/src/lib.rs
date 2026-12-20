@@ -5,6 +5,7 @@
 mod api;
 mod binding;
 mod graph;
+mod records;
 mod scalars;
 mod trace;
 #[cfg(feature = "vulkan")]
@@ -222,6 +223,7 @@ fn init() -> PyResult<()> {
 
 enum Storage {
     Annotation,
+    Records(records::Columns),
     F64(Buffer<f64>),
     F32(Buffer<f32>),
     I32(Buffer<i32>),
@@ -248,6 +250,7 @@ impl Storage {
     // interpretation transfers that ownership, invalidating cached index proofs.
     fn activate(&mut self, ty: &str) -> PyResult<()> {
         let kind = match self {
+            Self::Records(_) => return Err(unsupported("record arrays are immutable")),
             Self::Annotation => return Err(value_error("annotation has no array data")),
             Self::F64(_) => "float64",
             Self::F32(_) => "float32",
@@ -297,7 +300,7 @@ impl Storage {
             Self::I16(b) => bind!(b, I16),
             Self::U16(b) => bind!(b, U16),
             Self::U8(b) => bind!(b, U8),
-            Self::Annotation => unreachable!(),
+            Self::Records(_) | Self::Annotation => unreachable!(),
         };
         Ok(())
     }
@@ -357,11 +360,15 @@ impl Array {
             Storage::I16(b) => b.reshape_records(&self.dims, lanes),
             Storage::U16(b) => b.reshape_records(&self.dims, lanes),
             Storage::U8(b) => b.reshape_records(&self.dims, lanes),
+            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
     }
     fn reshaped(&self, dims: Vec<usize>) -> PyResult<Self> {
+        if matches!(&*self.data()?, Storage::Records(_)) {
+            return Err(unsupported("record arrays do not support views"));
+        }
         if dims != self.dims && !self.is_contiguous() {
             return Err(value_error("reshape requires a contiguous array"));
         }
@@ -399,6 +406,7 @@ impl Array {
             Storage::I16(b) => b.write(&typed::<i16>(data)?),
             Storage::U16(b) => b.write(&typed::<u16>(data)?),
             Storage::U8(b) => b.write(&typed::<u8>(data)?),
+            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
@@ -441,6 +449,7 @@ impl Array {
             Storage::I16(b) => read!(b),
             Storage::U16(b) => read!(b),
             Storage::U8(b) => read!(b),
+            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         };
         array.call_method1("reshape", (self.numpy_shape(py)?,))
@@ -583,6 +592,16 @@ impl Array {
             return Err(unsupported("automatic differentiation is unavailable"));
         }
         let target = device_name(device)?;
+        if let Some(class) = dtype {
+            if class.hasattr("__warp_columns__")? {
+                if shape.is_some() || ndim.is_some_and(|rank| rank != 1) || !copy {
+                    return Err(unsupported(
+                        "expected a copied, one-dimensional record sequence",
+                    ));
+                }
+                return Self::records(class, data, target);
+            }
+        }
         let mut ty = dtype_name(py, dtype)?;
         let dims = if let Some(shape) = shape {
             crate::shape(shape)?
@@ -646,6 +665,9 @@ impl Array {
     }
     #[getter]
     fn dtype<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        if let Some(class) = self.record_dtype(py)? {
+            return Ok(class);
+        }
         if width(&self.dtype_name) > 1 {
             py.import("warp")?.getattr(self.dtype_name.as_str())
         } else {
@@ -789,6 +811,7 @@ impl Array {
             Storage::I16(b) => b.fill(0),
             Storage::U16(b) => b.fill(0),
             Storage::U8(b) => b.fill(0),
+            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;
@@ -804,6 +827,7 @@ impl Array {
             Storage::I16(b) => b.fill(value.extract()?),
             Storage::U16(b) => b.fill(value.extract()?),
             Storage::U8(b) => b.fill(value.extract()?),
+            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;

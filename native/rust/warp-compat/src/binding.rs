@@ -48,7 +48,7 @@ pub(crate) struct Contract {
     block_dim: Option<usize>,
 }
 
-fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+pub(super) fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let py = arg.py();
     macro_rules! cast {
         ($t:ty) => {
@@ -102,6 +102,13 @@ impl Signature {
         let mut flat = Vec::with_capacity(self.fields.len());
         for field in self.fields {
             let mut value = args[field.position].clone();
+            if let [tag, member] = field.path {
+                if let Some(class) = tag.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                    let array = value.extract::<PyRef<'_, Array>>()?;
+                    flat.push(array.column(value.py(), class, member)?);
+                    continue;
+                }
+            }
             for &key in field.path {
                 value = value.getattr(key)?;
             }

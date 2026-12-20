@@ -433,6 +433,8 @@ impl Builder {
                     "sqrt" => Code::SQRT,
                     "floor" => Code::FLOOR,
                     "log" if x.shape.ty == "f64" => Code::LOG,
+                    "log2" if x.shape.ty == "f64" => Code::LOG2,
+                    "acos" if x.shape.ty == "f64" => Code::ACOS,
                     "exp" if x.shape.ty == "f64" => Code::EXP,
                     _ => return Err(format!("unsupported checked operation wp.{op}")),
                 };

@@ -82,6 +82,8 @@ struct Array {
 enum Value<'a> {
     Number(Number),
     Array(Array),
+    Table(&'a ast::StmtClassDef, BTreeMap<String, Array>),
+    Row(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Unbound(Shape, u32),
     Object(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Tuple(Vec<Self>),
@@ -103,7 +105,7 @@ impl<'a> Value<'a> {
         }
     }
     fn field(&self, key: &str) -> Result<Self> {
-        if let Self::Object(_, fields) = self {
+        if let Self::Object(_, fields) | Self::Row(_, fields) = self {
             if let Some(v) = fields.get(key) {
                 return Ok(v.clone());
             }
@@ -269,12 +271,17 @@ impl Builder {
                 self.copy(out, *x)?;
                 Value::Number(out)
             }
-            Value::Object(class, fields) => {
+            Value::Table(..) => return Err("record arrays cannot be rebound".into()),
+            Value::Row(class, fields) | Value::Object(class, fields) => {
                 let mut result = BTreeMap::new();
                 for (key, field) in fields {
                     result.insert(key.clone(), self.duplicate(field, false)?);
                 }
-                Value::Object(class, result)
+                if matches!(v, Value::Row(..)) {
+                    Value::Row(class, result)
+                } else {
+                    Value::Object(class, result)
+                }
             }
             Value::Tuple(items) => {
                 let mut result = vec![];
@@ -291,7 +298,8 @@ impl Builder {
     fn assign(&mut self, dst: &Value<'_>, src: &Value<'_>) -> Result<()> {
         match (dst, src) {
             (Value::Number(x), Value::Number(y)) => self.copy(*x, *y)?,
-            (Value::Object(a, fields), Value::Object(b, other))
+            (Value::Row(a, fields), Value::Row(b, other))
+            | (Value::Object(a, fields), Value::Object(b, other))
                 if std::ptr::eq(*a, *b) && fields.len() == other.len() =>
             {
                 for (key, v) in fields {
@@ -425,6 +433,7 @@ impl Builder {
         let mut bindings = String::new();
         let mut checks = String::new();
         let mut queried = HashSet::new();
+        let mut columns = HashMap::new();
         for inst in &self.instructions {
             if inst.code == Code::SIZE && inst.right == 0 {
                 queried.insert(inst.left as usize);
@@ -434,7 +443,20 @@ impl Builder {
             // A null optional argument behaves as a zero-length binding.
             // Every actual load, store and atomic in checked mode still
             // passes through per-axis bounds checks and staged commit.
-            if a.rank == 1 && a.width == 1 && queried.contains(&slot) {
+            if a.record_column().is_some() {
+                if layout.access != Access::Input {
+                    return Err("record arrays are read-only".into());
+                }
+                writeln!(
+                    checks,
+                    "let _size_{}=v_{}.ok_or(\"missing record column\")?.len();",
+                    a.name, a.name
+                )
+                .unwrap();
+                if let Some(first) = columns.insert(a.position, &a.name) {
+                    writeln!(checks, "if _size_{first}!=_size_{}{{return Err(\"record column lengths differ\".into())}}",a.name).unwrap();
+                }
+            } else if a.rank == 1 && a.width == 1 && queried.contains(&slot) {
                 a.layout = Layout::Optional;
             }
             let id = &a.name;
@@ -556,6 +578,15 @@ fn lower<'a>(
             }
             let vector = scope.locals[key].number()?;
             b.emit(Code::MOV, vector.base + index as u32, v.number()?.base, 0);
+        } else if let Some((_, field)) = a.record_column() {
+            let class = compiler.structures.get(key).ok_or("missing record type")?;
+            if !matches!(scope.locals.get(key), Some(Value::Table(..))) {
+                scope.local(key, Value::Table(class, BTreeMap::new()));
+            }
+            let Some(Value::Table(_, columns)) = scope.locals.get_mut(key) else {
+                return Err("missing record table".into());
+            };
+            columns.insert(field.to_string(), v.array()?);
         } else if let Some(path) = &a.field {
             scope
                 .locals

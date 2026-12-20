@@ -108,6 +108,14 @@ Use trusted projects for differential tests.
   records in the module namespace or use a Warp alias such as `wp.float64`.
   The bridge never evaluates annotation strings. Missing checked record
   arrays have zero extent. Any actual access aborts before output commit.
+* With checked translation, a one-dimensional `wp.array(dtype=Record)`
+  can contain up to 32 explicit FP32, FP64 or supported integer fields
+  through 32 bits. The host copies the supplied record sequence into
+  private typed columns. Indexing loads a read-only row. The generated
+  Rust API takes equal-length input columns in declaration order. Writes,
+  nested fields, aliased host storage and record views are rejected.
+  Scalar records expose `numpy_value()` in declaration order.
+  FP64 `wp.acos` uses half-angle reduction on accelerators.
 * Native snippets are never compiled. The intrinsic recognizer accepts a
   typed scalar identity, a no-argument integer or boolean literal and
   matching host branches of restricted CUDA preprocessor guards.

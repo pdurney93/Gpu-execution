@@ -2304,3 +2304,18 @@ Newton, terrain operators and coupled tests report whole workflow timing.
 Keep raw time, aggregate process CPU and contention estimates distinct.
 The new calibration guide covers device identity, overrides, cache reuse,
 application integration and search limits.
+
+### Numerical record arrays and dense hydraulic structures
+
+Support copied rank-one numerical records in the checked path. Preserve
+dtype and declaration order with immutable typed columns. Reject mixed
+records, out-of-range integers, unsupported field layouts, unequal
+column lengths and writes. Bad indices on graph replay leave outputs
+unchanged. Added FP64 acos with half-angle range reduction and checked
+log2. CPU and Mesa passed the boundary sweep and 40-kernel bridge checks.
+
+The dense leg of FloodWarp's shared-donor case rejected its excessive
+trial and reproduced the uninterrupted continuation after restart.
+The partially full circular link exercised acos. All 91 arrays and step
+records matched Warp CPU on Rust CPU and differed by at most 6.21e-25
+on Mesa. Final residual was 4.44e-16. Tile scheduling remains separate.

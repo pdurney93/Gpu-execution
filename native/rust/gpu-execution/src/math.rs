@@ -11,6 +11,10 @@ pub fn abs_i32(x: i32) -> i32 {
 }
 
 #[inline]
+pub fn acos64(x: f64) -> f64 {
+    x.acos()
+}
+#[inline]
 pub fn log64(x: f64) -> f64 {
     x.ln()
 }
@@ -37,6 +41,36 @@ mod expanded {
         let mut result = x;
         if x < 0i32 && x != i32::MIN {
             result = -x;
+        }
+        result
+    }
+
+    // Half-angle reduction avoids subtracting nearly equal angles
+    // near x = 1. After a second reduction about pi/4, |t| <= sqrt(2)-1.
+    // The first omitted term of atan(t) is at most |t|^45 / 45.
+    #[cube]
+    pub fn acos64(x: f64) -> f64 {
+        let a = x.abs();
+        let mut result = x;
+        if a > 1.0f64 {
+            result = f64::NAN;
+        }
+        if a <= 1.0f64 {
+            let mut t = ((1.0f64 - a) / (1.0f64 + a)).sqrt();
+            let mut offset = 0.0f64;
+            if t > 0.41421356237309505f64 {
+                t = (t - 1.0f64) / (t + 1.0f64);
+                offset = 0.7853981633974483f64;
+            }
+            let s = t * t;
+            let mut p = 0.0f64;
+            for i in 0..21 {
+                p = 1.0f64 / (43.0f64 - 2.0f64 * (i as f64)) - s * p;
+            }
+            result = 2.0f64 * (offset + (t - t * s * p));
+            if x < 0.0f64 {
+                result = 3.141592653589793f64 - result;
+            }
         }
         result
     }
@@ -185,6 +219,10 @@ mod expanded {
     }
 }
 
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod acos64 {
+    pub use super::expanded::acos64::*;
+}
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod log64 {
     pub use super::expanded::log64::*;

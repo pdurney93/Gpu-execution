@@ -310,6 +310,7 @@ fn adaptive_restart() {
         "full_swe_kernels",
         "fv1_cfl",
         "fv2_diagnostics",
+        "hancock_structures",
         "_swe_readback",
     ] {
         build.arg("--also").arg(package.join(format!("{name}.py")));
@@ -330,13 +331,16 @@ fn adaptive_restart() {
             paths.insert(0, extension.clone());
             ("WARP_TEST_PYTHON", target)
         };
-        let status = Command::new(env::var_os(python).unwrap())
-            .args(["-B", "-c", RESTART, selected, target])
-            .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", common::python_path(paths))
-            .current_dir(&output)
-            .status()
-            .unwrap();
-        assert!(status.success(), "restart scenarios failed on {target}");
+        let path = common::python_path(paths);
+        for source in [RESTART, include_str!("../../../tests/structure_links.py")] {
+            let status = Command::new(env::var_os(python).unwrap())
+                .args(["-B", "-c", source, selected, target])
+                .env("GPU_EXECUTION_DEVICE", selected)
+                .env("PYTHONPATH", &path)
+                .current_dir(&output)
+                .status()
+                .unwrap();
+            assert!(status.success(), "restart scenarios failed on {target}");
+        }
     }
 }

@@ -63,6 +63,9 @@ impl Array {
         steps: Vec<usize>,
         offset: usize,
     ) -> PyResult<Self> {
+        if matches!(&*self.data()?, Storage::Records(_)) {
+            return Err(unsupported("record arrays do not support views"));
+        }
         if matches!(&*self.data()?, Storage::Annotation) {
             return Err(value_error("a type annotation has no view"));
         }

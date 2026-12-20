@@ -1314,7 +1314,7 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
         assert!(translate(&changed, Some("1")).is_err(), "{changed}");
     }
 }
-fn record(source: &str) -> warp_import::Result<warp_import::Translation> {
+fn named_record(source: &str, kernel: &str) -> warp_import::Result<warp_import::Translation> {
     let report = warp_import::audit_modes(
         Path::new("tests/checked.rs"),
         source,
@@ -1323,7 +1323,10 @@ fn record(source: &str) -> warp_import::Result<warp_import::Translation> {
         Some("0"),
         Some("1"),
     )?;
-    warp_import::select(report.findings, "group_channels")
+    warp_import::select(report.findings, kernel)
+}
+fn record(source: &str) -> warp_import::Result<warp_import::Translation> {
+    named_record(source, "group_channels")
 }
 
 #[test]
@@ -1383,7 +1386,7 @@ fn dynamic_records_and_rollback() {
     fs::write(
         &script,
         format!(
-            "{SOURCE}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"
+            "{SOURCE}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}\n{COLUMNS}\n{CHECK_COLUMNS}"
         ),
     )
     .unwrap();
@@ -1411,4 +1414,91 @@ fn dynamic_records_and_rollback() {
         .unwrap();
     assert!(status.success());
     fs::remove_dir_all(dir).unwrap();
+}
+const COLUMNS: &str = r#"
+@wp.struct
+class Coefficient:
+    index: int
+    weight: wp.float64
+    factor: wp.float32
+
+@wp.kernel
+def read_coefficients(rows:wp.array(dtype=Coefficient),order:wp.array(dtype=int),output:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    row=rows[order[i]]
+    output[i]=wp.acos(row.weight)+wp.log2(wp.float64(row.factor))+wp.float64(row.index+rows.shape[0])
+"#;
+const CHECK_COLUMNS: &str = r#"
+first=Coefficient()
+first.index=-2
+first.weight=0.5
+first.factor=2.0
+assert first.numpy_value()==(-2,0.5,2.)
+second=Coefficient()
+second.index=5
+second.weight=-0.125
+second.factor=0.25
+rows=wp.array([first,second],dtype=Coefficient)
+assert rows.dtype is Coefficient and rows.shape==(2,)
+order=wp.array([1,0,1],dtype=int)
+output=wp.zeros(3,dtype=wp.float64)
+first.weight=1.
+with wp.ScopedCapture() as table_plan:
+    wp.launch(read_coefficients,3,inputs=[rows,order,output])
+wp.capture_launch(table_plan.graph)
+expected=np.array([np.arccos(-.125)+5.,np.arccos(.5)+1.,np.arccos(-.125)+5.])
+np.testing.assert_allclose(output.numpy(),expected,rtol=2.e-15,atol=0.)
+original=output.numpy().copy()
+order.assign(np.array([0,1,2],np.int32))
+try:
+    wp.capture_launch(table_plan.graph)
+    raise AssertionError("accepted invalid record index")
+except (RuntimeError,ValueError):
+    pass
+np.testing.assert_array_equal(output.numpy(),original)
+bad=Coefficient()
+bad.index=1<<32
+for invalid in ([first,1],[None],[bad]):
+    try:
+        wp.array(invalid,dtype=Coefficient)
+        raise AssertionError("accepted mixed record types")
+    except (TypeError,ValueError,OverflowError):
+        pass
+"#;
+
+#[test]
+fn numerical_record_columns_require_immutable_cells_and_fixed_scalar_types() {
+    let kernel = named_record(COLUMNS, "read_coefficients").unwrap();
+    assert!(kernel.checked && !kernel.ordered);
+    let inputs: Vec<_> = kernel
+        .arguments
+        .iter()
+        .filter_map(warp_import::Argument::record_column)
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            ("Coefficient", "index"),
+            ("Coefficient", "weight"),
+            ("Coefficient", "factor")
+        ]
+    );
+    for (a, b) in [
+        (
+            "row=rows[order[i]]",
+            "row=rows[order[i]]\n    row.weight=wp.float64(1.)",
+        ),
+        ("row=rows[order[i]]", "row=rows[order[i]]\n    rows[0]=row"),
+        ("weight: wp.float64", "weight: wp.array(dtype=wp.float64)"),
+        ("weight: wp.float64", "weight: wp.vec2d"),
+        (
+            "wp.array(dtype=Coefficient)",
+            "wp.array2d(dtype=Coefficient)",
+        ),
+        ("factor: wp.float32", "weight: wp.float32"),
+    ] {
+        let changed = COLUMNS.replace(a, b);
+        assert_ne!(changed, COLUMNS);
+        assert!(named_record(&changed, "read_coefficients").is_err(), "{b}");
+    }
 }
