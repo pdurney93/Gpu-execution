@@ -186,6 +186,7 @@ impl Builder {
         let ty = x.shape.ty;
         if !matches!(ty, "f64" | "f32")
             || ty != y.shape.ty
+            || rows.checked_mul(cols).is_none_or(|n| n > 255)
             || rows * inner != x.shape.len()
             || cols * inner != y.shape.len()
         {

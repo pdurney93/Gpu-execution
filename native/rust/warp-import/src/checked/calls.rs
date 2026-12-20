@@ -6,6 +6,11 @@ use super::*;
 fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Option<Ty>) -> bool {
     match input {
         Value::Number(n) => {
+            if let Some(key) = qualified(annotation) {
+                if let Some(&(rows, cols, ty)) = module.local_shapes.get(&key) {
+                    return n.shape == Shape { rows, cols, ty };
+                }
+            }
             if warp(annotation) == Some("mat33d") {
                 return n.shape
                     == Shape {
@@ -285,7 +290,9 @@ impl Builder {
             }
             return self.object(class, m);
         }
-        let shape = if let Some(&(n, ty)) = s.module.constructors.get(&name) {
+        let shape = if let Some(&(rows, cols, ty)) = s.module.local_shapes.get(&name) {
+            Some(Shape { rows, cols, ty })
+        } else if let Some(&(n, ty)) = s.module.constructors.get(&name) {
             Some(Shape::vector(ty, n as u32))
         } else if warp(&c.func) == Some("mat33d") {
             Some(Shape {

@@ -2139,3 +2139,19 @@ the dynamic bridge and rollback tests passed, including high-bit words
 and 137 reversed indices. A source scan gained seven RichardsWarp
 translations (339/365), including coarse relations and the transpose.
 That count does not establish full solver execution.
+
+### RichardsWarp rolling terrain and multilevel actions
+
+Lower checked comparison chains with single evaluation and short circuiting.
+Bound private vectors and matrices by the 255-component instruction
+encoding. Keep the 32-lane public array bound. Empty one-dimensional
+int64 arrays can guard dead instrumentation paths. Enforce the empty
+binding on every call and reject actual int64 loads in this specialization.
+Tested a nonempty counter above 2^60 and invalid local rows without writes.
+
+The dev scan now translates 343/365 RichardsWarp kernels. Its original
+rolling terrain test passed independent Galerkin and vertical block
+checks. All three level matrices and all three vertical solutions matched
+Warp CPU exactly on Rust CPU and Mesa. The trace had nine standard and
+nine checked definitions. The two flux stages require empty search
+counters. This small heterogeneous case is a correctness check only.

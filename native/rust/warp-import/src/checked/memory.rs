@@ -187,6 +187,21 @@ impl Builder {
                 if write && qualified(&sub.value).is_none() {
                     return Err("cannot mutate a temporary component".into());
                 }
+                if let [row] = indices.as_slice() {
+                    if v.shape.cols > 1 && !write {
+                        let cols = v.shape.cols;
+                        let stride = self.int(cols as i32);
+                        let base = self.calc(Code::I_MUL, *row, stride)?;
+                        let out = self.alloc(Shape::vector(v.shape.ty, cols));
+                        let range = execution_ir::lanes(v.base, v.shape.len())?;
+                        for column in 0..cols {
+                            let k = self.int(column as i32);
+                            let at = self.calc(Code::I_ADD, base, k)?;
+                            self.emit(Code::LANE_GET, out.base + column, range, at.base);
+                        }
+                        return Ok(Place::Local(Value::Number(out)));
+                    }
+                }
                 Ok(Place::Lane(v, self.lane(v, &indices)?))
             }
             _ => Err("invalid subscript".into()),
@@ -201,6 +216,16 @@ impl Builder {
             if attr.attr.as_str() == "shape" {
                 let a = self.expr(s, &attr.value)?.array()?;
                 let index = symbols::integer(&sub.slice).ok_or("expected literal shape axis")?;
+                // A shape-only specialization can remove an unreachable
+                // wide-integer branch. The generated entry checks this
+                // condition on every binding, before any staged writes.
+                if a.ty == "i64" && a.rank == 1 && a.width == 1 && index == 0 {
+                    if self.empty.is_some_and(|other| other != a.slot) {
+                        return Err("multiple empty int64 specializations are unsupported".into());
+                    }
+                    self.empty = Some(a.slot);
+                    return Ok(Value::Number(self.int(0)));
+                }
                 return Ok(Value::Number(self.size(a, index as u32)?));
             }
         }

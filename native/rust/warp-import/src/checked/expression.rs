@@ -134,10 +134,30 @@ impl Builder {
                 let y = self.expr(s, &v.right)?.number()?;
                 self.binary(v.op, x, y)?
             }
-            Expr::Compare(v) if v.ops.len() == 1 => {
-                let x = self.expr(s, &v.left)?.number()?;
-                let y = self.expr(s, &v.comparators[0])?.number()?;
-                self.compare(v.ops[0], x, y)?
+            Expr::Compare(v) if !v.ops.is_empty() && v.ops.len() == v.comparators.len() => {
+                let mut left = self.expr(s, &v.left)?.number()?;
+                if v.ops.len() == 1 {
+                    let right = self.expr(s, &v.comparators[0])?.number()?;
+                    self.compare(v.ops[0], left, right)?
+                } else {
+                    // Each intermediate operand is evaluated once and an
+                    // earlier false comparison protects a later subscript.
+                    let result = self.scalar("bool");
+                    let mut exits = vec![];
+                    for (i, (op, operand)) in v.ops.iter().zip(&v.comparators).enumerate() {
+                        let right = self.expr(s, operand)?.number()?;
+                        let flag = self.compare(*op, left, right)?;
+                        self.copy(result, flag)?;
+                        if i + 1 < v.ops.len() {
+                            exits.push(self.jump(Code::BRANCH_ZERO, result.base));
+                        }
+                        left = right;
+                    }
+                    for pc in exits {
+                        self.patch(pc);
+                    }
+                    result
+                }
             }
             Expr::Tuple(t) => {
                 let mut items = vec![];

@@ -310,6 +310,7 @@ impl Imports {
                     for key in foreign
                         .types
                         .keys()
+                        .chain(foreign.local_shapes.keys())
                         .chain(foreign.constants.keys())
                         .chain(foreign.imported.keys())
                         .chain(foreign.registrations.keys())
@@ -327,6 +328,9 @@ impl Imports {
                     }
                     if let Some(v) = foreign.types.get(&original) {
                         table.types.entry(bound.clone()).or_insert(*v);
+                    }
+                    if let Some(v) = foreign.local_shapes.get(&original) {
+                        table.local_shapes.entry(bound.clone()).or_insert(*v);
                     }
                     if let Some(v) = foreign.constants.get(&original) {
                         table.constants.entry(bound.clone()).or_insert(*v);

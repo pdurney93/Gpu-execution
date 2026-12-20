@@ -9,6 +9,7 @@ pub(super) struct Symbols<'a> {
     pub registrations: HashMap<String, registrations::Registration<'a>>,
     pub types: Aliases,
     pub constructors: HashMap<String, (usize, Ty)>,
+    pub local_shapes: HashMap<String, (u32, u32, Ty)>,
     pub imported: HashMap<String, (usize, String)>,
     pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
@@ -215,11 +216,57 @@ fn vector_type<'a>(
     }
     let count = usize::try_from(n?).ok()?;
     let t = ty?;
-    if !(2..=values::LOCAL_LIMIT).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
+    if !(2..=255).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
         return None;
     }
     Some((count, t, dimension))
 }
+// These are register ranges, not array ABI widths. The checked
+// instruction format reserves eight bits for the local component count.
+fn local_matrix(
+    expr: &Expr,
+    integers: &HashMap<String, i32>,
+    alias: Option<Ty>,
+    scope: &Aliases,
+) -> Option<(u32, u32, Ty)> {
+    let Expr::Call(c) = expr else { return None };
+    if !matches!(
+        qualified(&c.func).as_deref(),
+        Some("wp.types.matrix" | "warp.types.matrix")
+    ) || !c.args.is_empty()
+        || c.keywords.len() != 2
+    {
+        return None;
+    }
+    let mut axes = None;
+    let mut dtype_name = None;
+    for kw in &c.keywords {
+        match kw.arg.as_deref()? {
+            "shape" => {
+                let Expr::Tuple(shape) = &kw.value else {
+                    return None;
+                };
+                let [rows, cols] = shape.elts.as_slice() else {
+                    return None;
+                };
+                axes = Some((
+                    u32::try_from(module_integer(rows, integers)?).ok()?,
+                    u32::try_from(module_integer(cols, integers)?).ok()?,
+                ));
+            }
+            "dtype" => dtype_name = dtype(&kw.value, alias, scope).ok(),
+            _ => return None,
+        }
+    }
+    let (rows, cols) = axes?;
+    let ty = dtype_name?;
+    if rows < 2 || cols < 2 || rows.checked_mul(cols)? > 255 || !matches!(ty, "i32" | "f32" | "f64")
+    {
+        return None;
+    }
+    Some((rows, cols, ty))
+}
+
 impl<'a> Symbols<'a> {
     pub fn collect(
         body: &'a [Stmt],
@@ -287,13 +334,26 @@ impl<'a> Symbols<'a> {
                     dimensions.remove(id);
                     let expr = value(&a.value);
                     table.constructors.remove(id);
+                    table.local_shapes.remove(id);
+                    if effects.stable(id) {
+                        if let Some(shape) = local_matrix(expr, &dimensions, alias, &table.types) {
+                            table.local_shapes.insert(id.into(), shape);
+                            continue;
+                        }
+                    }
                     if let Some((width, ty, dimension)) =
                         vector_type(expr, &dimensions, alias, &table.types)
                     {
                         if let Some(name) = dimension {
                             integers.insert(name.to_string(), width as i32);
                         }
-                        table.constructors.insert(id.to_owned(), (width, ty));
+                        if width <= values::LOCAL_LIMIT {
+                            table.constructors.insert(id.to_owned(), (width, ty));
+                        } else if effects.stable(id) {
+                            table
+                                .local_shapes
+                                .insert(id.to_owned(), (width as u32, 1, ty));
+                        }
                         continue;
                     }
                     if let Ok(annotation) = parameter(expr, alias, &table.types) {

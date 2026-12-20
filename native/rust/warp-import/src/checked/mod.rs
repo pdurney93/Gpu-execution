@@ -180,6 +180,7 @@ struct Builder {
     pool: BTreeMap<u64, u32>,
     storage: Vec<Storage>,
     loaded: HashSet<u32>,
+    empty: Option<u32>,
     next: u32,
     depth: u32,
     alias: Option<Ty>,
@@ -376,15 +377,27 @@ impl Builder {
             .zip(std::mem::take(&mut self.storage))
             .enumerate()
         {
-            if arg.field.is_some() && !live.contains(&(i as u32)) {
+            let restricted = self.empty == Some(i as u32);
+            let used = live.contains(&(i as u32));
+            if arg.field.is_some() && !used && !restricted {
                 continue;
             }
-            if arg.ty == "i64" {
+            if arg.ty == "i64" && (!restricted || used || spec.access != Access::Input) {
                 return Err("live int64 array requires exact int64 registers".into());
             }
             remap[i] = args.len() as u32;
             args.push(arg);
-            self.storage.push(spec);
+            if restricted {
+                // Keep the argument and alias slots aligned. No operation
+                // can read from this entry, even if it is null.
+                self.storage.push(Storage {
+                    rank: 0,
+                    width: 1,
+                    access: Access::Input,
+                });
+            } else {
+                self.storage.push(spec);
+            }
         }
         for _ in 1..self.rank {
             remap.push(self.storage.len() as u32);
@@ -410,6 +423,7 @@ impl Builder {
             &self.storage,
         )?;
         let mut bindings = String::new();
+        let mut checks = String::new();
         let mut queried = HashSet::new();
         for inst in &self.instructions {
             if inst.code == Code::SIZE && inst.right == 0 {
@@ -425,6 +439,18 @@ impl Builder {
             }
             let id = &a.name;
             a.writable = layout.access != Access::Input;
+            if a.ty == "i64" {
+                a.layout = Layout::Optional;
+                let failure =
+                    format!("checked specialization requires an empty int64 array for {id}");
+                writeln!(
+                    checks,
+                    "v_{id}.ok_or({failure:?})?.check(device,0,true,{failure:?})?;"
+                )
+                .unwrap();
+                bindings.push_str("gpu_execution::checked::Binding::Scalar(0.0),");
+                continue;
+            }
             let binding = match layout.access {
                 Access::Input if !a.array && a.ty == "bool" => {
                     format!("Scalar(v_{id} as u8 as f64)")
@@ -478,7 +504,7 @@ impl Builder {
             }
         }
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\nstatic PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
@@ -546,6 +572,12 @@ fn lower<'a>(
     b.link_returns(scope.routines)?;
     b.prune(&mut args)?;
     let rust = b.render(&name, &mut args)?;
+    let mut requires_empty = None;
+    for arg in &args {
+        if arg.ty == "i64" {
+            requires_empty = Some(arg.name.clone());
+        }
+    }
     Ok(Translation {
         parameters,
         single: false,
@@ -553,7 +585,7 @@ fn lower<'a>(
         checked: true,
         aliases: vec![],
         indirect: false,
-        requires_empty: None,
+        requires_empty,
         float32: None,
         generic: compiler.generic,
         arity: f.args.args.len(),

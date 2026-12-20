@@ -181,6 +181,39 @@ def process(s:State,data:wp.array(dtype=wp.vec3d),start:int):
             s.table[at,1]=wp.cross(q,data[i])
         wp.atomic_add(s.visits,0,v.count)
 
+_ROWS = 36
+LocalTable = wp.types.matrix(shape=(_ROWS,4),dtype=wp.float64)
+LocalIndices = wp.types.vector(length=_ROWS,dtype=wp.int32)
+
+@wp.kernel
+def table_rows(input_ids:wp.array(dtype=int),output:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    tab=LocalTable(wp.float64(0.))
+    active=LocalIndices(0)
+    j=input_ids[i]
+    value=wp.float64(-1.)
+    # An invalid negative index must not reach the third operand.
+    if 0<=j<active[j]+_ROWS:
+        tab[j,3]=wp.float64(j+1)
+        v=tab[j]
+        value=v[3]
+    output[i]=value
+
+@wp.struct
+class Counters:
+    counts:wp.array(dtype=wp.int64)
+
+@wp.func
+def observe(c:Counters,i:int):
+    if c.counts.shape[0]!=0:
+        wp.atomic_add(c.counts,i%c.counts.shape[0],wp.int64(1))
+
+@wp.kernel
+def optional_counts(c:Counters,rows:wp.array(dtype=int),out:wp.array(dtype=int)):
+    i=wp.tid()
+    out[rows[i]]=i
+    observe(c,i)
+
 @wp.func
 def unpack(word:wp.uint32):
     return int(word >> wp.uint32(28)), int(word & wp.uint32(268435455))
@@ -1127,6 +1160,35 @@ np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127]
 assert alias_values.execution_mode=="checked_parallel"
 array=wp.zeros(n,dtype=wp.float64)
 rev=wp.array(np.arange(n,dtype=np.int32)[::-1].copy(),dtype=wp.int32)
+table_output=wp.zeros(3,dtype=wp.float64)
+table_indices=wp.array([-1,0,35],dtype=wp.int32)
+wp.launch(table_rows,3,inputs=[table_indices,table_output])
+np.testing.assert_array_equal(table_output.numpy(),[-1.,1.,36.])
+table_indices.assign(np.array([1,36,2],dtype=np.int32))
+try:
+    wp.launch(table_rows,3,inputs=[table_indices,table_output])
+    raise AssertionError("out-of-range local index")
+except (ValueError,RuntimeError) as exc:
+    assert "index" in str(exc),exc
+np.testing.assert_array_equal(table_output.numpy(),[-1.,1.,36.])
+counts=Counters()
+counts.counts=wp.empty(0,dtype=wp.int64)
+destination=wp.zeros(n,dtype=int)
+wp.launch(optional_counts,n,inputs=[counts,rev,destination])
+np.testing.assert_array_equal(destination.numpy(),np.arange(n)[::-1])
+counts.counts=wp.array(np.array([2**60+1],dtype=np.int64),dtype=wp.int64)
+destination.fill_(-1)
+if optional_counts.requires_empty:
+    try:
+        wp.launch(optional_counts,n,inputs=[counts,rev,destination])
+        raise AssertionError("nonempty wide integer binding accepted")
+    except (ValueError,RuntimeError) as exc:
+        assert "empty int64" in str(exc),exc
+    np.testing.assert_array_equal(destination.numpy(),-1)
+    np.testing.assert_array_equal(counts.counts.numpy(),[2**60+1])
+else:
+    wp.launch(optional_counts,n,inputs=[counts,rev,destination])
+    np.testing.assert_array_equal(counts.counts.numpy(),[2**60+1+n])
 original=np.arange(n,dtype=np.uint32)*np.uint32(268435457)
 words=wp.array(original,dtype=wp.uint32)
 high=wp.zeros(n,dtype=wp.int32)
