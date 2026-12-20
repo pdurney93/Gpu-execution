@@ -125,13 +125,59 @@ enum Storage {
 
 #[pyclass(name = "array", unsendable)]
 struct Array {
+    host_view: std::cell::OnceCell<Py<PyAny>>,
     storage: Storage,
     dims: Vec<usize>,
     dtype_name: String,
     target: String,
 }
 
+fn view_error(_: Py<PyAny>) -> PyErr {
+    value_error("host view already initialized")
+}
 impl Array {
+    // NumPy owns a safe mirror once a CPU view escapes. Reconcile only those
+    // buffers at the Python boundary. GPU numpy() is an explicit snapshot.
+    fn import_view(&mut self, py: Python<'_>) -> PyResult<()> {
+        let Some(view) = self.host_view.get() else {
+            return Ok(());
+        };
+        let data = view
+            .bind(py)
+            .call_method0("ravel")?
+            .call_method0("tolist")?;
+        match &mut self.storage {
+            Storage::F64(b) => b.write(&data.extract::<Vec<f64>>()?),
+            Storage::F32(b) => b.write(&data.extract::<Vec<f32>>()?),
+            Storage::I32(b) => b.write(&data.extract::<Vec<i32>>()?),
+            Storage::U32(b) => b.write(&data.extract::<Vec<u32>>()?),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        }
+        .map_err(value_error)
+    }
+    fn export_view(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(view) = self.host_view.get() {
+            py.import("numpy")?
+                .call_method1("copyto", (view.bind(py), self.snapshot(py)?))?;
+        }
+        Ok(())
+    }
+    fn snapshot<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        let numpy = py.import("numpy")?.getattr("array")?;
+        macro_rules! read {
+            ($buf:expr) => {
+                numpy.call1(($buf.read().map_err(value_error)?, &self.dtype_name))?
+            };
+        }
+        let array = match &self.storage {
+            Storage::F64(b) => read!(b),
+            Storage::F32(b) => read!(b),
+            Storage::I32(b) => read!(b),
+            Storage::U32(b) => read!(b),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        };
+        array.call_method1("reshape", (self.shape(py)?,))
+    }
     #[allow(dead_code)]
     fn check(&self, dims: &[usize]) -> PyResult<()> {
         let prefix = dims.len() == 1 && self.dims.len() == 1 && self.dims[0] >= dims[0];
@@ -186,6 +232,7 @@ impl Array {
             _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
         };
         Ok(Self {
+            host_view: Default::default(),
             storage,
             dims,
             dtype_name: ty,
@@ -222,6 +269,7 @@ impl Array {
             crate::shape(&a.getattr("shape")?)?
         } else {
             return Ok(Self {
+                host_view: Default::default(),
                 storage: Storage::Annotation,
                 dims: vec![0; ndim.unwrap_or(1)],
                 dtype_name: ty,
@@ -264,22 +312,17 @@ impl Array {
         self.dims[0]
     }
     fn numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        let numpy = py.import("numpy")?.getattr("array")?;
-        macro_rules! read {
-            ($buf:expr) => {
-                numpy.call1(($buf.read().map_err(value_error)?, &self.dtype_name))?
-            };
+        if self.target != "cpu" {
+            return self.snapshot(py);
         }
-        let array = match &self.storage {
-            Storage::F64(b) => read!(b),
-            Storage::F32(b) => read!(b),
-            Storage::I32(b) => read!(b),
-            Storage::U32(b) => read!(b),
-            Storage::Annotation => return Err(value_error("annotation has no array data")),
-        };
-        array.call_method1("reshape", (self.shape(py)?,))
+        if let Some(v) = self.host_view.get() {
+            return Ok(v.bind(py).clone());
+        }
+        let v = self.snapshot(py)?;
+        self.host_view.set(v.clone().unbind()).map_err(view_error)?;
+        Ok(v)
     }
-    fn zero_(&mut self) -> PyResult<()> {
+    fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
         match &mut self.storage {
             Storage::F64(b) => b.write(&vec![0.; b.len()]),
             Storage::F32(b) => b.write(&vec![0.; b.len()]),
@@ -287,7 +330,8 @@ impl Array {
             Storage::U32(b) => b.write(&vec![0; b.len()]),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
-        .map_err(value_error)
+        .map_err(value_error)?;
+        self.export_view(py)
     }
     fn fill_(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
         match &mut self.storage {
@@ -297,11 +341,12 @@ impl Array {
             Storage::U32(b) => b.write(&vec![value.extract()?; b.len()]),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
-        .map_err(value_error)
+        .map_err(value_error)?;
+        self.export_view(value.py())
     }
     fn assign(&mut self, py: Python<'_>, src: &Bound<'_, PyAny>) -> PyResult<()> {
-        if let Ok(src) = src.extract::<PyRef<'_, Array>>() {
-            return copy(self, &src, 0, 0, None);
+        if let Ok(mut src) = src.extract::<PyRefMut<'_, Array>>() {
+            return copy(py, self, &mut src, 0, 0, None);
         }
         let new = Self::allocate(
             py,
@@ -311,7 +356,7 @@ impl Array {
             Some(src),
         )?;
         self.storage = new.storage;
-        Ok(())
+        self.export_view(py)
     }
 }
 
@@ -337,8 +382,9 @@ fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
 }
 #[pyfunction(signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
 fn copy(
+    py: Python<'_>,
     dest: &mut Array,
-    src: &Array,
+    src: &mut Array,
     dest_offset: usize,
     src_offset: usize,
     count: Option<usize>,
@@ -366,13 +412,18 @@ fn copy(
         output[d..d + n].copy_from_slice(&input[s..s + n]);
         dest.write(&output).map_err(value_error)
     }
+    src.import_view(py)?;
+    if n != dest.size() {
+        dest.import_view(py)?;
+    }
     match (&mut dest.storage, &src.storage) {
         (Storage::F64(d), Storage::F64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::F32(d), Storage::F32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U32(d), Storage::U32(s)) => transfer(d, s, dest_offset, src_offset, n),
         _ => Err(value_error("copy dtype mismatch")),
-    }
+    }?;
+    dest.export_view(py)
 }
 
 // One Warp array may bind both a read-only parameter and the output of
@@ -391,9 +442,9 @@ fn snapshot_aliases<'py>(
             if outputs.contains(&i) {
                 return Err(value_error("two writable arguments alias"));
             }
-            let src = value.extract::<PyRef<'_, Array>>()?;
+            let mut src = value.extract::<PyRefMut<'_, Array>>()?;
             let mut temp = zeros_like(value.py(), &src)?;
-            copy(&mut temp, &src, 0, 0, None)?;
+            copy(value.py(), &mut temp, &mut src, 0, 0, None)?;
             bound[i] = Bound::new(value.py(), temp)?.into_any();
         }
     }
@@ -509,7 +560,18 @@ fn launch(
         device_name(device)?
     };
     let selected = open(&target)?;
-    dispatch(*id, &selected, &dims, &args)
+    for arg in &args {
+        if let Ok(mut array) = arg.extract::<PyRefMut<'_, Array>>() {
+            array.import_view(dim.py())?;
+        }
+    }
+    dispatch(*id, &selected, &dims, &args)?;
+    for arg in &args {
+        if let Ok(array) = arg.extract::<PyRef<'_, Array>>() {
+            array.export_view(dim.py())?;
+        }
+    }
+    Ok(())
 }
 
 #[pyfunction(signature=(device=None))]

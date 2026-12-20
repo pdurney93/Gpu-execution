@@ -52,7 +52,7 @@ fn scan_is_independent_and_never_evaluates_host_code() {
 fn reject_types_races_mutable_controls_and_unsupported_atomics() {
     for body in [
         "a[i] = a[i + 1]",
-        "a[0] = a[0] + wp.float64(1.0)",
+        "a[i] = a[0] + wp.float64(1.0)",
         "wp.atomic_add(a, i, wp.float64(1.0))",
         "a[i] = arbitrary(a[i])",
         "a[i] = a[i] + 1",

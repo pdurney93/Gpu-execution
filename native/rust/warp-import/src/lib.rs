@@ -359,6 +359,10 @@ impl Compiler<'_> {
                     "a reduction target cannot be read or indexed in the same kernel".into(),
                 );
             }
+            // One invocation can safely update a scalar it has just read.
+            if self.single && arg.writable && !reduction {
+                arg.uniform = false;
+            }
             if arg.uniform && (self.indexed.contains(&arg.name) || arg.writable) {
                 return Err("a control array cannot also be indexed by thread".into());
             }

@@ -231,9 +231,15 @@ impl Compiler<'_> {
                 }
             }
             Expr::Compare(c) if c.ops.len() == 1 => {
-                let (left, t) = self.expr(&c.left)?;
-                let (right, u) = self.expr(&c.comparators[0])?;
-                if t != u {
+                let (mut left, t) = self.expr(&c.left)?;
+                let (mut right, u) = self.expr(&c.comparators[0])?;
+                // Warp comparisons accept an untyped floating point literal.
+                // Extend the narrower operand for the comparison only.
+                if t == "f64" && u == "f32" {
+                    right = format!("({right} as f64)");
+                } else if u == "f64" && t == "f32" {
+                    left = format!("({left} as f64)");
+                } else if t != u {
                     return Err("comparison requires matching types".into());
                 }
                 let op = match c.ops[0] {
@@ -286,14 +292,19 @@ impl Compiler<'_> {
                     ));
                 }
                 match (warp(&c.func), c.args.as_slice()) {
-                    (Some("isfinite"), [x]) => {
+                    (Some(predicate @ ("isfinite" | "isnan" | "isinf")), [x]) => {
                         let (v, t) = self.expr(x)?;
                         let max = match t {
                             "f32" => "3.4028235e38f32",
                             "f64" => "1.7976931348623157e308f64",
                             _ => return Err("expected floating point argument".into()),
                         };
-                        Ok((format!("(({v}).abs() <= {max})"), "bool"))
+                        let test = match predicate {
+                            "isnan" => format!("({v}).is_nan()"),
+                            "isinf" => format!("(({v}).abs() > {max})"),
+                            _ => format!("(({v}).abs() <= {max})"),
+                        };
+                        Ok((test, "bool"))
                     }
                     (Some(method @ ("sqrt" | "abs")), [x]) => {
                         let (v, t) = self.expr(x)?;
@@ -308,7 +319,7 @@ impl Compiler<'_> {
                         if t != u || t == "bool" {
                             return Err("matching numeric operands required".into());
                         }
-                        Ok((format!("({a}).{method}({b})"), t))
+                        Ok((format!("{t}::{method}({a},{b})"), t))
                     }
                     _ => Err(format!(
                         "unsupported call {}",

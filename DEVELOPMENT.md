@@ -32,3 +32,35 @@ are reported separately from ordinary top-level declarations. Dynamic Python
 can register more functions at runtime. Static detection cannot enumerate every
 possible specialization. Null denotes unmeasured evidence. Compiling the
 entire generated crate does not prove device dispatch or numerical agreement.
+
+## First automatically translated model
+
+Inventory commit `92d329b` counts 463, 365, 529 and 31 production kernels
+respectively (1,388 total). These include two nested and 16 custom definitions.
+215 compiled in four CPU crates. The initial inventory reported two host-only
+parse errors for Python 3.14 exception lists. The updated inventory handles
+simple bare name lists without modifying the source.
+
+After adding floating classification, comparison promotion, scalar read/write
+and vector declarations, the PCG iteration count matched but maximum head
+error was 0.87446 m. A writable NumPy CPU staging view was losing recharge.
+The bridge now reconciles escaped CPU views at operation boundaries.
+The unmodified PCG model then ran through ten distinct automatic translations.
+Both Rust CPU and Mesa lavapipe Vulkan converged at iteration 39 with
+maximum absolute head error 1.71e-13 m, RMS 6.23e-14 m and relative L2
+3.89e-16. The maximum difference over the full residual history was
+2.73e-12. The timing harness retains the model's tolerance and also requires
+the same iteration count and a close match to the reference fields.
+
+Set `DARCYWARP_ROOT` to the trusted checkout, `WARP_REFERENCE_PYTHON` to a
+Python executable with Warp 1.17 and `WARP_TEST_PYTHON` to one with model
+dependencies. Both must have NumPy. Run on Linux from this repository.
+
+```bash
+DW_TEST_DEVICE=vulkan-software WARP_RESULTS=outputs/pcg \
+  cargo test --locked --release -p warp-import --test production -- --ignored --nocapture
+```
+
+The test writes reference and converted JSON, launch counts, timings, error
+metrics, the reference state and a project-specific extension into the output
+directory. Keep outputs local. Select cpu or arc for the other test targets.

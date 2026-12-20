@@ -37,6 +37,19 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+stage=wp.zeros((2,2),dtype=wp.float64,device="cpu")
+view=stage.numpy()
+view[:]=[[1.,2.],[3.,4.]]
+copied=wp.zeros((2,2),dtype=wp.float64)
+wp.copy(copied,stage)
+np.testing.assert_array_equal(copied.numpy(),view)
+stage.zero_()
+np.testing.assert_array_equal(view,np.zeros((2,2)))
+stage.fill_(2.)
+np.testing.assert_array_equal(view,np.full((2,2),2.))
+wp.copy(stage,copied)
+np.testing.assert_array_equal(view,[[1.,2.],[3.,4.]])
+assert wp.types.vector(3,wp.float64).itemsize==24
 try:
     wp.launch(scatter,dim=1,inputs=[])
 except NotImplementedError as err:

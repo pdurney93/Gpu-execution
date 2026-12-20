@@ -4,7 +4,7 @@ mod inventory;
 use std::{env, fs, path::Path, process::Command};
 use warp_import::{audit_with, sources, translate, Result};
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -101,7 +101,7 @@ rocm = ["gpu-execution/rocm"]
     Ok(())
 }
 
-fn build(root: &Path, out: &Path, feature: &str) -> Result<()> {
+fn build(root: &Path, out: &Path, feature: &str, release: bool) -> Result<()> {
     let features = match feature {
         "cpu" => "python".into(),
         "vulkan" | "cuda" | "rocm" => format!("python,{feature}"),
@@ -109,9 +109,14 @@ fn build(root: &Path, out: &Path, feature: &str) -> Result<()> {
     };
     let source = root.canonicalize().map_err(|e| e.to_string())?;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../warp-compat/Cargo.toml");
-    let output = Command::new("cargo")
+    let mut command = Command::new("cargo");
+    command.arg("build");
+    if release {
+        command.arg("--release");
+    }
+    let output = command
         .env("WARP_SOURCES", source)
-        .args(["build", "--locked", "--manifest-path"])
+        .args(["--locked", "--manifest-path"])
         .arg(manifest)
         .args([
             "--message-format=json-render-diagnostics",
@@ -176,8 +181,14 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        ("build", [root, out]) => build(Path::new(root), Path::new(out), "cpu"),
-        ("build", [root, out, feature]) => build(Path::new(root), Path::new(out), feature),
+        ("build", [root, out]) => build(Path::new(root), Path::new(out), "cpu", false),
+        ("build", [root, out, flag]) if flag == "--release" => {
+            build(Path::new(root), Path::new(out), "cpu", true)
+        }
+        ("build", [root, out, feature]) => build(Path::new(root), Path::new(out), feature, false),
+        ("build", [root, out, feature, flag]) if flag == "--release" => {
+            build(Path::new(root), Path::new(out), feature, true)
+        }
         ("--help" | "-h", []) => {
             println!("{USAGE}");
             Ok(())

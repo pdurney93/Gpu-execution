@@ -62,14 +62,18 @@ fn ones_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
 }
 
 #[pyfunction(name="clone",signature=(src,device=None))]
-fn clone_array(py: Python<'_>, src: &Array, device: Option<&Bound<'_, PyAny>>) -> PyResult<Array> {
+fn clone_array(
+    py: Python<'_>,
+    src: &mut Array,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<Array> {
     let name = if device.is_none() {
         src.target.clone()
     } else {
         device_name(device)?
     };
     let mut a = Array::allocate(py, src.dims.clone(), src.dtype_name.clone(), name, None)?;
-    copy(&mut a, src, 0, 0, None)?;
+    copy(py, &mut a, src, 0, 0, None)?;
     Ok(a)
 }
 
@@ -109,6 +113,20 @@ fn overload(kernel: &Kernel, _signature: &Bound<'_, PyAny>) -> Kernel {
 }
 
 #[pyfunction]
+fn vector<'py>(
+    py: Python<'py>,
+    length: usize,
+    dtype: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if length == 0 {
+        return Err(value_error("vector length must be positive"));
+    }
+    py.import("numpy")?
+        .getattr("dtype")?
+        .call1(((dtype, (length,)),))
+}
+
+#[pyfunction]
 fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usize> {
     py.import("numpy")?
         .getattr("dtype")?
@@ -135,6 +153,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     }
     let types = PyModule::new(m.py(), "types")?;
     types.add_function(wrap_pyfunction!(type_size_in_bytes, &types)?)?;
+    types.add_function(wrap_pyfunction!(vector, &types)?)?;
     m.add("types", types)?;
     m.add_function(wrap_pyfunction!(synchronize_device, m)?)?;
     m.add_function(wrap_pyfunction!(synchronize, m)?)?;
