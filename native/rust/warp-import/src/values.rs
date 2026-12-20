@@ -43,6 +43,9 @@ pub fn returns(stmts: &[Stmt]) -> bool {
 
 impl Compiler<'_> {
     fn width(&self, e: &Expr) -> Option<usize> {
+        if let Expr::Subscript(s) = e {
+            return self.vectors.get(&self.reference(&s.value)?).copied();
+        }
         if let Some(n) = arity(e) {
             return Some(n);
         }
@@ -87,6 +90,17 @@ impl Compiler<'_> {
             return Ok((format!("v_{id}"), ty));
         }
         match e {
+            Expr::Subscript(s) => {
+                let name = self.reference(&s.value).ok_or("expected a vector array")?;
+                if self.vectors.get(&name) != Some(&count) {
+                    return Err("vector load width mismatch".into());
+                }
+                let index = self.vector_index(&name, &s.slice, false)?;
+                Ok((
+                    format!("v_{name}[(({index}) * {count}i32 + {part}i32) as usize]"),
+                    self.arrays[&name],
+                ))
+            }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) if c.keywords.is_empty() => {
                 if let Some(name) = warp(&c.func) {
@@ -130,6 +144,28 @@ impl Compiler<'_> {
 
     pub fn product(&mut self, target: &Expr, value: &Expr) -> Result<Option<String>> {
         let width = self.width(value);
+        if let (Expr::Subscript(s), Some(width)) = (target, width) {
+            let name = self.reference(&s.value).ok_or("expected a vector target")?;
+            if self.vectors.get(&name) != Some(&width) {
+                return Err("vector store width mismatch".into());
+            }
+            let index = self.vector_index(&name, &s.slice, true)?;
+            let mut code = String::from("{\n");
+            let mut stores = String::new();
+            for i in 0..width {
+                let (rhs, t) = self.project(value, i, width)?;
+                if self.arrays[&name] != t {
+                    return Err("vector store type mismatch".into());
+                }
+                code.push_str(&format!("let __gpu_tuple_{i}={rhs};\n"));
+                stores.push_str(&format!(
+                    "v_{name}[(({index})*{width}i32+{i}i32) as usize]=__gpu_tuple_{i};\n"
+                ));
+            }
+            code.push_str(&stores);
+            code.push('}');
+            return Ok(Some(code));
+        }
         let mut keys = Vec::new();
         if let Expr::Tuple(tuple) = target {
             if width != Some(tuple.elts.len()) {
@@ -193,5 +229,86 @@ impl Compiler<'_> {
         }
         code.push('}');
         Ok(Some(code))
+    }
+}
+
+impl Compiler<'_> {
+    fn column_key(&self, value: &Expr) -> Option<String> {
+        if let Some(name) = ident(value) {
+            return self.columns.get(name).cloned();
+        }
+        let Expr::Subscript(s) = value else {
+            return None;
+        };
+        let Expr::Attribute(a) = s.value.as_ref() else {
+            return None;
+        };
+        if a.attr.as_str() != "shape"
+            || !matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="1"))
+        {
+            return None;
+        }
+        let buffer = self.reference(&a.value)?;
+        if self.ranks.get(&buffer) == Some(&2) {
+            return Some(buffer);
+        }
+        None
+    }
+    pub fn linear_key(&self, value: &Expr) -> Option<String> {
+        if let Some(name) = ident(value) {
+            return self.flat.get(name).cloned();
+        }
+        let [row, col] = self.indices.as_slice() else {
+            return None;
+        };
+        let Expr::BinOp(sum) = value else {
+            return None;
+        };
+        if sum.op != ast::Operator::Add || ident(&sum.right) != Some(col) {
+            return None;
+        }
+        let Expr::BinOp(prod) = sum.left.as_ref() else {
+            return None;
+        };
+        if prod.op != ast::Operator::Mult || ident(&prod.left) != Some(row) {
+            return None;
+        }
+        self.column_key(&prod.right)
+    }
+    pub fn track_linear_index(&mut self, key: &str, value: &Expr) -> Result<()> {
+        if self.columns.contains_key(key) || self.flat.contains_key(key) {
+            return Err("cannot reassign a flattened grid index".into());
+        }
+        if self.indices.len() == 2 && !self.locals.contains_key(key) {
+            if let Some(grid) = self.column_key(value) {
+                self.columns.insert(key.into(), grid);
+            }
+            if let Some(grid) = self.linear_key(value) {
+                self.flat.insert(key.into(), grid);
+            }
+        }
+        Ok(())
+    }
+    fn vector_index(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
+        let (index, t) = self.expr(slice)?;
+        if t != "i32" {
+            return Err("expected integer vector index".into());
+        }
+        if let Some(grid) = self.linear_key(slice) {
+            self.full_grid.insert(grid);
+            self.direct.insert(name.into());
+        } else if self.indices.len() == 1
+            && (ident(slice) == Some(&self.indices[0]) || is_tid(slice))
+        {
+            self.direct.insert(name.into());
+        } else if write {
+            return Err("vector scatter requires an injective index".into());
+        } else {
+            self.neighbours.insert(name.into());
+        }
+        if write {
+            self.writes.insert(name.into());
+        }
+        Ok(index)
     }
 }

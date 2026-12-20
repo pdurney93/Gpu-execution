@@ -86,11 +86,37 @@ fn dtype_name(py: Python<'_>, dtype: Option<&Bound<'_, PyAny>>) -> PyResult<Stri
     let Some(value) = dtype else {
         return Ok("float32".into());
     };
-    py.import("numpy")?
-        .getattr("dtype")?
-        .call1((value,))?
-        .getattr("name")?
-        .extract()
+    let spec = py.import("numpy")?.getattr("dtype")?.call1((value,))?;
+    let sub = spec.getattr("subdtype")?;
+    if !sub.is_none() {
+        let components = sub.get_item(1)?.extract::<Vec<usize>>()?;
+        let name = sub.get_item(0)?.getattr("name")?.extract::<String>()?;
+        if let [n] = components.as_slice() {
+            let suffix = match name.as_str() {
+                "float64" => "d",
+                "int32" => "i",
+                "float32" => "f",
+                _ => "?",
+            };
+            return Ok(format!("vec{n}{suffix}"));
+        }
+    }
+    spec.getattr("name")?.extract()
+}
+
+fn base(name: &str) -> &str {
+    match warp_import::vector(name) {
+        Some((_, "f64")) => "float64",
+        Some((_, "f32")) => "float32",
+        Some((_, "i32")) => "int32",
+        _ => name,
+    }
+}
+fn width(name: &str) -> usize {
+    match warp_import::vector(name) {
+        Some((n, _)) => n,
+        None => 1,
+    }
 }
 
 #[pyclass(frozen, name = "Device")]
@@ -197,6 +223,9 @@ impl Array {
     #[allow(dead_code)]
     fn prepare(&self, py: Python<'_>) -> PyResult<()> {
         self.import_view(py)?;
+        if width(&self.dtype_name) > 1 {
+            return Ok(());
+        }
         match &mut *self.data_mut()? {
             Storage::F64(b) => b.reshape(&self.dims),
             Storage::F32(b) => b.reshape(&self.dims),
@@ -255,7 +284,7 @@ impl Array {
             ($buf:expr) => {
                 numpy.call1((
                     PyByteArray::new(py, bytemuck::cast_slice(&$buf.read().map_err(value_error)?)),
-                    &self.dtype_name,
+                    base(&self.dtype_name),
                 ))?
             };
         }
@@ -266,7 +295,15 @@ impl Array {
             Storage::U32(b) => read!(b),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         };
-        array.call_method1("reshape", (self.shape(py)?,))
+        array.call_method1("reshape", (self.numpy_shape(py)?,))
+    }
+    fn numpy_shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        let mut axes = self.dims.clone();
+        let lanes = width(&self.dtype_name);
+        if lanes > 1 {
+            axes.push(lanes);
+        }
+        PyTuple::new(py, axes)
     }
     #[allow(dead_code)]
     fn check(&self, dims: &[usize]) -> PyResult<()> {
@@ -293,9 +330,16 @@ impl Array {
     ) -> PyResult<Self> {
         graph::outside("array allocation")?;
         let device = open(&target)?;
-        let len = array_size(&dims)?;
+        let components = width(&ty);
+        let len = array_size(&dims)?
+            .checked_mul(components)
+            .ok_or_else(too_large)?;
         let values = if let Some(data) = data {
-            Some(py.import("numpy")?.getattr("asarray")?.call1((data, &ty))?)
+            Some(
+                py.import("numpy")?
+                    .getattr("asarray")?
+                    .call1((data, base(&ty)))?,
+            )
         } else {
             None
         };
@@ -313,11 +357,13 @@ impl Array {
                     device.empty(len)
                 }
                 .map_err(value_error)?;
-                buf.reshape(&dims).map_err(value_error)?;
+                if components == 1 {
+                    buf.reshape(&dims).map_err(value_error)?;
+                }
                 Storage::$kind(buf)
             }};
         }
-        let storage = match ty.as_str() {
+        let storage = match base(&ty) {
             "float64" => allocate!(f64, F64),
             "float32" => allocate!(f32, F32),
             "int32" => allocate!(i32, I32),
@@ -359,7 +405,15 @@ impl Array {
             if dtype.is_none() {
                 ty = a.getattr("dtype")?.getattr("name")?.extract()?;
             }
-            crate::shape(&a.getattr("shape")?)?
+            let mut dims = a.getattr("shape")?.extract::<Vec<usize>>()?;
+            let components = width(&ty);
+            if components > 1 && dims.pop() != Some(components) {
+                return Err(value_error("expected trailing vector width"));
+            }
+            if !(1..=3).contains(&dims.len()) {
+                return Err(value_error("expected 1 to 3 array dimensions"));
+            }
+            dims
         } else {
             return Ok(Self {
                 host_view: Default::default(),
@@ -382,7 +436,11 @@ impl Array {
     }
     #[getter]
     fn dtype<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
-        py.import("numpy")?.getattr(self.dtype_name.as_str())
+        if width(&self.dtype_name) > 1 {
+            py.import("warp")?.getattr(self.dtype_name.as_str())
+        } else {
+            py.import("numpy")?.getattr(self.dtype_name.as_str())
+        }
     }
     #[getter]
     fn shape<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
@@ -407,11 +465,12 @@ impl Array {
     }
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let mut stride = if self.dtype_name == "float64" {
+        let mut stride = if base(&self.dtype_name) == "float64" {
             8usize
         } else {
             4
         };
+        stride *= width(&self.dtype_name);
         let mut steps = Vec::new();
         for d in self.dims.iter().rev() {
             steps.push(stride);
@@ -437,7 +496,7 @@ impl Array {
             return self.snapshot(py);
         }
         if let Some(v) = self.host_view.get() {
-            return v.bind(py).call_method1("reshape", (self.shape(py)?,));
+            return v.bind(py).call_method1("reshape", (self.numpy_shape(py)?,));
         }
         let v = self.snapshot(py)?;
         self.host_view.set(v.clone().unbind()).map_err(view_error)?;
@@ -487,7 +546,7 @@ impl Array {
         let data = py
             .import("numpy")?
             .getattr("asarray")?
-            .call1((src, &self.dtype_name))?;
+            .call1((src, base(&self.dtype_name)))?;
         self.replace_values(&data)?;
         self.export_view(py)
     }
@@ -591,6 +650,11 @@ fn copy(
             "overlapping array copies require a separate temporary",
         ));
     }
+    if src.dtype_name != dest.dtype_name {
+        return Err(value_error("copy dtype mismatch"));
+    }
+    let lanes = width(&src.dtype_name);
+    let (dest_offset, src_offset, n) = (dest_offset * lanes, src_offset * lanes, n * lanes);
     match (&mut *dest.data_mut()?, &*src.data()?) {
         (Storage::F64(d), Storage::F64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::F32(d), Storage::F32(s)) => transfer(d, s, dest_offset, src_offset, n),

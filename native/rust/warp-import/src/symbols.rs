@@ -304,6 +304,15 @@ impl Compiler<'_> {
             }
             ty = if self.single_precision { "f32" } else { "f64" };
         }
+        let mut width = 1;
+        if let Some((n, element)) = vector(ty) {
+            if ndim != 1 {
+                return Err("vectors require a one-dimensional vector array".into());
+            }
+            width = n;
+            ty = element;
+            self.vectors.insert(id.clone(), width);
+        }
         let array = ndim > 0;
         if array {
             self.arrays.insert(id.clone(), ty);
@@ -312,6 +321,7 @@ impl Compiler<'_> {
             self.locals.insert(id.clone(), ty);
         }
         Ok(Argument {
+            width,
             position,
             field,
             name: id,

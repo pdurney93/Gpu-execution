@@ -65,6 +65,12 @@ def offset(box:ext.Box):
     i=wp.tid()
     box.data[i]=adjust(box.data[i])+wp.float64(OFFSET)+wp.float64(ext.SHIFT)
 @wp.kernel
+def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
+    i=wp.tid()
+    p=x[i]
+    y[i]=wp.vec2f(-p[1],p[0])
+
+@wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
     a[positions[i]+1] = i
@@ -119,6 +125,13 @@ assert np.shares_memory(view,flat.numpy())
 flat.numpy()[1]=11.
 wp.copy(copied,stage)
 np.testing.assert_array_equal(copied.numpy(),[[1.,11.],[3.,4.]])
+pairs=wp.array(np.array([[1.,2.],[3.,4.]],dtype=np.float32),dtype=wp.vec2f)
+rotated=wp.empty_like(pairs)
+wp.launch(rotate,2,inputs=[pairs,rotated])
+assert pairs.strides==(8,) and pairs.shape==(2,)
+np.testing.assert_array_equal(rotated.numpy(),[[-2.,1.],[-4.,3.]])
+wp.copy(pairs,rotated,dest_offset=1,count=1)
+np.testing.assert_array_equal(pairs.numpy(),[[1.,2.],[-2.,1.]])
 raw=np.arange(20,dtype=np.float64).reshape(4,5)
 on_device=wp.array(raw[:,::2])
 before=wp.device_stats()

@@ -124,6 +124,8 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
             let mut optional = false;
+            let mut vector = None;
+            let mut full_grid = false;
             let mut mapped = None;
             let mut table = None;
             for attr in &p.attrs {
@@ -131,6 +133,14 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
                 }
                 optional |= attr.path().is_ident("optional");
+                full_grid |= attr.path().is_ident("full_grid");
+                if attr.path().is_ident("vectors") || attr.path().is_ident("vector_input") {
+                    let width = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    if !(2..=4).contains(&width) {
+                        return Err(Error::new_spanned(attr, "invalid vector width"));
+                    }
+                    vector = Some((width, attr.path().is_ident("vectors")));
+                }
                 if attr.path().is_ident("row_map") {
                     mapped = Some(attr.parse_args::<Axis>()?);
                 }
@@ -138,7 +148,21 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
                 }
             }
-            if let Some(Axis {
+            if full_grid {
+                checks.push(quote! {
+                    #ident.check(__gpu_device,__gpu_n,true,stringify!(#ident))?;
+                    if #ident.dimensions(__gpu_shape.len(),&__gpu_shape)?!=__gpu_shape {
+                        return Err("row-major indexing requires the exact launch grid".into());
+                    }
+                });
+            } else if let Some((width, direct)) = vector {
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    if !#ident.len().is_multiple_of(#width) || (#direct && #ident.len()/#width<__gpu_n){
+                        return Err("invalid vector array length".into());
+                    }
+                });
+            } else if let Some(Axis {
                 buffer,
                 rank,
                 index,

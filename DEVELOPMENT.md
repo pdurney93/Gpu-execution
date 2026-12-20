@@ -264,3 +264,15 @@ include first dispatch. No other builds were running during the solves.
 These timings are small-fixture diagnostics. They cannot establish a
 hardware speedup. Production validation also uses a separate interpreter
 without NVIDIA Warp installed.
+
+## Interleaved vector arrays
+
+After `003cd45`, the CPU inventory reached 215 + 115 + 118 + 6 = 454.
+The next change added fixed-width vector arrays, constant component
+access and checked row-major linearisation. A source array used to derive
+a linear write must exactly match the launch grid. The Python test checks
+FP32 pairs and copies with offsets in vector units. All five kernels in
+the local-inertial coupling module ran, including a wet/dry cell pack,
+face pack and both unpack operations. The cross-project test now covers
+30 original kernels and 54 arrays. All were identical to the CPU oracle on
+Rust CPU and Mesa. A depth and face-discharge round trip also passed.

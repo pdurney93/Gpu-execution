@@ -44,6 +44,7 @@ impl Compiler<'_> {
             return Ok(format!("{lhs} {assignment} {rhs};"));
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
+        self.track_linear_index(key, value)?;
         self.upper_bounds.remove(key);
         if op.is_none() && ty == "i32" {
             if let Expr::BinOp(b) = value {
@@ -110,6 +111,9 @@ impl Compiler<'_> {
                             self.indexed.insert(name.clone());
                             if rank == 1 {
                                 self.lengths.insert(name.clone());
+                                if let Some(width) = self.vectors.get(&name) {
+                                    return Ok((format!("(length_{name}/{width}i32)"), "i32"));
+                                }
                                 return Ok((format!("length_{name}"), "i32"));
                             }
                             self.axes.insert((name.clone(), axis));
@@ -123,6 +127,25 @@ impl Compiler<'_> {
         let key = self.reference(&s.value).ok_or("expected an array name")?;
         let name = key.as_str();
         let ty = *self.arrays.get(name).ok_or("unknown array")?;
+        if self.vectors.contains_key(name) {
+            return Err("expected a vector component".into());
+        }
+        if self.ranks[name] == 1 && self.indices.len() == 2 {
+            if let Some(grid) = self.linear_key(&s.slice) {
+                let (index, t) = self.expr(&s.slice)?;
+                if t != "i32" {
+                    return Err("expected integer index".into());
+                }
+                self.full_grid.insert(grid);
+                self.linear.insert(name.into());
+                self.direct.insert(name.into());
+                self.indexed.insert(name.into());
+                if write {
+                    self.writes.insert(name.into());
+                }
+                return Ok((format!("v_{name}[({index}) as usize]"), ty));
+            }
+        }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
             if let Expr::Subscript(map) = s.slice.as_ref() {
                 let row_key = self.reference(&map.value).ok_or("expected row indices")?;
@@ -350,6 +373,9 @@ impl Compiler<'_> {
             }
             Expr::Call(c) if c.keywords.is_empty() => {
                 if let Ok(t) = dtype(&c.func, self.alias, &self.module().types) {
+                    if vector(t).is_some() {
+                        return Err("select a vector component or assign to a vector".into());
+                    }
                     let [value] = c.args.as_slice() else {
                         return Err("cast requires one operand".into());
                     };

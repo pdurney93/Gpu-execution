@@ -129,9 +129,11 @@ fn main() {
                     } else {
                         "dims"
                     };
+                    let lanes = a.width;
                     let mutable = if a.writable { "mut" } else { "" };
                     writeln!(dispatch,"let a{i}: PyRef<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;
+                    if width(&a{i}.dtype_name)!={lanes} || {lanes}>1 && a{i}.dims.len()!=1 {{return Err(value_error(\"invalid vector layout for argument {i}\"));}}
                     let {mutable} storage{i}=a{i}.{borrow}()?;
                     let Storage::{variant}(arg{i})={reference} *storage{i} else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
                 } else {

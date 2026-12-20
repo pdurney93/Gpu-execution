@@ -16,6 +16,7 @@ mod rows;
 mod symbols;
 mod values;
 use symbols::{Aliases, Symbols};
+pub use values::vector;
 
 pub type Result<T> = std::result::Result<T, String>;
 type Ty = &'static str;
@@ -31,6 +32,7 @@ pub enum Layout {
 
 #[derive(Debug, Clone)]
 pub struct Argument {
+    pub width: usize,
     pub position: usize,
     pub field: Option<String>,
     pub name: String,
@@ -217,6 +219,15 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         return alias.ok_or_else(|| "specify WARP_FLOAT=f64 or f32 to resolve WP_FLOAT".into());
     }
     match (warp(expr), ident(expr)) {
+        (Some("vec2d"), _) => Ok("vec2d"),
+        (Some("vec3d"), _) => Ok("vec3d"),
+        (Some("vec4d"), _) => Ok("vec4d"),
+        (Some("vec2f"), _) => Ok("vec2f"),
+        (Some("vec3f"), _) => Ok("vec3f"),
+        (Some("vec4f"), _) => Ok("vec4f"),
+        (Some("vec2i"), _) => Ok("vec2i"),
+        (Some("vec3i"), _) => Ok("vec3i"),
+        (Some("vec4i"), _) => Ok("vec4i"),
         (Some("float64"), _) => Ok("f64"),
         (Some("float32"), _) | (_, Some("float")) => Ok("f32"),
         (Some("int32"), _) | (_, Some("int")) => Ok("i32"),
@@ -288,6 +299,11 @@ struct Compiler<'a> {
     tables: HashMap<String, rows::Table>,
     fixed: HashMap<String, usize>,
     row: Option<(String, String)>,
+    vectors: HashMap<String, usize>,
+    full_grid: HashSet<String>,
+    linear: HashSet<String>,
+    flat: HashMap<String, String>,
+    columns: HashMap<String, String>,
     products: HashMap<String, usize>,
     projection: Option<(usize, usize)>,
     declarations: std::collections::BTreeMap<String, Ty>,
@@ -489,7 +505,34 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if let Some(table) = self.tables.get(&arg.name) {
+            let uniform = if arg.width > 1 {
+                if arg.uniform || reduction {
+                    return Err("expected ordinary vector array access".into());
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                let marker = if arg.writable || self.direct.contains(&arg.name) {
+                    "vectors"
+                } else {
+                    "vector_input"
+                };
+                format!("#[{marker}({})] ", arg.width)
+            } else if self.linear.contains(&arg.name) {
+                if self.packed.contains_key(&arg.name)
+                    || self.tables.contains_key(&arg.name)
+                    || arg.uniform
+                    || reduction
+                {
+                    return Err("mixed linear access policy".into());
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                String::new()
+            } else if self.full_grid.contains(&arg.name) {
+                if arg.uniform || reduction || self.packed.contains_key(&arg.name) {
+                    return Err("invalid flattened layout".into());
+                }
+                arg.layout = Layout::Shaped { rank };
+                "#[full_grid] ".into()
+            } else if let Some(table) = self.tables.get(&arg.name) {
                 if self.packed.contains_key(&arg.name)
                     || self.direct.contains(&arg.name)
                     || self.spans.contains_key(&arg.name)

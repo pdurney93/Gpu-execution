@@ -132,6 +132,26 @@ for count in (0,29):
     launch(npf.storage_terms,count or n,head,prev,bottom,thickness,types,ss,sy,free_rows,rate,tangent,wp.float64(.125),rows)
     for key,field in [("saturated",dense),("flux",flux),("conductance",cond),("left",dl),("right",dr),("storage",rate),("tangent",tangent)]:
         output[key+str(count)]=field.numpy()
+from shanz.coupling.local_inertial_lead_in import pack_cells,pack_face,unpack_water,unpack_face
+fx = rng.standard_normal((7,12))
+fy = rng.standard_normal((8,11))
+net_x, net_y = data(fx), data(fy)
+water = wp.zeros(n, dtype=wp.vec3d, device=dev)
+face = wp.zeros(fx.size, dtype=wp.vec3d, device=dev)
+bx = data(rng.integers(0,4,fx.size),wp.int32)
+by = data(rng.integers(0,4,fy.size),wp.int32)
+qin,qout,ledger = zeros(n),zeros(n),zeros(fx.size)
+launch(pack_cells, shape, depth, net_x, net_y, water, data(active.numpy().ravel(),wp.int32),
+    bx, by, net_x, net_y, data(np.abs(fx)),data(np.abs(fy)),qin,qout,wp.float64(.25))
+launch(pack_face, fx.shape,face,net_x,net_x,ledger)
+unpacked, discharge = zeros(),zeros(fx.shape)
+launch(unpack_water,shape,water,unpacked)
+launch(unpack_face,fx.shape,face,discharge)
+np.testing.assert_array_equal(unpacked.numpy(),depth.numpy()*(active.numpy()!=0))
+np.testing.assert_array_equal(discharge.numpy(),fx)
+for key,value in [("water",water),("face",face),("inflow",qin),("outflow",qout),("ledger",ledger),
+                  ("unpacked",unpacked),("discharge",discharge)]:
+    output[key]=value.numpy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
