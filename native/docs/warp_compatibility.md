@@ -94,7 +94,7 @@ Use trusted projects for differential tests.
   `.numpy()` entails a transfer.
 * Direct writes, checked injective scatters, selected segmented layouts
   and reductions have separate validation. Empty optional maps can mean
-  dense order. Repeated destinations are rejected for scatter. Adjacency
+  dense order. Ordinary scatter assignments require unique destinations. Adjacency
   lists, stencil shapes and dynamic neighbour indices must be valid for
   every reachable read. The compiler cannot prove bounds for arbitrary
   Python expressions.
@@ -103,6 +103,20 @@ Use trusted projects for differential tests.
   addition order. Selected tile reductions use a logical tile loop.
   Arbitrary tile programs remain unsupported. Memory and timing details
   are in the [benchmark guide](benchmark.md).
+* A single fixed INT32 unit reservation followed immediately by a
+  record store can use parallel stable compaction. It supports scalar
+  and vector lists and an inline count header. A nonzero starting count
+  preserves the prefix. Counts and capacity are checked before commit.
+  Separately, the Rust `reserve_add` API implements native integer
+  fetch-add for variable-sized disjoint intervals in device scheduling
+  order. Both paths avoid locks between workgroups.
+* Dynamic atomic scatter through a direct immutable row map or an
+  immutable map and selector can use a cached reverse index. Each output
+  row processes its own members in original invocation order. This
+  supports floating-point accumulation, previous values, bounded table
+  columns and checked unit increments. Large single-bin collisions can
+  still serialize that row. Grouping costs additional scratch space and
+  initial scalar checks. Writes to either input invalidate reuse.
 * Set `WARP_ORDERED=1` at inventory, conversion and extension build
   time to admit an additional deterministic implementation when ordinary
   parallel lowering fails. Supported 1D kernels with atomic operations

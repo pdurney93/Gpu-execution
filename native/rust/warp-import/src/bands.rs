@@ -29,6 +29,14 @@ pub(super) struct Access {
 }
 
 impl Scope {
+    pub fn scatter_column(&self, column: &Expr) -> Option<String> {
+        let band = self.active.as_ref()?;
+        if ident(column) == Some(&band.index) {
+            Some(band.array.clone())
+        } else {
+            None
+        }
+    }
     pub fn assume(&mut self, test: &Expr) {
         match test {
             Expr::BoolOp(b) if b.op == ast::BoolOp::And => {

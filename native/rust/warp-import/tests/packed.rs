@@ -78,7 +78,7 @@ def solve(name):
             process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
         if converted:
             report["trace"]=wp.stop_kernel_trace()
-            assert report["trace"]
+            assert report["trace"] and all(row["execution_mode"]=="standard" for row in report["trace"])
             stats=wp.device_stats(dev)
             for key in stats:
                 if key not in ("live_bytes","allocated_bytes","peak_bytes"):
@@ -134,7 +134,7 @@ fn packed_npf_models() {
         .arg(package.join("npf662_fgmres.py"))
         .arg(&extension)
         .arg(backend)
-        .env("WARP_ORDERED", "1")
+        .env("WARP_ORDERED", "0")
         .arg("--also")
         .arg(package.join("npf662_kernels.py"))
         .arg("--also")

@@ -1049,3 +1049,25 @@ predictor. Copying at collection changed just those two oracle fields by
 7.45e-9 and 3.73e-9. Both now pass against the correct snapshots. The
 rounding reproducer passed on both targets. The sequence report retains
 failed field names and metrics before raising on a failed comparison.
+
+### All-standard packed groundwater after 3b551a9
+
+Dynamic atomics now group by immutable map, optionally with a selected
+row list. The importer uses tracked definition identities and column
+bands. Each group owns the destination and visits members in original
+launch order. A unit INT32 counter checks overflow before any updates.
+A hot bin can still serialize that single row. Ordinary writes retain
+their separate injectivity requirements. CPU and lavapipe both passed
+4,099-element cancellation and prior-value checks, indirect rows, invalid
+keys, integer overflow, a valid permutation and a rejected duplicate
+side scatter.
+
+The packed multigrid source translates 12/12 in standard mode. The four
+previously ordered accumulation kernels in the original FGMRES cases now
+use grouped execution. The packed model regression explicitly disables
+ordered mode and checks every traced launch. All six cases passed on
+each backend with 6,707 CPU and 6,742 software Vulkan kernel calls.
+True residual differences stayed below 6.56e-16. Maximum head differences
+were zero and 1.78e-15 m, and signed water imbalance differences were zero.
+The lavapipe graph case completed five graph solves with five restarts.
+These are numerical results on a software adapter.

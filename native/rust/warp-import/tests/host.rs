@@ -270,7 +270,7 @@ np.testing.assert_array_equal(sums.numpy(),[1,0,7])
 wp.launch(choose_schedule,2,inputs=[none,none,pair,2,sums])
 np.testing.assert_array_equal(sums.numpy(),[8,1,7])
 assert collect_nonnegative.execution_mode=="standard"
-assert reservations.execution_mode=="ordered"
+assert reservations.execution_mode=="standard"
 assert norm.execution_mode=="standard"
 keys=wp.array([1,0,-1,1,0,2,0,2],dtype=wp.int32)
 counter=wp.zeros(1,dtype=wp.int32)
@@ -322,10 +322,79 @@ np.testing.assert_array_equal(states.numpy(),[13,6,0])
 try:
     wp.launch(reservations,1,inputs=[wp.array([3],dtype=wp.int32),states,positions])
 except ValueError as error:
-    assert "ordered atomic index" in str(error)
+    assert "scatter key out of bounds" in str(error)
 else:
     raise AssertionError("unchecked atomic index")
 np.testing.assert_array_equal(states.numpy(),[13,6,0])
+edge=wp.array([2**31-3,4,-2],dtype=wp.int32)
+previous=positions.numpy().copy()
+try:
+    wp.launch(reservations,8,inputs=[keys,edge,positions])
+except ValueError as error:
+    assert "group counter overflow" in str(error),error
+else:
+    raise AssertionError("unchecked integer overflow")
+np.testing.assert_array_equal(positions.numpy(),previous)
+np.testing.assert_array_equal(edge.numpy(),[2**31-3,4,-2])
+
+@wp.kernel
+def ranked(rows:wp.array(dtype=int),src:wp.array(dtype=wp.float64),sums:wp.array(dtype=wp.float64),seen:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    seen[i]=wp.atomic_add(sums,rows[i],src[i])
+@wp.kernel
+def indirect(ids:wp.array(dtype=int),rows:wp.array(dtype=int),src:wp.array(dtype=wp.float64),sums:wp.array(dtype=wp.float64)):
+    k=ids[wp.tid()]
+    wp.atomic_add(sums,rows[k],src[k])
+@wp.kernel
+def side_scatter(rows:wp.array(dtype=int),src:wp.array(dtype=wp.float64),sums:wp.array(dtype=wp.float64),seen:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    row=rows[i]
+    seen[row]=wp.atomic_add(sums,row,src[i])
+assert ranked.execution_mode==indirect.execution_mode==side_scatter.execution_mode=="standard"
+out1=wp.zeros(3,dtype=wp.float64)
+out2=wp.zeros(3,dtype=wp.float64)
+test_values=wp.array(np.arange(3,dtype=np.float64))
+try:
+    wp.launch(side_scatter,3,inputs=[wp.array([1,2,1],dtype=wp.int32),test_values,out1,out2])
+except ValueError as error:
+    assert "conflicting scatter" in str(error)
+else:
+    raise AssertionError("duplicate side output")
+np.testing.assert_array_equal(out1.numpy(),[0.,0.,0.])
+np.testing.assert_array_equal(out2.numpy(),[0.,0.,0.])
+wp.launch(side_scatter,3,inputs=[wp.array([1,2,0],dtype=wp.int32),test_values,out1,out2])
+np.testing.assert_array_equal(out1.numpy(),[2.,0.,1.])
+n=4099
+indices=np.arange(n,dtype=np.int32)
+labels=indices%5
+payload=np.resize(np.array([1.e16,1.,-1.e16,0.25]),n)
+expected=np.arange(7,dtype=np.float64)
+before=np.empty(n)
+for i in range(n):
+    before[i]=expected[labels[i]]
+    expected[labels[i]]+=payload[i]
+dest=wp.array(np.arange(7,dtype=np.float64))
+rows=wp.array(labels)
+src=wp.array(payload)
+seen=wp.zeros(n,dtype=wp.float64)
+wp.launch(ranked,n,inputs=[rows,src,dest,seen])
+np.testing.assert_array_equal(dest.numpy(),expected)
+np.testing.assert_array_equal(seen.numpy(),before)
+chosen=indices[::-3].copy()
+for i in chosen:
+    expected[labels[i]]+=payload[i]
+wp.launch(indirect,len(chosen),inputs=[wp.array(chosen),rows,src,dest])
+np.testing.assert_array_equal(dest.numpy(),expected)
+bad=labels.copy()
+bad[-1]=-1
+try:
+    wp.launch(ranked,n,inputs=[wp.array(bad),src,dest,seen])
+except ValueError:
+    pass
+else:
+    raise AssertionError("negative unguarded group")
+np.testing.assert_array_equal(seen.numpy(),before)
+np.testing.assert_array_equal(dest.numpy(),expected)
 
 @wp.kernel
 def switched(first:wp.array(dtype=int),second:wp.array(dtype=int),mode:int,output:wp.array(dtype=int)):

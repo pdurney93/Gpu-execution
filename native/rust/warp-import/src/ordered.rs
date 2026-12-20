@@ -63,7 +63,10 @@ impl Compiler<'_> {
         } else {
             None
         };
-        let body = if let Some(slot) = fixed {
+        let body = if self.scatter.is_some() {
+            self.group_update(c, &dst, indices, ty)?;
+            format!("let location={offset};{commit}prior")
+        } else if let Some(slot) = fixed {
             self.require_slot(&dst, slot);
             format!("let location={offset};{commit}prior")
         } else {

@@ -42,6 +42,9 @@ fn uses_type(tokens: Tokens, scalar: &str) -> bool {
     }
     false
 }
+fn is_group_column(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("group_columns")
+}
 fn is_empty_argument(attr: &syn::Attribute) -> bool {
     attr.path().is_ident("empty")
 }
@@ -115,6 +118,8 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut cpu_batch = None;
     let mut tile_width = None;
     let mut partial_tile = false;
+    let mut grouping = None;
+    let mut group_columns = false;
     let mut fold = None;
     let mut gpu = vec![];
     let mut checks = vec![];
@@ -156,6 +161,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut packed = None;
             let mut segments = None;
             let mut ordered_target = None;
+            let mut group_output = false;
             let mut leader = None;
             let mut partition = None;
             let mut bands = None;
@@ -173,6 +179,63 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut columns = None;
             let mut row_checks = Vec::new();
             for attr in &p.attrs {
+                if attr.path().is_ident("group_rows") {
+                    let spec = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if spec.len() != 4 || grouping.is_some() || mutability.is_none() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected one primary grouped destination",
+                        ));
+                    }
+                    let (keys, selector, signed) = (&spec[0], &spec[1], &spec[2]);
+                    let check = match &spec[3] {
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Bool(b),
+                            ..
+                        }) if b.value => quote!(__gpu_rows.check_increments(#ident)?;),
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Bool(_),
+                            ..
+                        }) => quote!(),
+                        _ => {
+                            return Err(Error::new_spanned(
+                                attr,
+                                "expected a literal increment check",
+                            ))
+                        }
+                    };
+                    checks.push(quote! {
+                        #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                        #ident.dimensions(1,&__gpu_shape)?;
+                    });
+                    grouping = Some(quote! {
+                        let __gpu_rows=#keys.grouped_rows(#selector,__gpu_n,#ident.len(),#signed)?;
+                        if __gpu_rows.active()==0{return Ok(());}
+                        #check
+                    });
+                    group_output = true;
+                }
+                if is_group_column(attr) {
+                    group_columns = true;
+                    let Segments {
+                        offsets: primary,
+                        rows: reference,
+                    } = attr.parse_args()?;
+                    if mutability.is_none() {
+                        return Err(Error::new_spanned(attr, "expected a mutable group table"));
+                    }
+                    checks.push(quote!{
+                        #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                        {
+                            let shape=#ident.dimensions(2,&__gpu_shape)?;
+                            let width=#reference.dimensions(2,&__gpu_shape)?[1];
+                            if shape[0]<#primary.len() || shape[1]<width/2{return Err("insufficient grouped table extent".into());}
+                        }
+                    });
+                    group_output = true;
+                }
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
                 }
@@ -356,7 +419,11 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
                 }
             }
-            if let Some(Segments { offsets, rows }) = segments {
+            if group_output {
+                if grouping.is_none() && !p.attrs.iter().any(is_group_column) {
+                    return Err(Error::new_spanned(ty, "missing primary group"));
+                }
+            } else if let Some(Segments { offsets, rows }) = segments {
                 let unique = mutability.is_some();
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
@@ -752,6 +819,27 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         }
     }
     let rank = indices.len();
+    if group_columns && grouping.is_none() {
+        return Err(Error::new_spanned(
+            name,
+            "missing primary grouped destination",
+        ));
+    }
+    if grouping.is_some() {
+        if rank != 1
+            || ordered
+            || single
+            || cpu_batch.is_some()
+            || tile_width.is_some()
+            || fold.is_some()
+        {
+            return Err(Error::new_spanned(
+                name,
+                "grouped launches require a one-dimensional mapping",
+            ));
+        }
+        bindings += 2;
+    }
     if !(1..=3).contains(&rank) || !output {
         return Err(Error::new_spanned(
             name,
@@ -786,7 +874,40 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     // One ordered stream is a portable (slow) way to preserve the
     // previous value of an atomic operation. A local exit must only
     // end that iteration. All normal validation uses the logical size.
-    let (execution, count, lanes) = if ordered {
+    let cpu_step = cpu_batch.unwrap_or(1usize);
+    let mut extra = quote!();
+    let mut extra_args = quote!();
+    let mut cpu_loop = quote! {
+        for __gpu_pos in (0..__gpu_n).step_by(#cpu_step) {
+            __gpu_element(#(#coords,)* #(#host),*);
+        }
+    };
+    let (execution, count, lanes) = if grouping.is_some() {
+        extra = quote!(__gpu_offsets:&[i32], __gpu_ids:&[i32],);
+        extra_args = quote!(__gpu_rows.offsets().arg(), __gpu_rows.members().arg(),);
+        cpu_loop = quote! {
+            for &__gpu_id in &__gpu_rows.members().host()[..__gpu_rows.active()] {
+                let __gpu_pos=__gpu_id as usize;
+                __gpu_element(#(#coords,)* #(#host),*);
+            }
+        };
+        (
+            quote! {
+                let __gpu_row=ABSOLUTE_POS;
+                if __gpu_row+1usize < __gpu_offsets.len(){
+                    let __gpu_start=__gpu_offsets[__gpu_row];
+                    let __gpu_end=__gpu_offsets[__gpu_row+1usize];
+                    for __gpu_entry in __gpu_start..__gpu_end{
+                        let __gpu_pos=__gpu_ids[__gpu_entry as usize] as usize;
+                        #(let #indices=#coords;)*
+                        #(#body)*
+                    }
+                }
+            },
+            quote!(__gpu_rows.groups()),
+            quote!(::gpu_execution::LANES),
+        )
+    } else if ordered {
         (
             quote! {
                 for __gpu_i in 0u32..__gpu_count{
@@ -818,14 +939,14 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     use ::gpu_execution::cubecl;
                     use cubecl::prelude::*;
                     #[cube(launch)]
-                    pub fn run(__gpu_count: u32, #(#axes: u32,)* #(#params),*) {
+                    pub fn run(__gpu_count: u32, #extra #(#axes: u32,)* #(#params),*) {
                         #execution
                     }
                 }
                 __gpu_compiled::run::launch(&__gpu_accel.client,
                     ::gpu_execution::accelerator::count(#count),
                     ::gpu_execution::cubecl::prelude::CubeDim::new_1d(#lanes),
-                    __gpu_n as u32, #(#axis_values,)* #(#gpu),*);
+                    __gpu_n as u32, #extra_args #(#axis_values,)* #(#gpu),*);
                 __gpu_device.submitted();
                 return Ok(());
             }
@@ -833,7 +954,6 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     } else {
         quote!()
     };
-    let cpu_step = cpu_batch.unwrap_or(1usize);
     // Tile launches receive the full logical extent. All read-only inputs
     // (including gather tables) are checked against it before shadowing
     // the shape with the number of complete, non-overlapping groups.
@@ -879,14 +999,13 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
             #validation
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
+            #grouping
             #(#invalidate)*
             #accel
             #[allow(clippy::too_many_arguments)]
             fn __gpu_element(#(#indices: usize,)* #(#params),*) #block
             #(let #axes = #axis_values;)*
-            for __gpu_pos in (0..__gpu_n).step_by(#cpu_step) {
-                __gpu_element(#(#coords,)* #(#host),*);
-            }
+            #cpu_loop
             __gpu_device.submitted();
             Ok(())
         }

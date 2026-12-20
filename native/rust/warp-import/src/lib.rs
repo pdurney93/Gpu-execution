@@ -25,6 +25,7 @@ mod partition;
 mod reduction;
 #[path = "../revision.rs"]
 pub mod revision;
+mod scatter;
 mod serial;
 pub const ENGINE_REVISION: &str = env!("WARP_ENGINE_REVISION");
 mod registrations;
@@ -505,6 +506,7 @@ struct Compiler<'a> {
     ordered: bool,
     ordered_targets: HashSet<String>,
     ordered_checked: bool,
+    scatter: Option<scatter::Plan>,
     append_plan: Option<compaction::Append>,
     checked_single: bool,
     extra_rows: HashMap<String, String>,
@@ -584,6 +586,20 @@ impl Compiler<'_> {
     }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let primary = self.precisions(f);
+        if primary.is_err() {
+            let mut grouped = Compiler {
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                line: self.line,
+                scatter: Some(scatter::Plan::default()),
+                ..Default::default()
+            };
+            if let Ok(t) = grouped.precisions(f) {
+                return Ok(t);
+            }
+        }
         if primary.is_err() && serial::candidate(f) {
             let mut control = Compiler {
                 symbols: self.symbols,
@@ -644,6 +660,7 @@ impl Compiler<'_> {
                 checked_single: self.checked_single,
                 single: self.checked_single,
                 ordered: self.ordered,
+                scatter: self.scatter.as_ref().map(scatter::Plan::fresh),
                 ..Default::default()
             };
             let mut f32 = second.translate(f)?;
@@ -803,7 +820,10 @@ impl Compiler<'_> {
                 arg.ty = "i32";
             }
         }
-        self.local_return = self.ordered;
+        self.local_return = self.ordered || self.scatter.is_some();
+        if self.scatter.is_some() {
+            self.scatter = Some(scatter::Plan::with_guard(stmts));
+        }
         let mut prelude = self.statements(guards)?;
         let mut prelude_exit = !guards.is_empty() || gate.is_some();
         if let Some(plan) = &span {
@@ -868,7 +888,7 @@ impl Compiler<'_> {
         }
         body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
-        if self.ordered {
+        if self.ordered || self.scatter.is_some() {
             body.push_str("let mut __gpu_done0=false;\n");
         }
         body.push_str(&prelude);
@@ -889,7 +909,7 @@ impl Compiler<'_> {
                 }}
             }}\n"
             ));
-        } else if self.ordered && prelude_exit {
+        } else if (self.ordered || self.scatter.is_some()) && prelude_exit {
             body.push_str(&format!("if !__gpu_done0 {{ {mapping}{code} }}\n"));
         } else {
             body.push_str(&mapping);
@@ -916,6 +936,9 @@ impl Compiler<'_> {
                 || rank != 1)
         {
             return Err("sequential controls cannot also use parallel mappings".into());
+        }
+        if let Some(group) = &self.scatter {
+            group.validate(self, f)?;
         }
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
@@ -1027,6 +1050,10 @@ impl Compiler<'_> {
                 let required = self.required_lengths.get(&arg.name).copied().unwrap_or(0);
                 let rank = self.ranks[&arg.name];
                 arg.layout = Layout::Shaped { rank };
+                if let Some(group) = &self.scatter {
+                    signature.push(group.signature(arg)?);
+                    continue;
+                }
                 signature.push(format!(
                     "#[ordered_target({rank})] #[minimum({required})] v_{}: &mut [{}]",
                     arg.name, arg.ty

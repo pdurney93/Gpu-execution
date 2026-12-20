@@ -32,6 +32,25 @@ impl GroupedRows {
     pub fn groups(&self) -> usize {
         self.offsets.len() - 1
     }
+    /// Prove that one +1 update per selected invocation cannot wrap.
+    pub fn check_increments(&self, counts: &Buffer<i32>) -> Result<()> {
+        let d = self.offsets.device();
+        counts.check(d, self.groups(), true, "group counters")?;
+        if self.active == 0 {
+            return Ok(());
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(gpu) = d.accelerator() {
+            return accelerated::check_counts(gpu, self, counts);
+        }
+        for (&base, range) in counts.host().iter().zip(self.offsets.host().windows(2)) {
+            if base > i32::MAX - (range[1] - range[0]) {
+                return Err("group counter overflow".into());
+            }
+        }
+        Ok(())
+    }
+
     fn matches(&self, selector: &Option<Arc<()>>, n: usize, rows: usize, signed: bool) -> bool {
         if self.members.len() != n || self.signed != signed || self.groups() != rows {
             return false;
@@ -160,6 +179,40 @@ mod accelerated {
         Buffer, Result, LANES,
     };
     use cubecl::prelude::*;
+
+    #[cube(launch)]
+    fn overflow(counts: &[i32], offsets: &[i32], error: &mut [Atomic<i32>], n: u32) {
+        let row = ABSOLUTE_POS;
+        if row < n as usize {
+            let size = offsets[row + 1usize] - offsets[row];
+            if counts[row] > 2147483647i32 - size {
+                error[0].fetch_max(1i32);
+            }
+        }
+    }
+    pub(super) fn check_counts(
+        gpu: &Accelerator,
+        index: &GroupedRows,
+        counts: &Buffer<i32>,
+    ) -> Result<()> {
+        let d = counts.device();
+        d.require(false, 3)?;
+        let error = d.scratch(1, 0i32)?;
+        overflow::launch(
+            &gpu.client,
+            count(index.groups()),
+            CubeDim::new_1d(LANES),
+            counts.arg(),
+            index.offsets.arg(),
+            error.arg(),
+            index.groups() as u32,
+        );
+        d.submitted();
+        if error.read()?[0] != 0 {
+            return Err("group counter overflow".into());
+        }
+        Ok(())
+    }
 
     #[cube(launch)]
     fn histogram(

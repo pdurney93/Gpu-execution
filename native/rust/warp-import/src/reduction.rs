@@ -39,7 +39,7 @@ impl Compiler<'_> {
         let Expr::Call(c) = e else {
             return Err("expected a reduction call".into());
         };
-        if self.ordered {
+        if self.ordered || self.scatter.is_some() {
             let (operation, _) = self.ordered_atomic(c)?;
             return Ok(format!("{{let __gpu_prior={operation};}}"));
         }

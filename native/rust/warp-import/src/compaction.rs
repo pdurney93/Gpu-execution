@@ -30,21 +30,26 @@ impl Visitor for Uses {
     }
 }
 
+pub(super) fn uses(body: &[Stmt]) -> HashMap<String, usize> {
+    let mut uses = Uses::default();
+    for s in body {
+        uses.visit_stmt(s.clone());
+    }
+    uses.0
+}
+
 impl Append {
     pub fn owns(&self, id: &str) -> bool {
         id == self.counter || id == self.records
     }
 
     pub fn validate(&self, f: &ast::StmtFunctionDef) -> Result<()> {
-        let mut uses = Uses::default();
-        for s in &f.body {
-            uses.visit_stmt(s.clone());
-        }
+        let uses = uses(&f.body);
         let same = self.counter == self.records;
         let n = if same { 2 } else { 1 };
-        if uses.0.get(&self.ticket) != Some(&2)
-            || uses.0.get(&self.counter) != Some(&n)
-            || uses.0.get(&self.records) != Some(&n)
+        if uses.get(&self.ticket) != Some(&2)
+            || uses.get(&self.counter) != Some(&n)
+            || uses.get(&self.records) != Some(&n)
         {
             return Err("append requires exclusive counter, output and reservation ticket".into());
         }

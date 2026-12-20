@@ -675,7 +675,7 @@ impl Compiler<'_> {
                 self.inline(&key, c)
             }
             Expr::Call(c) => {
-                if self.ordered
+                if (self.ordered || self.scatter.is_some())
                     && matches!(
                         warp(&c.func),
                         Some(

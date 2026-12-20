@@ -291,3 +291,34 @@ def compact(ids:wp.array(dtype=int), count:wp.array(dtype=int), items:wp.array(d
         assert!(translate(&invalid, "compact").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn grouped_scatter_requires_a_stable_common_owner() {
+    let source = r#"import warp as wp
+@wp.kernel
+def accumulate(tags:wp.array(dtype=int),values:wp.array(dtype=wp.float64),dest:wp.array(dtype=wp.float64),prior:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    key=tags[i]
+    prior[i]=wp.atomic_add(dest,key,values[i])
+"#;
+    let t = translate(source, "accumulate").unwrap();
+    assert!(!t.single && !t.ordered);
+    assert!(t.rust.contains("group_rows"));
+    let mapped = translate(&source.replace("prior[i]", "prior[key]"), "accumulate").unwrap();
+    assert!(
+        mapped.rust.contains("#[scatter(v_tags)]"),
+        "{}",
+        mapped.rust
+    );
+    for invalid in [
+        source.replace("key=tags[i]", "key=tags[i]\n    key^=1"),
+        source.replace("key=tags[i]", "key=tags[i]\n    if i>0:\n        key=0"),
+        source.replace("key=tags[i]", "key=tags[i]\n    key,x=0,key"),
+        source.replace("key=tags[i]", "key=tags[i]\n    tags[i]=0"),
+        source.replace("values[i]", "dest[i]"),
+        source.replace("key,values[i]", "key+1,values[i]"),
+        format!("{source}    wp.atomic_add(dest,0,values[i])\n"),
+    ] {
+        assert!(translate(&invalid, "accumulate").is_err(), "{invalid}");
+    }
+}
