@@ -124,7 +124,7 @@ cargo test --locked --workspace --features warp,python
 cargo test --locked --workspace --features vulkan,warp,python
 DW_TEST_DEVICE=vulkan-software cargo test --locked --workspace \
     --features vulkan,warp,python --test native --test compute --test dispatch \
-    --test import --test memory --test math -- --ignored --test-threads=1
+    --test import --test memory --test math --test rounding -- --ignored --test-threads=1
 ```
 
 The optional application checks load local source trees. Use the revisions
@@ -146,14 +146,16 @@ export WARP_IMPORT_ROOTS="$RICHARDSWARP_ROOT/richardswarp:$FLOODWARP_ROOT/src/fl
 export DW_TEST_DEVICE=vulkan-software
 export WARP_RESULTS="$(mktemp -d)"
 cargo test --locked -p warp-import --test host -- --ignored --nocapture
-cargo test --locked -p warp-import --test production --test flood --test projects \
+cargo test --locked -p warp-import --test production --test flood --test transport --test projects \
     -- --ignored --nocapture --test-threads=1
 ```
 
 For timing, add `--release` to `cargo test`. Use a fresh results directory
 for each target. The production test runs three DarcyWarp cases.
 The flood test runs seven FloodWarp FV1 cases, one restricted to CPU graph
-replay. The projects test runs synthetic inputs through original source
+replay. The transport test runs five steady-flow and three transient
+solute scenarios on 340 cells, with FP64 and mixed storage. A solver's
+own acceptance criteria run before output comparison. The projects test runs synthetic inputs through original source
 modules from all four applications. It includes individual kernels and
 short sequences. It does not certify all combinations of their parameters.
 

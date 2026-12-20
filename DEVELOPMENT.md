@@ -660,3 +660,22 @@ Mesa, scalar and vector cancellation, NaN and infinity tests passed.
 The original statistics kernel recovered the exact expected sum.
 Both explicit and implicit model comparisons then passed unchanged
 at rtol 1e-14 and atol 1e-15. Test the same rounding case on hardware.
+
+## RichardsWarp transport models
+
+On top of `19a99b9`, original `TransportSolver` and
+`TransientTransportSolver` ran on 17 by 5 by 4 cells. Five stationary
+and three changing-flow cases used 33 original kernels on each
+backend. Each accepted eight steps with no retrials. Both backward
+Euler cases took 80 linear iterations with diagonal preconditioning.
+SSPRK2 covered FP32 storage with FP64 reductions and FP64 storage.
+The transient packets changed storage, reversed both horizontal flow
+directions and switched from injection to extraction.
+
+All snapshots, step times, mass histories, observations, budgets,
+iteration counts and transient inventories agreed exactly with Warp
+CPU on Rust CPU and lavapipe. Maximum absolute mass residuals were
+5.17e-7 with mixed storage, 6.0e-15 with explicit FP64 and 1.11e-10
+with implicit FP64. These are model residuals. The reference has the
+same values. Run with `cargo test --locked -p warp-import --test
+transport -- --ignored --nocapture` and the documented environment.
