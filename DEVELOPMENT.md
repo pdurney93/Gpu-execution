@@ -1595,3 +1595,13 @@ worker count and a zero divisor. At this point the 19 original DarcyWarp
 3D kernels all translate with checked mode enabled. The first transient
 run still needed a host dot product on CPU and rejected a guarded empty
 barrier table on Mesa. Neither failed run is counted as model validation.
+
+### Optional row tables
+
+The original packed derivative case supplies an empty 0 × 3 table under
+a row-count test. A direct read-only table may now have zero rows when
+every use is dominated by that test. Offset views, writes and unguarded
+reads still require full dimensions. An eleven-kernel CPU and Mesa build
+exercised the new rule. A short table, a nonempty row count with zero
+columns, a partially missing last row and a missing mandatory table
+all failed without changing the destination.

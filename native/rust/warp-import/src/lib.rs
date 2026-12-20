@@ -1465,7 +1465,7 @@ impl Compiler<'_> {
                         return Err("a row map must be immutable".into());
                     }
                     let mut extra = String::new();
-                    if table.optional {
+                    if table.optional && ndim == 1 {
                         extra.push_str("#[optional] ");
                     }
                     if !arg.writable && !self.neighbours.contains(&arg.name) {
@@ -1475,7 +1475,12 @@ impl Compiler<'_> {
                     }
                     format!("{extra}#[row_map(v_{rows},{ndim},{width})] ")
                 } else {
-                    format!("#[table({width})] ")
+                    let optional = table.optional
+                        && !arg.writable
+                        && !self.neighbours.contains(&arg.name)
+                        && self.all_reads_guarded.get(&arg.name) == Some(&true);
+                    let marker = if optional { "#[optional] " } else { "" };
+                    format!("{marker}#[table({width})] ")
                 }
             } else if let Some(rows) = self.packed.get(&arg.name) {
                 if self.writes.contains(rows)

@@ -802,6 +802,12 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                 });
             } else if let Some(width) = table {
+                if optional && (mutability.is_some() || origin.is_some()) {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "optional tables must be read-only and unshifted",
+                    ));
+                }
                 let start = if let Some(base) = origin {
                     quote! {usize::try_from(#base).ok().ok_or("negative table row offset")?}
                 } else {
@@ -812,7 +818,9 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     {
                         let shape=#ident.dimensions(2,&__gpu_shape)?;
                         let start=#start;
-                        if start>shape[0] || shape[0]-start<__gpu_n || shape[1]<#width{return Err("insufficient table dimensions".into());}
+                        if !(#optional && shape[0]==0) && (start>shape[0] || shape[0]-start<__gpu_n || shape[1]<#width) {
+                            return Err(concat!("insufficient table dimensions for ",stringify!(#ident)).into());
+                        }
                     }
                 });
             } else if let Some(rows) = packed {

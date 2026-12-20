@@ -150,8 +150,38 @@ def stencil(x:wp.array(ndim=3),y:wp.array(ndim=3)):
     k,b,a=wp.tid()
     v=x[k,b,a]+type(x[0,0,0])(0.25)
     y[k,b,a]=v
+@wp.kernel
+def optional_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
+    i=wp.tid()
+    v=int(11)
+    for c in range(3):
+        if rows.shape[0]>0:
+            v+=rows[i,c]
+    out[i]=v
+
+@wp.kernel
+def required_layer(rows:wp.array2d(dtype=int), out:wp.array(dtype=int)):
+    i=wp.tid()
+    v=int(11)
+    if rows.shape[0]:
+        v+=rows[i,0]
+    out[i]=v+rows[i,1]
 "#;
 const DRIVER: &str = r#"
+assert optional_layer.execution_mode==required_layer.execution_mode=="standard"
+values=wp.zeros(7,dtype=int)
+empty_rows=wp.zeros((0,3),dtype=int)
+wp.launch(optional_layer,7,inputs=[empty_rows,values])
+np.testing.assert_array_equal(values.numpy(),np.full(7,11))
+data=np.arange(28,dtype=np.int32).reshape(7,4)
+wp.launch(optional_layer,7,inputs=[wp.array(data),values])
+for kernel,shape in [(optional_layer,(7,2)),(optional_layer,(7,0)),(optional_layer,(6,3)),(required_layer,(0,3))]:
+    try:
+        wp.launch(kernel,7,inputs=[wp.zeros(shape,dtype=int),values])
+        raise AssertionError("unsafe table dimensions")
+    except ValueError as exc:
+        assert "table" in str(exc),exc
+    np.testing.assert_array_equal(values.numpy(),11+data[:,:3].sum(axis=1))
 assert sweep.execution_mode=="checked_parallel"
 assert stencil.execution_mode=="standard"
 for precision in (wp.float32,wp.float64):

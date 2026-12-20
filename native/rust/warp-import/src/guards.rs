@@ -204,11 +204,11 @@ impl Compiler<'_> {
     }
 }
 
-// A branch on a one-dimensional length can prove that an optional
-// counter exists. Keep this proof lexical, including across helper calls.
+// The leading length of a vector or table can prove that rows exist.
+// Keep this proof lexical, including across helper calls.
 impl Compiler<'_> {
     pub(super) fn assume_length(&mut self, test: &Expr) {
-        if let Some(grid::Axis::Dimension(id, 1, 0)) = self.grid_extent(test) {
+        if let Some(grid::Axis::Dimension(id, 1 | 2, 0)) = self.grid_extent(test) {
             let bound = self.guarded_lengths.entry(id).or_default();
             *bound = (*bound).max(1);
             return;
@@ -236,7 +236,7 @@ impl Compiler<'_> {
         let Some(name) = self.reference(&a.value) else {
             return;
         };
-        if self.ranks.get(&name) != Some(&1) {
+        if !matches!(self.ranks.get(&name), Some(1 | 2)) {
             return;
         }
         let Some(n) = self.constant_index(&c.comparators[0]) else {
