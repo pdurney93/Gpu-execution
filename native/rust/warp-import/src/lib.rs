@@ -17,6 +17,7 @@ mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod ordered;
+mod partition;
 mod reduction;
 #[path = "../revision.rs"]
 pub mod revision;
@@ -121,6 +122,7 @@ pub struct Translation {
     pub generic: Option<usize>,
     pub arity: usize,
     pub tile_width: Option<usize>,
+    pub partial_tile: bool,
     pub name: String,
     pub rank: usize,
     pub arguments: Vec<Argument>,
@@ -473,6 +475,11 @@ struct Compiler<'a> {
     indexed: HashSet<String>,
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
+    regions: HashMap<usize, partition::Region>,
+    active_region: Option<partition::Region>,
+    partitions: HashMap<String, partition::Access>,
+    leaders: HashMap<String, String>,
+    partial_tile: bool,
     positive: HashSet<String>,
     index_limits: HashMap<String, usize>,
     clamped: HashMap<String, usize>,
@@ -831,6 +838,7 @@ impl Compiler<'_> {
             }
         }
         self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
+        self.plan_partitions(stmts);
         let code = match self.tiled(stmts)? {
             Some(tiled) => tiled,
             None => self.statements(stmts)?,
@@ -910,6 +918,24 @@ impl Compiler<'_> {
                 }
                 arg.layout = Layout::Optional;
                 signature.push(format!("#[empty] v_{}: &[i32]", arg.name));
+                continue;
+            }
+            if let Some(selector) = self.leaders.get(&arg.name) {
+                if self.indexed.contains(&arg.name)
+                    || self.uniform.contains(&arg.name)
+                    || self.slots.contains_key(&arg.name)
+                    || self.direct.contains(&arg.name)
+                    || self.reductions.contains_key(&arg.name)
+                    || self.ordered_targets.contains(&arg.name)
+                    || self.tile_outputs.contains(&arg.name)
+                {
+                    return Err("thread-zero output cannot also be used by other threads".into());
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                signature.push(format!(
+                    "#[leader({selector})] v_{}: &mut [{}]",
+                    arg.name, arg.ty
+                ));
                 continue;
             }
             if self.checked_single && arg.array {
@@ -1003,6 +1029,9 @@ impl Compiler<'_> {
             };
             let uniform = if self.positive.contains(&arg.name) {
                 "#[positive] ".into()
+            } else if self.partitions.contains_key(&arg.name) {
+                arg.layout = Layout::Shaped { rank: 1 };
+                self.partition_attribute(&arg.name)?
             } else if self.tile_outputs.contains(&arg.name) {
                 if self.indexed.contains(&arg.name) || self.uniform.contains(&arg.name) {
                     return Err("tile outputs must be write-only".into());
@@ -1205,7 +1234,11 @@ impl Compiler<'_> {
                 };
                 let mut checks = prefix;
                 if self.tile_width.as_ref() == Some(&arg.name) {
-                    checks.push_str("#[tile_width] ");
+                    checks.push_str(if self.partial_tile {
+                        "#[tile_tail] "
+                    } else {
+                        "#[tile_width] "
+                    });
                 }
                 if let Some(n) = self.index_limits.get(&arg.name) {
                     checks.push_str(&format!("#[index_limit({n})] "));
@@ -1319,6 +1352,7 @@ impl Compiler<'_> {
             ordered: self.ordered,
             requires_empty,
             tile_width,
+            partial_tile: self.partial_tile,
             generic: self.generic,
             float32: None,
             arity: a.args.len(),
@@ -1352,113 +1386,126 @@ impl Compiler<'_> {
         let mut facts = guards::Facts::default();
         for (position, s) in stmts.iter().enumerate() {
             self.line = self.lines.unwrap().line(s);
-            let stmt = match s {
-                Stmt::Return(r) if r.value.is_none() && self.local_return => {
-                    if self.loop_depth > 0 {
-                        return Err("procedure return inside a loop".into());
-                    }
-                    exit.clone()
-                }
-                Stmt::Return(r) if r.value.is_none() => "return;".into(),
-                Stmt::Assign(a) if a.targets.len() == 1 => {
-                    let mut lowered = if self.ordered && position > 0 {
-                        match self.append(stmts.get(position - 1), a)? {
-                            Some(code) => code,
-                            None => self.assign(&a.targets[0], &a.value, None)?,
+            let leader = match s {
+                Stmt::If(test) => self.leader(test)?,
+                _ => None,
+            };
+            let stmt = if let Some(store) = leader {
+                store
+            } else {
+                match s {
+                    Stmt::Return(r) if r.value.is_none() && self.local_return => {
+                        if self.loop_depth > 0 {
+                            return Err("procedure return inside a loop".into());
                         }
-                    } else {
-                        self.assign(&a.targets[0], &a.value, None)?
-                    };
-                    if let Some(key) = guards::compensated(a, stmts.get(position + 1)) {
-                        self.observe_sum(key, &mut lowered);
+                        exit.clone()
                     }
-                    lowered
-                }
-                Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
-                Stmt::If(test)
-                    if self.exclude.is_some() && self.scalar_test(&test.test) == self.exclude =>
-                {
-                    self.statements(&test.body)?
-                }
-                Stmt::If(test) => {
-                    let guard = self.nonnegative_guard(&test.test);
-                    if let Some((node, _)) = &guard {
-                        self.guard_read = Some(*node);
-                    }
-                    let (cond, ty) = self.expr(&test.test)?;
-                    self.guard_read = None;
-                    if ty != "bool" {
-                        return Err("expected a boolean condition".into());
-                    }
-                    let before = self.locals.clone();
-                    facts.restore(&test.test, &mut self.locals);
-                    let mut inserted = None;
-                    if let Some((_, slot)) = guard {
-                        if self.nonnegative.insert(slot.clone()) {
-                            inserted = Some(slot);
+                    Stmt::Return(r) if r.value.is_none() => "return;".into(),
+                    Stmt::Assign(a) if a.targets.len() == 1 => {
+                        let mut lowered = if self.ordered && position > 0 {
+                            match self.append(stmts.get(position - 1), a)? {
+                                Some(code) => code,
+                                None => self.assign(&a.targets[0], &a.value, None)?,
+                            }
+                        } else {
+                            self.assign(&a.targets[0], &a.value, None)?
+                        };
+                        if let Some(key) = guards::compensated(a, stmts.get(position + 1)) {
+                            self.observe_sum(key, &mut lowered);
                         }
+                        lowered
                     }
-                    let outer = self.branch.clone();
-                    if outer.is_none() {
-                        self.branch = self.scalar_test(&test.test);
+                    Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
+                    Stmt::If(test)
+                        if self.exclude.is_some()
+                            && self.scalar_test(&test.test) == self.exclude =>
+                    {
+                        self.statements(&test.body)?
                     }
-                    let blocks = self.extra_rows.clone();
-                    self.assume_second_block(&test.test);
-                    let previous = self.guarded_lengths.clone();
-                    self.assume_length(&test.test);
-                    let yes = self.statements(&test.body)?;
-                    self.guarded_lengths = previous;
-                    self.extra_rows = blocks;
-                    let branch = std::mem::replace(&mut self.branch, outer.clone());
-                    if let Some(slot) = inserted {
-                        self.nonnegative.remove(&slot);
-                    }
-                    let defined = std::mem::replace(&mut self.locals, before.clone());
-                    facts.remember(&test.test, &before, &defined);
-                    let mut statement = format!("if {cond} {{\n{yes}}}");
-                    if !test.orelse.is_empty() {
-                        let first = self.reductions.is_empty();
+                    Stmt::If(test) => {
+                        let guard = self.nonnegative_guard(&test.test);
+                        if let Some((node, _)) = &guard {
+                            self.guard_read = Some(*node);
+                        }
+                        let (cond, ty) = self.expr(&test.test)?;
+                        self.guard_read = None;
+                        if ty != "bool" {
+                            return Err("expected a boolean condition".into());
+                        }
+                        let before = self.locals.clone();
+                        facts.restore(&test.test, &mut self.locals);
+                        let mut inserted = None;
+                        if let Some((_, slot)) = guard {
+                            if self.nonnegative.insert(slot.clone()) {
+                                inserted = Some(slot);
+                            }
+                        }
+                        let outer = self.branch.clone();
                         if outer.is_none() {
-                            if let Some(condition) = branch {
-                                self.branch = Some(format!("!({condition})"));
-                            }
+                            self.branch = self.scalar_test(&test.test);
                         }
-                        let no = self.statements(&test.orelse)?;
-                        self.branch = outer;
-                        if first && !self.reductions.is_empty() {
-                            if let Some(predicate) = self.scalar_test(&test.test) {
-                                self.bypass = Some(predicate);
-                            }
+                        let blocks = self.extra_rows.clone();
+                        self.assume_second_block(&test.test);
+                        let previous = self.guarded_lengths.clone();
+                        self.assume_length(&test.test);
+                        let yes = self.statements(&test.body)?;
+                        self.guarded_lengths = previous;
+                        self.extra_rows = blocks;
+                        let branch = std::mem::replace(&mut self.branch, outer.clone());
+                        if let Some(slot) = inserted {
+                            self.nonnegative.remove(&slot);
                         }
-                        let other = std::mem::replace(&mut self.locals, before);
-                        for (id, ty) in defined {
-                            if other.get(&id) == Some(&ty) {
-                                self.locals.insert(id, ty);
+                        let defined = std::mem::replace(&mut self.locals, before.clone());
+                        facts.remember(&test.test, &before, &defined);
+                        let mut statement = format!("if {cond} {{\n{yes}}}");
+                        if !test.orelse.is_empty() {
+                            let first = self.reductions.is_empty();
+                            if outer.is_none() {
+                                if let Some(condition) = branch {
+                                    self.branch = Some(format!("!({condition})"));
+                                }
                             }
+                            let no = self.statements(&test.orelse)?;
+                            self.branch = outer;
+                            if first && !self.reductions.is_empty() {
+                                if let Some(predicate) = self.scalar_test(&test.test) {
+                                    self.bypass = Some(predicate);
+                                }
+                            }
+                            let other = std::mem::replace(&mut self.locals, before);
+                            for (id, ty) in defined {
+                                if other.get(&id) == Some(&ty) {
+                                    self.locals.insert(id, ty);
+                                }
+                            }
+                            statement.push_str(&format!(" else {{\n{no}}}"));
                         }
-                        statement.push_str(&format!(" else {{\n{no}}}"));
+                        // Branch-local range proofs do not apply at a join.
+                        self.clamped.clear();
+                        statement
                     }
-                    // Branch-local range proofs do not apply at a join.
-                    self.clamped.clear();
-                    statement
-                }
-                Stmt::For(f) => self.range(f)?,
-                Stmt::While(w) if w.orelse.is_empty() => {
-                    let (test, t) = self.expr(&w.test)?;
-                    if t != "bool" {
-                        return Err("while requires a boolean condition".into());
+                    Stmt::For(f) => self.range(f)?,
+                    Stmt::While(w) if w.orelse.is_empty() => {
+                        let (test, t) = self.expr(&w.test)?;
+                        if t != "bool" {
+                            return Err("while requires a boolean condition".into());
+                        }
+                        let before = self.locals.clone();
+                        let body = self.loop_body(&w.body)?;
+                        self.locals = before;
+                        format!("while {test} {{\n{body}}}")
                     }
-                    let before = self.locals.clone();
-                    let body = self.loop_body(&w.body)?;
-                    self.locals = before;
-                    format!("while {test} {{\n{body}}}")
+                    Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
+                    Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
+                    Stmt::Continue(_) if self.expanded && self.ordered => exit.clone(),
+                    Stmt::Continue(_) if self.expanded => "return;".into(),
+                    Stmt::Expr(e) => self.procedure(&e.value)?,
+                    _ => {
+                        return Err(
+                            "unsupported statement, expected assignment, if or return".into()
+                        )
+                    }
                 }
-                Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
-                Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
-                Stmt::Continue(_) if self.expanded && self.ordered => exit.clone(),
-                Stmt::Continue(_) if self.expanded => "return;".into(),
-                Stmt::Expr(e) => self.procedure(&e.value)?,
-                _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };
             facts.invalidate(s);
             if after_return {

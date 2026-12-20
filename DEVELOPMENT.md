@@ -888,3 +888,24 @@ An oversized launch, a negative column and a late invalid matrix index
 were rejected with all control arrays unchanged. The opt-in differential
 test is warp-import --test fgmres with DARCYWARP_ROOT, WARP_RESULTS,
 WARP_REFERENCE_PYTHON, WARP_TEST_PYTHON and DW_TEST_DEVICE.
+
+### All 16 FGMRES kernels after 9b9e353
+
+Added exclusive thread-zero scalar updates and typed range partitions.
+Each group owns a disjoint interval and each lane a separate residue.
+Launchers validate the original input extent, optional masks, positive
+stride, span arithmetic and selected column before any update. Only an
+unconditional tile store using the thread divided by width accepts an
+incomplete final tile. Paired scalar and tile stores still require full
+groups. Scalar CPU paths use width one even with a GPU block hint.
+
+The original module builds 16/16 without ordered execution. The new
+differential suite used 100,003 grid cells, 66,669 packed rows, masks and
+empty masks, FP32 and FP64 correction storage, non-divisible spans and
+widths 1, 32 and 256. All measured outputs matched exactly on Rust CPU
+and lavapipe. Inputs are binary fractions to isolate mapping errors.
+Warp CPU executes tile stores one lane at a time, so wider tile partials
+are compared to its original block sums and width-one projection.
+Short fields and masks, bad column selectors, zero and overflowing spans
+failed without changing outputs. This covers kernel operations, with the
+original full solver and preconditioner still separate milestones.

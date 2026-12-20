@@ -35,6 +35,67 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 }
 
 impl Compiler<'_> {
+    // A single syntactic store in the thread-zero branch owns a checked
+    // control slot. Other invocations may not access this storage at all.
+    pub(super) fn leader(&mut self, test: &ast::StmtIf) -> Result<Option<String>> {
+        if self.depth != 0
+            || self.expanded
+            || self.indices.len() != 1
+            || !test.orelse.is_empty()
+            || self.ordered
+            || self.checked_single
+        {
+            return Ok(None);
+        }
+        let Expr::Compare(cond) = test.test.as_ref() else {
+            return Ok(None);
+        };
+        if cond.ops.as_slice() != [CmpOp::Eq]
+            || !zero(&cond.comparators[0])
+            || (ident(&cond.left) != Some(&self.indices[0]) && !is_tid(&cond.left))
+        {
+            return Ok(None);
+        }
+        let (dst, src, op) = match test.body.as_slice() {
+            [Stmt::Assign(a)] if a.targets.len() == 1 => (&a.targets[0], &*a.value, None),
+            [Stmt::AugAssign(a)] => (&*a.target, &*a.value, Some(a.op)),
+            _ => return Ok(None),
+        };
+        let Expr::Subscript(target) = dst else {
+            return Ok(None);
+        };
+        let Some(name) = self.reference(&target.value) else {
+            return Ok(None);
+        };
+        if self.ranks.get(&name) != Some(&1) || self.vectors.contains_key(&name) {
+            return Ok(None);
+        }
+        let selector = if let Some(slot) = self.constant_index(&target.slice) {
+            format!("{slot}i32")
+        } else if let Some(id) = ident(&target.slice) {
+            if !self.params.contains(id) || self.locals.get(id) != Some(&"i32") {
+                return Ok(None);
+            }
+            format!("v_{id}")
+        } else {
+            return Ok(None);
+        };
+        let (expression, ty) = self.expr(src)?;
+        if ty != self.arrays[&name] || self.writes.contains(&name) {
+            return Err("expected a unique thread-zero store with matching type".into());
+        }
+        let op = match op {
+            Some(action) => operator(action, ty)?,
+            None => "",
+        };
+        self.leaders.insert(name.clone(), selector.clone());
+        self.writes.insert(name.clone());
+        Ok(Some(format!(
+            "if v_{}==0i32 {{v_{name}[{selector} as usize] {op}= {expression};}}",
+            self.indices[0]
+        )))
+    }
+
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
         if let Expr::Subscript(s) = target {
             if let Some(key) = ident(&s.value) {
@@ -253,6 +314,9 @@ impl Compiler<'_> {
             }
         }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if let Some(access) = self.partition_access(name, &s.slice, write)? {
+                return Ok((access, ty));
+            }
             if let Some(code) = self.segment_access(name, &s.slice, write)? {
                 return Ok((code, ty));
             }
@@ -873,7 +937,12 @@ impl Compiler<'_> {
                 .insert(key.clone(), (*position, plan.clone()));
             self.params.insert(index.into());
         }
+        let prior = self.active_region.clone();
+        if let Some(region) = self.regions.get(&f.start().to_usize()) {
+            self.active_region = Some(region.clone());
+        }
         let body = self.loop_body(&f.body)?;
+        self.active_region = prior;
         if let Some((key, _, _)) = segment {
             self.segment_locals.remove(&key);
             self.params.remove(index);

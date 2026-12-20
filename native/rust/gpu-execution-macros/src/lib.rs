@@ -113,6 +113,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut host = vec![];
     let mut cpu_batch = None;
     let mut tile_width = None;
+    let mut partial_tile = false;
     let mut gpu = vec![];
     let mut checks = vec![];
     let mut output_checks = vec![];
@@ -153,6 +154,8 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut packed = None;
             let mut segments = None;
             let mut ordered_target = None;
+            let mut leader = None;
+            let mut partition = None;
             let mut serial_array = None;
             let mut optional = false;
             let mut condition = None;
@@ -170,6 +173,18 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 }
                 if attr.path().is_ident("segmented") {
                     segments = Some(attr.parse_args::<Segments>()?);
+                }
+                if attr.path().is_ident("partition") {
+                    let values = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if values.len() != 4 || indices.len() != 1 {
+                        return Err(Error::new_spanned(attr,"a one-dimensional partition needs a reference, span, width and optional flag"));
+                    }
+                    partition = Some(values);
+                }
+                if attr.path().is_ident("leader") {
+                    leader = Some(attr.parse_args::<syn::Expr>()?);
                 }
                 if attr.path().is_ident("minimum") {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
@@ -257,6 +272,37 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 });
             } else if p.attrs.iter().any(is_empty_argument) {
                 checks.push(quote! {#ident.check(__gpu_device,0,true,stringify!(#ident))?;});
+            } else if let Some(region) = partition {
+                let (reference, span, lanes, optional) =
+                    (&region[0], &region[1], &region[2], &region[3]);
+                checks.push(quote!{
+                    {
+                        let stride=#lanes;
+                        if #span<=0 || stride<=0 {return Err("partition span and stride must be positive".into());}
+                        let groups=__gpu_logical_shape[0].div_ceil(stride as usize);
+                        let last_base=(groups as u64-1)*#span as u64;
+                        if last_base+(#span).max(stride-1) as u64>i32::MAX as u64 {
+                            return Err("partition index overflow".into());
+                        }
+                        let count=if #optional && #ident.is_empty(){0}else{#reference.len()};
+                        #ident.check(__gpu_device,count,false,stringify!(#ident))?;
+                        #ident.dimensions(1,&__gpu_shape)?;
+                    }
+                });
+            } else if let Some(slot) = leader {
+                if mutability.is_none() || indices.len() != 1 {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "expected a mutable thread-zero slot in a 1D kernel",
+                    ));
+                }
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    #ident.dimensions(1,&__gpu_shape)?;
+                    if (#slot as usize)>=#ident.len(){
+                        return Err(concat!("thread-zero slot out of bounds for ",stringify!(#ident)).into());
+                    }
+                });
             } else if let Some((rank, width)) = serial_array {
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
@@ -454,7 +500,8 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut dimension = None;
             let mut batch = None;
             for attr in &p.attrs {
-                if attr.path().is_ident("tile_width")
+                partial_tile |= attr.path().is_ident("tile_tail");
+                if (attr.path().is_ident("tile_width") || attr.path().is_ident("tile_tail"))
                     && (ordered
                         || indices.len() != 1
                         || tile_width.replace(ident.clone()).is_some()
@@ -526,7 +573,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         "extent requires a valid axis and i32",
                     ));
                 }
-                quote!(__gpu_shape[#axis] as i32)
+                quote!(__gpu_logical_shape[#axis] as i32)
             } else {
                 args.push(quote!(#ident: #ty));
                 quote!(#ident)
@@ -635,11 +682,11 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     // the shape with the number of complete, non-overlapping groups.
     let validation = if let Some(width) = tile_width {
         quote! {
-            if #width<=0 || !__gpu_n.is_multiple_of(#width as usize){
+            if #width<=0 || (!#partial_tile && !__gpu_n.is_multiple_of(#width as usize)){
                 return Err("launch must contain complete logical tiles".into());
             }
             #(#checks)*
-            let __gpu_n=__gpu_n/(#width as usize);
+            let __gpu_n=__gpu_n.div_ceil(#width as usize);
             let __gpu_shape=[__gpu_n];
             #(#output_checks)*
         }
@@ -651,6 +698,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         #[allow(clippy::too_many_arguments)]
         #vis fn #name(__gpu_device: &::gpu_execution::Device, __gpu_dim: #dim_type, #(#args),*) -> ::gpu_execution::Result<()> {
             let __gpu_shape = #shape;
+            let __gpu_logical_shape=__gpu_shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             __gpu_device.require(#double,#bindings)?;
             if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}

@@ -54,9 +54,33 @@ fn valid_block(body: &[Stmt], offset: &Expr, tid: &str, lanes: &str) -> bool {
         }
         candidate = &first.value;
     }
-    matches!(candidate,Expr::BinOp(b) if b.op==ast::Operator::FloorDiv && ident(&b.left)==Some(tid)&&ident(&b.right)==Some(lanes))
+    matches!(candidate,Expr::BinOp(b) if matches!(b.op,ast::Operator::FloorDiv|ast::Operator::Div) && ident(&b.left)==Some(tid)&&ident(&b.right)==Some(lanes))
 }
 
+fn tiled_store(stmt: &Stmt) -> Option<&ast::ExprCall> {
+    let Stmt::Expr(e) = stmt else { return None };
+    let Expr::Call(c) = e.value.as_ref() else {
+        return None;
+    };
+    if warp(&c.func) == Some("tile_store") {
+        Some(c)
+    } else {
+        None
+    }
+}
+fn unpaired_width(stmt: &Stmt, tid: &str) -> Option<String> {
+    let call = tiled_store(stmt)?;
+    let [kw] = call.keywords.as_slice() else {
+        return None;
+    };
+    let Expr::BinOp(offset) = &kw.value else {
+        return None;
+    };
+    if ident(&offset.left) != Some(tid) {
+        return None;
+    }
+    Some(ident(&offset.right)?.to_owned())
+}
 enum Action<'a> {
     Store {
         direct: &'a [Stmt],
@@ -77,7 +101,30 @@ impl Compiler<'_> {
             return Ok(None);
         };
         let tid = tid.clone();
+        let mut leader = None;
+        let stmts = match stmts {
+            [prefix @ .., Stmt::If(fold), Stmt::If(tail)]
+                if fold.orelse.first().and_then(tiled_store).is_some() =>
+            {
+                leader = Some(tail);
+                &stmts[..prefix.len() + 1]
+            }
+            _ => stmts,
+        };
         let (body, lanes, action) = match stmts {
+            [body @ .., last] if tiled_store(last).is_some() => {
+                let width = unpaired_width(last, &tid)
+                    .ok_or("tile_store needs a thread divided by a scalar width")?;
+                self.partial_tile = true;
+                (
+                    body,
+                    width,
+                    Action::Store {
+                        direct: &[],
+                        collective: std::slice::from_ref(last),
+                    },
+                )
+            }
             [body @ .., Stmt::If(last)]
                 if !last.orelse.is_empty()
                     && matches!(last.orelse.first(),Some(Stmt::Expr(e)) if matches!(&*e.value,Expr::Call(c) if warp(&c.func)==Some("tile_store"))) =>
@@ -121,7 +168,12 @@ impl Compiler<'_> {
         }
         self.tile_width = Some(lanes.clone());
         let per_lane = self.statements(body)?;
-        if flow::Effects::of(body).exits || !self.writes.is_empty() {
+        for output in &self.writes {
+            if !self.partitions.contains_key(output) {
+                return Err("tile lane writes require an injective partition".into());
+            }
+        }
+        if flow::Effects::of(body).exits {
             return Err("tile lanes must converge without writes".into());
         }
         let mut setup = String::new();
@@ -130,20 +182,12 @@ impl Compiler<'_> {
         let mut seen = HashSet::new();
         let reductions = match action {
             Action::Store { direct, collective } => {
-                if direct.len() != collective.len() {
+                if !self.partial_tile && direct.len() != collective.len() {
                     return Err("tile and scalar store counts differ".into());
                 }
                 let mut values = Vec::new();
-                for (normal, tiled) in direct.iter().zip(collective) {
-                    let (Stmt::Assign(assign), Stmt::Expr(call)) = (normal, tiled) else {
-                        return Err("expected paired tile stores".into());
-                    };
-                    let [Expr::Subscript(target)] = assign.targets.as_slice() else {
-                        return Err("expected direct scalar store".into());
-                    };
-                    let Expr::Call(c) = &*call.value else {
-                        return Err("expected tile_store".into());
-                    };
+                for (i, tiled) in collective.iter().enumerate() {
+                    let c = tiled_store(tiled).ok_or("expected tile_store")?;
                     let [dest, fold] = c.args.as_slice() else {
                         return Err("expected tile_store output and tile".into());
                     };
@@ -154,9 +198,7 @@ impl Compiler<'_> {
                     if warp(&c.func) != Some("tile_store")
                         || offset.arg.as_deref() != Some("offset")
                         || !valid_block(body, &offset.value, &tid, &lanes)
-                        || self.reference(&target.value).as_deref() != Some(&id)
                         || self.ranks.get(&id) != Some(&1)
-                        || self.expr(&target.slice)? != self.expr(&offset.value)?
                         || self.indexed.contains(&id)
                         || self.uniform.contains(&id)
                         || !seen.insert(id.clone())
@@ -170,7 +212,26 @@ impl Compiler<'_> {
                     }
                     let (op, expr) = reduction(fold).ok_or("expected tile reduction")?;
                     let (code, t) = self.expr(expr)?;
-                    if self.expr(&assign.value)? != (code.clone(), t) || t != self.arrays[&id] {
+                    if let Some(normal) = direct.get(i) {
+                        let Stmt::Assign(assign) = normal else {
+                            return Err("expected paired tile stores".into());
+                        };
+                        let [Expr::Subscript(target)] = assign.targets.as_slice() else {
+                            return Err("expected direct scalar store".into());
+                        };
+                        if self.reference(&target.value).as_deref() != Some(&id)
+                            || !valid_block(body, &target.slice, &tid, &lanes)
+                            || (ident(&target.slice).is_some()
+                                && !self.effects.stable(ident(&target.slice).unwrap()))
+                            || self.expr(&assign.value)? != (code.clone(), t)
+                        {
+                            return Err("tile and scalar stores differ".into());
+                        }
+                    }
+                    if t != self.arrays[&id]
+                        || self.indexed.contains(&id)
+                        || self.uniform.contains(&id)
+                    {
                         return Err("tile and scalar values differ".into());
                     }
                     self.writes.insert(id.clone());
@@ -222,6 +283,12 @@ impl Compiler<'_> {
             ));
             results.push_str(&format!("{dst}={acc};\n"));
         }
+        if let Some(last) = leader {
+            let store = self
+                .leader(last)?
+                .ok_or("expected exclusive thread-zero update after a tile store")?;
+            combine.push_str(&store);
+        }
         if let Action::Finish { after, .. } = action {
             // The finalizer is only allowed to see reduced lane locals.
             let locals = self.locals.clone();
@@ -236,6 +303,11 @@ impl Compiler<'_> {
         if self.writes.is_empty() || !self.reductions.is_empty() {
             return Err("expected tile outputs without atomics".into());
         }
-        Ok(Some(format!("{setup}for tile_lane in 0i32..v_{lanes} {{\nlet v_{tid}=(tid_0 as i32)*v_{lanes}+tile_lane;\n{per_lane}{combine}}}\n{results}")))
+        let width = if self.partial_tile {
+            format!("i32::min(v_{lanes},len_0-(tid_0 as i32)*v_{lanes})")
+        } else {
+            format!("v_{lanes}")
+        };
+        Ok(Some(format!("{setup}for tile_lane in 0i32..{width} {{\nlet v_{tid}=(tid_0 as i32)*v_{lanes}+tile_lane;\n{per_lane}{combine}}}\n{results}")))
     }
 }

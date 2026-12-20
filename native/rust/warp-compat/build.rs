@@ -100,7 +100,7 @@ fn main() {
             Some(other) => other.precision(),
             None => default,
         };
-        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.generic,kernel.single).unwrap();
+        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }

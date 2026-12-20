@@ -110,6 +110,81 @@ def controls():
                 np.testing.assert_array_equal(latest[key],original[key])
 controls()
 
+def vectors():
+    idx=np.arange(100003,dtype=np.int32)
+    rows=np.flatnonzero(idx%3!=2).astype(np.int32)
+    n=rows.size
+    assert n==66669
+    slots=load(rows,wp.int32)
+    grid=load((idx%117-58)*.125)
+    packed=zeros(n)
+    begin()
+    run(gm.gather_vector,grid,packed,slots,dim=n)
+    compare(dict(packed=packed.numpy().copy()),"krylov_gather","100003 cells to 66669 rows","kernel")
+    out=zeros(idx.size)
+    begin()
+    run(gm.scatter_vector,packed,out,slots,dim=n)
+    compare(dict(grid=out.numpy().copy()),"krylov_scatter","66669 rows to 100003 cells","kernel")
+    masked=load((rows%7!=4).astype(np.int32),wp.int32)
+    empty=zeros(0,wp.int32)
+    rhs=load((rows%21-10)*.125)
+    tmp=zeros(n)
+    column=zeros(5)
+    begin()
+    run(gm.masked_copy,packed,masked,tmp,wp.float64(.5),dim=n)
+    run(gm.masked_axpy_device_scalar,tmp,rhs,masked,load([.125]),column,2,dim=n)
+    normalized=zeros(n)
+    run(gm.normalize_vector,tmp,normalized,masked,load([2.,4.]),1,dim=n)
+    fields=dict(updated=tmp.numpy().copy(),normalized=normalized.numpy().copy(),column=column.numpy().copy())
+    state=state_for(3)
+    state.columns=load([3],wp.int32)
+    state.weights=load([.125,.5,-.25])
+    for host_type,dtype in ((np.float32,wp.float32),(np.float64,wp.float64)):
+        basis=load(np.stack((rows%17-8,rows%5,rows%2)).astype(host_type),dtype)
+        run(gm.accumulate_correction,tmp,basis,masked,state,dim=n)
+        run(gm.masked_axpy,tmp,load((rows%5).astype(host_type),dtype),masked,wp.float64(.25),dim=n)
+        fields["step_"+host_type.__name__]=tmp.numpy().copy()
+    compare(fields,"krylov_mixed","masked device AXPY, norm, mixed correction and basis")
+    for width in (1,32,256):
+        groups=(n+width-1)//width
+        parts=zeros(groups)
+        begin()
+        # Warp CPU executes tiles with one lane. Its original block kernel
+        # is the correct oracle for the multi-lane mathematical sum.
+        if width>1 and not converted:
+            run(gm.masked_dot_blocks,packed,rhs,masked,parts,width,dim=groups)
+        else:
+            run(gm.masked_dot_tiles,packed,rhs,masked,parts,width,dim=n,block_dim=width)
+        compare(dict(dot=parts.numpy().copy()),f"krylov_tiles_{width}","dyadic FP64 tile partials against Warp CPU equivalent block sums","kernel")
+    for span,width,norm in ((256,1,False),(251,32,True),(256,256,False)):
+        mask=empty if norm else masked
+        groups=(n+span-1)//span
+        partials=zeros(groups)
+        w=load((rows%13-5)*.25)
+        col=zeros(9)
+        lanes=width if converted else 1
+        begin()
+        run(gm.project_and_dot,w,packed,rhs,mask,load([.125]),col,2,norm,partials,span,lanes,dim=groups*lanes,block_dim=lanes)
+        compare(dict(dot=partials.numpy().copy(),w=w.numpy().copy(),col=col.numpy().copy()),
+            f"krylov_project_{width}","MGS projection and next inner product against original width-one specialization","kernel")
+        begin()
+        run(gm.masked_dot_blocks,w,rhs,mask,partials,span,dim=groups)
+        compare(dict(dot=partials.numpy().copy()),f"krylov_blocks_{width}","block sums on projected field","kernel")
+    if converted:
+        before=[a.numpy().copy() for a in (w,col,partials)]
+        for basis,mask,index,stride in ((zeros(n-1),empty,0,256),(packed,zeros(n-1,wp.int32),0,256),
+            (packed,masked,9,256),(packed,empty,-1,256),(packed,empty,0,0),(packed,empty,0,2147483647)):
+            try:
+                run(gm.project_and_dot,w,basis,rhs,mask,load([.125]),col,index,False,partials,stride,256,
+                    dim=groups*256,block_dim=256)
+            except (ValueError,RuntimeError):
+                pass
+            else:
+                raise AssertionError("accepted invalid partition or column")
+            for old,new in zip(before,(w,col,partials)):
+                np.testing.assert_array_equal(new.numpy(),old)
+vectors()
+
 "#;
 
 #[test]

@@ -18,6 +18,7 @@ pub(crate) struct Signature {
     pub rank: usize,
     pub fields: &'static [Field],
     pub tile: Option<usize>,
+    pub partial_tile: bool,
     pub generic: Option<usize>,
     pub single: bool,
 }
@@ -107,6 +108,17 @@ impl Contract {
             (None, Some(name)) => name,
             _ => device_name(device)?,
         };
+        // Warp CPU runs the explicit width-one branch of paired tile
+        // programs even when the caller also supplies a GPU block hint.
+        // Freeze the effective width on the initial command.
+        let mut block_dim = block_dim;
+        if target == "cpu" && block_dim != Some(0) && !schema.partial_tile {
+            if let Some(slot) = schema.tile {
+                if args[slot].extract::<i32>()? == 1 {
+                    block_dim = Some(1);
+                }
+            }
+        }
         let contract = Self {
             id,
             schema,
@@ -150,7 +162,7 @@ impl Contract {
                 *value = scalar(ty, value)?;
                 if self.schema.tile == Some(position) {
                     let lanes = value.extract::<usize>()?;
-                    if lanes == 0 || !logical.is_multiple_of(lanes) {
+                    if lanes == 0 || (!self.schema.partial_tile && !logical.is_multiple_of(lanes)) {
                         return Err(value_error("launch must contain complete logical tiles"));
                     }
                     if let Some(block) = self.block_dim {
@@ -158,7 +170,7 @@ impl Contract {
                             return Err(value_error("block_dim must match the logical tile width"));
                         }
                     }
-                    groups = logical / lanes;
+                    groups = logical.div_ceil(lanes);
                 }
                 continue;
             }

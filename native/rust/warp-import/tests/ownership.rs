@@ -187,3 +187,39 @@ def solve(a:wp.array2d(dtype=wp.float64),b:wp.array(dtype=wp.float64),n:int):
         assert!(translate(&invalid, "solve").is_err());
     }
 }
+
+#[test]
+fn require_disjoint_blocks_and_exclusive_summary_storage() {
+    let kernel = r#"
+@wp.kernel
+def partial(a:wp.array(dtype=wp.float64),summary:wp.array(dtype=wp.float64),
+            sums:wp.array(dtype=wp.float64),j:int,span:int,w:int):
+    t=wp.tid()
+    b=t//w
+    start=b*span
+    total=wp.float64(0.)
+    for i in range(start+t%w,wp.min(start+span,a.shape[0]),w):
+        a[i]+=wp.float64(0.5)
+        total+=a[i]
+    if w==1:
+        sums[b]=total
+    else:
+        wp.tile_store(sums,wp.tile_sum(wp.tile(total)),offset=b)
+    if t==0:
+        summary[j]+=total
+"#;
+    let t = translate(kernel, "partial").unwrap();
+    assert!(!t.single && !t.ordered && !t.partial_tile);
+    for invalid in [
+        kernel.replace("if t==0:", "if t==1:"),
+        kernel.replace("t%w", "t%span"),
+        kernel.replace("start=b*span", "start=b*w"),
+        kernel.replace("start+span", "start+span+1"),
+        kernel.replace("total+=a[i]", "total+=a[i+1]"),
+        kernel.replace("total+=a[i]", "total+=summary[0]"),
+        kernel.replace("        a[i]+=", "        i=0\n        a[i]+="),
+        kernel.replace("    total=wp", "    b+=1\n    total=wp"),
+    ] {
+        assert!(translate(&invalid, "partial").is_err(), "{invalid}");
+    }
+}
