@@ -9,6 +9,8 @@ use rustpython_parser::{
 use std::collections::{HashMap, HashSet};
 mod expression;
 mod reduction;
+mod symbols;
+use symbols::{Aliases, Symbols};
 
 pub type Result<T> = std::result::Result<T, String>;
 type Ty = &'static str;
@@ -115,24 +117,7 @@ pub fn audit_with_globals(
         )
     })?;
     let mut constants = globals.clone();
-    for stmt in &ast {
-        if let Stmt::Assign(a) = stmt {
-            if let [Expr::Name(n)] = a.targets.as_slice() {
-                let name = n.id.as_str();
-                if name.chars().any(|c| c.is_ascii_lowercase()) {
-                    continue;
-                }
-                constants.remove(name);
-                if let Expr::Constant(c) = a.value.as_ref() {
-                    if let Constant::Int(i) = &c.value {
-                        if let Ok(k) = i.to_string().parse::<i32>() {
-                            constants.insert(name.into(), k);
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let symbols = Symbols::collect(&ast, alias, &mut constants);
     Ok(ast
         .iter()
         .filter_map(|s| {
@@ -142,6 +127,7 @@ pub fn audit_with_globals(
             }
             let start = line(source, f);
             let mut c = Compiler {
+                symbols: Some(&symbols),
                 source,
                 alias,
                 constants: constants.clone(),
@@ -169,7 +155,12 @@ pub fn translate(source: &str, name: &str) -> Result<Translation> {
     result.result
 }
 
-fn dtype(expr: &Expr, alias: Option<Ty>) -> Result<Ty> {
+fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
+    if let Some(name) = ident(expr) {
+        if let Some(&(ty, 0)) = aliases.get(name) {
+            return Ok(ty);
+        }
+    }
     if ident(expr) == Some("WP_FLOAT") {
         return alias.ok_or_else(|| "specify WARP_FLOAT=f64 or f32 to resolve WP_FLOAT".into());
     }
@@ -182,9 +173,14 @@ fn dtype(expr: &Expr, alias: Option<Ty>) -> Result<Ty> {
     }
 }
 
-fn parameter(expr: &Expr, alias: Option<Ty>) -> Result<(Ty, usize)> {
+fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, usize)> {
+    if let Some(name) = ident(expr) {
+        if let Some(&item) = aliases.get(name) {
+            return Ok(item);
+        }
+    }
     let Expr::Call(call) = expr else {
-        return Ok((dtype(expr, alias)?, 0));
+        return Ok((dtype(expr, alias, aliases)?, 0));
     };
     let mut ndim = match warp(&call.func) {
         Some("array") => None,
@@ -195,12 +191,12 @@ fn parameter(expr: &Expr, alias: Option<Ty>) -> Result<(Ty, usize)> {
     };
     let mut ty = match call.args.as_slice() {
         [] => None,
-        [e] => Some(dtype(e, alias)?),
+        [e] => Some(dtype(e, alias, aliases)?),
         _ => return Err("invalid array annotation".into()),
     };
     for kw in &call.keywords {
         match kw.arg.as_ref().map(|v| v.as_str()) {
-            Some("dtype") if ty.is_none() => ty = Some(dtype(&kw.value, alias)?),
+            Some("dtype") if ty.is_none() => ty = Some(dtype(&kw.value, alias, aliases)?),
             Some("ndim") if ndim.is_none() => {
                 let Expr::Constant(v) = &kw.value else {
                     return Err("expected constant ndim".into());
@@ -222,6 +218,8 @@ fn parameter(expr: &Expr, alias: Option<Ty>) -> Result<(Ty, usize)> {
 
 #[derive(Default)]
 struct Compiler<'a> {
+    symbols: Option<&'a Symbols<'a>>,
+    depth: u8,
     source: &'a str,
     alias: Option<Ty>,
     line: usize,
@@ -300,11 +298,7 @@ impl Compiler<'_> {
         {
             return Err("expected a plain typed kernel signature".into());
         }
-        let mut stmts = f.body.as_slice();
-        if matches!(stmts.first(),Some(Stmt::Expr(doc)) if matches!(doc.value.as_ref(),Expr::Constant(c) if matches!(c.value,Constant::Str(_))))
-        {
-            stmts = &stmts[1..];
-        }
+        let mut stmts = symbols::without_doc(&f.body);
         if let Some(Stmt::Assign(tid))=stmts.first().filter(|s| matches!(s,Stmt::Assign(a) if a.targets.len()==1 && is_tid(&a.value) && !matches!(a.targets[0],Expr::Subscript(_)))) {
             self.line=line(self.source,tid);
             for e in items(&tid.targets[0]) {
@@ -336,7 +330,7 @@ impl Compiler<'_> {
                 .annotation
                 .as_deref()
                 .ok_or("expected a typed argument")?;
-            let (ty, ndim) = parameter(annotation, self.alias)?;
+            let (ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
             let array = ndim > 0;
             if array {
                 self.arrays.insert(id.clone(), ty);

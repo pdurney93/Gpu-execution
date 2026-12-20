@@ -532,38 +532,74 @@ struct Kernel {
     compiled: Result<usize, String>,
 }
 
+// Re-translate each distinct module once. Equality of generated code
+// includes resolved constants, helper bodies, argument types and layouts.
+// Do not key by function name, line number or modification time alone.
+type Registry = HashMap<String, Result<usize, String>>;
+static MODULES: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
+
+fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, String> {
+    let code = function.getattr("__code__").map_err(py_error)?;
+    let path = code
+        .getattr("co_filename")
+        .map_err(py_error)?
+        .extract::<String>()
+        .map_err(py_error)?;
+    let source = std::fs::read_to_string(&path).map_err(io_error)?;
+    if let Some(precision) = option_env!("WARP_FLOAT") {
+        let globals = function.getattr("__globals__").map_err(py_error)?;
+        if let Ok(value) = globals.get_item("WP_FLOAT") {
+            let ty = dtype_name(function.py(), Some(&value)).map_err(py_error)?;
+            if !matches!(
+                (precision, ty.as_str()),
+                ("f32", "float32") | ("f64", "float64")
+            ) {
+                return Err(format!(
+                    "WP_FLOAT is {ty}, rebuild with the application's precision"
+                ));
+            }
+        }
+    }
+    let Ok(mut cache) = MODULES.get_or_init(Default::default).lock() else {
+        return Err("module cache unavailable".into());
+    };
+    if !cache.contains_key(&source) {
+        let mut registry = Registry::new();
+        for f in warp_import::audit_with(&source, option_env!("WARP_FLOAT"))? {
+            let status = match f.result {
+                Ok(t) => compiled_id(&t.rust)
+                    .ok_or("source is new or changed, rebuild this project's extension".into()),
+                Err(reason) => Err(reason),
+            };
+            match registry.entry(f.name) {
+                std::collections::hash_map::Entry::Occupied(mut duplicate) => {
+                    let _ = duplicate.insert(Err("ambiguous kernel declaration".into()));
+                }
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(status);
+                }
+            }
+        }
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(source.clone(), registry);
+    }
+    match cache[&source].get(key) {
+        Some(result) => result.clone(),
+        None => Err("expected a module-level @wp.kernel".into()),
+    }
+}
+fn io_error(e: std::io::Error) -> String {
+    format!("cannot read kernel source: {e}")
+}
+fn py_error(e: PyErr) -> String {
+    e.to_string()
+}
+
 fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     let key: String = function.getattr("__name__")?.extract()?;
-    let compiled = (|| {
-        let code: String = function
-            .py()
-            .import("inspect")
-            .and_then(|m| m.call_method1("getsource", (function,)))
-            .and_then(|s| s.extract())
-            .map_err(|e| format!("cannot inspect source: {e}"))?;
-        let globals = function.getattr("__globals__").map_err(|e| e.to_string())?;
-        let constants = globals
-            .cast::<pyo3::types::PyDict>()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .filter_map(|(k, v)| {
-                let key = k.extract::<String>().ok()?;
-                if key.chars().any(|ch| ch.is_ascii_lowercase())
-                    || !v.is_exact_instance_of::<pyo3::types::PyInt>()
-                {
-                    return None;
-                }
-                Some((key, v.extract::<i32>().ok()?))
-            })
-            .collect();
-        let parsed = warp_import::audit_with_globals(&code, option_env!("WARP_FLOAT"), &constants)?
-            .into_iter()
-            .find(|k| k.name == key)
-            .ok_or("expected @wp.kernel")?
-            .result?;
-        compiled_id(&parsed.rust)
-            .ok_or_else(|| "source is new or changed, rebuild this project's extension".to_owned())
-    })();
+    let compiled = inspect_kernel(function, &key);
     Ok(Kernel { key, compiled })
 }
 

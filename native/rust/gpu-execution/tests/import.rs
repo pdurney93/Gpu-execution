@@ -33,6 +33,10 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let source = d.upload(&[-3., 1., 5., f64::NAN])?;
+    let mut dst = d.empty(4)?;
+    filtered(d, 4, &source, &mut dst)?;
+    assert_eq!(dst.read()?, [2.5, 1.25, 2.5, 0.]);
     let mut mask = d.zeros::<i32>(15)?;
     fill(d, 15, &mut mask, 1)?;
     let mut host = mask.read()?;
@@ -109,3 +113,27 @@ fn packed(d: &Device) -> Result<()> {
     assert!(store_active(d, 3, &values, &order, &mut restored).is_err());
     Ok(())
 }
+
+warp_source!(
+    filtered,
+    r#"
+Vector = wp.array(dtype=wp.float64)
+_GAIN = wp.constant(wp.float64(1.25))
+
+@wp.func
+def bounded(x: wp.float64) -> wp.float64:
+    return wp.clamp(x, wp.float64(-2.), wp.float64(2.))
+
+@wp.func
+def flux(amount: wp.float64):
+    q = bounded(amount) * _GAIN
+    if q < wp.float64(0.):
+        return -q
+    return q
+
+@wp.kernel
+def filtered(q: Vector, out: Vector):
+    i = wp.tid()
+    out[i] = wp.where(wp.isnan(q[i]), wp.float64(0.), flux(q[i]))
+"#
+);

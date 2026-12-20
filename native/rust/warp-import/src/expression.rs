@@ -206,6 +206,9 @@ impl Compiler<'_> {
             }
             Expr::Name(n) => {
                 if !self.locals.contains_key(n.id.as_str()) {
+                    if let Some(literal) = self.module().constants.get(n.id.as_str()) {
+                        return Ok(literal.clone());
+                    }
                     if let Some(k) = self.constants.get(n.id.as_str()) {
                         return Ok((format!("{k}i32"), "i32"));
                     }
@@ -294,8 +297,17 @@ impl Compiler<'_> {
                 self.guarded = previous;
                 Ok((format!("({})", parts.join(op)), "bool"))
             }
+            Expr::IfExp(test) => {
+                let (cond, t) = self.expr(&test.test)?;
+                let (left, a) = self.expr(&test.body)?;
+                let (right, b) = self.expr(&test.orelse)?;
+                if t != "bool" || a != b {
+                    return Err("conditional expression has incompatible types".into());
+                }
+                Ok((format!("(if {cond} {{{left}}} else {{{right}}})"), a))
+            }
             Expr::Call(c) if c.keywords.is_empty() => {
-                if let Ok(t) = dtype(&c.func, self.alias) {
+                if let Ok(t) = dtype(&c.func, self.alias, &self.module().types) {
                     let [value] = c.args.as_slice() else {
                         return Err("cast requires one operand".into());
                     };
@@ -320,7 +332,33 @@ impl Compiler<'_> {
                         t,
                     ));
                 }
+                if let Some(name) = ident(&c.func) {
+                    if self.module().helpers.contains_key(name) {
+                        return self.inline(name, c);
+                    }
+                }
                 match (warp(&c.func), c.args.as_slice()) {
+                    (Some(selector @ ("where" | "select")), [test, a, b]) => {
+                        let (cond, ct) = self.expr(test)?;
+                        let (mut x, t) = self.expr(a)?;
+                        let (mut y, u) = self.expr(b)?;
+                        if ct != "bool" || t != u {
+                            return Err("select requires a bool and matching alternatives".into());
+                        }
+                        if selector == "select" {
+                            std::mem::swap(&mut x, &mut y);
+                        }
+                        Ok((format!("(if {cond} {{{x}}} else {{{y}}})"), t))
+                    }
+                    (Some("clamp"), [x, lo, hi]) => {
+                        let (v, t) = self.expr(x)?;
+                        let (a, u) = self.expr(lo)?;
+                        let (b, w) = self.expr(hi)?;
+                        if t != u || u != w || t == "bool" {
+                            return Err("clamp needs matching numeric operands".into());
+                        }
+                        Ok((format!("{t}::min({t}::max({v},{a}),{b})"), t))
+                    }
                     (Some(predicate @ ("isfinite" | "isnan" | "isinf")), [x]) => {
                         let (v, t) = self.expr(x)?;
                         let max = match t {

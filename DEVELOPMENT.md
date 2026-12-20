@@ -127,3 +127,17 @@ requires FP64 and storage barriers when opened. An advertised type can still
 be emulated by the driver. Free VRAM is unavailable through the current
 adapter API and reported as null. Device limits, available memory and the
 32-bit per-buffer byte range all constrain large grids.
+
+## Helper resolution and first release run
+
+The extension now resolves a whole source module, including local constants,
+array aliases, typed scalar helper overloads and nested pure calls.
+The generated code forms the registry key. A test confirms that editing a
+helper invalidates the extension. CPU and Mesa executed the same helper
+test. The adapter report from `ad4e3bd` identified only Mesa software
+Vulkan, with a 128 MiB storage binding limit.
+
+A single release solve and sync of the 221-cell confined problem took
+0.335 s with Warp CPU, 0.156 s with Rust CPU and 1.262 s with Mesa
+software Vulkan. All converged in 39 iterations. The runs included first
+dispatch and concurrent build load. These figures are diagnostic only.

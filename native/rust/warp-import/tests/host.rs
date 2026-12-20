@@ -9,6 +9,10 @@ import numpy as np
 wp.init()
 _WIDTH = 4
 
+@wp.func
+def magnitude(x:wp.float64):
+    return wp.sqrt(x)
+
 @wp.kernel
 def accumulate(x: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp.float64)):
     i = wp.tid()
@@ -21,7 +25,7 @@ def accumulate(x: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp
 
 @wp.kernel(enable_backward=False)
 def norm(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64)):
-    b[0] = wp.sqrt(a[0])
+    b[0] = magnitude(a[0])
 
 @wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
@@ -109,6 +113,14 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
         String::from_utf8_lossy(&good.stderr)
     );
     fs::write(&script, APPLICATION.replace("_WIDTH = 4", "_WIDTH = 3")).unwrap();
+    let changed = run();
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("source is new or changed"));
+    fs::write(
+        &script,
+        APPLICATION.replace("return wp.sqrt(x)", "return wp.abs(x)"),
+    )
+    .unwrap();
     let changed = run();
     assert!(!changed.status.success());
     assert!(String::from_utf8_lossy(&changed.stderr).contains("source is new or changed"));
