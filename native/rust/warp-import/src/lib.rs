@@ -333,6 +333,7 @@ struct Compiler<'a> {
     columns: HashMap<String, String>,
     products: HashMap<String, usize>,
     projection: Option<(usize, usize)>,
+    results: Vec<Ty>,
     declarations: std::collections::BTreeMap<String, Ty>,
     axes: std::collections::BTreeSet<(String, usize)>,
     locals: HashMap<String, Ty>,

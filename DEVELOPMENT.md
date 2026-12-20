@@ -412,3 +412,16 @@ comparisons, including counters above 2^34, a rejected trial with no
 time advance and an accepted trial. The standalone memory test validates
 a two-level signed 64-bit reduction after a fill and device copy. This
 does not remove the current 32-bit limit on addressable buffer bytes.
+
+## Multi-result helper cost
+
+At `34acc3e`, consuming all lanes of a helper could duplicate the
+entire expression per component. The compiler now infers all result
+types across branches and evaluates a destructured call once. A
+regression test writes one increment and returns two related values.
+Individual projections still require purity. Generated source for the
+RichardsWarp ParFlow cell and transfer kernels shrank from 131,392 and
+128,514 bytes to 16,405 and 15,911. A new first-process debug diagnostic
+on Mesa took 16.60 s for the same inputs and comparisons, after over 120 s
+before the change. All nine outputs retained the previous error values.
+This includes JIT and process startup. It is not a steady-state benchmark.

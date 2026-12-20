@@ -175,6 +175,45 @@ impl Compiler<'_> {
         Ok(Some(self.project(&s.value, lane, count)?))
     }
 
+    // Bind all components of a helper call in one block. They are kept
+    // in separate scalar registers because CubeCL branch result types do
+    // not include arbitrary tuples. No source-level body is duplicated.
+    pub(super) fn bind_product(&mut self, value: &Expr, count: usize) -> Result<(String, Vec<Ty>)> {
+        if !(2..=8).contains(&count) {
+            return Err("unsupported product size".into());
+        }
+        let mut code = String::new();
+        if let Expr::Call(call) = value {
+            if let Some(key) = qualified(&call.func) {
+                if self.module().has_helper(&key) {
+                    let mut types = vec![""; count];
+                    let (body, _) = self.invoke(&key, call, None, false, &mut types)?;
+                    let level = self.depth + 1;
+                    for (i, t) in types.iter().enumerate() {
+                        let init = if *t == "bool" {
+                            "false".to_owned()
+                        } else {
+                            format!("0{t}")
+                        };
+                        code.push_str(&format!("let mut __gpu_result_{level}_{i}={init};\n"));
+                    }
+                    code.push_str(&body);
+                    for i in 0..count {
+                        code.push_str(&format!("let __gpu_tuple_{i}=__gpu_result_{level}_{i};\n"));
+                    }
+                    return Ok((code, types));
+                }
+            }
+        }
+        let mut types = Vec::new();
+        for i in 0..count {
+            let (expr, t) = self.project(value, i, count)?;
+            code.push_str(&format!("let __gpu_tuple_{i}={expr};\n"));
+            types.push(t);
+        }
+        Ok((code, types))
+    }
+
     pub fn product(&mut self, target: &Expr, value: &Expr) -> Result<Option<String>> {
         let width = self.width(value);
         if let (Expr::Subscript(s), Some(width)) = (target, width) {
@@ -185,12 +224,13 @@ impl Compiler<'_> {
             let index = self.vector_index(&name, &s.slice, true)?;
             let mut code = String::from("{\n");
             let mut stores = String::new();
-            for i in 0..width {
-                let (rhs, t) = self.project(value, i, width)?;
+            let (bindings, types) = self.bind_product(value, width)?;
+            code.push_str(&bindings);
+            for (i, t) in types.into_iter().enumerate() {
                 if self.arrays[&name] != t {
                     return Err("vector store type mismatch".into());
                 }
-                code.push_str(&format!("let __gpu_tuple_{i}={rhs};\n"));
+
                 stores.push_str(&format!(
                     "v_{name}[(({index})*{width}i32+{i}i32) as usize]=__gpu_tuple_{i};\n"
                 ));
@@ -236,13 +276,9 @@ impl Compiler<'_> {
         if !(2..=8).contains(&keys.len()) {
             return Err("unsupported product size".into());
         }
-        let mut values = Vec::new();
+        let (bindings, values) = self.bind_product(value, keys.len())?;
         let mut code = String::from("{\n");
-        for i in 0..keys.len() {
-            let (expr, ty) = self.project(value, i, keys.len())?;
-            code.push_str(&format!("let __gpu_tuple_{i}={expr};\n"));
-            values.push(ty);
-        }
+        code.push_str(&bindings);
         if let Some(name) = ident(target) {
             self.products.insert(name.into(), keys.len());
         }

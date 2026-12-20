@@ -64,7 +64,30 @@ def control_update(x:wp.array(dtype=wp.float64),ctrl:wp.array(dtype=wp.float64))
     wp.atomic_max(ctrl,2,x[i]*ctrl[0])
 "#
 );
+warp_source!(
+    paired,
+    r#"
+@wp.func
+def advance(x:wp.array(dtype=wp.int32), k:int) -> tuple[int,int]:
+    x[k] += 1
+    if x[k] < 0:
+        return x[k], 0
+    return x[k], x[k]+2
+
+@wp.kernel
+def paired(a:wp.array(dtype=wp.int32), result:wp.array(dtype=wp.int32)):
+    i=wp.tid()
+    u,v=advance(a,i)
+    result[i]=u+v
+"#
+);
+
 fn run(d: &Device) -> Result<()> {
+    let mut a = d.upload(&[-3i32, 0, 7])?;
+    let mut combined = d.empty(3)?;
+    paired(d, 3, &mut a, &mut combined)?;
+    assert_eq!(a.read()?, [-2, 1, 8]);
+    assert_eq!(combined.read()?, [-2, 4, 18]);
     let forcing = d.upload(&[2., 1., -2., -6.])?;
     let mut control = d.upload(&[0.5, 12., -0.25, 2.])?;
     control_update(d, 4, &forcing, &mut control)?;

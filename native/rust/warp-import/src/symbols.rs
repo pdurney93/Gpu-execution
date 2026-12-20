@@ -196,7 +196,7 @@ impl<'a> Compiler<'a> {
         if let Expr::Call(call) = e {
             if let Some(key) = qualified(&call.func) {
                 if self.module().has_helper(&key) {
-                    return Ok(self.invoke(&key, call, None, true)?.0);
+                    return Ok(self.invoke(&key, call, None, true, &mut [])?.0);
                 }
             }
         }
@@ -252,14 +252,15 @@ impl<'a> Compiler<'a> {
         call: &ast::ExprCall,
         projection: Option<(usize, usize)>,
     ) -> Result<(String, Ty)> {
-        self.invoke(name, call, projection, false)
+        self.invoke(name, call, projection, false, &mut [])
     }
-    fn invoke(
+    pub(super) fn invoke(
         &mut self,
         name: &str,
         call: &ast::ExprCall,
         projection: Option<(usize, usize)>,
         procedure: bool,
+        outputs: &mut [Ty],
     ) -> Result<(String, Ty)> {
         if !call.keywords.is_empty() {
             return Err("keyword arguments in helpers are unsupported".into());
@@ -306,7 +307,7 @@ impl<'a> Compiler<'a> {
             return Err(format!("no matching typed overload of {name}"));
         };
         if let Some(d) = intrinsics::declaration(f) {
-            if projection.is_some() || procedure {
+            if projection.is_some() || procedure || !outputs.is_empty() {
                 return Err("native intrinsics require scalar results".into());
             }
             let mut scalars = Vec::new();
@@ -320,7 +321,8 @@ impl<'a> Compiler<'a> {
         }
         let mut inner = Compiler {
             depth: self.depth + 1,
-            pure: !procedure,
+            pure: self.pure || (!procedure && outputs.is_empty()),
+            results: vec![""; outputs.len()],
             projection,
             symbols: Some(scope),
             alias: self.alias,
@@ -420,29 +422,37 @@ impl<'a> Compiler<'a> {
         }
         self.swap_access(&mut inner);
         block.push_str(&inner.local_declarations());
+        outputs.copy_from_slice(&inner.results);
         if let Some(r) = &f.returns {
-            let declared = if let Some((part, count)) = projection {
-                if let Expr::Subscript(args) = r.as_ref() {
-                    let members = items(&args.slice);
-                    if !matches!(ident(&args.value), Some("tuple" | "Tuple"))
-                        || members.len() != count
-                    {
-                        return Err("invalid tuple return annotation".into());
-                    }
-                    dtype(&members[part], self.alias, &scope.types)?
+            for index in 0..outputs.len().max(1) {
+                let (actual, piece) = if outputs.is_empty() {
+                    (ty, projection)
                 } else {
-                    let (width, element) = vector(dtype(r, self.alias, &scope.types)?)
-                        .ok_or("expected result vector type")?;
-                    if width != count {
-                        return Err("incorrect vector return width".into());
+                    (outputs[index], Some((index, outputs.len())))
+                };
+                let declared = if let Some((part, count)) = piece {
+                    if let Expr::Subscript(args) = r.as_ref() {
+                        let members = items(&args.slice);
+                        if !matches!(ident(&args.value), Some("tuple" | "Tuple"))
+                            || members.len() != count
+                        {
+                            return Err("invalid tuple return annotation".into());
+                        }
+                        dtype(&members[part], self.alias, &scope.types)?
+                    } else {
+                        let (width, element) = vector(dtype(r, self.alias, &scope.types)?)
+                            .ok_or("expected result vector type")?;
+                        if width != count {
+                            return Err("incorrect vector return width".into());
+                        }
+                        element
                     }
-                    element
+                } else {
+                    dtype(r, self.alias, &scope.types)?
+                };
+                if declared != actual {
+                    return Err(format!("incorrect return type for helper {name}"));
                 }
-            } else {
-                dtype(r, self.alias, &scope.types)?
-            };
-            if declared != ty {
-                return Err(format!("incorrect return type for helper {name}"));
             }
         }
         if block.len() + body.len() > 256 * 1024 {
@@ -457,6 +467,22 @@ impl<'a> Compiler<'a> {
             match stmt {
                 Stmt::Return(ret) if pos + 1 == stmts.len() => {
                     let value = ret.value.as_deref().ok_or("expected helper result")?;
+                    if !self.results.is_empty() {
+                        let (bindings, components) =
+                            self.bind_product(value, self.results.len())?;
+                        code.push_str(&bindings);
+                        for (i, ty) in components.into_iter().enumerate() {
+                            if !self.results[i].is_empty() && self.results[i] != ty {
+                                return Err("inconsistent return component type".into());
+                            }
+                            self.results[i] = ty;
+                            code.push_str(&format!(
+                                "__gpu_result_{}_{i}=__gpu_tuple_{i};\n",
+                                self.depth
+                            ));
+                        }
+                        return Ok((code, "void"));
+                    }
                     let (result, ty) = if let Some((part, count)) = self.projection {
                         self.project(value, part, count)?
                     } else {
@@ -467,7 +493,7 @@ impl<'a> Compiler<'a> {
                 Stmt::Assign(a) if a.targets.len() == 1 => {
                     code.push_str(&self.assign(&a.targets[0], &a.value, None)?);
                 }
-                Stmt::AugAssign(a) if ident(&a.target).is_some() => {
+                Stmt::AugAssign(a) => {
                     code.push_str(&self.assign(&a.target, &a.value, Some(a.op))?);
                 }
                 Stmt::For(f) if !values::returns(&f.body) => {
