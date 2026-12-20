@@ -415,6 +415,18 @@ impl Builder {
                 }
                 Ok(result)
             }
+            ("abs", [x]) if x.shape == Shape::scalar("i32") => {
+                // Warp keeps INT_MIN. Bypass ABS for that one input so
+                // even the intermediate value stays representable.
+                let min = self.int(i32::MIN);
+                let regular = self.calc(Code::NE, *x, min)?;
+                let out = self.scalar("i32");
+                self.copy(out, min)?;
+                let end = self.jump(Code::BRANCH_ZERO, regular.base);
+                self.emit(Code::ABS, out.base, x.base, 0);
+                self.patch(end);
+                Ok(out)
+            }
             ("sign", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 let zero = self.literal(x.shape.ty, 0.);
                 let neg = self.calc(Code::LT, *x, zero)?;

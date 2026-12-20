@@ -774,3 +774,30 @@ fn inventory_cannot_replace_source_or_prior_report() {
         assert!(!missing.exists());
     }
 }
+
+#[test]
+fn structural_constants_require_single_exact_integer_definitions() {
+    let source = r#"
+EDGE = 3
+SIZE = EDGE * 7
+MASK = (SIZE - 1) | 1
+@wp.kernel
+def scaled(out:wp.array(dtype=int)):
+    out[wp.tid()] = MASK
+"#;
+    let t = translate(source, "scaled").unwrap();
+    assert!(t.rust.contains("21i32"));
+    for invalid in [
+        "EDGE * 2147483647",
+        "EDGE / 2",
+        "unknown(EDGE)",
+        "EDGE\nSIZE += 1",
+        "EDGE\nif flag:\n    SIZE = 5",
+    ] {
+        assert!(
+            translate(&source.replace("EDGE * 7", invalid), "scaled").is_err(),
+            "{invalid}"
+        );
+    }
+    assert!(translate(&source.replace("SIZE", "mutable_input"), "scaled").is_err());
+}

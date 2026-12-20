@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Double precision transcendental operations for imported kernels.
+//! Portable numerical operations for imported kernels.
 //! GLSL.std.450 Exp, Log and Pow take 16/32-bit operands. Use ordinary
 //! host libm on the CPU and a fully FP64 range reduction on the device.
 //! CubeCL resolves the expansion module in the type namespace.
+// Warp 1.17 returns INT_MIN for abs(INT_MIN). Rust's ordinary .abs()
+// would panic in debug mode and wrapping behaviour differs by profile.
+#[inline]
+pub fn abs_i32(x: i32) -> i32 {
+    x.wrapping_abs()
+}
+
 #[inline]
 pub fn log64(x: f64) -> f64 {
     x.ln()
@@ -24,6 +31,15 @@ pub fn pow64(x: f64, y: f64) -> f64 {
 #[allow(clippy::approx_constant)]
 mod expanded {
     use cubecl::prelude::*;
+
+    #[cube]
+    pub fn abs_i32(x: i32) -> i32 {
+        let mut result = x;
+        if x < 0i32 && x != i32::MIN {
+            result = -x;
+        }
+        result
+    }
 
     // Scale by exact powers of two. Bound the loops even with a non-IEEE
     // implementation of denormals or a nonfinite input.
@@ -184,4 +200,8 @@ pub mod exp64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod pow64 {
     pub use super::expanded::pow64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod abs_i32 {
+    pub use super::expanded::abs_i32::*;
 }

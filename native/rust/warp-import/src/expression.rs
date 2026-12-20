@@ -973,7 +973,7 @@ impl Compiler<'_> {
                     (Some(method @ ("sqrt" | "abs" | "floor" | "ceil")), [x]) => {
                         let (v, t) = self.expr(x)?;
                         if t == "i32" && method == "abs" {
-                            return Ok((format!("({v}).abs()"), t));
+                            return Ok((format!("::gpu_execution::math::abs_i32({v})"), t));
                         }
                         if !t.starts_with('f') {
                             return Err("floating point operand required".into());

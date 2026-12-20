@@ -10,6 +10,25 @@ def configured(bits):
     return wp.float64 if bits==64 else wp.float32
 WP_FLOAT=configured(32)
 
+_SIDE = 2
+_WIDTH_PRODUCT = _SIDE * 3
+_scale_length = _WIDTH_PRODUCT + 1
+ScaleGroup = wp.types.vector(length=_scale_length,dtype=wp.float64)
+_DIVIDE = float(_WIDTH_PRODUCT)
+
+@wp.kernel
+def integer_magnitude(x: wp.array(dtype=int), y: wp.array(dtype=int)):
+    i = wp.tid()
+    y[i] = wp.abs(x[i])
+
+@wp.kernel
+def grouped_magnitude(x: wp.array(dtype=int), y: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    values = ScaleGroup(wp.float64(0.))
+    for j in range(_scale_length):
+        values[j] = wp.float64(wp.abs(x[i])) / wp.float64(_DIVIDE)
+    y[(i + 1) % y.shape[0]] = values[i % _scale_length]
+
 @wp.kernel
 def default_type(x:wp.array(dtype=WP_FLOAT)):
     i=wp.tid()
@@ -762,6 +781,15 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+signed = np.array([-2147483648,-7,0,1,33,2147483647,-2,5],dtype=np.int32)
+magnitudes = np.abs(signed)
+src = wp.array(signed,dtype=int)
+plain = wp.zeros(len(signed),dtype=int)
+scaled = wp.zeros(len(signed),dtype=wp.float64)
+wp.launch(integer_magnitude,len(signed),inputs=[src,plain])
+wp.launch(grouped_magnitude,len(signed),inputs=[src,scaled])
+np.testing.assert_array_equal(plain.numpy(),magnitudes)
+np.testing.assert_array_equal(scaled.numpy(),np.roll(magnitudes.astype(np.float64)/6.,1))
 assert segmented_total.execution_mode=="standard"
 result=wp.zeros(4,dtype=wp.float64)
 empty=wp.zeros(0,dtype=wp.float64)

@@ -37,6 +37,26 @@ pub(super) fn integer(e: &Expr) -> Option<i32> {
         _ => None,
     }
 }
+// Fold only exact, already declared module integers. Do not evaluate
+// calls, apply device division rules to Python or wrap a wide host value.
+fn module_integer(e: &Expr, integers: &HashMap<String, i32>) -> Option<i32> {
+    match e {
+        Expr::Name(n) => integers.get(n.id.as_str()).copied(),
+        Expr::BinOp(b) => {
+            let x = module_integer(&b.left, integers)?;
+            let y = module_integer(&b.right, integers)?;
+            match b.op {
+                ast::Operator::Add => x.checked_add(y),
+                ast::Operator::Sub => x.checked_sub(y),
+                ast::Operator::Mult => x.checked_mul(y),
+                ast::Operator::BitOr => Some(x | y),
+                ast::Operator::BitAnd => Some(x & y),
+                _ => None,
+            }
+        }
+        _ => integer(e),
+    }
+}
 pub(super) fn decimal(e: &Expr) -> Option<f64> {
     match e {
         Expr::Constant(a) => {
@@ -104,12 +124,12 @@ fn scaled_epsilon(e: &Expr, numpy: &HashSet<String>) -> Option<f64> {
     }
     Some(f64::from(multiplier) * f64::EPSILON)
 }
-fn vector_type(
-    expr: &Expr,
+fn vector_type<'a>(
+    expr: &'a Expr,
     integers: &HashMap<String, i32>,
     alias: Option<Ty>,
     scope: &Aliases,
-) -> Option<(usize, Ty)> {
+) -> Option<(usize, Ty, Option<&'a str>)> {
     let Expr::Call(c) = expr else { return None };
     if !matches!(
         qualified(&c.func).as_deref(),
@@ -120,15 +140,14 @@ fn vector_type(
         return None;
     }
     let mut n = None;
+    let mut dimension = None;
     let mut ty = None;
     for kw in &c.keywords {
         let value = &kw.value;
         match kw.arg.as_deref()? {
             "length" => {
-                n = match ident(value) {
-                    Some(k) => integers.get(k).copied(),
-                    None => integer(value),
-                }
+                dimension = ident(value);
+                n = module_integer(value, integers);
             }
             "dtype" => ty = dtype(value, alias, scope).ok(),
             _ => return None,
@@ -139,7 +158,7 @@ fn vector_type(
     if !(2..=values::LOCAL_LIMIT).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
         return None;
     }
-    Some((count, t))
+    Some((count, t, dimension))
 }
 impl<'a> Symbols<'a> {
     pub fn collect(
@@ -149,7 +168,11 @@ impl<'a> Symbols<'a> {
     ) -> Self {
         let mut table = Self::default();
         let mut numpy = HashSet::new();
-        let mut builtin_float = !flow::Effects::of(body).modifies("float");
+        let effects = flow::Effects::of(body);
+        let mut builtin_float = !effects.modifies("float");
+        // A vector declaration can bind a private integer as a structural
+        // constant. Keep ordinary lowercase host variables out of kernels.
+        let mut dimensions = integers.clone();
         for stmt in body {
             match stmt {
                 Stmt::FunctionDef(f) if f.name.as_str() == "float" => builtin_float = false,
@@ -201,21 +224,34 @@ impl<'a> Symbols<'a> {
                     table.types.remove(id);
                     table.constants.remove(id);
                     integers.remove(id);
+                    dimensions.remove(id);
                     let expr = value(&a.value);
                     table.constructors.remove(id);
-                    if let Some(spec) = vector_type(expr, integers, alias, &table.types) {
-                        table.constructors.insert(id.to_owned(), spec);
+                    if let Some((width, ty, dimension)) =
+                        vector_type(expr, &dimensions, alias, &table.types)
+                    {
+                        if let Some(name) = dimension {
+                            integers.insert(name.to_string(), width as i32);
+                        }
+                        table.constructors.insert(id.to_owned(), (width, ty));
                         continue;
                     }
                     if let Ok(annotation) = parameter(expr, alias, &table.types) {
                         table.types.insert(id.into(), annotation);
                         continue;
                     }
+                    if !effects.stable(id) {
+                        continue;
+                    }
+                    let int = module_integer(expr, integers);
+                    if let Some(k) = int {
+                        dimensions.insert(id.to_string(), k);
+                    }
                     // Avoid freezing ordinary host variables that may change at runtime.
                     if id.chars().any(char::is_lowercase) && std::ptr::eq(expr, a.value.as_ref()) {
                         continue;
                     }
-                    if let Some(k) = integer(expr) {
+                    if let Some(k) = int {
                         integers.insert(id.into(), k);
                         continue;
                     }
@@ -228,6 +264,7 @@ impl<'a> Symbols<'a> {
                                 if let Some(x) = scaled_epsilon(&c.args[0], &numpy)
                                     .or(finfo(&c.args[0], &numpy))
                                     .or(decimal(&c.args[0]))
+                                    .or_else(|| module_integer(&c.args[0], integers).map(f64::from))
                                 {
                                     if x.is_finite() {
                                         table.constants.insert(id.into(), (x, "f64"));

@@ -1903,3 +1903,14 @@ On llvmpipe the debug `registers vulkan-software compact` example verified
 1,200,096 to 24 device-copy bytes and 4,204,516 to 3,804,492 peak logical
 bytes. Both used zero new allocations and 24 readback bytes. Elapsed
 times were 0.103 and 0.108 seconds, with no demonstrated speedup.
+
+### Structural dimensions and integer magnitude
+
+Static conversion folds bounded integer products, sums, differences and
+bit masks, plus exact integer-to-float module constants. A single integer
+definition used as a named vector length is available inside device code.
+Dynamic and overflowing expressions stay unsupported. The multiresolution
+exchange acceptance module now translates 4/4. Checked integer absolute
+value unlocks the RichardsWarp line solve helpers. Standard and checked
+integer magnitude preserve Warp 1.17 CPU's INT_MIN result, including in
+debug builds. The 30-kernel CPU and Mesa extension checks passed.
