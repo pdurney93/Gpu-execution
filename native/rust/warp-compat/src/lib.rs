@@ -3,6 +3,7 @@
 #![cfg(feature = "python")]
 #![forbid(unsafe_code)]
 mod api;
+mod binding;
 mod graph;
 mod trace;
 use gpu_execution::{Buffer, Device, Target};
@@ -825,7 +826,7 @@ struct Kernel {
     #[pyo3(get)]
     source_module: String,
     compiled: Result<usize, String>,
-    constraints: Vec<(usize, String)>,
+    constraints: Vec<binding::Constraint>,
 }
 
 #[pymethods]
@@ -984,21 +985,6 @@ fn kernel(
     }
 }
 
-#[allow(dead_code)]
-fn validate_call(
-    args: &[Bound<'_, PyAny>],
-    dims: &[usize],
-    rank: usize,
-    count: usize,
-) -> PyResult<()> {
-    if args.len() != count || dims.len() != rank {
-        return Err(value_error(format!(
-            "expected {count} arguments and a {rank}D launch"
-        )));
-    }
-    Ok(())
-}
-
 #[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false,record_cmd=false))]
 #[allow(clippy::too_many_arguments)]
 fn launch(
@@ -1011,60 +997,21 @@ fn launch(
     record_tape: bool,
     record_cmd: bool,
 ) -> PyResult<Option<graph::Launch>> {
-    // Imported elementwise kernels have no block-dependent semantics.
-    if block_dim == Some(0) {
-        return Err(value_error("invalid block size"));
-    }
     if record_tape {
         return Err(unsupported("automatic differentiation is unavailable"));
     }
-    let id = kernel
-        .compiled
-        .as_ref()
-        .map_err(|e| unsupported(format!("{}: {e}", kernel.key)))?;
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
     args.extend(outputs.unwrap_or_default());
-    if let (Some(index), Some(width)) = (tile_param(*id), block_dim) {
-        if let Some(arg) = args.get(index) {
-            if arg.extract::<usize>()? != width {
-                return Err(value_error("block_dim must match the logical tile width"));
-            }
-        }
+    let (contract, flat) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
+    if record_cmd {
+        return Ok(Some(graph::Launch::new(contract, dims, args)));
     }
-    for (index, expected) in &kernel.constraints {
-        let Some(arg) = args.get(*index) else {
-            return Err(value_error("missing overload argument"));
-        };
-        if arg.extract::<PyRef<'_, Array>>()?.dtype_name != *expected {
-            return Err(value_error(format!(
-                "argument {index} requires a {expected} array"
-            )));
-        }
-    }
-    let target = if device.is_none() {
-        args.iter()
-            .find_map(|a| {
-                a.extract::<PyRef<'_, Array>>()
-                    .ok()
-                    .map(|a| a.target.clone())
-            })
-            .map(Ok)
-            .unwrap_or_else(|| device_name(None))?
+    if graph::active() {
+        graph::record(Rc::new(contract), dims, flat)?;
     } else {
-        device_name(device)?
-    };
-    let selected = open(&target)?;
-    if record_cmd || graph::active() {
-        let command = graph::Launch::new(*id, kernel, target, selected, dims, args);
-        if record_cmd {
-            return Ok(Some(command));
-        }
-        command.launch(dim.py())?;
-        return Ok(None);
+        contract.run(dim.py(), &dims, &flat)?;
     }
-    execute(dim.py(), *id, &selected, &dims, &args)?;
-    trace::record(&target, *id, &kernel.source_module, &kernel.key, &dims);
     Ok(None)
 }
 
@@ -1110,13 +1057,15 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     graph::register(m)?;
     m.add_function(wrap_pyfunction!(empty, m)?)?;
     m.add_function(wrap_pyfunction!(empty_like, m)?)?;
-    for (alias, name) in [
-        ("array1d", "array"),
-        ("array2d", "array"),
-        ("array3d", "array"),
-        ("from_numpy", "array"),
-    ] {
-        m.add(alias, m.getattr(name)?)?;
+    m.add("from_numpy", m.getattr("array")?)?;
+    let partial = m.py().import("functools")?.getattr("partial")?;
+    for rank in 1..=3 {
+        let kwargs = pyo3::types::PyDict::new(m.py());
+        kwargs.set_item("ndim", rank)?;
+        m.add(
+            format!("array{rank}d").as_str(),
+            partial.call((m.getattr("array")?,), Some(&kwargs))?,
+        )?;
     }
     Ok(())
 }

@@ -326,80 +326,83 @@ pub fn fill(dest: &Bound<'_, Array>, value: Option<&Bound<'_, PyAny>>) -> PyResu
     }
 }
 
+// Captures retain the packed values, independent of subsequent edits to a
+// command or to a Python structure. A mutable command retains its source
+// structures and rebinds them each time it is launched, like Warp CPU.
 struct Invocation {
-    id: usize,
-    module: String,
-    key: String,
-    target: String,
+    contract: Rc<binding::Contract>,
     dims: Vec<usize>,
-    args: Vec<Py<PyAny>>,
-    device: Device,
+    flat: Vec<Py<PyAny>>,
+}
+fn bound_args<'py>(py: Python<'py>, args: &[Py<PyAny>]) -> Vec<Bound<'py, PyAny>> {
+    let mut bound = Vec::with_capacity(args.len());
+    for value in args {
+        bound.push(value.bind(py).clone());
+    }
+    bound
 }
 impl Invocation {
     fn run(&self, py: Python<'_>) -> PyResult<()> {
-        let mut args = Vec::with_capacity(self.args.len());
-        for a in &self.args {
-            args.push(a.bind(py).clone());
-        }
-        execute(py, self.id, &self.device, &self.dims, &args)?;
-        trace::record(&self.target, self.id, &self.module, &self.key, &self.dims);
-        Ok(())
-    }
-    fn duplicate(&self, py: Python<'_>) -> Self {
-        let mut args = Vec::with_capacity(self.args.len());
-        for a in &self.args {
-            args.push(a.clone_ref(py));
-        }
-        Self {
-            id: self.id,
-            module: self.module.clone(),
-            key: self.key.clone(),
-            target: self.target.clone(),
-            dims: self.dims.clone(),
-            args,
-            device: self.device.clone(),
-        }
+        self.contract
+            .run(py, &self.dims, &bound_args(py, &self.flat))
     }
 }
+pub(super) fn record(
+    contract: Rc<binding::Contract>,
+    dims: Vec<usize>,
+    args: Vec<Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    let flat = args.into_iter().map(Bound::unbind).collect();
+    let call = Rc::new(Invocation {
+        contract: contract.clone(),
+        dims,
+        flat,
+    });
+    append(&contract.target, Op::Launch(call))
+}
+
 #[pyclass(unsendable)]
 pub struct Launch {
-    call: Rc<Invocation>,
+    contract: Rc<binding::Contract>,
+    dims: Vec<usize>,
+    args: Vec<Py<PyAny>>,
 }
 impl Launch {
     pub(super) fn new(
-        id: usize,
-        kernel: &Kernel,
-        target: String,
-        device: Device,
+        contract: binding::Contract,
         dims: Vec<usize>,
         args: Vec<Bound<'_, PyAny>>,
     ) -> Self {
         Self {
-            call: Rc::new(Invocation {
-                id,
-                module: kernel.source_module.clone(),
-                key: kernel.key.clone(),
-                target,
-                dims,
-                device,
-                args: args.into_iter().map(Bound::unbind).collect(),
-            }),
+            contract: Rc::new(contract),
+            dims,
+            args: args.into_iter().map(Bound::unbind).collect(),
         }
     }
-    fn edit(&mut self, py: Python<'_>) -> &mut Invocation {
-        if Rc::strong_count(&self.call) != 1 {
-            self.call = Rc::new(self.call.duplicate(py));
+    fn replace(&mut self, py: Python<'_>, start: usize, values: Vec<Py<PyAny>>) -> PyResult<()> {
+        let end = start.checked_add(values.len()).ok_or_else(bad_index)?;
+        let mut candidate = bound_args(py, &self.args);
+        let slots = candidate.get_mut(start..end).ok_or_else(bad_index)?;
+        for (slot, value) in slots.iter_mut().zip(&values) {
+            *slot = value.bind(py).clone();
         }
-        Rc::get_mut(&mut self.call).expect("exclusive command after copying")
+        self.contract.bind(&self.dims, &candidate)?;
+        for (slot, value) in self.args[start..end].iter_mut().zip(values) {
+            *slot = value;
+        }
+        Ok(())
     }
 }
 #[pymethods]
 impl Launch {
     pub fn launch(&self, py: Python<'_>) -> PyResult<()> {
+        let flat = self
+            .contract
+            .bind(&self.dims, &bound_args(py, &self.args))?;
         if active() {
-            return append(&self.call.target, Op::Launch(self.call.clone()));
+            return record(self.contract.clone(), self.dims.clone(), flat);
         }
-        self.call.run(py)
+        self.contract.run(py, &self.dims, &flat)
     }
     fn set_param_at_index(
         &mut self,
@@ -407,22 +410,20 @@ impl Launch {
         index: usize,
         value: Py<PyAny>,
     ) -> PyResult<()> {
-        *self.edit(py).args.get_mut(index).ok_or_else(bad_index)? = value;
-        Ok(())
+        self.replace(py, index, vec![value])
     }
     fn set_param_by_name(&mut self, py: Python<'_>, name: &str, value: Py<PyAny>) -> PyResult<()> {
-        let index = parameter_index(self.call.id, name).ok_or_else(bad_index)?;
+        let index = parameter_index(self.contract.id, name).ok_or_else(bad_index)?;
         self.set_param_at_index(py, index, value)
     }
-    fn set_params(&mut self, py: Python<'_>, args: Vec<Py<PyAny>>) -> PyResult<()> {
-        if args.len() != self.call.args.len() {
-            return Err(bad_index());
-        }
-        self.edit(py).args = args;
-        Ok(())
+    fn set_params(&mut self, py: Python<'_>, values: Vec<Py<PyAny>>) -> PyResult<()> {
+        self.replace(py, 0, values)
     }
     fn set_dim(&mut self, dim: &Bound<'_, PyAny>) -> PyResult<()> {
-        self.edit(dim.py()).dims = shape(dim)?;
+        let dims = shape(dim)?;
+        self.contract
+            .bind(&dims, &bound_args(dim.py(), &self.args))?;
+        self.dims = dims;
         Ok(())
     }
 }

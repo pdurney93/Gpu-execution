@@ -827,3 +827,19 @@ on Rust CPU and lavapipe, covering short inputs, short outputs,
 bad last-row indices, overflowing extents and valid duplicate reads.
 Invalid calls left the output sentinels unchanged. Model-specific
 data-dependent neighbour validity remains the caller's responsibility.
+
+### Launch argument lifetime after 8218a2e
+
+Reproduced a command switching an FP32 overload to FP64 and a graph
+following a later reassignment to a structure field. Warp 1.17 CPU
+retained the old command after the invalid edit. A mutable command saw
+structure changes up to launch. A graph retained the array identities and
+scalar fields read at capture.
+
+The generated registry supplies a common typed binding description.
+Direct launch, command creation and transactional edits validate ranks,
+precision, dimensions, target, block width and write aliases. Execution
+retains Rust launcher checks for storage and dynamic index data. Typed
+structure bindings are packed at graph capture. The host suite passed on
+Rust CPU and lavapipe, including partial set_params, command edits,
+nested graph replay and changing contents of a captured buffer.

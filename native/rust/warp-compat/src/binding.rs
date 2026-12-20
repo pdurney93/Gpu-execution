@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One typed ABI for direct launches, command edits and captured calls.
+//! Bind structure fields by value at capture. Array handles retain storage.
+use super::*;
+
+pub(crate) struct Field {
+    pub position: usize,
+    pub path: &'static [&'static str],
+    pub types: [&'static str; 2],
+    pub ndim: usize,
+    pub lanes: usize,
+    pub direct: bool,
+    pub output: bool,
+}
+pub(crate) struct Signature {
+    pub arity: usize,
+    pub rank: usize,
+    pub fields: &'static [Field],
+    pub tile: Option<usize>,
+    pub generic: Option<usize>,
+    pub single: bool,
+}
+#[derive(Clone)]
+pub(crate) struct Constraint {
+    pub position: usize,
+    pub dtype: String,
+    pub ndim: usize,
+}
+pub(crate) struct Contract {
+    pub id: usize,
+    pub target: String,
+    pub device: Device,
+    pub module: String,
+    pub key: String,
+    schema: &'static Signature,
+    constraints: Vec<Constraint>,
+    fp32: bool,
+    block_dim: Option<usize>,
+}
+
+fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = arg.py();
+    macro_rules! cast {
+        ($t:ty) => {
+            arg.extract::<$t>()?.into_pyobject(py)?.into_any()
+        };
+    }
+    Ok(match ty {
+        "i32" => cast!(i32),
+        "u32" => cast!(u32),
+        "i64" => cast!(i64),
+        "u8" => cast!(u8),
+        "f32" => cast!(f32),
+        "f64" => cast!(f64),
+        _ => return Err(value_error("unknown scalar type")),
+    })
+}
+
+impl Signature {
+    fn flatten<'py>(&self, args: &[Bound<'py, PyAny>]) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        if self.arity != args.len() {
+            return Err(value_error(format!("expected {} arguments", self.arity)));
+        }
+        let mut flat = Vec::with_capacity(self.fields.len());
+        for field in self.fields {
+            let mut value = args[field.position].clone();
+            for &key in field.path {
+                value = value.getattr(key)?;
+            }
+            flat.push(value);
+        }
+        Ok(flat)
+    }
+}
+
+impl Contract {
+    pub fn new<'py>(
+        kernel: &Kernel,
+        device: Option<&Bound<'_, PyAny>>,
+        block_dim: Option<usize>,
+        dims: &[usize],
+        args: &[Bound<'py, PyAny>],
+    ) -> PyResult<(Self, Vec<Bound<'py, PyAny>>)> {
+        let id = match &kernel.compiled {
+            Ok(id) => *id,
+            Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
+        };
+        let schema = signature(id).ok_or_else(missing_schema)?;
+        let mut flat = schema.flatten(args)?;
+        let mut selected = None;
+        let mut fp32 = false;
+        for (field, arg) in schema.fields.iter().zip(&flat) {
+            if field.ndim == 0 {
+                continue;
+            }
+            let array = arg.extract::<PyRef<'_, Array>>()?;
+            if selected.is_none() {
+                selected = Some(array.target.clone());
+            }
+            if schema.generic == Some(field.position) {
+                fp32 = array.dtype_name == "float32";
+            }
+        }
+        let target = match (device, selected) {
+            (None, Some(name)) => name,
+            _ => device_name(device)?,
+        };
+        let contract = Self {
+            id,
+            schema,
+            device: open(&target)?,
+            target,
+            module: kernel.source_module.clone(),
+            key: kernel.key.clone(),
+            constraints: kernel.constraints.clone(),
+            fp32,
+            block_dim,
+        };
+        contract.check(dims, &mut flat)?;
+        Ok((contract, flat))
+    }
+    pub fn bind<'py>(
+        &self,
+        dims: &[usize],
+        args: &[Bound<'py, PyAny>],
+    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+        let mut flat = self.schema.flatten(args)?;
+        self.check(dims, &mut flat)?;
+        Ok(flat)
+    }
+    fn check(&self, dims: &[usize], flat: &mut [Bound<'_, PyAny>]) -> PyResult<()> {
+        if self.schema.rank != dims.len() {
+            return Err(value_error(format!(
+                "expected {} launch dimensions",
+                self.schema.rank
+            )));
+        }
+        let logical = gpu_execution::launch_size(dims).map_err(value_error)?;
+        if self.block_dim == Some(0) {
+            return Err(value_error("invalid block size"));
+        }
+        let mut groups = logical;
+        for (field, value) in self.schema.fields.iter().zip(flat.iter_mut()) {
+            let ty = field.types[usize::from(self.fp32)];
+            let position = field.position;
+            if field.ndim == 0 {
+                *value = scalar(ty, value)?;
+                if self.schema.tile == Some(position) {
+                    let lanes = value.extract::<usize>()?;
+                    if lanes == 0 || !logical.is_multiple_of(lanes) {
+                        return Err(value_error("launch must contain complete logical tiles"));
+                    }
+                    if let Some(block) = self.block_dim {
+                        if block != lanes {
+                            return Err(value_error("block_dim must match the logical tile width"));
+                        }
+                    }
+                    groups = logical / lanes;
+                }
+                continue;
+            }
+            let array = value.extract::<PyRef<'_, Array>>()?;
+            if array.target != self.target {
+                return Err(value_error(format!(
+                    "argument {position} belongs to a different device"
+                )));
+            }
+            if matches!(&*array.data()?, Storage::Annotation) {
+                return Err(value_error("expected an allocated array"));
+            }
+            let expected = match ty {
+                "i32" => "int32",
+                "i64" => "int64",
+                "u32" => "uint32",
+                "u8" => "uint8",
+                "f32" => "float32",
+                "f64" => "float64",
+                _ => return Err(value_error("unknown array type")),
+            };
+            if base(&array.dtype_name) != expected
+                || width(&array.dtype_name) != field.lanes
+                || array.dims.len() != field.ndim
+            {
+                return Err(value_error(format!(
+                    "argument {position} requires a {}D {expected} array with {} component(s)",
+                    field.ndim, field.lanes
+                )));
+            }
+            for restriction in &self.constraints {
+                if restriction.position == position
+                    && (array.dtype_name != restriction.dtype
+                        || array.dims.len() != restriction.ndim)
+                {
+                    return Err(value_error(format!(
+                        "argument {position} requires a {} array of rank {}",
+                        restriction.dtype, restriction.ndim
+                    )));
+                }
+            }
+            if field.direct {
+                array.check(dims)?;
+            }
+        }
+        if self.schema.single && groups != 1 {
+            return Err(value_error("scalar kernel requires a single invocation"));
+        }
+        // Reject duplicate writers before a replay can snapshot or mutate an input.
+        let mut writers = std::collections::HashSet::new();
+        for (field, value) in self.schema.fields.iter().zip(flat) {
+            if field.output {
+                let array = value.extract::<PyRef<'_, Array>>()?;
+                if !writers.insert(Rc::as_ptr(&array.storage)) {
+                    return Err(value_error("two writable arguments alias"));
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn run(&self, py: Python<'_>, dims: &[usize], flat: &[Bound<'_, PyAny>]) -> PyResult<()> {
+        execute(py, self.id, &self.device, dims, flat)?;
+        trace::record(&self.target, self.id, &self.module, &self.key, dims);
+        Ok(())
+    }
+}
+fn missing_schema() -> PyErr {
+    value_error("unknown compiled kernel")
+}

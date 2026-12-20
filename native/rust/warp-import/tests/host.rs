@@ -485,6 +485,91 @@ except ValueError:
     pass
 else:
     raise AssertionError("overload accepted an incorrect dtype")
+# An overload selects a fixed precision for the lifetime of a launch.
+one=wp.overload(project,{"x":wp.array2d(dtype=wp.float32)})
+fp32=wp.array(np.array([[1.,3.,2.],[6.,4.,1.]],dtype=np.float32))
+fp64=wp.array(np.full((2,3),99.,dtype=np.float64))
+packed=wp.zeros(3,dtype=wp.float64)
+edited=wp.launch(one,3,inputs=[fp32,columns,packed],record_cmd=True)
+def rejected_edit(method,*args):
+    try:
+        method(*args)
+    except (ValueError, TypeError, OverflowError):
+        return
+    raise AssertionError("accepted incompatible command parameters")
+
+rejected_edit(edited.set_param_at_index,0,fp64)
+rejected_edit(edited.set_param_by_name,"x",fp64)
+rejected_edit(edited.set_params,[fp64,columns,packed])
+rejected_edit(edited.set_params,[fp32,columns,fp64])
+rejected_edit(edited.set_dim,(1,3))
+rejected_edit(edited.set_dim,4)
+rejected_edit(edited.set_param_at_index,0,fp32.flatten())
+if not wp.get_device().is_cpu:
+    foreign=wp.zeros((2,3),dtype=wp.float32,device="cpu")
+    rejected_edit(edited.set_param_by_name,"x",foreign)
+edited.launch()
+np.testing.assert_array_equal(packed.numpy(),[7.,7.,3.])
+edited.set_dim(2)
+edited.set_params([wp.array(np.full((2,3),2.,dtype=np.float32))])
+edited.launch()
+np.testing.assert_array_equal(packed.numpy(),[4.,4.,3.])
+
+@wp.kernel
+def pair_sum(a:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),width:int):
+    i=wp.tid()
+    group=i//width
+    v=a[i]
+    if width==1:
+        out[group]=v
+    else:
+        wp.tile_store(out,wp.tile_sum(wp.tile(v)),offset=group)
+
+source=wp.array(np.arange(1.,5.))
+totals=wp.zeros(2,dtype=wp.float64)
+tiled=wp.launch(pair_sum,4,inputs=[source,totals,2],block_dim=2,record_cmd=True)
+rejected_edit(tiled.set_param_by_name,"width",1)
+rejected_edit(tiled.set_params,[source,totals,4])
+rejected_edit(tiled.set_dim,3)
+tiled.launch()
+np.testing.assert_array_equal(totals.numpy(),[3.,7.])
+# Live structure values are read at each command launch. A captured
+# graph snapshots the field bindings and retains the backing arrays.
+record=Fields()
+record.x=source
+record.result=wp.zeros(4,dtype=wp.float64)
+record.factor=wp.float64(2.)
+replay=wp.launch(evaluate,4,inputs=[record,1.],record_cmd=True)
+record.factor=wp.float64(3.)
+saved=record.result
+with wp.ScopedCapture() as first_capture:
+    replay.launch()
+with wp.ScopedCapture() as second_capture:
+    wp.capture_launch(first_capture.graph)
+    try:
+        with wp.ScopedCapture():
+            pass
+    except NotImplementedError:
+        pass
+    else:
+        raise AssertionError("nested recording replaced the active plan")
+record.factor=wp.float64(5.)
+record.result=wp.zeros(4,dtype=wp.float64)
+record.x=fp32
+rejected_edit(replay.launch)
+record.x=wp.array(np.arange(2.,6.))
+replay.launch()
+np.testing.assert_array_equal(record.result.numpy(),[11.,16.,21.,26.])
+replay.set_param_by_name("state",record)
+replay.set_param_by_name("bias",3.)
+source.fill_(5.)
+wp.capture_launch(second_capture.graph)
+np.testing.assert_array_equal(saved.numpy(),[16.]*4)
+source.fill_(7.)
+wp.capture_launch(second_capture.graph)
+np.testing.assert_array_equal(saved.numpy(),[22.]*4)
+np.testing.assert_array_equal(record.result.numpy(),[11.,16.,21.,26.])
+
 state=Fields()
 state.x=out
 state.result=wp.empty_like(out)

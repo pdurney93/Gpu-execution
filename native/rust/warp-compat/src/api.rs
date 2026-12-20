@@ -122,7 +122,7 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
         key: kernel.key.clone(),
         source_module: kernel.source_module.clone(),
         compiled: kernel.compiled.clone(),
-        constraints: Vec::new(),
+        constraints: kernel.constraints.clone(),
     };
     let Ok(id) = result.compiled else {
         return result;
@@ -144,7 +144,11 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
             result.compiled = Err("expected an array annotation".into());
             break;
         };
-        result.constraints.push((index, array.dtype_name.clone()));
+        result.constraints.push(binding::Constraint {
+            position: index,
+            dtype: array.dtype_name.clone(),
+            ndim: array.dims.len(),
+        });
     }
     result
 }

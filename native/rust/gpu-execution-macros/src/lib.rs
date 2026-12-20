@@ -432,17 +432,16 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut dimension = None;
             let mut batch = None;
             for attr in &p.attrs {
-                if attr.path().is_ident("tile_width") {
-                    if ordered
+                if attr.path().is_ident("tile_width")
+                    && (ordered
                         || indices.len() != 1
                         || tile_width.replace(ident.clone()).is_some()
-                        || !matches!(&*ty, Type::Path(t) if t.path.is_ident("i32"))
-                    {
-                        return Err(Error::new_spanned(
-                            attr,
-                            "expected one i32 lane count on a 1D tile kernel",
-                        ));
-                    }
+                        || !matches!(&*ty, Type::Path(t) if t.path.is_ident("i32")))
+                {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "expected one i32 lane count on a 1D tile kernel",
+                    ));
                 }
                 if attr.path().is_ident("cpu_batch") {
                     let width = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;

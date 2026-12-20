@@ -70,6 +70,8 @@ pub enum Layout {
 
 #[derive(Debug, Clone)]
 pub struct Argument {
+    /// Zero denotes a scalar. Array rank excludes vector components.
+    pub rank: usize,
     pub width: usize,
     pub position: usize,
     pub field: Option<String>,
@@ -104,6 +106,8 @@ fn wrapper_args(args: &[Argument]) -> (String, String) {
 
 #[derive(Debug, Clone)]
 pub struct Translation {
+    pub parameters: Vec<String>,
+    pub single: bool,
     /// Logical invocations execute in increasing order to preserve atomic results.
     pub ordered: bool,
     pub requires_empty: Option<String>,
@@ -1216,7 +1220,22 @@ impl Compiler<'_> {
                 return Err("expected explicit tile width".into());
             }
         }
+        let mut parameters = Vec::new();
+        for parameter in &a.args {
+            parameters.push(parameter.def.arg.to_string());
+        }
+        // Named command parameters and declared ranks participate in the
+        // dispatch identity even if the scalar arithmetic is unchanged.
+        rust.push_str(&format!("// parameters {parameters:?}\n"));
+        for arg in &arguments {
+            rust.push_str(&format!(
+                "// binding {} {} {} {} {:?}\n",
+                arg.position, arg.rank, arg.width, arg.uniform, arg.layout
+            ));
+        }
         Ok(Translation {
+            parameters,
+            single: self.single,
             ordered: self.ordered,
             requires_empty,
             tile_width,

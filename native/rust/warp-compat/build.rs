@@ -61,7 +61,7 @@ fn main() {
     let mut empty = String::new();
     let mut dispatch = String::new();
     let mut parameters = String::new();
-    let mut tiles = String::new();
+    let mut signatures = String::new();
     for (id, (code, kernel)) in kernels.iter().enumerate() {
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
@@ -79,43 +79,30 @@ fn main() {
         }
         let rank = kernel.rank;
         let count = kernel.arity;
-        if let Some(param) = kernel.tile_width {
-            writeln!(tiles, "{id}=>Some({param}),").unwrap();
+        write!(signatures,"{id}=>Some(&binding::Signature{{rank:{rank},arity:{count},tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.generic,kernel.single).unwrap();
+        for (pos, name) in kernel.parameters.iter().enumerate() {
+            writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }
+        for (i, a) in kernel.arguments.iter().enumerate() {
+            let mut path = Vec::new();
+            if let Some(field) = &a.field {
+                path.extend(field.split('.'));
+            }
+            let alt = match &kernel.float32 {
+                Some(variant) => variant.arguments[i].ty,
+                None => a.ty,
+            };
+            let covering = matches!(a.layout, warp_import::Layout::Direct) && !a.uniform;
+            write!(signatures,"binding::Field{{position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
+        }
+        writeln!(signatures, "]}}),").unwrap();
         let outputs: Vec<_> = kernel
             .arguments
             .iter()
             .enumerate()
             .filter_map(|(i, a)| a.writable.then_some(i))
             .collect();
-        writeln!(
-            dispatch,
-            "{id} => {{ validate_call(args, dims, {rank}, {count})?;"
-        )
-        .unwrap();
-        for a in &kernel.arguments {
-            if a.field.is_none() {
-                writeln!(parameters, "({id},{:?})=>Some({}),", a.name, a.position).unwrap();
-            }
-        }
-        let mut fields = String::new();
-        let mut structured = false;
-        for a in &kernel.arguments {
-            let pos = a.position;
-            if let Some(field) = &a.field {
-                structured = true;
-                write!(fields, "args[{pos}]").unwrap();
-                for member in field.split('.') {
-                    write!(fields, ".getattr({member:?})?").unwrap();
-                }
-                fields.push(',');
-            } else {
-                write!(fields, "args[{pos}].clone(),").unwrap();
-            }
-        }
-        if structured {
-            writeln!(dispatch, "let args=&[{fields}];").unwrap();
-        }
+        writeln!(dispatch, "{id} => {{").unwrap();
         writeln!(dispatch, "let args=snapshot_aliases(args,&{outputs:?})?;").unwrap();
         if let Some(index) = kernel.generic {
             let mut flat = None;
@@ -194,7 +181,7 @@ fn main() {
     let generated = format!(
         r#"{functions}
         #[allow(clippy::match_single_binding)]
-        fn tile_param(id:usize)->Option<usize>{{match id {{ {tiles} _=>None }} }}
+        fn signature(id:usize)->Option<&'static binding::Signature>{{match id {{ {signatures} _=>None }} }}
         #[allow(clippy::match_single_binding)]
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
             match (id,name) {{ {parameters} _=>None }}

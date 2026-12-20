@@ -888,6 +888,7 @@ impl<'a> Compiler<'a> {
             self.locals.insert(id.clone(), ty);
         }
         Ok(Argument {
+            rank: ndim,
             width,
             position,
             field,

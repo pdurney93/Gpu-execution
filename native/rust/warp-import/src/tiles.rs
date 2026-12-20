@@ -213,12 +213,12 @@ impl Compiler<'_> {
             let acc = format!("tile_acc_{k}");
             setup.push_str(&format!("let mut {acc}=0{t};\n"));
             let step = match op {
-                Op::Sum => format!("{acc}+{code}"),
-                Op::Min => format!("{t}::min({acc},{code})"),
-                Op::Max => format!("{t}::max({acc},{code})"),
+                Op::Sum => format!("{acc}+={code}"),
+                Op::Min => format!("{acc}={t}::min({acc},{code})"),
+                Op::Max => format!("{acc}={t}::max({acc},{code})"),
             };
             combine.push_str(&format!(
-                "if tile_lane==0i32 {{{acc}={code};}} else {{{acc}={step};}}\n"
+                "if tile_lane==0i32 {{{acc}={code};}} else {{{step};}}\n"
             ));
             results.push_str(&format!("{dst}={acc};\n"));
         }
