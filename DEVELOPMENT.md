@@ -2348,3 +2348,12 @@ and benchmark windows, including cold and resident batches. Use the
 already locked rustix process clock for a CPU service floor that includes
 workers that exit. Physical GPU timings remain unadjusted. Six native
 tests, the CPU-only example build and a 100,003-element CPU run passed.
+
+### Krylov workspace lifetime
+
+RichardsWarp could not promote its Krylov basis to FP64. Its solver uses a
+weak reference to prove the old array has no remaining Python owners before
+allocating a replacement. Enabled PyO3 weak references on the bridge array
+and tested both retained and released ownership. The original promotion,
+checkpoint restore to FP32, and replay now pass on Rust CPU, matching the
+Warp CPU state, step schedule and work counts. No solver changes.

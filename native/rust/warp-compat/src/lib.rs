@@ -306,7 +306,9 @@ impl Storage {
     }
 }
 
-#[pyclass(name = "array", unsendable)]
+// Solvers use Python weak references to verify that a discarded workspace
+// has no live owners before replacing it at another precision.
+#[pyclass(name = "array", unsendable, weakref)]
 struct Array {
     window: Option<Rc<window::Window>>,
     host_view: Rc<std::cell::OnceCell<Py<PyAny>>>,

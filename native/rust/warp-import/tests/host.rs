@@ -30,6 +30,7 @@ from external import shift as adjust
 from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
+import weakref
 wp.init()
 Stack=wp.types.vector(length=32,dtype=wp.int32)
 @wp.func
@@ -452,6 +453,13 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+workspace=wp.zeros((2,3),dtype=wp.float32)
+watch=weakref.ref(workspace)
+held=workspace
+del workspace
+assert watch() is held
+del held
+assert watch() is None
 # CPU staging must honor edits in both directions, including through
 # external aliases and after a command has been captured.
 external=np.array([16.,25.,36.])
