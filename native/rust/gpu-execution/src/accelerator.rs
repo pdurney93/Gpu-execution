@@ -190,16 +190,20 @@ pub struct RawBuffer<T: CubeElement> {
 
 impl<T: CubeElement> RawBuffer<T> {
     pub fn new(client: &Client, len: usize) -> Self {
-        assert!(len > 0 && len <= u32::MAX as usize / size_of::<T>());
+        let bytes = len
+            .checked_mul(size_of::<T>())
+            .expect("raw allocation overflow");
+        assert!((1..=u32::MAX as usize).contains(&bytes));
         Self {
-            handle: client.empty(len * size_of::<T>()),
+            handle: client.empty(bytes),
             len,
             element: Default::default(),
         }
     }
     #[cfg(feature = "views")]
     pub(super) fn retype<U: CubeElement>(self, len: usize) -> RawBuffer<U> {
-        assert_eq!(self.len * size_of::<T>(), len * size_of::<U>());
+        let bytes = self.len * size_of::<T>(); // bounded in new
+        assert_eq!(len.checked_mul(size_of::<U>()), Some(bytes));
         RawBuffer {
             handle: self.handle,
             len,
@@ -237,8 +241,10 @@ impl<T: CubeElement> RawBuffer<T> {
         Ok(T::from_bytes(&bytes).to_vec())
     }
     pub fn arg(&self) -> BufferArg {
-        // SAFETY: new allocates exactly len T elements. The handle always
-        // refers to the complete allocation, never to an offset or view.
+        // SAFETY: new allocates exactly len T elements. Retyping consumes
+        // the old handle and checks the byte extent before changing len.
+        // No offset or suballocation is exposed here. The cloned handle
+        // retains the complete allocation while queued work uses it.
         unsafe { BufferArg::from_raw_parts(self.handle.clone(), self.len) }
     }
     pub fn count(&self) -> CubeCount {
@@ -247,9 +253,13 @@ impl<T: CubeElement> RawBuffer<T> {
 }
 
 pub fn count(len: usize) -> CubeCount {
-    let groups = (len as u32).div_ceil(LANES);
+    // All caller-provided launch sizes have passed launch_size or the
+    // raw allocation limit. Refuse a truncated count on lower-level calls.
+    let groups = u32::try_from(len)
+        .expect("grid extent exceeds u32")
+        .div_ceil(LANES);
     // Vulkan guarantees 65535 groups per axis. Flatten across both axes.
-    let rows = groups.div_ceil(65535);
+    let rows = groups.div_ceil(65535).max(1);
     CubeCount::Static(groups.div_ceil(rows), rows, 1)
 }
 

@@ -52,6 +52,15 @@ fn host_execution_and_buffer_lifetime() -> Result<()> {
 #[test]
 fn bad_shapes_and_foreign_buffers_are_rejected_before_work() -> Result<()> {
     let d = Device::cpu();
+    for dims in [
+        &[][..],
+        &[usize::MAX, 2],
+        &[1, 0, 1],
+        &[i32::MAX as usize, 2],
+    ] {
+        assert!(gpu_execution::launch_size(dims).is_err());
+    }
+    assert_eq!(gpu_execution::launch_size(&[3, 7, 11])?, 231);
     let mut v = d.zeros(2)?;
     let mut x = d.zeros(2)?;
     let a = d.upload(&[1., 1.])?;
@@ -75,5 +84,10 @@ fn device_execution() -> Result<()> {
         .map_err(|e| e.to_string())?
         .parse()?;
     assert_ne!(target, gpu_execution::Target::Cpu);
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    assert!(matches!(
+        gpu_execution::accelerator::count(0),
+        cubecl::prelude::CubeCount::Static(0, 1, 1)
+    ));
     exercise(&Device::open(target)?)
 }

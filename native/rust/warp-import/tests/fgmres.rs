@@ -33,17 +33,27 @@ def compare(fields,name,scope,level="sequence"):
     metrics={}
     report=dict(device=device,scenario=name,level=level,scope=scope,trace=trace,validated=False,metrics=metrics)
     try:
+        assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
         with np.load(name+".npz") as oracle:
             assert set(fields)==set(oracle.files)
             for key,actual in fields.items():
                 expected=oracle[key]
                 assert actual.shape==expected.shape and expected.dtype==actual.dtype
-                diff=np.abs(np.where(np.isfinite(expected),actual-expected,0.))
+                # record_column_norm returns NaN for negative and nonfinite
+                # squared norms. The NaN column also enters the Hessenberg matrix.
+                sentinels={"nonfinite_hessenberg":(1,1),"norm_1":(1,),"norm_2":(2,),"norm_3":(3,)}
+                finite=np.ones(expected.shape,dtype=bool)
+                if name=="krylov_control" and key in sentinels:
+                    slot=sentinels[key]
+                    assert np.isnan(actual[slot]) and np.isnan(expected[slot]),key
+                    finite[slot]=False
+                assert np.isfinite(actual[finite]).all() and np.isfinite(expected[finite]).all(),key
+                diff=np.abs(actual[finite]-expected[finite])
                 metrics[key]=float(diff.max(initial=0.))
                 if expected.dtype!=np.float64:
                     np.testing.assert_array_equal(actual,expected,err_msg=key)
                 else:
-                    np.testing.assert_allclose(actual,expected,rtol=1.e-14,atol=1.e-15,equal_nan=True,err_msg=key)
+                    np.testing.assert_allclose(actual[finite],expected[finite],rtol=1.e-14,atol=1.e-15,equal_nan=False,err_msg=key)
         report["validated"]=True
     finally:
         with open(name+"-"+tag+".json","w") as stream:
@@ -248,7 +258,8 @@ fn fgmres_solutions() {
         .arg(backend)
         .arg("--also")
         .arg(package.join("npf662_packed.py"))
-        .env("WARP_ORDERED", "1")
+        .env("WARP_ORDERED", "0")
+        .env("WARP_CHECKED", "1")
         .env("WARP_FLOAT", "f64");
     if !cfg!(debug_assertions) {
         build.arg("--release");

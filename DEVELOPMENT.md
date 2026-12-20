@@ -1983,3 +1983,15 @@ to 72 bytes and dispatches from 27 to 24. Peak logical bytes fell from
 8,800,944 to 8,000,920. No elapsed-time improvement was established for
 the checked workload. CPU and Mesa passed native checked, host and
 checked extension tests, including command edits, conflicts and rollback.
+
+### Launch limits and Krylov controls
+
+Reject empty launch ranks, check raw and retyped byte lengths, avoid
+truncation when deriving a dispatch grid and allow zero groups without
+dividing by zero. The sole runtime unsafe block documents its allocation
+and handle lifetime invariants. CPU and Mesa dispatch tests passed.
+
+All 15 FGMRES and packed-cycle comparisons now run with ordered fallback
+disabled. Finite checks exempt exactly four intentional NaN positions
+verified against Warp CPU, including the negative squared norm. The
+largest packed-cycle difference on Mesa was 2.23e-16 or less.

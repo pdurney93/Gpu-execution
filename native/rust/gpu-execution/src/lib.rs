@@ -474,6 +474,9 @@ impl<T: Element> Buffer<T> {
 
 #[doc(hidden)]
 pub fn launch_size(dims: &[usize]) -> Result<usize> {
+    if dims.is_empty() {
+        return Err("a launch requires at least one axis".into());
+    }
     let count = dims.iter().try_fold(1usize, |p, &n| p.checked_mul(n));
     count
         .filter(|&n| n > 0 && n <= i32::MAX as usize)
