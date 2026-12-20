@@ -51,6 +51,8 @@ pub mod accelerator;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod predicate;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub use predicate::IndirectPlan;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod tuning;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod validation;

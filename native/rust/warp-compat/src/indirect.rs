@@ -69,12 +69,16 @@ fn execute_plan(py: Python<'_>, plan: &[Op], device: &Device) -> PyResult<()> {
     Ok(())
 }
 
-fn prepare(py: Python<'_>, test: &Py<Array>, sizes: &[usize]) -> PyResult<(Device, Device)> {
+fn prepare<'a>(
+    py: Python<'_>,
+    test: &Py<Array>,
+    plan: &'a mut gpu_execution::IndirectPlan,
+) -> PyResult<(&'a Device, &'a Device)> {
     let condition = test.bind(py).try_borrow()?;
     let storage = condition.data()?;
     match &*storage {
-        Storage::I32(b) => b.device().indirect_branches(b, sizes),
-        Storage::U32(b) => b.device().indirect_branches(b, sizes),
+        Storage::I32(b) => plan.update(b),
+        Storage::U32(b) => plan.update(b),
         _ => return Err(value_error("expected integer condition")),
     }
     .map_err(value_error)
@@ -92,29 +96,39 @@ pub(super) fn conditional(
     if trace::active() {
         return Ok(false);
     }
-    {
+    match std::env::var("GPU_EXECUTION_INDIRECT").as_deref() {
+        Ok("off") => return Ok(false),
+        Ok("auto") | Err(std::env::VarError::NotPresent) => {}
+        _ => return Err(value_error("GPU_EXECUTION_INDIRECT must be auto or off")),
+    }
+    let device = {
         let condition = test.bind(py).try_borrow()?;
+        let device = open(&condition.target)?;
         if condition.window.is_some()
             || condition.host_view.get().is_some()
             || !matches!(
-                open(&condition.target)?.target(),
+                device.target(),
                 Target::Arc | Target::VulkanSoftware | Target::Vulkan | Target::VulkanIndex(_)
             )
         {
             return Ok(false);
         }
-    }
+        device
+    };
     let mut sizes = Vec::new();
     if !collect(py, yes, &mut sizes)? || !collect(py, no, &mut sizes)? || sizes.is_empty() {
         return Ok(false);
     }
+    // Grids are local to this replay. Recollect dimensions and aliases
+    // every time a recorded command might have changed its bindings.
+    let mut grids = device.indirect_plan(&sizes).map_err(value_error)?;
     if repeat {
         // A false predicate leaves all remaining bodies inactive. Check
         // once per bounded group to retain termination and signal handling.
         loop {
             for _ in 0..CHUNK {
-                let (take, _) = prepare(py, test, &sizes)?;
-                execute_plan(py, yes, &take)?;
+                let (take, _) = prepare(py, test, &mut grids)?;
+                execute_plan(py, yes, take)?;
             }
             py.check_signals()?;
             if !check_condition(py, test)? {
@@ -122,9 +136,9 @@ pub(super) fn conditional(
             }
         }
     } else {
-        let (take, skip) = prepare(py, test, &sizes)?;
-        execute_plan(py, yes, &take)?;
-        execute_plan(py, no, &skip)?;
+        let (take, skip) = prepare(py, test, &mut grids)?;
+        execute_plan(py, yes, take)?;
+        execute_plan(py, no, skip)?;
     }
     Ok(true)
 }

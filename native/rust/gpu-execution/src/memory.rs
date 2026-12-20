@@ -4,6 +4,8 @@
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod resident;
 use super::{Buffer, Device, Element, Result, Storage};
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub(crate) use resident::Resident;
 use std::{
     any::Any,
     sync::{

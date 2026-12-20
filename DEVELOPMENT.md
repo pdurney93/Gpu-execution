@@ -2233,3 +2233,20 @@ All 115 selected terrain definitions translated in a combined extension.
 The original cached vs uncached face and Jacobian test passed on Warp
 CPU. Rust CPU encountered the checked instruction bound in the second
 packed search. No numerical pass claimed for this case.
+
+### Reuse conditional grids across captured loop iterations
+
+Vulkan IndirectPlan holds two packed count buffers and one immutable
+shape list for multiple launch extents. A single predicate dispatch
+refreshes both branches. Recheck aliases and shapes on entry to each
+Python replay. GPU_EXECUTION_INDIRECT=off selects host decisions.
+Tracing retains exact decisions. No change to graph capture eligibility
+or spatial local stepping. No driver command-buffer reuse claimed.
+
+A 4,097-step captured loop (513 values plus one countdown) issued
+4,104 predicate dispatches and three warm scratch hits, previously
+8,208 and 16,416. Termination still read 2,052 bytes. Mesa elapsed time
+was 1.182 to 0.885 s, CPU service 1.574 to 1.141 s and estimated
+uncontended time 1.157 to 0.802 s. A single step showed no time
+benefit. Four indirect tests and the Python host suite passed with
+positive, zero and negative flags, partial groups and the override.

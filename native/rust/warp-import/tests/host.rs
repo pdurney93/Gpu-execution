@@ -1860,6 +1860,16 @@ if wp.get_device().is_vulkan:
     assert after["d2h_bytes"]-before["d2h_bytes"]==12,(before,after)
     assert after["indirect_submissions"]-before["indirect_submissions"]==24
     assert after["predicate_dispatches"]-before["predicate_dispatches"]==24
+    assert after["scratch_hits"]-before["scratch_hits"]<=2
+    import os
+    os.environ["GPU_EXECUTION_INDIRECT"]="off"
+    try:
+        flag.fill_(2)
+        wp.capture_launch(from_graph.graph)
+        assert int(flag.numpy()[0])==0
+        assert wp.device_stats()["predicate_dispatches"]==after["predicate_dispatches"]
+    finally:
+        del os.environ["GPU_EXECUTION_INDIRECT"]
 
 @wp.kernel
 def add_gate(cells:wp.array(dtype=int),delta:int):

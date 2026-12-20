@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Conditional Vulkan dispatch counts. Compute every required true/false
-//! grid before submitting either branch so a write to the condition during
-//! a branch cannot affect which later commands in that branch execute.
+//! Prepare every grid from one predicate snapshot before either branch.
+//! Subsequent writes to the condition cannot change the remaining commands.
 use super::{Buffer, Device, Element, Result, Storage, Target};
-use crate::accelerator::count;
+use crate::{accelerator::count, memory::Resident, LANES};
 use cubecl::prelude::*;
 use std::{
     any::TypeId,
@@ -11,92 +10,186 @@ use std::{
     sync::{atomic::Ordering::Relaxed, Arc},
 };
 
-pub(super) struct Grids(BTreeMap<usize, Buffer<u32>>);
+pub(super) struct Grids {
+    offsets: Arc<BTreeMap<usize, u64>>,
+    words: Buffer<u32>,
+}
+
+#[cube]
+fn write_grid(on: bool, yes: &mut [u32], no: &mut [u32], base: usize, x: u32, y: u32) {
+    if on {
+        yes[base] = x;
+        no[base] = 0u32;
+    } else {
+        yes[base] = 0u32;
+        no[base] = x;
+    }
+    yes[base + 1usize] = y;
+    yes[base + 2usize] = 1u32;
+    no[base + 1usize] = y;
+    no[base + 2usize] = 1u32;
+}
 
 #[cube(launch)]
 fn prepare(predicate: &[u32], yes: &mut [u32], no: &mut [u32], x: u32, y: u32) {
-    let on = predicate[0] != 0u32;
-    if on {
-        yes[0] = x;
-        no[0] = 0u32;
-    } else {
-        yes[0] = 0u32;
-        no[0] = x;
+    write_grid(predicate[0] != 0u32, yes, no, 0usize, x, y);
+}
+
+#[cube(launch)]
+fn prepare_many(predicate: &[u32], yes: &mut [u32], no: &mut [u32], shapes: &[u32]) {
+    let i = ABSOLUTE_POS;
+    if i < shapes.len() / 2usize {
+        write_grid(
+            predicate[0] != 0u32,
+            yes,
+            no,
+            3usize * i,
+            shapes[i * 2usize],
+            shapes[i * 2usize + 1usize],
+        );
     }
-    yes[1] = y;
-    yes[2] = 1u32;
-    no[1] = y;
-    no[2] = 1u32;
+}
+
+enum Shapes {
+    One(u32, u32),
+    Many(Resident<u32>),
+}
+
+/// Resident Vulkan indirect grids. Each update refreshes both arms on
+/// the original session. Finish submitting them before the next update,
+/// including commands submitted through clones of the returned devices.
+pub struct IndirectPlan {
+    yes: Device,
+    no: Device,
+    shapes: Shapes,
+}
+impl IndirectPlan {
+    pub fn update<T: Element>(&mut self, test: &Buffer<T>) -> Result<(&Device, &Device)> {
+        if TypeId::of::<T>() != TypeId::of::<u32>() && TypeId::of::<T>() != TypeId::of::<i32>() {
+            return Err("expected an int32 or uint32 condition".into());
+        }
+        test.check(&self.yes, 1, true, "indirect predicate")?;
+        let gpu = self.yes.accelerator().ok_or("no Vulkan accelerator")?;
+        // These buffers are exclusively allocated by indirect_plan. The
+        // shared 32-bit representation also handles a negative i32 flag.
+        let take = self.yes.1.as_ref().unwrap().words.arg();
+        let skip = self.no.1.as_ref().unwrap().words.arg();
+        match &self.shapes {
+            Shapes::One(x, y) => prepare::launch(
+                &gpu.client,
+                CubeCount::Static(1, 1, 1),
+                CubeDim::new_1d(1),
+                test.arg(),
+                take,
+                skip,
+                *x,
+                *y,
+            ),
+            Shapes::Many(values) => prepare_many::launch(
+                &gpu.client,
+                count(values.len() / 2),
+                CubeDim::new_1d(LANES),
+                test.arg(),
+                take,
+                skip,
+                values.arg(),
+            ),
+        }
+        self.yes.0.metrics.dispatches.fetch_add(1, Relaxed);
+        self.yes
+            .0
+            .metrics
+            .predicate_dispatches
+            .fetch_add(1, Relaxed);
+        Ok((&self.yes, &self.no))
+    }
 }
 
 impl Device {
-    /// Produce two session aliases for invoking prevalidated, direct
-    /// kernels with launch sizes in `sizes`. Only the dispatch grid is
-    /// conditional. Buffer operations and host code are unconditional.
+    /// Allocate reusable indirect counts for direct, prevalidated kernels.
+    /// Buffer operations and host code remain unconditional.
+    pub fn indirect_plan(&self, sizes: &[usize]) -> Result<IndirectPlan> {
+        if !matches!(
+            self.target(),
+            Target::Vulkan
+                | Target::VulkanSoftware
+                | Target::Vulkan
+                | Target::VulkanIndex(_)
+                | Target::Arc
+        ) || self.1.is_some()
+        {
+            return Err("indirect branches require a plain Vulkan session".into());
+        }
+        let mut offsets = BTreeMap::new();
+        let mut values = Vec::new();
+        for &n in sizes {
+            if n == 0 || n > i32::MAX as usize {
+                return Err("invalid indirect extent".into());
+            }
+            if offsets.contains_key(&n) {
+                continue;
+            }
+            let CubeCount::Static(x, y, 1) = count(n) else {
+                return Err("invalid grid".into());
+            };
+            let index = offsets.len();
+            if index >= i32::MAX as usize / 3 {
+                return Err("too many indirect grids".into());
+            }
+            offsets.insert(n, index as u64 * 12);
+            values.extend([x, y]);
+        }
+        let shapes = match values.as_slice() {
+            [] => return Err("expected at least one indirect extent".into()),
+            [x, y] => {
+                self.require(false, 3)?;
+                Shapes::One(*x, *y)
+            }
+            _ => {
+                self.require(false, 4)?;
+                Shapes::Many(self.resident(&values)?)
+            }
+        };
+        let offsets = Arc::new(offsets);
+        Ok(IndirectPlan {
+            yes: self.with_grids(&offsets)?,
+            no: self.with_grids(&offsets)?,
+            shapes,
+        })
+    }
+    fn with_grids(&self, offsets: &Arc<BTreeMap<usize, u64>>) -> Result<Self> {
+        let grids = Grids {
+            words: self.scratch_empty(3 * offsets.len())?,
+            offsets: offsets.clone(),
+        };
+        Ok(Self(self.0.clone(), Some(Arc::new(grids))))
+    }
     #[doc(hidden)]
     pub fn indirect_branches<T: Element>(
         &self,
         test: &Buffer<T>,
         sizes: &[usize],
     ) -> Result<(Self, Self)> {
-        if !matches!(
-            self.target(),
-            Target::Vulkan | Target::VulkanSoftware | Target::VulkanIndex(_) | Target::Arc
-        ) || self.1.is_some()
-        {
-            return Err("indirect branches require a plain Vulkan session".into());
-        }
-        if TypeId::of::<T>() != TypeId::of::<u32>() && TypeId::of::<T>() != TypeId::of::<i32>() {
-            return Err("expected an int32 or uint32 condition".into());
-        }
-        test.check(self, 1, true, "indirect predicate")?;
-        self.require(false, 3)?;
-        let gpu = self.accelerator().ok_or("no Vulkan accelerator")?;
-        let mut yes = BTreeMap::new();
-        let mut no = BTreeMap::new();
-        for &n in sizes {
-            if n == 0 || n > i32::MAX as usize {
-                return Err("invalid indirect extent".into());
-            }
-            if yes.contains_key(&n) {
-                continue;
-            }
-            let CubeCount::Static(x, y, 1) = count(n) else {
-                return Err("invalid grid".into());
-            };
-            let take = self.scratch_empty(3)?;
-            let skip = self.scratch_empty(3)?;
-            // Signed and unsigned conditions share the same 32-bit
-            // representation for the only comparison required here, !=0.
-            prepare::launch(
-                &gpu.client,
-                CubeCount::Static(1, 1, 1),
-                CubeDim::new_1d(1),
-                test.arg(),
-                take.arg(),
-                skip.arg(),
-                x,
-                y,
-            );
-            self.0.metrics.dispatches.fetch_add(1, Relaxed);
-            self.0.metrics.predicate_dispatches.fetch_add(1, Relaxed);
-            yes.insert(n, take);
-            no.insert(n, skip);
-        }
-        Ok((
-            Self(self.0.clone(), Some(Arc::new(Grids(yes)))),
-            Self(self.0.clone(), Some(Arc::new(Grids(no)))),
-        ))
+        let mut plan = self.indirect_plan(sizes)?;
+        plan.update(test)?;
+        Ok((plan.yes, plan.no))
     }
-
     #[doc(hidden)]
     pub fn dispatch_count(&self, n: usize) -> Result<CubeCount> {
-        if let Some(map) = &self.1 {
-            let buffer = map.0.get(&n).ok_or("unprepared indirect launch size")?;
-            let Storage::Gpu(grid) = &buffer.storage else {
+        if let Some(grids) = &self.1 {
+            let &offset = grids
+                .offsets
+                .get(&n)
+                .ok_or("unprepared indirect launch size")?;
+            let Storage::Gpu(grid) = &grids.words.storage else {
                 return Err("indirect grid must be device resident".into());
             };
-            return Ok(CubeCount::Dynamic(grid.handle().binding()));
+            // Exactly three u32 words per dispatch. The offset comes from
+            // this allocation's immutable set of validated extents.
+            let end = grids.words.len() as u64 * 4 - offset - 12;
+            return Ok(CubeCount::Dynamic(
+                grid.handle().offset_start(offset).offset_end(end).binding(),
+            ));
         }
         Ok(count(n))
     }

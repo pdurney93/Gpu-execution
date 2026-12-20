@@ -108,11 +108,43 @@ fn predicate_snapshot() -> Result<()> {
     affine(&take, 1, &mut values, 7)?;
     assert!(affine(&take, 10, &mut values, 1).is_err());
     let after = d.stats();
-    assert_eq!(after.predicate_dispatches - before.predicate_dispatches, 2);
+    assert_eq!(after.predicate_dispatches - before.predicate_dispatches, 1);
     assert_eq!(after.indirect_submissions - before.indirect_submissions, 3);
     assert_eq!(after.d2h_bytes, before.d2h_bytes);
     let mut expected = vec![3; 131];
     expected[0] = 10;
+    assert_eq!(values.read()?, expected);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn reusable_grids_cover_partial_groups_and_changing_conditions() -> Result<()> {
+    let d = device()?;
+    for sizes in [&[][..], &[0], &[1, i32::MAX as usize + 1]] {
+        assert!(d.indirect_plan(sizes).is_err());
+    }
+    let mut values = d.zeros(337)?;
+    let mut condition = d.upload(&[1i32])?;
+    let mut plan = d.indirect_plan(&[337, 3, 129, 3])?;
+    assert!(plan.update(&Device::cpu().upload(&[1i32])?).is_err());
+    assert!(plan.update(&d.upload(&[1i32, 0])?).is_err());
+    let before = d.stats();
+    for flag in [0, -1, 0, 1] {
+        condition.fill(flag)?;
+        let (yes, no) = plan.update(&condition)?;
+        affine(yes, 3, &mut values, 10)?;
+        affine(no, 337, &mut values, 1)?;
+        affine(yes, 129, &mut values, 2)?;
+    }
+    let after = d.stats();
+    assert_eq!(after.predicate_dispatches - before.predicate_dispatches, 4);
+    assert_eq!(after.d2h_bytes, before.d2h_bytes);
+    assert_eq!(after.scratch_hits, before.scratch_hits);
+    assert_eq!(after.allocations, before.allocations);
+    let mut expected = vec![2; 337];
+    expected[..129].fill(6);
+    expected[..3].fill(26);
     assert_eq!(values.read()?, expected);
     Ok(())
 }
