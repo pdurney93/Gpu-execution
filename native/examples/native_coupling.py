@@ -84,7 +84,9 @@ def simulate(*, device="cpu", predictor=None, output=None):
     old = np.full((1, *shape), previous * 0.25 * dx**2)
     new = trial.head[None] * 0.25 * dx**2
     transport = CoupledTransportSolver(
-        {"groundwater": water.groundwater_grid, "richards": soil, "flood": surface}
+        {"groundwater": water.groundwater_grid, "richards": soil, "flood": surface},
+        backend="rust-native",
+        device=device,
     )
     transport.reset(
         {"richards": 1.0, "flood": 2.0, "groundwater": 0.0},
@@ -113,7 +115,8 @@ def simulate(*, device="cpu", predictor=None, output=None):
             water_depth=trial.surface_volume_end_m3 / dx**2,
             groundwater_concentration=transport.snapshot()["groundwater"]["concentration"],
         )
-    print(trial.compute)
+    print("Flow", trial.compute)
+    print("Transport", transport.backend.engine.report())
     print(
         f"Accepted {water.current_time:g} s, water error {defect:.3g} m³, "
         f"relative solute error {report.budget.relative_mass_error:.3g}"

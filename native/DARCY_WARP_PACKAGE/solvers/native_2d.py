@@ -113,7 +113,9 @@ class NativeDarcySolver2D:
         head_scale=1.0,
         diag_preconditioner_backend="auto",
     ):
-        from darcywarp_rust import Native2D
+        from darcywarp_rust import NativeCompute
+
+        from .._rust.executor import model_width
 
         self.nx, self.ny = operator.index(nx), operator.index(ny)
         self.shape = self.ny, self.nx
@@ -130,11 +132,7 @@ class NativeDarcySolver2D:
         self.sfr_packages = ()
         self.T_field_host = None
         self._accepted_boundaries = {}
-        if threads is None:
-            from darcywarp_rust import DEFAULT_WORKERS
-
-            threads = DEFAULT_WORKERS
-        self._engine = Native2D(self.device_str, operator.index(threads))
+        self._engine = NativeCompute(self.device_str, model_width(threads, self.nx * self.ny))
 
     def _field(self, value, name):
         return _grid(value, self.shape, name)

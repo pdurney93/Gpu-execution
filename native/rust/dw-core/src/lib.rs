@@ -21,6 +21,7 @@ pub mod projection;
 pub mod routing;
 pub mod sequence;
 pub mod setup;
+pub mod sparse;
 pub mod terrain;
 pub mod warp_setup;
 pub use derivatives::*;

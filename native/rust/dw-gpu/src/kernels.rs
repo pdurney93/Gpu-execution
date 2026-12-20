@@ -339,3 +339,57 @@ pub fn update(x: &mut [f64], y: &[f64], state: &[f64], #[comptime] project: bool
         }
     }
 }
+
+// General nonsymmetric matrix, with one row per thread. Repeated entries
+// are summed in producer order. Column scaling is right preconditioning.
+#[cube(launch)]
+pub fn csr_product(
+    offsets: &[i32],
+    columns: &[i32],
+    values: &[f64],
+    inverse: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+) {
+    let i = ABSOLUTE_POS;
+    if i < x.len() {
+        let mut ax = 0.0f64;
+        for p in (offsets[i] as usize)..(offsets[i + 1] as usize) {
+            let j = columns[p] as usize;
+            ax += values[p] * (x[j] * inverse[j]);
+        }
+        y[i] = ax;
+    }
+}
+
+#[cube(launch)]
+pub fn normalize(x: &mut [f64], factor: f64) {
+    let i = ABSOLUTE_POS;
+    if i < x.len() {
+        x[i] *= factor;
+    }
+}
+
+#[cube(launch)]
+pub fn axpy(x: &mut [f64], v: &[f64], inverse: &[f64], alpha: f64, #[comptime] precondition: bool) {
+    let i = ABSOLUTE_POS;
+    if i < x.len() {
+        let mut value = v[i];
+        if comptime!(precondition) {
+            value *= inverse[i];
+        }
+        x[i] += alpha * value;
+    }
+}
+
+#[cube(launch)]
+pub fn dot_blocks(a: &[f64], b: &[f64], blocks: &mut [f64], scratch: &mut [f64]) {
+    let mut partial = 0.0f64;
+    for i in range_stepped(ABSOLUTE_POS, a.len(), CUBE_COUNT * CUBE_DIM as usize) {
+        partial += a[i] * b[i];
+    }
+    let result = sum(scratch, partial);
+    if UNIT_POS == 0 {
+        blocks[CUBE_POS] = result;
+    }
+}

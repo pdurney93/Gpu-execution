@@ -586,7 +586,8 @@ fn darcywarp_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<kernels::KernelPool>()?;
     m.add_class::<cycle::KCycle2D>()?;
     m.add_class::<cycle::VFCG2D>()?;
-    m.add_class::<native::Native2D>()?;
+    m.add_class::<native::NativeCompute>()?;
+    m.add("Native2D", m.getattr("NativeCompute")?)?;
     m.add_class::<Catchment>()?;
     m.add_class::<Overlap>()?;
     m.add_function(wrap_pyfunction!(demand, m)?)?;

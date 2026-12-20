@@ -214,3 +214,30 @@ fn verify_fp64(client: &Client) -> Result<()> {
     }
     Ok(())
 }
+
+/// A separate binding for CSR offsets and columns. The checked kernel
+/// signatures use i32 elements, independent of the width of a host usize.
+pub(crate) struct Indices {
+    handle: Handle,
+    len: usize,
+}
+
+impl Indices {
+    pub fn upload(client: &Client, indices: &[i32]) -> Self {
+        let handle = client.empty(size_of_val(indices));
+        client.write(
+            &handle,
+            Bytes::from_bytes_vec(i32::as_bytes(indices).to_vec()),
+        );
+        Self {
+            handle,
+            len: indices.len(),
+        }
+    }
+
+    pub fn arg(&self) -> BufferArg {
+        // SAFETY: upload allocates exactly len i32s. Only the checked CSR
+        // product binds this buffer, as an immutable i32 slice.
+        unsafe { BufferArg::from_raw_parts(self.handle.clone(), self.len) }
+    }
+}

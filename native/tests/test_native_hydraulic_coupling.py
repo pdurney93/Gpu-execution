@@ -290,3 +290,60 @@ def test_synchronized_soil_surface_exchange_and_atomic_retry():
     assert s.current_time == tr.current_time == DAY
     with pytest.raises(ValueError, match="stale"):
         s.accept(t)
+
+
+def test_native_sparse_solute_matches_reference_with_restarts_and_rollback():
+    rg, rp = soil()
+    fg, fp = surface()
+    s = session()
+    t = s.trial(end_time=DAY, solve_arguments=ARGS, surface_bed=2.0, richards=(rg, rp), flood=(fg, fp))
+    start = np.full((1, *SHAPE), 0.5)
+    packets = t.transport_intervals(
+        groundwater_water_start=start, groundwater_water_end=start + 0.064, dispersion=0.02 / DAY
+    )
+    grids = {"richards": rg, "groundwater": s.groundwater_grid, "flood": fg}
+    device = os.environ.get("DW_TEST_DEVICE", "cpu")
+    rng = np.random.default_rng(45)
+    concentrations = {k: rng.uniform(0.2, 2.0, g.shape) for k, g in grids.items()}
+
+    def new_solver(backend, limit=100):
+        tr = CoupledTransportSolver(
+            grids,
+            backend=backend,
+            device=device if backend == "rust-native" else "cpu",
+            linear_preconditioner="diagonal",
+            linear_maximum_iterations=limit,
+            linear_restart=2,
+            maximum_time_step=DAY / 3.0,
+            linear_relative_tolerance=1.0e-11,
+        )
+        tr.reset(concentrations, water_volumes={k: i.water_volume_start for k, i in packets.items()})
+        return tr
+
+    failed = new_solver("rust-native", 1)
+    with pytest.raises(RuntimeError, match="GMRES"):
+        failed.advance(packets, t.exchanges)
+    assert failed.current_time == failed.accepted_steps == 0.0
+    for key, data in failed.snapshot().items():
+        np.testing.assert_array_equal(data["concentration"], concentrations[key])
+    tr = new_solver("rust-native")
+    reference = new_solver("numpy")
+    checkpoint = tr.checkpoint()
+    expected = reference.advance(packets, t.exchanges, record_exchange=True)
+    result = tr.advance(packets, t.exchanges, record_exchange=True)
+    assert result.linear_iterations > 0 and result.accepted_steps == 3
+    stats = tr.backend.engine.report()
+    assert stats["device"] == device
+    if device != "cpu":
+        assert stats["batches"] == 3
+    for key, data in tr.snapshot().items():
+        for field, values in data.items():
+            np.testing.assert_allclose(
+                values, reference.snapshot()[key][field], rtol=1.0e-9, atol=1.0e-11
+            )
+    for actual, exact in zip(result.exchange_masses, expected.exchange_masses, strict=True):
+        np.testing.assert_allclose(actual, exact, rtol=1e-9)
+    tr.restore(checkpoint)
+    repeat = tr.advance(packets, t.exchanges, record_exchange=True)
+    for a, b in zip(result.exchange_masses, repeat.exchange_masses, strict=True):
+        np.testing.assert_array_equal(a, b)

@@ -159,12 +159,32 @@ for direct use, or pass `Some(&mut gpu)` to `Model::solve_on` for native
 groundwater acceptance checks. The [native Python solver and hydraulic coupling](native_coupling.md) use
 the same backend. Layered 3D flow, routing and adjoints remain separate.
 
+### General sparse equations
+
+[System](../rust/dw-core/src/sparse.rs) in `dw_core::sparse` accepts
+a square FP64 matrix in compressed sparse row (CSR) format. Use zero-based
+int32 offsets and column indices, a nonzero diagonal in each row and finite
+vectors. Duplicate entries are summed. Supply a right-hand side, an initial
+guess and `Controls`. Call `System::solve` for host execution or
+`Gpu::solve_sparse` with `SparseBackend` in scope. The Python extension
+exposes `darcywarp_rust.NativeCompute(device, threads).solve_csr(offsets,
+columns, values, rhs, initial)` for flat contiguous NumPy arrays.
+
+Restarted GMRES uses diagonal right preconditioning and two passes of
+modified Gram-Schmidt. The GPU keeps the matrix, basis and solution vector.
+Sparse products, updates and block reductions run on the selected device.
+The host reads partial sums during orthogonalisation, solves the small
+triangular system and checks the true residual at every restart. These
+synchronisations can be expensive. No speedup has been established.
+An exact initial guess needs no dispatch. A failed solve returns an error
+without publishing a candidate solution.
+
 ## Verification
 
 ### Compile kernels without a GPU
 
 Building the CLI compiles the host code. These tests also compile all
-15 device kernel variants with representative device properties. They
+20 device kernel variants with representative device properties. They
 run without a driver. From the repository root run
 
 ```bash

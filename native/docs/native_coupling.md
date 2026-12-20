@@ -82,6 +82,17 @@ defaults to zero supply. Each active-set attempt starts from the same
 physical history. The transient interval helper requires an explicit
 `head_prev` equal to `initial_head`.
 
+## Coupled transport
+
+Use `CoupledTransportSolver(grids, backend="rust-native", device="arc")`
+or another native device. The shared implicit solute matrix includes all
+active domains and inter-domain donor links. Its [FP64 sparse solve](rust_gpu.md#general-sparse-equations)
+runs through the same Rust backend. The host assembles the matrix, recovers
+face fluxes, checks the mass ledger and handles rollback. The native path
+accepts `auto` or `diagonal` preconditioning. The default NumPy transport
+backend remains available. Without Warp its automatic preconditioner uses
+diagonal scaling.
+
 ## Exchange and rollback
 
 See [the runnable example](../examples/native_coupling.py) and

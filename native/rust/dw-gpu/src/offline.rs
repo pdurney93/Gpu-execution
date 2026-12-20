@@ -50,6 +50,20 @@ fn kernels(wave: u32, mut check: impl FnMut(KernelDefinition)) {
             ).define())
         }
     }
+    emit!(
+        csr_product::CsrProduct,
+        buf(),
+        buf(),
+        buf(),
+        buf(),
+        buf(),
+        buf()
+    );
+    emit!(dot_blocks::DotBlocks, buf(), buf(), buf(), buf());
+    emit!(normalize::Normalize, buf(), ());
+    for precondition in [true, false] {
+        emit!(axpy::Axpy, buf(), buf(), buf(), (), precondition);
+    }
     emit!(first_sweep::FirstSweep, buf(), buf(), buf(), ());
     for op in [SMOOTH, PRODUCT, RESIDUAL] {
         emit!(

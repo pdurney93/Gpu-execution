@@ -210,3 +210,64 @@ fn transient_refresh_storage_and_general_heads() {
     }
     assert!(gpu.systems() > 4);
 }
+
+#[test]
+#[ignore = "requires an FP64 compute device"]
+fn sparse_nonsymmetric_restarts_and_transfer_balance() {
+    use dw_core::sparse::{Controls as Gmres, SparseBackend, System as Csr};
+    let mut gpu = gpu();
+    // Periodic upwind transport, including two entries on every diagonal.
+    // The final workgroup is partially filled. Row and column sums are one.
+    let n = 513;
+    let mut offsets = vec![0];
+    let mut columns = Vec::new();
+    let mut values = Vec::new();
+    for i in 0..n {
+        columns.extend([i, (i + n - 1) % n, i]);
+        values.extend([1., -0.35, 0.35]);
+        offsets.push(columns.len() as i32);
+    }
+    let rhs = (0..n).map(|i| f64::from(i % 17) / 16.).collect::<Vec<_>>();
+    let initial = vec![0.1; n as usize];
+    let a = Csr {
+        offsets: &offsets,
+        columns: &columns,
+        values: &values,
+        rhs: &rhs,
+        initial: &initial,
+    };
+    let c = Gmres {
+        restart: 4,
+        relative_tolerance: 1e-12,
+        ..Default::default()
+    };
+    let reference = a.solve(c).unwrap();
+    assert!(gpu
+        .solve_sparse(
+            a,
+            Gmres {
+                maximum_iterations: 1,
+                ..c
+            }
+        )
+        .is_err());
+    let r = gpu.solve_sparse(a, c).unwrap();
+    assert!(r.iterations > c.restart);
+    assert!(r.residual <= c.relative_tolerance * r.initial_residual);
+    assert!((r.x.iter().sum::<f64>() - rhs.iter().sum::<f64>()).abs() < 1e-9);
+    for (v, exact) in r.x.iter().zip(reference.x) {
+        assert!((v - exact).abs() < 1e-10);
+    }
+    let exact = Csr { initial: &r.x, ..a };
+    let retry = gpu
+        .solve_sparse(
+            exact,
+            Gmres {
+                absolute_tolerance: 1e-9,
+                ..c
+            },
+        )
+        .unwrap();
+    assert_eq!(retry.iterations, 0);
+    assert_eq!(gpu.batches(), 1);
+}

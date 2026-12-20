@@ -227,10 +227,7 @@ class NumpyCoupledBackend:
         result["retained_mass"] = np.where(self.water == 0.0, self.mass, 0.0)
         return result
 
-    def trial(self, step: AssembledCoupledStep, linear_options: dict) -> dict[str, Any]:
-        self._pending = False
-        rhs = self.mass + step.source_mass - step.divergence(step.face_offset)
-        rhs[~step.active | step.reservoir] = 0.0
+    def _solve(self, step, rhs, linear_options):
         operator = _CoupledOperator(step, self.policy)
         if getattr(self, "packed_enabled", False):
             from .packed_cpu import coupled
@@ -238,7 +235,13 @@ class NumpyCoupledBackend:
             self._packed = operator.packed_cycle = coupled(self, step)
         else:
             self._packed = operator.packed_cycle = None
-        result = GMRESSolver(**linear_options).solve(operator, rhs, self.state.copy())
+        return GMRESSolver(**linear_options).solve(operator, rhs, self.state.copy())
+
+    def trial(self, step: AssembledCoupledStep, linear_options: dict) -> dict[str, Any]:
+        self._pending = False
+        rhs = self.mass + step.source_mass - step.divergence(step.face_offset)
+        rhs[~step.active | step.reservoir] = 0.0
+        result = self._solve(step, rhs, linear_options)
         auxiliary = result.solution
         self.flux = (
             _csr_action(step.face_indptr, step.face_indices, step.face_data, auxiliary)
@@ -296,6 +299,23 @@ class NumpyCoupledBackend:
         self._pending = False
 
 
+class NativeCoupledBackend(NumpyCoupledBackend):
+    """Share the physical ledger and replace the implicit linear solve only."""
+
+    def __init__(self, size, active, policy, device, threads):
+        from darcywarp_rust import NativeCompute
+
+        super().__init__(size, active, policy)
+        self.engine = NativeCompute(device, threads)
+
+    def _solve(self, step, rhs, linear_options):
+        result = self.engine.solve_csr(
+            step.matrix_indptr, step.matrix_indices, step.matrix_data,
+            rhs, self.state, **linear_options
+        )
+        return SimpleNamespace(**result)
+
+
 class CoupledTransportSolver:
     """Atomic BE/upwind transport across named orthogonal grids and shared links.
 
@@ -305,9 +325,13 @@ class CoupledTransportSolver:
     Every supplied interval is a transaction, including any requested substeps.
 
     :param grids: Domain names mapped to physical orthogonal grids.
-    :param backend: ``numpy``, ``warp`` or ``rust``.
+    We use native GMRES with right diagonal scaling when
+    ``backend="rust-native"``. The external source ledger, matrix assembly,
+    flux reconstruction and physical acceptance tests remain on the host.
+
+    :param backend: ``numpy``, ``warp``, ``rust`` or ``rust-native``.
     :param threads: Worker count for the Rust CPU backend.
-    :param device: Warp device; NumPy uses ``cpu``.
+    :param device: Warp device or native target. NumPy uses ``cpu``.
     :param precision_policy: Concentration precision with FP64 reductions.
     :param maximum_time_step: Optional upper bound on transport substep seconds.
     :param linear_relative_tolerance: Initial-residual relative solve tolerance.
@@ -361,8 +385,10 @@ class CoupledTransportSolver:
             size += grid.size
         if size >= np.iinfo(np.int32).max:
             raise ValueError("Combined domains exceed the supported int32 range.")
-        if backend not in ("numpy", "warp", "rust") or (backend in ("numpy", "rust") and device != "cpu"):
-            raise ValueError("Use NumPy on cpu or a supported Warp device.")
+        if backend not in ("numpy", "warp", "rust", "rust-native") or (
+            backend in ("numpy", "rust") and device != "cpu"
+        ):
+            raise ValueError("Use NumPy or rust on cpu, a Warp device or rust-native.")
         if np.isnan(maximum_time_step) or maximum_time_step <= 0.0:
             raise ValueError("maximum_time_step must be positive.")
         if linear_maximum_iterations < 1 or linear_restart < 2:
@@ -390,11 +416,21 @@ class CoupledTransportSolver:
         self.active = np.concatenate(
             [grid.active.reshape(-1) for grid in self.grids.values()]
         )
-        self.threads = transport_threads(backend, threads)
-        from .preconditioning import enabled
+        if backend == "rust-native":
+            from DARCY_WARP_PACKAGE._rust.executor import model_width
 
+            if self.policy.storage_dtype != np.dtype(np.float64):
+                raise ValueError("native sparse transport requires FP64 storage")
+            if linear_preconditioner not in ("diagonal", "auto"):
+                raise ValueError("native sparse transport supports diagonal scaling")
+            self.threads = model_width(threads, size)
+            self.packed_enabled = False
+        else:
+            from .preconditioning import enabled
+
+            self.threads = transport_threads(backend, threads)
+            self.packed_enabled = enabled(linear_preconditioner, device)
         self.linear_preconditioner = linear_preconditioner
-        self.packed_enabled = enabled(linear_preconditioner, device)
         self.backend_name = backend
         self.device = device
         self.use_cuda_graphs = bool(use_cuda_graphs)
@@ -482,6 +518,10 @@ class CoupledTransportSolver:
             raise ValueError("Initial solute inventory must be finite.")
         if self.backend_name == "numpy":
             backend = NumpyCoupledBackend(self.size, self.active, self.policy)
+        elif self.backend_name == "rust-native":
+            backend = NativeCoupledBackend(
+                self.size, self.active, self.policy, self.device, self.threads
+            )
         else:
             from .warp_coupled import WarpCoupledBackend
 

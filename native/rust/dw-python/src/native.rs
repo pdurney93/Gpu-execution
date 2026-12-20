@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Native 2D bridge. A session owns workers and optional compute buffers.
+//! Native multigrid and sparse solver bridge. A session owns workers and optional compute buffers.
 //! Physical state is supplied again for every trial, including rollback.
 use super::{data, value, Array, Int};
 use dw_core::{
@@ -8,13 +8,13 @@ use dw_core::{
         unconfined::{Conditions, Controls, Exchange, GeneralHead, Model, Storage},
         CycleKind,
     },
-    ThreadPool,
+    sparse, ThreadPool,
 };
 use numpy::IntoPyArray;
 use pyo3::{exceptions::PyRuntimeError, prelude::*, types::PyDict};
 
 #[pyclass]
-pub(crate) struct Native2D {
+pub(crate) struct NativeCompute {
     workers: ThreadPool,
     device: String,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -79,7 +79,7 @@ fn settings(confined: bool, profile: &str, overrides: &Bound<'_, PyDict>) -> PyR
 }
 
 #[pymethods]
-impl Native2D {
+impl NativeCompute {
     #[new]
     fn new(py: Python<'_>, device: String, threads: usize) -> PyResult<Self> {
         let workers = dw_core::worker_pool(threads).map_err(value)?;
@@ -113,6 +113,59 @@ impl Native2D {
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             gpu,
         })
+    }
+
+    /// Solve a square nonsymmetric system in zero-based CSR format.
+    #[allow(clippy::too_many_arguments)]
+    #[pyo3(signature=(offsets, columns, values, rhs, initial, *, relative_tolerance=1e-10,
+        absolute_tolerance=1e-12, maximum_iterations=300, restart=30))]
+    fn solve_csr<'py>(
+        &mut self,
+        py: Python<'py>,
+        offsets: Int<'_>,
+        columns: Int<'_>,
+        values: Array<'_>,
+        rhs: Array<'_>,
+        initial: Array<'_>,
+        relative_tolerance: f64,
+        absolute_tolerance: f64,
+        maximum_iterations: usize,
+        restart: usize,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let offsets = offsets.as_slice()?.to_vec();
+        let columns = columns.as_slice()?.to_vec();
+        let (values, rhs, initial) = (data(values)?, data(rhs)?, data(initial)?);
+        let system = sparse::System {
+            offsets: &offsets,
+            columns: &columns,
+            values: &values,
+            rhs: &rhs,
+            initial: &initial,
+        };
+        let controls = sparse::Controls {
+            relative_tolerance,
+            absolute_tolerance,
+            maximum_iterations,
+            restart,
+        };
+        let result = py
+            .detach(|| {
+                self.workers.install(|| {
+                    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                    if let Some(gpu) = &mut self.gpu {
+                        return sparse::SparseBackend::solve_sparse(gpu, system, controls);
+                    }
+                    system.solve(controls)
+                })
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let d = PyDict::new(py);
+        d.set_item("solution", result.x.into_pyarray(py))?;
+        d.set_item("converged", true)?;
+        d.set_item("iterations", result.iterations)?;
+        d.set_item("initial_residual", result.initial_residual)?;
+        d.set_item("final_residual", result.residual)?;
+        Ok(d)
     }
 
     #[staticmethod]

@@ -7,6 +7,7 @@ mod kernels;
 mod multigrid;
 #[cfg(test)]
 mod offline;
+mod sparse;
 #[cfg(feature = "vulkan")]
 mod vulkan;
 #[cfg(feature = "vulkan")]
