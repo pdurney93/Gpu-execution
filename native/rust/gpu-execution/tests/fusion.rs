@@ -35,6 +35,62 @@ def grid(x:wp.array2d(dtype=int),out:wp.array2d(dtype=int),flags:wp.array(dtype=
 "#
 );
 
+warp_source!(
+    moments,
+    r#"
+@wp.kernel
+def moments(values:wp.array(dtype=wp.float64),total:wp.array(dtype=wp.float64),squared:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    v=values[i]
+    wp.atomic_add(total,0,v)
+    wp.atomic_add(squared,0,v*v)
+"#
+);
+
+fn paired(d: &Device, n: usize) -> Result<()> {
+    let pattern = [1.0e8, 1., -1.0e8, -2.75, 0.1, 1.0e-8];
+    let values: Vec<f64> = pattern.iter().copied().cycle().take(n).collect();
+    let squares: Vec<f64> = values.iter().map(|v| v * v).collect();
+    let input = d.upload(&values)?;
+    let mut sum = d.upload(&[4.25f64, 99.])?;
+    let mut norm = d.upload(&[-2.5f64])?;
+    let mut reference = d.upload(&[4.25f64, -2.5])?;
+    d.trim_scratch();
+    let start = d.stats();
+    moments(d, n, &input, &mut sum, &mut norm)?;
+    d.synchronize()?;
+    let before = d.stats();
+    let time = std::time::Instant::now();
+    moments(d, n, &input, &mut sum, &mut norm)?;
+    d.synchronize()?;
+    let elapsed = time.elapsed();
+    let after = d.stats();
+    assert_eq!(before.allocations, after.allocations);
+    assert_eq!(start.h2d_bytes, after.h2d_bytes);
+    assert_eq!(start.d2h_bytes, after.d2h_bytes);
+    if n == 100003 {
+        if d.target() != Target::Cpu {
+            assert_eq!(after.dispatches - before.dispatches, 4);
+        }
+        eprintln!(
+            "two sums n={n} warm={elapsed:?} dispatches={} scratch_bytes={}",
+            after.dispatches - before.dispatches,
+            after.allocated_bytes - start.allocated_bytes
+        );
+    }
+    let square = d.upload(&squares)?;
+    for _ in 0..2 {
+        input.reduce_at(&mut reference, 0, Reduce::Sum)?;
+        square.reduce_at(&mut reference, 1, Reduce::Sum)?;
+    }
+    let expected = reference.read()?;
+    let totals = sum.read()?;
+    assert_eq!(totals[0].to_bits(), expected[0].to_bits());
+    assert_eq!(totals[1], 99.);
+    assert_eq!(norm.read()?[0].to_bits(), expected[1].to_bits());
+    Ok(())
+}
+
 fn compare(d: &Device, n: usize) -> Result<()> {
     let values = [1.0e9f32, 1.0, 0.03125, -1.0e9, -5.25, 1.0e-8, 2.5, -1.5];
     let mut x = Vec::new();
@@ -117,7 +173,19 @@ fn exercise(d: &Device) -> Result<()> {
     d.configure_scratch(policy.limit_bytes, policy.limit_entries)?;
     for n in [1, 31, 32, 33, 1025, 100003] {
         compare(d, n)?;
+        paired(d, n)?;
     }
+    let short = d.upload(&[1.0f32])?;
+    let long = d.upload(&[2.0f32; 33])?;
+    let mut a = d.upload(&[3.0f32])?;
+    let mut b = d.upload(&[4.0f32])?;
+    let mut empty = d.zeros::<f32>(0)?;
+    assert!(short.sum_pair(&long, &mut a, &mut b).is_err());
+    assert!(short.sum_pair(&short, &mut a, &mut empty).is_err());
+    empty.sum_pair(&empty, &mut a, &mut b)?;
+    long.sum_pair(&long, &mut a, &mut b)?;
+    assert_eq!(a.read()?, [69.]);
+    assert_eq!(b.read()?, [70.]);
     let mut values = Vec::new();
     let mut answer = Vec::new();
     let mut totals = [64, 7];

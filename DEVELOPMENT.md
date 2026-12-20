@@ -2048,3 +2048,13 @@ receipt assertions. The expanded production test also compares every
 numeric receipt array and package rate with Warp CPU. Two cases have
 no kernel traffic, three only fill or copy. Keep those controls separate
 from the nine solver paths, which include upstream experimental FAS.
+
+### Paired numerical reductions
+
+A release probe with two independent sums and 100,003 inputs took seven
+dispatches. Fusing corresponding levels on the accelerator reduced that
+to four with the same per-channel 32-way order, no extra transfers and
+50,832 → 51,648 scratch bytes. FP64 cancellation results matched the
+separate trees bitwise. CPU retains sequential reuse of one workspace.
+The release fusion suite passed on Rust CPU and llvmpipe, including
+FP32, uneven extents and invalid lengths. Timings are diagnostic only.

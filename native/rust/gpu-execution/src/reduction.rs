@@ -105,3 +105,63 @@ impl<T: Reducible> Buffer<T> {
         reduced.reduce_at(out, slot, op)
     }
 }
+
+// Carry two independent sums through the same grid, keeping the same
+// operand order as two passes of blocks_f32 or blocks_f64. Separate
+// writable bindings avoid any cross-channel aliasing.
+macro_rules! paired_sums {
+    ($ty:ident, $step:ident) => {
+        #[kernel]
+        fn $step(i: usize, x: &[$ty], y: &[$ty], a: &mut [$ty], b: &mut [$ty], last: u32) {
+            let mut stride = a.len();
+            if last != 0u32 {
+                stride = 1usize;
+            }
+            let mut left = x[i];
+            let mut right = y[i];
+            for j in 1..32 {
+                let pos = i + (j as usize) * stride;
+                if pos < x.len() {
+                    left += x[pos];
+                    right += y[pos];
+                }
+            }
+            if last != 0u32 {
+                left += a[0usize];
+                right += b[0usize];
+            }
+            a[i] = left;
+            b[i] = right;
+        }
+
+        impl Buffer<$ty> {
+            /// Add two equal-length inputs to slot zero of distinct accumulators.
+            pub fn sum_pair(&self, other: &Self, a: &mut Self, b: &mut Self) -> Result<()> {
+                let device = self.device();
+                other.check(device, self.len(), true, "second sum input")?;
+                a.check(device, 1, false, "first accumulator")?;
+                b.check(device, 1, false, "second accumulator")?;
+                if self.is_empty() {
+                    return Ok(());
+                }
+                // CPU dispatch is a local loop. Reuse one set of scratch
+                // buffers there instead of keeping two partials live.
+                if device.target() == crate::Target::Cpu {
+                    self.reduce_at(a, 0, Reduce::Sum)?;
+                    return other.reduce_at(b, 0, Reduce::Sum);
+                }
+                if self.len() <= 32 {
+                    return $step(device, 1, self, other, a, b, 1);
+                }
+                let n = self.len().div_ceil(32);
+                let mut left = device.scratch_empty(n)?;
+                let mut right = device.scratch_empty(n)?;
+                $step(device, n, self, other, &mut left, &mut right, 0)?;
+                left.sum_pair(&right, a, b)
+            }
+        }
+    };
+}
+
+paired_sums!(f64, sum_pair_f64);
+paired_sums!(f32, sum_pair_f32);

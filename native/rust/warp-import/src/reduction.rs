@@ -321,6 +321,7 @@ impl Compiler<'_> {
         let mut setup = String::new();
         let mut args = String::new();
         let mut finish = String::new();
+        let mut pending = [None, None];
         for arg in arguments {
             let (id, ty) = (&arg.name, arg.ty);
             parameters.push_str(&arg.parameter());
@@ -337,6 +338,25 @@ impl Compiler<'_> {
                         "let mut tmp_{slot}_{id}=device.scratch_empty::<{ty}>({partials})?;\n"
                     ));
                     args.push_str(&format!(", &mut tmp_{slot}_{id}"));
+                    // Only pair mandatory, independently bound scalar
+                    // sums. Keep optional channels and multi-slot outputs
+                    // on their existing per-slot paths.
+                    if channels.len() == 1
+                        && slot == 0
+                        && required > 0
+                        && op == "Sum"
+                        && matches!(ty, "f32" | "f64")
+                    {
+                        let first = &mut pending[usize::from(ty == "f64")];
+                        if let Some(prior) = first.take() {
+                            finish.push_str(&format!(
+                                "tmp_0_{prior}.sum_pair(&tmp_0_{id},v_{prior},v_{id})?;\n"
+                            ));
+                        } else {
+                            *first = Some(id);
+                        }
+                        continue;
+                    }
                     let fold=format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n");
                     if slot >= required {
                         finish.push_str(&format!("if v_{id}.len()>{slot} {{{fold}}}\n"));
@@ -347,6 +367,11 @@ impl Compiler<'_> {
             } else {
                 args.push_str(&format!(", v_{id}"));
             }
+        }
+        for id in pending.into_iter().flatten() {
+            finish.push_str(&format!(
+                "tmp_0_{id}.reduce_at(v_{id},0,gpu_execution::reduction::Reduce::Sum)?;\n"
+            ));
         }
         format!("#[allow(non_snake_case,clippy::too_many_arguments)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{parameters})->gpu_execution::Result<()> {{\nlet n=gpu_execution::launch_size({size})?;\n{shortcut}{check}{setup}__map_{name}(device,dim{args})?;\n{finish}Ok(())\n}}\n")
     }
