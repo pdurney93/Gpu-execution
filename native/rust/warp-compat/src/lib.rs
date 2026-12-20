@@ -949,7 +949,14 @@ fn py_error(e: PyErr) -> String {
 
 fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     let key: String = function.getattr("__name__")?.extract()?;
-    let compiled = inspect_kernel(function, &key);
+    // A nested definition sharing a top-level name cannot use that
+    // kernel's registry entry, even if both decorate with wp.kernel.
+    let qualified: String = function.getattr("__qualname__")?.extract()?;
+    let compiled = if qualified == key {
+        inspect_kernel(function, &key)
+    } else {
+        Err(format!("unsupported nested or class kernel {qualified}"))
+    };
     Ok(Kernel {
         source_module: function.getattr("__module__")?.extract()?,
         key,

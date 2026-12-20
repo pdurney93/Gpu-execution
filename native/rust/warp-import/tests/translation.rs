@@ -557,3 +557,71 @@ fn backend_feature_is_independent_of_device_selection() {
         assert_eq!(warp_import::build_backend(adapter).unwrap(), adapter);
     }
 }
+
+#[test]
+fn strict_reports_every_discovered_kernel() {
+    let source = r#"
+import warp as wp
+from warp import kernel as decorate
+@wp.kernel
+def ok(x:wp.array(dtype=int)):
+    x[wp.tid()]=42
+def factory():
+    @wp.kernel
+    def ok(x:wp.array(dtype=int)):
+        x[wp.tid()]=11
+    return ok
+class Holder:
+    @decorate
+    def inner(x:wp.array(dtype=int)):
+        pass
+@custom_kernel
+def other():
+    pass
+@wp.kernel
+async def unsupported():
+    pass
+"#;
+    let found = audit(source).unwrap();
+    assert_eq!(found.len(), 5);
+    assert!(found[0].result.is_ok());
+    assert_eq!(found[1].name, "factory.ok");
+    assert_eq!(found[2].name, "Holder.inner");
+    for item in &found[1..] {
+        assert!(item.result.is_err());
+    }
+    let root = std::env::temp_dir().join(format!("coverage-strict-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let src = root.join("test.py");
+    let out = root.join("generated");
+    fs::write(&src, source).unwrap();
+    for name in ["audit", "convert"] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+        cmd.arg(name).arg(&src);
+        if name == "convert" {
+            cmd.arg(&out);
+        }
+        let result = cmd.arg("--strict").output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stdout).contains("Translated 1 of 5"));
+    }
+    assert_eq!(
+        fs::read_to_string(out.join("conversion.tsv"))
+            .unwrap()
+            .lines()
+            .count(),
+        6
+    );
+    let report = root.join("report.json");
+    assert!(Command::new(env!("CARGO_BIN_EXE_warp-import"))
+        .arg("inventory")
+        .arg(&src)
+        .arg(&report)
+        .status()
+        .unwrap()
+        .success());
+    let data: serde_json::Value = serde_json::from_slice(&fs::read(report).unwrap()).unwrap();
+    assert_eq!(data["summary"]["counts"]["discovered"], 5);
+    assert_eq!(data["summary"]["counts"]["translated"], 1);
+    fs::remove_dir_all(root).unwrap();
+}

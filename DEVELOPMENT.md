@@ -843,3 +843,16 @@ retains Rust launcher checks for storage and dynamic index data. Typed
 structure bindings are packed at graph capture. The host suite passed on
 Rust CPU and lavapipe, including partial set_params, command edits,
 nested graph replay and changing contents of a captured buffer.
+
+### Discovery consistency after 8cee039
+
+Before this change both strict audit and strict conversion exited zero
+with one translated definition in a module containing two kernels.
+A shared discovery pass now retains unsupported nested, class, async,
+aliased and custom kernel declarations. Strict audit, conversion and
+extension build rejected the original fixture, identifying factory.inner.
+A broader five-definition fixture reports one translation in each path.
+The registry also rejects nested functions shadowing compiled names.
+
+The Vulkan, Warp and Python enabled workspace at 8cee039 passed 101 tests
+with 17 opt-in tests excluded. Device-specific tests run separately.

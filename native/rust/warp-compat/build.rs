@@ -9,6 +9,8 @@ fn main() {}
 fn main() {
     use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=WARP_SOURCES");
+    println!("cargo:rerun-if-env-changed=WARP_STRICT");
+    let strict = env::var("WARP_STRICT").as_deref() == Ok("1");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
     println!("cargo:rerun-if-env-changed=WARP_ORDERED");
     println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
@@ -39,11 +41,25 @@ fn main() {
                         Ok(t) => {
                             kernels.insert(t.rust.clone(), t);
                         }
-                        Err(_) => skipped += 1,
+                        Err(reason) => {
+                            skipped += 1;
+                            if strict {
+                                println!(
+                                    "cargo:warning={}:{} {} {reason}",
+                                    path.display(),
+                                    finding.line,
+                                    finding.name
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
+        assert!(
+            !strict || skipped == 0,
+            "incomplete Warp coverage, {skipped} unsupported definitions"
+        );
         assert!(
             !kernels.is_empty(),
             "no supported kernels, run warp-import audit on your source"

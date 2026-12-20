@@ -21,14 +21,7 @@ fn add(map: &mut Counts, key: &str) {
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
-fn path(expr: &Expr) -> String {
-    match expr {
-        Expr::Name(n) => n.id.to_string(),
-        Expr::Attribute(a) => format!("{}.{}", path(&a.value), a.attr),
-        Expr::Call(c) => path(&c.func),
-        _ => String::new(),
-    }
-}
+use warp_import::discovery::{path, Imports};
 fn category(name: &str) -> &'static str {
     if name.starts_with("atomic_") {
         "atomic"
@@ -103,7 +96,8 @@ struct Inventory<'a> {
     prefix: String,
     current: Option<usize>,
     in_device: bool,
-    aliases: BTreeMap<String, String>,
+    aliases: Imports,
+    kinds: BTreeMap<usize, &'static str>,
     items: Vec<Value>,
     dependencies: Vec<BTreeSet<String>>,
     operations: BTreeMap<String, Counts>,
@@ -121,13 +115,7 @@ impl Inventory<'_> {
         self.lines.line(node)
     }
     fn resolve(&self, expr: &Expr) -> String {
-        let raw = path(expr);
-        let first = raw.split('.').next().unwrap_or("");
-        if let Some(prefix) = self.aliases.get(first) {
-            format!("{prefix}{}", &raw[first.len()..])
-        } else {
-            raw
-        }
+        self.aliases.resolve(expr)
     }
     fn record(&mut self, kind: &str, name: &str, line: usize) -> usize {
         add(&mut self.counts, kind);
@@ -140,41 +128,18 @@ impl Inventory<'_> {
         add(self.operations.entry(group.into()).or_default(), name);
     }
     fn visit_module(&mut self, body: Vec<Stmt>) {
-        self.aliases.clear();
-        self.aliases.insert("wp".into(), "warp".into());
+        self.aliases = Imports::module(&body);
         for s in &body {
-            match s {
-                Stmt::Import(v) => {
-                    for a in &v.names {
-                        if let Some(local) = &a.asname {
-                            self.aliases.insert(local.to_string(), a.name.to_string());
-                        }
+            if let Stmt::Assign(v) = s {
+                for t in &v.targets {
+                    let name = path(t);
+                    if !name.is_empty()
+                        && name == name.to_uppercase()
+                        && !matches!(v.value.as_ref(), Expr::Call(c) if self.resolve(&c.func)=="warp.constant")
+                    {
+                        self.record("module_constant_candidate", &name, self.line(s));
                     }
                 }
-                Stmt::ImportFrom(v) => {
-                    for a in &v.names {
-                        let local = a.asname.as_ref().unwrap_or(&a.name);
-                        // Project backends frequently re-export the Warp module as wp.
-                        if local.as_str() == "wp" && a.name.as_str() == "wp" {
-                            continue;
-                        }
-                        let module = v.module.as_deref().unwrap_or("");
-                        self.aliases
-                            .insert(local.to_string(), format!("{module}.{}", a.name));
-                    }
-                }
-                Stmt::Assign(v) => {
-                    for t in &v.targets {
-                        let name = path(t);
-                        if !name.is_empty()
-                            && name == name.to_uppercase()
-                            && !matches!(v.value.as_ref(), Expr::Call(c) if self.resolve(&c.func)=="warp.constant")
-                        {
-                            self.record("module_constant_candidate", &name, self.line(s));
-                        }
-                    }
-                }
-                _ => {}
             }
         }
         for s in body {
@@ -183,26 +148,35 @@ impl Inventory<'_> {
     }
 }
 impl Visitor for Inventory<'_> {
+    fn visit_stmt_async_function_def(&mut self, f: ast::StmtAsyncFunctionDef) {
+        self.visit_stmt_function_def(ast::StmtFunctionDef {
+            range: f.range,
+            name: f.name,
+            args: f.args,
+            body: f.body,
+            decorator_list: f.decorator_list,
+            returns: f.returns,
+            type_comment: f.type_comment,
+            type_params: f.type_params,
+        });
+    }
     fn visit_stmt_function_def(&mut self, mut f: ast::StmtFunctionDef) {
         let mut kind = None;
         let mut decorators = vec![];
         for dec in &f.decorator_list {
             let value = self.resolve(dec);
             match value.as_str() {
-                "warp.kernel" => kind = Some("kernel"),
                 "warp.func" => kind = Some("helper"),
                 "warp.func_native" => kind = Some("native"),
-                other if other.ends_with("_kernel") && kind.is_none() => {
-                    kind = Some("custom_kernel")
-                }
+
                 _ => {}
             }
             decorators.push(value);
         }
         let previous = (self.current, self.in_device);
         let line = self.line(&f);
-        if kind.is_none() && self.status.contains_key(&line) {
-            kind = Some("custom_kernel");
+        if let Some(found) = self.kinds.remove(&line) {
+            kind = Some(found);
         }
         if let Some(kind) = kind {
             let id = self.record(kind, &f.name, line);
@@ -388,6 +362,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         match ast::Suite::parse(source, "<inventory>") {
             Ok(body) => {
                 inv.status.clear();
+                inv.kinds.clear();
                 inv.stamps.clear();
                 inv.ordered.clear();
                 inv.empty.clear();
@@ -412,10 +387,14 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                             inv.stamps
                                 .insert(f.line, warp_import::translation_id(&t.rust));
                         }
+                        inv.kinds.insert(f.line, f.kind);
                         inv.status.insert(f.line, f.result.err());
                     }
                 }
                 inv.visit_module(body);
+                if !inv.status.is_empty() {
+                    return Err(format!("unreported definitions in {}", inv.file));
+                }
             }
             Err(e) => {
                 inv.issues

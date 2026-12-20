@@ -8,6 +8,7 @@ use rustpython_parser::{
 };
 use std::collections::{HashMap, HashSet};
 mod bins;
+pub mod discovery;
 mod expression;
 mod flow;
 mod guards;
@@ -124,6 +125,7 @@ pub struct Translation {
 
 #[derive(Debug)]
 pub struct Finding {
+    pub kind: &'static str,
     pub name: String,
     pub line: usize,
     pub result: Result<Translation>,
@@ -174,7 +176,7 @@ fn decorator(expr: &Expr) -> bool {
     warp(name) == Some("kernel")
 }
 
-/// Visit module-level @wp.kernel definitions independently, so an unsupported
+/// Visit all discovered kernel definitions independently, so an unsupported
 /// kernel does not hide other translation results.
 pub fn audit(source: &str) -> Result<Vec<Finding>> {
     audit_with(source, None)
@@ -299,11 +301,17 @@ fn audit_module(
             Err(e) => Err(format!("line {}: {e}", c.line)),
         };
         findings.push(Finding {
+            kind: if custom.is_some() {
+                "custom_kernel"
+            } else {
+                "kernel"
+            },
             name: f.name.to_string(),
             line: start,
             result,
         });
     }
+    discovery::complete(&ast, &lines, &symbols, &mut findings);
     Ok(Audit {
         findings,
         dependencies: imports.dependencies,

@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One discovery pass for direct compilation, extensions, strict CLI
+//! conversion and inventory. Unlowerable definitions keep a diagnostic.
+use super::*;
+use ast::Visitor;
+
+pub fn path(expr: &Expr) -> String {
+    match expr {
+        Expr::Name(n) => n.id.to_string(),
+        Expr::Attribute(a) => format!("{}.{}", path(&a.value), a.attr),
+        Expr::Call(c) => path(&c.func),
+        _ => String::new(),
+    }
+}
+#[derive(Default)]
+pub struct Imports(HashMap<String, String>);
+impl Imports {
+    pub fn module(body: &[Stmt]) -> Self {
+        let mut result = Self::default();
+        result.0.insert("wp".into(), "warp".into());
+        for stmt in body {
+            match stmt {
+                Stmt::Import(v) => {
+                    for a in &v.names {
+                        if let Some(local) = &a.asname {
+                            result.0.insert(local.to_string(), a.name.to_string());
+                        }
+                    }
+                }
+                Stmt::ImportFrom(v) => {
+                    for a in &v.names {
+                        let local = a.asname.as_ref().unwrap_or(&a.name);
+                        // A number of host backends explicitly re-export wp.
+                        if local.as_str() == "wp" && a.name.as_str() == "wp" {
+                            continue;
+                        }
+                        let module = v.module.as_deref().unwrap_or("");
+                        result
+                            .0
+                            .insert(local.to_string(), format!("{module}.{}", a.name));
+                    }
+                }
+                _ => {}
+            }
+        }
+        result
+    }
+    pub fn resolve(&self, expr: &Expr) -> String {
+        let raw = path(expr);
+        let first = raw.split('.').next().unwrap_or("");
+        match self.0.get(first) {
+            Some(prefix) => format!("{prefix}{}", &raw[first.len()..]),
+            None => raw,
+        }
+    }
+}
+
+struct Scan<'a> {
+    names: Imports,
+    lines: &'a SourceLines,
+    known: HashSet<usize>,
+    registrations: HashSet<String>,
+    prefix: String,
+    unsupported: Vec<Finding>,
+}
+impl Scan<'_> {
+    fn definition(&mut self, name: &str, decorators: &[Expr], line: usize, asynchronous: bool) {
+        if self.known.contains(&line) {
+            return;
+        }
+        let mut kind = None;
+        for dec in decorators {
+            let value = self.names.resolve(dec);
+            if value == "warp.kernel" || decorator(dec) {
+                kind = Some("kernel");
+                break;
+            }
+            if value.ends_with("_kernel") || self.registrations.contains(&path(dec)) {
+                kind = Some("custom_kernel");
+            }
+        }
+        let Some(kind) = kind else {
+            return;
+        };
+        let reason = if asynchronous {
+            "asynchronous kernel"
+        } else if !self.prefix.is_empty() {
+            "nested or class kernel"
+        } else {
+            "conditional, aliased or unrecognized kernel registration"
+        };
+        self.unsupported.push(Finding {
+            name: format!("{}{name}", self.prefix),
+            line,
+            kind,
+            result: Err(format!("line {line}: unsupported {reason}")),
+        });
+    }
+    fn nested(&mut self, name: &str, body: Vec<Stmt>) {
+        let pos = self.prefix.len();
+        self.prefix.push_str(name);
+        self.prefix.push('.');
+        for stmt in body {
+            self.visit_stmt(stmt);
+        }
+        self.prefix.truncate(pos);
+    }
+}
+impl Visitor for Scan<'_> {
+    fn visit_stmt_function_def(&mut self, f: ast::StmtFunctionDef) {
+        self.definition(&f.name, &f.decorator_list, self.lines.line(&f), false);
+        self.nested(&f.name, f.body);
+    }
+    fn visit_stmt_async_function_def(&mut self, f: ast::StmtAsyncFunctionDef) {
+        self.definition(&f.name, &f.decorator_list, self.lines.line(&f), true);
+        self.nested(&f.name, f.body);
+    }
+    fn visit_stmt_class_def(&mut self, c: ast::StmtClassDef) {
+        self.nested(&c.name, c.body);
+    }
+}
+pub(super) fn complete(
+    body: &[Stmt],
+    lines: &SourceLines,
+    symbols: &Symbols<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    let mut scan = Scan {
+        names: Imports::module(body),
+        lines,
+        known: HashSet::new(),
+        registrations: symbols.registrations.keys().cloned().collect(),
+        prefix: String::new(),
+        unsupported: Vec::new(),
+    };
+    for item in &*findings {
+        scan.known.insert(item.line);
+    }
+    for s in body {
+        scan.visit_stmt(s.clone());
+    }
+    findings.extend(scan.unsupported);
+    findings.sort_by_key(location);
+}
+fn location(f: &Finding) -> usize {
+    f.line
+}

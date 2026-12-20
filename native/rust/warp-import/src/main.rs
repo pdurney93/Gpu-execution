@@ -14,7 +14,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--also PATH ...]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -114,7 +114,7 @@ rocm = ["gpu-execution/rocm"]
             println!("{row}");
         }
     }
-    println!("Translated {ok} of {count} module-level Warp kernels, {} unsupported, {failed_files} file errors",count-ok);
+    println!("Translated {ok} of {count} discovered Warp kernels, {} unsupported, {failed_files} file errors",count-ok);
     if strict && (count != ok || failed_files != 0 || count == 0) {
         return Err("incomplete Warp coverage".into());
     }
@@ -124,11 +124,13 @@ rocm = ["gpu-execution/rocm"]
 fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     let mut feature = None;
     let mut release = false;
+    let mut strict = false;
     let mut paths = vec![root.to_path_buf()];
     let mut parts = args.iter();
     while let Some(arg) = parts.next() {
         match arg.as_str() {
             "--release" => release = true,
+            "--strict" => strict = true,
             "--also" => paths.push(parts.next().ok_or(USAGE)?.into()),
             other if feature.is_none() => feature = Some(other),
             _ => return Err(USAGE.into()),
@@ -159,6 +161,7 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     }
     let output = command
         .env("WARP_SOURCES", source)
+        .env("WARP_STRICT", if strict { "1" } else { "0" })
         .args(["--locked", "--manifest-path"])
         .arg(manifest)
         .args([
