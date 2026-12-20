@@ -569,3 +569,11 @@ The [resident benchmark](native/docs/benchmark.md) measures a separate
 workload with a checked row permutation, masked squared norm and
 reusable reduction buffers. Debug smoke tests on 1,031 elements passed
 in all three precision modes on CPU and lavapipe.
+
+## Transitive device imports
+
+After `39b7d1a`, the importer follows device references through up to
+12 levels of explicitly scoped modules. Shared dependencies use one
+declaration identity. Cyclic back-edges remain unresolved. Both PyO3
+host runs passed on Rust CPU and lavapipe. Editing a second-level
+helper without a rebuild correctly failed with a stale source error.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Resolve direct imports in the source package or explicitly named packages. Never
+//! Resolve static imports in the source package or explicitly named packages. Never
 //! follow sys.path, import hooks, wildcard imports or symlinks out of it.
 use super::*;
 use std::{
@@ -20,14 +20,59 @@ pub struct Audit {
     pub dependencies: Vec<Dependency>,
 }
 
+type Bindings = Vec<(Option<String>, String)>;
+
 struct File {
-    bindings: Vec<(Option<String>, String)>,
+    links: Vec<(usize, Bindings)>,
     ast: Vec<Stmt>,
+}
+
+// Only follow dependencies referenced from foreign device definitions.
+// In particular, a helper module importing its host solver must not pull
+// the entire host application into every kernel's invalidation set.
+#[derive(Default)]
+struct Uses(HashSet<String>);
+impl ast::Visitor for Uses {
+    // RustPython's generated visitor omits annotations from Arguments.
+    fn visit_arguments(&mut self, args: ast::Arguments) {
+        for a in args.args {
+            if let Some(ty) = a.def.annotation {
+                self.visit_expr(*ty);
+            }
+        }
+    }
+    fn visit_keyword(&mut self, k: ast::Keyword) {
+        self.visit_expr(k.value);
+    }
+    fn visit_expr_name(&mut self, e: ast::ExprName) {
+        self.0.insert(e.id.to_string());
+    }
+}
+impl Uses {
+    fn device_names(body: &[Stmt]) -> Self {
+        use ast::Visitor;
+        let mut uses = Self::default();
+        for stmt in body {
+            match stmt {
+                Stmt::FunctionDef(f)
+                    if f.decorator_list.len() == 1
+                        && warp(&f.decorator_list[0]) == Some("func") => {}
+                Stmt::ClassDef(c)
+                    if c.decorator_list.len() == 1
+                        && warp(&c.decorator_list[0]) == Some("struct") => {}
+                Stmt::Assign(_) | Stmt::AnnAssign(_) => {}
+                _ => continue,
+            }
+            uses.visit_stmt(stmt.clone());
+        }
+        uses
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Imports {
     files: Vec<File>,
+    roots: Vec<(usize, Bindings)>,
     pub dependencies: Vec<Dependency>,
 }
 
@@ -114,6 +159,21 @@ impl Imports {
     pub fn read(path: &Path, body: &[Stmt], roots: Option<&str>) -> Result<Self> {
         let packages = package_roots(roots)?;
         let file = path.canonicalize().map_err(io_error)?;
+        let mut graph = Self::default();
+        let mut visited = BTreeMap::new();
+        visited.insert(file.clone(), None);
+        graph.roots = graph.discover(&file, body, &packages, &mut visited, 0)?;
+        Ok(graph)
+    }
+
+    fn discover(
+        &mut self,
+        file: &Path,
+        body: &[Stmt],
+        packages: &BTreeMap<String, PathBuf>,
+        visited: &mut BTreeMap<PathBuf, Option<usize>>,
+        depth: usize,
+    ) -> Result<Vec<(usize, Bindings)>> {
         let dir = file.parent().ok_or("source has no directory")?;
         let mut root = dir;
         while root.join("__init__.py").is_file() {
@@ -125,7 +185,12 @@ impl Imports {
             }
             root = parent;
         }
-        let mut pending = BTreeMap::<PathBuf, Vec<(Option<String>, String)>>::new();
+        let uses = if depth == 0 {
+            Uses::default()
+        } else {
+            Uses::device_names(body)
+        };
+        let mut pending = BTreeMap::<PathBuf, Bindings>::new();
         for stmt in body {
             match stmt {
                 Stmt::ImportFrom(import) => {
@@ -137,7 +202,7 @@ impl Imports {
                         Some(m) => m.as_str(),
                         None => "",
                     };
-                    let root = package_for(&packages, root, module, level)?;
+                    let root = package_for(packages, root, module, level)?;
                     let Some(base) = path_from(root, dir, module, level) else {
                         continue;
                     };
@@ -147,6 +212,9 @@ impl Imports {
                             continue;
                         }
                         let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        if depth != 0 && !uses.0.contains(&alias) {
+                            continue;
+                        }
                         if let Some(p) = local(root, base.join(key)) {
                             pending.entry(p).or_default().push((None, alias));
                         } else if let Some(p) = local(root, base.clone()) {
@@ -164,7 +232,10 @@ impl Imports {
                             continue;
                         }
                         let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
-                        let root = package_for(&packages, root, key, 0)?;
+                        if depth != 0 && !uses.0.contains(&alias) {
+                            continue;
+                        }
+                        let root = package_for(packages, root, key, 0)?;
                         if let Some(base) = path_from(root, dir, key, 0) {
                             if let Some(p) = local(root, base) {
                                 pending.entry(p).or_default().push((None, alias));
@@ -175,16 +246,29 @@ impl Imports {
                 _ => {}
             }
         }
-        let mut links = Self::default();
+        let mut links = Vec::new();
         for (path, bindings) in pending {
-            if path == file {
+            // A back-edge has no completed lexical scope yet. An actual
+            // reference through that edge remains explicitly unresolved.
+            if let Some(known) = visited.get(&path) {
+                if let Some(index) = known {
+                    links.push((*index, bindings));
+                }
                 continue;
             }
+            if depth >= 12 {
+                continue;
+            }
+            visited.insert(path.clone(), None);
             let source = fs::read_to_string(&path).map_err(io_error)?;
             if let Ok(ast) = ast::Suite::parse(&source, "<import>") {
-                links.files.push(File { bindings, ast });
+                let nested = self.discover(&path, &ast, packages, visited, depth + 1)?;
+                let index = self.files.len();
+                self.files.push(File { links: nested, ast });
+                visited.insert(path.clone(), Some(index));
+                links.push((index, bindings));
             }
-            links.dependencies.push(Dependency { path, source });
+            self.dependencies.push(Dependency { path, source });
         }
         Ok(links)
     }
@@ -195,11 +279,26 @@ impl Imports {
         alias: Option<Ty>,
         constants: &mut HashMap<String, i32>,
     ) {
-        for unit in &self.files {
+        let mut scopes = Vec::with_capacity(self.files.len());
+        for file in &self.files {
             let mut integers = HashMap::new();
-            let foreign = Symbols::collect(&unit.ast, alias, &mut integers);
+            let mut foreign = Symbols::collect(&file.ast, alias, &mut integers);
+            Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
+            scopes.push(std::rc::Rc::new((foreign, integers)));
+        }
+        Self::bind(&self.roots, &scopes, table, constants);
+    }
+
+    fn bind<'a>(
+        links: &[(usize, Bindings)],
+        scopes: &[symbols::Scope<'a>],
+        table: &mut Symbols<'a>,
+        constants: &mut HashMap<String, i32>,
+    ) {
+        for (unit, bindings) in links {
+            let (foreign, integers) = scopes[*unit].as_ref();
             let index = table.dependencies.len();
-            for (name, asname) in &unit.bindings {
+            for (name, asname) in bindings {
                 let mut keys = Vec::new();
                 if let Some(key) = name {
                     keys.push((key.clone(), asname.clone()));
@@ -233,7 +332,7 @@ impl Imports {
                     }
                 }
             }
-            table.dependencies.push((foreign, integers));
+            table.dependencies.push(scopes[*unit].clone());
         }
     }
 }

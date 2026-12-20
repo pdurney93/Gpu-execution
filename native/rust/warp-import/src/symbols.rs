@@ -3,11 +3,12 @@
 //! into the same typed expression language as its caller. No Python eval.
 use super::*;
 pub(super) type Aliases = HashMap<String, (Ty, usize)>;
+pub(super) type Scope<'a> = std::rc::Rc<(Symbols<'a>, HashMap<String, i32>)>;
 #[derive(Default)]
 pub(super) struct Symbols<'a> {
     pub types: Aliases,
     pub imported: HashMap<String, (usize, String)>,
-    pub dependencies: Vec<(Symbols<'a>, HashMap<String, i32>)>,
+    pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
     pub structs: HashMap<&'a str, &'a ast::StmtClassDef>,
     pub constants: HashMap<String, (String, Ty)>,
@@ -268,7 +269,7 @@ impl<'a> Compiler<'a> {
     ) -> Result<(String, Ty)> {
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
-            let (scope, constants) = &module.dependencies[*unit];
+            let (scope, constants) = module.dependencies[*unit].as_ref();
             (scope, constants.clone(), key.as_str())
         } else {
             (module, self.constants.clone(), name)

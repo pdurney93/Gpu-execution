@@ -406,3 +406,53 @@ def fill(offsets:wp.array(dtype=int),ids:wp.array(dtype=int),data:wp.array(dtype
         assert!(translate(&bad, "fill").is_err());
     }
 }
+
+#[test]
+fn transitive_helpers_share_their_declaring_struct_and_track_leaf_edits() {
+    let root = std::env::temp_dir().join(format!("warp-nested-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("__init__.py"), "").unwrap();
+    let leaf = root.join("leaf.py");
+    let source = r#"
+from . import entry
+@wp.struct
+class Grid:
+    x:wp.array(dtype=int)
+SHIFT=wp.constant(4)
+
+@wp.func
+def value(a:Grid,i:int):
+    return a.x[i]+SHIFT
+"#;
+    fs::write(&leaf, source).unwrap();
+    fs::write(
+        root.join("intermediate.py"),
+        r#"
+from .leaf import Grid as G
+from . import leaf as op
+from . import host
+@wp.func
+def shifted(x:G,i:int):
+    return op.value(x,i)
+"#,
+    )
+    .unwrap();
+    fs::write(root.join("host.py"), "raise RuntimeError()").unwrap();
+    let file = root.join("entry.py");
+    let code = r#"
+from .leaf import Grid
+from .intermediate import shifted
+@wp.kernel
+def run(a:Grid,y:wp.array(dtype=int)):
+    i=wp.tid()
+    y[i]=shifted(a,i)
+"#;
+    fs::write(&file, code).unwrap();
+    let first = warp_import::audit_path(&file, code, None).unwrap();
+    assert_eq!(first.dependencies.len(), 2);
+    let before = &first.findings[0].result.as_ref().unwrap().rust;
+    fs::write(&leaf, source.replace("constant(4)", "constant(7)")).unwrap();
+    let after = warp_import::audit_path(&file, code, None).unwrap();
+    assert_ne!(*before, after.findings[0].result.as_ref().unwrap().rust);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -3,15 +3,22 @@
 //! below is test input only. Building and running the library is Rust-only.
 use std::{fs, process::Command};
 
+const LEAF: &str = r#"
+import warp as wp
+@wp.func
+def extra(v:wp.float64):
+    return v+wp.float64(0.0)
+"#;
 const DEPENDENCY: &str = r#"
 import warp as wp
+from imported_leaf import extra
 SHIFT=wp.constant(3)
 @wp.struct
 class Box:
     data:wp.array(dtype=wp.float64)
 @wp.func
 def shift(x:wp.float64):
-    return x+wp.float64(SHIFT)
+    return extra(x)+wp.float64(SHIFT)
 "#;
 const APPLICATION: &str = r#"
 import external as ext
@@ -314,6 +321,8 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     let script = root.join("main.py");
     let module = root.join("ext");
     let other = root.join("external.py");
+    let leaf = root.join("imported_leaf.py");
+    fs::write(&leaf, LEAF).unwrap();
     fs::write(&other, DEPENDENCY).unwrap();
     fs::write(&script, APPLICATION).unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
@@ -357,6 +366,11 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     assert!(!changed.status.success());
     assert!(String::from_utf8_lossy(&changed.stderr).contains("source is new or changed"));
     fs::write(&script, APPLICATION).unwrap();
+    fs::write(&leaf, LEAF.replace("0.0", "2.0")).unwrap();
+    let changed = run();
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("source is new or changed"));
+    fs::write(&leaf, LEAF).unwrap();
     fs::write(
         other,
         DEPENDENCY.replace("wp.constant(3)", "wp.constant(5)"),
