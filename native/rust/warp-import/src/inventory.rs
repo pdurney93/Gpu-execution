@@ -346,6 +346,9 @@ fn exception_names(source: &str) -> Option<String> {
 }
 
 pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
+    if out.try_exists().map_err(err)? || out.is_symlink() {
+        return Err("choose a new inventory report path".into());
+    }
     let alias = env::var("WARP_FLOAT").ok();
     let mut inv = Inventory::default();
     let files = sources(root)?;
@@ -453,9 +456,10 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                 continue;
             }
             let mut cmd = Command::new("cargo");
-            cmd.arg(if target == "vulkan" { "check" } else { "build" })
+            cmd.current_dir(env!("CARGO_MANIFEST_DIR"))
+                .arg(if target == "vulkan" { "check" } else { "build" })
                 .arg("--manifest-path")
-                .arg(dest.join("Cargo.toml"));
+                .arg(dest.join("Cargo.toml").canonicalize().map_err(err)?);
             if target == "vulkan" {
                 cmd.args(["--features", "vulkan"]);
             }
@@ -510,7 +514,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         }
     }
     let data = json!({"schema":3,"source_commit":source_commit,"engine_commit":warp_import::ENGINE_REVISION,"package":package,"import_roots":packages,"precision_alias":alias,"allow_checked":env::var("WARP_CHECKED").as_deref()==Ok("1"),"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
-    fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
+    super::output::new_file(out, &serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {
         return Err("inventory incomplete, see issues".into());

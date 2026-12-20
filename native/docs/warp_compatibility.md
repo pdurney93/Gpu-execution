@@ -62,6 +62,14 @@ An application hard-coded to CUDA may need a device configuration change.
 Check that the printed module path points to the newly built extension.
 Use a fresh process after a rebuild.
 
+Use new report paths and a new directory for each converted crate. The
+extension installer requires an empty directory for the first build.
+It atomically replaces its own library on rebuild. Keep the output and
+its parents under your control. Build commands run Cargo from the engine
+checkout. Generated crates start with a copy of the engine lockfile.
+Cargo updates the local package entries on their first build. Set
+`CARGO_NET_OFFLINE=true` once the dependencies are cached.
+
 Cargo tracks the source paths, dependencies, import roots, precision and
 build features. The extension parses original source at decoration time
 and compares the full generated implementation against its registry. The

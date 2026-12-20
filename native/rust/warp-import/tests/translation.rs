@@ -743,3 +743,34 @@ def update(x:wp.array(ndim=1), y:wp.array(ndim=1), mask:wp.array(dtype=int)):
     let join = format!("{alternate}    y[i]=x[i]\n");
     assert_eq!(translate(&join, "update").unwrap().aliases, [(0, 1, None)]);
 }
+
+#[test]
+fn inventory_cannot_replace_source_or_prior_report() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("model.py");
+    fs::write(&src, SOURCE).unwrap();
+    let report = root.path().join("report.json");
+    let run = |path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_warp-import"))
+            .arg("inventory")
+            .arg(&src)
+            .arg(path)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!run(&src));
+    assert_eq!(fs::read_to_string(&src).unwrap(), SOURCE);
+    assert!(run(&report));
+    assert!(!run(&report));
+    assert!(serde_json::from_slice::<serde_json::Value>(&fs::read(report).unwrap()).is_ok());
+    #[cfg(unix)]
+    {
+        let link = root.path().join("link");
+        let missing = root.path().join("missing");
+        std::os::unix::fs::symlink(&missing, &link).unwrap();
+        assert!(!run(&link));
+        assert!(!missing.exists());
+    }
+}

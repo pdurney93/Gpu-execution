@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 mod evidence;
 mod inventory;
+mod output;
 use std::{env, fs, path::Path, process::Command};
 use warp_import::{select, sources, Result};
 fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp_import::Audit> {
@@ -100,19 +101,13 @@ cuda = ["gpu-execution/cuda"]
 rocm = ["gpu-execution/rocm"]
 "#
         );
-        if out.exists() {
-            return Err(
-                "choose a new output directory to avoid overwriting an existing project".into(),
-            );
-        }
-        fs::create_dir_all(out.join("src")).map_err(|e| e.to_string())?;
-        fs::write(out.join("Cargo.toml"), manifest).map_err(|e| e.to_string())?;
-        fs::write(out.join("src/lib.rs"), generated).map_err(|e| e.to_string())?;
-        fs::write(
-            out.join("conversion.tsv"),
-            format!("status\tsource\tname\tresult\n{}\n", rows.join("\n")),
+        output::project(
+            out,
+            &manifest,
+            &generated,
+            &format!("status\tsource\tname\tresult\n{}\n", rows.join("\n")),
         )
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| format!("cannot create a new project at {}: {e}", out.display()))?;
         if ok == 0 {
             return Err("no supported kernels, see conversion.tsv".into());
         }
@@ -162,7 +157,8 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     };
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../warp-compat/Cargo.toml");
     let mut command = Command::new("cargo");
-    command.arg("build");
+    // Never discover Cargo configuration in the caller's model directory.
+    command.current_dir(env!("CARGO_MANIFEST_DIR")).arg("build");
     if release {
         command.arg("--release");
     }
@@ -194,21 +190,7 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     let file = artifact["filenames"][0]
         .as_str()
         .ok_or("missing extension path")?;
-    fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let dest = out.join(if cfg!(windows) { "warp.pyd" } else { "warp.so" });
-    if dest.exists() && !out.join(".gpu-execution").is_file() {
-        return Err("choose a separate extension directory".into());
-    }
-    let tmp = out.join(format!(".warp-{}", std::process::id()));
-    fs::copy(file, &tmp).map_err(|e| e.to_string())?;
-    fs::rename(tmp, &dest).map_err(|e| e.to_string())?;
-    fs::write(
-        out.join(".gpu-execution"),
-        "generated Warp compatibility module\n",
-    )
-    .map_err(|e| e.to_string())?;
-    println!("Built {}", dest.display());
-    Ok(())
+    output::install(out, Path::new(file)).map_err(|e| e.to_string())
 }
 
 fn main() -> Result<()> {

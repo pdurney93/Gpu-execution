@@ -1861,3 +1861,14 @@ on Warp CPU alone reproduces both differences, up to 3.90618e-10.
 Keep these failed controls in the reports. The method-matched comparisons
 use unchanged thresholds. The test selects devices and the CPU method
 through the host interface. It leaves the production sources untouched.
+
+### Controlled conversion outputs from c73eb0fe
+
+All four upstream dev references still match the starting table. This
+host exposes Mesa llvmpipe 25.0.7 with shaderFloat64 and no hardware
+adapter. Inventory reports and converted crates now use exclusive
+creation. Extension updates use a private temporary file and verify the
+marker and destination before publishing. Cargo runs from the engine
+checkout, rejects multiline source paths in build directives and starts
+generated projects with the workspace lockfile. The importer suite passed
+57 tests, including failed rebuilds, prior files and symlink cases.

@@ -15,13 +15,21 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WARP_ORDERED");
     println!("cargo:rerun-if-env-changed=WARP_CHECKED");
     println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
+    // Cargo interprets each stdout line as a potential build directive.
+    // Never let a source path or a parser diagnostic introduce another line.
+    fn watch(path: &std::path::Path) {
+        let text = path.to_str().expect("source paths must be UTF-8");
+        assert!(!text.contains(['\r', '\n']), "line break in source path");
+        println!("cargo:rerun-if-changed={text}");
+    }
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
     if let Some(path) = env::var_os("WARP_SOURCES") {
         let translation_start = std::time::Instant::now();
         for path in env::split_paths(&path) {
-            println!("cargo:rerun-if-changed={}", path.display());
+            watch(&path);
             for path in warp_import::sources(&path).expect("reading kernel sources") {
+                watch(&path);
                 let text = fs::read_to_string(&path).expect("reading Warp source");
                 if !text.contains("kernel") {
                     continue;
@@ -36,7 +44,7 @@ fn main() {
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 for dep in entries.dependencies {
-                    println!("cargo:rerun-if-changed={}", dep.path.display());
+                    watch(&dep.path);
                 }
                 for finding in entries.findings {
                     match finding.result {
@@ -46,6 +54,7 @@ fn main() {
                         Err(reason) => {
                             skipped += 1;
                             if strict {
+                                let reason = reason.replace(['\r', '\n'], " ");
                                 println!(
                                     "cargo:warning={}:{} {} {reason}",
                                     path.display(),
