@@ -1,5 +1,9 @@
 # Rust CPU solver
 
+> This reference describes the original CPU project. For this checkout,
+> start in `native/` and follow the [GPU guide](rust_gpu.md). Historical
+> tools and benchmarks link to the original personal fork.
+
 ## Native 2D solver
 
 Build with a recent stable Rust toolchain, Cargo and a system linker.
@@ -106,7 +110,7 @@ The regional and global scales use the mean of gross external inflow and
 outflow, including storage. Internal transfers cancel. Set the tolerances
 in `solve_settings` to suit the model units. The CLI reports the largest
 residual-to-limit ratios as `max_cell_ratio`, `max_component_ratio` and
-`max_budget_ratio`. Each must be at most one. See the [CPU results](../benchmark_results/rust_cpu/review/results.md).
+`max_budget_ratio`. Each must be at most one. See the [CPU results](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/review/results.md).
 
 ### Model files and output
 
@@ -234,7 +238,7 @@ An explicit count takes precedence over a surrounding `rust_cpu` context,
 then `DARCYWARP_CPU_THREADS`, then one. A solver retains its selection for
 subsequent calls. The hydraulic linearization inherits its model’s Rust selection. For a mixed
 workflow, the process or context switch also covers components created
-separately from a model, such as a local solver or heat transport. The [coupled tests](../rust/tests/test_dev.py)
+separately from a model, such as a local solver or heat transport. The [coupled tests](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/tests/test_dev.py)
 show constructor arguments, analytical head checks and accepted fluxes.
 
 ### Run the matching 2D V-FCG algorithm on Warp CPU
@@ -242,14 +246,14 @@ show constructor arguments, analytical head checks and accepted fluxes.
 For a 2D FP64 CPU model built with the generic `create_solver` default,
 `model.solve(...)` selects tuned V-FCG on eligible grids for both
 confined and unconfined flow. This applies to both Warp and Rust.
-The [confined and transient benchmarks](../benchmark_results/rust_cpu/storage/README.md)
+The [confined and transient benchmarks](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/storage/README.md)
 include comparisons against signed MF6 face flows and storage rates.
 Rebuild the Rust extension to use the native storage operator. Older
 extensions fall back to generated kernels for transient steps. For Picard
 solves, the Python API manages the outer iteration and independent water
 check. The standalone Rust executable does both natively.
 
-To request the [measured settings](../benchmark_results/rust_cpu/warp_comparison/README.md)
+To request the [measured settings](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/warp_comparison/README.md)
 explicitly on Warp, use `device="cpu"`, `backend="warp"` and
 `DARCY_FLOAT=float64` and pass the following options.
 
@@ -302,7 +306,7 @@ backend choices. CUDA selections are unchanged. Host preparation can
 use NumPy alone with
 `DARCYWARP_PREP=numpy`. The Warp solve does not require the Rust extension.
 For layered NPF, the packed Galerkin V-cycle and the dense vertical-line
-V or K preconditioners have their [own controls](3D_CARTESIAN_NPF.md).
+V or K preconditioners have their [own controls](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/docs/3D_CARTESIAN_NPF.md).
 
 ### What is compiled
 
@@ -354,7 +358,7 @@ DARCYWARP_CPU_THREADS=4 bash rust/check-dev.sh -m regional_parity
 DARCY_FLOAT=float64 OPENBLAS_NUM_THREADS=1 python -m rust.bench_dev --size 1000 --threads 4
 ```
 
-The [paired comparison](../rust/bench_dev.py) warms the kernel cache on a
+The [paired comparison](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/bench_dev.py) warms the kernel cache on a
 100 × 100 grid, then times each fresh model's solve on identical saved
 inputs. It checks convergence, active heads against MF6, byte equality of
 the full head arrays and the nonlinear iteration count. Add
@@ -365,7 +369,7 @@ at the existing fine-grid checks. `submissions.native_cycles` counts
 these cycles. Set `DARCYWARP_RUST_KCYCLE=kernels` to bypass batching.
 FP32, incompatible layouts and captured commands retain their original path.
 
-The [inventory check](../rust/check_kernels.py) asks rustc to type-check
+The [inventory check](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/check_kernels.py) asks rustc to type-check
 each discovered kernel in FP32 and FP64 configurations with representative
 overloads. The numerical tests separately exercise actual specializations,
 budgets, head errors, replay and derivatives. The regional suite uses
@@ -375,7 +379,7 @@ a separate GPU run. See the [verification record](rust_dev_validation.md).
 
 ## Dedicated FP64 extension and standalone library
 
-The [original plan](rust_cpu_plan.md) and [run records](../benchmark_results/rust_cpu/)
+The [original plan](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/docs/rust_cpu_plan.md) and [run records](../benchmark_results/rust_cpu/)
 describe the optimized layered implementation.
 
 ### CPU threads in the dedicated layered solver
@@ -397,8 +401,8 @@ Conductance links are reused while K is unchanged. Storage and boundary
 derivatives still refresh the multigrid diagonal. Nonlinear residuals,
 component checks, parameter-gradient accumulation and the separate
 Python acceptance audit still include serial work. See the
-[native timing and memory audit](../benchmark_results/rust_cpu/efficiency/README.md)
-and the [earlier end-to-end measurements](../benchmark_results/rust_cpu/audit.md).
+[native timing and memory audit](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/efficiency/README.md)
+and the [earlier end-to-end measurements](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/audit.md).
 
 ## Install the optional Python extension
 
@@ -488,7 +492,7 @@ DARCY_FLOAT=float64 OPENBLAS_NUM_THREADS=1 python -m rust.bench_warp_setup --out
 python -m pytest -q rust/tests/test_warp_prepare.py
 ```
 
-These are median wall times from [seven paired runs](../benchmark_results/rust_cpu/warp_setup.json)
+These are median wall times from [seven paired runs](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/warp_setup.json)
 on a shared AMD EPYC 9V74 CPU with a four-core quota, Python 3.12.14,
 NumPy 2.3.1, Warp 1.17.0 and a release build of the extension. Each mode
 had one warm-up and ran first on alternating repetitions. Construction
@@ -642,7 +646,7 @@ channel state. Each pair contains duration and a multiplier on the **entire
 assembled volumetric source**, including signed wells and recharge. Other
 controls stay fixed. The general schedule driver applies `source_factors`
 only to its separate RHS. Use the per-step operator for arbitrary changing
-packages, as in the [Freyberg inverse](../benchmark_results/freyberg/adjoint.py).
+packages, as in the [Freyberg inverse](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/freyberg/adjoint.py).
 Observation tuples prepend the zero-based step. Gradients include shared
 physical fields, initial heads, initial channel endpoints and each source
 multiplier. The native objective saves block starts, replays each step once
@@ -653,7 +657,7 @@ checks. Tests compare them with independently audited forward histories.
 
 ## Coupled recharge and demand
 
-Use the existing [integrated model](integrated_hydrology.md) with
+Use the existing [integrated model](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/docs/integrated_hydrology.md) with
 `Session(..., backend="rust", threads=1)`. The example runs from the checkout.
 
 ```python
@@ -723,5 +727,5 @@ input. See the [Hāwea runner](https://github.com/Lincoln-Environmental/DarcyWar
 For 2D features outside the native solver, legacy formulations, complex stream networks,
 refinement, transport, heat and particle tracking, use the dev workflow
 above. The standalone library has a smaller API.
-See the [validation commands and limits](../benchmark_results/rust_cpu/README.md)
+See the [validation commands and limits](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/README.md)
 before using the results in a calibration.

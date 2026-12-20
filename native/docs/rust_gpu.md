@@ -9,8 +9,8 @@ The existing CPU build stays the default and has no GPU runtime dependency.
 ## Try a model
 
 Use a current stable Rust toolchain, a system linker, and a Vulkan driver
-with shader double precision and CubeCL native SPIR-V support. From the
-repository root run
+with shader double precision and CubeCL native SPIR-V support. From
+`native/` run
 
 ```bash
 cd rust
@@ -218,7 +218,7 @@ require zero linear solves.
 The integrated model accepts `Session(..., backend="rust-native", device="arc")`.
 It uses the new backend for groundwater linear solves and their adjoints.
 Land, soil and irrigation work stays on the Rust CPU backend. For a synthetic
-example, run this from the checkout after [building the Python extension](native_coupling.md).
+example, run this from `native/` after [building the Python extension](native_coupling.md).
 
 ```python
 from examples.integrated_hydrology import experiment
@@ -234,7 +234,7 @@ for step in simulation.run():
 
 Building the CLI compiles the host code. These tests also compile all
 24 device kernel variants with representative device properties. They
-run without a driver. From the repository root run
+run without a driver. From `native/` run
 
 ```bash
 cd rust
@@ -252,7 +252,7 @@ They cannot establish numerical accuracy or throughput on a card.
 
 ### Run the numerical tests
 
-The following commands run from the repository root. They require no
+The following commands run from `native/`. They require no
 Python packages or live MODFLOW installation. The Rust tests that need
 a driver are ignored by default. The script explicitly enables them.
 

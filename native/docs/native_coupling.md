@@ -1,14 +1,14 @@
 # Native DarcyWarp and hydraulic coupling
 
-This experimental path runs in the personal DarcyWarp fork. It needs the
+This experimental path uses the sources in `native/`. It needs the
 Rust extension and the Python dependencies listed below. The example uses
 DarcyWarp's existing transport package. No NVIDIA Warp import or installation
 is needed in this process. An external producer may have its own dependencies.
 
 ## Run from a checkout
 
-Use a current stable Rust toolchain and Python 3.12. Leave the checkout on
-the Python path by running these commands in its root. The ordinary package
+Use a current stable Rust toolchain and Python 3.12. Run the commands
+from `native/` to keep the sources on the Python path. The ordinary package
 installation still includes the legacy Warp backend.
 
 ```bash
@@ -32,7 +32,7 @@ is absent, so check the example as well.
 
 For a local installation without Warp, use a dedicated virtual environment
 and build a pair of wheels from this Git checkout. The build script uses
-Python 3.11 or newer, Git, Rust, pip and maturin. From the repository root run
+Python 3.11 or newer, Git, Rust, pip and maturin. From `native/` run
 
 ```bash
 python -m venv .venv-native
@@ -59,8 +59,8 @@ multiple builds use separate output directories with `--out`.
 
 The [optional transient test](../tests/test_native_mf6_gpu.py) runs without
 Warp. Use Python 3.12 with the extension and put the project's pinned
-[MODFLOW 6.6.2 executable](../.github/workflows/rust-cpu.yml) on `PATH`.
-From the checkout run
+[MODFLOW 6.6.2 executable](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/.github/workflows/rust-cpu.yml) on `PATH`.
+From `native/` run
 
 ```bash
 python -m pip install flopy 'pytest>=9'
@@ -399,7 +399,7 @@ Both the Rust CPU and Mesa software Vulkan versions were checked.
 
 For live coupling install the extension in the Python 3.14 environment with
 public FloodWarp 0.3.0, its Warp dependency and the Python dependencies at
-the top of this guide. Run from the personal DarcyWarp checkout.
+the top of this guide. Run from `native/`.
 
 ```bash
 maturin develop --locked -m rust/dw-python/Cargo.toml --features vulkan

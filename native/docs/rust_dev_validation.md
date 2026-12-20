@@ -1,6 +1,10 @@
 # Rust CPU verification against dev
 
-The [current native CPU results](../benchmark_results/rust_cpu/review/results.md)
+> This reference describes the original CPU project. For this checkout,
+> start in `native/` and follow the [GPU guide](rust_gpu.md). Historical
+> tools and benchmarks link to the original personal fork.
+
+The [current native CPU results](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/review/results.md)
 cover the accelerated V and K profiles. The original multigrid timings
 below predate acceleration and the additional water balance checks.
 
@@ -22,7 +26,7 @@ precision path. CUDA was unavailable.
   When we increased channel conductivity tenfold, classic K converged
   and tuned V stalled.
 
-Use the [2D unconfined runner](../working_tests/run_2d_unconfined_warp_vs_mf6.py)
+Use the [2D unconfined runner](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/working_tests/run_2d_unconfined_warp_vs_mf6.py)
 with `ugly_t`, no GHB, seeds 42 and 123, and 250², 500² and 1,000² grids.
 For seed 42, multiply conductivity inside the existing diagonal channel
 by another 10 on 250² and 500², then by 100 from baseline on 250².
@@ -164,7 +168,7 @@ prescribed edges and no general-head boundaries.
 
 * Across 13 million cell-periods, the maximum head difference was
   8.1761e-6 m. Final RMSE was 6.0053e-7 m.
-* The [independent audit](../working_tests/transient_face_flow_audit.py)
+* The [independent audit](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/working_tests/transient_face_flow_audit.py)
   checked 497,503 faces against MF6 FLOW-JA-FACE at each weekly endpoint.
   The largest relative L2 difference was 8.995e-8.
 * The native budget discrepancy was 6.021e-6% cumulatively and at most
@@ -187,7 +191,7 @@ exercise the original archive, reference-free input and NPY output.
 The [full development workflow](rust_cpu.md#run-a-dev-workflow-on-the-cpu)
 can use multiple workers on the CPU. The measurements below concern the
 Rust kernels selected through the development API. The [dedicated
-layered solver](../benchmark_results/rust_cpu/audit.md) runs separate code.
+layered solver](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/benchmark_results/rust_cpu/audit.md) runs separate code.
 
 Both FP32 and FP64 builds type-checked all 468 forward variants.
 Of these, 250 allow direct parallel writes, 154 support parallel
@@ -209,7 +213,7 @@ head array was `c1d5a963996da962da9b2ca2ff428418842ae2509e2954a3507623148b5806be
 Use `--compare-kernels` on the command below to check both implementations.
 
 The following table records the earlier development API baseline before
-native batching. The [paired FP64 run](../rust/bench_dev.py) used the steady 1,000 × 1,000
+native batching. The [paired FP64 run](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/bench_dev.py) used the steady 1,000 × 1,000
 unconfined fixture on a Linux host with a four-CPU quota. The two solves
 returned bitwise identical head arrays. Maximum active head error against
 the saved MF6 field was 5.3142e-6 m, within the 0.001 m test limit.
@@ -232,7 +236,7 @@ DARCY_FLOAT=float64 OPENBLAS_NUM_THREADS=1 python -m rust.bench_dev --size 1000 
 
 ### Weekly transient groundwater
 
-The four-worker [Picard replay](../tests/test_unconfined_solvers_500x500.py)
+The four-worker [Picard replay](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/tests/test_unconfined_solvers_500x500.py)
 ran 52 weekly periods on the 500 × 500 grid. It passed the strict Picard,
 head accuracy, water-balance and production acceptance tests. Each of the
 following FP64 arrays was bitwise identical to its saved single-worker
@@ -276,7 +280,7 @@ unsaturated flow, transport and adjoints, with six CUDA skips. The pool
 reported 762,634 direct batches, 37,437 ordered batches and 570 transpose
 batches. That threshold override is for testing small fixtures only.
 
-The [worker tests](../rust/tests/test_threaded_dev.py) compare one, two
+The [worker tests](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/tests/test_threaded_dev.py) compare one, two
 and four workers where applicable. They check the following results.
 
 * A 333 × 411 reduction preserves the bits of the serial sum both in eager
@@ -315,7 +319,7 @@ path. They include a wider set of regional runs than the threaded checks.
 | Rust-specific integration tests | 18 passed, including a separate run from the installed wheel outside the repository with an empty kernel cache. |
 | Dedicated Rust library and extension | 13 native library tests passed. The Python regression run passed 97 tests and 116 subtests with three CUDA skips. This run overlaps the integration tests. |
 
-The [integration tests](../rust/tests/test_dev.py) check that the Rust
+The [integration tests](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/rust/tests/test_dev.py) check that the Rust
 selection prevents a Warp launch of a DarcyWarp kernel. They cover heads,
 accepted face flows, residuals, the analytical head response to a point
 source and its transpose, UZF1, LAK3 and SFR2. They also check implicit
@@ -334,7 +338,7 @@ limited to the inputs and overloads actually exercised.
 
 ## Steady groundwater
 
-The [field comparison](../tests/test_comparison_results.py) starts each
+The [field comparison](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/tests/test_comparison_results.py) starts each
 K-cycle solve from the DEM and compares the second solve to the saved MF6
 field on active cells. The table gives maximum absolute head difference in
 metres. The accepted limit is 0.0002 m. Each of the first five grids ran
@@ -353,7 +357,7 @@ T denotes transmissivity. GHB denotes a general-head boundary. A dash
 marks a combination that was not run. The solver and comparison tolerances
 were unchanged. These tests compare accuracy, with no timing claim.
 
-The [steady unconfined tests](../tests/test_2d_unconfined.py) start from
+The [steady unconfined tests](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/tests/test_2d_unconfined.py) start from
 saved solver inputs and compare the converged result to a separate set
 of MF6 fields. Their maximum absolute head tolerance is 0.001 m.
 
@@ -365,7 +369,7 @@ of MF6 fields. Their maximum absolute head tolerance is 0.001 m.
 
 ## Weekly transient groundwater
 
-The [regional tests](../tests/test_unconfined_solvers_500x500.py) used
+The [regional tests](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/tests/test_unconfined_solvers_500x500.py) used
 a newly generated MODFLOW 6.6.2 reference on a 500 × 500 unconfined
 grid with 100 m square cells. Each calculation used one backward Euler
 step per week for 52 weeks. The face comparison uses 497,503 faces at
@@ -398,9 +402,9 @@ MF6 or the dedicated Rayon solver.
 
 MF6 reports release to the aquifer in cubic metres per day. The 2D
 solver reports accumulation per unit area in metres per day. The
-[replay analysis](../working_tests/run_transient_unconfined_replay_analysis.py)
+[replay analysis](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/working_tests/run_transient_unconfined_replay_analysis.py)
 now multiplies the latter by the negative cell area before comparison.
-The [regression test](../tests/test_storage_replay.py) checks both signs,
+The [regression test](https://github.com/pdurney93/DarcyWarp/blob/051360c01d928ab7b83f6ef497d6ca5b1305a12a/tests/test_storage_replay.py) checks both signs,
 the split between yield and specific storage, a fixed-head cell and
 a period with zero reference flow.
 
