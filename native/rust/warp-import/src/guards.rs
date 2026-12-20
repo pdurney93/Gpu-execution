@@ -208,6 +208,11 @@ impl Compiler<'_> {
 // counter exists. Keep this proof lexical, including across helper calls.
 impl Compiler<'_> {
     pub(super) fn assume_length(&mut self, test: &Expr) {
+        if let Some(grid::Axis::Dimension(id, 1, 0)) = self.grid_extent(test) {
+            let bound = self.guarded_lengths.entry(id).or_default();
+            *bound = (*bound).max(1);
+            return;
+        }
         if let Expr::BoolOp(and) = test {
             if and.op == ast::BoolOp::And {
                 for expr in &and.values {

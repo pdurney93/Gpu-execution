@@ -117,8 +117,46 @@ def signal(data:wp.array(dtype=wp.vec3d),flags:wp.array(dtype=int)):
         wp.atomic_or(flags,i%3,256)
     else:
         wp.atomic_or(flags,i%3,512)
+@wp.kernel
+def clipped(x:wp.array(dtype=wp.float64),y:wp.array(dtype=wp.float64),weights:wp.array(dtype=wp.float64),n:int):
+    i=wp.tid()
+    z=wp.clamp(x[i],wp.float64(-2.),wp.float64(3.))
+    if weights.shape[0]:
+        z*=weights[i]
+    if n:
+        z=-z
+    y[i]=z
+@wp.kernel
+def clipped_indirect(rows:wp.array(dtype=int),x:wp.array(dtype=wp.float64),y:wp.array(dtype=wp.float64),weights:wp.array(dtype=wp.float64),n:int):
+    i=wp.tid()
+    z=wp.clamp(x[i],wp.float64(-2.),wp.float64(3.))
+    if weights.shape[0]:
+        z*=weights[i]
+    if n:
+        z=-z
+    y[rows[i] % y.shape[0]]=z
 "#;
 const DRIVER: &str = r#"
+for dtype, expected in [(int,np.int32),(float,np.float32),(np.float64,np.float64),(np.int64,np.int64)]:
+    assert wp.zeros(1,dtype=dtype).numpy().dtype == expected
+    assert wp.types.type_size_in_bytes(dtype)==np.dtype(expected).itemsize
+assert wp.types.vector(3,int) is wp.vec3i
+assert wp.types.vector(2,float) is wp.vec2f
+assert clipped.execution_mode=="standard"
+assert clipped_indirect.execution_mode=="checked_parallel"
+raw=np.array([np.nan,np.inf,-np.inf,-4.,0.,-0.,2.,4.],dtype=np.float64)
+src=wp.array(raw,dtype=wp.float64)
+dst=wp.zeros(len(raw),dtype=wp.float64)
+order=wp.array(np.arange(7,-1,-1,dtype=np.int32),dtype=int)
+for flag in [0,-1,2]:
+    weights=wp.array(np.full(0 if flag==0 else len(raw),2.),dtype=wp.float64)
+    expected=np.array([-2.,3.,-2.,-2.,0.,-0.,2.,3.])
+    if flag:
+        expected*=-2.
+    for kernel,params,result in [(clipped,[],expected),(clipped_indirect,[order],expected[::-1])]:
+        wp.launch(kernel,len(raw),inputs=params+[src,dst,weights,flag])
+        np.testing.assert_array_equal(dst.numpy(),result)
+        np.testing.assert_array_equal(np.signbit(dst.numpy()),np.signbit(result))
 n=137
 work=17
 rows=np.arange(n,dtype=np.int32)[::-1].copy()

@@ -8,7 +8,7 @@ mod graph;
 mod trace;
 mod window;
 use gpu_execution::{Buffer, Device, Target};
-use pyo3::types::{PyByteArray, PyBytes};
+use pyo3::types::{PyByteArray, PyBytes, PyFloat, PyInt};
 use pyo3::{
     exceptions::{PyNotImplementedError, PyValueError},
     prelude::*,
@@ -85,11 +85,27 @@ fn shape(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     Ok(dims)
 }
 
+// NumPy gives the Python builtin classes platform-dependent defaults.
+// Warp fixes both at 32 bits. Explicit NumPy classes keep their own widths.
+fn warp_dtype<'py>(value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    let py = value.py();
+    if value.is(&py.get_type::<PyInt>()) {
+        py.import("numpy")?.getattr("int32")
+    } else if value.is(&py.get_type::<PyFloat>()) {
+        py.import("numpy")?.getattr("float32")
+    } else {
+        Ok(value.clone())
+    }
+}
+
 fn dtype_name(py: Python<'_>, dtype: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
     let Some(value) = dtype else {
         return Ok("float32".into());
     };
-    let spec = py.import("numpy")?.getattr("dtype")?.call1((value,))?;
+    let spec = py
+        .import("numpy")?
+        .getattr("dtype")?
+        .call1((warp_dtype(value)?,))?;
     let sub = spec.getattr("subdtype")?;
     if !sub.is_none() {
         let components = sub.get_item(1)?.extract::<Vec<usize>>()?;

@@ -1850,11 +1850,8 @@ impl Compiler<'_> {
                         if let Some((node, _)) = &guard {
                             self.guard_read = Some(*node);
                         }
-                        let (cond, ty) = self.expr(&test.test)?;
+                        let cond = self.condition(&test.test)?;
                         self.guard_read = None;
-                        if ty != "bool" {
-                            return Err("expected a boolean condition".into());
-                        }
                         let before = self.locals.clone();
                         facts.restore(&test.test, &mut self.locals);
                         let mut inserted = None;
@@ -1934,10 +1931,7 @@ impl Compiler<'_> {
                     Stmt::For(f) => self.range(f)?,
                     Stmt::While(w) if w.orelse.is_empty() => {
                         let condition_reads = self.order.scope();
-                        let (test, t) = self.expr(&w.test)?;
-                        if t != "bool" {
-                            return Err("while requires a boolean condition".into());
-                        }
+                        let test = self.condition(&w.test)?;
                         let before = self.locals.clone();
                         let body = self.loop_body(&w.body)?;
                         self.order.back_edge(condition_reads, &self.writes);

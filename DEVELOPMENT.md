@@ -1566,3 +1566,20 @@ The first run exposed a lost preflight check for extremely large launches.
 The three high reduction tags are now reserved explicitly before dispatch.
 The checked test and Vulkan Clippy pass. The release comparison before
 windowing is recorded in native/docs/benchmark.md.
+
+### Scalar types, optional arrays and checked clamp
+
+Warp 1.17 CPU probes confirmed that builtin int and float mean int32 and
+float32 in array declarations. The bridge had passed both classes straight
+to NumPy and selected 64-bit storage on this host. Builtin array, vector,
+matrix and size queries now share the same normalization. Explicit NumPy
+dtypes preserve their width.
+
+Conditional lowering accepts i32 zero and nonzero tests. A bare rank-one
+array length proves nonempty storage inside its true arm. Standard and
+checked-parallel execution on CPU and Mesa agreed with the Warp probe
+for empty and populated weights, signed zeros, infinities, NaN, negative
+and positive flags and a permuted destination. The checked path now
+supports scalar clamp. The two selected DarcyWarp adjoint files translate
+8/8 and 2/2 respectively with checked execution enabled. This is static
+coverage, separate from model comparisons.

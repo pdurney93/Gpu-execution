@@ -914,10 +914,7 @@ impl<'a> Compiler<'a> {
                     code.push_str(&self.statements(std::slice::from_ref(stmt))?);
                 }
                 Stmt::If(branch) => {
-                    let (test, t) = self.expr(&branch.test)?;
-                    if t != "bool" {
-                        return Err("non-boolean helper condition".into());
-                    }
+                    let test = self.condition(&branch.test)?;
                     let mut next = following.to_vec();
                     if pos + 1 < stmts.len() {
                         next.push(&stmts[pos + 1..]);

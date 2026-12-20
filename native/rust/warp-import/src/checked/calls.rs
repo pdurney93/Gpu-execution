@@ -352,6 +352,10 @@ impl Builder {
                 self.patch(exit);
                 Ok(result)
             }
+            ("clamp", [x, lo, hi]) if x.shape.ty != "bool" => {
+                let v = self.calc(Code::MAX, *x, *lo)?;
+                self.calc(Code::MIN, v, *hi)
+            }
             ("max", [x, y]) => self.calc(Code::MAX, *x, *y),
             ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),

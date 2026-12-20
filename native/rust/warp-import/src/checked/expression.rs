@@ -5,6 +5,9 @@ use ast::{BoolOp, UnaryOp};
 impl Builder {
     pub(super) fn condition(&mut self, s: &mut Frame<'_>, test: &Expr) -> Result<Number> {
         let v = self.expr(s, test)?.number()?.scalar()?;
+        if v.shape.ty == "i32" {
+            return self.cast("bool", v);
+        }
         if v.shape.ty != "bool" {
             return Err(format!("expected boolean test, found {}", v.shape.ty));
         }
@@ -103,7 +106,9 @@ impl Builder {
             Expr::UnaryOp(u) => {
                 let x = self.expr(s, &u.operand)?.number()?;
                 match u.op {
-                    UnaryOp::Not if x.shape == Shape::scalar("bool") => {
+                    UnaryOp::Not
+                        if x.shape == Shape::scalar("bool") || x.shape == Shape::scalar("i32") =>
+                    {
                         self.unary(Code::NOT, x, "bool")
                     }
                     UnaryOp::USub if x.shape.ty == "i32" => {

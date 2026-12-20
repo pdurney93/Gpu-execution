@@ -272,7 +272,7 @@ fn vector<'py>(
     let spec = py
         .import("numpy")?
         .getattr("dtype")?
-        .call1(((dtype, (length,)),))?;
+        .call1(((warp_dtype(dtype)?, (length,)),))?;
     let key = dtype_name(py, Some(&spec))?;
     if warp_import::vector(&key).is_some() {
         return py.import("warp")?.getattr(key.as_str());
@@ -291,13 +291,13 @@ fn matrix<'py>(
     }
     py.import("numpy")?
         .getattr("dtype")?
-        .call1(((dtype, shape),))
+        .call1(((warp_dtype(dtype)?, shape),))
 }
 #[pyfunction]
 fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usize> {
     py.import("numpy")?
         .getattr("dtype")?
-        .call1((dtype,))?
+        .call1((warp_dtype(dtype)?,))?
         .getattr("itemsize")?
         .extract()
 }

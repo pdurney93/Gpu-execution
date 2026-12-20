@@ -35,6 +35,16 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 }
 
 impl Compiler<'_> {
+    // Warp uses the scalar's truth value in control flow. Keep explicit
+    // boolean argument types (for example wp.where) separate from this rule.
+    pub(super) fn condition(&mut self, test: &Expr) -> Result<String> {
+        let (v, ty) = self.expr(test)?;
+        match ty {
+            "bool" => Ok(v),
+            "i32" => Ok(format!("(({v}) != 0i32)")),
+            _ => Err(format!("expected a boolean or i32 condition, found {ty}")),
+        }
+    }
     // A single syntactic store in the thread-zero branch owns a checked
     // control slot. Other invocations may not access this storage at all.
     pub(super) fn leader(&mut self, test: &ast::StmtIf) -> Result<Option<String>> {
@@ -622,6 +632,7 @@ impl Compiler<'_> {
                     UnaryOp::USub if matches!(t, "f32" | "f64" | "i32" | "i64") => {
                         Ok((format!("(-{arg})"), t))
                     }
+                    UnaryOp::Not if t == "i32" => Ok((format!("(({arg}) == 0i32)"), "bool")),
                     UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), t)),
                     _ => Err("unsupported unary operator".into()),
                 }
@@ -727,10 +738,10 @@ impl Compiler<'_> {
                 Ok((format!("{code}__gpu_test}}"), "bool"))
             }
             Expr::IfExp(test) => {
-                let (cond, t) = self.expr(&test.test)?;
+                let cond = self.condition(&test.test)?;
                 let (left, a) = self.expr(&test.body)?;
                 let (right, b) = self.expr(&test.orelse)?;
-                if t != "bool" || a != b {
+                if a != b {
                     return Err("conditional expression has incompatible types".into());
                 }
                 Ok((conditional(&cond, &left, &right, a), a))
