@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Validated physical launch plans for generated numerical kernels.
 //! The Rust ABI and all logical bounds checks are independent of the plan.
+#[cfg(feature = "vulkan")]
+pub mod timing;
 use crate::{Device, Result, LANES};
 use cubecl::prelude::{CubeCount, CubeDim};
 #[cfg(feature = "vulkan")]

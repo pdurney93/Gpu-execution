@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Linux timing diagnostics for the original model and converted host tests."""
+from pathlib import Path
+import time
+
+
+def _snapshot():
+    ticks = None
+    throttled = None
+    threads = {}
+    try:
+        fields = Path("/proc/stat").read_text().splitlines()[0].split()[1:9]
+        if len(fields) == 8:
+            ticks = (sum(map(int, fields)), int(fields[-1]))
+        for thread in Path("/proc/self/task").iterdir():
+            try:
+                parts = (thread / "schedstat").read_text().split()
+                threads[thread.name] = (int(parts[0]), int(parts[1]))
+            except (OSError, ValueError, IndexError):
+                continue
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        for line in Path("/sys/fs/cgroup/cpu.stat").read_text().splitlines():
+            if line.startswith("throttled_usec "):
+                throttled = int(line.split()[1])
+    except (OSError, ValueError, IndexError):
+        pass
+    return ticks, throttled, threads
+
+
+class Measurement:
+    """Separate process CPU cost from elapsed time and availability estimates."""
+
+    def __init__(self):
+        self.ticks, self.throttle, self.threads = _snapshot()
+        self.process = time.process_time()
+        self.start = time.perf_counter()
+
+    def finish(self, device):
+        wall = time.perf_counter() - self.start
+        process = time.process_time() - self.process
+        ticks, throttle, threads = _snapshot()
+        share = None
+        throttled = None
+        if ticks and self.ticks and ticks[0] > self.ticks[0]:
+            share = (ticks[1]-self.ticks[1]) / (ticks[0]-self.ticks[0])
+            if not 0. <= share <= 1.:
+                share = None
+        if throttle is not None and self.throttle is not None and throttle >= self.throttle:
+            throttled = (throttle-self.throttle)*1.e-6
+        run = 0
+        delay = 0
+        observed = 0
+        for name, (r, w) in threads.items():
+            if name in self.threads:
+                old_r, old_w = self.threads[name]
+                if r >= old_r and w >= old_w:
+                    run += r-old_r
+                    delay += w-old_w
+                    observed += 1
+        adjusted = None
+        lost = None
+        # Weight by runnable time across live threads. Summing worker
+        # delays directly would subtract overlapping waits multiple times.
+        if device in ("cpu", "vulkan-software") and observed and run and share is not None:
+            exposure = min(wall, (run+delay)*1.e-9)
+            lost = exposure * (1. - (run/(run+delay)) * (1. - share))
+            # CPU service already omits descheduling. VM-wide steal may
+            # fall on other vCPUs, so it cannot reduce the service floor.
+            lost = min(lost, max(0., wall-process/observed))
+            adjusted = wall - lost
+        return dict(wall_s=wall, process_cpu_s=process,
+                    scheduler_run_s=run*1.e-9 if observed else None,
+                    scheduler_wait_s=delay*1.e-9 if observed else None,
+                    observed_threads=observed, vm_steal_fraction=share,
+                    cgroup_throttled_s=throttled, estimated_lost_s=lost,
+                    estimated_uncontended_s=adjusted)

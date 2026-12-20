@@ -6,6 +6,8 @@ import sys
 import time
 from pathlib import Path
 
+from host_timing import Measurement
+
 
 # This particular MF6 truth setup uses metres and days (model_builder
 # and modflow_truth). Do not apply a head tolerance to residuals or fluxes.
@@ -34,10 +36,12 @@ def main(label, nx, ny, output):
     wp.synchronize_device(device)
     built = time.perf_counter()
     before = wp.device_stats(device) if converted else {}
+    timer = Measurement()
     head, info = model.solve(solver="confined_pcg", initial_head=initial.copy(),
                              max_iter=5*max(nx, ny), history_every=1)
     wp.synchronize_device(device)
     end = time.perf_counter()
+    timing = timer.finish(device)
     after = wp.device_stats(device) if converted else {}
     trace = wp.stop_kernel_trace() if converted else []
     history = np.array([row["rms_res_phys"] for row in info["history"]])
@@ -46,14 +50,14 @@ def main(label, nx, ny, output):
     iterations = info["n_iter_used"]
     scenario = f"confined-pcg-{nx}x{ny}"
     seconds = dict(imports=ready-start, construction=created-ready,
-                   assembly_and_upload=built-created, solve_and_sync=end-built,
+                   assembly_and_upload=built-created, solve_and_sync=timing["wall_s"],
                    end_to_end=end-start)
     counts = {k: after[k]-v for k, v in before.items() if k not in ("peak_bytes", "allocated_bytes")}
     metrics = {"head_unit": "m", "max_head_error_m": MAX_HEAD_ERROR_M}
     report = dict(scenario=scenario, level="model", validated=False, device=device,
                   scope="WarpDarcySolver confined PCG, zero initial heads, history and iteration count",
                   trace=trace, counters=counts, initial=before, final=after, seconds=seconds,
-                  metrics=metrics, residual=residual, tolerance=tolerance, iterations=iterations,
+                  solve_timing=timing, metrics=metrics, residual=residual, tolerance=tolerance, iterations=iterations,
                   process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     oracle = output / (scenario + ".npz")
     try:

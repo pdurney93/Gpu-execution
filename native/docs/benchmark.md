@@ -164,3 +164,17 @@ Initial pipeline preparation can still fall inside the first solver call.
 Linux process peak RSS is in KiB. Engine peak bytes exclude driver overhead.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
+
+### CPU availability during a timed interval
+
+Linux scale comparisons and Rust benchmark batches preserve elapsed time,
+per-thread CPU service and runnable delay from `/proc`, the VM-wide steal
+fraction, and cgroup throttling when available. Process CPU seconds can
+exceed elapsed seconds on a multi-threaded host. For CPU and software
+Vulkan the estimate weights overlapping delays by the fraction of runnable
+time spent waiting. On that same exposure it applies the observed guest
+availability, floored at mean CPU service per observed thread. Aggregate
+quota throttling can overlap these delays and is reported separately.
+This is an estimate because worker activity can overlap and guest-wide
+steal cannot be assigned to individual threads. Short windows with no
+tick sample keep the raw timing. Physical GPU time stays unadjusted.

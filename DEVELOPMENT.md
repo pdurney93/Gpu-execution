@@ -2075,3 +2075,12 @@ Keep early exits, ordered paths, grouped ownership and materialized
 indirect grids within their original execution constraints. Odd sizes,
 partial tiles, edited conditions, FP64 and CPU-only imports passed. These
 checks used software Vulkan. No physical optimum has been inferred.
+
+### Contention-aware timings
+
+Record CPU service, scheduler wait, VM-wide steal and quota throttling
+alongside raw elapsed time. Estimates account for overlapping worker
+delays and bound the correction by measured service. A two-worker test
+covers overlapping waits, missing samples and unadjusted hardware timing.
+The original 100k-cell CPU oracle used 3.190 CPU seconds over 3.204 s
+elapsed with 13.9 ms runnable delay and 1% VM-wide steal.
