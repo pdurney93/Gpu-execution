@@ -3,6 +3,9 @@
 //! has a private register file and an independent program counter.
 #![forbid(unsafe_code)]
 
+mod allocate;
+pub use allocate::allocate;
+
 /// Logical addressing always counts records, excluding vector lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {

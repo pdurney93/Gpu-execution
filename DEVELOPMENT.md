@@ -1530,3 +1530,23 @@ forcing arrays. The respective cumulative mass defects were 6.74e-14,
 8,583 checked launches ran, with no ordered execution. These are
 single-column tests. Building the selected modules produced 123
 translations and 18 unused unsupported definitions.
+
+### Checked register lifetimes
+
+The compiler now checks instructions before allocation and after
+renumbering. It follows incoming uses back through the control-flow
+graph, including loop latches, and keeps contiguous local components for
+dynamic indexing. A bounded traversal falls back to a private slot when
+its work budget is exhausted. Across 20 checked programs in the selected
+coupled build, the sum of register counts fell from 54,617 to 2,180.
+The maximum per worker fell from 17,480 to 459. These are scalar slot
+counts, excluding the program counter, staging and metadata.
+
+The reference and compacted instruction streams produced the same exact
+results over 137 workers, two paths, 1,031 loop iterations and dynamic
+component selection on CPU and software Vulkan. All three coupled CPU
+scenarios remained exact. The first clean coupled Vulkan run stopped on
+a GPU-only FloodWarp readback helper missed by the CPU-derived module
+list. The test now includes that module explicitly. The registers example
+compares original and compact allocation with identical arithmetic and
+reports measured buffer peaks and transfers separately.

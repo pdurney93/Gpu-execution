@@ -162,7 +162,9 @@ Use trusted projects for differential tests.
   as an invalid index.
 
   The interpreter needs FP64, uses separate input and output storage
-  and costs eight register bytes per worker per scalar temporary.
+  and uses eight register bytes per worker per allocated slot. It
+  reuses slots after the last possible read across branches and loops.
+  Dynamic vector component addressing keeps contiguous slots.
   It rejects live int64 bindings, generic parameters, unsupported
   operations and programs exceeding the instruction or memory limits.
   Each quantum runs up to 4,096 instructions or eight FP64 updates.

@@ -361,12 +361,12 @@ impl Builder {
     }
     fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
         self.limit()?;
-        let mut code = vec![];
-        for inst in &self.instructions {
-            code.extend(inst.words());
-        }
-        let registers = self.next.max(1);
-        execution_ir::verify(&code, registers, self.constants.len(), &self.storage)?;
+        let (code, registers) = execution_ir::allocate(
+            &self.instructions,
+            self.next.max(1),
+            self.constants.len(),
+            &self.storage,
+        )?;
         let mut bindings = String::new();
         for (a, layout) in args.iter_mut().zip(&self.storage) {
             let id = &a.name;

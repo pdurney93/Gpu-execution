@@ -149,7 +149,11 @@ fn native_surface_exchange() {
     for file in ["fv/norms.py", "fv/convergence_gpu.py"] {
         build.arg("--also").arg(soil.join(file));
     }
-    for file in ["full_swe_kernels.py", "sparse_fv1_kernels.py"] {
+    for file in [
+        "full_swe_kernels.py",
+        "sparse_fv1_kernels.py",
+        "_swe_readback.py",
+    ] {
         build.arg("--also").arg(surface.join(file));
     }
     if !cfg!(debug_assertions) {

@@ -242,7 +242,79 @@ fn floating(d: &Device) -> Result<()> {
     assert_eq!(out.read()?, [9]);
     Ok(())
 }
+fn allocation(d: &Device) -> Result<()> {
+    use execution_ir::{Access, Code, Instruction, Layout};
+    use Code::*;
+    fn ins(code: Code, dest: u32, left: u32, right: u32) -> Instruction {
+        Instruction {
+            code,
+            dest,
+            left,
+            right,
+        }
+    }
+    let lanes = execution_ir::lanes(14, 2)?;
+    // Even lanes skip the first definition of r7 and must see zero.
+    // The latch uses temporaries after the last lexical read of the
+    // upper bound. The bound must survive into each new iteration.
+    let mut source = [
+        ins(TID, 0, 0, 0),
+        ins(LITERAL, 1, 1, 0),
+        ins(LITERAL, 2, 2, 0),
+        ins(I_MOD, 3, 0, 2),
+        ins(LITERAL, 4, 0, 0),
+        ins(LITERAL, 5, 3, 0),
+        ins(LITERAL, 6, 4, 0),
+        ins(BRANCH_ZERO, 9, 3, 0),
+        ins(MOV, 7, 6, 0),
+        ins(I_ADD, 8, 7, 0),
+        ins(I_ADD, 8, 8, 1),
+        ins(I_ADD, 4, 4, 1),
+        ins(LT, 9, 4, 5),
+        ins(BRANCH_ZERO, 19, 9, 0),
+        ins(I_MUL, 10, 4, 4),
+        ins(I_SUB, 11, 10, 10),
+        ins(I_ADD, 12, 11, 11),
+        ins(MOV, 13, 12, 0),
+        ins(JUMP, 10, 0, 0),
+        ins(LANE_SET, 8, lanes, 3),
+        ins(LANE_GET, 16, lanes, 3),
+        ins(I_ADD, 17, 16, 1),
+        ins(STORE, 17, 0, 0),
+        ins(END, 0, 0, 0),
+    ];
+    let constants = [0., 1., 2., 1031., 37.];
+    let layouts = [Layout {
+        rank: 1,
+        width: 1,
+        access: Access::Update,
+    }];
+    let (compact, count) = execution_ir::allocate(&source, 18, constants.len(), &layouts)?;
+    assert!(count < 18);
+    let mut original = vec![];
+    for item in source {
+        original.extend(item.words());
+    }
+    for (words, registers) in [(original, 18), (compact, count)] {
+        let mut out = d.zeros::<i32>(137)?;
+        execute(
+            d,
+            137,
+            registers,
+            &words,
+            &constants,
+            &mut [Binding::Update(&mut out, 1, 1)],
+        )?;
+        for (i, v) in out.read()?.into_iter().enumerate() {
+            assert_eq!(v, i as i32 + 1032 + 37 * (i as i32 % 2));
+        }
+    }
+    source[7].dest = 24;
+    assert!(execution_ir::allocate(&source, 18, constants.len(), &layouts).is_err());
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
+    allocation(d)?;
     scatter(d)?;
     floating(d)?;
     resume(d)?;

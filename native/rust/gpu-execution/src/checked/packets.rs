@@ -96,7 +96,12 @@ mod gpu {
     // determines the unique leader for each 32-way subgroup. The next
     // round may only read partials produced in the previous dispatch.
     #[cube(launch)]
-    #[allow(unused_assignments, clippy::too_many_arguments)]
+    // CubeCL lowers integer remainder but has no is_multiple_of intrinsic.
+    #[allow(
+        unused_assignments,
+        clippy::too_many_arguments,
+        clippy::manual_is_multiple_of
+    )]
     fn fold(
         regs: &[f64],
         tags: &[i32],
