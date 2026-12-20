@@ -1950,3 +1950,18 @@ The three original column comparisons also matched exactly, including
 nonempty parallel traces. A checked kernel can become standard without
 invalidating the science test. The explicit reference controls remain
 separate.
+
+### Measured scratch policy
+
+The original Hancock test on llvmpipe exposed repeated eviction of
+immutable instructions, shape tables and reusable buffers. With 128
+entries instead of 32 and the same 256 MiB byte limit, a dense 20-step
+continuation made 102 logical allocations instead of 1,400. Host uploads
+fell from 1,800,784 bytes to 144. The sparse continuation made 100
+allocations and uploaded 144 bytes. The full case's peak logical storage
+grew from 745,852 to 1,012,296 bytes. Dense solver time was 0.555 vs
+0.512 seconds in single debug observations. Dispatches (3,841), readbacks
+(8,160 bytes) and synchronizations (621) were unchanged. The allocation
+and transfer counts motivated the new default. Both limits remain
+configurable and zero disables retention. Device uploads now also avoid
+an intermediate host vector copy when given a borrowed slice.

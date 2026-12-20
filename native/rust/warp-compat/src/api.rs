@@ -325,7 +325,7 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
     ))
 }
 
-#[pyfunction(signature=(max_bytes,max_entries=32,device=None))]
+#[pyfunction(signature=(max_bytes,max_entries=gpu_execution::DEFAULT_SCRATCH_ENTRIES,device=None))]
 fn configure_scratch(
     max_bytes: usize,
     max_entries: usize,

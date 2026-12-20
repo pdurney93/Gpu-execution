@@ -24,7 +24,7 @@ pub use grouping::GroupedRows;
 pub mod math;
 mod memory;
 mod strided;
-pub use memory::{DeviceStats, ScratchStats};
+pub use memory::{DeviceStats, ScratchStats, DEFAULT_SCRATCH_ENTRIES};
 pub use strided::StridedLayout;
 pub mod reduction;
 mod scan;
@@ -254,8 +254,16 @@ impl Device {
     }
 
     pub fn upload<T: Element>(&self, values: &[T]) -> Result<Buffer<T>> {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if self.accelerator().is_some() {
+            // The transport makes its own staging copy. Keep the caller's
+            // slice borrowed instead of first cloning it into another Vec.
+            let mut buffer = self.empty(values.len())?;
+            buffer.write(values)?;
+            return Ok(buffer);
+        }
         self.validate_len::<T>(values.len())?;
-        self.from_vec(values.to_vec())
+        Ok(self.owned(values.len(), Storage::Cpu(values.to_vec())))
     }
 
     pub fn from_vec<T: Element>(&self, values: Vec<T>) -> Result<Buffer<T>> {

@@ -67,13 +67,17 @@ pub(super) struct Pool {
     bytes: usize,
     entries: usize,
 }
+/// Leave room for several checked kernels' immutable code, shape tables
+/// and scratch buffers in one timestep. The byte budget still takes priority.
+pub const DEFAULT_SCRATCH_ENTRIES: usize = 128;
+
 impl Default for Pool {
     fn default() -> Self {
         Self {
             cached: Vec::new(),
             total: 0,
             bytes: 256 * 1024 * 1024,
-            entries: 32,
+            entries: DEFAULT_SCRATCH_ENTRIES,
         }
     }
 }
