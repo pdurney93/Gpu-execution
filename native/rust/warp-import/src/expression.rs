@@ -399,6 +399,9 @@ impl Compiler<'_> {
             _ if is_tid(e) && self.depth != 0 => {
                 Err("pass the thread index into a helper explicitly".into())
             }
+            _ if is_tid(e) && self.expanded => {
+                Err("cannot expose the original worker within an expanded batch".into())
+            }
             _ if is_tid(e) && self.indices.len() == 1 => {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }

@@ -220,6 +220,56 @@ def choose(t:int,ids:wp.array(dtype=wp.int32)):
         return ids[t]
     return t
 
+@wp.func_native("""
+#if defined(__CUDA_ARCH__)
+return false;
+#else
+return true;
+#endif
+""")
+def uses_cpu_groups()->bool:
+    pass
+
+@wp.func
+def intervals(g:int,n:int,p:wp.array(dtype=int)):
+    if uses_cpu_groups():
+        limit=wp.where(p.shape[0]!=0,p.shape[0],n)
+        return wp.vec3i(g*5,wp.min((g+1)*5,limit),1)
+    return wp.vec3i(g,g+1,1)
+
+@wp.kernel
+def evaluate_intervals(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.vec2d),p:wp.array(dtype=int)):
+    bounds=intervals(wp.tid(),x.shape[0],p)
+    for ix in range(bounds[0],bounds[1],bounds[2]):
+        j=choose(ix,p)
+        if x[j]<wp.float64(0.):
+            continue
+        out[j]=wp.vec2d(x[j],x[j]+wp.float64(1.))
+        if out.shape[0]>x.shape[0]:
+            out[j+x.shape[0]]=wp.vec2d(-x[j],wp.float64(0.))
+
+sample=wp.array(np.arange(-3.,10.))
+for rows in ([],[3,1,9,2,10,12,4]):
+    mapping=wp.array(rows,dtype=wp.int32)
+    count=len(rows) or 13
+    groups=(count+4)//5 if wp.get_device().is_cpu else count
+    target=wp.zeros(26,dtype=wp.vec2d)
+    wp.launch(evaluate_intervals,groups,inputs=[sample,target,mapping])
+    correct=np.zeros((26,2))
+    for j in rows or range(13):
+        if j>=3:
+            correct[j]=[j-3,j-2]
+            correct[j+13,0]=3-j
+    np.testing.assert_array_equal(target.numpy(),correct)
+    for size,length,plan in [(14,groups,mapping),(26,groups+1,mapping),(26,groups,wp.array([13]*count,dtype=wp.int32))]:
+        bad=wp.zeros(size,dtype=wp.vec2d)
+        try:
+            wp.launch(evaluate_intervals,length,inputs=[sample,bad,plan])
+        except ValueError:
+            assert not np.any(bad.numpy())
+        else:
+            raise AssertionError("unchecked interval bounds")
+
 @indirect_kernel
 def measures(x:wp.array(dtype=wp.vec2d), out:wp.array(dtype=wp.vec3d), codes:wp.array(dtype=int), order:Any):
     j=choose(wp.tid(),order)

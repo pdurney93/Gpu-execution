@@ -17,6 +17,7 @@ pub use imports::{Audit, Dependency};
 mod reduction;
 mod registrations;
 mod rows;
+mod spans;
 mod symbols;
 mod tiles;
 mod values;
@@ -375,6 +376,9 @@ struct Compiler<'a> {
     tables: HashMap<String, rows::Table>,
     column_tables: HashMap<String, rows::ColumnTable>,
     fixed: HashMap<String, usize>,
+    expanded: bool,
+    extra_rows: HashMap<String, String>,
+    extended: HashMap<String, String>,
     literal_args: HashMap<String, usize>,
     guarded_lengths: HashMap<String, usize>,
     required_lengths: HashMap<String, usize>,
@@ -549,6 +553,14 @@ impl Compiler<'_> {
             }
             arguments.push(input);
         }
+        let span = self.span(stmts);
+        if let Some(plan) = &span {
+            plan.validate()?;
+            self.expanded = true;
+            self.locals.insert(plan.thread.into(), "i32");
+            self.indices[0] = plan.thread.to_string();
+            stmts = plan.body;
+        }
         let mut signature = (0..rank)
             .map(|i| format!("tid_{i}: usize"))
             .collect::<Vec<_>>();
@@ -567,6 +579,9 @@ impl Compiler<'_> {
             }
         }
         let mut prelude = String::new();
+        if let Some(plan) = &span {
+            prelude = self.statements(plan.prefix)?;
+        }
         // A uniform early exit can precede the optional active-index lookup.
         // Evaluate it before touching a potentially empty map.
         while let Some(Stmt::If(guard)) = stmts.first() {
@@ -579,6 +594,11 @@ impl Compiler<'_> {
         if let Some((alias, consumed)) = self.optional_rows(stmts) {
             prelude.push_str(&alias);
             stmts = &stmts[consumed..];
+        }
+        if let Some(plan) = &span {
+            if !matches!(&self.row,Some((_,rows)) if plan.matches(rows)) {
+                return Err("expected a checked row mapping over the batched range".into());
+            }
         }
         self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
         let code = match self.tiled(stmts)? {
@@ -689,6 +709,10 @@ impl Compiler<'_> {
                         format!("#[scatter(v_{rows})] ")
                     };
                 }
+                if let Some(reference) = self.extended.get(&arg.name) {
+                    let lanes = self.vectors.get(reference).copied().unwrap_or(1);
+                    policy.push_str(&format!("#[second_block(v_{reference},{lanes},2)] "));
+                }
                 let marker = if self.direct.contains(&arg.name)
                     || arg.writable && !self.packed.contains_key(&arg.name)
                 {
@@ -768,7 +792,8 @@ impl Compiler<'_> {
                     if self.writes.contains(rows) {
                         return Err("a row map must be immutable".into());
                     }
-                    format!("#[row_map(v_{rows},{ndim},{width})] ")
+                    let extra = if table.optional { "#[optional] " } else { "" };
+                    format!("{extra}#[row_map(v_{rows},{ndim},{width})] ")
                 } else {
                     format!("#[table({width})] ")
                 }
@@ -854,6 +879,13 @@ impl Compiler<'_> {
             }
             arg.uniform |= reduction;
         }
+        let outer_name = name.clone();
+        if span.is_some() {
+            if self.single || self.tile_width.is_some() || self.exclude.is_some() {
+                return Err("incompatible batched mapping".into());
+            }
+            name = format!("__batched_{name}");
+        }
         let wrapper = self.tile_width.is_some() || !self.reductions.is_empty();
         let kernel_name = if !wrapper {
             name.clone()
@@ -888,6 +920,10 @@ impl Compiler<'_> {
                 );
             }
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments, &shortcut));
+        }
+        if let Some(plan) = span {
+            rust.push_str(&plan.launcher(&outer_name, &name, &arguments));
+            name = outer_name;
         }
         // The host ABI is part of the registry key even when two functions
         // differ only in their field order or unused arguments.
@@ -990,10 +1026,13 @@ impl Compiler<'_> {
                     if outer.is_none() {
                         self.branch = self.scalar_test(&test.test);
                     }
+                    let blocks = self.extra_rows.clone();
+                    self.assume_second_block(&test.test);
                     let previous = self.guarded_lengths.clone();
                     self.assume_length(&test.test);
                     let yes = self.statements(&test.body)?;
                     self.guarded_lengths = previous;
+                    self.extra_rows = blocks;
                     let branch = std::mem::replace(&mut self.branch, outer.clone());
                     if let Some(slot) = inserted {
                         self.nonnegative.remove(&slot);
@@ -1040,6 +1079,7 @@ impl Compiler<'_> {
                 }
                 Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
                 Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
+                Stmt::Continue(_) if self.expanded => "return;".into(),
                 Stmt::Expr(e) => self.procedure(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };

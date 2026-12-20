@@ -582,10 +582,40 @@ impl Compiler<'_> {
             None
         }
     }
+    pub(super) fn assume_second_block(&mut self, test: &Expr) {
+        let Expr::Compare(c) = test else {
+            return;
+        };
+        if !matches!(c.ops.as_slice(), [ast::CmpOp::Gt]) {
+            return;
+        }
+        if let (Some(target), Some(source)) = (spans::dim(&c.left), spans::dim(&c.comparators[0])) {
+            if self.ranks.get(target) == Some(&1) && self.ranks.get(source) == Some(&1) {
+                self.extra_rows.insert(target.into(), source.into());
+            }
+        }
+    }
+
     fn vector_index(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
         let (index, t) = self.expr(slice)?;
         if t != "i32" {
             return Err("expected integer vector index".into());
+        }
+        // An optional second block is safe only at a full extent offset
+        // with the very same row mapping as the first block.
+        let mut row = slice;
+        if let (Expr::BinOp(add), Some(reference)) = (slice, self.extra_rows.get(name)) {
+            if add.op == ast::Operator::Add
+                && spans::dim(&add.right) == Some(reference.as_str())
+                && self.optional_vector_rows(&add.left).is_some()
+            {
+                if let Some(previous) = self.extended.insert(name.into(), reference.clone()) {
+                    if previous != *reference {
+                        return Err("incompatible second block extents".into());
+                    }
+                }
+                row = &add.left;
+            }
         }
         if let Some(grid) = self.linear_key(slice) {
             self.full_grid.insert(grid);
@@ -594,7 +624,7 @@ impl Compiler<'_> {
             && (ident(slice) == Some(&self.indices[0]) || is_tid(slice))
         {
             self.direct.insert(name.into());
-        } else if let Some(rows) = self.optional_vector_rows(slice) {
+        } else if let Some(rows) = self.optional_vector_rows(row) {
             if let Some(other) = self.packed.insert(name.into(), rows.clone()) {
                 if other != rows {
                     return Err("multiple vector row maps".into());

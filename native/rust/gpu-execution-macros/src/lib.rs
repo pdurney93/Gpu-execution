@@ -151,6 +151,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut vector = None;
             let mut full_grid = false;
             let mut mapped = None;
+            let mut second_block = None;
             let mut table = None;
             let mut origin = None;
             let mut columns = None;
@@ -177,6 +178,9 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                         return Err(Error::new_spanned(attr, "invalid vector width"));
                     }
                     vector = Some((width, attr.path().is_ident("vectors")));
+                }
+                if attr.path().is_ident("second_block") {
+                    second_block = Some(attr.parse_args::<Axis>()?);
                 }
                 if attr.path().is_ident("row_map") {
                     mapped = Some(attr.parse_args::<Axis>()?);
@@ -241,13 +245,34 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 }) = mapped
                 {
                     let unique = mutability.is_some();
-                    checks.push(quote!{
-                        if #buffer.is_empty(){
-                            if #ident.len()/#width<__gpu_n{return Err("too few vector rows".into());}
-                        }else{
-                            #buffer.validate_indices(__gpu_device,__gpu_n,#ident.len()/#width,#unique)?;
+                    let limit = if let Some(Axis {
+                        buffer: reference,
+                        rank: lanes,
+                        index: 2,
+                    }) = second_block
+                    {
+                        if lanes == 0 {
+                            return Err(Error::new_spanned(ty, "expected positive vector width"));
                         }
-                    });
+                        quote! {{
+                            let cells=#reference.len()/#lanes;
+                            let stored=#ident.len()/#width;
+                            if stored!=cells && stored!=cells*2 {return Err("expected one or two complete blocks".into());}
+                            cells
+                        }}
+                    } else if second_block.is_some() {
+                        return Err(Error::new_spanned(ty, "expected a second block"));
+                    } else {
+                        quote!(#ident.len()/#width)
+                    };
+                    checks.push(quote! {{
+                        let extent=#limit;
+                        if #buffer.is_empty(){
+                            if extent<__gpu_n{return Err("too few vector rows".into());}
+                        }else{
+                            #buffer.validate_indices(__gpu_device,__gpu_n,extent,#unique)?;
+                        }
+                    }});
                 } else if mapped.is_some() {
                     return Err(Error::new_spanned(
                         ty,
@@ -268,7 +293,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 let unique = mutability.is_some();
                 checks.push(quote!{
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    {
+                    if !(#optional && #ident.is_empty()) {
                         let shape=#ident.dimensions(#rank,&__gpu_shape)?;
                         if shape.len()==2 && shape[1]<#index{return Err("row table is too narrow".into());}
                         if #buffer.is_empty() {

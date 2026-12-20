@@ -141,7 +141,7 @@ pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
 
 // A helper can change an integer copy. Do not propagate a proof about
 // the caller's argument to an expression using the changed local value.
-fn assigns_integer(stmts: &[Stmt], name: &str) -> bool {
+pub(super) fn assigns_integer(stmts: &[Stmt], name: &str) -> bool {
     for statement in stmts {
         match statement {
             Stmt::Assign(a) => {
@@ -212,6 +212,7 @@ impl<'a> Compiler<'a> {
             vectors,
             uniform,
             guarded_lengths,
+            extended,
             required_lengths,
             slots,
             constant_writes,
@@ -424,7 +425,7 @@ impl<'a> Compiler<'a> {
                     inner.locals.insert(key.into(), *ty);
                     if *ty == "i32" && assigns_integer(&f.body, key) {
                         inner.mutable_inputs.insert(key.into());
-                        block.push_str(&format!("let v_{key}=argument_{i};\n"));
+                        block.push_str(&format!("let mut v_{key}=0i32;v_{key}=argument_{i};\n"));
                         continue;
                     }
                     let actual = if i < call.args.len() {
@@ -437,6 +438,11 @@ impl<'a> Compiler<'a> {
                     }
                     if let Some(n) = self.constant_index(actual) {
                         inner.literal_args.insert(key.into(), n);
+                        // Normalize the literal to an expanded device value.
+                        // CubeCL otherwise propagates a compile-time branch
+                        // into a short-circuit expression with a runtime arm.
+                        block.push_str(&format!("let mut v_{key}=0i32;v_{key}=argument_{i};\n"));
+                        continue;
                     }
                     if let Some(id) = ident(actual) {
                         if let Some((local, map)) = &self.row {

@@ -11,6 +11,7 @@ pub(super) struct ColumnTable {
 
 #[derive(Clone)]
 pub(super) struct Table {
+    pub optional: bool,
     pub map: Option<String>,
     pub origin: Option<String>,
     pub width: usize,
@@ -19,7 +20,7 @@ pub(super) struct Table {
 fn zero(e: &Expr) -> bool {
     matches!(e,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
 }
-fn condition(e: &Expr) -> Option<&str> {
+pub(super) fn condition(e: &Expr) -> Option<&str> {
     let size = match e {
         Expr::Compare(c)
             if matches!(c.ops.as_slice(), [ast::CmpOp::Gt | ast::CmpOp::NotEq])
@@ -177,7 +178,7 @@ impl Compiler<'_> {
             return None;
         };
         let rows = ident(arg)?;
-        if (!is_tid(tid) && ident(tid) != Some(slot))
+        if ((self.expanded || !is_tid(tid)) && ident(tid) != Some(slot))
             || !call.keywords.is_empty()
             || self.arrays.get(rows) != Some(&"i32")
             || self.ranks.get(rows) != Some(&1)
@@ -411,12 +412,18 @@ impl Compiler<'_> {
         } else {
             (1, index)
         };
-        let mut entry = Table { map, width, origin };
+        let mut entry = Table {
+            map,
+            width,
+            origin,
+            optional: self.guarded_lengths.get(name).copied().unwrap_or(0) > 0,
+        };
         if let Some(prior) = self.tables.get(name) {
             if prior.map != entry.map || prior.origin != entry.origin {
                 return Err("cannot mix row mappings in a table".into());
             }
             entry.width = entry.width.max(prior.width);
+            entry.optional &= prior.optional;
         }
         self.tables.insert(name.into(), entry);
         if write {

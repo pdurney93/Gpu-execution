@@ -680,7 +680,71 @@ def fv2_reconstruction():
         flux=data(np.column_stack((h,-.25*h,h*.5)),wp.vec3d)
         launch(recon.limit_faces,count,flux,data(np.linspace(.2,.8,n)),active,nx-1,ny,0,rows)
         output[f"limited_{scenario}"]=flux.numpy()
+        from floodwarp.hancock_tiles import CPU_BATCH
+        ctrl=np.zeros(20 if scenario==1 else 18)
+        ctrl[2]=.02
+        ctrl[17]=10.
+        state=data(ctrl)
+        out=wp.zeros(n,dtype=wp.vec3d,device=dev)
+        inv_mid=zeros(n)
+        fallback=wp.zeros(n,dtype=wp.uint8,device=dev)
+        threads=(count+CPU_BATCH-1)//CPU_BATCH if wp.get_device(dev).is_cpu else count
+        launch(midpoint.adaptive_predict,threads,q,out,inv,inv_mid,sx,sy,active,fallback,state,
+               wp.float64(1.25),wp.float64(.875),wp.float64(9.81),eps,wp.float64(.45),flags,bed,nx,ny,tx,ty,metrics,rows)
+        assert np.any(out.numpy()) and np.any(inv_mid.numpy())
+        for label,field in (("midpoint",out),("reciprocal",inv_mid),("fallback",fallback),("cfl",state),("x",sx),("y",sy)):
+            output[f"adaptive_{scenario}_{label}"]=field.numpy().copy()
 fv2_reconstruction()
+
+def fv2_sources():
+    from floodwarp import fv2_kernels as forcing
+    from floodwarp.hancock_tiles import CPU_BATCH
+    n=513
+    i=np.arange(n)
+    h=.3+.02*np.sin(i)
+    h[::19]=0.
+    water=np.column_stack((h,.15*h,-.2*h))
+    active=data((i%17!=1).astype(np.int32),wp.int32)
+    g=wp.float64(9.81)
+    dry=wp.float64(1.e-6)
+    for packed in (0,1):
+        items=np.flatnonzero(i%4!=3)[::-1] if packed else np.empty(0)
+        rows=data(items.astype(np.int32),wp.int32)
+        count=rows.size or n
+        threads=(count+CPU_BATCH-1)//CPU_BATCH if wp.get_device(dev).is_cpu else count
+        for ranged in (0,1):
+            q=data(water.copy(),wp.vec3d)
+            start=wp.zeros(n,dtype=wp.vec3d,device=dev)
+            inv=zeros(n)
+            flags=wp.zeros(n if packed else 0,dtype=wp.int32,device=dev)
+            amounts=wp.zeros(n*(packed+1),dtype=wp.vec2d,device=dev)
+            initial=.002+i*1.e-7
+            soil=data(initial.copy())
+            fields=[active,data(np.full(n,.025)),soil,data(np.full(n,.012)),data(np.full(n,1.25)),
+                    data(np.full(n,.001)),data(np.full(n,.002)),data(np.full(n,.04)),
+                    data(np.full(n,.0005)),amounts]
+            sums,maximum=zeros(n),zeros(n)
+            a=np.zeros(18)
+            a[[2,9,11,17]]=[.075,.001,.0002,.25]
+            ctrl=data(a)
+            prefix=[q,start,inv,flags,*fields]
+            common=[ctrl,g,dry,0]
+            if ranged:
+                launch(forcing.begin_sources,threads,*prefix,*common,rows)
+                launch(forcing.end_sources,threads,q,start,*fields,sums,maximum,*common,0,rows)
+            else:
+                end=wp.zeros_like(q)
+                launch(forcing.split_sources,count,q,start,end,inv,flags,*fields,sums,maximum,*common,0,0,0,rows)
+                wp.copy(dest=end,src=start)
+                launch(forcing.split_sources,count,q,start,end,inv,flags,*fields,sums,maximum,*common,0,0,2,rows)
+            assert np.any(sums.numpy()>0) and np.any(soil.numpy()>initial)
+            np.testing.assert_allclose(q.numpy()[:,0]+soil.numpy()-initial,h+sums.numpy(),rtol=0.,atol=2.e-16)
+            if packed:
+                assert np.any(amounts.numpy()[n:,1])
+                np.testing.assert_array_equal(q.numpy()[3::4],water[3::4])
+            for name,field in (("start",start),("q",q),("inverse",inv),("soil",soil),("sums",sums),("max",maximum),("amounts",amounts)):
+                output[f"fv2_source_{packed}_{ranged}_{name}"]=field.numpy().copy()
+fv2_sources()
 
 from richardswarp import _heat_tvd as heat, _heat_geometry as thermal
 from richardswarp._transport_core.transport import adjoint as transport

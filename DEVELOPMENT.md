@@ -727,3 +727,21 @@ and face limiter now run alongside slope and inverse reconstruction.
 All 46 arrays in three dense, packed and mixed predictor cases matched
 Warp CPU exactly on Rust CPU. Lavapipe maximum absolute error was
 5.56e-17. This exercises midpoint prediction and limiting in isolation.
+
+### Batched schedules after f11f572
+
+Normalize an explicit partition into one invocation per logical item.
+Check the selected typed overload, CPU chunk and clipped end, device
+unit stride, active-row map, worker count and optional second block
+extent. Invalid launches failed before writes in CPU and software
+Vulkan integration tests. Reassigned helper inputs and constants use
+typed registers across compile-time and runtime conditionals.
+
+All three original Hancock predictor variants now run. The adaptive
+case differed from Warp CPU by at most 5.56e-17 on lavapipe. Also ran
+the original split and ranged source passes with Manning drag,
+rainfall, infiltration, inactive cells and optional second-stage
+receipts. Dense and reversed packed layouts included an incomplete
+batch on 513 cells. The source fields agreed exactly on Rust CPU and
+within 4.34e-19 on lavapipe. Depth plus soil storage balanced supply
+to 2e-16 per cell. These runs do not yet advance the complete FV2 model.
