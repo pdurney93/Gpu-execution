@@ -42,6 +42,9 @@ fn uses_type(tokens: Tokens, scalar: &str) -> bool {
     }
     false
 }
+fn is_empty_argument(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("empty")
+}
 fn is_shaped(a: &&syn::Attribute) -> bool {
     a.path().is_ident("independent") || a.path().is_ident("covers")
 }
@@ -147,7 +150,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
             let mut segments = None;
-            let mut ordered_target = false;
+            let mut ordered_target = None;
             let mut optional = false;
             let mut condition = None;
             let mut vector = None;
@@ -169,7 +172,14 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
                 }
-                ordered_target |= attr.path().is_ident("ordered_target");
+                if attr.path().is_ident("ordered_target") {
+                    let rank = if matches!(attr.meta, syn::Meta::Path(_)) {
+                        1
+                    } else {
+                        attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?
+                    };
+                    ordered_target = Some(rank);
+                }
                 optional |= attr.path().is_ident("optional");
                 if attr.path().is_ident("required_if") {
                     condition = Some(attr.parse_args::<syn::Expr>()?);
@@ -227,7 +237,9 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         #rows.validate_indices(__gpu_device,entries,#ident.len(),#unique)?;
                     }
                 });
-            } else if ordered_target {
+            } else if p.attrs.iter().any(is_empty_argument) {
+                checks.push(quote! {#ident.check(__gpu_device,0,true,stringify!(#ident))?;});
+            } else if let Some(rank) = ordered_target {
                 if !ordered || mutability.is_none() {
                     return Err(Error::new_spanned(
                         ty,
@@ -236,7 +248,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 }
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    #ident.dimensions(1,&__gpu_shape)?;
+                    #ident.dimensions(#rank,&__gpu_shape)?;
                 });
             } else if full_grid {
                 checks.push(quote! {
@@ -305,13 +317,23 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             }) = mapped
             {
                 let unique = mutability.is_some();
+                let mut required = quote!(true);
+                if let Some(test) = condition {
+                    if unique {
+                        return Err(Error::new_spanned(
+                            ty,
+                            "conditional row inputs must be read-only",
+                        ));
+                    }
+                    required = quote!(#test);
+                }
                 checks.push(quote!{
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    if !(#optional && #ident.is_empty()) {
+                    if (#required) && !(#optional && #ident.is_empty()) {
                         let shape=#ident.dimensions(#rank,&__gpu_shape)?;
                         if shape.len()==2 && shape[1]<#index{return Err("row table is too narrow".into());}
                         if #buffer.is_empty() {
-                            if shape[0]<__gpu_n{return Err("too few dense rows".into());}
+                            if shape[0]<__gpu_n{return Err(concat!("too few dense rows for ",stringify!(#ident)).into());}
                         }else{
                             #buffer.validate_indices(__gpu_device,__gpu_n,shape[0],#unique)?;
                         }
@@ -407,6 +429,12 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut length = None;
             let mut dimension = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("index_limit") {
+                    let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<i32>()?;
+                    checks.push(quote!{
+                        if #ident<0 || #ident>=#n {return Err(concat!("vector selector out of range for ",stringify!(#ident)).into());}
+                    });
+                }
                 if attr.path().is_ident("positive") {
                     checks.push(
                         quote!(if #ident<=0{return Err("range stride must be positive".into());}),

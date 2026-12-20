@@ -194,12 +194,93 @@ def collect_nonnegative(keys:wp.array(dtype=int),counter:wp.array(dtype=int),eve
     if keys[i]>=0:
         index=wp.atomic_add(counter,0,1)
         even[index]=wp.vec2i(keys[i],i)
+@wp.func
+def mapped_item(worker:int,work:wp.array(dtype=int)):
+    if work.shape[0]>0:
+        return work[worker]
+    return worker
+
+@wp.func
+def coefficient(k:int,flags:wp.array(dtype=int),mode:int,scale:int=3,offset:int=-1):
+    val=k
+    if mode==2:
+        val=flags[k]
+    return val*scale+offset
+
+@wp.kernel
+def choose_schedule(work:wp.array(dtype=int),tiles:wp.array(dtype=int),flags:wp.array(dtype=int),mode:int,out:wp.array(dtype=int)):
+    worker=wp.tid()
+    k=worker
+    if tiles.shape[0]>0:
+        k=tiles[worker]+1
+    else:
+        k=mapped_item(worker,work)
+    value=coefficient(k,flags,mode,offset=1)
+    wp.atomic_add(out,k,value)
+
+@wp.func
+def read_velocity(state:wp.vec3d,axis:int):
+    return state[axis+1]
+@wp.kernel
+def histogram(gate:wp.array(dtype=int),bins:wp.array(dtype=int),data:wp.array(dtype=wp.vec3d),axis:int,counts:wp.array3d(dtype=wp.float64),old:wp.array(dtype=wp.float64)):
+    if gate[0]!=0:
+        return
+    i=wp.tid()
+    velocity=read_velocity(data[i],axis)
+    old[i]=wp.atomic_add(counts,i%2,bins[i],axis,velocity)
+
+values3=wp.array([[0.,1.,2.],[0.,3.,4.],[0.,5.,6.]],dtype=wp.vec3d)
+acc=wp.zeros((2,2,2),dtype=wp.float64)
+old=wp.zeros(3,dtype=wp.float64)
+bin_ids=wp.array([0,1,0],dtype=wp.int32)
+enable=wp.zeros(1,dtype=wp.int32)
+for axis in [0,1]:
+    wp.launch(histogram,3,inputs=[enable,bin_ids,values3,axis,acc,old])
+    np.testing.assert_array_equal(old.numpy(),[0.,0.,axis+1.])
+np.testing.assert_array_equal(acc.numpy(),[[[6.,8.],[0.,0.]],[[0.,0.],[3.,4.]]])
+for bad_axis in [-1,2]:
+    try:
+        wp.launch(histogram,3,inputs=[enable,bin_ids,values3,bad_axis,acc,old])
+    except ValueError as error:
+        assert "vector selector" in str(error)
+    else:
+        raise AssertionError("unsafe lane selector")
+try:
+    wp.launch(histogram,3,inputs=[enable,wp.array([2,1,0],dtype=wp.int32),values3,0,acc,old])
+except ValueError as error:
+    assert "ordered atomic index" in str(error)
+else:
+    raise AssertionError("out of bounds column aliased the next row")
+
+assert choose_schedule.requires_empty=="tiles"
+assert choose_schedule.execution_mode=="ordered"
+none=wp.zeros(0,dtype=wp.int32)
+pair=wp.array([2,0],dtype=wp.int32)
+sums=wp.zeros(3,dtype=wp.int32)
+wp.launch(choose_schedule,2,inputs=[pair,none,none,1,sums])
+np.testing.assert_array_equal(sums.numpy(),[1,0,7])
+for inputs in [[pair,pair,none,1,sums],[pair,none,none,2,sums],[none,none,none,2,sums]]:
+    try:
+        wp.launch(choose_schedule,2,inputs=inputs)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid schedule or conditional input was accepted")
+np.testing.assert_array_equal(sums.numpy(),[1,0,7])
+wp.launch(choose_schedule,2,inputs=[none,none,pair,2,sums])
+np.testing.assert_array_equal(sums.numpy(),[8,1,7])
 assert collect_nonnegative.execution_mode=="ordered"
 assert reservations.execution_mode=="ordered"
 assert norm.execution_mode=="standard"
 keys=wp.array([1,0,-1,1,0,2,0,2],dtype=wp.int32)
 counter=wp.zeros(1,dtype=wp.int32)
+assert wp.types.vector(2,wp.int32) is wp.vec2i
+assert wp.vec2i._wp_scalar_type_ is wp.int32 and wp.vec2i._length_==2
+assert np.dtype(wp.vec2i)==np.dtype((np.int32,(2,)))
+np.testing.assert_array_equal(wp.vec3d(.125),[.125,.125,.125])
+np.testing.assert_array_equal(wp.vec2i(42,8),[42,8])
 recorded_ids=wp.zeros(7,dtype=wp.vec2i)
+assert recorded_ids.shape+recorded_ids.dtype._shape_==recorded_ids.numpy().shape
 wp.launch(collect_nonnegative,8,inputs=[keys,counter,recorded_ids])
 np.testing.assert_array_equal(recorded_ids.numpy(),[[1,0],[0,1],[1,3],[0,4],[2,5],[0,6],[2,7]])
 assert int(counter.numpy()[0])==7

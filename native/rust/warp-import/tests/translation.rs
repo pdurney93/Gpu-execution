@@ -502,3 +502,38 @@ def bump(a:wp.array(dtype=wp.vec3d),bound:int):
     let modified = source.replace("value=a[i]", "bound+=1\n    value=a[i]");
     assert!(translate(&modified, "bump").is_err());
 }
+
+#[test]
+fn helper_defaults_use_literal_types_and_consume_all_actuals() {
+    let template = r#"
+import warp as wp
+@wp.func
+def offset(x:int,n:int=2,factor:int=-3):
+    return (x+n)*factor
+@wp.kernel
+def evaluate(output:wp.array(dtype=int)):
+    i=wp.tid()
+    output[i]=offset(i,factor=5)
+"#;
+    let generated = translate(template, "evaluate").unwrap().rust;
+    assert!(generated.contains("2i32") && generated.contains("5i32"));
+    for invalid in [
+        "offset(i,other=2)",
+        "offset(i,x=3)",
+        "offset(i,2,n=3)",
+        "offset(i,factor=4.5)",
+        "offset(n=1)",
+    ] {
+        assert!(
+            translate(&template.replace("offset(i,factor=5)", invalid), "evaluate").is_err(),
+            "{invalid}"
+        );
+    }
+    for expr in ["i", "read_default()", "2.0", "True"] {
+        assert!(translate(
+            &template.replace("n:int=2", &format!("n:int={expr}")),
+            "evaluate"
+        )
+        .is_err());
+    }
+}

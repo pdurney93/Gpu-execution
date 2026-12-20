@@ -170,6 +170,27 @@ enum Operand<'a> {
     Structure(String, &'a ast::StmtClassDef),
 }
 
+fn literal_default(value: &Expr) -> bool {
+    match value {
+        Expr::Constant(c) => matches!(
+            c.value,
+            Constant::Bool(_) | Constant::Float(_) | Constant::Int(_)
+        ),
+        Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => {
+            integer(value).is_some() || decimal(value).is_some()
+        }
+        Expr::Call(c)
+            if matches!(
+                warp(&c.func),
+                Some("float64" | "float32" | "int32" | "int64")
+            ) && c.keywords.is_empty() =>
+        {
+            matches!(c.args.as_slice(),[x] if integer(x).is_some()||decimal(x).is_some())
+        }
+        _ => false,
+    }
+}
+
 impl Operand<'_> {
     fn matches(&self, annotation: &Expr, alias: Option<Ty>, scope: &Symbols<'_>) -> bool {
         match self {
@@ -212,6 +233,7 @@ impl<'a> Compiler<'a> {
             vectors,
             uniform,
             guarded_lengths,
+            index_limits,
             extended,
             required_lengths,
             ordered_targets,
@@ -326,18 +348,21 @@ impl<'a> Compiler<'a> {
             return Err("recursive or excessively nested helper call".into());
         }
         let mut inputs = Vec::new();
+        let mut actuals = Vec::new();
         for arg in &call.args {
+            actuals.push(arg);
             inputs.push(self.operand(arg)?);
         }
         for kw in &call.keywords {
             if kw.arg.is_none() {
                 return Err("keyword expansion is unsupported".into());
             }
+            actuals.push(&kw.value);
             inputs.push(self.operand(&kw.value)?);
         }
         let mut selected = None;
         'overloads: for f in candidates {
-            if f.args.args.len() != inputs.len()
+            if f.args.args.len() < inputs.len()
                 || !f.args.posonlyargs.is_empty()
                 || !f.args.kwonlyargs.is_empty()
                 || f.args.kwarg.is_some()
@@ -348,6 +373,7 @@ impl<'a> Compiler<'a> {
             // Bind each formal to one source position without reordering
             // argument evaluation. Repeated and unknown names fail the match.
             let mut positions = Vec::new();
+            let mut defaults = Vec::new();
             for (index, arg) in f.args.args.iter().enumerate() {
                 let mut pos = index;
                 if index >= call.args.len() {
@@ -357,11 +383,34 @@ impl<'a> Compiler<'a> {
                             found = Some(call.args.len() + i);
                         }
                     }
-                    let Some(i) = found else { continue 'overloads };
-                    pos = i;
+                    if let Some(i) = found {
+                        pos = i;
+                    } else if let Some(value) = arg.default.as_deref() {
+                        // Never evaluate a Python default, or resolve a name in the caller.
+                        // Only closed scalar literals are safe to bind at compile time.
+                        if !literal_default(value) {
+                            continue 'overloads;
+                        }
+                        let mut literals = Compiler {
+                            symbols: Some(scope),
+                            alias: self.alias,
+                            ..Default::default()
+                        };
+                        let Ok((expression, ty)) = literals.expr(value) else {
+                            continue 'overloads;
+                        };
+                        pos = inputs.len() + defaults.len();
+                        defaults.push((value, Operand::Scalar(expression, ty, None)));
+                    } else {
+                        continue 'overloads;
+                    }
                 }
                 positions.push(pos);
-                let operand = &inputs[pos];
+                let operand = if pos < inputs.len() {
+                    &inputs[pos]
+                } else {
+                    &defaults[pos - inputs.len()].1
+                };
                 let Some(a) = &arg.def.annotation else {
                     continue 'overloads;
                 };
@@ -369,14 +418,21 @@ impl<'a> Compiler<'a> {
                     continue 'overloads;
                 }
             }
+            if positions.len() != inputs.len() + defaults.len() {
+                continue;
+            }
             if selected.is_some() {
                 return Err(format!("ambiguous overload of {name}"));
             }
-            selected = Some((*f, positions));
+            selected = Some((*f, positions, defaults));
         }
-        let Some((f, positions)) = selected else {
+        let Some((f, positions, defaults)) = selected else {
             return Err(format!("no matching typed overload of {name}"));
         };
+        for (actual, value) in defaults {
+            actuals.push(actual);
+            inputs.push(value);
+        }
         if let Some(d) = intrinsics::declaration(f) {
             if projection.is_some() || procedure || !outputs.is_empty() {
                 return Err("native intrinsics require scalar results".into());
@@ -431,11 +487,7 @@ impl<'a> Compiler<'a> {
                         block.push_str(&format!("let mut v_{key}=0i32;v_{key}=argument_{i};\n"));
                         continue;
                     }
-                    let actual = if i < call.args.len() {
-                        &call.args[i]
-                    } else {
-                        &call.keywords[i - call.args.len()].value
-                    };
+                    let actual = actuals[i];
                     if let Some(rows) = self.row_source(actual) {
                         inner.row_aliases.insert(key.into(), rows);
                     }

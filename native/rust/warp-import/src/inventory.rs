@@ -111,6 +111,7 @@ struct Inventory<'a> {
     status: BTreeMap<usize, Option<String>>,
     stamps: BTreeMap<usize, String>,
     ordered: std::collections::BTreeSet<usize>,
+    empty: BTreeMap<usize, String>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
     imports: BTreeMap<String, Vec<String>>,
@@ -238,6 +239,10 @@ impl Visitor for Inventory<'_> {
                     };
                     add(&mut self.counts, mode);
                     self.items[id]["execution_mode"] = json!(mode);
+                    if let Some(arg) = self.empty.remove(&line) {
+                        add(&mut self.counts, "requires_empty");
+                        self.items[id]["requires_empty"] = json!(arg);
+                    }
                 }
                 let issue = match finding {
                     Some(issue) => issue,
@@ -385,6 +390,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                 inv.status.clear();
                 inv.stamps.clear();
                 inv.ordered.clear();
+                inv.empty.clear();
                 if source.contains("kernel") {
                     let report = audit_path(file, source, alias.as_deref())?;
                     for dep in &report.dependencies {
@@ -397,6 +403,9 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                     }
                     for f in report.findings {
                         if let Ok(t) = &f.result {
+                            if let Some(key) = &t.requires_empty {
+                                inv.empty.insert(f.line, key.clone());
+                            }
                             if t.ordered {
                                 inv.ordered.insert(f.line);
                             }

@@ -58,6 +58,7 @@ fn main() {
     let mut registry = String::new();
     let mut stamps = String::new();
     let mut ordered = String::new();
+    let mut empty = String::new();
     let mut dispatch = String::new();
     let mut parameters = String::new();
     let mut tiles = String::new();
@@ -72,6 +73,9 @@ fn main() {
         .unwrap();
         if kernel.ordered {
             writeln!(ordered, "{id}=>\"ordered\",").unwrap();
+        }
+        if let Some(key) = &kernel.requires_empty {
+            writeln!(empty, "{id}=>Some({key:?}),").unwrap();
         }
         let rank = kernel.rank;
         let count = kernel.arity;
@@ -195,6 +199,8 @@ fn main() {
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
             match (id,name) {{ {parameters} _=>None }}
         }}
+        #[allow(clippy::match_single_binding)]
+        fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }} }}
         #[allow(clippy::match_single_binding)]
         fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]

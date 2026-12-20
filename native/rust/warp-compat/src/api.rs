@@ -149,6 +149,60 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
     result
 }
 
+/// Warp's device shape excludes component axes. Host checkpoint readers
+/// use dtype._shape_ to recover those axes. NumPy reads the dtype property.
+#[pyclass(frozen, module = "warp")]
+struct VectorType {
+    name: String,
+    width: usize,
+    #[pyo3(get)]
+    dtype: Py<PyAny>,
+}
+#[pymethods]
+impl VectorType {
+    #[getter]
+    fn _shape_(&self) -> (usize,) {
+        (self.width,)
+    }
+    #[getter]
+    fn _length_(&self) -> usize {
+        self.width
+    }
+    #[getter]
+    fn _wp_scalar_type_<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        self.dtype.bind(py).getattr("base")?.getattr("type")
+    }
+    #[getter]
+    fn itemsize(&self, py: Python<'_>) -> PyResult<usize> {
+        self.dtype.bind(py).getattr("itemsize")?.extract()
+    }
+    #[getter]
+    fn __name__(&self) -> &str {
+        &self.name
+    }
+    fn __repr__(&self) -> String {
+        format!("warp.{}", self.name)
+    }
+    #[pyo3(signature=(*args))]
+    fn __call__<'py>(
+        &self,
+        py: Python<'py>,
+        args: &Bound<'py, PyTuple>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let base = self._wp_scalar_type_(py)?;
+        let np = py.import("numpy")?;
+        match args.len() {
+            0 => np.getattr("zeros")?.call1((self.width, base)),
+            1 => np
+                .getattr("full")?
+                .call1((self.width, args.get_item(0)?, base)),
+            n if n == self.width => np.getattr("array")?.call1((args, base)),
+            _ => Err(value_error(
+                "expected a scalar or one value per vector component",
+            )),
+        }
+    }
+}
 #[pyfunction]
 fn vector<'py>(
     py: Python<'py>,
@@ -158,9 +212,15 @@ fn vector<'py>(
     if length == 0 {
         return Err(value_error("vector length must be positive"));
     }
-    py.import("numpy")?
+    let spec = py
+        .import("numpy")?
         .getattr("dtype")?
-        .call1(((dtype, (length,)),))
+        .call1(((dtype, (length,)),))?;
+    let key = dtype_name(py, Some(&spec))?;
+    if warp_import::vector(&key).is_some() {
+        return py.import("warp")?.getattr(key.as_str());
+    }
+    Ok(spec)
 }
 
 #[pyfunction]
@@ -338,14 +398,17 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     ] {
         m.add(name, np.getattr(name)?)?;
     }
-    // Subarray descriptors support declarations only. Unsupported vector
-    // allocation and launch still raise explicit errors.
+    // Register a canonical descriptor for each supported vector type.
     for (suffix, dtype) in [("f", "float32"), ("d", "float64"), ("i", "int32")] {
         for width in 2..=4 {
             let name = format!("vec{width}{suffix}");
             m.add(
                 name.as_str(),
-                np.getattr("dtype")?.call1(((dtype, (width,)),))?,
+                VectorType {
+                    name: name.clone(),
+                    width,
+                    dtype: np.getattr("dtype")?.call1(((dtype, (width,)),))?.unbind(),
+                },
             )?;
         }
     }

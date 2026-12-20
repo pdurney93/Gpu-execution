@@ -86,6 +86,7 @@ fn wrapper_args(args: &[Argument]) -> (String, String) {
 pub struct Translation {
     /// Logical invocations execute in increasing order to preserve atomic results.
     pub ordered: bool,
+    pub requires_empty: Option<String>,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
     pub generic: Option<usize>,
@@ -418,6 +419,7 @@ struct Compiler<'a> {
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
     positive: HashSet<String>,
+    index_limits: HashMap<String, usize>,
     clamped: HashMap<String, usize>,
     ones: HashSet<String>,
     tables: HashMap<String, rows::Table>,
@@ -519,11 +521,17 @@ impl Compiler<'_> {
         };
         match alternative.precisions(f) {
             Ok(t) => Ok(t),
-            Err(error) if !alternative.ordered_targets.is_empty() => Err(format!(
-                "{} (ordered translation at {} also failed with {error})",
-                primary.unwrap_err(),
-                alternative.line
-            )),
+            Err(error)
+                if !alternative.ordered_targets.is_empty()
+                    || (primary.as_ref().err() != Some(&error)
+                        && !error.starts_with("ordered execution requires")) =>
+            {
+                Err(format!(
+                    "{} (ordered translation at {} also failed with {error})",
+                    primary.unwrap_err(),
+                    alternative.line
+                ))
+            }
             Err(_) => primary,
         }
     }
@@ -585,14 +593,39 @@ impl Compiler<'_> {
             return Err("expected a plain typed kernel signature".into());
         }
         let mut stmts = symbols::without_doc(&f.body);
-        if let Some(Stmt::Assign(tid))=stmts.first().filter(|s| matches!(s,Stmt::Assign(a) if a.targets.len()==1 && is_tid(&a.value) && !matches!(a.targets[0],Expr::Subscript(_)))) {
-            self.line=self.lines.unwrap().line(tid);
+        // Pure thread-index binding can follow one or more uniform
+        // rejection gates. Keep the gates before all work and map loads.
+        let mut skip = 0;
+        while let Some(Stmt::If(guard)) = stmts.get(skip) {
+            if !guard.orelse.is_empty()
+                || !matches!(guard.body.as_slice(),[Stmt::Return(r)] if r.value.is_none())
+            {
+                break;
+            }
+            skip += 1;
+        }
+        let mut guards = &stmts[..0];
+        let binding = match stmts.get(skip) {
+            Some(Stmt::Assign(a))
+                if a.targets.len() == 1
+                    && is_tid(&a.value)
+                    && !matches!(a.targets[0], Expr::Subscript(_)) =>
+            {
+                Some(a)
+            }
+            _ => None,
+        };
+        if let Some(tid) = binding {
+            guards = &stmts[..skip];
+            self.line = self.lines.unwrap().line(tid);
             for e in items(&tid.targets[0]) {
-                let id=checked_name(ident(e).ok_or("expected thread index name")?)?.to_string();
-                if self.locals.insert(id.clone(),"i32").is_some() {return Err("repeated thread index".into());}
+                let id = checked_name(ident(e).ok_or("expected thread index name")?)?.to_string();
+                if self.locals.insert(id.clone(), "i32").is_some() {
+                    return Err("repeated thread index".into());
+                }
                 self.indices.push(id);
             }
-            stmts=&stmts[1..];
+            stmts = &stmts[skip + 1..];
         } else {
             // A 1D kernel may use wp.tid() directly inside an expression.
             self.indices.push("__gpu_inline".into());
@@ -618,7 +651,7 @@ impl Compiler<'_> {
                 .ok_or("expected a typed argument")?;
             if let Some(key) = qualified(annotation) {
                 if let Some((class, scope)) = self.module().structure(&key) {
-                    arguments.extend(self.flatten(position, &id, class, scope, stmts)?);
+                    arguments.extend(self.flatten(position, &id, class, scope, &f.body)?);
                     continue;
                 }
             }
@@ -629,7 +662,23 @@ impl Compiler<'_> {
             }
             arguments.push(input);
         }
-        let span = self.span(stmts);
+        let mut requires_empty = None;
+        let selected = self.empty_schedule(stmts);
+        if let Some((arg, subset)) = &selected {
+            requires_empty = Some(arg.clone());
+            stmts = subset;
+        }
+        let mut gate = None;
+        let span = if let [Stmt::If(outer)] = stmts {
+            if self.ordered && outer.orelse.is_empty() {
+                gate = Some(outer.test.as_ref());
+                self.span(&outer.body)
+            } else {
+                None
+            }
+        } else {
+            self.span(stmts)
+        };
         if let Some(plan) = &span {
             plan.validate()?;
             self.expanded = true;
@@ -655,9 +704,17 @@ impl Compiler<'_> {
             }
         }
         self.local_return = self.ordered;
-        let mut prelude = String::new();
+        let mut prelude = self.statements(guards)?;
+        let mut prelude_exit = !guards.is_empty() || gate.is_some();
         if let Some(plan) = &span {
-            prelude = self.statements(plan.prefix)?;
+            if let Some(test) = gate {
+                let (predicate, t) = self.expr(test)?;
+                if t != "bool" {
+                    return Err("expected a boolean scheduling condition".into());
+                }
+                prelude.push_str(&format!("if !({predicate}){{__gpu_done0 = true;}}\n"));
+            }
+            prelude.push_str(&self.statements(plan.prefix)?);
         }
         // A uniform early exit can precede the optional active-index lookup.
         // Evaluate it before touching a potentially empty map.
@@ -665,11 +722,13 @@ impl Compiler<'_> {
             if !guard.orelse.is_empty() || !matches!(guard.body.as_slice(), [Stmt::Return(_)]) {
                 break;
             }
+            prelude_exit = true;
             prelude.push_str(&self.statements(&stmts[..1])?);
             stmts = &stmts[1..];
         }
+        let mut mapping = String::new();
         if let Some((alias, consumed)) = self.optional_rows(stmts) {
-            prelude.push_str(&alias);
+            mapping = alias;
             stmts = &stmts[consumed..];
         }
         if let Some(plan) = &span {
@@ -688,9 +747,10 @@ impl Compiler<'_> {
             body.push_str("let mut __gpu_done0=false;\n");
         }
         body.push_str(&prelude);
-        if self.ordered && prelude.contains("__gpu_done0 = true;") {
-            body.push_str(&format!("if !__gpu_done0 {{ {code} }}\n"));
+        if self.ordered && prelude_exit {
+            body.push_str(&format!("if !__gpu_done0 {{ {mapping}{code} }}\n"));
         } else {
+            body.push_str(&mapping);
             body.push_str(&code);
         }
         for (key, axis) in &self.axes {
@@ -716,6 +776,17 @@ impl Compiler<'_> {
         for arg in &mut arguments {
             arg.writable = self.writes.contains(&arg.name);
             let reduction = self.reductions.contains_key(&arg.name);
+            if requires_empty.as_ref() == Some(&arg.name) {
+                if arg.writable
+                    || self.indexed.contains(&arg.name)
+                    || self.slots.contains_key(&arg.name)
+                {
+                    return Err("empty schedule must be unused in the alternative mapping".into());
+                }
+                arg.layout = Layout::Optional;
+                signature.push(format!("#[empty] v_{}: &[i32]", arg.name));
+                continue;
+            }
             if self.ordered_targets.contains(&arg.name) {
                 if self.constant_writes.contains(&arg.name)
                     || self.packed.contains_key(&arg.name)
@@ -727,9 +798,10 @@ impl Compiler<'_> {
                     return Err("ordered atomic target cannot have other mappings".into());
                 }
                 let required = self.required_lengths.get(&arg.name).copied().unwrap_or(0);
-                arg.layout = Layout::Shaped { rank: 1 };
+                let rank = self.ranks[&arg.name];
+                arg.layout = Layout::Shaped { rank };
                 signature.push(format!(
-                    "#[ordered_target] #[minimum({required})] v_{}: &mut [{}]",
+                    "#[ordered_target({rank})] #[minimum({required})] v_{}: &mut [{}]",
                     arg.name, arg.ty
                 ));
                 continue;
@@ -902,7 +974,15 @@ impl Compiler<'_> {
                     if self.writes.contains(rows) {
                         return Err("a row map must be immutable".into());
                     }
-                    let extra = if table.optional { "#[optional] " } else { "" };
+                    let mut extra = String::new();
+                    if table.optional {
+                        extra.push_str("#[optional] ");
+                    }
+                    if !arg.writable && !self.neighbours.contains(&arg.name) {
+                        if let Some(predicate) = &table.required_if {
+                            extra.push_str(&format!("#[required_if({predicate})] "));
+                        }
+                    }
                     format!("{extra}#[row_map(v_{rows},{ndim},{width})] ")
                 } else {
                     format!("#[table({width})] ")
@@ -985,7 +1065,11 @@ impl Compiler<'_> {
                 } else {
                     String::new()
                 };
-                signature.push(format!("{prefix}{uniform}v_{}: {ty}", arg.name));
+                let mut checks = prefix;
+                if let Some(n) = self.index_limits.get(&arg.name) {
+                    checks.push_str(&format!("#[index_limit({n})] "));
+                }
+                signature.push(format!("{checks}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
         }
@@ -1071,6 +1155,7 @@ impl Compiler<'_> {
         }
         Ok(Translation {
             ordered: self.ordered,
+            requires_empty,
             tile_width,
             generic: self.generic,
             float32: None,

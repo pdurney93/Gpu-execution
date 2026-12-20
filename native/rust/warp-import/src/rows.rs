@@ -12,6 +12,7 @@ pub(super) struct ColumnTable {
 #[derive(Clone)]
 pub(super) struct Table {
     pub optional: bool,
+    pub required_if: Option<String>,
     pub map: Option<String>,
     pub origin: Option<String>,
     pub width: usize,
@@ -413,6 +414,7 @@ impl Compiler<'_> {
             (1, index)
         };
         let mut entry = Table {
+            required_if: self.branch.clone(),
             map,
             width,
             origin,
@@ -424,11 +426,56 @@ impl Compiler<'_> {
             }
             entry.width = entry.width.max(prior.width);
             entry.optional &= prior.optional;
+            if entry.required_if != prior.required_if {
+                entry.required_if = None;
+            }
         }
         self.tables.insert(name.into(), entry);
         if write {
             self.writes.insert(name.into());
         }
         Ok(Some(format!("v_{name}[({offset}) as usize]")))
+    }
+}
+
+// Some kernels multiplex a separate schedule and a dense/packed map.
+// Compile the latter only when the first selector is empty. Emit that
+// constraint in the launcher, registry identity and inventory.
+impl Compiler<'_> {
+    pub(super) fn empty_schedule(&self, stmts: &[Stmt]) -> Option<(String, Vec<Stmt>)> {
+        if !self.ordered {
+            return None;
+        }
+        let [Stmt::Assign(initial), Stmt::If(branch), rest @ ..] = stmts else {
+            return None;
+        };
+        let [worker] = self.indices.as_slice() else {
+            return None;
+        };
+        let [local] = initial.targets.as_slice() else {
+            return None;
+        };
+        let id = ident(local)?;
+        if ident(&initial.value) != Some(worker) || self.params.contains(id) || id == worker {
+            return None;
+        }
+        let mask = condition(&branch.test)?;
+        if self.ranks.get(mask) != Some(&1)
+            || self.arrays.get(mask) != Some(&"i32")
+            || self.vectors.contains_key(mask)
+        {
+            return None;
+        }
+        let Stmt::Assign(first) = branch.orelse.first()? else {
+            return None;
+        };
+        if !matches!(first.targets.as_slice(),[name] if ident(name)==Some(id))
+            || self.mapped_index(&first.value, worker)? == mask
+        {
+            return None;
+        }
+        let mut subset = branch.orelse.clone();
+        subset.extend_from_slice(rest);
+        Some((mask.into(), subset))
     }
 }

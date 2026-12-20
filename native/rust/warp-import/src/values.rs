@@ -253,10 +253,30 @@ impl Compiler<'_> {
             other => (other, 0),
         };
         let key = ident(variable).ok_or("expected bounded component")?;
-        let n = *self
-            .fixed
-            .get(key)
-            .ok_or("expected constant component or bounded loop index")?;
+        // Constants propagate through immutable helper parameters. A
+        // launch scalar can instead be checked once in the host wrapper.
+        let n = if let Some(&bound) = self.fixed.get(key) {
+            bound
+        } else if let Some(literal) = self.constant_index(variable) {
+            let lane = literal.checked_add(offset).ok_or("lane overflow")?;
+            if lane >= count {
+                return Err("constant lane exceeds vector width".into());
+            }
+            let (code, t) = self.expr(index)?;
+            if t != "i32" {
+                return Err("expected integer selector".into());
+            }
+            return Ok((code, lane..lane + 1));
+        } else if let Some(source) = self.scalar_names.get(key) {
+            let bound = count
+                .checked_sub(offset)
+                .ok_or("lane offset exceeds vector width")?;
+            let allowed = self.index_limits.entry(source.clone()).or_insert(bound);
+            *allowed = (*allowed).min(bound);
+            bound
+        } else {
+            return Err("expected constant component, launch scalar or bounded loop index".into());
+        };
         let end = offset.checked_add(n).ok_or("invalid component bound")?;
         if end > count || n == 0 {
             return Err("lane range exceeds vector width".into());

@@ -8,16 +8,40 @@ impl Compiler<'_> {
         if self.pure || !c.keywords.is_empty() {
             return Err("ordered atomics require a procedure".into());
         }
-        let [array, idx, input] = c.args.as_slice() else {
-            return Err("expected a scalar atomic index".into());
+        let [array, indices @ .., input] = c.args.as_slice() else {
+            return Err("expected atomic indices and an operand".into());
         };
         let dst = self.reference(array).ok_or("expected atomic destination")?;
-        if self.ranks.get(&dst) != Some(&1) || self.vectors.contains_key(&dst) {
-            return Err("ordered atomics require a scalar vector".into());
+        if self.ranks.get(&dst) != Some(&indices.len())
+            || self.vectors.contains_key(&dst)
+            || !(1..=3).contains(&indices.len())
+        {
+            return Err("expected one atomic index per scalar array dimension".into());
         }
-        let (i, index_ty) = self.expr(idx)?;
+        let mut coords = String::new();
+        let mut offset = String::new();
+        let mut bounds = Vec::new();
+        for (axis, idx) in indices.iter().enumerate() {
+            let (i, t) = self.expr(idx)?;
+            if t != "i32" {
+                return Err("expected int32 atomic index".into());
+            }
+            coords.push_str(&format!("let coord_{axis}={i};"));
+            let size = if indices.len() == 1 {
+                format!("length_{dst}")
+            } else {
+                self.axes.insert((dst.clone(), axis));
+                format!("size_{dst}_{axis}")
+            };
+            bounds.push(format!("(coord_{axis}>=0i32 && coord_{axis}<{size})"));
+            if axis == 0 {
+                offset = "coord_0".into();
+            } else {
+                offset = format!("({offset}*{size}+coord_{axis})");
+            }
+        }
         let (x, ty) = self.expr(input)?;
-        if index_ty != "i32" || ty != self.arrays[&dst] || ty == "u8" {
+        if ty != self.arrays[&dst] || ty == "u8" {
             return Err("invalid ordered atomic operands".into());
         }
         let update = match warp(&c.func) {
@@ -34,15 +58,25 @@ impl Compiler<'_> {
         // the old value also implements integer prefix reservations.
         let commit =
             format!("let prior=v_{dst}[location as usize]; v_{dst}[location as usize]={update};");
-        let body = if let Some(slot) = self.constant_index(idx) {
-            self.require_slot(&dst, slot);
-            format!("{commit}prior")
+        let fixed = if indices.len() == 1 {
+            self.constant_index(&indices[0])
         } else {
-            self.lengths.insert(dst.clone());
-            self.ordered_checked = true;
-            format!("let mut result=0{ty};if location>=0i32 && location<length_{dst}{{{commit}result=prior;}}else{{v___gpu_error[0usize]=1i32;}} result")
+            None
         };
-        Ok((format!("{{let location={i};let inc={x};{body}}}"), ty))
+        let body = if let Some(slot) = fixed {
+            self.require_slot(&dst, slot);
+            format!("let location={offset};{commit}prior")
+        } else {
+            if indices.len() == 1 {
+                self.lengths.insert(dst.clone());
+            }
+            self.ordered_checked = true;
+            let valid = bounds.join(" && ");
+            // Check individual coordinates before flattening so that a
+            // bad column cannot alias the next row or overflow the offset.
+            format!("let mut result=0{ty};if {valid}{{let location={offset};{commit}result=prior;}}else{{v___gpu_error[0usize]=1i32;}} result")
+        };
+        Ok((format!("{{{coords}let inc={x};{body}}}"), ty))
     }
 
     pub(super) fn ordered_wrapper(&self, name: &str, inner: &str, args: &[Argument]) -> String {

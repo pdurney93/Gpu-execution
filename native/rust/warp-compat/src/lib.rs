@@ -831,6 +831,10 @@ struct Kernel {
 #[pymethods]
 impl Kernel {
     #[getter]
+    fn requires_empty(&self) -> Option<&'static str> {
+        requires_empty(*self.compiled.as_ref().ok()?)
+    }
+    #[getter]
     fn execution_mode(&self) -> Option<&'static str> {
         Some(execution_mode(*self.compiled.as_ref().ok()?))
     }

@@ -766,3 +766,28 @@ backends selected the same 132 donors in the same order as Warp CPU.
 CPU matched all seven fields exactly. Maximum error on lavapipe was
 1.12e-16. Depth stayed nonnegative and closed-grid volume agreed to
 5e-14 with both empty and populated donor counters.
+
+### FV2 and MUSCL after 6842310
+
+Typed helpers can take literal defaults. The importer checks immutable
+axis selectors, scalar-conditional packed inputs and ordered updates of
+multidimensional histograms. The alternate face schedule requires an
+empty tile list, enforced at launch and reported in the kernel registry.
+The bridge supplies vector component metadata for checkpoints.
+
+A 7 by 11 moving front passed eight steps with rain and infiltration
+using the original FV2, MUSCL Euler and noncompact Hancock classes with
+ordered mode enabled. Maximum state differences from Warp CPU on
+lavapipe were 4.24e-16, 5.09e-16 and 4.52e-16 respectively. The mixed
+Hancock option differed by 4.44e-10. That case failed the additional
+FP64 comparison screen. FV2's budget residual differed by one ULP of
+total storage (3.56e-15), exceeding a 1e-15 absolute comparison screen.
+Both budget residuals were below 4e-14 m³. The still-water lake
+remained exactly stationary. These are preliminary comparisons.
+
+Both FV2 RK2 and MUSCL Euler passed FloodWarp's unmodified
+test_fv2_oracle_and_restart on Rust CPU, including sparse restart.
+The software Vulkan run reached the last depth check and required
+the additional readback module in the build. This path uses the
+serial reference mode for some operations. The following correctness
+review takes priority over expanding these scenarios.
