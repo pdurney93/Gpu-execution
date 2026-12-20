@@ -139,30 +139,6 @@ pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
     }
 }
 
-// A helper can change an integer copy. Do not propagate a proof about
-// the caller's argument to an expression using the changed local value.
-pub(super) fn assigns_integer(stmts: &[Stmt], name: &str) -> bool {
-    for statement in stmts {
-        match statement {
-            Stmt::Assign(a) => {
-                for t in &a.targets {
-                    if ident(t) == Some(name) {
-                        return true;
-                    }
-                }
-            }
-            Stmt::AugAssign(a) if ident(&a.target) == Some(name) => return true,
-            Stmt::If(b) if assigns_integer(&b.body, name) || assigns_integer(&b.orelse, name) => {
-                return true
-            }
-            Stmt::For(b) if assigns_integer(&b.body, name) => return true,
-            Stmt::While(b) if assigns_integer(&b.body, name) => return true,
-            _ => {}
-        }
-    }
-    false
-}
-
 enum Operand<'a> {
     Scalar(String, Ty, Option<usize>),
     Vector(Vec<String>, Ty),
@@ -447,6 +423,7 @@ impl<'a> Compiler<'a> {
             return intrinsics::lower(f, d, &scalars, self.alias, &scope.types);
         }
         let mut inner = Compiler {
+            effects: flow::Effects::of(&f.body),
             depth: self.depth + 1,
             ordered: self.ordered,
             pure: self.pure || (!procedure && outputs.is_empty()),
@@ -482,7 +459,7 @@ impl<'a> Compiler<'a> {
             match input {
                 Operand::Scalar(_, ty, axis) => {
                     inner.locals.insert(key.into(), *ty);
-                    if *ty == "i32" && assigns_integer(&f.body, key) {
+                    if *ty == "i32" && inner.effects.rebinds(key) {
                         inner.mutable_inputs.insert(key.into());
                         block.push_str(&format!("let mut v_{key}=0i32;v_{key}=argument_{i};\n"));
                         continue;
@@ -579,7 +556,7 @@ impl<'a> Compiler<'a> {
             // Inlined procedures must not return from the calling kernel.
             // A return in a tail call can still use a direct kernel exit.
             let flag = format!("__gpu_done{}", inner.depth);
-            if inner.local_return && code.contains(&format!("{flag} = true;")) {
+            if inner.local_return && inner.effects.exits {
                 code.insert_str(0, &format!("let mut {flag}=false;\n"));
             }
             (code, "void")

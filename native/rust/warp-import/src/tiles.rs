@@ -121,7 +121,7 @@ impl Compiler<'_> {
         }
         self.tile_width = Some(lanes.clone());
         let per_lane = self.statements(body)?;
-        if per_lane.contains("return;") || !self.writes.is_empty() {
+        if flow::Effects::of(body).exits || !self.writes.is_empty() {
             return Err("tile lanes must converge without writes".into());
         }
         let mut setup = String::new();
@@ -164,8 +164,7 @@ impl Compiler<'_> {
                         return Err("incompatible tile and scalar offsets".into());
                     }
                     if let Some(key) = ident(&offset.value) {
-                        let mark = format!("v_{key} = ");
-                        if per_lane.matches(&mark).count() != 1 {
+                        if !self.effects.stable(key) {
                             return Err("tile index must be immutable".into());
                         }
                     }

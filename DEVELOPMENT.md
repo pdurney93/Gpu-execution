@@ -800,3 +800,19 @@ now succeeds. All five extension harnesses and the CLI use the same
 validated backend selector. The indexed smoke test built the extension
 and reached the expected driver error on this host with zero hardware
 adapters. Software remains an explicit choice.
+
+### Write ownership and batch dependencies after 540e981
+
+Reproduced all three unsafe translations. Warp 1.17 CPU gave [20, 10]
+for the mutated tile index and [1, 2, 3, 4, 5] for the batch counter.
+The old translation gave [10, 20] and five ones. Inspection confirmed
+the unpacked grid index wrote every invocation to element zero.
+
+The importer now tracks bindings, element mutations and control exits
+on the AST per lexical scope. An index proof requires a dominating,
+immutable definition. All three unsafe variants fail translation.
+Ordered schedule prefixes run once per original worker, preserving
+snapshot reads across partial CPU batches. Five ownership tests,
+20 translation tests and the extension tests on Rust CPU and lavapipe
+passed. The extension test covers a five-item group, a partial group,
+a skipped item and a mutable control observed at worker entry.

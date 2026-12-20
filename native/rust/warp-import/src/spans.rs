@@ -12,7 +12,7 @@ pub(super) struct Span<'b> {
     array: &'b str,
     rows: &'b str,
     lanes: usize,
-    batch: usize,
+    pub batch: usize,
 }
 
 fn identifier(e: &Expr, name: &str) -> bool {
@@ -161,10 +161,7 @@ impl Compiler<'_> {
         let [prefix @ .., Stmt::Assign(span), Stmt::For(loop_)] = stmts else {
             return None;
         };
-        if self.indices.as_slice() != ["__gpu_inline"]
-            || !loop_.orelse.is_empty()
-            || values::returns(&loop_.body)
-        {
+        if self.indices.as_slice() != ["__gpu_inline"] || !loop_.orelse.is_empty() {
             return None;
         }
         let [key] = span.targets.as_slice() else {
@@ -257,11 +254,17 @@ impl Span<'_> {
     pub fn validate(&self) -> Result<()> {
         // Restrict the prefix to pure scalar setup and early exits.
         // It must be safe to repeat for each logical item.
+        let changes = flow::Effects::of(self.body);
+        if changes.exits || changes.breaks || changes.modifies(self.thread) {
+            return Err(
+                "a batch exit or modified iterator cannot be expanded independently".into(),
+            );
+        }
         for stmt in self.prefix {
             match stmt {
                 Stmt::Assign(a) if a.targets.len() == 1 => {
                     let name = ident(&a.targets[0]).ok_or("expected a local batch prelude")?;
-                    if symbols::assigns_integer(self.body, name) {
+                    if name == self.thread || changes.modifies(name) {
                         return Err("mutating a variable shared across a batch".into());
                     }
                 }

@@ -111,6 +111,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut params = vec![];
     let mut args = vec![];
     let mut host = vec![];
+    let mut cpu_batch = None;
     let mut gpu = vec![];
     let mut checks = vec![];
     let mut output_checks = vec![];
@@ -428,7 +429,22 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         } else {
             let mut length = None;
             let mut dimension = None;
+            let mut batch = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("cpu_batch") {
+                    let width = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    if !ordered
+                        || width == 0
+                        || width > i32::MAX as usize
+                        || cpu_batch.replace(width).is_some()
+                    {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected one positive ordered CPU batch",
+                        ));
+                    }
+                    batch = Some(width);
+                }
                 if attr.path().is_ident("index_limit") {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<i32>()?;
                     checks.push(quote!{
@@ -451,7 +467,9 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     length = Some(attr.parse_args::<syn::Ident>()?);
                 }
             }
-            let value = if let Some(Axis {
+            let value = if let Some(width) = batch {
+                quote!(#width as i32)
+            } else if let Some(Axis {
                 buffer,
                 rank,
                 index,
@@ -480,7 +498,11 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 quote!(#ident)
             };
             host.push(value.clone());
-            gpu.push(value);
+            if batch.is_some() {
+                gpu.push(quote!(1i32));
+            } else {
+                gpu.push(value);
+            }
             &ty
         };
         if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32","u8"].iter().any(|s|t.path.is_ident(s)))
@@ -573,6 +595,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     } else {
         quote!()
     };
+    let cpu_step = cpu_batch.unwrap_or(1usize);
     Ok(quote! {
         #(#attrs)*
         #[allow(clippy::too_many_arguments)]
@@ -590,7 +613,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             #[allow(clippy::too_many_arguments)]
             fn __gpu_element(#(#indices: usize,)* #(#params),*) #block
             #(let #axes = #axis_values;)*
-            for __gpu_pos in 0..__gpu_n {
+            for __gpu_pos in (0..__gpu_n).step_by(#cpu_step) {
                 __gpu_element(#(#coords,)* #(#host),*);
             }
             __gpu_device.submitted();

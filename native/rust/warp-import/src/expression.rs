@@ -82,7 +82,8 @@ impl Compiler<'_> {
         if self.ones.contains(key) {
             return Err("cannot modify a specialized unit stride".into());
         }
-        if op.is_none()
+        let stable = op.is_none() && self.effects.stable(key);
+        if stable
             && rhs == "1i32"
             && matches!(value, Expr::Call(c) if c.args.is_empty())
             && !self.declarations.contains_key(key)
@@ -90,7 +91,7 @@ impl Compiler<'_> {
             self.ones.insert(key.to_owned());
         }
         if ty == "i32"
-            && op.is_none()
+            && stable
             && self.loop_depth == 0
             && !self.declarations.contains_key(key)
             && !self.locals.contains_key(key)
@@ -100,7 +101,7 @@ impl Compiler<'_> {
             }
         }
         self.clamped.remove(key);
-        if op.is_none() && ty == "i32" && !self.locals.contains_key(key) {
+        if stable && ty == "i32" && !self.locals.contains_key(key) {
             if let Expr::Call(clamp) = value {
                 if warp(&clamp.func) == Some("clamp") {
                     if let [_, low, high] = clamp.args.as_slice() {
@@ -113,9 +114,11 @@ impl Compiler<'_> {
                 }
             }
         }
-        self.track_linear_index(key, value)?;
+        if stable {
+            self.track_linear_index(key, value)?;
+        }
         self.upper_bounds.remove(key);
-        if op.is_none() && ty == "i32" {
+        if stable && ty == "i32" {
             if let Expr::BinOp(b) = value {
                 if b.op == Op::Mult
                     && ident(&b.left).is_some_and(|n| self.indices.iter().any(|i| i == n))
@@ -396,6 +399,9 @@ impl Compiler<'_> {
 
     pub(super) fn expr(&mut self, e: &Expr) -> Result<(String, Ty)> {
         match e {
+            _ if is_tid(e) && self.expanded => {
+                Err("cannot use the original worker ID inside an expanded batch".into())
+            }
             _ if is_tid(e) && self.depth != 0 => {
                 Err("pass the thread index into a helper explicitly".into())
             }

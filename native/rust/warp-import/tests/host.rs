@@ -372,6 +372,26 @@ def evaluate_intervals(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.vec2d)
         if out.shape[0]>x.shape[0]:
             out[j+x.shape[0]]=wp.vec2d(-x[j],wp.float64(0.))
 
+@wp.kernel
+def read_once(out:wp.array(dtype=int),counter:wp.array(dtype=int),p:wp.array(dtype=int)):
+    before=counter[0]
+    bounds=intervals(wp.tid(),out.shape[0],p)
+    for ix in range(bounds[0],bounds[1],bounds[2]):
+        j=choose(ix,p)
+        if j==2:
+            continue
+        out[j]=before
+        wp.atomic_add(counter,0,1)
+
+# Prefix snapshots are per worker. In ordered mode the second CPU
+# worker sees the four updates of the first. Device workers own one row.
+observed=wp.zeros(7,dtype=wp.int32)
+counter=wp.zeros(1,dtype=wp.int32)
+assert read_once.execution_mode=="ordered"
+wp.launch(read_once,2 if wp.get_device().is_cpu else 7,inputs=[observed,counter,wp.zeros(0,dtype=wp.int32)])
+np.testing.assert_array_equal(observed.numpy(),[0,0,0,0,0,4,4] if wp.get_device().is_cpu else [0,1,0,2,3,4,5])
+assert counter.numpy()[0]==6
+
 sample=wp.array(np.arange(-3.,10.))
 for rows in ([],[3,1,9,2,10,12,4]):
     mapping=wp.array(rows,dtype=wp.int32)

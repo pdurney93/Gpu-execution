@@ -509,7 +509,10 @@ impl Compiler<'_> {
         let mut code = String::from("{\n");
         code.push_str(&bindings);
         if let Some(name) = ident(target) {
-            if !self.products.contains_key(name) && self.loop_depth == 0 {
+            if self.effects.stable(name)
+                && !self.products.contains_key(name)
+                && self.loop_depth == 0
+            {
                 if let Expr::Call(call) = value {
                     if let Some(source) = ident(&call.func) {
                         self.products_from.insert(name.into(), source.into());

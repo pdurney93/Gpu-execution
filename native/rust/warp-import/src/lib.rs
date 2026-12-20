@@ -9,6 +9,7 @@ use rustpython_parser::{
 use std::collections::{HashMap, HashSet};
 mod bins;
 mod expression;
+mod flow;
 mod guards;
 mod imports;
 mod intrinsics;
@@ -404,6 +405,7 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
 
 #[derive(Default)]
 struct Compiler<'a> {
+    effects: flow::Effects,
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
     row_aliases: HashMap<String, String>,
@@ -574,6 +576,7 @@ impl Compiler<'_> {
         Ok(main)
     }
     fn translate(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        self.effects = flow::Effects::of(&f.body);
         let mut name = checked_name(f.name.as_str())?.to_string();
         if self.exclude.is_some() {
             name = format!("__without_reduction_{name}");
@@ -733,7 +736,10 @@ impl Compiler<'_> {
                 }
                 prelude.push_str(&format!("if !({predicate}){{__gpu_done0 = true;}}\n"));
             }
+            // Repeated setup may not reserve slots or call an impure helper.
+            self.pure = true;
             prelude.push_str(&self.statements(plan.prefix)?);
+            self.pure = false;
         }
         // A uniform early exit can precede the optional active-index lookup.
         // Evaluate it before touching a potentially empty map.
@@ -744,6 +750,18 @@ impl Compiler<'_> {
             prelude_exit = true;
             prelude.push_str(&self.statements(&stmts[..1])?);
             stmts = &stmts[1..];
+        }
+        // A CPU worker can observe mutable controls before the range. Expand
+        // only when those reads are independent of every item in the batch.
+        let mut setup_reads = HashSet::new();
+        if span.is_some() && !self.ordered {
+            setup_reads.extend(self.slots.keys().cloned());
+            setup_reads.extend(self.indexed.iter().cloned());
+            setup_reads.extend(self.uniform.iter().cloned());
+            setup_reads.extend(self.neighbours.iter().cloned());
+            setup_reads.extend(self.direct.iter().cloned());
+            setup_reads.extend(self.packed.keys().cloned());
+            setup_reads.extend(self.tables.keys().cloned());
         }
         let mut mapping = String::new();
         if let Some((alias, consumed)) = self.optional_rows(stmts) {
@@ -760,13 +778,36 @@ impl Compiler<'_> {
             Some(tiled) => tiled,
             None => self.statements(stmts)?,
         };
+        if !setup_reads.is_disjoint(&self.writes) {
+            return Err("batch setup reads an array changed by the loop".into());
+        }
+        if prelude_exit && self.tile_width.is_some() {
+            return Err("early exits must not bypass a tile collective".into());
+        }
         body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
         if self.ordered {
             body.push_str("let mut __gpu_done0=false;\n");
         }
         body.push_str(&prelude);
-        if self.ordered && prelude_exit {
+        if let (true, Some(plan)) = (self.ordered, &span) {
+            // Preserve one prelude per original CPU worker. Device ranges
+            // in this schedule contain one item. Bound the final partial
+            // group using subtraction before adding the lane offset.
+            signature.push(format!("#[cpu_batch({})] logical_batch:i32", plan.batch));
+            let thread = plan.thread;
+            body.push_str(&format!(
+                "if !__gpu_done0 {{
+                let __gpu_items=i32::min(logical_batch,len_0-(tid_0 as i32));
+                for __gpu_item in 0i32..__gpu_items {{
+                    let tid_0=tid_0+(__gpu_item as usize);
+                    let v_{thread}=tid_0 as i32;
+                    __gpu_done0=false;
+                    {mapping}{code}
+                }}
+            }}\n"
+            ));
+        } else if self.ordered && prelude_exit {
             body.push_str(&format!("if !__gpu_done0 {{ {mapping}{code} }}\n"));
         } else {
             body.push_str(&mapping);
@@ -1192,7 +1233,7 @@ impl Compiler<'_> {
         self.loop_depth += 1;
         let depth = self.loop_depth;
         let mut body = self.statements(stmts)?;
-        if body.contains(&format!("__gpu_skip{depth} = true;")) {
+        if flow::Effects::of(stmts).continues {
             body.insert_str(0, &format!("let mut __gpu_skip{depth}=false;\n"));
         }
         self.loop_depth -= 1;
@@ -1325,11 +1366,16 @@ impl Compiler<'_> {
             } else {
                 code.push_str(&stmt);
             }
-            if self.local_return && stmt.contains(&exit) {
-                after_return = true;
-            }
-            if self.loop_depth != 0 && stmt.contains(&mark) {
-                guarded = true;
+            if self.local_return || self.loop_depth != 0 {
+                let effect = flow::Effects::of(std::slice::from_ref(s));
+                if self.local_return
+                    && (effect.exits || self.expanded && self.loop_depth == 0 && effect.continues)
+                {
+                    after_return = true;
+                }
+                if self.loop_depth != 0 && effect.continues {
+                    guarded = true;
+                }
             }
             code.push('\n');
         }

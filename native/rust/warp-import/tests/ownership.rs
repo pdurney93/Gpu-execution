@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Counterexamples to unsafe write ownership and batch expansion.
+use warp_import::{audit, translate};
+
+const REPRODUCERS: &str = r#"
+import warp as wp
+
+@wp.kernel
+def relocate(src:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),width:int):
+    i=wp.tid()
+    group=i//width
+    group ^= 1
+    v=src[i]
+    if width==1:
+        out[group]=v
+    else:
+        wp.tile_store(out,wp.tile_sum(wp.tile(v)),offset=group)
+
+@wp.kernel
+def flat(grid:wp.array2d(dtype=int),out:wp.array(dtype=int)):
+    r,c=wp.tid()
+    k=r*grid.shape[1]+c
+    k,tmp=0,k
+    out[k]=tmp
+
+@wp.func
+def choose(t:int,ids:wp.array(dtype=wp.int32)):
+    if ids.shape[0]>0:
+        return ids[t]
+    return t
+
+@wp.func_native("""
+#if defined(__CUDA_ARCH__)
+return false;
+#else
+return true;
+#endif
+""")
+def uses_cpu_groups()->bool:
+    pass
+
+@wp.func
+def intervals(g:int,n:int,p:wp.array(dtype=int)):
+    if uses_cpu_groups():
+        limit=wp.where(p.shape[0]!=0,p.shape[0],n)
+        return wp.vec3i(g*5,wp.min((g+1)*5,limit),1)
+    return wp.vec3i(g,g+1,1)
+
+@wp.kernel
+def evaluate_intervals(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.int32),p:wp.array(dtype=int)):
+    acc=wp.vec2i(0,0)
+    bounds=intervals(wp.tid(),x.shape[0],p)
+    for ix in range(bounds[0],bounds[1],bounds[2]):
+        j=choose(ix,p)
+        acc[0]+=1
+        out[j]=acc[0]
+"#;
+
+#[test]
+fn augmented_tile_permutations_are_never_elided() {
+    // Width one must swap 10 and 20. This lowering supports contiguous tiles only.
+    for mutation in [
+        "group ^= 1",
+        "group += 1",
+        "group, tmp = 0, group",
+        "if i == 1:\n        group=0",
+        "for n in range(2):\n        group+=n",
+    ] {
+        let source = REPRODUCERS.replace("group ^= 1", mutation);
+        assert!(translate(&source, "relocate").is_err(), "{mutation}");
+    }
+    assert!(translate(&REPRODUCERS.replace("group ^= 1", ""), "relocate").is_ok());
+}
+
+#[test]
+fn no_flattened_owner_survives_a_conflicting_definition() {
+    for mutation in [
+        "k,tmp=0,k",
+        "if r>0:\n        k,tmp=0,k",
+        "k ^= 1",
+        "for j in range(3):\n        k,tmp=0,k",
+        "while k>0:\n        k,tmp=0,k",
+    ] {
+        let source = REPRODUCERS.replace("k,tmp=0,k", mutation);
+        assert!(translate(&source, "flat").is_err(), "{mutation}");
+    }
+    let stride = REPRODUCERS.replace(
+        "k=r*grid.shape[1]+c\n    k,tmp=0,k",
+        "n=grid.shape[1]\n    n,tmp=0,n\n    k=r*n+c",
+    );
+    assert!(translate(&stride, "flat").is_err());
+    let alias = REPRODUCERS
+        .replace("k,tmp=0,k", "tmp=k\n    slot=k\n    slot,tmp=0,k")
+        .replace("out[k]", "out[slot]");
+    assert!(translate(&alias, "flat").is_err());
+    let safe = REPRODUCERS.replace("k,tmp=0,k", "tmp=k");
+    assert!(translate(&safe, "flat").is_ok());
+}
+
+#[test]
+fn batch_expansion_needs_independent_logical_items() {
+    // The vector counter in the original batch would produce 1,2,3,4,5.
+    for mutation in [
+        "acc[0]+=1",
+        "if ix>0:\n            acc[0]+=1",
+        "acc=wp.vec2i(ix,0)",
+        "if ix>0:\n            return",
+        "if ix>0:\n            break",
+        "out[j]=wp.tid()",
+    ] {
+        let source = REPRODUCERS.replace("acc[0]+=1", mutation);
+        assert!(
+            translate(&source, "evaluate_intervals").is_err(),
+            "{mutation}"
+        );
+    }
+    let scalar = REPRODUCERS
+        .replace("acc=wp.vec2i(0,0)", "acc=int(0)")
+        .replace("acc[0]", "acc");
+    for mutation in ["acc+=1", "acc,tmp=ix,acc", "if ix>0:\n            acc+=1"] {
+        assert!(
+            translate(&scalar.replace("acc+=1", mutation), "evaluate_intervals").is_err(),
+            "{mutation}"
+        );
+    }
+    assert!(translate(
+        &REPRODUCERS.replace("acc[0]+=1", "if ix>0:\n            continue"),
+        "evaluate_intervals"
+    )
+    .is_ok());
+}
+
+#[test]
+fn mutation_checks_are_per_lexical_scope() {
+    let clean = REPRODUCERS
+        .replace("group ^= 1", "")
+        .replace("k,tmp=0,k", "tmp=k")
+        .replace("acc[0]+=1", "");
+    for item in audit(&clean).unwrap() {
+        assert!(
+            item.result.is_ok(),
+            "{}: {:?}",
+            item.name,
+            item.result.err()
+        );
+    }
+}
+
+#[test]
+fn helpers_cannot_smuggle_batch_state_through_the_prelude() {
+    let source=REPRODUCERS.replace(
+        "@wp.kernel\ndef evaluate_intervals",
+        "@wp.func\ndef reserve(table:wp.array(dtype=int)):\n    return wp.atomic_add(table,0,1)\n\n@wp.kernel\ndef evaluate_intervals"
+    ).replace("acc=wp.vec2i(0,0)","acc=reserve(out)").replace("acc[0]+=1","").replace("out[j]=acc[0]","out[j]=acc");
+    assert!(translate(&source, "evaluate_intervals").is_err());
+
+    let helper = REPRODUCERS
+        .replace(
+            "@wp.kernel\ndef evaluate_intervals",
+            "@wp.func\ndef touch(v:wp.vec2i):\n    v[0]+=1\n\n@wp.kernel\ndef evaluate_intervals",
+        )
+        .replace("acc[0]+=1", "touch(acc)");
+    assert!(translate(&helper, "evaluate_intervals").is_err());
+}
