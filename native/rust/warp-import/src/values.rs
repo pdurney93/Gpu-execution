@@ -194,6 +194,63 @@ impl Compiler<'_> {
         }
     }
 
+    // Projecting a local vector needs a small register select. The
+    // selector is a loop index (possibly plus a nonnegative literal)
+    // proven to stay in the vector, also across typed helper calls.
+    fn selector(&mut self, index: &Expr, count: usize) -> Result<(String, std::ops::Range<usize>)> {
+        let (variable, offset) = match index {
+            Expr::BinOp(add) if add.op == ast::Operator::Add => {
+                let offset = symbols::integer(&add.right).ok_or("expected constant lane offset")?;
+                (
+                    add.left.as_ref(),
+                    usize::try_from(offset).map_err(|_| "negative lane offset")?,
+                )
+            }
+            other => (other, 0),
+        };
+        let key = ident(variable).ok_or("expected bounded component")?;
+        let n = *self
+            .fixed
+            .get(key)
+            .ok_or("expected constant component or bounded loop index")?;
+        let end = offset.checked_add(n).ok_or("invalid component bound")?;
+        if end > count || n == 0 {
+            return Err("lane range exceeds vector width".into());
+        }
+        let (code, ty) = self.expr(index)?;
+        if ty != "i32" {
+            return Err("expected integer selector".into());
+        }
+        Ok((code, offset..end))
+    }
+
+    pub(super) fn write_lane(
+        &mut self,
+        s: &ast::ExprSubscript,
+        op: &str,
+        rhs: &str,
+        ty: Ty,
+    ) -> Result<String> {
+        let key = ident(&s.value).ok_or("expected vector local")?;
+        if self.params.contains(key) {
+            return Err("cannot mutate a helper input vector".into());
+        }
+        let count = self.products[key];
+        let (index, range) = self.selector(&s.slice, count)?;
+        let mut code = format!("{{let __gpu_index={index};let __gpu_val={rhs};\n");
+        for i in range {
+            let (target, t) = self.project(&s.value, i, count)?;
+            if t != ty {
+                return Err("inconsistent lane types".into());
+            }
+            code.push_str(&format!(
+                "if __gpu_index=={i}i32 {{{target}{op}__gpu_val;}}\n"
+            ));
+        }
+        code.push('}');
+        Ok(code)
+    }
+
     pub fn component(
         &mut self,
         s: &ast::ExprSubscript,
@@ -203,7 +260,21 @@ impl Compiler<'_> {
             return Ok(None);
         };
         let Expr::Constant(v) = s.slice.as_ref() else {
-            return Err("expected constant component".into());
+            if write {
+                return Err("expected local vector assignment".into());
+            }
+            let (index, mut range) = self.selector(&s.slice, count)?;
+            let (initial, t) = self.project(&s.value, range.next().ok_or("empty range")?, count)?;
+            let mut code = format!("{{let __gpu_index={index};let mut __gpu_lane={initial};\n");
+            for i in range {
+                let (value, ty) = self.project(&s.value, i, count)?;
+                if ty != t {
+                    return Err("inconsistent lane types".into());
+                }
+                code.push_str(&format!("if __gpu_index=={i}i32 {{__gpu_lane={value};}}\n"));
+            }
+            code.push_str("__gpu_lane}");
+            return Ok(Some((code, t)));
         };
         let Constant::Int(i) = &v.value else {
             return Err("expected integer component".into());
@@ -311,6 +382,7 @@ impl Compiler<'_> {
                 if self.params.contains(name)
                     || self.indices.contains(&name.to_owned())
                     || self.iterators.contains_key(name)
+                    || self.fixed.contains_key(name)
                 {
                     return Err("cannot destructure into kernel parameters or indices".into());
                 }
@@ -321,6 +393,7 @@ impl Compiler<'_> {
             if self.params.contains(name)
                 || self.locals.contains_key(name)
                 || self.iterators.contains_key(name)
+                || self.fixed.contains_key(name)
             {
                 return Err("cannot replace a scalar with a product".into());
             }

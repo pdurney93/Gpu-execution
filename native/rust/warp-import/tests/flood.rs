@@ -20,17 +20,25 @@ active[2,5]=False
 lake=scenario=="fv1_lake"
 bed=(xi*2+yi)/32. if lake else .01*xi+.003*yi
 initial=np.maximum(.5-bed,0.) if lake else np.where(xi<4,.75,np.where(xi<7,.125,0.))
-mode="contact_hll"
+mode={"fv1_star":"star_contact_hll","fv1_hllc":"hllc"}.get(scenario,"contact_hll")
+stage="characteristic" if scenario=="fv1_stage" else "velocity_extrapolation"
+reconstruction="limited_linear" if scenario=="fv1_linear" else "constant"
 model=FullSWESolver(ny=ny,nx=nx,dx=1.25,dy=1.,bed_elevation=bed,manning_n=.03,
-        active_mask=active,device=dev,maximum_dt=.0625,execution_mode="dense",flux_scheme=mode)
+        active_mask=active,device=dev,maximum_dt=.0625,execution_mode="dense",flux_scheme=mode,
+        bed_reconstruction=reconstruction,stage_boundary_momentum=stage)
 constructed=time.perf_counter()
 model.set_water_depth(depth=initial)
 if not lake:
     model.set_source_rates(rain=.00015,infil=.00001)
+if scenario=="fv1_stage":
+    boundary=np.zeros((ny,nx+1),dtype=np.int32)
+    boundary[:,0]=3
+    model.set_boundary_type_qx(boundary_type=boundary)
+    model.set_boundary_stage_qx(stage=np.full_like(boundary,.75,dtype=np.float64))
 wp.synchronize_device(dev)
 uploaded=time.perf_counter()
 cpu_graph=scenario=="fv1_cpu_graph"
-info=model.run_device_loop(duration=.5,max_steps=128,use_cpu_graph=cpu_graph)
+info=model.run_device_loop(duration=.5,max_steps=128,use_cpu_graph=cpu_graph,track_flux=mode=="hllc")
 wp.synchronize_device(dev)
 end=time.perf_counter()
 budget=model.cumulative_accounting()
@@ -39,6 +47,9 @@ fields=dict(state=model.get_conservative_state(),peak=model.get_max_water_depth(
     totals=np.array([budget[key] for key in sorted(budget)]),
     steps=np.array([info[k] for k in ("steps","time_s","dt_min_s","dt_max_s","dt_rms_s")]))
 fields.update(model.get_cumulative_face_volumes())
+if "flux_outcomes" in info:
+    fields["flux_outcomes"]=np.array(list(info["flux_outcomes"].values()))
+    assert fields["flux_outcomes"][0]>0
 assert abs(budget["residual"])<1.e-12 and info["time_s"]==.5
 assert info["steps"]==int(fields["histogram"].sum()) and bool(info["cpu_graph"])==cpu_graph
 assert np.isfinite(fields["state"]).all() and fields["state"][:,:,0].min()>=0.
@@ -108,7 +119,15 @@ fn flood_solutions() {
         build.arg("--release");
     }
     assert!(build.status().unwrap().success());
-    for scenario in ["fv1_lake", "fv1_dam", "fv1_cpu_graph"] {
+    for scenario in [
+        "fv1_lake",
+        "fv1_dam",
+        "fv1_cpu_graph",
+        "fv1_star",
+        "fv1_hllc",
+        "fv1_stage",
+        "fv1_linear",
+    ] {
         let expected = output.join(format!("{scenario}-reference"));
         let mut targets = vec!["oracle", "cpu"];
         if device != "cpu" && scenario != "fv1_cpu_graph" {

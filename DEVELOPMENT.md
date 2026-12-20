@@ -496,3 +496,19 @@ A Rust opt-in trace now records successful nonempty invocations on
 the selected device, including each actual replay. Empty launches,
 captured commands that never run and skipped branches are excluded.
 The tests synchronize and compare outputs before claiming validation.
+
+## More FV1 options
+
+After `d6f56eb`, fixed-trip loop indices can select vector components,
+including in helper calls, when the entire range and literal offset fit.
+Writes update individual scalar registers. Out-of-range, mutated and
+unproven selectors fail. All 13 full shallow-water kernels now translate.
+
+The original dense solver also passed star contact HLL, HLLC with flux
+counts, a prescribed characteristic stage and limited-linear bed
+reconstruction. The stage case took 17 steps. Each other case took 8.
+Rust CPU matched the Warp CPU states exactly. Maximum state error on
+lavapipe was at most 2.78e-17 across these four runs. The largest
+absolute water residual was 7.11e-15 m³ or less. The comparisons include
+timestep counts, histograms and summary statistics, cumulative face
+volumes, peak depths, soil and the full final conservative state.

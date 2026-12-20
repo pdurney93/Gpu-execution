@@ -382,6 +382,9 @@ impl<'a> Compiler<'a> {
                         &call.keywords[i - call.args.len()].value
                     };
                     if let Some(id) = ident(actual) {
+                        if let Some(bound) = self.fixed.get(id) {
+                            inner.fixed.insert(key.into(), *bound);
+                        }
                         if let Some(origin) = self.scalar_names.get(id) {
                             inner.scalar_names.insert(key.into(), origin.clone());
                         }

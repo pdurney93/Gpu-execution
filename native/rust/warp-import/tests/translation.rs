@@ -317,3 +317,29 @@ def update(x:wp.array(dtype=wp.float64), mode:int, ctrl:wp.array(dtype=wp.float6
         .rust
         .contains("__without_reduction"));
 }
+
+#[test]
+fn lane_bounds_follow_only_unchanged_range_variables() {
+    let source = r#"
+@wp.func
+def select_lane(vector:wp.vec3d,index:int):
+    return vector[index+1]
+
+@wp.kernel
+def update(a:wp.array(dtype=wp.vec3d),y:wp.array(dtype=wp.vec2d)):
+    i=wp.tid()
+    v=wp.vec2d()
+    for axis in range(2):
+        v[axis]=select_lane(a[i],axis)
+    y[i]=v
+"#;
+    assert!(translate(source, "update").is_ok());
+    for invalid in [
+        source.replace("index+1", "index+2"),
+        source.replace("a[i],axis", "a[i],i"),
+        source.replace("range(2)", "range(3)"),
+        source.replace("        v[axis]", "        axis+=1\n        v[axis]"),
+    ] {
+        assert!(translate(&invalid, "update").is_err());
+    }
+}

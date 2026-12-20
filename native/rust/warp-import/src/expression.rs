@@ -55,6 +55,9 @@ impl Compiler<'_> {
             "=".into()
         };
         if let Expr::Subscript(s) = target {
+            if component && !matches!(s.slice.as_ref(), Expr::Constant(_)) {
+                return self.write_lane(s, &assignment, &rhs, ty);
+            }
             let (lhs, dtype) = self.subscript(s, true)?;
             if dtype != ty {
                 return Err(format!(
@@ -115,6 +118,7 @@ impl Compiler<'_> {
             }
         }
         if self.iterators.contains_key(key)
+            || self.fixed.contains_key(key)
             || self.params.contains(key)
             || self.indices.iter().any(|i| i == key)
         {
