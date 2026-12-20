@@ -58,7 +58,8 @@ impl<'a> Symbols<'a> {
             match stmt {
                 Stmt::FunctionDef(f)
                     if f.decorator_list.len() == 1
-                        && warp(&f.decorator_list[0]) == Some("func") =>
+                        && (warp(&f.decorator_list[0]) == Some("func")
+                            || intrinsics::declaration(f).is_some()) =>
                 {
                     table.helpers.entry(f.name.as_str()).or_default().push(f);
                 }
@@ -121,7 +122,82 @@ pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
     }
 }
 
+enum Operand<'a> {
+    Scalar(String, Ty, Option<usize>),
+    Array(String, Ty, usize),
+    Structure(String, &'a ast::StmtClassDef),
+}
+
+impl Operand<'_> {
+    fn matches(&self, annotation: &Expr, alias: Option<Ty>, scope: &Symbols<'_>) -> bool {
+        match self {
+            Self::Scalar(_, t, _) => dtype(annotation, alias, &scope.types).ok() == Some(*t),
+            Self::Array(_, t, n) => match parameter(annotation, alias, &scope.types) {
+                Ok((ty, ndim)) => ndim == *n && (ty == *t || ty == "generic"),
+                _ => false,
+            },
+            Self::Structure(_, class) => {
+                if let Some(key) = qualified(annotation) {
+                    if let Some((expected, _)) = scope.structure(&key) {
+                        return std::ptr::eq(*class, expected);
+                    }
+                }
+                false
+            }
+        }
+    }
+}
+
 impl<'a> Compiler<'a> {
+    // Access policies belong to the original storage binding. Keep one
+    // accumulated set across nested calls, but use fresh lexical scopes.
+    fn swap_access(&mut self, other: &mut Self) {
+        macro_rules! exchange {($($field:ident),+)=>{$(std::mem::swap(&mut self.$field,&mut other.$field);)+};}
+        exchange!(
+            arrays, ranks, vectors, uniform, reductions, indexed, tables, full_grid, linear, axes,
+            writes, neighbours, spans, single, packed, lengths, optional, direct
+        );
+    }
+
+    pub fn procedure(&mut self, e: &Expr) -> Result<String> {
+        if self.pure {
+            return Err("returning helpers cannot have side effects".into());
+        }
+        if let Expr::Call(call) = e {
+            if let Some(key) = qualified(&call.func) {
+                if self.module().has_helper(&key) {
+                    return Ok(self.invoke(&key, call, None, true)?.0);
+                }
+            }
+        }
+        self.atomic(e)
+    }
+
+    fn operand(&mut self, arg: &Expr) -> Result<Operand<'a>> {
+        if let Some(name) = ident(arg) {
+            if let Some(class) = self.structures.get(name) {
+                return Ok(Operand::Structure(name.into(), class));
+            }
+        }
+        if let Some(key) = self.reference(arg) {
+            if let Some(ty) = self.arrays.get(&key) {
+                if self.vectors.contains_key(&key) {
+                    return Err("vector array helper arguments are unsupported".into());
+                }
+                let rank = self.ranks[&key];
+                return Ok(Operand::Array(key, ty, rank));
+            }
+        }
+        let (value, ty) = self.expr(arg)?;
+        let mut axis = None;
+        for (n, id) in self.indices.iter().enumerate() {
+            if ident(arg) == Some(id.as_str()) || self.indices.len() == 1 && is_tid(arg) {
+                axis = Some(n);
+            }
+        }
+        Ok(Operand::Scalar(value, ty, axis))
+    }
+
     pub fn module(&self) -> &'a Symbols<'a> {
         self.symbols.expect("compiler has module symbols")
     }
@@ -134,6 +210,18 @@ impl<'a> Compiler<'a> {
         call: &ast::ExprCall,
         projection: Option<(usize, usize)>,
     ) -> Result<(String, Ty)> {
+        self.invoke(name, call, projection, false)
+    }
+    fn invoke(
+        &mut self,
+        name: &str,
+        call: &ast::ExprCall,
+        projection: Option<(usize, usize)>,
+        procedure: bool,
+    ) -> Result<(String, Ty)> {
+        if !call.keywords.is_empty() {
+            return Err("keyword arguments in helpers are unsupported".into());
+        }
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
             let (scope, constants) = &module.dependencies[*unit];
@@ -147,7 +235,7 @@ impl<'a> Compiler<'a> {
         }
         let mut inputs = Vec::new();
         for arg in &call.args {
-            inputs.push(self.expr(arg)?);
+            inputs.push(self.operand(arg)?);
         }
         let mut selected = None;
         'overloads: for f in candidates {
@@ -159,11 +247,11 @@ impl<'a> Compiler<'a> {
             {
                 continue;
             }
-            for (arg, (_, ty)) in f.args.args.iter().zip(&inputs) {
+            for (arg, operand) in f.args.args.iter().zip(&inputs) {
                 let Some(a) = &arg.def.annotation else {
                     continue 'overloads;
                 };
-                if dtype(a, self.alias, &scope.types).ok() != Some(*ty) {
+                if !operand.matches(a, self.alias, scope) {
                     continue 'overloads;
                 }
             }
@@ -173,10 +261,24 @@ impl<'a> Compiler<'a> {
             selected = Some(*f);
         }
         let Some(f) = selected else {
-            return Err(format!("no matching typed scalar overload of {name}"));
+            return Err(format!("no matching typed overload of {name}"));
         };
+        if let Some(d) = intrinsics::declaration(f) {
+            if projection.is_some() || procedure {
+                return Err("native intrinsics require scalar results".into());
+            }
+            let mut scalars = Vec::new();
+            for input in inputs {
+                let Operand::Scalar(arg, ty, _) = input else {
+                    return Err("expected scalar intrinsic arguments".into());
+                };
+                scalars.push((arg, ty));
+            }
+            return intrinsics::lower(f, d, &scalars, self.alias, &scope.types);
+        }
         let mut inner = Compiler {
             depth: self.depth + 1,
+            pure: !procedure,
             projection,
             symbols: Some(scope),
             alias: self.alias,
@@ -186,16 +288,65 @@ impl<'a> Compiler<'a> {
         };
         // Evaluate arguments exactly once, before binding any formal names.
         let mut block = String::new();
-        for (i, (code, _)) in inputs.iter().enumerate() {
-            block.push_str(&format!("let argument_{i}={code};\n"));
+        for (i, operand) in inputs.iter().enumerate() {
+            if let Operand::Scalar(code, _, _) = operand {
+                block.push_str(&format!("let argument_{i}={code};\n"));
+            }
         }
-        for (i, (arg, (_, ty))) in f.args.args.iter().zip(&inputs).enumerate() {
+        for axis in 0..self.indices.len() {
+            inner.indices.push(format!("__gpu_axis_{axis}"));
+        }
+        for (i, (arg, input)) in f.args.args.iter().zip(&inputs).enumerate() {
             let key = checked_name(&arg.def.arg)?;
-            inner.locals.insert(key.into(), *ty);
             inner.params.insert(key.into());
-            block.push_str(&format!("let v_{key}=argument_{i};\n"));
+            match input {
+                Operand::Scalar(_, ty, axis) => {
+                    inner.locals.insert(key.into(), *ty);
+                    if let Some(n) = axis {
+                        inner.indices[*n] = key.into();
+                    }
+                    block.push_str(&format!("let v_{key}=argument_{i};\n"));
+                }
+                Operand::Array(id, ..) => {
+                    inner.handles.insert(key.into(), id.clone());
+                }
+                Operand::Structure(owner, class) => {
+                    inner.structures.insert(key.into(), class);
+                    for ((base, field), id) in &self.members {
+                        if base == owner {
+                            inner
+                                .members
+                                .insert((key.into(), field.clone()), id.clone());
+                            if let Some(t) = self.locals.get(id) {
+                                inner.locals.insert(id.clone(), *t);
+                            }
+                        }
+                    }
+                }
+            }
         }
-        let (body, ty) = inner.return_body(without_doc(&f.body))?;
+        self.swap_access(&mut inner);
+        let statements = without_doc(&f.body);
+        let (body, ty) = if procedure {
+            let code = inner.statements(statements)?;
+            if code.contains("return;") || f.returns.is_some() {
+                return Err("procedure requires fallthrough without a return value".into());
+            }
+            (code, "void")
+        } else {
+            inner.return_body(statements)?
+        };
+        if !inner.positive.is_empty() {
+            return Err("cannot validate a helper loop stride".into());
+        }
+        for id in inner.locals.keys().chain(inner.declarations.keys()) {
+            for name in inner.handles.values() {
+                if name == id {
+                    return Err(format!("helper scalar shadows array {id}"));
+                }
+            }
+        }
+        self.swap_access(&mut inner);
         block.push_str(&inner.local_declarations());
         if let Some(r) = &f.returns {
             if dtype(r, self.alias, &scope.types)? != ty {
@@ -267,8 +418,19 @@ impl<'a> Compiler<'a> {
 struct Fields<'a> {
     owner: &'a str,
     used: HashSet<String>,
+    calls: HashSet<(String, usize)>,
 }
 impl ast::Visitor for Fields<'_> {
+    fn visit_expr_call(&mut self, c: ast::ExprCall) {
+        if let Some(key) = qualified(&c.func) {
+            for (position, e) in c.args.iter().enumerate() {
+                if ident(e) == Some(self.owner) {
+                    self.calls.insert((key.clone(), position));
+                }
+            }
+        }
+        self.generic_visit_expr_call(c);
+    }
     fn visit_expr_attribute(&mut self, a: ast::ExprAttribute) {
         if ident(&a.value) == Some(self.owner) {
             self.used.insert(a.attr.to_string());
@@ -277,13 +439,76 @@ impl ast::Visitor for Fields<'_> {
     }
 }
 
+// Trace only fields reachable from the specific argument. Avoid counting
+// unused fields and avoid exponential recursion through shared helpers.
+fn used_fields<'a>(
+    scope: &'a Symbols<'a>,
+    owner: &str,
+    stmts: &[Stmt],
+    class: &ast::StmtClassDef,
+    seen: &mut HashSet<(*const ast::StmtFunctionDef, usize)>,
+    depth: usize,
+) -> Result<HashSet<String>> {
+    use ast::Visitor;
+    if depth >= 12 {
+        return Err("excessive struct forwarding depth".into());
+    }
+    let mut fields = Fields {
+        owner,
+        used: HashSet::new(),
+        calls: HashSet::new(),
+    };
+    for stmt in stmts {
+        fields.visit_stmt(stmt.clone());
+    }
+    for (callee, position) in fields.calls {
+        let (unit, key) = if let Some((index, original)) = scope.imported.get(&callee) {
+            (&scope.dependencies[*index].0, original.as_str())
+        } else {
+            (scope, callee.as_str())
+        };
+        let Some(candidates) = unit.helpers.get(key) else {
+            continue;
+        };
+        for &f in candidates {
+            if !seen.insert((std::ptr::from_ref(f), position)) {
+                continue;
+            }
+            let Some(arg) = f.args.args.get(position) else {
+                continue;
+            };
+            let Some(ty) = arg.def.annotation.as_deref().and_then(qualified) else {
+                continue;
+            };
+            let Some((expected, _)) = unit.structure(&ty) else {
+                continue;
+            };
+            if std::ptr::eq(class, expected) {
+                fields.used.extend(used_fields(
+                    unit,
+                    &arg.def.arg,
+                    &f.body,
+                    class,
+                    seen,
+                    depth + 1,
+                )?);
+            }
+        }
+    }
+    Ok(fields.used)
+}
+
 impl Compiler<'_> {
     pub(super) fn reference(&self, expr: &Expr) -> Option<String> {
         if let Expr::Attribute(a) = expr {
             let key = (ident(&a.value)?.to_owned(), a.attr.to_string());
             return self.members.get(&key).cloned();
         }
-        Some(ident(expr)?.to_owned())
+        let name = ident(expr)?;
+        if self.depth != 0 {
+            return self.handles.get(name).cloned();
+        }
+        Some(name.to_owned())
     }
 
     pub(super) fn argument(
@@ -343,22 +568,15 @@ impl Compiler<'_> {
         types: &Aliases,
         stmts: &[Stmt],
     ) -> Result<Vec<Argument>> {
-        use ast::Visitor;
-        let mut fields = Fields {
-            owner,
-            used: HashSet::new(),
-        };
-        for s in stmts {
-            fields.visit_stmt(s.clone());
-        }
-        if fields.used.is_empty() {
-            return Err(format!("no directly accessed fields of {owner}"));
+        let mut used = used_fields(self.module(), owner, stmts, class, &mut HashSet::new(), 0)?;
+        if used.is_empty() {
+            return Err(format!("no reachable fields of {owner}"));
         }
         let mut args = Vec::new();
         for stmt in without_doc(&class.body) {
             if let Stmt::AnnAssign(field) = stmt {
                 let key = checked_name(ident(&field.target).ok_or("expected named field")?)?;
-                if fields.used.remove(key) {
+                if used.remove(key) {
                     let id = format!("__gpu_field_{position}_{key}");
                     self.members.insert((owner.into(), key.into()), id.clone());
                     self.params.insert(id.clone());
@@ -372,7 +590,7 @@ impl Compiler<'_> {
                 }
             }
         }
-        if !fields.used.is_empty() {
+        if !used.is_empty() {
             return Err(format!("unknown member of {owner}"));
         }
         Ok(args)

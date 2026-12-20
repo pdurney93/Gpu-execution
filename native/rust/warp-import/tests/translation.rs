@@ -152,3 +152,37 @@ def factory():
     assert_eq!(report["definitions"][2]["calls"][0], "local");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn helpers_retain_array_hazards_and_reject_unknown_native_semantics() {
+    let src = r#"
+@wp.func
+def shift(a:wp.array(dtype=wp.float64), j:int):
+    a[j] = a[j+1]
+
+@wp.kernel
+def bad(values:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    shift(values,i)
+
+@wp.func_native("return y * y;")
+def mystery(y:wp.float64)->wp.float64:
+    pass
+
+@wp.kernel
+def unknown(output:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    output[i]=mystery(output[i])
+"#;
+    assert!(translate(src, "bad")
+        .unwrap_err()
+        .contains("in-place neighbour"));
+    assert!(translate(src, "unknown")
+        .unwrap_err()
+        .contains("portable forward intrinsic"));
+    let valid = src.replace("return y * y;", "return y;");
+    assert!(!translate(&valid, "unknown")
+        .unwrap()
+        .rust
+        .contains("mystery"));
+}

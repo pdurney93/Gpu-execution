@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Differential test with nine trusted user-supplied Python modules. The
+//! Differential test with trusted user-supplied Python modules. The
 //! synthetic host here contains no model kernel or reference implementation.
 use std::{env, fs, path::PathBuf, process::Command};
 
@@ -192,6 +192,47 @@ for kind in (wp.float32,wp.float64):
             assert before[metric]==after[metric], metric
     for key,value in [("numerator",a),("denominator",b),("alpha",scale)]:
         output[key+kind.__name__]=value.numpy()
+from floodwarp._transport_core.backend.warp_vector import WarpVectorOps
+# A partial final chunk and a second reduction level, with all three
+# supported storage and accumulation precision combinations.
+nv=1031
+for storage,accum in [(np.float32,np.float32),(np.float32,np.float64),(np.float64,np.float64)]:
+    label=storage.__name__+accum.__name__
+    ops=WarpVectorOps(device=dev,dtype=storage,reduction_dtype=accum,size=nv)
+    x=data((rng.integers(-200,201,nv)/128.).astype(storage),ops.wp_dtype)
+    y=data((rng.integers(-200,201,nv)/128.).astype(storage),ops.wp_dtype)
+    weights=data((rng.integers(1,12,nv)/8.).astype(accum),ops.wp_reduction_dtype)
+    mask=data(rng.integers(0,2,nv),wp.int32)
+    a,b,c=ops.empty(),ops.empty(),ops.empty()
+    ops.fill(a,-.125)
+    ops.copy(x,b)
+    ops.scale(b,.5)
+    ops.axpy(b,1.5,a)
+    ops.masked_axpy(y,-.25,mask,a)
+    ops.linear_combination(a,-.25,y,.75,b)
+    ops.multiply(a,b,c)
+    assert ops.all_finite(c)
+    bad=np.zeros(nv,dtype=storage)
+    bad[-1]=np.nan
+    assert not ops.all_finite(data(bad,ops.wp_dtype))
+    output[label+"product"]=c.numpy().copy()
+    output[label+"dot"]=ops.dot_device(c,y,weights,mask).numpy().copy()
+    output[label+"norm"]=ops.norm_device(x,weights,mask).numpy().copy()
+    if report:
+        # Only actual direct launches count as individual launch evidence.
+        wp.launch=launch_kernel
+        try:
+            with wp.ScopedCapture(device=dev) as replay:
+                scalar=ops.dot_device(c,y,weights,mask)
+        finally:
+            wp.launch=trace
+        before=wp.device_stats(dev)
+        for iteration in range(5):
+            wp.capture_launch(replay.graph)
+        after=wp.device_stats(dev)
+        for metric in ("allocations","h2d_bytes","d2h_bytes","synchronizations"):
+            assert before[metric]==after[metric],(metric,before,after)
+        np.testing.assert_array_equal(output[label+"dot"],scalar.numpy())
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -229,6 +270,7 @@ fn cross_project_sequence() {
     let mut paths = vec![fw.clone(), sh.clone(), rw.clone(), dw.clone()];
     let files = [
         fw.join("floodwarp/local_inertial_kernels.py"),
+        fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),
         rw.join("richardswarp/parflow/kernels.py"),
         rw.join("richardswarp/local_exchange.py"),

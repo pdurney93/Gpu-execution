@@ -23,6 +23,9 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 
 impl Compiler<'_> {
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
+        if self.pure && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
+            return Err("returning helpers cannot write arrays".into());
+        }
         if op.is_none() {
             if let Some(product) = self.product(target, value)? {
                 return Ok(product);
@@ -44,6 +47,16 @@ impl Compiler<'_> {
             return Ok(format!("{lhs} {assignment} {rhs};"));
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
+        if self.ones.contains(key) {
+            return Err("cannot modify a specialized unit stride".into());
+        }
+        if op.is_none()
+            && rhs == "1i32"
+            && matches!(value, Expr::Call(c) if c.args.is_empty())
+            && !self.declarations.contains_key(key)
+        {
+            self.ones.insert(key.to_owned());
+        }
         self.track_linear_index(key, value)?;
         self.upper_bounds.remove(key);
         if op.is_none() && ty == "i32" {
@@ -210,8 +223,17 @@ impl Compiler<'_> {
         }
         let mut offset = String::new();
         for (axis, expr) in axes.iter().enumerate() {
-            let aligned =
+            let mut aligned =
                 ident(expr).is_some() && self.indices.get(axis).map(String::as_str) == ident(expr);
+            if let Expr::BinOp(div) = expr {
+                if div.op == Op::Div
+                    && ident(&div.left) == self.indices.get(axis).map(String::as_str)
+                    && self.indices.get(axis).is_some()
+                    && self.expr(&div.right)? == ("1i32".into(), "i32")
+                {
+                    aligned = true;
+                }
+            }
             if !(aligned || is_tid(expr) && self.indices.len() == 1) {
                 if write {
                     return Err("scatter writes require a dedicated kernel".into());
@@ -243,6 +265,9 @@ impl Compiler<'_> {
 
     pub(super) fn expr(&mut self, e: &Expr) -> Result<(String, Ty)> {
         match e {
+            _ if is_tid(e) && self.depth != 0 => {
+                Err("pass the thread index into a helper explicitly".into())
+            }
             _ if is_tid(e) && self.indices.len() == 1 => {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }
@@ -508,11 +533,16 @@ impl Compiler<'_> {
         let mut bounds = range.args.as_slice();
         if let [_, _, stride] = bounds {
             let name = ident(stride).ok_or("expected a positive integer parameter as step")?;
-            if self.locals.get(name) != Some(&"i32") || !self.params.contains(name) {
-                return Err("step must be a positive kernel parameter".into());
+            if self.locals.get(name) == Some(&"i32") && self.ones.contains(name) {
+                // A portable host-width intrinsic resolved to one.
+            } else if self.locals.get(name) == Some(&"i32") && self.params.contains(name) {
+                self.positive.insert(name.into());
+                step = Some(name);
+            } else {
+                return Err(
+                    "step must be a positive kernel parameter or a known unit stride".into(),
+                );
             }
-            self.positive.insert(name.into());
-            step = Some(name);
             bounds = &bounds[..2];
         }
         let (lo, upper) = match bounds {
@@ -533,10 +563,10 @@ impl Compiler<'_> {
         let previous = self.locals.clone();
         self.locals.insert(index.into(), "i32");
         if let Some(key) = ident(upper) {
-            if self.params.contains(key) {
+            if self.params.contains(key) && self.depth == 0 {
                 self.iterators.insert(index.into(), key.to_owned());
             } else if let Some(count) = self.upper_bounds.get(key) {
-                if !count.is_empty() {
+                if self.depth == 0 && !count.is_empty() {
                     self.iterators.insert(index.into(), count.clone());
                 }
             }

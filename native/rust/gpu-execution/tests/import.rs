@@ -31,7 +31,34 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 "#
 );
 
+warp_source!(
+    forward_members,
+    r#"
+@wp.struct
+class Pair:
+    x: wp.array(dtype=wp.float64)
+    unused: wp.array(dtype=wp.float64)
+    bias: wp.float64
+
+@wp.func
+def sample(p: Pair, slot: int) -> wp.float64:
+    return p.x[slot] + p.bias
+
+@wp.func
+def emit_value(p: Pair, target: wp.array(dtype=wp.float64), pos: int):
+    target[pos] = sample(p, pos)
+
+@wp.kernel
+def forward_members(inputs: Pair, out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    emit_value(inputs, out, i)
+"#
+);
 fn run(d: &Device) -> Result<()> {
+    let data = d.upload(&[-2., 3., 4.])?;
+    let mut adjusted = d.empty::<f64>(3)?;
+    forward_members(d, 3, &data, 0.125, &mut adjusted)?;
+    assert_eq!(adjusted.read()?, [-1.875, 3.125, 4.125]);
     packed(d)?;
     let mut stats = d.upload(&[11., 7., -8., 3., 51.])?;
     let samples = d.upload(&[1., -7., 8., 0., -3.])?;

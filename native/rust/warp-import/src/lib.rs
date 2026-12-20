@@ -9,6 +9,7 @@ use rustpython_parser::{
 use std::collections::{HashMap, HashSet};
 mod expression;
 mod imports;
+mod intrinsics;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod reduction;
@@ -299,11 +300,14 @@ struct Compiler<'a> {
     loop_depth: usize,
     symbols: Option<&'a Symbols<'a>>,
     depth: u8,
+    pure: bool,
     lines: Option<&'a SourceLines>,
     alias: Option<Ty>,
     line: usize,
     indices: Vec<String>,
     members: HashMap<(String, String), String>,
+    structures: HashMap<String, &'a ast::StmtClassDef>,
+    handles: HashMap<String, String>,
     arrays: HashMap<String, Ty>,
     ranks: HashMap<String, usize>,
     uniform: HashSet<String>,
@@ -312,6 +316,7 @@ struct Compiler<'a> {
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
     positive: HashSet<String>,
+    ones: HashSet<String>,
     tables: HashMap<String, rows::Table>,
     fixed: HashMap<String, usize>,
     row: Option<(String, String)>,
@@ -460,6 +465,7 @@ impl Compiler<'_> {
                 .ok_or("expected a typed argument")?;
             if let Some(key) = qualified(annotation) {
                 if let Some((class, types)) = self.module().structure(&key) {
+                    self.structures.insert(id.clone(), class);
                     arguments.extend(self.flatten(position, &id, class, types, stmts)?);
                     continue;
                 }
@@ -754,7 +760,7 @@ impl Compiler<'_> {
                 }
                 Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
                 Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
-                Stmt::Expr(e) => self.atomic(&e.value)?,
+                Stmt::Expr(e) => self.procedure(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };
             if guarded {

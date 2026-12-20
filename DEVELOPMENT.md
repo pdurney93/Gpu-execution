@@ -322,3 +322,30 @@ Null means no evidence. For example, both CPU and Mesa ran the same six
 SHANZ functions in the 60-array test. Only six of ten compiled functions
 had numerical run evidence. The cross-project test now traces both energy
 launches too, bringing the trace to 32 distinct source kernels.
+
+## Forward helpers and native intrinsics
+
+Following `198c02b`, nested helpers can receive arrays and forward accessed
+struct fields. Array access checks extend across helper calls. Returning
+helpers are restricted to pure expressions and local computation. A
+fallthrough procedure can write arrays. A hidden in-place neighbour write
+is rejected. Nested struct members and arbitrary mutation remain unsupported.
+
+The portable `wp.func_native` replacement mechanism recognizes only an
+explicit forward host return. A zero-argument signed integer literal and a
+single argument returned unchanged with matching type are supported.
+A CUDA block using `#ifdef __CUDA_ARCH__` may have the host return in
+its else branch or following its closing directive. The source is parsed
+as data. There is no C++ execution, differentiation or inferred barrier.
+The host branch must express the intended portable semantics. A width
+return of one and identity reduction implement ordered single-lane
+reductions when the application selects the non-CUDA launch shape. The
+SFR barrier has no portable host return and remains unsupported.
+
+All 23 FloodWarp vector kernels compiled. Its unmodified vector operations
+ran on 1,031 entries with FP32, mixed and FP64 accumulation. Weighted
+dots and norms matched Warp CPU. Five graph replays per precision caused
+no new allocations, transfers or synchronization. The comparison now
+includes 55 original kernels and 69 output arrays, all identical on
+both Rust CPU and Mesa for these inputs. Only directly launched kernels
+count in the trace.
