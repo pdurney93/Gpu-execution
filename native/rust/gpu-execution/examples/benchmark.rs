@@ -70,7 +70,14 @@ macro_rules! precision {
             let mut first=0.0;
             let mut steady=0.0;
             let mut warm=initial;
+            #[cfg(feature="vulkan")]
+            let mut timings=[Value::Null,Value::Null];
+            #[cfg(not(feature="vulkan"))]
+            let timings=[Value::Null,Value::Null];
             for batch in [1,repeats].into_iter().enumerate() {
+                #[cfg(feature="vulkan")]
+                let began=gpu_execution::tuning::timing::Window::start();
+                #[cfg(not(feature="vulkan"))]
                 let began=Instant::now();
                 for _ in 0..batch.1 {
                     copy.copy_from(&b,0,0,n)?;
@@ -79,10 +86,18 @@ macro_rules! precision {
                     squares.reduce_into(&mut total,Reduce::Sum)?;
                 }
                 d.synchronize()?;
+                #[cfg(feature="vulkan")]
+                let elapsed={
+                    let t=began.finish(matches!(d.target(),Target::Cpu | Target::VulkanSoftware));
+                    timings[batch.0]=json!(t);
+                    t.wall_s
+                };
+                #[cfg(not(feature="vulkan"))]
+                let elapsed=began.elapsed().as_secs_f64();
                 if batch.0==0 {
-                    first=began.elapsed().as_secs_f64();
+                    first=elapsed;
                     warm=d.stats();
-                }else{steady=began.elapsed().as_secs_f64();}
+                }else{steady=elapsed;}
             }
             let after=d.stats();
             if warm.allocations!=after.allocations || warm.h2d_count!=after.h2d_count ||
@@ -112,6 +127,7 @@ macro_rules! precision {
             }
             Ok(json!({
                 "construction_s":built,"allocation_and_upload_s":uploaded,
+                "first_timing":timings[0],"steady_timing":timings[1],
                 "first_batch_s":first,"steady_batch_s":steady,
                 "steady_iteration_s":steady/(repeats as f64),
                 "readback_s":downloaded,

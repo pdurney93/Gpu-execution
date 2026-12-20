@@ -7,7 +7,7 @@ description = "Typed Rust kernels and resident buffers for CPU, Vulkan, CUDA and
 
 [features]
 views = ["dep:bytemuck"]
-vulkan = ["dep:cubecl", "cubecl/vulkan", "dep:serde", "dep:serde_json", "dep:tempfile", "gpu-execution-macros/accelerator"]
+vulkan = ["dep:cubecl", "cubecl/vulkan", "dep:serde", "dep:serde_json", "dep:tempfile", "dep:rustix", "gpu-execution-macros/accelerator"]
 cuda = ["dep:cubecl", "cubecl/cuda", "gpu-execution-macros/accelerator"]
 rocm = ["dep:cubecl", "cubecl/rocm", "gpu-execution-macros/accelerator"]
 warp = ["gpu-execution-macros/warp"]
@@ -20,6 +20,9 @@ execution-ir = { path = "../execution-ir" }
 bytemuck = { version = "1", optional = true }
 gpu-execution-macros = { path = "../gpu-execution-macros" }
 cubecl = { version = "=0.11.4", default-features = false, features = ["std"], optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1", features = ["time"], optional = true }
 
 [dev-dependencies]
 serde_json = {version = "1", default-features = false, features = ["alloc"]}

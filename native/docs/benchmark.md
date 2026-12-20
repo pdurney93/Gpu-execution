@@ -180,7 +180,11 @@ a separate warm-up model and records any deadline failure there.
 
 ### CPU availability during a timed interval
 
-Linux scale comparisons and Rust benchmark batches preserve elapsed time,
+Linux scale comparisons and Vulkan-enabled Rust benchmarks (including
+their CPU reference) record process service with a process clock. This
+includes worker CPU time even if a thread exits before synchronization.
+The resident example emits `first_timing` and `steady_timing` for its two
+batches. Reports preserve elapsed time,
 per-thread CPU service and runnable delay from `/proc`, the VM-wide steal
 fraction, and cgroup throttling when available. Process CPU seconds can
 exceed elapsed seconds on a multi-threaded host. For CPU and software

@@ -3,6 +3,22 @@
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, path::Path, time::Instant};
 
+// The process clock includes work done by threads that exit mid-window.
+// Task snapshots alone cannot account for those threads.
+#[cfg(target_os = "linux")]
+fn process_ns() -> Option<u64> {
+    use rustix::time::{clock_gettime, ClockId};
+    let t = clock_gettime(ClockId::ProcessCPUTime);
+    u64::try_from(t.tv_sec)
+        .ok()?
+        .checked_mul(1_000_000_000)?
+        .checked_add(u64::try_from(t.tv_nsec).ok()?)
+}
+#[cfg(not(target_os = "linux"))]
+fn process_ns() -> Option<u64> {
+    None
+}
+
 #[derive(Default)]
 struct Snapshot {
     ticks: Option<(u64, u64)>,
@@ -56,7 +72,13 @@ impl Snapshot {
             throttle: counter(Path::new("/sys/fs/cgroup/cpu.stat"), "throttled_usec"),
         }
     }
-    fn difference(&self, before: &Self, wall_s: f64, cpu: bool) -> Timing {
+    fn difference(
+        &self,
+        before: &Self,
+        wall_s: f64,
+        process_cpu_s: Option<f64>,
+        cpu: bool,
+    ) -> Timing {
         let mut run = 0u64;
         let mut wait = 0u64;
         let mut observed = 0;
@@ -85,7 +107,7 @@ impl Snapshot {
         // cgroup throttling may overlap task delay and is diagnostic only.
         let adjusted = match share {
             Some(steal) if cpu && run > 0. => {
-                let service = (run / observed as f64).min(wall_s);
+                let service = (process_cpu_s.unwrap_or(run) / observed as f64).min(wall_s);
                 let loss = wall_s.min(run + wait) * (1. - run / (run + wait) * (1. - steal));
                 Some((wall_s - loss).max(service))
             }
@@ -93,6 +115,8 @@ impl Snapshot {
         };
         Timing {
             wall_s,
+            process_cpu_s,
+            estimated_lost_s: adjusted.map(|time| wall_s - time),
             observed_threads: observed,
             scheduler_run_s: (observed > 0).then_some(run),
             scheduler_wait_s: (observed > 0).then_some(wait),
@@ -106,23 +130,32 @@ impl Snapshot {
 
 pub struct Window {
     before: Snapshot,
+    process: Option<u64>,
     start: Instant,
 }
 impl Window {
     pub fn start() -> Self {
         Self {
             before: Snapshot::now(),
+            process: process_ns(),
             start: Instant::now(),
         }
     }
     pub fn finish(self, cpu: bool) -> Timing {
         let elapsed = self.start.elapsed().as_secs_f64();
-        Snapshot::now().difference(&self.before, elapsed, cpu)
+        let process = match (self.process, process_ns()) {
+            (Some(a), Some(b)) => b.checked_sub(a).map(|ns| ns as f64 * 1e-9),
+            _ => None,
+        };
+        Snapshot::now().difference(&self.before, elapsed, process, cpu)
     }
 }
 #[derive(Serialize, Debug)]
 pub struct Timing {
     pub wall_s: f64,
+    /// Aggregate process service time, which can exceed elapsed time.
+    pub process_cpu_s: Option<f64>,
+    pub estimated_lost_s: Option<f64>,
     pub observed_threads: usize,
     pub scheduler_run_s: Option<f64>,
     pub scheduler_wait_s: Option<f64>,
@@ -146,9 +179,18 @@ fn delays_overlap_and_physical_durations_are_unadjusted() {
         ]),
         throttle: Some(100_000),
     };
-    let cpu = b.difference(&a, 1., true);
+    let cpu = b.difference(&a, 1., None, true);
     assert!((cpu.estimated_uncontended_s.unwrap() - 0.5).abs() < 1e-12);
     assert_eq!(cpu.scheduler_wait_s, Some(1.));
-    assert_eq!(b.difference(&a, 1., false).estimated_uncontended_s, None);
-    assert_eq!(b.difference(&b, 1., true).estimated_uncontended_s, None);
+    let host = b.difference(&a, 1., Some(1.5), true);
+    assert_eq!(host.estimated_lost_s, Some(0.25));
+    assert_eq!(host.estimated_uncontended_s, Some(0.75));
+    let gpu = b.difference(&a, 1., Some(1.5), false);
+    assert_eq!(gpu.process_cpu_s, Some(1.5));
+    assert_eq!(gpu.estimated_lost_s, None);
+    assert_eq!(gpu.estimated_uncontended_s, None);
+    assert_eq!(
+        b.difference(&b, 1., None, true).estimated_uncontended_s,
+        None
+    );
 }

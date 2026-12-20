@@ -75,6 +75,13 @@ run_case() {
     local target=$1 precision=$2 rows=$3
     local file="$out/${target//:/-}-$precision-$rows.json"
     "$bin/examples/benchmark" "$target" "$precision" "$rows" 2 > "$file"
+    jq -e '(.device == "cpu" or .software_vulkan) as $host |
+        .measurements | [.first_timing,.steady_timing] | all(.[];
+          .wall_s > 0 and (.process_cpu_s == null or .process_cpu_s >= 0) and
+          (if .estimated_uncontended_s == null then .estimated_lost_s == null
+           else $host and .estimated_lost_s >= 0 and .estimated_uncontended_s >= 0 and
+             .estimated_uncontended_s <= .wall_s end))
+      ' "$file" >/dev/null || { echo "Invalid batch timing in $file" >&2; exit 1; }
     if [[ $target != cpu ]]; then
         jq -e --slurpfile card "$out/selected.json" '
           .device == $card[0].selector and .adapter == $card[0].name and

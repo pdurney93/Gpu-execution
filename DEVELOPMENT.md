@@ -2340,3 +2340,11 @@ three at a cost of eight extra inactive bodies. All six batch sizes
 preserved the result on Mesa. The smallest exhaustive trial kept eight.
 Profile isolation, generated launch, indirect and Python replay tests
 passed. This changes no eligibility rules for model graph capture.
+
+### Process CPU and contention in native reports
+
+Added Linux process CPU seconds and estimated loss to the Rust tuning
+and benchmark windows, including cold and resident batches. Use the
+already locked rustix process clock for a CPU service floor that includes
+workers that exit. Physical GPU timings remain unadjusted. Six native
+tests, the CPU-only example build and a 100,003-element CPU run passed.
