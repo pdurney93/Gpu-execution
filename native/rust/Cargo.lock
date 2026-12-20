@@ -1316,6 +1316,7 @@ name = "darcywarp-rust"
 version = "0.1.0"
 dependencies = [
  "dw-core",
+ "dw-gpu",
  "numpy",
  "pyo3",
 ]

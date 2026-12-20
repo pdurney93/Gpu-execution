@@ -31,6 +31,22 @@ pub struct Conditions<'a> {
     pub ghb: Option<&'a GeneralHead>,
 }
 
+/// Linear cell exchange in volume per unit time. A free row receives
+/// conductance * (stage - head), independent of aquifer transmissivity.
+/// A caller can combine multiple terms on a row by summing conductance
+/// and taking the conductance-weighted stage.
+#[derive(Clone, Copy)]
+pub struct Exchange<'a> {
+    pub conductance: &'a [f64],
+    pub stage: &'a [f64],
+}
+
+#[derive(Clone, Copy, Default)]
+struct Forcing<'a> {
+    conditions: Conditions<'a>,
+    exchange: Option<Exchange<'a>>,
+}
+
 /// One backward Euler step. Specific storage is per unit thickness.
 #[derive(Clone, Copy, Debug)]
 pub struct Storage {
@@ -629,7 +645,8 @@ impl Controls {
         self.fcg = true;
     }
 
-    fn validate(&self) -> Result<()> {
+    /// Check tolerances and iteration limits before solving or applying constraints.
+    pub fn validate(&self) -> Result<()> {
         ensure!(
             self.max_levels > 0
                 && self.max_cycles > 0
@@ -698,8 +715,9 @@ impl Balance {
 impl Model {
     // Each connected component needs a prescribed head or positive
     // storage at the previous state. Storage anchors closed basins.
-    fn validate(&self, c: &Controls, conditions: Conditions<'_>) -> Result<Components> {
-        let Conditions { storage, ghb } = conditions;
+    fn validate(&self, c: &Controls, forcing: Forcing<'_>) -> Result<Components> {
+        let Conditions { storage, ghb } = forcing.conditions;
+        let exchange = forcing.exchange;
         c.validate()?;
         let [height, w] = self.shape;
         let n = height.checked_mul(w).ok_or("mesh dimensions overflow")?;
@@ -721,6 +739,22 @@ impl Model {
                 .all(|v| v.len() == n),
             "invalid geometry or field dimensions"
         );
+        if let Some(b) = exchange {
+            ensure!(
+                b.stage.len() == n && b.conductance.len() == n,
+                "invalid exchange dimensions"
+            );
+            for (i, &d) in b.conductance.iter().enumerate() {
+                ensure!(
+                    d.is_finite()
+                        && d >= 0.
+                        && valid_head(b.stage[i])
+                        && (d * b.stage[i]).is_finite()
+                        && (d == 0. || (self.active[i] == 1 && self.fixed[i] == 0)),
+                    "invalid exchange at cell {i}"
+                );
+            }
+        }
         if let Some(b) = ghb {
             ensure!(
                 b.stage.len() == n && b.factor.len() == n,
@@ -789,7 +823,8 @@ impl Model {
             id[start] = label;
             stack.push(start);
             while let Some(i) = stack.pop() {
-                fixed |= ghb.is_some_and(|b| b.factor[i] > 0.);
+                fixed |= ghb.is_some_and(|b| b.factor[i] > 0.)
+                    || exchange.is_some_and(|b| b.conductance[i] > 0.);
                 if let Some(sto) = storage {
                     let h = self.initial_head[i];
                     stored |= sto.coefficient(
@@ -850,9 +885,10 @@ impl Model {
         h: &[f64],
         c: &Controls,
         components: &Components,
-        conditions: Conditions<'_>,
+        forcing: Forcing<'_>,
     ) -> Result<Balance> {
-        let Conditions { storage, ghb } = conditions;
+        let Conditions { storage, ghb } = forcing.conditions;
+        let exchange = forcing.exchange;
         let t = self.transmissivity(h, c);
         let (mut sum, mut max) = (0., 0_f64);
         let (mut max_cell_residual, mut max_cell_ratio) = (0_f64, 0_f64);
@@ -883,6 +919,13 @@ impl Model {
                 d += cond;
                 book(q);
                 ghb_rate.add(q);
+            }
+            if let Some(b) = exchange {
+                let q = b.conductance[i] * (b.stage[i] - h[i]);
+                r += q;
+                gross += q.abs();
+                d += b.conductance[i];
+                book(q);
             }
             if let Some(sto) = storage {
                 let old = self.initial_head[i];
@@ -965,9 +1008,10 @@ impl Model {
         h: &[f64],
         rhs: &[f64],
         c: &Controls,
-        conditions: Conditions<'_>,
+        forcing: Forcing<'_>,
     ) -> Result<Inner> {
-        let Conditions { storage, ghb } = conditions;
+        let Conditions { storage, ghb } = forcing.conditions;
+        let exchange = forcing.exchange;
         let [ny, nx] = self.shape;
         let width = ny.min(nx);
         let n = h.len();
@@ -998,6 +1042,10 @@ impl Model {
                 let cond = t[i] * b.factor[i];
                 r += cond * (b.stage[i] - h[i]);
                 diagonal += cond;
+            }
+            if let Some(b) = exchange {
+                r += b.conductance[i] * (b.stage[i] - h[i]);
+                diagonal += b.conductance[i];
             }
             for j in neighbours(i, nx, n) {
                 if self.active[j] == 0 {
@@ -1052,11 +1100,12 @@ impl Model {
         c: &Controls,
         limit: usize,
         work: &mut Workspace,
-        conditions: Conditions<'_>,
+        forcing: Forcing<'_>,
     ) -> Result<Inner> {
-        let Conditions { storage, ghb } = conditions;
+        let Conditions { storage, ghb } = forcing.conditions;
+        let exchange = forcing.exchange;
         if self.shape[0].min(self.shape[1]) <= 6 {
-            return self.band_step(h, rhs, c, conditions);
+            return self.band_step(h, rhs, c, forcing);
         }
         let grids = &mut work.grids;
         let is_new = grids.is_empty();
@@ -1074,7 +1123,7 @@ impl Model {
                     grid.factor[i] = f;
                 }
             }
-            if storage.is_some() || ghb.is_some() {
+            if storage.is_some() || ghb.is_some() || exchange.is_some() {
                 grid.storage = Some(vec![0.; h.len()]);
             }
             grids.push(grid);
@@ -1097,11 +1146,26 @@ impl Model {
                 }
             });
         }
+        if let Some(b) = exchange {
+            // Recreate the diagonal on each linearisation. Its storage
+            // part has just been refreshed if this is a transient solve.
+            let diagonal = fine.storage.as_mut().unwrap();
+            if storage.is_none() {
+                diagonal.copy_from_slice(b.conductance);
+            } else {
+                each(diagonal, |i, d| *d += b.conductance[i]);
+            }
+        }
         work.refresh(h, rhs, c)?;
         if let Some(diagonal) = &work.grids[0].storage {
             each(&mut work.cycle.levels[0].rhs, |i, v| {
                 if diagonal[i] != 0. {
-                    *v += diagonal[i] * self.initial_head[i];
+                    if let Some(b) = exchange {
+                        *v += (diagonal[i] - b.conductance[i]) * self.initial_head[i]
+                            + b.conductance[i] * b.stage[i];
+                    } else {
+                        *v += diagonal[i] * self.initial_head[i];
+                    }
                 }
                 if let Some(b) = ghb.filter(|b| b.factor[i] > 0.) {
                     *v += work.grids[0].transmissivity[i] * b.factor[i] * b.stage[i];
@@ -1145,8 +1209,26 @@ impl Model {
         &self,
         c: &Controls,
         conditions: Conditions<'_>,
+        backend: Option<&mut dyn CycleBackend>,
+    ) -> Result<Solution> {
+        self.solve_with_exchange(c, conditions, None, None, backend)
+    }
+
+    /// Solve with an extra linear exchange and an optional numerical seed.
+    /// Storage always references the accepted `self.initial_head`, even
+    /// when an active-set iteration supplies a different starting guess.
+    pub fn solve_with_exchange(
+        &self,
+        c: &Controls,
+        conditions: Conditions<'_>,
+        exchange: Option<Exchange<'_>>,
+        guess: Option<&[f64]>,
         mut backend: Option<&mut dyn CycleBackend>,
     ) -> Result<Solution> {
+        let forcing = Forcing {
+            conditions,
+            exchange,
+        };
         if let Some(storage) = conditions.storage {
             ensure!(
                 storage.dt.is_finite()
@@ -1158,10 +1240,22 @@ impl Model {
                 "invalid storage or step length"
             );
         }
-        let components = self.validate(c, conditions)?;
+        let components = self.validate(c, forcing)?;
         let free = components.free;
         let n = self.active.len();
-        let mut h = self.initial_head.clone();
+        let mut h = if let Some(seed) = guess {
+            ensure!(
+                seed.len() == n
+                    && seed
+                        .iter()
+                        .enumerate()
+                        .all(|(i, &x)| self.active[i] == 0 || valid_head(x)),
+                "invalid initial guess"
+            );
+            seed.to_vec()
+        } else {
+            self.initial_head.clone()
+        };
         let mut rhs = vec![0.; n];
         for i in 0..n {
             if self.active[i] == 0 {
@@ -1180,12 +1274,12 @@ impl Model {
             c,
             c.max_cycles,
             &mut work,
-            conditions,
+            forcing,
         )?;
         let mut cycles = start.cycles;
         work.recycle(std::mem::replace(&mut h, start.head));
         if c.confined {
-            let balance = self.balance(&h, c, &components, conditions)?;
+            let balance = self.balance(&h, c, &components, forcing)?;
             ensure!(
                 balance.accepted(c),
                 "confined solution failed physical acceptance"
@@ -1229,7 +1323,7 @@ impl Model {
             } else {
                 60
             };
-            let inner = self.linear((&h, &rhs), &mut backend, c, limit, &mut work, conditions)?;
+            let inner = self.linear((&h, &rhs), &mut backend, c, limit, &mut work, forcing)?;
             cycles += inner.cycles;
             if inner.usable {
                 accepted += 1;
@@ -1285,7 +1379,7 @@ impl Model {
             }
             last = change;
             if change < c.hclose && inner.usable {
-                let balance = self.balance(&h, c, &components, conditions)?;
+                let balance = self.balance(&h, c, &components, forcing)?;
                 if balance.accepted(c) {
                     return Ok(Solution {
                         head: h,
@@ -1406,9 +1500,9 @@ mod tests {
         let c = Controls::default();
         for split in [true, false] {
             m.fixed[2] = i32::from(split);
-            let components = m.validate(&c, Conditions::default()).unwrap();
+            let components = m.validate(&c, Forcing::default()).unwrap();
             let b = m
-                .balance(&m.initial_head, &c, &components, Conditions::default())
+                .balance(&m.initial_head, &c, &components, Forcing::default())
                 .unwrap();
             assert_eq!(b.budget_ratio, 0.);
             assert_eq!(b.max_component_ratio > 1., split);

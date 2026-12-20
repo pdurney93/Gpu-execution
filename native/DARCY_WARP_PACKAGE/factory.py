@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-Factory for creating structured 2D or 3D Warp Darcy solvers.
+Factory for creating structured 2D and 3D Darcy solvers.
 
 This module provides a single switch point so callers do not need to know
 which concrete solver class to instantiate.
@@ -25,7 +25,7 @@ def create_solver(
     **kwargs: Any,
 ):
     """
-    Create a structured Warp Darcy solver.
+    Create a structured Darcy solver.
 
     Parameters
     ----------
@@ -50,8 +50,12 @@ def create_solver(
         cells, so omit this argument or pass the same value as ``dx``. In 3D
         this defaults to scalar ``dx``. Layered NPF accepts ny row widths.
     device
-        Warp device string, e.g. ``'cuda:0'``.
+        Warp device string, e.g. ``'cuda:0'``, or a native device
+        (``cpu``, ``arc``, ``vulkan``, ``vulkan-software``, ``cuda``, ``rocm``).
     backend
+        Use ``'rust-native'`` with an explicit device to run the native 2D
+        FP64 solver without Warp. ``'rust'`` also selects this route for
+        native GPU device names and retains its existing CPU behaviour.
         Use ``'rust'`` for the standalone layered FP64 solver or a 2D or
         legacy CPU solve. Use ``'rust-dev'`` to retain the full dev API
         and execute its numerical kernels with Rust, including layered NPF.
@@ -65,9 +69,19 @@ def create_solver(
 
     Returns
     -------
-    WarpDarcySolver or WarpDarcySolver3D
+    WarpDarcySolver, WarpDarcySolver3D, RustDarcySolver3D or NativeDarcySolver2D
         A solver instance exposing ``build_*`` and ``solve`` methods.
     """
+    if backend == "rust-native" or (
+        backend == "rust" and str(device) in {"arc", "vulkan", "vulkan-software", "cuda", "rocm"}
+    ):
+        if dim != 2:
+            raise ValueError("the native GPU flow solver requires dim=2")
+        if dy is not None and float(dy) != float(dx):
+            raise ValueError("the native 2D solver requires square cells")
+        from .solvers.native_2d import NativeDarcySolver2D
+        return NativeDarcySolver2D(nx=nx, ny=ny, dx=dx, device=device, solver_type=solver,
+                                   threads=threads, **kwargs)
     if backend not in ("warp", "rust", "rust-dev"):
         raise ValueError("Unknown solver backend")
     if backend != "warp" and str(device) != "cpu":

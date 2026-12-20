@@ -12,3 +12,9 @@ crate-type = ["cdylib"]
 dw-core = { path = "../dw-core" }
 pyo3 = { version = "0.26", features = ["extension-module"] }
 numpy = "0.26"
+dw-gpu = { path = "../dw-gpu", optional = true }
+
+[features]
+vulkan = ["dep:dw-gpu", "dw-gpu/vulkan"]
+cuda = ["dep:dw-gpu", "dw-gpu/cuda"]
+rocm = ["dep:dw-gpu", "dw-gpu/rocm"]

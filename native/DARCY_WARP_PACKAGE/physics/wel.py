@@ -306,7 +306,7 @@ def attach_accepted_source_state(*, model, head, info, dt, entries, budgets, sou
     cells = np.empty((0, np.ndim(head)), dtype=np.int64) if entries is None else np.asarray(entries.cells, dtype=np.int64)
     session = getattr(model, '_session', None)
     token = info.get('accepted_state', {})
-    from DARCY_WARP_PACKAGE.solvers.accepted_npf_state import retained_state_identifier
+    from DARCY_WARP_PACKAGE._retained import retained_state_identifier
     equation_identifier = retained_state_identifier(token=token)
     equation = getattr(session, '_accepted_equations', {}).get(equation_identifier)
     if equation is None:
@@ -330,7 +330,7 @@ def attach_accepted_source_state(*, model, head, info, dt, entries, budgets, sou
         model._accepted_well_states = {}
     identifier = uuid4().hex
     model._accepted_well_states[identifier] = state
-    from DARCY_WARP_PACKAGE.solvers.accepted_npf_state import RetainedStateIdentifier
+    from DARCY_WARP_PACKAGE._retained import RetainedStateIdentifier
     info['accepted_source_state'] = RetainedStateIdentifier(identifier, owner=model,
         attribute='_accepted_well_states')
     info['accepted_source_dt'] = state.dt
@@ -362,7 +362,7 @@ def accepted_well_rates(*, model, head, info):
         if state.head_owner is None else state.head_owner.numpy().reshape(state.shape))
     if state.equation_identifier is not None:
         token = info.get('accepted_state', {})
-        from DARCY_WARP_PACKAGE.solvers.accepted_npf_state import retained_state_identifier
+        from DARCY_WARP_PACKAGE._retained import retained_state_identifier
         if (not isinstance(token, dict)
                 or retained_state_identifier(token=token) != state.equation_identifier
                 or token.get('dt') != state.dt):

@@ -17,7 +17,7 @@ def _owned_field(value, shape, name):
     return array
 
 
-def prepare_2d_receipt(*, model, options):
+def prepare_2d_receipt(*, model, options, confined_diagonal=None):
     """Freeze geometry, physical sources and boundary inputs before one solve."""
     if not getattr(model, "_record_water_receipts", False):
         return None
@@ -52,6 +52,13 @@ def prepare_2d_receipt(*, model, options):
                 )
             previous = _owned_field(supplied, shape, "previous heads")
             previous[~active] = 0.0
+        elif confined_diagonal is not None:
+            # Owned physical data from a native transient solve. Preserve the
+            # previous CHD values for transport, zero equation storage there.
+            storage_diag = _owned_field(confined_diagonal, shape, "storage diagonal")
+            storage_diag[~active | prescribed] = 0.
+            previous = _owned_field(options["head_prev"], shape, "previous heads")
+            previous[~active] = 0.
         else:
             from DARCY_WARP_PACKAGE.warped_darcy import _prepare_5point_transient_terms
 
@@ -247,6 +254,10 @@ def accepted_2d_physics(*, model, context, head, info):
         rate = -_owned_field(rate, shape, name + " exchange")
         components[name] = _signed_component(rate)
         entries[name] = _dense_entries(name, rate, active)
+    if "contact_discharge_rate_array" in info:
+        rate = -_owned_field(info["contact_discharge_rate_array"], shape, "surface contact")
+        components["contact"] = _signed_component(rate)
+        entries["contact"] = _dense_entries("contact", rate, active)
     if context["sfr_packages"]:
         if "sfr_results" not in info:
             raise RuntimeError(

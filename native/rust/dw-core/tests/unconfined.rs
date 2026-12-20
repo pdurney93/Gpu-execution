@@ -434,3 +434,50 @@ fn backend_cannot_bypass_fixed_heads_or_host_convergence() {
         .unwrap();
     assert_eq!(result.band_solves, 1);
 }
+
+#[test]
+fn exchange_is_independent_of_transmissivity_and_initial_guess() {
+    use dw_core::kcycle::unconfined::{Conditions, Exchange};
+    for height in [2, 17] {
+        let mut m = strip(height, 19);
+        m.fixed.fill(0);
+        m.recharge.fill(0.);
+        m.initial_head.fill(2.);
+        let n = m.active.len();
+        let exchange = Exchange {
+            conductance: &vec![2.; n],
+            stage: &vec![3.; n],
+        };
+        let c = Controls {
+            hclose: 1e-9,
+            ..Controls::default()
+        };
+        let b = Conditions {
+            storage: Some(Storage {
+                dt: 1.,
+                sy: 0.25,
+                ss: 0.,
+            }),
+            ghb: None,
+        };
+        // 2(3 - h) = 4 * 0.25 (h - 2). The guess is not the storage datum.
+        let x = m
+            .solve_with_exchange(&c, b, Some(exchange), Some(&vec![4.; n]), None)
+            .unwrap();
+        assert!(x.head.iter().all(|h| (h - 8. / 3.).abs() < 1e-8));
+        assert!((x.balance.sy_rate - 2. / 3. * n as f64).abs() < 1e-6);
+        assert_eq!(x.balance.ghb_rate, 0.);
+        let x = m
+            .solve_with_exchange(&c, Conditions::default(), Some(exchange), None, None)
+            .unwrap();
+        assert!(x.head.iter().all(|h| (h - 3.).abs() < 1e-8));
+        let bad = Exchange {
+            conductance: &vec![-1.; n],
+            ..exchange
+        };
+        assert!(m.solve_with_exchange(&c, b, Some(bad), None, None).is_err());
+        assert!(m
+            .solve_with_exchange(&c, b, Some(exchange), Some(&[0.]), None)
+            .is_err());
+    }
+}

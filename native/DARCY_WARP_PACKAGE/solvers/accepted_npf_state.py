@@ -6,7 +6,11 @@ owned equation inputs or outputs with caller-provided arrays or hashes.
 from DARCY_WARP_PACKAGE._rust.dispatch import launch as _launch_kernel
 from dataclasses import dataclass
 from uuid import uuid4
-import weakref
+from DARCY_WARP_PACKAGE._retained import (
+    RetainedStateIdentifier as RetainedStateIdentifier,
+    RetainedStateToken,
+    retained_state_identifier,
+)
 
 import numpy as np
 import warp as wp
@@ -45,67 +49,6 @@ def accepted_saturated_thickness(
     physical_end[i] = depth_end
     hydraulic_start[i] = thickness[i] * saturation_pair(old, bottom[i], thickness[i], types[i])[0]
     hydraulic_end[i] = thickness[i] * saturation_pair(head[i], bottom[i], thickness[i], types[i])[0]
-
-
-@dataclass(frozen=True)
-class _RetainedStateOwner:
-    """Shared lifetime owner for one immutable accepted-state identifier."""
-
-    _session: object
-    _identifier: str
-
-    def __init__(self, *, session, identifier):
-        object.__setattr__(self, '_session', weakref.ref(session))
-        object.__setattr__(self, '_identifier', str(identifier))
-
-    def __del__(self):
-        session = self._session()
-        if session is not None:
-            getattr(session, '_accepted_equations', {}).pop(self._identifier, None)
-
-
-class RetainedStateToken(dict):
-    """Opaque public token whose lifetime owns one session snapshot."""
-
-    def __init__(self, *, session=None, identifier=None, dt=None, owner=None):
-        if owner is None:
-            owner = _RetainedStateOwner(session=session, identifier=identifier)
-        identifier = owner._identifier
-        super().__init__(identifier=identifier, dt=dt)
-        self._owner = owner
-
-    def __copy__(self):
-        """A shallow diagnostic copy shares ownership of the retained state."""
-        return type(self)(owner=self._owner, dt=self.get('dt'))
-
-    def __deepcopy__(self, memo):
-        """Diagnostic copies verify the live original without acquiring ownership."""
-        return dict(self)
-
-
-def retained_state_identifier(*, token):
-    """Return the private immutable identifier carried by an accepted token."""
-    if isinstance(token, RetainedStateToken):
-        return token._owner._identifier
-    return token.get('identifier') if isinstance(token, dict) else None
-
-
-class RetainedStateIdentifier(str):
-    """String-compatible identifier owning one model-side source snapshot."""
-
-    def __new__(cls, value, *, owner, attribute):
-        instance = super().__new__(cls, value)
-        instance._owner = weakref.ref(owner)
-        instance._attribute = attribute
-        return instance
-
-    def __deepcopy__(self, memo):
-        return self
-
-    def __del__(self):
-        owner = self._owner()
-        if owner is not None:
-            getattr(owner, self._attribute, {}).pop(str(self), None)
 
 
 @dataclass(frozen=True, eq=False)

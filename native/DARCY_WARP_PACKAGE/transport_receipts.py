@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from DARCY_WARP_PACKAGE.solvers.accepted_npf_state import RetainedStateIdentifier
+from DARCY_WARP_PACKAGE._retained import RetainedStateIdentifier
 
 SOURCE_REVISION = "84114daa18ab2c2bb8509b715c4d49e29f5fa913"
 
@@ -567,7 +567,7 @@ def _face_rates(*, context, head):
 
 
 def _npf_accepted_physics(*, model, context, head, info):
-    from DARCY_WARP_PACKAGE.solvers.accepted_npf_state import retained_state_identifier
+    from DARCY_WARP_PACKAGE._retained import retained_state_identifier
 
     token = info.get("accepted_state", {})
     identifier = retained_state_identifier(token=token)
