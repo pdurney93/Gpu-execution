@@ -425,3 +425,30 @@ RichardsWarp ParFlow cell and transfer kernels shrank from 131,392 and
 on Mesa took 16.60 s for the same inputs and comparisons, after over 120 s
 before the change. All nine outputs retained the previous error values.
 This includes JIT and process startup. It is not a steady-state benchmark.
+
+## Flood timesteps and nested control flow
+
+At `3f59e5a`, the aggregate CPU builds reached 270/463 DarcyWarp,
+161/365 RichardsWarp, 205/529 FloodWarp and 11/31 SHANZ kernels
+(647/1,388). All four generated crates passed a separate Vulkan
+`cargo check`. A combined test traced 79 distinct production kernels
+and compared 109 arrays. Rust CPU matched Warp CPU exactly. On Mesa
+the largest absolute difference was 8.89e-16 or less, with maximum
+per-field RMS 1.58e-16 and relative L2 1.83e-16 or less.
+
+Vector arithmetic now uses component temporaries for simultaneous
+updates, including in-place addition and subtraction. Inlined procedures
+can return to their caller. Nested value-returning conditionals follow
+the enclosing continuation. When an ordinary scalar write already
+constrains the kernel to a single invocation, subsequent atomics on a
+new destination execute in program order. Helper exits inside loops
+remain restricted. Negative tests reject mixed widths, element types,
+ambiguous vector products and in-place neighbour updates.
+
+Tested real source recording, face limiting and volume accounting, FV1
+leaf momentum and error counters, plus FV2 Hancock setup, midpoint
+sampling, knot clipping and invalid times. All 41 outputs in this flood
+sequence passed against Warp CPU. The maximum difference was zero on
+Rust CPU and 1.31e-18 or less on Mesa. The three automatically converted
+groundwater cases still pass. These are small numerical tests. Only
+the groundwater cases run the actual model solver to convergence.

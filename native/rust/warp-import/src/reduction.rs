@@ -92,14 +92,24 @@ impl Compiler<'_> {
         if self.arrays[id] != ty {
             return Err("atomic operand type mismatch".into());
         }
-        let channels = self.reductions.entry(id.into()).or_default();
-        if let Some(prior) = channels.insert(slot, op) {
-            if prior != op {
-                return Err("an atomic slot requires a single associative operation".into());
+        // A previous ordinary scalar write has already constrained the
+        // launch to one invocation. Preserve intra-thread read-after-write
+        // order, including when a later call observes the updated slot.
+        let direct = self.single && !self.reductions.contains_key(id);
+        let dst = if direct {
+            self.slots.entry(id.into()).or_default().insert(slot);
+            self.constant_writes.insert(id.into());
+            format!("v_{id}[{slot}usize]")
+        } else {
+            let channels = self.reductions.entry(id.into()).or_default();
+            if let Some(prior) = channels.insert(slot, op) {
+                if prior != op {
+                    return Err("an atomic slot requires a single associative operation".into());
+                }
             }
-        }
+            self.contribution(id, slot)
+        };
         self.writes.insert(id.into());
-        let dst = self.contribution(id, slot);
         Ok(match op {
             "Sum" => format!("{dst} += {rhs};"),
             "BitOr" => format!("{dst} = {dst} | {rhs};"),

@@ -199,3 +199,22 @@ def shared(v:wp.array(dtype=wp.float64)):
     assert!(translate(&src.replace("v[2]", "v[i]"), "shared").is_err());
     assert!(translate(&src.replace("v[2]", "v[3]"), "shared").is_ok());
 }
+
+#[test]
+fn vector_arithmetic_checks_width_element_and_indexing() {
+    let src = r#"
+@wp.kernel
+def scaled(a:wp.array(dtype=wp.vec3d), b:wp.array(dtype=wp.vec3d)):
+    i=wp.tid()
+    a[i] += (b[i] - a[i]) * wp.float64(0.25)
+"#;
+    assert!(translate(src, "scaled").is_ok());
+    for bad in [
+        src.replace("b:wp.array(dtype=wp.vec3d)", "b:wp.array(dtype=wp.vec2d)"),
+        src.replace("wp.float64", "wp.float32"),
+        src.replace(" - a[i]", " - a[i+1]"),
+        src.replace(" - a[i]", " * a[i]"),
+    ] {
+        assert!(translate(&bad, "scaled").is_err());
+    }
+}

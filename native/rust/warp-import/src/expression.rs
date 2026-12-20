@@ -38,10 +38,8 @@ impl Compiler<'_> {
         if self.pure && !component && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
             return Err("returning helpers cannot write arrays".into());
         }
-        if op.is_none() {
-            if let Some(product) = self.product(target, value)? {
-                return Ok(product);
-            }
+        if let Some(product) = self.product(target, value, op)? {
+            return Ok(product);
         }
         let (rhs, ty) = self.expr(value)?;
         let assignment = if let Some(op) = op {
@@ -703,7 +701,7 @@ impl Compiler<'_> {
     }
 }
 
-fn zero(expr: &Expr) -> bool {
+pub(super) fn zero(expr: &Expr) -> bool {
     matches!(expr,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
 }
 // An empty optional mask is legal only under a matching short-circuit guard.

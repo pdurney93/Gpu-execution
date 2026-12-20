@@ -71,6 +71,32 @@ def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     y[i]=wp.vec2f(-p[1],p[0])
 
 @wp.kernel
+def combine(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
+    i=wp.tid()
+    total=x[i] + wp.float32(2.) * (-y[i] / wp.float32(2.))
+    total += y[i]
+    y[i] -= total * wp.float32(2.)
+
+@wp.func
+def pair(x:wp.float32):
+    if x > wp.float32(0.):
+        if x < wp.float32(2.):
+            return wp.vec2f(x)
+    return wp.vec2f(-x,x)
+
+@wp.func
+def first(a:wp.array(dtype=wp.vec2f),i:int):
+    if i==0:
+        return
+    a[i]=pair(a[i][0])
+
+@wp.kernel
+def nested(a:wp.array(dtype=wp.vec2f)):
+    i=wp.tid()
+    first(a,i)
+    a[i]+=pair(wp.float32(1.))
+
+@wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
     a[positions[i]+1] = i
@@ -130,6 +156,12 @@ rotated=wp.empty_like(pairs)
 wp.launch(rotate,2,inputs=[pairs,rotated])
 assert pairs.strides==(8,) and pairs.shape==(2,)
 np.testing.assert_array_equal(rotated.numpy(),[[-2.,1.],[-4.,3.]])
+scratch=wp.clone(rotated)
+wp.launch(combine,2,inputs=[pairs,scratch])
+np.testing.assert_array_equal(scratch.numpy(),[[-4.,-3.],[-10.,-5.]])
+scratch=wp.clone(pairs)
+wp.launch(nested,2,inputs=[scratch])
+np.testing.assert_array_equal(scratch.numpy(),[[2.,3.],[-2.,4.]])
 wp.copy(pairs,rotated,dest_offset=1,count=1)
 np.testing.assert_array_equal(pairs.numpy(),[[1.,2.],[-2.,1.]])
 raw=np.arange(20,dtype=np.float64).reshape(4,5)

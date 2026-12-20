@@ -85,6 +85,15 @@ fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
 
 impl Compiler<'_> {
     pub(super) fn width(&self, e: &Expr) -> Option<usize> {
+        if let Expr::BinOp(b) = e {
+            if let Some(n) = self.width(&b.left) {
+                return Some(n);
+            }
+            return self.width(&b.right);
+        }
+        if let Expr::UnaryOp(u) = e {
+            return self.width(&u.operand);
+        }
         if let Expr::Subscript(s) = e {
             return self.vectors.get(&self.reference(&s.value)?).copied();
         }
@@ -110,6 +119,41 @@ impl Compiler<'_> {
             return Ok((format!("v_{id}"), ty));
         }
         match e {
+            Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => {
+                let (part, t) = self.project(&u.operand, part, count)?;
+                if !matches!(t, "i32" | "f32" | "f64") {
+                    return Err("invalid vector negation".into());
+                }
+                Ok((format!("(-{part})"), t))
+            }
+            Expr::BinOp(b) => {
+                let a = self.width(&b.left);
+                let z = self.width(&b.right);
+                if a.is_some() && a != Some(count) || z.is_some() && z != Some(count) {
+                    return Err("incompatible vector widths".into());
+                }
+                let op = match b.op {
+                    ast::Operator::Add if a == z => "+",
+                    ast::Operator::Sub if a == z => "-",
+                    ast::Operator::Mult if a.is_some() != z.is_some() => "*",
+                    ast::Operator::Div if a.is_some() && z.is_none() => "/",
+                    _ => return Err("unsupported vector arithmetic".into()),
+                };
+                let (left, t) = if a.is_some() {
+                    self.project(&b.left, part, count)?
+                } else {
+                    self.expr(&b.left)?
+                };
+                let (right, u) = if z.is_some() {
+                    self.project(&b.right, part, count)?
+                } else {
+                    self.expr(&b.right)?
+                };
+                if t != u {
+                    return Err("incompatible vector element types".into());
+                }
+                Ok((format!("({left} {op} {right})"), t))
+            }
             Expr::Subscript(s) => {
                 let name = self.reference(&s.value).ok_or("expected a vector array")?;
                 if self.vectors.get(&name) != Some(&count) {
@@ -214,8 +258,20 @@ impl Compiler<'_> {
         Ok((code, types))
     }
 
-    pub fn product(&mut self, target: &Expr, value: &Expr) -> Result<Option<String>> {
+    pub fn product(
+        &mut self,
+        target: &Expr,
+        value: &Expr,
+        op: Option<ast::Operator>,
+    ) -> Result<Option<String>> {
         let width = self.width(value);
+        let assign = match op {
+            None => "=",
+            Some(_) if width.is_none() => return Ok(None),
+            Some(ast::Operator::Add) => "+=",
+            Some(ast::Operator::Sub) => "-=",
+            _ => return Err("unsupported vector update".into()),
+        };
         if let (Expr::Subscript(s), Some(width)) = (target, width) {
             let name = self.reference(&s.value).ok_or("expected a vector target")?;
             if self.vectors.get(&name) != Some(&width) {
@@ -232,7 +288,7 @@ impl Compiler<'_> {
                 }
 
                 stores.push_str(&format!(
-                    "v_{name}[(({index})*{width}i32+{i}i32) as usize]=__gpu_tuple_{i};\n"
+                    "v_{name}[(({index})*{width}i32+{i}i32) as usize]{assign}__gpu_tuple_{i};\n"
                 ));
             }
             code.push_str(&stores);
@@ -241,6 +297,9 @@ impl Compiler<'_> {
         }
         let mut keys = Vec::new();
         if let Expr::Tuple(tuple) = target {
+            if op.is_some() {
+                return Err("augmented tuple assignment".into());
+            }
             if width != Some(tuple.elts.len()) {
                 return Err("assignment arity mismatch".into());
             }
@@ -261,6 +320,9 @@ impl Compiler<'_> {
                 || self.iterators.contains_key(name)
             {
                 return Err("cannot replace a scalar with a product".into());
+            }
+            if op.is_some() && !self.products.contains_key(name) {
+                return Err("unknown product".into());
             }
             if let Some(previous) = self.products.get(name) {
                 if *previous != count {
@@ -294,7 +356,7 @@ impl Compiler<'_> {
                     return Err("destructuring changes a local type".into());
                 }
             }
-            code.push_str(&format!("v_{key}=__gpu_tuple_{i};\n"));
+            code.push_str(&format!("v_{key}{assign}__gpu_tuple_{i};\n"));
         }
         code.push('}');
         Ok(Some(code))
@@ -369,6 +431,9 @@ impl Compiler<'_> {
         } else if self.indices.len() == 1
             && (ident(slice) == Some(&self.indices[0]) || is_tid(slice))
         {
+            self.direct.insert(name.into());
+        } else if write && expression::zero(slice) {
+            self.single = true;
             self.direct.insert(name.into());
         } else if write {
             return Err("vector scatter requires an injective index".into());

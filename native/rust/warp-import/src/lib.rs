@@ -304,6 +304,7 @@ struct Compiler<'a> {
     depth: u8,
     pure: bool,
     tail_call: bool,
+    local_return: bool,
     slots: HashMap<String, std::collections::BTreeSet<usize>>,
     constant_writes: HashSet<String>,
     lines: Option<&'a SourceLines>,
@@ -773,9 +774,18 @@ impl Compiler<'_> {
         let skip = format!("__gpu_skip{}", self.loop_depth);
         let mark = format!("{skip} = true;");
         let mut guarded = false;
+        let returned = format!("__gpu_done{}", self.depth);
+        let exit = format!("{returned} = true;");
+        let mut after_return = false;
         for s in stmts {
             self.line = self.lines.unwrap().line(s);
             let stmt = match s {
+                Stmt::Return(r) if r.value.is_none() && self.local_return => {
+                    if self.loop_depth > 0 {
+                        return Err("procedure return inside a loop".into());
+                    }
+                    exit.clone()
+                }
                 Stmt::Return(r) if r.value.is_none() => "return;".into(),
                 Stmt::Assign(a) if a.targets.len() == 1 => {
                     self.assign(&a.targets[0], &a.value, None)?
@@ -820,10 +830,15 @@ impl Compiler<'_> {
                 Stmt::Expr(e) => self.procedure(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };
-            if guarded {
+            if after_return {
+                code.push_str(&format!("if !{returned} {{\n{stmt}}}"));
+            } else if guarded {
                 code.push_str(&format!("if !{skip} {{\n{stmt}}}"));
             } else {
                 code.push_str(&stmt);
+            }
+            if self.local_return && stmt.contains(&exit) {
+                after_return = true;
             }
             if self.loop_depth != 0 && stmt.contains(&mark) {
                 guarded = true;

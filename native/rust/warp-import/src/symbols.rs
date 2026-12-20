@@ -322,6 +322,7 @@ impl<'a> Compiler<'a> {
         let mut inner = Compiler {
             depth: self.depth + 1,
             pure: self.pure || (!procedure && outputs.is_empty()),
+            local_return: procedure && !self.tail_call,
             results: vec![""; outputs.len()],
             projection,
             symbols: Some(scope),
@@ -403,12 +404,21 @@ impl<'a> Compiler<'a> {
                 inner.statements(statements)?
             };
             code.push('\n');
-            if code.contains("return;") && !self.tail_call || f.returns.is_some() {
-                return Err("procedure requires fallthrough without a return value".into());
+            if f.returns.is_some() {
+                return Err("cannot discard an annotated helper result".into());
+            }
+            // Inlined procedures must not return from the calling kernel.
+            // A return in a tail call can still use a direct kernel exit.
+            let flag = format!("__gpu_done{}", inner.depth);
+            if inner.local_return && code.contains(&format!("{flag} = true;")) {
+                code.insert_str(0, &format!("let mut {flag}=false;\n"));
             }
             (code, "void")
         } else {
-            inner.return_body(statements)?
+            match inner.return_body(statements) {
+                Ok(result) => result,
+                Err(reason) => return Err(format!("helper {name}: {reason}")),
+            }
         };
         if !inner.positive.is_empty() {
             return Err("cannot validate a helper loop stride".into());
@@ -462,8 +472,23 @@ impl<'a> Compiler<'a> {
     }
 
     fn return_body(&mut self, stmts: &[Stmt]) -> Result<(String, Ty)> {
+        self.return_path(stmts, &[], &mut 4096)
+    }
+
+    // An inner branch can fall through to a return in an enclosing block.
+    // Carry those continuations in source order. Expand only reachable paths
+    // and cap work for pathological trees of partially returning branches.
+    fn return_path<'s>(
+        &mut self,
+        stmts: &'s [Stmt],
+        following: &[&'s [Stmt]],
+        budget: &mut usize,
+    ) -> Result<(String, Ty)> {
         let mut code = String::new();
         for (pos, stmt) in stmts.iter().enumerate() {
+            *budget = budget
+                .checked_sub(1)
+                .ok_or("helper return tree too large")?;
             match stmt {
                 Stmt::Return(ret) if pos + 1 == stmts.len() => {
                     let value = ret.value.as_deref().ok_or("expected helper result")?;
@@ -512,17 +537,14 @@ impl<'a> Compiler<'a> {
                     if t != "bool" {
                         return Err("non-boolean helper condition".into());
                     }
-                    let other = if branch.orelse.is_empty() {
-                        &stmts[pos + 1..]
-                    } else if pos + 1 == stmts.len() {
-                        &branch.orelse[..]
-                    } else {
-                        return Err("helper conditional with trailing statements".into());
-                    };
+                    let mut next = following.to_vec();
+                    if pos + 1 < stmts.len() {
+                        next.push(&stmts[pos + 1..]);
+                    }
                     let saved = self.locals.clone();
-                    let (yes, left) = self.return_body(&branch.body)?;
+                    let (yes, left) = self.return_path(&branch.body, &next, budget)?;
                     self.locals = saved;
-                    let (no, right) = self.return_body(other)?;
+                    let (no, right) = self.return_path(&branch.orelse, &next, budget)?;
                     if left != right {
                         return Err("helper return branches disagree".into());
                     }
@@ -534,6 +556,10 @@ impl<'a> Compiler<'a> {
                     )
                 }
             }
+        }
+        if let Some((tail, rest)) = following.split_last() {
+            let (suffix, ty) = self.return_path(tail, rest, budget)?;
+            return Ok((format!("{code}{suffix}"), ty));
         }
         Err("helper is missing a return value".into())
     }

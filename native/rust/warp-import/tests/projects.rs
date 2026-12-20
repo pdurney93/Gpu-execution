@@ -400,6 +400,29 @@ theta=zeros(ns)
 fx=data(np.full((bx,3),.125),wp.vec3d)
 fy=data(np.full((by,3),-.25),wp.vec3d)
 launch(swe.draining,ns,q,fx,fy,theta,ctrl,sx,wp.float64(1.),wp.float64(1.5))
+from floodwarp import static_fv1_kernels as leaves
+wet=data(water.copy(),wp.vec3d)
+record=wp.zeros(ns,dtype=wp.vec2d,device=dev)
+post=wp.zeros(ns,dtype=wp.vec3d,device=dev)
+launch(swe.apply_sources_recorded,ns,wet,live,rain,mult,infil,first,decay,conductivity,data(original_soil.copy()),zeros(ns),ctrl,record,post)
+np.testing.assert_array_equal(post.numpy(),q.numpy())
+output["rain_infiltration"]=record.numpy().copy()
+output["post_source"]=post.numpy().copy()
+metrics=wp.empty(0,dtype=wp.vec3d,device=dev)
+for face,axis,width,label in [(fx,0,1.5,"x"),(fy,1,1.,"y")]:
+    volume=zeros(face.shape[0])
+    launch(swe.limit_faces,face.shape[0],face,theta,live,volume,ctrl,sx,sy,axis,wp.float64(width),metrics)
+    output["limited_face_"+label]=face.numpy().copy()
+    output["volume_"+label]=volume.numpy().copy()
+conservative=data(water.copy(),wp.vec3d)
+changes=data(np.resize([[-.25,.125,0.],[.125,.25,-.0625]],(ns,3)),wp.vec3d)
+counts=data(1+np.arange(ns)%5,wp.int32)
+friction=data(np.linspace(.005,.05,ns))
+budget=data(ctrl.numpy().copy())
+launch(leaves.update_leaves,ns,conservative,changes,counts,friction,budget,wp.float64(1.5),wp.float64(9.81),wp.float64(1.e-8))
+assert min(conservative.numpy()[:,0])==0. and budget.numpy()[7]>0.
+output["fv1_leaves"]=conservative.numpy().copy()
+output["fv1_budget"]=budget.numpy().copy()
 launch(second.directional_bound,1,ctrl,wp.float64(.5))
 launch(second.validate_trial,1,ctrl,wp.float64(.00001))
 for label,field in [("source_depths",depths),("source_soil",soil),("source_water",q),("source_rain",added),
@@ -432,6 +455,25 @@ for name,step_size in [("accept",.125),("reject",.375)]:
     output["hist"+name]=hist.numpy().copy()
     assert int((hist.numpy()-initial_hist).sum())==2
     assert proposed.numpy()[0]==trial[0]+(step_size if name=="accept" else 0.)
+for label,t in [("interior",1.125),("invalid",2.125)]:
+    state=control.copy()
+    state[0]=t
+    tick=data(state)
+    sample_x=zeros(2)
+    sample_y=zeros(2)
+    scale=wp.zeros(1,dtype=wp.vec2d,device=dev)
+    queue=data([234],wp.int32)
+    previous=data([.25])
+    levels=data([.5,.25,.1,.0])
+    launch(second.begin_hancock,1,tick,hydrograph,rates,previous,hydrograph,levels,sample_x,
+           data([.0,1.25,1.375,2.]),levels,sample_y,scale,queue,wp.float64(1.),wp.float64(1.5))
+    assert queue.numpy()[0]==0
+    assert (tick.numpy()[7]>0.)==(label=="invalid")
+    for kind,field in [("clock",tick),("scale",scale),("x",sample_x),("y",sample_y)]:
+        output["hancock_"+kind+label]=field.numpy().copy()
+    launch(second.forcing_time,1,hydrograph,levels,sample_x,tick,1)
+    output["sample_"+label]=sample_x.numpy().copy()
+    output["sample_state_"+label]=tick.numpy().copy()
 # Recession after the last forcing node must not keep adding rain.
 control[0]=2.125
 late=data(control)
@@ -478,6 +520,7 @@ fn cross_project_sequence() {
         fw.join("floodwarp/full_swe_kernels.py"),
         fw.join("floodwarp/fv1_cfl.py"),
         fw.join("floodwarp/fv2_kernels.py"),
+        fw.join("floodwarp/static_fv1_kernels.py"),
         fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),
         rw.join("richardswarp/parflow/kernels.py"),
