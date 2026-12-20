@@ -149,9 +149,7 @@ fn main() {
                 let ty = a.ty;
                 if a.array {
                     let (borrow, reference) = if a.writable {
-                        if a.field.is_some() {
-                            writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
-                        }
+                        writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
                         ("data_mut", "&mut")
                     } else {
                         ("data", "&")

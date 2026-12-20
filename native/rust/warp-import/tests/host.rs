@@ -676,6 +676,55 @@ except ValueError:
     pass
 else:
     raise AssertionError("accepted unequal element widths")
+@wp.kernel
+def update_rows(x:wp.array(dtype=wp.float64),y:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    y[i]+=x[i]
+    x[i]*=wp.float64(2.)
+
+table=wp.array(np.arange(15,dtype=np.float64).reshape(3,5))
+first=table[0]
+last=table[-1]
+assert last.ptr==table[2].ptr and first.ptr!=last.ptr
+with wp.ScopedCapture() as row_plan:
+    wp.launch(update_rows,5,inputs=[first,last])
+before=wp.device_stats()
+wp.capture_launch(row_plan.graph)
+wp.capture_launch(row_plan.graph)
+if not wp.get_device().is_cpu:
+    after=wp.device_stats()
+    assert after["d2h_bytes"]==before["d2h_bytes"] and after["h2d_bytes"]==before["h2d_bytes"]
+np.testing.assert_array_equal(table.numpy(),[[0.,4.,8.,12.,16.],[5.,6.,7.,8.,9.],[10.,14.,18.,22.,26.]])
+overlap=table.flatten()[2:7]
+rejected_edit(wp.launch,update_rows,5,[first,overlap])
+np.testing.assert_array_equal(overlap.numpy(),[8.,12.,16.,5.,6.])
+middle=table[1:3][0]
+if wp.get_device().is_cpu:
+    mirror=table.numpy()
+    middle.numpy()[1:]=.125
+    np.testing.assert_array_equal(mirror[1],[5.,.125,.125,.125,.125])
+    mirror[2]=11.
+    np.testing.assert_array_equal(last.numpy(),np.full(5,11.))
+middle.assign(np.arange(5,dtype=np.float64)+4)
+np.testing.assert_array_equal(table.numpy()[1],np.arange(5)+4)
+assert table[3:].shape==(0,5)
+try:
+    table[::2]
+except NotImplementedError:
+    pass
+else:
+    raise AssertionError("strided rows should fail")
+assert wp.__version__=="1.17.0" and "Rust" in wp.__implementation__
+from warp.optim.linear import GMRES
+from warp._src.optim.linear import _gmres_update_x_kernel
+for unavailable in (GMRES,_gmres_update_x_kernel):
+    try:
+        unavailable()
+    except NotImplementedError:
+        pass
+    else:
+        raise AssertionError("private optimizer must fail explicitly")
+
 raw=np.arange(20,dtype=np.float64).reshape(4,5)
 on_device=wp.array(raw[:,::2])
 before=wp.device_stats()

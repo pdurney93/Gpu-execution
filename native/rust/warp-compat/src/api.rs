@@ -335,6 +335,38 @@ fn bicgstab(
     ))
 }
 
+// Importing a subclass does not instantiate the solver. The native
+// optimizer ABI is private to Warp and must fail before doing any work.
+#[pyclass(name = "GMRES", module = "warp.optim.linear", subclass)]
+struct Gmres;
+fn gmres_unavailable() -> PyErr {
+    unsupported("the private Warp GMRES optimizer is unavailable in the Rust compatibility runtime")
+}
+#[pymethods]
+impl Gmres {
+    #[new]
+    #[pyo3(signature=(*args,**kwargs))]
+    fn new(
+        args: &Bound<'_, PyTuple>,
+        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+    ) -> PyResult<Self> {
+        let _ = (args, kwargs);
+        Err(gmres_unavailable())
+    }
+}
+#[pyfunction(signature=(*args,**kwargs))]
+fn private_gmres(
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+) -> PyResult<()> {
+    let _ = (args, kwargs);
+    Err(gmres_unavailable())
+}
+#[pyfunction]
+fn is_conditional_graph_supported() -> bool {
+    true
+}
+
 #[pyfunction]
 fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
     let _ = py;
@@ -426,10 +458,34 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let optim = PyModule::new(m.py(), "warp.optim")?;
     let linear = PyModule::new(m.py(), "warp.optim.linear")?;
     linear.add_class::<LinearOperator>()?;
+    linear.add_class::<Gmres>()?;
+    m.add("__version__", "1.17.0")?;
+    m.add(
+        "__implementation__",
+        "gpu-execution Rust compatibility runtime",
+    )?;
+    m.add("__engine_version__", env!("CARGO_PKG_VERSION"))?;
+    m.add_function(wrap_pyfunction!(is_conditional_graph_supported, m)?)?;
     linear.add_function(wrap_pyfunction!(bicgstab, &linear)?)?;
     optim.add("linear", &linear)?;
     m.add("optim", &optim)?;
     let modules = m.py().import("sys")?.getattr("modules")?;
+    let private = PyModule::new(m.py(), "warp._src")?;
+    let internal = PyModule::new(m.py(), "warp._src.optim")?;
+    let ops = PyModule::new(m.py(), "warp._src.optim.linear")?;
+    for symbol in [
+        "_initialize_absolute_tolerance",
+        "_gmres_update_x_kernel",
+        "_gmres_add_active_entries_kernel",
+    ] {
+        ops.add(symbol, wrap_pyfunction!(private_gmres, &ops)?)?;
+    }
+    internal.add("linear", &ops)?;
+    private.add("optim", &internal)?;
+    m.add("_src", &private)?;
+    modules.set_item("warp._src", private)?;
+    modules.set_item("warp._src.optim", internal)?;
+    modules.set_item("warp._src.optim.linear", ops)?;
     modules.set_item("warp.optim", optim)?;
     modules.set_item("warp.optim.linear", linear)?;
     m.add_function(wrap_pyfunction!(synchronize_device, m)?)?;

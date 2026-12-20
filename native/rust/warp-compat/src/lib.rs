@@ -6,6 +6,7 @@ mod api;
 mod binding;
 mod graph;
 mod trace;
+mod window;
 use gpu_execution::{Buffer, Device, Target};
 use pyo3::types::{PyByteArray, PyBytes};
 use pyo3::{
@@ -261,6 +262,7 @@ impl Storage {
 
 #[pyclass(name = "array", unsendable)]
 struct Array {
+    window: Option<Rc<window::Window>>,
     host_view: Rc<std::cell::OnceCell<Py<PyAny>>>,
     storage: Rc<RefCell<Storage>>,
     dims: Vec<usize>,
@@ -323,6 +325,7 @@ impl Array {
         Ok(Self {
             storage: self.storage.clone(),
             host_view: self.host_view.clone(),
+            window: self.window.clone(),
             dims,
             dtype_name: self.dtype_name.clone(),
             target: self.target.clone(),
@@ -331,6 +334,9 @@ impl Array {
     // NumPy owns a safe mirror once a CPU view escapes. Reconcile only those
     // buffers at the Python boundary. GPU numpy() is an explicit snapshot.
     fn import_view(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(view) = &self.window {
+            return view.transfer(py, self, false);
+        }
         let Some(view) = self.host_view.get() else {
             return Ok(());
         };
@@ -350,6 +356,9 @@ impl Array {
         .map_err(value_error)
     }
     fn export_view(&self, py: Python<'_>) -> PyResult<()> {
+        if let Some(view) = &self.window {
+            return view.transfer(py, self, true);
+        }
         if let Some(view) = self.host_view.get() {
             py.import("numpy")?.call_method1(
                 "copyto",
@@ -463,6 +472,7 @@ impl Array {
         };
         Ok(Self {
             host_view: Default::default(),
+            window: None,
             storage: Rc::new(RefCell::new(storage)),
             dims,
             dtype_name: ty,
@@ -508,6 +518,7 @@ impl Array {
         } else {
             return Ok(Self {
                 host_view: Default::default(),
+                window: None,
                 storage: Rc::new(RefCell::new(Storage::Annotation)),
                 dims: vec![0; ndim.unwrap_or(1)],
                 dtype_name: ty,
@@ -547,8 +558,11 @@ impl Array {
     }
     /// Identity only. Never expose a host address as a device pointer.
     #[getter]
-    fn ptr(&self) -> (&'static str, usize) {
-        ("opaque-buffer", Rc::as_ptr(&self.storage) as usize)
+    fn ptr(&self) -> (&'static str, usize, usize) {
+        self.interval().identity()
+    }
+    fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
+        self.select(key)
     }
     #[getter]
     fn is_contiguous(&self) -> bool {
@@ -570,6 +584,9 @@ impl Array {
             return Err(value_error("view requires equal element sizes"));
         }
         let mut result = self.reshaped(self.dims.clone())?;
+        if let Some(view) = &self.window {
+            result.window = Some(view.retyped(&name)?);
+        }
         result.dtype_name = name;
         Ok(result)
     }
@@ -587,6 +604,12 @@ impl Array {
     }
     fn numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         graph::outside("numpy")?;
+        if let Some(view) = &self.window {
+            if self.target == "cpu" {
+                return view.numpy(py, self);
+            }
+            self.import_view(py)?;
+        }
         if self.target != "cpu" {
             return self.snapshot(py);
         }
@@ -806,7 +829,7 @@ fn snapshot_aliases<'py>(
     for item in &bound {
         if let Ok(a) = item.extract::<PyRef<'_, Array>>() {
             let layout = (a.dims.clone(), a.dtype_name.clone());
-            if let Some(previous) = views.insert(a.ptr(), layout.clone()) {
+            if let Some(previous) = views.insert(Rc::as_ptr(&a.storage), layout.clone()) {
                 if previous != layout {
                     return Err(unsupported(
                         "different input layouts on a shared allocation",
@@ -1034,13 +1057,8 @@ fn execute(
     dims: &[usize],
     args: &[Bound<'_, PyAny>],
 ) -> PyResult<()> {
-    dispatch(id, selected, dims, args)?;
-    for arg in args {
-        if let Ok(array) = arg.extract::<PyRef<'_, Array>>() {
-            array.export_view(py)?;
-        }
-    }
-    Ok(())
+    let _ = py;
+    dispatch(id, selected, dims, args)
 }
 
 #[pyfunction(signature=(device=None))]

@@ -220,13 +220,17 @@ impl Contract {
             return Err(value_error("scalar kernel requires a single invocation"));
         }
         // Reject duplicate writers before a replay can snapshot or mutate an input.
-        let mut writers = std::collections::HashSet::new();
+        let mut writers = Vec::new();
         for (field, value) in self.schema.fields.iter().zip(flat) {
             if field.output {
                 let array = value.extract::<PyRef<'_, Array>>()?;
-                if !writers.insert(Rc::as_ptr(&array.storage)) {
-                    return Err(value_error("two writable arguments alias"));
+                let area = array.interval();
+                for prior in &writers {
+                    if area.overlaps(prior) {
+                        return Err(value_error("two writable arguments alias"));
+                    }
                 }
+                writers.push(area);
             }
         }
         Ok(())

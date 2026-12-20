@@ -909,3 +909,22 @@ are compared to its original block sums and width-one projection.
 Short fields and masks, bad column selectors, zero and overflowing spans
 failed without changing outputs. This covers kernel operations, with the
 original full solver and preconditioner still separate milestones.
+
+### Contiguous correction-basis rows after 385bc8e
+
+The host can now retain individual leading rows and contiguous intervals
+of a shared array. A persistent binding copies only the selected interval
+on device when an unaligned offset would otherwise be needed. Overlapping
+writer intervals are rejected. CPU aliases share their NumPy mirror.
+The extension suite passed on CPU and lavapipe, including negative and
+nested row selection, two graph replays without GPU host transfers and
+failed overlap and stride checks. Selecting a new row allocates a binding,
+so create it before capture. Arbitrary strided device slices are unsupported.
+
+Some hosts check the exact Warp API version while importing optional
+optimizer classes. The extension reports the targeted 1.17.0 API version
+and exposes its Rust identity and own package version separately. Private
+GMRES symbols support importing an alternative solver in the same module.
+Constructing that optimizer or calling its private functions raises
+NotImplementedError. Conditional graph support means Rust plan replay
+with a host predicate check.

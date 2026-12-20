@@ -216,3 +216,18 @@ those respective scopes. A failure takes precedence over passes at the
 same scope, regardless of the order of the input files. Inspect
 `results_by_target` and each definition's `status.runs` for the individual
 outcomes.
+
+### Runtime identification and row views
+
+The extension targets the Warp 1.17.0 API. Check `wp.__implementation__`
+and `wp.__engine_version__` to identify the Rust implementation separately
+from the API version in `wp.__version__`. Importing `warp.optim.linear`
+is supported. Private GMRES routines, the optimizer class constructor and
+BiCGStab raise on use. A solver defined by the input project can still
+use the ordinary array, launch and conditional capture APIs.
+
+`a[i]` on a multidimensional array and `a[start:stop]` create contiguous
+leading-axis views. They own temporary device storage for the interval
+and synchronize it with the parent on use. Construct them before capture.
+Commands writing overlapping intervals fail. CPU NumPy mirrors alias,
+GPU NumPy reads return snapshots. Non-unit slice steps are unsupported.
