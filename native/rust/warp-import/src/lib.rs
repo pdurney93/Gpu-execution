@@ -296,7 +296,7 @@ struct Compiler<'a> {
     arrays: HashMap<String, Ty>,
     ranks: HashMap<String, usize>,
     uniform: HashSet<String>,
-    reductions: HashMap<String, &'static str>,
+    reductions: HashMap<String, std::collections::BTreeMap<usize, &'static str>>,
     indexed: HashSet<String>,
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
@@ -471,6 +471,7 @@ impl Compiler<'_> {
             Some(tiled) => tiled,
             None => self.statements(stmts)?,
         };
+        body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
         body.push_str(&code);
         for (key, axis) in &self.axes {
@@ -622,7 +623,13 @@ impl Compiler<'_> {
             if self.tile_width.is_some() && self.single && arg.writable {
                 arg.layout = Layout::Shaped { rank: 1 };
             }
-            signature.push(format!("{uniform}v_{}: {ty}", arg.name));
+            if let Some(channels) = self.reductions.get(&arg.name) {
+                for slot in channels.keys() {
+                    signature.push(format!("v___gpu_acc_{slot}_{}:{ty}", arg.name));
+                }
+            } else {
+                signature.push(format!("{uniform}v_{}: {ty}", arg.name));
+            }
             arg.uniform |= reduction;
         }
         let wrapper = self.tile_width.is_some() || !self.reductions.is_empty();

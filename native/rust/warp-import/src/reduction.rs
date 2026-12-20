@@ -1,15 +1,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Translate a scalar reduction into independent contributions followed by
-//! a fixed binary tree. General atomic scatter and return values are excluded.
+//! a coalesced tree. Each static slot has one channel. Arbitrary atomic
+//! scatter and atomic return values are rejected.
 use super::*;
 
+fn neutral(op: &str, ty: Ty) -> String {
+    match (op, ty) {
+        ("Sum" | "BitOr", _) => format!("0{ty}"),
+        ("Max", "f64" | "f32") => format!("{ty}::NEG_INFINITY"),
+        ("Min", "f64" | "f32") => format!("{ty}::INFINITY"),
+        ("Max", _) => format!("{ty}::MIN"),
+        _ => format!("{ty}::MAX"),
+    }
+}
+
 impl Compiler<'_> {
+    fn contribution(&self, key: &str, slot: usize) -> String {
+        let mut index = "tid_0".to_owned();
+        for axis in 1..self.indices.len() {
+            index = format!("({index} * (len_{axis} as usize) + tid_{axis})");
+        }
+        format!("v___gpu_acc_{slot}_{key}[{index}]")
+    }
+    pub(super) fn initialize_channels(&self, arguments: &[Argument]) -> String {
+        let mut code = String::new();
+        for arg in arguments {
+            if let Some(channels) = self.reductions.get(&arg.name) {
+                for (&slot, &op) in channels {
+                    let dst = self.contribution(&arg.name, slot);
+                    let initial = neutral(op, arg.ty);
+                    code.push_str(&format!("{dst}={initial};\n"));
+                }
+            }
+        }
+        code
+    }
     pub(super) fn atomic(&mut self, e: &Expr) -> Result<String> {
         let Expr::Call(c) = e else {
             return Err("expected a reduction call".into());
         };
         let op = match warp(&c.func) {
-            Some("atomic_add") => "Sum",
+            Some("atomic_add" | "atomic_sub") => "Sum",
             Some("atomic_or") => "BitOr",
             Some("atomic_max") => "Max",
             Some("atomic_min") => "Min",
@@ -25,32 +56,50 @@ impl Compiler<'_> {
         };
         let key = self.reference(arr).ok_or("expected reduction array")?;
         let id = key.as_str();
-        if self.ranks.get(id) != Some(&1)
-            || !c.keywords.is_empty()
-            || !matches!(index,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
+        if self.ranks.get(id) != Some(&1) || !c.keywords.is_empty() || self.vectors.contains_key(id)
         {
-            return Err("only reduction into slot zero of a scalar array is supported".into());
+            return Err("expected one-dimensional scalar reduction array".into());
         }
-        let (rhs, ty) = self.expr(value)?;
+        let slot = match index {
+            Expr::Constant(v) => {
+                let Constant::Int(i) = &v.value else {
+                    return Err("expected integer slot".into());
+                };
+                i.to_string().parse::<i32>().ok()
+            }
+            Expr::Name(name) if !self.locals.contains_key(name.id.as_str()) => {
+                self.constants.get(name.id.as_str()).copied()
+            }
+            _ => None,
+        };
+        let Some(slot) = slot else {
+            return Err("atomic destination must have a constant index".into());
+        };
+        if slot < 0 {
+            return Err("negative reduction index".into());
+        }
+        let slot = slot as usize;
+        let (mut rhs, ty) = self.expr(value)?;
+        if warp(&c.func) == Some("atomic_sub") {
+            if ty == "u32" {
+                return Err("unsigned atomic_sub is unsupported".into());
+            }
+            rhs = format!("(-{rhs})");
+        }
         if op == "BitOr" && !matches!(ty, "i32" | "u32") {
             return Err("atomic_or requires an integer array".into());
         }
         if self.arrays[id] != ty {
             return Err("atomic operand type mismatch".into());
         }
-        if self
-            .reductions
-            .insert(id.into(), op)
-            .is_some_and(|prior| prior != op)
-        {
-            return Err("a reduction target requires one operation".into());
+        let channels = self.reductions.entry(id.into()).or_default();
+        if let Some(prior) = channels.insert(slot, op) {
+            if prior != op {
+                return Err("an atomic slot requires a single associative operation".into());
+            }
         }
         self.writes.insert(id.into());
-        let mut index = "tid_0".to_owned();
-        for axis in 1..self.indices.len() {
-            index = format!("({index} * (len_{axis} as usize) + tid_{axis})");
-        }
-        let dst = format!("v_{id}[{index}]");
+        let dst = self.contribution(id, slot);
         Ok(match op {
             "Sum" => format!("{dst} += {rhs};"),
             "BitOr" => format!("{dst} = {dst} | {rhs};"),
@@ -84,20 +133,18 @@ impl Compiler<'_> {
                 ty.to_owned()
             };
             parameters.push_str(&format!(",v_{id}:{parameter}"));
-            if let Some(&op) = self.reductions.get(id) {
-                let init = match (op, ty) {
-                    ("Sum" | "BitOr", _) => format!("0{ty}"),
-                    ("Max", "f64" | "f32") => format!("{ty}::NEG_INFINITY"),
-                    ("Min", "f64" | "f32") => format!("{ty}::INFINITY"),
-                    ("Max", _) => format!("{ty}::MIN"),
-                    _ => format!("{ty}::MAX"),
-                };
-                check.push_str(&format!("v_{id}.check(device,1,true,\"{id}\")?;\n"));
-                setup.push_str(&format!("let mut tmp_{id}=device.scratch(n,{init})?;\n"));
-                args.push_str(&format!(", &mut tmp_{id}"));
-                finish.push_str(&format!(
-                    "tmp_{id}.reduce_into(v_{id},gpu_execution::reduction::Reduce::{op})?;\n"
+            if let Some(channels) = self.reductions.get(id) {
+                let required = channels.keys().next_back().unwrap() + 1;
+                check.push_str(&format!(
+                    "v_{id}.check(device,{required},false,\"{id}\")?;\n"
                 ));
+                for (&slot, &op) in channels {
+                    setup.push_str(&format!(
+                        "let mut tmp_{slot}_{id}=device.scratch_empty::<{ty}>(n)?;\n"
+                    ));
+                    args.push_str(&format!(", &mut tmp_{slot}_{id}"));
+                    finish.push_str(&format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n"));
+                }
             } else {
                 args.push_str(&format!(", v_{id}"));
             }

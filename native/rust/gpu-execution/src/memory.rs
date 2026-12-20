@@ -87,7 +87,8 @@ impl Device {
         }
     }
     /// Exact-sized, bounded scratch reuse. The caller must write the full range.
-    pub(crate) fn scratch_empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
+    #[doc(hidden)]
+    pub fn scratch_empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
         self.validate_len::<T>(len)?;
         let bytes = len * size_of::<T>();
         if let Ok(mut pool) = self.0.pool.lock() {

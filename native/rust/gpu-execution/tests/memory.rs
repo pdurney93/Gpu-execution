@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use gpu_execution::{reduction::Reduce, Device, Result, Target};
+use gpu_execution::{
+    reduction::{Reduce, Reducible},
+    Device, Result, Target,
+};
 
 fn exercise(d: &Device) -> Result<()> {
     let mut a = d.empty::<f64>(1031)?;
@@ -10,6 +13,9 @@ fn exercise(d: &Device) -> Result<()> {
     assert!(a.copy_from(&Device::cpu().zeros(2)?, 0, 0, 2).is_err());
     let mut acc = d.empty::<f64>(1)?;
     acc.fill(7.)?;
+    assert!(f64::pass(&a, &mut acc, Reduce::Sum, Some(0)).is_err());
+    assert!(f64::pass(&a, &mut acc, Reduce::Sum, None).is_err());
+    assert!(a.reduce_at(&mut acc, 1, Reduce::Sum).is_err());
     let before = d.stats();
     b.reduce_into(&mut acc, Reduce::Sum)?;
     let warm = d.stats();

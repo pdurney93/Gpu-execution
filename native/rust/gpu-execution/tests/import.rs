@@ -33,6 +33,19 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let mut stats = d.upload(&[11., 7., -8., 3., 51.])?;
+    let samples = d.upload(&[1., -7., 8., 0., -3.])?;
+    let before = d.stats();
+    moments(d, 5, &samples, &mut stats)?;
+    let after = d.stats();
+    assert_eq!(before.synchronizations, after.synchronizations);
+    assert_eq!(before.d2h_bytes, after.d2h_bytes);
+    assert_eq!(stats.read()?, [11., 6., 8., -7., 51.]);
+    let mut short = d.zeros(3)?;
+    assert!(moments(d, 5, &samples, &mut short).is_err());
+    assert_eq!(short.read()?, [0.; 3]);
+    moments(d, 5, &samples, &mut stats)?;
+    assert_eq!(stats.read()?, [11., 5., 8., -7., 51.]);
     let inputs = d.upload(&[-2., -7., -3., -1., -6., -5., -9., -4.])?;
     let mut low = d.zeros(2)?;
     let mut high = d.zeros(2)?;
@@ -273,5 +286,20 @@ def extrema(src:wp.array(dtype=wp.float64),lo:wp.array(dtype=wp.float64),hi:wp.a
     else:
         wp.tile_store(lo,wp.tile_min(wp.tile(v)),offset=group)
         wp.tile_store(hi,wp.tile_max(wp.tile(v)),offset=group)
+"#
+);
+
+warp_source!(
+    moments,
+    r#"
+LOW = wp.constant(3)
+@wp.kernel
+def moments(x:wp.array(dtype=wp.float64),stats:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    if x[i]==wp.float64(0.):
+        return
+    wp.atomic_add(stats,1,x[i])
+    wp.atomic_max(stats,2,x[i])
+    wp.atomic_min(stats,LOW,x[i])
 "#
 );

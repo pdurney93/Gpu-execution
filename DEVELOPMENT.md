@@ -290,3 +290,15 @@ events occurred across either launch pair. An initial shape error in the
 finalizer was fixed by checking the output after the fold. The 60-array
 comparison passed on both backends. This ordered implementation has no
 subgroup acceleration.
+
+## Reduction dispatches
+
+After `51629fc`, map kernels write an identity per lane before guarded
+contributions, saving the temporary fill dispatch. Constant accumulator
+indices support independent sum, subtraction, minimum, maximum and integer
+OR channels, including several channels on one buffer. The importer still
+rejects a consumed atomic return value, dynamic addresses and conflicting
+operations on the same slot. CPU and lavapipe tests include out-of-bounds
+indices, a masked three-slot reduction and non-finite values. The three
+original groundwater cases passed on Mesa again. Confined PCG fell from
+762 to 641 dispatches at the same 39 iterations.
