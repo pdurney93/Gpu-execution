@@ -34,6 +34,13 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 
 impl Compiler<'_> {
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
+        if let Expr::Subscript(s) = target {
+            if let Some(key) = ident(&s.value) {
+                self.products_from.remove(key);
+            }
+        } else if let Some(key) = ident(target) {
+            self.products_from.remove(key);
+        }
         let component = matches!(target,Expr::Subscript(s) if matches!(ident(&s.value),Some(id) if self.products.contains_key(id)));
         if self.pure && !component && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
             return Err("returning helpers cannot write arrays".into());
@@ -243,6 +250,9 @@ impl Compiler<'_> {
         if self.ranks[name] == 1 {
             if let Some(slot) = self.constant_index(&s.slice) {
                 self.slots.entry(name.into()).or_default().insert(slot);
+                if self.guard_read != Some(s.start().to_usize()) {
+                    self.unstable.insert((name.into(), slot));
+                }
                 if write {
                     self.single = true;
                     self.constant_writes.insert(name.into());
@@ -461,7 +471,11 @@ impl Compiler<'_> {
                 }
                 Ok((conditional(&cond, &left, &right, a), a))
             }
-            Expr::Call(c) if c.keywords.is_empty() => {
+            Expr::Call(c) if !c.keywords.is_empty() => {
+                let key = qualified(&c.func).ok_or("expected named helper")?;
+                self.inline(&key, c)
+            }
+            Expr::Call(c) => {
                 if let Expr::Call(type_call) = c.func.as_ref() {
                     if ident(&type_call.func) == Some("type") && type_call.keywords.is_empty() {
                         if let ([Expr::Subscript(sample)], [arg]) =

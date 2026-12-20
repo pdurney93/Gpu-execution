@@ -72,13 +72,22 @@ impl Compiler<'_> {
             }
             _ => None,
         };
-        let Some(slot) = slot else {
-            return Err("atomic destination must have a constant index".into());
+        let (first, last, bin) = if let Some(n) = slot {
+            if n < 0 {
+                return Err("negative reduction index".into());
+            }
+            (n as usize, n as usize, None)
+        } else if let Some((first, last)) = self.bin_range(index) {
+            let (code, t) = self.expr(index)?;
+            if t != "i32" {
+                return Err("expected integer bin index".into());
+            }
+            (first, last, Some(code))
+        } else {
+            return Err(
+                "atomic destination must have a constant index or a proven small range".into(),
+            );
         };
-        if slot < 0 {
-            return Err("negative reduction index".into());
-        }
-        let slot = slot as usize;
         let (mut rhs, ty) = self.expr(value)?;
         if warp(&c.func) == Some("atomic_sub") {
             if ty == "u32" {
@@ -96,26 +105,45 @@ impl Compiler<'_> {
         // launch to one invocation. Preserve intra-thread read-after-write
         // order, including when a later call observes the updated slot.
         let direct = self.single && !self.reductions.contains_key(id);
-        let dst = if direct {
-            self.slots.entry(id.into()).or_default().insert(slot);
-            self.constant_writes.insert(id.into());
-            format!("v_{id}[{slot}usize]")
-        } else {
-            let channels = self.reductions.entry(id.into()).or_default();
-            if let Some(prior) = channels.insert(slot, op) {
-                if prior != op {
-                    return Err("an atomic slot requires a single associative operation".into());
-                }
-            }
-            self.contribution(id, slot)
-        };
         self.writes.insert(id.into());
-        Ok(match op {
-            "Sum" => format!("{dst} += {rhs};"),
-            "BitOr" => format!("{dst} = {dst} | {rhs};"),
-            "Min" => format!("{dst} = {dst}.min({rhs});"),
-            _ => format!("{dst} = {dst}.max({rhs});"),
-        })
+        let mut code = String::new();
+        if let Some(index) = &bin {
+            code.push_str(&format!("{{let __gpu_bin={index};\n"));
+        }
+        for slot in first..=last {
+            let address = (id.to_string(), slot);
+            if !self.stable_addition(&address, c, value) {
+                self.unstable.insert(address);
+            }
+            let dst = if direct {
+                self.slots.entry(id.into()).or_default().insert(slot);
+                self.constant_writes.insert(id.into());
+                format!("v_{id}[{slot}usize]")
+            } else {
+                let channels = self.reductions.entry(id.into()).or_default();
+                if let Some(prior) = channels.insert(slot, op) {
+                    if prior != op {
+                        return Err("an atomic slot requires a single associative operation".into());
+                    }
+                }
+                self.contribution(id, slot)
+            };
+            let update = match op {
+                "Sum" => format!("{dst} += {rhs};"),
+                "BitOr" => format!("{dst} = {dst} | {rhs};"),
+                "Min" => format!("{dst} = {dst}.min({rhs});"),
+                _ => format!("{dst} = {dst}.max({rhs});"),
+            };
+            if bin.is_some() {
+                code.push_str(&format!("if __gpu_bin=={slot}i32 {{{update}}}\n"));
+            } else {
+                code.push_str(&update);
+            }
+        }
+        if bin.is_some() {
+            code.push('}');
+        }
+        Ok(code)
     }
 
     pub(super) fn reduction_wrapper(

@@ -166,8 +166,11 @@ impl Compiler<'_> {
                 ))
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
-            Expr::Call(c) if c.keywords.is_empty() => {
+            Expr::Call(c) => {
                 if let Some(name) = warp(&c.func) {
+                    if !c.keywords.is_empty() {
+                        return Err("unexpected vector keyword".into());
+                    }
                     let (width, ty) = vector(name).ok_or("expected vector constructor")?;
                     if width != count
                         || c.args.len() != width && c.args.len() != 1 && !c.args.is_empty()
@@ -342,6 +345,13 @@ impl Compiler<'_> {
         let mut code = String::from("{\n");
         code.push_str(&bindings);
         if let Some(name) = ident(target) {
+            if !self.products.contains_key(name) && self.loop_depth == 0 {
+                if let Expr::Call(call) = value {
+                    if let Some(source) = ident(&call.func) {
+                        self.products_from.insert(name.into(), source.into());
+                    }
+                }
+            }
             self.products.insert(name.into(), keys.len());
         }
         for (i, (key, ty)) in keys.into_iter().zip(values).enumerate() {

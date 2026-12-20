@@ -21,7 +21,7 @@ fn value(e: &Expr) -> &Expr {
     }
     e
 }
-fn integer(e: &Expr) -> Option<i32> {
+pub(super) fn integer(e: &Expr) -> Option<i32> {
     match e {
         Expr::Constant(a) => {
             if let Constant::Int(i) = &a.value {
@@ -172,6 +172,8 @@ impl<'a> Compiler<'a> {
             uniform,
             slots,
             constant_writes,
+            unstable,
+            nonnegative,
             reductions,
             indexed,
             tables,
@@ -262,9 +264,6 @@ impl<'a> Compiler<'a> {
         procedure: bool,
         outputs: &mut [Ty],
     ) -> Result<(String, Ty)> {
-        if !call.keywords.is_empty() {
-            return Err("keyword arguments in helpers are unsupported".into());
-        }
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
             let (scope, constants) = &module.dependencies[*unit];
@@ -280,6 +279,12 @@ impl<'a> Compiler<'a> {
         for arg in &call.args {
             inputs.push(self.operand(arg)?);
         }
+        for kw in &call.keywords {
+            if kw.arg.is_none() {
+                return Err("keyword expansion is unsupported".into());
+            }
+            inputs.push(self.operand(&kw.value)?);
+        }
         let mut selected = None;
         'overloads: for f in candidates {
             if f.args.args.len() != inputs.len()
@@ -290,7 +295,23 @@ impl<'a> Compiler<'a> {
             {
                 continue;
             }
-            for (arg, operand) in f.args.args.iter().zip(&inputs) {
+            // Bind each formal to one source position without reordering
+            // argument evaluation. Repeated and unknown names fail the match.
+            let mut positions = Vec::new();
+            for (index, arg) in f.args.args.iter().enumerate() {
+                let mut pos = index;
+                if index >= call.args.len() {
+                    let mut found = None;
+                    for (i, kw) in call.keywords.iter().enumerate() {
+                        if kw.arg.as_ref() == Some(&arg.def.arg) {
+                            found = Some(call.args.len() + i);
+                        }
+                    }
+                    let Some(i) = found else { continue 'overloads };
+                    pos = i;
+                }
+                positions.push(pos);
+                let operand = &inputs[pos];
                 let Some(a) = &arg.def.annotation else {
                     continue 'overloads;
                 };
@@ -301,9 +322,9 @@ impl<'a> Compiler<'a> {
             if selected.is_some() {
                 return Err(format!("ambiguous overload of {name}"));
             }
-            selected = Some(*f);
+            selected = Some((*f, positions));
         }
-        let Some(f) = selected else {
+        let Some((f, positions)) = selected else {
             return Err(format!("no matching typed overload of {name}"));
         };
         if let Some(d) = intrinsics::declaration(f) {
@@ -311,11 +332,11 @@ impl<'a> Compiler<'a> {
                 return Err("native intrinsics require scalar results".into());
             }
             let mut scalars = Vec::new();
-            for input in inputs {
-                let Operand::Scalar(arg, ty, _) = input else {
+            for &position in &positions {
+                let Operand::Scalar(arg, ty, _) = &inputs[position] else {
                     return Err("expected scalar intrinsic arguments".into());
                 };
-                scalars.push((arg, ty));
+                scalars.push((arg.clone(), *ty));
             }
             return intrinsics::lower(f, d, &scalars, self.alias, &scope.types);
         }
@@ -346,7 +367,8 @@ impl<'a> Compiler<'a> {
         for axis in 0..self.indices.len() {
             inner.indices.push(format!("__gpu_axis_{axis}"));
         }
-        for (i, (arg, input)) in f.args.args.iter().zip(&inputs).enumerate() {
+        for (arg, &i) in f.args.args.iter().zip(&positions) {
+            let input = &inputs[i];
             let key = checked_name(&arg.def.arg)?;
             inner.params.insert(key.into());
             match input {

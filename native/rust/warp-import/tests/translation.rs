@@ -218,3 +218,75 @@ def scaled(a:wp.array(dtype=wp.vec3d), b:wp.array(dtype=wp.vec3d)):
         assert!(translate(&bad, "scaled").is_err());
     }
 }
+
+#[test]
+fn require_an_invariant_guard_for_same_slot_reductions() {
+    let src = r#"
+@wp.kernel
+def count(ctrl:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    if i > 0 and ctrl[2] >= wp.float64(0.):
+        wp.atomic_add(ctrl,2,wp.float64(1.))
+"#;
+    assert!(translate(src, "count").is_ok());
+    for invalid in [
+        src.replace("1.)", "-1.)"),
+        src.replace("and", "or"),
+        src.replace(" >= ", " == "),
+        src.replace("atomic_add", "atomic_sub"),
+        format!("{src}    v=ctrl[2]\n"),
+        format!("{src}    wp.atomic_add(ctrl,2,wp.float64(1.))\n"),
+    ] {
+        assert!(translate(&invalid, "count").is_err());
+    }
+}
+
+#[test]
+fn require_literal_bounds_for_all_histogram_outcomes() {
+    let src = r#"
+@wp.func
+def classify(a:wp.float64, b:int):
+    if b < 0:
+        if a < wp.float64(0.):
+            return wp.vec2d(a,wp.float64(2.))
+    return wp.vec2d(a,wp.float64(0.))
+
+@wp.kernel
+def counts(x:wp.array(dtype=wp.float64),bins:wp.array(dtype=int)):
+    i=wp.tid()
+    tag=classify(b=i,a=x[i])
+    wp.atomic_add(bins,1+int(tag[1]),1)
+"#;
+    let code = translate(src, "counts").unwrap().rust;
+    assert!(code.contains("reduce_at(v_bins,3,"));
+    for invalid in [
+        src.replace("wp.float64(2.)", "a"),
+        src.replace("wp.float64(2.)", "wp.float64(-1.)"),
+        src.replace("b=i", "a=i"),
+        src.replace("    wp.atomic_add", "    tag[1]=x[i]\n    wp.atomic_add"),
+    ] {
+        assert!(translate(&invalid, "counts").is_err());
+    }
+}
+
+#[test]
+fn branch_facts_expire_when_a_predicate_operand_changes() {
+    let src = r#"
+@wp.kernel
+def read(y:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    a=i==0
+    b=i==1
+    if a!=b:
+        value=wp.vec2d(y[i])
+    if a!=b and i<2:
+        y[i]=value[0]
+"#;
+    assert!(translate(src, "read").is_ok());
+    assert!(translate(
+        &src.replace("    if a!=b and", "    a=not a\n    if a!=b and"),
+        "read"
+    )
+    .is_err());
+    assert!(translate(&src.replace(" and ", " or "), "read").is_err());
+}

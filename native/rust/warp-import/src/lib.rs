@@ -7,7 +7,9 @@ use rustpython_parser::{
     Parse,
 };
 use std::collections::{HashMap, HashSet};
+mod bins;
 mod expression;
+mod guards;
 mod imports;
 mod intrinsics;
 use imports::{qualified, Imports};
@@ -307,6 +309,9 @@ struct Compiler<'a> {
     local_return: bool,
     slots: HashMap<String, std::collections::BTreeSet<usize>>,
     constant_writes: HashSet<String>,
+    guard_read: Option<usize>,
+    nonnegative: HashSet<guards::Slot>,
+    unstable: HashSet<guards::Slot>,
     lines: Option<&'a SourceLines>,
     alias: Option<Ty>,
     line: usize,
@@ -333,6 +338,7 @@ struct Compiler<'a> {
     flat: HashMap<String, String>,
     columns: HashMap<String, String>,
     products: HashMap<String, usize>,
+    products_from: HashMap<String, String>,
     projection: Option<(usize, usize)>,
     results: Vec<Ty>,
     declarations: std::collections::BTreeMap<String, Ty>,
@@ -540,7 +546,9 @@ impl Compiler<'_> {
                 }
                 if let Some(offsets) = slots {
                     for n in offsets {
-                        if self.reductions[&arg.name].contains_key(n) {
+                        if self.reductions[&arg.name].contains_key(n)
+                            && self.unstable.contains(&(arg.name.clone(), *n))
+                        {
                             return Err(
                                 "a reduction target cannot be read at its accumulation index"
                                     .into(),
@@ -777,6 +785,7 @@ impl Compiler<'_> {
         let returned = format!("__gpu_done{}", self.depth);
         let exit = format!("{returned} = true;");
         let mut after_return = false;
+        let mut facts = guards::Facts::default();
         for s in stmts {
             self.line = self.lines.unwrap().line(s);
             let stmt = match s {
@@ -792,13 +801,29 @@ impl Compiler<'_> {
                 }
                 Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
                 Stmt::If(test) => {
+                    let guard = self.nonnegative_guard(&test.test);
+                    if let Some((node, _)) = &guard {
+                        self.guard_read = Some(*node);
+                    }
                     let (cond, ty) = self.expr(&test.test)?;
+                    self.guard_read = None;
                     if ty != "bool" {
                         return Err("expected a boolean condition".into());
                     }
                     let before = self.locals.clone();
+                    facts.restore(&test.test, &mut self.locals);
+                    let mut inserted = None;
+                    if let Some((_, slot)) = guard {
+                        if self.nonnegative.insert(slot.clone()) {
+                            inserted = Some(slot);
+                        }
+                    }
                     let yes = self.statements(&test.body)?;
+                    if let Some(slot) = inserted {
+                        self.nonnegative.remove(&slot);
+                    }
                     let defined = std::mem::replace(&mut self.locals, before.clone());
+                    facts.remember(&test.test, &before, &defined);
                     let mut statement = format!("if {cond} {{\n{yes}}}");
                     if !test.orelse.is_empty() {
                         let no = self.statements(&test.orelse)?;
@@ -830,6 +855,7 @@ impl Compiler<'_> {
                 Stmt::Expr(e) => self.procedure(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };
+            facts.invalidate(s);
             if after_return {
                 code.push_str(&format!("if !{returned} {{\n{stmt}}}"));
             } else if guarded {

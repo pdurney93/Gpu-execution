@@ -480,6 +480,69 @@ late=data(control)
 launch(swe.begin_step,1,late,hydrograph,rates,4)
 assert late.numpy()[9]==0.
 output["recession"]=late.numpy()
+# Mixed wet/dry traces, inactive neighbours, open, wall and stage boundaries.
+raster=data((np.arange(ns)%5)*.015625)
+fluid=data(water.copy(),wp.vec3d)
+tags=types_x.copy()
+tags[sx::sx+1]=2
+for mode in [-1,0,1,2,3,4,5]:
+    switches=np.zeros(20)
+    switches[15]=1.
+    switches[2]=.03125
+    count=data(switches)
+    for axis,tags1 in [(0,tags),(1,types_y)]:
+        nface=len(tags1)
+        flux=data(np.full((nface,3),-7.),wp.vec3d)
+        press=data(np.full((nface,2),-8.),wp.vec2d)
+        launch(swe.faces,nface,fluid,raster,live,data(tags1,wp.int32),data(np.full(nface,.625)),flux,press,
+               sx,sy,axis,wp.float64(9.81),wp.float64(1.e-8),0,count,mode,mode%2,metrics)
+        suffix=str(mode)+"_"+str(axis)
+        output["fv1_flux"+suffix]=flux.numpy().copy()
+        output["fv1_pressure"+suffix]=press.numpy().copy()
+    assert (count.numpy()[16]>0.)==(mode>=4)
+    output["fv1_counters"+str(mode)]=count.numpy().copy()
+# A full sequence with device clock, sources, Riemann fluxes, positivity
+# limiting, momentum update and accepted-step bookkeeping.
+run_state=control.copy()
+run_state[0]=1.125
+run=data(run_state)
+start_water=water.copy()
+flow=data(start_water.copy(),wp.vec3d)
+arrival=zeros(ns)
+leaving=zeros(ns)
+highest=zeros(ns)
+writable_soil=data(original_soil.copy())
+added_rain=zeros(ns)
+cells=data(np.tile([1.,1.,1.],(sx+sy,1)),wp.vec3d)
+facex=data(tags,wp.int32)
+facey=data(types_y,wp.int32)
+stagesx=data(np.full(bx,.625))
+stagesy=data(np.full(by,.625))
+dt_hist=wp.zeros(64,dtype=wp.int64,device=dev)
+for step in range(3):
+    launch(swe.begin_step,1,run,hydrograph,rates,4)
+    launch(swe.cfl_reduce,ns,flow,live,rain,mult,raster,facex,facey,stagesx,stagesy,sx,run,
+           wp.float64(1.),wp.float64(1.),wp.float64(9.81),wp.float64(1.e-8),wp.float64(.4),0,0,cells)
+    launch(swe.apply_sources,ns,flow,live,rain,mult,infil,first,decay,conductivity,writable_soil,added_rain,run)
+    pressures=[]
+    for axis,f,binfo,stages in [(0,fx,facex,stagesx),(1,fy,facey,stagesy)]:
+        p=wp.zeros(f.shape[0],dtype=wp.vec2d,device=dev)
+        pressures.append(p)
+        launch(swe.faces,f.shape[0],flow,raster,live,binfo,stages,f,p,
+               sx,sy,axis,wp.float64(9.81),wp.float64(1.e-8),0,run,0,0,cells)
+    launch(swe.grid_draining,ns,flow,fx,fy,theta,run,sx,wp.float64(1.),wp.float64(1.),cells)
+    for axis,f in [(0,fx),(1,fy)]:
+        launch(swe.limit_faces,f.shape[0],f,theta,live,zeros(f.shape[0]),run,sx,sy,axis,wp.float64(1.),cells)
+    launch(swe.update,ns,flow,fx,fy,*pressures,live,friction,highest,arrival,leaving,run,
+           sx,sy,wp.float64(1.),wp.float64(1.),wp.float64(9.81),wp.float64(1.e-8),0,cells)
+    launch(swe.finish_step,1,run,condition,dt_hist,wp.float64(1.e-8))
+    assert run.numpy()[7]==0. and min(flow.numpy()[:,0])>=0.
+    balance=flow.numpy()[:,0]-start_water[:,0]+writable_soil.numpy()-original_soil-added_rain.numpy()+leaving.numpy()-arrival.numpy()
+    assert abs(float(balance.sum()))<1.e-14
+    output["fv1_conserved"+str(step)]=flow.numpy().copy()
+for label,field in [("highest",highest),("inflow",arrival),("outflow",leaving),("step_clock",run),("step_hist",dt_hist)]:
+    output["fv1_"+label]=field.numpy().copy()
+assert int(dt_hist.numpy().sum())==3
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)

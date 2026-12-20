@@ -452,3 +452,24 @@ sequence passed against Warp CPU. The maximum difference was zero on
 Rust CPU and 1.31e-18 or less on Mesa. The three automatically converted
 groundwater cases still pass. These are small numerical tests. Only
 the groundwater cases run the actual model solver to convergence.
+
+## Flood fluxes and conservative updates
+
+After `f9617b1`, added named helper arguments, definite assignment
+under a repeated scalar predicate, and bounded histogram reductions.
+The latter require a unique local helper whose return lanes have a
+small finite range on every path. Invalidations and bounds checks
+prevent an unknown lane silently dropping an update. A sentinel test
+of a floating accumulator against zero may coexist with accumulation
+only when every read is that guard and all additions are nonnegative
+literals inside the guard. Eleven translation tests and CPU Clippy pass.
+
+For seven flux modes in both directions, including HLL, all 35 flux,
+pressure and diagnostic arrays matched Warp CPU on Rust CPU and
+lavapipe. A synthetic driver then chained the original FV1 kernels
+on 7 × 5 cells through three accepted timesteps with mixed boundaries,
+rain, infiltration and friction. Absolute mass imbalance was below
+1e-14 on each step. Maximum state differences were zero on Rust CPU
+and 6.51e-19 or less on software Vulkan. The last state matched
+exactly. This exercises the production numerical sequence under test
+orchestration. Application-level flood model loading remains separate.
