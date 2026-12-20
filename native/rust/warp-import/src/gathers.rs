@@ -10,6 +10,7 @@ pub(super) type WidthGuard = (String, usize);
 pub(super) struct Reads {
     selected: BTreeMap<(String, Option<WidthGuard>), usize>,
     neighbours: BTreeSet<(String, String)>,
+    records: BTreeSet<(String, usize, bool)>,
 }
 impl Compiler<'_> {
     pub(super) fn width_guard(&self, e: &Expr) -> Option<WidthGuard> {
@@ -44,6 +45,26 @@ impl Compiler<'_> {
         };
         Some((map, n))
     }
+    // Only a single immutable rows[tid] definition can inherit a
+    // lexical j >= 0 check. A second unguarded use keeps its own check.
+    pub(super) fn note_record(&mut self, name: &str, slice: &Expr, width: usize) -> bool {
+        let Some(key) = ident(slice) else {
+            return false;
+        };
+        let Some(map) = self.row_source(slice) else {
+            return false;
+        };
+        let signed = self.bands.nonnegative.contains(key);
+        if !signed && width == 1 {
+            return false;
+        }
+        self.gathers
+            .entry(name.into())
+            .or_default()
+            .records
+            .insert((map, width, signed));
+        true
+    }
     pub(super) fn note_gather(&mut self, name: &str, s: &ast::ExprSubscript) -> bool {
         if self.checked_single || self.vectors.contains_key(name) {
             return false;
@@ -64,6 +85,9 @@ impl Compiler<'_> {
                     }
                 }
             }
+        }
+        if self.ranks[name] == 1 && self.note_record(name, &s.slice, 1) {
+            return false;
         }
         let (map, n) = if self.ranks[name] == 2 {
             let Some(pair) = self.mapped_column(s) else {
@@ -95,6 +119,12 @@ impl Compiler<'_> {
         let mut checks = String::new();
         let rank = self.ranks[name];
         let writing = self.writes.contains(name);
+        for (map, width, signed) in &reads.records {
+            if self.writes.contains(map) || writing {
+                return Err("indirect record loads need immutable arrays".into());
+            }
+            checks.push_str(&format!("#[record_bounds(v_{map},{width},{signed})] "));
+        }
         for ((map, guard), n) in &reads.selected {
             if self.writes.contains(map) || writing && self.packed.get(name) != Some(map) {
                 return Err("packed read requires an immutable matching map".into());

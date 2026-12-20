@@ -1110,3 +1110,21 @@ replayed it seven times on the same stream and observed exactly three
 enabled updates. The WGPU backend re-encodes dispatches from retained
 state. The compatibility extension still submits from a Rust plan. These
 tests establish functionality only.
+
+### Guarded boundary selections
+
+A read through an immutable integer loaded at the current thread can
+use a negative boundary sentinel inside a dominating nonnegative guard.
+Both scalar and vector inputs check the selected prefix against their
+own record counts. Outside the guard ordinary unsigned bounds apply.
+The host extension tests exercise an invalid unused suffix, a longer
+launch, short scalar and vector inputs and reuse after the branch.
+Rust CPU and software Vulkan rejected the invalid launches without
+modifying the destination.
+
+Before this change the first original RichardsWarp ParFlow terrain
+test rejected an exterior face as a missing row. Five original
+formulation tests now pass on Warp 1.17 CPU, Rust CPU and lavapipe.
+They cover gradients, nonplanar infiltration refinement, seepage,
+patched values, pressure history, donor reversal and Jacobian products.
+This exercises the residual and action, with no nonlinear solver claim.

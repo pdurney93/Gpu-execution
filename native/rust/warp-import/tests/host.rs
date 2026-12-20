@@ -137,6 +137,20 @@ def move_vectors(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f),rows:wp.
     y[out]=x[i]
 
 @wp.kernel
+def at_boundary(rows:wp.array(dtype=int),a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.vec2d),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    j=rows[i]
+    if j>=0:
+        out[i]=a[j]+b[j][1]
+@wp.kernel
+def reads_again(rows:wp.array(dtype=int),a:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    j=rows[i]
+    if j>=0:
+        out[i]=a[j]
+    out[i]=a[j]+wp.float64(1.)
+
+@wp.kernel
 def combine(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     i=wp.tid()
     total=x[i] + wp.float32(2.) * (-y[i] / wp.float32(2.))
@@ -232,6 +246,26 @@ def histogram(gate:wp.array(dtype=int),bins:wp.array(dtype=int),data:wp.array(dt
     i=wp.tid()
     velocity=read_velocity(data[i],axis)
     old[i]=wp.atomic_add(counts,i%2,bins[i],axis,velocity)
+
+boundary_keys=wp.array([-1,2,0,3],dtype=wp.int32)
+scalar_data=wp.array([1.,2.,3.],dtype=wp.float64)
+vector_data=wp.array([[1.,10.],[2.,20.],[3.,30.]],dtype=wp.vec2d)
+boundary_out=wp.zeros(4,dtype=wp.float64)
+wp.launch(at_boundary,3,inputs=[boundary_keys,scalar_data,vector_data,boundary_out])
+np.testing.assert_array_equal(boundary_out.numpy(),[0.,33.,11.,0.])
+for invalid_kernel,dim,inputs in [
+    (at_boundary,4,[boundary_keys,scalar_data,vector_data]),
+    (at_boundary,3,[boundary_keys,scalar_data,wp.zeros(2,dtype=wp.vec2d)]),
+    (at_boundary,3,[boundary_keys,wp.zeros(2,dtype=wp.float64),vector_data]),
+    (reads_again,3,[boundary_keys,scalar_data]),
+]:
+    try:
+        wp.launch(invalid_kernel,dim,inputs=inputs+[boundary_out])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("missing signed selection check")
+    np.testing.assert_array_equal(boundary_out.numpy(),[0.,33.,11.,0.])
 
 values3=wp.array([[0.,1.,2.],[0.,3.,4.],[0.,5.,6.]],dtype=wp.vec3d)
 acc=wp.zeros((2,2,2),dtype=wp.float64)

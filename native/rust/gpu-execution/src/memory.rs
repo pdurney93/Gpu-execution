@@ -414,7 +414,7 @@ pub use accelerated::Ops;
 pub(super) struct IndexValidation {
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
-    signed_end: Option<usize>,
+    signed_end: Option<(usize, usize)>,
     pub(super) identity: Option<Arc<()>>,
     pub(super) grouped: Option<Arc<crate::GroupedRows>>,
     independent: Option<Independent>,
@@ -519,35 +519,42 @@ impl Buffer<i32> {
     /// is allowed only when every use is dominated by a nonnegative guard.
     #[doc(hidden)]
     pub fn validate_links(&self, device: &Device, limit: usize, signed: bool) -> Result<()> {
+        self.validate_selection(device, self.len(), limit, signed)
+    }
+    #[doc(hidden)]
+    pub fn validate_selection(
+        &self,
+        device: &Device,
+        count: usize,
+        limit: usize,
+        signed: bool,
+    ) -> Result<()> {
         if !signed {
-            return self.validate_indices(device, self.len(), limit, false);
+            return self.validate_indices(device, count, limit, false);
         }
-        self.check(device, 0, false, "links")?;
+        self.check(device, count, false, "links")?;
         let Ok(mut cache) = self.index_cache.lock() else {
             return Err("index cache unavailable".into());
         };
-        if let Some(end) = cache.signed_end {
-            if end <= limit {
+        if let Some((checked, end)) = cache.signed_end {
+            if checked == count && end <= limit {
                 return Ok(());
             }
         }
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if device.accelerator().is_some() {
-            cache.signed_end = Some(super::validation::check(
-                self,
-                self.len(),
-                limit,
-                false,
-                true,
-            )?);
+            cache.signed_end = Some((
+                count,
+                super::validation::check(self, count, limit, false, true)?,
+            ));
             return Ok(());
         }
         let rows = self.host();
-        let end = rows.iter().copied().max().unwrap_or(-1).max(-1) as i64 + 1;
+        let end = rows[..count].iter().copied().max().unwrap_or(-1).max(-1) as i64 + 1;
         if end as usize > limit {
             return Err("link table refers to a missing row".into());
         }
-        cache.signed_end = Some(end as usize);
+        cache.signed_end = Some((count, end as usize));
         Ok(())
     }
 

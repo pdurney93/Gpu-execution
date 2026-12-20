@@ -675,6 +675,7 @@ impl Compiler<'_> {
         } else if write {
             return Err("vector scatter requires an injective index".into());
         } else {
+            self.note_record(name, slice, self.vectors[name]);
             self.neighbours.insert(name.into());
         }
         if write {

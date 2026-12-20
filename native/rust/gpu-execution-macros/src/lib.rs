@@ -316,6 +316,22 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                     bands = Some(parts);
                 }
+                if attr.path().is_ident("record_bounds") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 3 || mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected read-only indexed records",
+                        ));
+                    }
+                    let (map, width, signed) = (&parts[0], &parts[1], &parts[2]);
+                    checks.push(quote!{
+                        if #width==0 || !#ident.len().is_multiple_of(#width){return Err("incomplete record".into());}
+                        #map.validate_selection(__gpu_device,__gpu_n,#ident.len()/#width,#signed)?;
+                    });
+                }
                 if attr.path().is_ident("row_bounds") || attr.path().is_ident("link_bounds") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
