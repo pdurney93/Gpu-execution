@@ -985,3 +985,19 @@ A separate captured lavapipe run completed five graph solves with five
 restarts and matching heads. The test includes that sixth scenario.
 Captured predicates still use host decisions. Four scatter kernels still
 ran through the serial reference implementation in these comparisons.
+
+### Scans and reservations after d8a3f17
+
+Buffer<i32>::exclusive_scan computes stable exclusive offsets for
+nonnegative sizes. compact_indices appends to an existing list in input
+order. Both reduce contiguous groups of up to 32 elements recursively
+and expand offsets back down the tree. They check one scalar total before
+writing caller storage. reserve_add uses native device integer fetch-add
+and returns each prior value. Its scheduling order may vary, so tests
+check for a disjoint, gap-free partition with the right final counter.
+
+Both backends passed 100,003-element tests, nonzero initial counts,
+capacity errors, INT32 overflow, negative lengths, empty input, all-zero
+masks and partial groups. The scan read four bytes on lavapipe. A second
+scan of the same length reused all temporary storage. The native atomic
+path also checks the starting count. No inter-workgroup spinlocks.

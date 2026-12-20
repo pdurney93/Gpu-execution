@@ -21,6 +21,7 @@ pub mod math;
 mod memory;
 pub use memory::DeviceStats;
 pub mod reduction;
+mod scan;
 
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
