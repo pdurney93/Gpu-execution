@@ -64,7 +64,7 @@ fn check_partition(d: &Device) -> Result<()> {
     partition(d, 3, &offsets, &rows, &mut y)?;
     assert_eq!(d.stats().d2h_bytes, warm.d2h_bytes);
     assert_eq!(y.read()?, [0, 2, 0, 2]);
-    let count = d.stats().dispatches;
+    let count = d.launches();
     rows.write(&[2, 0, 1, 2])?;
     assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
     rows.write(&[2, 0, 1, 3])?;
@@ -72,8 +72,43 @@ fn check_partition(d: &Device) -> Result<()> {
     assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
     offsets.write(&[0, 2, 4, 5])?;
     assert!(partition(d, 3, &offsets, &rows, &mut y).is_err());
-    assert_eq!(d.stats().dispatches, count);
+    assert_eq!(d.launches(), count);
     assert_eq!(y.read()?, [0, 2, 0, 2]);
+    assert_eq!(y.read()?, [0, 2, 0, 2]);
+    Ok(())
+}
+fn validate_large_map(d: &Device) -> Result<()> {
+    let n = 100003usize;
+    let mut rows = d.upload(&(0..n as i32).rev().collect::<Vec<_>>())?;
+    let cold = d.stats();
+    rows.validate_indices(d, n, n, true)?;
+    let warm = d.stats();
+    if d.target() != Target::Cpu {
+        assert_eq!(warm.d2h_bytes - cold.d2h_bytes, 4);
+        assert_eq!(warm.validation_dispatches - cold.validation_dispatches, 3);
+    }
+    rows.validate_indices(d, n, n, false)?;
+    assert_eq!(d.stats().d2h_bytes, warm.d2h_bytes);
+    rows.fill(1)?;
+    assert!(rows.validate_indices(d, n, n, true).is_err());
+    let mut links = d.upload(&[0, 1, 0, 2, 1, 3, 2, 3])?;
+    links.reshape(&[4, 2])?;
+    let mut selected = d.upload(&[0, 2])?;
+    selected.validate_independent(d, 2, 4, &links)?;
+    let warm = d.stats();
+    selected.validate_independent(d, 2, 4, &links)?;
+    assert_eq!(warm.d2h_bytes, d.stats().d2h_bytes);
+    links.write(&[0, 2, 0, 2, 1, 3, 2, 3])?;
+    assert!(selected.validate_independent(d, 2, 4, &links).is_err());
+    links.write(&[0, 1, 0, 2, 1, 3, 2, 3])?;
+    selected.validate_independent(d, 2, 4, &links)?;
+    selected.write(&[1, 2])?;
+    assert!(selected.validate_independent(d, 2, 4, &links).is_err());
+    selected.write(&[1, 1])?;
+    assert!(selected.validate_independent(d, 2, 4, &links).is_err());
+    selected.write(&[-1, 7])?;
+    assert!(selected.validate_independent(d, 2, 4, &links).is_err());
+    selected.validate_indices(d, 0, 0, true)?;
     Ok(())
 }
 fn exercise(d: &Device) -> Result<()> {
@@ -134,6 +169,7 @@ fn exercise(d: &Device) -> Result<()> {
     }
     eprintln!("byte storage and arithmetic available {}", d.supports_u8());
     check_partition(d)?;
+    validate_large_map(d)?;
     if d.supports_u8() {
         let flags = [0u8, 1, 255, 3, 4, 129, 87];
         let input = d.upload(&flags)?;

@@ -928,3 +928,19 @@ GMRES symbols support importing an alternative solver in the same module.
 Constructing that optimizer or calling its private functions raises
 NotImplementedError. Conditional graph support means Rust plan replay
 with a host predicate check.
+
+### Device map proofs after fc3754b
+
+Replaced full GPU map and offset readbacks with parallel integer bitset,
+range and monotonicity checks. One u32 reports an exclusive bound or
+failure. A second device pass can verify that an in-place update reads no
+other selected writer. Cache tokens include the adjacency version, shape
+and row version. Validation dispatches are a subset of total dispatches.
+Rejected requests may run validation, but do not launch the requested
+numerical operation or modify its outputs.
+
+The CPU and lavapipe memory suite passed. A 100,003-item permutation
+needed 4 bytes of readback on a cold validation and zero on a cache hit.
+Separate mutations to either the map or the links invalidated the proof.
+Repeated destinations, out-of-range rows, nonmonotone segment offsets,
+neighbour conflicts and empty selections were exercised.

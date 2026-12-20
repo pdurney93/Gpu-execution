@@ -42,6 +42,8 @@ pub const LANES: u32 = 128;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod accelerator;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod validation;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub use cubecl;
 
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]

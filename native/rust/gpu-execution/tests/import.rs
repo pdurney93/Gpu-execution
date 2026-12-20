@@ -191,9 +191,9 @@ fn run(d: &Device) -> Result<()> {
         vec![1, 1, 1, 1, 0, 1, 2, -1],
     ] {
         let ids = d.upload(&invalid)?;
-        let previous = d.stats().dispatches;
+        let previous = d.launches();
         assert!(fold_rows(d, 8, &tiny, &ids, &mut bins, 4).is_err());
-        assert_eq!(previous, d.stats().dispatches);
+        assert_eq!(previous, d.launches());
         assert_eq!(bins.read()?, [11., 12.]);
     }
     let ids = d.upload(&[3, 2, 3, 2, 1, 0, 0, 1])?;

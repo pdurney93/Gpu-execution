@@ -267,6 +267,7 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
         d2d_count,
         d2d_bytes,
         dispatches,
+        validation_dispatches,
         synchronizations
     ))
 }

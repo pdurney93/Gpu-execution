@@ -36,6 +36,7 @@ counters!(
     d2d_count,
     d2d_bytes,
     dispatches,
+    validation_dispatches,
     synchronizations
 );
 
@@ -350,8 +351,17 @@ pub use accelerated::Ops;
 pub(super) struct IndexValidation {
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
+    signed_end: Option<usize>,
+    identity: Option<Arc<()>>,
+    independent: Option<Independent>,
 }
 
+struct Independent {
+    links: Arc<()>,
+    width: usize,
+    count: usize,
+    limit: usize,
+}
 impl<T: Element> Buffer<T> {
     #[doc(hidden)]
     pub fn invalidate(&mut self) {
@@ -362,6 +372,121 @@ impl<T: Element> Buffer<T> {
 }
 
 impl Buffer<i32> {
+    /// Check independence of a colour or other selected set of rows.
+    /// Cache the proof against the live versions of both inputs. Keeping
+    /// a token alive avoids pointer recycling without retaining the data.
+    #[doc(hidden)]
+    pub fn validate_independent(
+        &self,
+        device: &Device,
+        count: usize,
+        limit: usize,
+        links: &Self,
+    ) -> Result<()> {
+        self.check(device, count, false, "row indices")?;
+        links.check(device, 0, false, "adjacency")?;
+        let shape = links.dimensions(2, &[])?;
+        let width = shape[1];
+        if width == 0 || shape[0] < limit || limit > i32::MAX as usize || std::ptr::eq(self, links)
+        {
+            return Err("invalid adjacency dimensions".into());
+        }
+        let token = {
+            let Ok(mut cache) = links.index_cache.lock() else {
+                return Err("link cache unavailable".into());
+            };
+            if cache.identity.is_none() {
+                cache.identity = Some(Arc::new(()));
+            }
+            cache.identity.as_ref().unwrap().clone()
+        };
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("map cache unavailable".into());
+        };
+        if let Some(proof) = &cache.independent {
+            if proof.width == width
+                && proof.count == count
+                && proof.limit == limit
+                && Arc::ptr_eq(&proof.links, &token)
+            {
+                return Ok(());
+            }
+        }
+        let end = if device.target() == super::Target::Cpu {
+            let mut selected = vec![false; limit];
+            let mut end = 0;
+            for &row in &self.host()[..count] {
+                let i = row as usize;
+                if i >= limit || std::mem::replace(&mut selected[i], true) {
+                    return Err("invalid or repeated writer".into());
+                }
+                end = end.max(i + 1);
+            }
+            for &row in &self.host()[..count] {
+                let start = row as usize * width;
+                for &next in &links.host()[start..start + width] {
+                    if next as usize >= limit || (next != row && selected[next as usize]) {
+                        return Err("invalid edge or in-place read from another writer".into());
+                    }
+                }
+            }
+            end
+        } else {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            {
+                super::validation::independent(self, count, limit, links, width)?
+            }
+            #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+            {
+                return Err("accelerator unavailable".into());
+            }
+        };
+        cache.rows = Some((count, end, true));
+        cache.independent = Some(Independent {
+            links: token,
+            count,
+            width,
+            limit,
+        });
+        Ok(())
+    }
+
+    /// Validate all links once per allocation version. A negative sentinel
+    /// is allowed only when every use is dominated by a nonnegative guard.
+    #[doc(hidden)]
+    pub fn validate_links(&self, device: &Device, limit: usize, signed: bool) -> Result<()> {
+        if !signed {
+            return self.validate_indices(device, self.len(), limit, false);
+        }
+        self.check(device, 0, false, "links")?;
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("index cache unavailable".into());
+        };
+        if let Some(end) = cache.signed_end {
+            if end <= limit {
+                return Ok(());
+            }
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if device.accelerator().is_some() {
+            cache.signed_end = Some(super::validation::check(
+                self,
+                self.len(),
+                limit,
+                false,
+                true,
+            )?);
+            return Ok(());
+        }
+        let rows = self.host();
+        let end = rows.iter().copied().max().unwrap_or(-1).max(-1) as i64 + 1;
+        if end as usize > limit {
+            return Err("link table refers to a missing row".into());
+        }
+        cache.signed_end = Some(end as usize);
+        Ok(())
+    }
+
     /// Validate the monotone partition used by a segmented scatter.
     /// The returned count is the required length of the row-ID list.
     #[doc(hidden)]
@@ -376,13 +501,13 @@ impl Buffer<i32> {
                 return Ok(end);
             }
         }
-        let data;
-        let offsets = if self.device().target() == super::Target::Cpu {
-            self.host()
-        } else {
-            data = self.read()?;
-            &data
-        };
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if device.accelerator().is_some() {
+            let end = super::validation::segment_end(self, groups)?;
+            cache.offsets = Some((groups, end));
+            return Ok(end);
+        }
+        let offsets = self.host();
         if offsets[0] != 0 {
             return Err("segment offsets must start at zero".into());
         }
@@ -396,7 +521,7 @@ impl Buffer<i32> {
         Ok(end)
     }
     /// Check a packed map once per version, including injectivity for writes.
-    /// The first check of a device-generated map performs a visible readback.
+    /// The first device check reads a four-byte result and caches the bound.
     #[doc(hidden)]
     pub fn validate_indices(
         &self,
@@ -414,13 +539,13 @@ impl Buffer<i32> {
                 return Ok(());
             }
         }
-        let data;
-        let rows = if self.device().target() == super::Target::Cpu {
-            self.host()
-        } else {
-            data = self.read()?;
-            &data
-        };
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if device.accelerator().is_some() {
+            let bound = super::validation::check(self, count, limit, unique, false)?;
+            cache.rows = Some((count, bound, unique));
+            return Ok(());
+        }
+        let rows = self.host();
         let mut bits = if unique {
             vec![0u64; limit.div_ceil(64)]
         } else {
