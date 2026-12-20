@@ -2093,3 +2093,14 @@ size and precision. Missing and incompatible profiles preserve the
 generic launch. Software devices have a separate namespace. Tests cover
 locked incremental updates, invalid choices, stale identity, symlinks,
 foreign files, odd shapes and indirect dispatch.
+
+### Explicit calibration and automatic dispatch
+
+Added Rust device discovery, bounded searches, kernel-specific disposable
+trials, resident CPU and Vulkan comparisons and a JSON CLI. Classified
+grouped writes can vary the number of rows per workgroup only. Preserve
+source order within each destination. LLVMPipe checked 24 small workload
+classes in 4.61 s with exact agreement. A fresh process reused all 24 in
+0.004 s and applied three alternate strategies. Separate tests covered
+an imported increment, per-kernel persistence, reset and live inputs.
+This measures dispatch selection on a software adapter only.

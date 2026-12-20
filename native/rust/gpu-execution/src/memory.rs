@@ -16,6 +16,7 @@ macro_rules! counters {
     ($($field:ident),*) => {
         /// Logical buffer bytes, excluding driver internals, JIT memory and scalar bindings.
         #[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+        #[cfg_attr(feature="vulkan",derive(serde::Serialize))]
         pub struct DeviceStats { $(pub $field:usize,)* }
         #[derive(Default)]
         pub(super) struct Counters { $(pub(super) $field:AtomicUsize,)* }

@@ -9,6 +9,9 @@ fn mix(id: &mut u64, bytes: &[u8]) {
     }
 }
 fn source(id: &mut u64, path: &Path) {
+    if path.is_symlink() {
+        return;
+    }
     if path.is_dir() {
         let mut files = Vec::new();
         for entry in fs::read_dir(path).expect("runtime sources") {

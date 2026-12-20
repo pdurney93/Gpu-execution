@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Resident, disposable inputs with exactly representable results. Use
+//! the same generated entry points, index checks and reduction passes as
+//! applications. No model data or Python dependency is needed.
+use super::{Family, Precision, Size, Workload};
+use crate::{
+    kernel,
+    reduction::{Reduce, Reducible},
+    Buffer, Device, Result,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct Case {
+    pub key: Workload,
+    pub shape: [usize; 3],
+    pub count: usize,
+    pub workers: usize,
+    pub bytes: u64,
+    pub flops: u64,
+}
+
+impl Case {
+    pub fn new(family: Family, precision: Precision, scale: usize) -> Self {
+        use Family::*;
+        let (rank, shape) = match family {
+            Stencil2d => (
+                2,
+                [[1, 97, 103], [1, 313, 321], [1, 997, 1003], [1, 3163, 3167]][scale],
+            ),
+            Stencil3d => (
+                3,
+                [[17, 23, 27], [41, 47, 53], [97, 101, 103], [211, 217, 219]][scale],
+            ),
+            _ => (
+                1,
+                [1, 1, [10_003usize, 100_003, 1_000_003, 10_000_003][scale]],
+            ),
+        };
+        let count: usize = shape.into_iter().product();
+        let workers = match family {
+            Reduction => count.div_ceil(32),
+            Atomic => count.div_ceil(3),
+            _ => count,
+        };
+        let key = Workload {
+            family,
+            precision,
+            rank,
+            size: Size::of(workers),
+            kernel: None,
+        };
+        // Useful data traffic, not bus transactions. Ignore cache effects.
+        let size = if matches!(precision, Precision::F64 | Precision::Mixed) {
+            8
+        } else {
+            4
+        };
+        let (values, indices, ops) = match family {
+            Elementwise => (2, 0, 2),
+            Stencil2d => (6, 0, 5),
+            Stencil3d => (8, 0, 7),
+            GatherScatter => (2, 1, 0),
+            Irregular => (4, 1, 3),
+            Sparse => (4, 1, 2),
+            Matvec => (5, 1, 4),
+            Nonlinear => (2, 0, 0), // data-dependent
+            Iterative => (3, 0, 2),
+            Atomic => (3, 1, 1),
+            Reduction => (1, 0, 1),
+        };
+        let mut bytes = count as u64 * (size * values + 4 * indices);
+        let mut flops = count as u64 * ops;
+        if precision == Precision::Mixed {
+            bytes = count as u64 * 12;
+        }
+        if precision == Precision::Integer {
+            flops = 0;
+        }
+        if family == Reduction {
+            bytes += workers as u64 * size;
+            flops -= workers as u64;
+        }
+        Self {
+            key,
+            shape,
+            count,
+            workers,
+            bytes,
+            flops,
+        }
+    }
+    pub fn fits(self, hardware: &super::Hardware) -> bool {
+        let width = if matches!(self.key.precision, Precision::F64 | Precision::Mixed) {
+            8
+        } else {
+            4
+        };
+        let bytes = self.count as u64 * width;
+        bytes <= hardware.max_allocation_bytes
+            && hardware
+                .device_local_heap_bytes
+                .is_none_or(|limit| bytes <= limit / 16)
+    }
+    pub fn create(self, d: &Device) -> Result<Box<dyn Sample>> {
+        match self.key.precision {
+            Precision::F32 => Ok(Box::new(single::Fields::new(d, self)?)),
+            Precision::F64 => Ok(Box::new(double::Fields::new(d, self)?)),
+            Precision::Mixed => Ok(Box::new(Mixed::new(d, self.count)?)),
+            Precision::Integer => Ok(Box::new(Indices::new(d, self.count)?)),
+        }
+    }
+}
+
+use super::Trial as Sample;
+fn index(i: usize) -> i32 {
+    (i % 251) as i32 - 125
+}
+fn input(i: usize) -> f32 {
+    index(i) as f32 * 0.015625
+}
+
+macro_rules! fields {
+    ($module:ident,$ty:ident) => {
+        mod $module {
+            use super::*;
+            #[kernel]
+            fn affine(i: usize, x: &[$ty], out: &mut [$ty]) {
+                out[i] = x[i] * 0.5 + 0.25;
+            }
+            #[kernel]
+            fn plane(y: usize, x: usize, a: &[$ty], out: &mut [$ty], width: i32) {
+                let w = width as usize;
+                let i = y * w + x;
+                let mut value = a[i];
+                if y > 0usize && i + w < a.len() && x > 0usize && x + 1usize < w {
+                    value = (a[i - w] + a[i + w] + a[i - 1usize] + a[i + 1usize]) * 0.25 - a[i];
+                }
+                out[i] = value;
+            }
+            #[kernel]
+            fn volume(
+                z: usize,
+                y: usize,
+                x: usize,
+                a: &[$ty],
+                out: &mut [$ty],
+                height: i32,
+                width: i32,
+            ) {
+                let h = height as usize;
+                let w = width as usize;
+                let s = h * w;
+                let i = z * s + y * w + x;
+                let mut value = a[i];
+                if x > 0usize
+                    && x + 1usize < w
+                    && y > 0usize
+                    && y + 1usize < h
+                    && z > 0usize
+                    && i + s < a.len()
+                {
+                    value =
+                        a[i - w] + a[i + w] + a[i - 1usize] + a[i + 1usize] + a[i - s] + a[i + s]
+                            - a[i] * 6.0;
+                }
+                out[i] = value;
+            }
+            #[kernel]
+            #[launch_family(GatherScatter)]
+            fn gather(i: usize, a: &[$ty], ids: &[i32], out: &mut [$ty]) {
+                out[i] = a[ids[i] as usize];
+            }
+            #[kernel]
+            #[launch_family(Irregular)]
+            fn irregular(i: usize, a: &[$ty], ids: &[i32], out: &mut [$ty]) {
+                let k = ids[i] as usize;
+                out[i] = (a[k] + a[(k + 1usize) % a.len()]) * 0.5 - a[i];
+            }
+            #[kernel]
+            #[launch_family(Sparse)]
+            fn sparse(i: usize, a: &[$ty], weights: &[$ty], ids: &[i32], out: &mut [$ty]) {
+                let k = ids[i] as usize;
+                out[i] = a[i] + a[k] * weights[i];
+            }
+            #[kernel]
+            #[launch_family(Matvec)]
+            fn product(i: usize, a: &[$ty], weights: &[$ty], ids: &[i32], out: &mut [$ty]) {
+                let k = ids[i] as usize;
+                out[i] = a[i] * weights[i] + (a[k] + a[(k + 1usize) % a.len()]) * 0.25;
+            }
+            #[kernel]
+            #[launch_family(Iterative)]
+            fn axpy(i: usize, a: &[$ty], b: &[$ty], out: &mut [$ty], alpha: $ty) {
+                out[i] = a[i] + b[i] * alpha;
+            }
+            #[kernel]
+            #[launch_family(Nonlinear)]
+            fn piecewise(i: usize, a: &[$ty], out: &mut [$ty]) {
+                let v = a[i];
+                let mut z = v * v;
+                if v < (0.0f32 as $ty) {
+                    z = v * z;
+                    if v < -(1.0f32 as $ty) {
+                        z += (0.125f32 as $ty);
+                    }
+                } else if v > (1.5f32 as $ty) {
+                    z = 0.5f32 as $ty;
+                } else if v > (0.5f32 as $ty) {
+                    z -= v;
+                } else if v > (0.125f32 as $ty) {
+                    z += v;
+                } else if v == (0.0f32 as $ty) {
+                    z = 1.0f32 as $ty;
+                }
+                out[i] = z;
+            }
+            #[kernel]
+            fn accumulate(
+                i: usize,
+                a: &[$ty],
+                ids: &[i32],
+                #[group_rows(ids, None, false, false)] out: &mut [$ty],
+            ) {
+                out[ids[i] as usize] += a[i];
+            }
+            pub(super) struct Fields {
+                spec: Case,
+                x: Buffer<$ty>,
+                y: Option<Buffer<$ty>>,
+                ids: Option<Buffer<i32>>,
+                out: Buffer<$ty>,
+            }
+            impl Fields {
+                pub(super) fn new(d: &Device, spec: Case) -> Result<Self> {
+                    use Family::*;
+                    let n = spec.count;
+                    let mut data = Vec::with_capacity(n);
+                    for i in 0..n {
+                        data.push(input(i) as $ty);
+                    }
+                    let x = d.upload(&data)?;
+                    let y = if matches!(spec.key.family, Matvec | Sparse | Iterative) {
+                        data.reverse();
+                        Some(d.upload(&data)?)
+                    } else {
+                        None
+                    };
+                    let ids = match spec.key.family {
+                        GatherScatter | Irregular | Sparse | Matvec | Atomic => {
+                            let mut indices = Vec::with_capacity(n);
+                            for i in 0..n {
+                                indices.push(if spec.key.family == Atomic {
+                                    (i / 3) as i32
+                                } else {
+                                    ((i * 17 + 3) % n) as i32
+                                });
+                            }
+                            Some(d.upload(&indices)?)
+                        }
+                        _ => None,
+                    };
+                    Ok(Self {
+                        spec,
+                        x,
+                        y,
+                        ids,
+                        out: d.zeros(spec.workers)?,
+                    })
+                }
+            }
+            impl Sample for Fields {
+                fn clear(&mut self) -> Result<()> {
+                    self.out.fill(if self.spec.key.family == Family::Atomic {
+                        0.0
+                    } else {
+                        $ty::NAN
+                    })
+                }
+                fn run(&mut self, d: &Device) -> Result<()> {
+                    use Family::*;
+                    let n = self.spec.count;
+                    let [_, h, w] = self.spec.shape;
+                    let y = self.y.as_ref().ok_or("missing weights");
+                    let ids = self.ids.as_ref().ok_or("missing connectivity");
+                    let x = &self.x;
+                    let out = &mut self.out;
+                    match self.spec.key.family {
+                        Elementwise => affine(d, n, x, out),
+                        Stencil2d => plane(d, [h, w], x, out, w as i32),
+                        Stencil3d => volume(d, self.spec.shape, x, out, h as i32, w as i32),
+                        GatherScatter => gather(d, n, x, ids?, out),
+                        Irregular => irregular(d, n, x, ids?, out),
+                        Sparse => sparse(d, n, x, y?, ids?, out),
+                        Matvec => product(d, n, x, y?, ids?, out),
+                        Iterative => axpy(d, n, x, y?, out, 0.375),
+                        Nonlinear => piecewise(d, n, x, out),
+                        Reduction => <$ty as Reducible>::pass(x, out, Reduce::Sum, None),
+                        Atomic => accumulate(d, n, x, ids?, out),
+                    }
+                }
+                fn bits(&self) -> Result<Vec<u64>> {
+                    let values = self.out.read()?;
+                    let mut result = Vec::with_capacity(values.len());
+                    for v in values {
+                        if !v.is_finite() {
+                            return Err("non-finite calibration output".into());
+                        }
+                        result.push(v.to_bits() as u64);
+                    }
+                    Ok(result)
+                }
+            }
+        }
+    };
+}
+fields!(single, f32);
+fields!(double, f64);
+
+#[kernel]
+fn promote(i: usize, x: &[f32], out: &mut [f64]) {
+    out[i] = (x[i] as f64) * 0.5 + 0.25;
+}
+struct Mixed {
+    x: Buffer<f32>,
+    out: Buffer<f64>,
+}
+impl Mixed {
+    fn new(d: &Device, n: usize) -> Result<Self> {
+        Ok(Self {
+            x: d.upload(&(0..n).map(input).collect::<Vec<_>>())?,
+            out: d.zeros(n)?,
+        })
+    }
+}
+impl Sample for Mixed {
+    fn clear(&mut self) -> Result<()> {
+        self.out.fill(f64::NAN)
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        promote(d, self.x.len(), &self.x, &mut self.out)
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        let data = self.out.read()?;
+        for v in &data {
+            if !v.is_finite() {
+                return Err("non-finite mixed output".into());
+            }
+        }
+        Ok(data.into_iter().map(f64::to_bits).collect())
+    }
+}
+
+#[kernel]
+fn offset(i: usize, x: &[i32], out: &mut [i32]) {
+    out[i] = x[i] * 3i32 + 17i32;
+}
+struct Indices {
+    x: Buffer<i32>,
+    out: Buffer<i32>,
+}
+impl Indices {
+    fn new(d: &Device, n: usize) -> Result<Self> {
+        Ok(Self {
+            x: d.upload(&(0..n).map(index).collect::<Vec<_>>())?,
+            out: d.zeros(n)?,
+        })
+    }
+}
+fn integer_bits(x: i32) -> u64 {
+    x as u64
+}
+impl Sample for Indices {
+    fn clear(&mut self) -> Result<()> {
+        self.out.fill(i32::MIN)
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        offset(d, self.x.len(), &self.x, &mut self.out)
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        Ok(self.out.read()?.into_iter().map(integer_bits).collect())
+    }
+}

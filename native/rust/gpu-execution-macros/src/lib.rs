@@ -1370,7 +1370,17 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
         };
         (code, quote!(__gpu_n), quote!(::gpu_execution::LANES))
     };
-    let plan = if adjustable {
+    let plan = if grouping.is_some() {
+        // One invocation owns a complete destination, including every
+        // colliding member in source order. Tune only the row grid.
+        quote! {
+            let __gpu_groups=__gpu_rows.groups();
+            let __gpu_plan=__gpu_device.plan_launch(__gpu_groups,&[__gpu_groups],::gpu_execution::tuning::Kernel{
+                id:#kernel_id,family: ::gpu_execution::tuning::Family::Atomic,
+                precision: ::gpu_execution::tuning::Precision::#precision,multiple:false,tiled:false,
+            })?;
+        }
+    } else if adjustable {
         quote! {
             let __gpu_plan=__gpu_device.plan_launch(__gpu_n,&__gpu_shape,::gpu_execution::tuning::Kernel{
                 id:#kernel_id,family: ::gpu_execution::tuning::Family::#family,

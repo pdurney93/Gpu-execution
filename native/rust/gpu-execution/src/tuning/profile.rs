@@ -128,6 +128,7 @@ pub struct Choice {
     pub baseline_s: f64,
     pub selected_s: f64,
     pub tested: u32,
+    pub exhaustive: bool,
     pub max_abs_error: f64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -315,6 +316,7 @@ mod tests {
             baseline_s: 0.02,
             selected_s: 0.015,
             tested: 3,
+            exhaustive: false,
             max_abs_error: 0.,
         }
     }

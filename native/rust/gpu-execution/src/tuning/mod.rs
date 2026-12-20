@@ -2,8 +2,16 @@
 //! Validated physical launch plans for generated numerical kernels.
 //! The Rust ABI and all logical bounds checks are independent of the plan.
 #[cfg(feature = "vulkan")]
+mod calibrate;
+#[cfg(feature = "vulkan")]
 pub mod timing;
+#[cfg(feature = "vulkan")]
+mod workloads;
 use crate::{Device, Result, LANES};
+#[cfg(feature = "vulkan")]
+pub use calibrate::{
+    devices, Adapter, Benchmark, Calibration, Comparison, Measurement, Options, Trial,
+};
 use cubecl::prelude::{CubeCount, CubeDim};
 #[cfg(feature = "vulkan")]
 use serde::{Deserialize, Serialize};
@@ -176,6 +184,7 @@ pub(super) struct Policy {
     state: RwLock<State>,
     directory: Option<PathBuf>,
     selected: AtomicUsize,
+    record: Option<std::sync::Mutex<Vec<(Workload, usize)>>>,
 }
 #[cfg(feature = "vulkan")]
 impl Policy {
@@ -226,9 +235,24 @@ impl Policy {
             state: RwLock::new(state),
             directory,
             selected: AtomicUsize::new(0),
+            record: None,
         }))
     }
     fn choose(&self, kernel: Kernel, n: usize, rank: usize) -> Strategy {
+        if let Some(record) = &self.record {
+            if let Ok(mut trace) = record.lock() {
+                trace.push((
+                    Workload {
+                        family: kernel.family,
+                        precision: kernel.precision,
+                        rank: rank as u8,
+                        size: Size::of(n),
+                        kernel: Some(kernel.id),
+                    },
+                    n,
+                ));
+            }
+        }
         match self.state.read() {
             Ok(state) => state.select(kernel, n, rank),
             Err(_) => Strategy::default(),

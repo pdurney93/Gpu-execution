@@ -89,3 +89,89 @@ fn generated_launches_change_geometry_without_dropping_or_repeating_items() -> R
     d.set_strategy(None)?;
     Ok(())
 }
+
+struct Disposable(gpu_execution::Buffer<f32>);
+impl Disposable {
+    fn create(d: &Device) -> Result<Self> {
+        Ok(Self(d.zeros(10003)?))
+    }
+}
+impl gpu_execution::tuning::Trial for Disposable {
+    fn clear(&mut self) -> Result<()> {
+        self.0.fill(0.)
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        increment(d, self.0.len(), &mut self.0)
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        let mut bits = Vec::new();
+        for value in self.0.read()? {
+            if !value.is_finite() {
+                return Err("nonfinite increment".into());
+            }
+            bits.push(u64::from(value.to_bits()));
+        }
+        Ok(bits)
+    }
+}
+
+#[test]
+#[ignore = "requires an explicit Vulkan selector"]
+fn kernel_calibration_is_private_and_incremental() -> Result<()> {
+    use gpu_execution::tuning::{Family, Options, Precision, Size};
+    use std::process::Command;
+    // Run with a private directory, without mutating process-wide variables
+    // or overwriting the developer's or hardware acceptance suite's profile.
+    if std::env::var_os("GPU_TEST_TUNER_CHILD").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "kernel_calibration_is_private_and_incremental",
+            ])
+            .env("GPU_TEST_TUNER_CHILD", "yes")
+            .env("GPU_EXECUTION_TUNING_DIR", dir.path())
+            .env("GPU_EXECUTION_TUNING", "auto")
+            .env_remove("GPU_EXECUTION_WORKGROUP")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return Ok(());
+    }
+    let target = std::env::var("DW_TEST_DEVICE")
+        .map_err(|e| e.to_string())?
+        .parse()?;
+    let d = Device::open(target)?;
+    let original = d.upload(&[4., 2., -1.])?;
+    let options = Options {
+        family: Some(Family::Elementwise),
+        precision: Some(Precision::F32),
+        size: Some(Size::Small),
+        ..Default::default()
+    };
+    let choice = d.tune_kernel(Disposable::create, &options)?.unwrap();
+    assert!(choice.workload.kernel.is_some());
+    assert_eq!(choice.elements, 10003);
+    assert!(choice.tested >= 2);
+    assert!(d.tune_kernel(Disposable::create, &options)?.is_none());
+    assert_eq!(original.read()?, [4., 2., -1.]);
+    assert_eq!(d.tune(&options)?.trials.len(), 1);
+    let reopened = Device::open(target)?;
+    assert_eq!(reopened.tuning_profile()?.profile.choices.len(), 2);
+    assert_eq!(reopened.tune(&options)?.reused, 1);
+    let mut input = reopened.zeros(10003)?;
+    increment(&reopened, 10003, &mut input)?;
+    assert_eq!(input.read()?, vec![0.25; 10003]);
+    assert_eq!(
+        reopened.adjusted_launches(),
+        usize::from(choice.strategy != Strategy::default())
+    );
+    reopened.reset_tuning()?;
+    assert!(Device::open(target)?
+        .tuning_profile()?
+        .profile
+        .choices
+        .is_empty());
+    Ok(())
+}

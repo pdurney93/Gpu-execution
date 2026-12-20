@@ -31,3 +31,7 @@ required-features = ["warp"]
 [[example]]
 name = "reductions"
 required-features = ["warp"]
+
+[[bin]]
+name = "gpu-execution"
+required-features = ["vulkan"]
