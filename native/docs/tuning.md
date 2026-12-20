@@ -29,16 +29,17 @@ or clear only the selected hardware and runtime profile, use e.g.
 ```sh
 gpu-execution tune --device vulkan:0 --exhaustive --seconds 180
 gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size large
+gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
 gpu-execution tune --device vulkan:0 --reset
 ```
 
 The benchmark compares Rust CPU, forced generic Vulkan and the active
 Vulkan policy on disposable resident inputs. It samples a subset of
 families by default. Use `--exhaustive` or a family filter for others.
-Typical inputs have about 10k, 100k, 1M and 10M elements, including odd
+Tiny inputs cover single lanes and short tails. Other inputs have about 10k, 100k, 1M and 10M elements, including odd
 extents. The size filter selects input size. The cache uses launch worker
 count, which can be smaller for reductions and grouped writes. Buckets
-end at 16,384, 262,144 and 2,097,152 workers. The final bucket is unbounded
+end at 128, 16,384, 262,144 and 2,097,152 workers. The final bucket is unbounded
 within the runtime's allocation and index limits.
 
 ## What changes at execution
@@ -59,8 +60,18 @@ bit for bit. The search confirms substantial improvements in reverse
 order and keeps the generic plan on close calls. A family win is a
 heuristic. Check `adjusted_launches` and measure the actual solver.
 The tuner does not change accuracy, convergence, boundary conditions
-or precision. Shared-memory caching, subgroup arithmetic, occupancy
-optimization and graph batch length are outside the current search.
+or precision. Shared-memory caching, subgroup arithmetic and occupancy
+optimization remain outside the current search.
+
+For an already eligible captured loop, the profile can vary the number
+of predicated bodies submitted between host checks. The default is eight.
+Calibration compares four and sixteen, adding one, two and thirty-two in
+exhaustive mode. Each trial checks 37 active steps and a partial final
+batch using integer counters. The key uses the largest body dispatch on
+each replay. Each nondefault loop counts once in `adjusted_launches`.
+This does not enable capture in additional models or spatial local time
+stepping. Use `Strategy::batched(4)` for a fixed Rust override. Profile
+format 2 isolates these choices and the new tiny bucket from older runs.
 
 ## Reuse and overrides
 

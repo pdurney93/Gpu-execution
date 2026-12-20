@@ -24,6 +24,18 @@ impl Case {
         use Family::*;
         let (rank, shape) = match family {
             SumTail | PairTail => (1, [1, 1, 127]),
+            _ if scale == 4 => (
+                1,
+                [
+                    1,
+                    1,
+                    if matches!(family, Graph | Elementwise) {
+                        1
+                    } else {
+                        31
+                    },
+                ],
+            ),
             Stencil2d => (
                 2,
                 [[1, 97, 103], [1, 313, 321], [1, 997, 1003], [1, 3163, 3167]][scale],
@@ -69,6 +81,7 @@ impl Case {
             Atomic => (3, 1, 1),
             Reduction | SumTail => (1, 0, 1),
             PairTail => (2, 0, 2),
+            Graph => (2 * LOOP_STEPS as u64, 0, 0),
         };
         let mut bytes = count as u64 * (size * values + 4 * indices);
         let mut flops = count as u64 * ops;
@@ -116,6 +129,9 @@ impl Case {
             Precision::F32 => Ok(Box::new(single::Fields::new(d, self)?)),
             Precision::F64 => Ok(Box::new(double::Fields::new(d, self)?)),
             Precision::Mixed => Ok(Box::new(Mixed::new(d, self.count)?)),
+            Precision::Integer if self.key.family == Family::Graph => {
+                Ok(Box::new(Loop::new(d, self.count)?))
+            }
             Precision::Integer => Ok(Box::new(Indices::new(d, self.count)?)),
         }
     }
@@ -310,6 +326,7 @@ macro_rules! fields {
                     let x = &self.x;
                     let out = &mut self.out;
                     match self.spec.key.family {
+                        Graph => Err("expected integer loop state".into()),
                         Elementwise => affine(d, n, x, out),
                         Stencil2d => plane(d, [h, w], x, out, w as i32),
                         Stencil3d => volume(d, self.spec.shape, x, out, h as i32, w as i32),
@@ -416,5 +433,66 @@ impl Sample for Indices {
     }
     fn bits(&self) -> Result<Vec<u64>> {
         Ok(self.out.read()?.into_iter().map(integer_bits).collect())
+    }
+}
+
+// Use an odd number of iterations so the last batch crosses convergence.
+// All remaining indirect bodies must do zero work.
+const LOOP_STEPS: i32 = 37;
+#[kernel]
+fn advance(i: usize, values: &mut [i32], delta: i32) {
+    values[i] += delta;
+}
+
+struct Loop {
+    remaining: Buffer<i32>,
+    values: Buffer<i32>,
+    plan: Option<crate::IndirectPlan>,
+}
+impl Loop {
+    fn new(d: &Device, n: usize) -> Result<Self> {
+        let plan = if d.target() == crate::Target::Cpu {
+            None
+        } else {
+            Some(d.indirect_plan(&[n, 1])?)
+        };
+        Ok(Self {
+            remaining: d.zeros(1)?,
+            values: d.zeros(n)?,
+            plan,
+        })
+    }
+}
+impl Sample for Loop {
+    fn clear(&mut self) -> Result<()> {
+        self.remaining.fill(LOOP_STEPS)?;
+        self.values.fill(0)
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        let n = self.values.len();
+        let Some(plan) = &mut self.plan else {
+            for _ in 0..LOOP_STEPS {
+                advance(d, n, &mut self.values, 1)?;
+                advance(d, 1, &mut self.remaining, -1)?;
+            }
+            return Ok(());
+        };
+        let batch = d.indirect_batch(n);
+        for _ in 0..(LOOP_STEPS as usize).div_ceil(batch) {
+            for _ in 0..batch {
+                let (take, _) = plan.update(&self.remaining)?;
+                advance(take, n, &mut self.values, 1)?;
+                advance(take, 1, &mut self.remaining, -1)?;
+            }
+            if self.remaining.read()?[0] == 0 {
+                return Ok(());
+            }
+        }
+        Err("conditional loop failed to terminate within its iteration budget".into())
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        let mut values = self.values.read()?;
+        values.push(self.remaining.read()?[0]);
+        Ok(values.into_iter().map(integer_bits).collect())
     }
 }

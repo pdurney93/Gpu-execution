@@ -2330,3 +2330,13 @@ one freshly built registry. The packed reference now initializes Warp
 before synchronization. Included packed FGMRES and terrain flow tests in
 the hardware suite. Both passed on CPU and Mesa, including graph restart
 and the 393-layer line solve.
+
+### Tuning short dispatches and captured loops
+
+Profiles now separate up to 128 workers and tune how often eligible
+device-predicated loops read the condition back. Replaying a 37-step
+loop with batch 16 instead of eight reduced host polls from five to
+three at a cost of eight extra inactive bodies. All six batch sizes
+preserved the result on Mesa. The smallest exhaustive trial kept eight.
+Profile isolation, generated launch, indirect and Python replay tests
+passed. This changes no eligibility rules for model graph capture.

@@ -247,3 +247,43 @@ fn fused_sum_tails_retain_the_exact_tree_and_accumulator() -> Result<()> {
     d.set_strategy(None)?;
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an explicit Vulkan selector"]
+fn conditional_batches_preserve_partial_iterations_and_change_poll_counts() -> Result<()> {
+    use gpu_execution::tuning::{Family, Options, Size};
+    let target = std::env::var("DW_TEST_DEVICE")
+        .map_err(|e| e.to_string())?
+        .parse()?;
+    let d = Device::open(target)?;
+    let options = Options {
+        family: Some(Family::Graph),
+        size: Some(Size::Tiny),
+        ..Default::default()
+    };
+    for invalid in [0, 3, 64] {
+        assert!(d.set_strategy(Some(Strategy::batched(invalid))).is_err());
+    }
+    d.set_strategy(Some(Strategy::batched(16)))?;
+    let report = d.benchmark(&options)?;
+    assert_eq!(report.comparisons.len(), 1);
+    let row = &report.comparisons[0];
+    assert_eq!(row.max_abs_error, 0.);
+    for (run, submitted, reads) in [(&row.generic, 40, 5), (&row.selected, 48, 3)] {
+        let (start, end) = (&run.initial, &run.finished);
+        assert_eq!(
+            end.predicate_dispatches - start.predicate_dispatches,
+            submitted
+        );
+        assert_eq!(
+            end.indirect_submissions - start.indirect_submissions,
+            2 * submitted
+        );
+        assert_eq!(end.d2h_bytes - start.d2h_bytes, 4 * reads);
+        assert_eq!(end.h2d_bytes, start.h2d_bytes);
+    }
+    assert_eq!(row.selected.adjusted_launches, 1);
+    assert_eq!(d.indirect_batch(0), 8);
+    d.set_strategy(None)?;
+    Ok(())
+}

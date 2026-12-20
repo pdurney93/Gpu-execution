@@ -1857,9 +1857,17 @@ wp.capture_launch(from_graph.graph)
 after=wp.device_stats()
 assert int(flag.numpy()[0])==0
 if wp.get_device().is_vulkan:
-    assert after["d2h_bytes"]-before["d2h_bytes"]==12,(before,after)
-    assert after["indirect_submissions"]-before["indirect_submissions"]==24
-    assert after["predicate_dispatches"]-before["predicate_dispatches"]==24
+    batch=8
+    status=wp.tuning_profile()
+    if status["enabled"] and status["fixed"] is None:
+        for choice in status["profile"]["choices"]:
+            workload=choice["workload"]
+            if workload["family"]=="graph" and workload["size"]=="tiny":
+                batch=choice["strategy"]["batch"]
+    reads=(17+batch-1)//batch
+    assert after["d2h_bytes"]-before["d2h_bytes"]==4*reads,(before,after)
+    assert after["indirect_submissions"]-before["indirect_submissions"]==reads*batch
+    assert after["predicate_dispatches"]-before["predicate_dispatches"]==reads*batch
     assert after["scratch_hits"]-before["scratch_hits"]<=2
     import os
     os.environ["GPU_EXECUTION_INDIRECT"]="off"

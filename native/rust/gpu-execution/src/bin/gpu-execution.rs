@@ -17,9 +17,9 @@ gpu-execution benchmark --device vulkan:0 [--exhaustive] [filters]
 
 Use vulkan-software explicitly for software tests.
 Filters: --seconds N --family NAME --precision f32|f64|mixed|integer
-         --size small|medium|large|huge
+         --size tiny|small|medium|large|huge
 Families: elementwise stencil2d stencil3d irregular sparse gather_scatter
-          atomic reduction sum_tail pair_tail matvec nonlinear iterative";
+          atomic reduction sum_tail pair_tail graph matvec nonlinear iterative";
 fn option<T: DeserializeOwned>(arg: Option<String>) -> Result<T> {
     let Some(value) = arg else {
         return Err("missing option value".into());

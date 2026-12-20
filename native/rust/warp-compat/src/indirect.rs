@@ -4,8 +4,6 @@
 //! workgroups. Keep ordinary host checks for tracing and complex effects.
 use super::*;
 
-const CHUNK: usize = 8;
-
 fn collect(py: Python<'_>, plan: &[Op], sizes: &mut Vec<usize>) -> PyResult<bool> {
     for op in plan {
         match op {
@@ -125,8 +123,9 @@ pub(super) fn conditional(
     if repeat {
         // A false predicate leaves all remaining bodies inactive. Check
         // once per bounded group to retain termination and signal handling.
+        let batch = device.indirect_batch(sizes.iter().copied().max().unwrap_or(1));
         loop {
-            for _ in 0..CHUNK {
+            for _ in 0..batch {
                 let (take, _) = prepare(py, test, &mut grids)?;
                 execute_plan(py, yes, take)?;
             }

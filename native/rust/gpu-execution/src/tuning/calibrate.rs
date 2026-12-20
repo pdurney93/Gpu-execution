@@ -47,12 +47,13 @@ impl Options {
         use Family::*;
         let mut cases = vec![];
         // Cover multiple sizes before spending time on the largest cases.
-        for scale in [1, 2, 0, 3] {
+        for scale in [1, 4, 2, 0, 3] {
             for family in [
                 Elementwise,
                 Reduction,
                 SumTail,
                 PairTail,
+                Graph,
                 Iterative,
                 Stencil2d,
                 Matvec,
@@ -63,6 +64,9 @@ impl Options {
                 Irregular,
                 Atomic,
             ] {
+                if scale == 4 && !matches!(family, Elementwise | Iterative | Reduction | Graph) {
+                    continue;
+                }
                 if matches!(family, SumTail | PairTail) && scale != 1 {
                     continue;
                 }
@@ -74,7 +78,7 @@ impl Options {
                     && !self.exhaustive
                     && !matches!(
                         family,
-                        Elementwise | Reduction | SumTail | PairTail | Matvec | Stencil2d
+                        Elementwise | Reduction | SumTail | PairTail | Matvec | Stencil2d | Graph
                     )
                 {
                     continue;
@@ -91,7 +95,10 @@ impl Options {
                     if !hardware.fp64 && matches!(precision, Precision::F64 | Precision::Mixed) {
                         continue;
                     }
-                    if family != Elementwise
+                    if family == Graph && precision != Precision::Integer {
+                        continue;
+                    }
+                    if !matches!(family, Elementwise | Graph)
                         && matches!(precision, Precision::Integer | Precision::Mixed)
                     {
                         continue;
@@ -148,15 +155,34 @@ pub struct Benchmark {
     pub comparisons: Vec<Comparison>,
 }
 fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strategy> {
+    if key.family == Family::Graph {
+        let mut variants = vec![Strategy::batched(4), Strategy::batched(16)];
+        if exhaustive {
+            variants.extend([
+                Strategy::batched(1),
+                Strategy::batched(2),
+                Strategy::batched(32),
+            ]);
+        }
+        return variants;
+    }
     if matches!(key.family, Family::SumTail | Family::PairTail) {
         return vec![Strategy::linear(1, 1)];
     }
-    let mut set = vec![Strategy::linear(64, 1), Strategy::linear(256, 1)];
+    let mut set = if key.size == Size::Tiny {
+        vec![
+            Strategy::linear(1, 1),
+            Strategy::linear(32, 1),
+            Strategy::linear(64, 1),
+        ]
+    } else {
+        vec![Strategy::linear(64, 1), Strategy::linear(256, 1)]
+    };
     let [min, max] = hardware.limits.subgroup_sizes;
     if min == max && min != 0 && min < 64 {
         set.push(Strategy::linear(min, 1));
     }
-    if key.family != Family::Atomic {
+    if key.family != Family::Atomic && key.size != Size::Tiny {
         set.push(Strategy::linear(128, 2));
         if exhaustive {
             set.extend([Strategy::linear(64, 4), Strategy::linear(256, 2)]);
@@ -185,11 +211,11 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     valid
 }
 fn repeats(case: Case) -> usize {
-    if case.key.family == Family::Atomic {
+    if matches!(case.key.family, Family::Atomic | Family::Graph) {
         return 1;
     }
     match Size::of(case.count) {
-        Size::Small => 16,
+        Size::Tiny | Size::Small => 16,
         Size::Medium => 8,
         Size::Large => 3,
         Size::Huge => 1,

@@ -247,8 +247,9 @@ Use trusted projects for differential tests.
   device-written indirect workgroup counts. A conditional snapshots
   its choice for the entire body. One predicate dispatch refreshes
   packed counts for all retained body sizes on each iteration. Set
-  `GPU_EXECUTION_INDIRECT=off` for host decisions. A loop submits groups of eight bodies
-  and checks termination on the host once per group. The predicate can
+  `GPU_EXECUTION_INDIRECT=off` for host decisions. A loop submits groups
+  of eight bodies by default and checks termination once per group.
+  A [calibrated profile](tuning.md) may choose one to 32 bodies. The predicate can
   disable any of those iterations. A short loop can cost extra submissions.
   `predicate_dispatches` counts grid preparation. `indirect_submissions`
   includes zero-workgroup submissions. `launch_count` excludes indirect

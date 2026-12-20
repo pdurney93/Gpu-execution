@@ -12,7 +12,7 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const OWNER: &str = "gpu-execution/vulkan-tuning";
 
@@ -93,6 +93,7 @@ impl Hardware {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Size {
+    Tiny,
     Small,
     Medium,
     Large,
@@ -101,7 +102,8 @@ pub enum Size {
 impl Size {
     pub fn of(n: usize) -> Self {
         match n {
-            0..=16384 => Self::Small,
+            0..=128 => Self::Tiny,
+            129..=16384 => Self::Small,
             16385..=262144 => Self::Medium,
             262145..=2097152 => Self::Large,
             _ => Self::Huge,
@@ -178,9 +180,15 @@ impl Profile {
                 || (key.rank < 3 && c.strategy.group[2] > 1)
                 || (key.rank < 2 && c.strategy.group[1] > 1)
                 || (key.family == Family::Atomic && c.strategy.items > 1)
+                || (key.family != Family::Graph && c.strategy.batch != Strategy::DEFAULT_BATCH)
+                || (key.family == Family::Graph
+                    && (key.kernel.is_some()
+                        || key.rank != 1
+                        || key.precision != Precision::Integer
+                        || c.strategy != Strategy::batched(c.strategy.batch)))
                 || (matches!(key.family, Family::SumTail | Family::PairTail)
                     && (key.rank != 1
-                        || key.size != Size::Small
+                        || key.size != Size::Tiny
                         || key.kernel.is_some()
                         || !matches!(key.precision, Precision::F32 | Precision::F64)
                         || (c.strategy != Strategy::default()
@@ -357,6 +365,25 @@ mod tests {
         assert_eq!(read(dir, &a)?.unwrap().choices.len(), 2);
         store(dir, &a, vec![], true)?;
         assert!(read(dir, &a)?.unwrap().choices.is_empty());
+        Ok(())
+    }
+    #[test]
+    fn short_loops_do_not_override_numerical_launches() -> Result<()> {
+        assert_eq!(Size::of(128), Size::Tiny);
+        assert_eq!(Size::of(129), Size::Small);
+        let card = card();
+        let mut profile = Profile::empty(card.clone());
+        let mut choice = sample();
+        choice.strategy = Strategy::batched(4);
+        profile.choices.push(choice);
+        assert!(profile.index(&card).is_err());
+        let invalid = profile.choices.first_mut().unwrap();
+        invalid.workload.family = Family::Graph;
+        invalid.workload.rank = 1;
+        invalid.workload.precision = Precision::Integer;
+        assert!(profile.index(&card).is_ok());
+        profile.choices[0].strategy = Strategy::linear(64, 1);
+        assert!(profile.index(&card).is_err());
         Ok(())
     }
     #[test]

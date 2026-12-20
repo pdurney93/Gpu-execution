@@ -38,6 +38,7 @@ pub enum Family {
     Reduction,
     SumTail,
     PairTail,
+    Graph,
     Matvec,
     Nonlinear,
     Iterative,
@@ -66,6 +67,8 @@ pub struct Strategy {
     /// Physical workgroup, with the fastest changing axis first.
     pub group: [u32; 3],
     pub items: u32,
+    /// Number of predicated loop bodies per host condition check.
+    pub batch: u32,
 }
 impl Default for Strategy {
     fn default() -> Self {
@@ -73,16 +76,25 @@ impl Default for Strategy {
     }
 }
 impl Strategy {
+    pub const DEFAULT_BATCH: u32 = 8;
+    pub const fn batched(iterations: u32) -> Self {
+        Self {
+            batch: iterations,
+            ..Self::linear(LANES, 1)
+        }
+    }
     pub const fn linear(lanes: u32, items: u32) -> Self {
         Self {
             group: [lanes, 1, 1],
             items,
+            batch: Self::DEFAULT_BATCH,
         }
     }
     pub const fn tile(x: u32, y: u32, z: u32) -> Self {
         Self {
             group: [x, y, z],
             items: 1,
+            batch: Self::DEFAULT_BATCH,
         }
     }
     #[cfg(feature = "vulkan")]
@@ -98,6 +110,8 @@ impl Strategy {
         if lanes > limits.max_invocations
             || lanes > 1024
             || !matches!(self.items, 1 | 2 | 4)
+            || !self.batch.is_power_of_two()
+            || self.batch > 32
             || (z > 1 && y == 1)
             || (y > 1 && self.items != 1)
             || x == 0
@@ -155,7 +169,10 @@ struct State {
 impl State {
     fn select(&self, kernel: Kernel, n: usize, rank: usize) -> Strategy {
         if let Some(strategy) = self.fixed {
-            return strategy;
+            return Strategy {
+                batch: Strategy::DEFAULT_BATCH,
+                ..strategy
+            };
         }
         if !self.enabled || self.choices.is_empty() {
             return Strategy::default();
@@ -281,6 +298,36 @@ impl Device {
             .as_ref()
             .ok_or_else(|| "a Vulkan device is required for tuning".into())
     }
+    /// Choose the number of refreshed predicate grids per host poll.
+    /// Only call this for an already eligible loop. The largest logical
+    /// body extent must be recomputed after any shape or binding changes.
+    pub fn indirect_batch(&self, largest: usize) -> usize {
+        let fallback = Strategy::DEFAULT_BATCH as usize;
+        let (Some(policy), None) = (&self.0.policy, &self.1) else {
+            return fallback;
+        };
+        let Ok(state) = policy.state.read() else {
+            return fallback;
+        };
+        if !state.enabled || largest == 0 || largest > i32::MAX as usize {
+            return fallback;
+        }
+        let key = Workload {
+            family: Family::Graph,
+            precision: Precision::Integer,
+            rank: 1,
+            size: Size::of(largest),
+            kernel: None,
+        };
+        let strategy = state
+            .fixed
+            .or_else(|| state.choices.get(&key).copied())
+            .unwrap_or_default();
+        if strategy.batch != Strategy::DEFAULT_BATCH {
+            policy.selected.fetch_add(1, Ordering::Relaxed);
+        }
+        strategy.batch as usize
+    }
     pub fn tuning_profile(&self) -> Result<Status> {
         let p = self.policy()?;
         let state = p.state.read().map_err(|_| "unavailable launch policy")?;
@@ -321,7 +368,7 @@ impl Device {
             family,
             precision,
             rank: 1,
-            size: Size::Small,
+            size: Size::Tiny,
             kernel: None,
         };
         let strategy = state.fixed.or_else(|| state.choices.get(&key).copied());
