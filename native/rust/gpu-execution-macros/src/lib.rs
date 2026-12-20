@@ -42,6 +42,9 @@ fn uses_type(tokens: Tokens, scalar: &str) -> bool {
     }
     false
 }
+fn is_reduction_channel(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("reduction_channel")
+}
 fn is_group_column(attr: &syn::Attribute) -> bool {
     attr.path().is_ident("group_columns")
 }
@@ -119,6 +122,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let mut tile_width = None;
     let mut partial_tile = false;
     let mut grouping = None;
+    let mut map_reduce = false;
     let mut group_columns = false;
     let mut fold = None;
     let mut gpu = vec![];
@@ -419,10 +423,17 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     table = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?);
                 }
             }
-            if group_output {
-                if grouping.is_none() && !p.attrs.iter().any(is_group_column) {
-                    return Err(Error::new_spanned(ty, "missing primary group"));
+            if p.attrs.iter().any(is_reduction_channel) {
+                if mutability.is_none() {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "reduction partials must be writable",
+                    ));
                 }
+                map_reduce = true;
+                checks.push(quote!(#ident.check(__gpu_device,__gpu_n.div_ceil(32),true,stringify!(#ident))?;));
+            } else if group_output {
+                // Primary and column extents were checked with their group attributes.
             } else if let Some(Segments { offsets, rows }) = segments {
                 let unique = mutability.is_some();
                 checks.push(quote! {
@@ -957,7 +968,19 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     // Tile launches receive the full logical extent. All read-only inputs
     // (including gather tables) are checked against it before shadowing
     // the shape with the number of complete, non-overlapping groups.
-    let validation = if let Some((width, span)) = fold {
+    let validation = if map_reduce {
+        if grouping.is_some() || ordered || single || fold.is_some() || tile_width.is_some() {
+            return Err(Error::new_spanned(
+                name,
+                "reduction channels require an independent map",
+            ));
+        }
+        quote! {
+            #(#output_checks)*
+            #(#checks)*
+            let __gpu_n=__gpu_n.div_ceil(32);
+        }
+    } else if let Some((width, span)) = fold {
         if tile_width.is_some() {
             return Err(Error::new_spanned(
                 name,

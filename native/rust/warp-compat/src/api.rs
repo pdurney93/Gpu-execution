@@ -272,6 +272,31 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
     ))
 }
 
+#[pyfunction(signature=(max_bytes,max_entries=32,device=None))]
+fn configure_scratch(
+    max_bytes: usize,
+    max_entries: usize,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    graph::outside("scratch configuration")?;
+    open(&device_name(device)?)?
+        .configure_scratch(max_bytes, max_entries)
+        .map_err(value_error)
+}
+
+#[pyfunction(signature=(device=None))]
+fn scratch_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static str, usize>> {
+    let stats = open(&device_name(device)?)?
+        .scratch_stats()
+        .map_err(value_error)?;
+    Ok(HashMap::from([
+        ("limit_bytes", stats.limit_bytes),
+        ("limit_entries", stats.limit_entries),
+        ("cached_bytes", stats.cached_bytes),
+        ("cached_entries", stats.cached_entries),
+    ]))
+}
+
 /// Only the supported forward, default-precision configuration is accepted.
 #[pyfunction]
 fn set_module_options(options: HashMap<String, bool>) -> PyResult<()> {
@@ -437,6 +462,8 @@ fn get_devices() -> Vec<DeviceInfo> {
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(configure_scratch, m)?)?;
+    m.add_function(wrap_pyfunction!(scratch_stats, m)?)?;
     m.add_function(wrap_pyfunction!(list_vulkan, m)?)?;
     m.add_function(wrap_pyfunction!(get_devices, m)?)?;
     m.add_function(wrap_pyfunction!(is_cuda_available, m)?)?;

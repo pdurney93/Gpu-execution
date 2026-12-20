@@ -1071,3 +1071,23 @@ True residual differences stayed below 6.56e-16. Maximum head differences
 were zero and 1.78e-15 m, and signed water imbalance differences were zero.
 The lavapipe graph case completed five graph solves with five restarts.
 These are numerical results on a software adapter.
+
+### Fused Warp reduction channels after f4c2259
+
+The importer identifies reduction slots, re-lowers item-local return
+paths, and combines each lane's contributions in local accumulators.
+All channels use the same map pass. The first temporary per channel
+holds ceil(n/32) elements. The resulting arithmetic order matches the
+prior coalesced tree. Inputs and ordinary mutable outputs keep their
+logical size checks. Single-invocation controls and unsupported loop
+exits retain the separate path. Generated reduction_channel parameters
+make the chosen layout explicit.
+
+CPU and lavapipe tests matched the old tree bit for bit with FP32 input,
+FP64 sum, sum of squares, min and max, masked exits, helper calls,
+short buffers and lengths 1, 31, 32, 33, 1025 and 100003. A 31×13 case
+checked INT32 OR, conditional counts and full-sized coordinate stores.
+The Python extension passed both targets. Device::configure_scratch and
+wp.configure_scratch set per-session byte and entry limits. Defaults
+remain 256 MiB and 32 entries. Tests exercised eviction while another
+lease was live, disabled caching and allocation accounting.

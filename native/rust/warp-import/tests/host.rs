@@ -180,6 +180,10 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+policy=wp.scratch_stats()
+wp.configure_scratch(0)
+assert wp.scratch_stats()["cached_bytes"]==0
+wp.configure_scratch(policy["limit_bytes"],policy["limit_entries"])
 @wp.kernel
 def reservations(keys:wp.array(dtype=int),states:wp.array(dtype=int),out:wp.array(dtype=int)):
     i=wp.tid()

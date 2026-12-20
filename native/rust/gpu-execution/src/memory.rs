@@ -57,14 +57,65 @@ struct Entry {
     bytes: usize,
     storage: Box<dyn Any + Send + Sync>,
 }
-#[derive(Default)]
 pub(super) struct Pool {
     cached: Vec<Entry>,
     total: usize,
+    bytes: usize,
+    entries: usize,
 }
-const CACHE_LIMIT: usize = 256 * 1024 * 1024;
+impl Default for Pool {
+    fn default() -> Self {
+        Self {
+            cached: Vec::new(),
+            total: 0,
+            bytes: 256 * 1024 * 1024,
+            entries: 32,
+        }
+    }
+}
+impl Pool {
+    fn evict_to(&mut self, bytes: usize, entries: usize, counters: &Counters) {
+        let before = self.total;
+        while self.total > bytes || self.cached.len() > entries {
+            self.total -= self.cached.remove(0).bytes;
+        }
+        if self.total < before {
+            counters
+                .allocated_bytes
+                .fetch_sub(before - self.total, Relaxed);
+        }
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScratchStats {
+    pub limit_bytes: usize,
+    pub limit_entries: usize,
+    pub cached_bytes: usize,
+    pub cached_entries: usize,
+}
+fn unavailable<T>(_: std::sync::PoisonError<T>) -> String {
+    "scratch pool unavailable".into()
+}
 
 impl Device {
+    /// Change the session's scratch retention limits. Live buffers keep
+    /// their leases. A zero limit disables caching and evicts idle buffers.
+    pub fn configure_scratch(&self, bytes: usize, entries: usize) -> Result<()> {
+        let mut pool = self.0.pool.lock().map_err(unavailable)?;
+        pool.bytes = bytes;
+        pool.entries = entries;
+        pool.evict_to(bytes, entries, &self.0.metrics);
+        Ok(())
+    }
+    pub fn scratch_stats(&self) -> Result<ScratchStats> {
+        let pool = self.0.pool.lock().map_err(unavailable)?;
+        Ok(ScratchStats {
+            limit_bytes: pool.bytes,
+            limit_entries: pool.entries,
+            cached_bytes: pool.total,
+            cached_entries: pool.cached.len(),
+        })
+    }
     /// Allocate without a host upload. CPU storage is safely default-initialized.
     /// Overwrite all elements before reading device storage.
     pub fn empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
@@ -95,7 +146,7 @@ impl Device {
         if let Ok(mut pool) = self.0.pool.lock() {
             for i in 0..pool.cached.len() {
                 if pool.cached[i].bytes == bytes && pool.cached[i].storage.is::<Storage<T>>() {
-                    let entry = pool.cached.swap_remove(i);
+                    let entry = pool.cached.remove(i);
                     pool.total -= bytes;
                     self.0.metrics.scratch_hits.fetch_add(1, Relaxed);
                     let Ok(storage) = entry.storage.downcast::<Storage<T>>() else {
@@ -187,9 +238,11 @@ impl<T: Element + bytemuck::Pod> Buffer<T> {
 impl<T: Element> Drop for Buffer<T> {
     fn drop(&mut self) {
         let bytes = self.len * size_of::<T>();
-        if self.recycle && bytes > 0 && bytes <= CACHE_LIMIT {
+        if self.recycle && bytes > 0 {
             if let Ok(mut pool) = self.owner.0.pool.lock() {
-                if pool.cached.len() < 32 && pool.total + bytes <= CACHE_LIMIT {
+                if pool.entries > 0 && bytes <= pool.bytes {
+                    let (available, slots) = (pool.bytes - bytes, pool.entries - 1);
+                    pool.evict_to(available, slots, &self.owner.0.metrics);
                     let old = std::mem::replace(&mut self.storage, Storage::Cpu(Vec::new()));
                     pool.cached.push(Entry {
                         bytes,

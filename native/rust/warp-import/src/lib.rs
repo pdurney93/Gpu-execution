@@ -462,6 +462,7 @@ struct Compiler<'a> {
     pure: bool,
     tail_call: bool,
     local_return: bool,
+    fusing: bool,
     slots: HashMap<String, std::collections::BTreeSet<usize>>,
     constant_writes: HashSet<String>,
     guard_read: Option<usize>,
@@ -820,7 +821,7 @@ impl Compiler<'_> {
                 arg.ty = "i32";
             }
         }
-        self.local_return = self.ordered || self.scatter.is_some();
+        self.local_return = self.ordered || self.scatter.is_some() || self.fusing;
         if self.scatter.is_some() {
             self.scatter = Some(scatter::Plan::with_guard(stmts));
         }
@@ -886,9 +887,33 @@ impl Compiler<'_> {
         if prelude_exit && (self.tile_width.is_some() || self.combine.is_some()) {
             return Err("early exits must not bypass a tile collective".into());
         }
+        if !self.fusing
+            && !self.reductions.is_empty()
+            && !self.single
+            && self.exclude.is_none()
+            && self.tile_width.is_none()
+            && self.grouped.is_none()
+            && self.combine.is_none()
+        {
+            // The first analysis identified the complete channel set, including
+            // helper effects. Re-lower returns as item-local exits for the loop.
+            // Retain the materialized tree if that control flow is unsupported.
+            let mut fused = Compiler {
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                single_precision: self.single_precision,
+                fusing: true,
+                ..Default::default()
+            };
+            if let Ok(t) = fused.translate(f) {
+                return Ok(t);
+            }
+        }
         body.push_str(&self.initialize_channels(&arguments));
         body.push_str(&self.local_declarations());
-        if self.ordered || self.scatter.is_some() {
+        if self.local_return {
             body.push_str("let mut __gpu_done0=false;\n");
         }
         body.push_str(&prelude);
@@ -909,7 +934,7 @@ impl Compiler<'_> {
                 }}
             }}\n"
             ));
-        } else if (self.ordered || self.scatter.is_some()) && prelude_exit {
+        } else if self.local_return && prelude_exit {
             body.push_str(&format!("if !__gpu_done0 {{ {mapping}{code} }}\n"));
         } else {
             body.push_str(&mapping);
@@ -1336,7 +1361,12 @@ impl Compiler<'_> {
                     ));
                 }
                 for slot in channels.keys() {
-                    signature.push(format!("v___gpu_acc_{slot}_{}:{ty}", arg.name));
+                    let prefix = if self.fusing {
+                        "#[reduction_channel] "
+                    } else {
+                        ""
+                    };
+                    signature.push(format!("{prefix}v___gpu_acc_{slot}_{}:{ty}", arg.name));
                 }
             } else {
                 let prefix = if slots.is_some() && required > 1 {
@@ -1364,6 +1394,12 @@ impl Compiler<'_> {
                 signature.push(format!("{checks}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
+        }
+        if self.fusing {
+            if self.reductions.is_empty() {
+                return Err("empty fused reduction".into());
+            }
+            body = self.fused_body(&arguments, &body);
         }
         let outer_name = name.clone();
         if span.is_some() {
@@ -1638,7 +1674,7 @@ impl Compiler<'_> {
                     }
                     Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
                     Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
-                    Stmt::Continue(_) if self.expanded && self.ordered => exit.clone(),
+                    Stmt::Continue(_) if self.expanded && self.local_return => exit.clone(),
                     Stmt::Continue(_) if self.expanded => "return;".into(),
                     Stmt::Expr(e) => self.procedure(&e.value)?,
                     _ => {

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Translate a scalar reduction into independent contributions followed by
-//! a coalesced tree. Each static slot has one channel. Arbitrary atomic
-//! scatter and atomic return values are rejected.
+//! Fuse the map with the first level of a coalesced reduction tree.
+//! Each static output slot has an independent accumulator. The item order
+//! in each partial matches the original 32-way device reduction.
 use super::*;
 
 fn neutral(op: &str, ty: Ty) -> String {
@@ -14,8 +14,21 @@ fn neutral(op: &str, ty: Ty) -> String {
     }
 }
 
+fn declare(local: &str, op: &str, ty: Ty) -> String {
+    let mut init = format!("let mut {local}=0{ty};\n");
+    // A path constant used as a binding initializer is a host value in
+    // CubeCL. Assign it into a typed runtime variable instead.
+    if matches!(op, "Max" | "Min") {
+        init.push_str(&format!("{local}={};\n", neutral(op, ty)));
+    }
+    init
+}
+
 impl Compiler<'_> {
     fn contribution(&self, key: &str, slot: usize) -> String {
+        if self.fusing {
+            return format!("__gpu_value_{slot}_{key}");
+        }
         let mut index = "tid_0".to_owned();
         for axis in 1..self.indices.len() {
             index = format!("({index} * (len_{axis} as usize) + tid_{axis})");
@@ -28,12 +41,71 @@ impl Compiler<'_> {
             if let Some(channels) = self.reductions.get(&arg.name) {
                 for (&slot, &op) in channels {
                     let dst = self.contribution(&arg.name, slot);
-                    let initial = neutral(op, arg.ty);
-                    code.push_str(&format!("{dst}={initial};\n"));
+                    if self.fusing {
+                        code.push_str(&declare(&dst, op, arg.ty));
+                    } else {
+                        code.push_str(&format!("{dst}={};\n", neutral(op, arg.ty)));
+                    }
                 }
             }
         }
         code
+    }
+    pub(super) fn fused_body(&self, arguments: &[Argument], map: &str) -> String {
+        // The physical launch is shortened only after validating the original
+        // extents. Recover the physical lane in the same row-major layout and
+        // rebind all coordinates for each logical invocation.
+        let mut lane = "tid_0".to_string();
+        let mut n = "(len_0 as usize)".to_string();
+        let mut coordinates = String::new();
+        for axis in 1..self.indices.len() {
+            lane = format!("({lane}*(len_{axis} as usize)+tid_{axis})");
+            n = format!("({n}*(len_{axis} as usize))");
+        }
+        let mut item = "__gpu_position".to_string();
+        for axis in (1..self.indices.len()).rev() {
+            coordinates.push_str(&format!("let tid_{axis}={item}%(len_{axis} as usize);\n"));
+            item = format!("({item}/(len_{axis} as usize))");
+        }
+        coordinates.push_str(&format!("let tid_0={item};\n"));
+        let mut locals = String::new();
+        let mut combine = String::new();
+        let mut store = String::new();
+        for arg in arguments {
+            let key = &arg.name;
+            let Some(channels) = self.reductions.get(key) else {
+                continue;
+            };
+            for (&slot, &op) in channels {
+                let total = format!("__gpu_sum_{slot}_{key}");
+                let val = self.contribution(key, slot);
+                locals.push_str(&declare(&total, op, arg.ty));
+                let update = match op {
+                    "Min" => format!("{total}={total}.min({val})"),
+                    "Max" => format!("{total}={total}.max({val})"),
+                    "BitOr" => format!("{total}|={val}"),
+                    _ => format!("{total}+={val}"),
+                };
+                combine.push_str(&format!(
+                    "if __gpu_step==0u32{{{total}={val};}}else{{{update};}}\n"
+                ));
+                store.push_str(&format!("v___gpu_acc_{slot}_{key}[__gpu_lane]={total};\n"));
+            }
+        }
+        format!(
+            "let __gpu_lane={lane};let __gpu_items={n};
+            let __gpu_stride=(__gpu_items-1usize)/32usize+1usize;
+            {locals}
+            for __gpu_step in 0u32..32u32{{
+                let __gpu_position=__gpu_lane+(__gpu_step as usize)*__gpu_stride;
+                if __gpu_position<__gpu_items{{
+                    {coordinates}
+                    {map}
+                    {combine}
+                }}
+            }}
+            {store}"
+        )
     }
     pub(super) fn atomic(&mut self, e: &Expr) -> Result<String> {
         let Expr::Call(c) = e else {
@@ -141,7 +213,7 @@ impl Compiler<'_> {
             };
             let update = match op {
                 "Sum" => format!("{dst} += {rhs};"),
-                "BitOr" => format!("{dst} = {dst} | {rhs};"),
+                "BitOr" => format!("{dst} |= {rhs};"),
                 "Min" => format!("{dst} = {dst}.min({rhs});"),
                 _ => format!("{dst} = {dst}.max({rhs});"),
             };
@@ -218,6 +290,7 @@ impl Compiler<'_> {
         } else {
             (format!("[usize;{rank}]"), "&dim")
         };
+        let partials = if self.fusing { "n.div_ceil(32)" } else { "n" };
         let mut parameters = String::new();
         let mut check = String::new();
         let mut setup = String::new();
@@ -236,7 +309,7 @@ impl Compiler<'_> {
                 ));
                 for (&slot, &op) in channels {
                     setup.push_str(&format!(
-                        "let mut tmp_{slot}_{id}=device.scratch_empty::<{ty}>(n)?;\n"
+                        "let mut tmp_{slot}_{id}=device.scratch_empty::<{ty}>({partials})?;\n"
                     ));
                     args.push_str(&format!(", &mut tmp_{slot}_{id}"));
                     let fold=format!("tmp_{slot}_{id}.reduce_at(v_{id},{slot},gpu_execution::reduction::Reduce::{op})?;\n");

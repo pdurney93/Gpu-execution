@@ -21,7 +21,7 @@ mod grouping;
 pub use grouping::GroupedRows;
 pub mod math;
 mod memory;
-pub use memory::DeviceStats;
+pub use memory::{DeviceStats, ScratchStats};
 pub mod reduction;
 mod scan;
 
