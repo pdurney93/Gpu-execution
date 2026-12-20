@@ -319,6 +319,6 @@ operator refresh can also dominate small or rapidly changing solves.
 
 CubeCL 0.11.4 generated an invalid SPIR-V workgroup pointer for a shared
 FP64 slice during development. The reduction now uses disjoint storage
-buffer regions with explicit barriers. All 15 generated SPIR-V variants
+buffer regions with explicit barriers. All 24 generated SPIR-V variants
 passed `spirv-val --target-env vulkan1.3`. Recheck the generated modules
 and rerun the numerical tests when changing the pinned compiler version.

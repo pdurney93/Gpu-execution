@@ -28,6 +28,33 @@ adapter is explicitly selected with `vulkan-software`. No physical GPU has
 been used to qualify this code. The Python tests skip when the native extension
 is absent, so check the example as well.
 
+### Install outside the checkout
+
+For a local installation without Warp, use a dedicated virtual environment
+and build a pair of wheels from this Git checkout. The build script uses
+Python 3.11 or newer, Git, Rust, pip and maturin. From the repository root run
+
+```bash
+python -m venv .venv-native
+source .venv-native/bin/activate
+python -m pip install 'maturin>=1.8,<2'
+python rust/build-native-wheels.py --features vulkan
+python -m pip install rust/target/native-wheels/*.whl
+python -m pip check
+python -I examples/native_catchment.py --device cpu
+```
+
+The first wheel contains the native extension for this Python ABI and
+platform. The second, `DarcyWarp-native`, provides the Python API and
+depends on that extension. Install both together. The Python namespace
+is shared with the ordinary `DarcyWarp` distribution, so keep them in
+separate environments. The native wheel includes the legacy modules for
+source compatibility. Calling a legacy Warp backend still needs Warp.
+Examples, data and tests remain in the checkout. Rebuild for each new
+Python ABI, platform or device feature set. Use `--features cpu` for a
+CPU-only build and `--release` to enable release optimizations. For
+multiple builds use separate output directories with `--out`.
+
 ## Which interfaces are covered
 
 | Consumer or producer | Working interface | Limits |
