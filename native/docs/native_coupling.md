@@ -137,6 +137,39 @@ physical history. Transient contact requires an explicit `head_prev`. The
 caller schedules contact and external packet intervals. These are indivisible
 so the producer and groundwater clocks stay aligned.
 
+### Repeat a spatial recharge interval
+
+The public `TransientUnconfinedSession` entry point accepts a native
+2D model. Continuing from the direct groundwater example, run
+
+```python
+from DARCY_WARP_PACKAGE.solvers.transient_unconfined import TransientUnconfinedSession
+
+period = TransientUnconfinedSession(
+    model=m, k_field=1., zbot_field=0., ztop_field=5., sy=.25, ss=0.,
+    reuse_model=True,
+)
+rain = np.where(m.free, .001, 0.)
+head, info = period.advance(head_prev=previous, recharge_rate_m_per_day=rain, dt=1.)
+trial, _ = period.advance(head_prev=previous, recharge_rate_m_per_day=2*rain, dt=1.)
+replay, _ = period.advance(head_prev=previous, recharge_rate_m_per_day=rain, dt=1.)
+np.testing.assert_allclose(head, replay, rtol=0, atol=1e-10)
+```
+
+The caller chooses which result to accept. Each call takes a full head
+grid, spatial recharge in m/day and a duration in days. Recharge must
+be zero on inactive and prescribed-head cells. The model's original
+recharge is restored on return or error. An optional
+`accepted_substep_callback(head=..., duration_days=...)` receives a copy
+after each successful internal step. Buffer callback results until the
+whole period succeeds and the caller accepts it.
+
+The Rust engine owns the compute workspace. A rebuild or a change in
+static boundaries requires a new session. For gated DRN and RIV use the
+Newton interface. The session reports substep durations and retry counts,
+device work and physical errors. Warp graph handles and internal buffer
+pointers are specific to the original engine.
+
 ## Replay stress periods
 
 `model.solve_transient_2d_unconfined` accepts scalar recharge per period

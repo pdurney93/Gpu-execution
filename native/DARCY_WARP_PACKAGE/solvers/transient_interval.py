@@ -41,7 +41,7 @@ def solve_picard_transient_interval(*, model, **arguments):
     return _advance_period(model, head, arguments)
 
 
-def _advance_period(model, head, arguments, *, start_time=None, maximum_dt=None):
+def _advance_period(model, head, arguments, *, start_time=None, maximum_dt=None, on_substep=None):
     """Run the accepted steps of one period with fixed forcing and geometry."""
     started = perf_counter()
     period = float(arguments.pop("dt", np.nan))
@@ -118,6 +118,8 @@ def _advance_period(model, head, arguments, *, start_time=None, maximum_dt=None)
             step = reduced
             continue
         head = candidate
+        if on_substep is not None:
+            on_substep(head=head.copy(), duration_days=step)
         if start_time is not None and "water_receipt_id" in info and return_info:
             history.append(
                 {
@@ -207,6 +209,8 @@ def _advance_period(model, head, arguments, *, start_time=None, maximum_dt=None)
     info.update(
         runtime_seconds=perf_counter() - started,
         period_dt=period,
+        adaptive_dt_substep_count=len(durations),
+        adaptive_dt_retry_count=rejected,
         adaptive_dt_substep_dts=tuple(durations),
         accepted_steps=len(durations),
         adaptive_dt_rejected_trials=rejected,

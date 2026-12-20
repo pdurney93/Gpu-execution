@@ -124,6 +124,7 @@ def build(out, features, release):
                 "integrated/session.py",
                 "solvers/native_surface.py",
                 "solvers/native_richards.py",
+                "solvers/native_session.py",
                 "_transport_core/PROVENANCE.md",
             ):
                 archive.getinfo(f"{PACKAGE}/{name}")

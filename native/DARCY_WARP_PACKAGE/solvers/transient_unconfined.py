@@ -10,9 +10,8 @@ from typing import Any
 from DARCY_WARP_PACKAGE.physics.budgets_2d import evaluate_picard_transient_balance
 
 from .context import SolverContext
-from .registry import select_backend
 from .capabilities import CAPABILITIES
-from .transient_experimental import solve_transient_unconfined_experimental
+from .native_session import TransientUnconfinedSession as TransientUnconfinedSession
 
 def solve_transient_unconfined_backend(
         *,
@@ -42,6 +41,16 @@ def solve_transient_unconfined_backend(
         save_diagnostics: bool = False,
         return_info: bool = True,
 ):
+    if getattr(model, "backend", None) == "rust-native":
+        return model.solve_transient_2d_unconfined(
+            initial_head=initial_head, recharge_rates=recharge_rates, wel_rates=wel_rates,
+            k_field=k_field, zbot_field=zbot_field, ztop_field=ztop_field,
+            sy=sy, ss=ss, dt=dt, active=active, bc_mask=bc_mask, bc_values=bc_values,
+            gh_mask=gh_mask, gh_head=gh_head, gh_width=gh_width, gh_alpha=gh_alpha,
+            aq_thickness=aq_thickness, storage_mode=storage_mode, storage_reference=storage_reference,
+            solve_controls=solve_controls, min_saturated_thickness=min_saturated_thickness,
+            save_diagnostics=save_diagnostics, return_info=return_info,
+        )
     from DARCY_WARP_PACKAGE import warped_darcy as kernel_module
     globals().update(kernel_module.__dict__)
     self = model
@@ -2604,6 +2613,11 @@ def solve_transient_unconfined(
     """
     if context.formulation != "unconfined":
         raise ValueError("transient unconfined backend requires formulation='unconfined'.")
+    if getattr(context.model, "backend", None) == "rust-native":
+        return context.model.solve_transient_2d_unconfined(solver=solver, **kwargs)
+    from DARCY_WARP_PACKAGE.solvers.registry import select_backend
+    from DARCY_WARP_PACKAGE.solvers.transient_experimental import solve_transient_unconfined_experimental
+
     backend = select_backend(
         solver=solver,
         formulation=context.formulation,

@@ -27,6 +27,9 @@ def solve_surface_contact_2d(
     has zero supply by default. Every trial uses the original accepted
     previous head, forcing and storage parameters.
     """
+    arguments = dict(solve_arguments)
+    if arguments.get("transient") and arguments.get("head_prev") is None:
+        raise ValueError("transient contact requires an explicit accepted previous head (head_prev)")
     iterations = operator.index(maximum_iterations)
     if iterations < 1:
         raise ValueError("maximum_iterations must be positive")
@@ -45,9 +48,6 @@ def solve_surface_contact_2d(
     )
     if cap.shape != shape or np.any(np.isnan(cap)) or np.any(cap < 0):
         raise ValueError("supply must be a nonnegative matching array")
-    arguments = dict(solve_arguments)
-    if arguments.get("transient") and arguments.get("head_prev") is None:
-        raise ValueError("transient contact requires the accepted head_prev")
     arguments["return_info"] = True
     constrained = mask.copy()
     seen = set()

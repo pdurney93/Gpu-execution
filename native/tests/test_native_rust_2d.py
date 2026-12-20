@@ -177,6 +177,18 @@ def test_linear_exchange_includes_drains_river_and_ghb():
         m.accepted_riv_discharge_2d(head=head, info=info)
 
 
+@pytest.mark.parametrize("state", [{}, {"head_prev": None}])
+def test_transient_contact_checks_accepted_state_before_model_access(state):
+    with pytest.raises(ValueError, match="explicit accepted previous head"):
+        solve_surface_contact_2d(
+            model=object(),
+            contact_mask=np.ones((2, 2)),
+            surface_head=np.zeros((2, 2)),
+            ponded_mask=np.zeros((2, 2)),
+            solve_arguments={"transient": True, **state},
+        )
+
+
 def test_contact_rejects_boundary_and_invalid_forcing():
     m = fields(model(), fixed=True)
     mask = np.ones(SHAPE)
@@ -441,3 +453,97 @@ def test_history_failure_cannot_publish_a_partial_period():
     with pytest.raises(RuntimeError, match="Picard did not converge"):
         m.solve_transient_2d_unconfined(**opts, return_info=False)
     np.testing.assert_array_equal(m.R_field_host, 0.0)
+
+
+def test_public_spatial_session_replays_and_restores_forcing():
+    from DARCY_WARP_PACKAGE.solvers.transient_unconfined import (
+        TransientUnconfinedSession,
+        solve_transient_unconfined_backend,
+    )
+
+    m = fields(model(), 0.0003, fixed=True)
+    old = np.full(SHAPE, 4.0)
+    old[:, [0, -1]] = 5.0
+    rain = np.where(m.free, 0.001, 0.0)
+    options = {
+        "k_field": np.full(SHAPE, 2.0),
+        "zbot_field": 0.0,
+        "ztop_field": 6.0,
+        "sy": 0.25,
+        "ss": 0.001,
+        "active": m.active_host,
+        "bc_mask": m.bc_mask_host,
+        "bc_values": m.bc_values_host,
+        "solve_controls": production_secant_sy_settings()["solve_controls"],
+    }
+    session = TransientUnconfinedSession(model=m, reuse_model=True, save_diagnostics=True, **options)
+    for bad in [rain[:-1], rain + np.nan, rain + 0.001]:
+        with pytest.raises(ValueError):
+            session.advance(head_prev=old, recharge_rate_m_per_day=bad, dt=1.0)
+    assert session.setup_count == 0
+    steps = []
+
+    def record(*, head, duration_days):
+        steps.append((head.copy(), duration_days))
+        head.fill(-1.0)
+
+    args = {"head_prev": old, "recharge_rate_m_per_day": rain, "dt": 1.0}
+    h, i = session.advance(**args, accepted_substep_callback=record)
+    assert sum(dt for _, dt in steps) == pytest.approx(1.0)
+    np.testing.assert_array_equal(steps[-1][0], h)
+    assert session.setup_count == 1 and session.period_count == 1
+    assert not i["transient_workspace_reused"]
+    np.testing.assert_array_equal(i["heads_old_per_period"][0], old)
+    np.testing.assert_allclose(i["storage_terms_per_period"][0], i["storage_total_array"] / m.dx**2)
+    np.testing.assert_array_equal(m.R_field_host, 0.0003)
+
+    def reject(**kwargs):
+        raise RuntimeError("rejected substep")
+
+    with pytest.raises(RuntimeError, match="rejected substep"):
+        session.advance(head_prev=h, recharge_rate_m_per_day=rain * 3, dt=0.5,
+                        accepted_substep_callback=reject)
+    assert session.period_count == 1
+    np.testing.assert_array_equal(m.R_field_host, 0.0003)
+    alternate = rain.copy()
+    alternate[:, 1:3] *= 3
+    trial, _ = session.advance(head_prev=h, recharge_rate_m_per_day=alternate, dt=0.5)
+    assert not np.array_equal(trial, h)
+    replay, info = session.advance(**args)
+    assert info["transient_workspace_reused"] and session.setup_count == 1
+    np.testing.assert_array_equal(h, replay)
+    if "water_receipt_id" in i:
+        assert np.abs(m.accepted_water_receipt(head=h, info=i).cell_residual_rate).max() < 1e-6
+    heads, history = solve_transient_unconfined_backend(
+        model=model(), initial_head=old, recharge_rates=[0.001], dt=1., **options
+    )
+    np.testing.assert_allclose(heads[0], h, rtol=0, atol=1e-10)
+    assert info["adaptive_dt_substep_dts"] == history["last_info"]["adaptive_dt_substep_dts"]
+    session.invalidate()
+    again, info = session.advance(**args)
+    assert not info["transient_workspace_reused"] and session.setup_count == 2
+    np.testing.assert_array_equal(h, again)
+    m.update_bc_in_place(5.1)
+    with pytest.raises(ValueError, match="bc_values"):
+        session.advance(**args)
+
+
+def test_unbuilt_spatial_session_accepts_general_heads():
+    from DARCY_WARP_PACKAGE.solvers.transient_unconfined import (
+        TransientUnconfinedSession,
+    )
+
+    mask = np.zeros(SHAPE, dtype=np.int32)
+    mask[2, 3] = 1
+    m = model(use_ghb=True)
+    session = TransientUnconfinedSession(
+        model=m, k_field=1.0, zbot_field=0.0, ztop_field=5.0, sy=0.2, ss=0.0,
+        gh_mask=mask, gh_width=2.0, gh_head=2.1,
+    )
+    old = np.full(SHAPE, 2.0)
+    args = {"head_prev": old, "recharge_rate_m_per_day": np.zeros(SHAPE), "dt": 1.0}
+    h, info = session.advance(**args)
+    assert info["ghb_rate"] > 0 and h[2, 3] > old[2, 3]
+    m.build_from_fields(1.0, 0.0, np.ones(SHAPE), mask, 0.0)
+    with pytest.raises(ValueError, match="grid changed"):
+        session.advance(**args)
