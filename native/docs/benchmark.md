@@ -186,8 +186,16 @@ residual-history limit. Both preserve JSON evidence for failed comparisons.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
 
+`matched-methods.csv` shows Warp CPU, Rust CPU and the selected Vulkan
+adapter side by side. It separates cases by interval, layout, layers,
+run, subcase and reported settings. Each method has its own validation
+flag, iteration count, elapsed time, contention estimate, CPU service
+and estimated loss. Missing values stay blank. Conflicting scopes and
+duplicate observations for a method stop the report. To regenerate
+the table from one acceptance run, use
+`jq -r -f native/tests/matched-methods.jq "$run/solve-times.json"`.
+
 `solve-times.tsv` and `solve-times.json` list each measured interval.
-Match case, layout, layers, run and subcase before comparing methods.
 An interval marked workflow includes the surrounding test work and can
 include model construction, readbacks and checks. An interval marked
 solve covers the numerical call through synchronization. First use may

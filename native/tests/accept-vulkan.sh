@@ -173,6 +173,7 @@ if $models; then
         verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
+    jq -r -f native/tests/matched-methods.jq "$out/solve-times.json" > "$out/matched-methods.csv"
     jq -r '["case","method","interval","layout","run","layers","subcase","validated","wall_s",
         "estimated_uncontended_s","process_cpu_s","estimated_lost_s","scheduler_wait_s",
         "vm_steal_fraction","cgroup_throttled_s"] as $fields |

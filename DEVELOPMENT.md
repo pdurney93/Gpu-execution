@@ -2542,3 +2542,31 @@ plan four times. Forty-one classes selected other schedules. The large
 FP64 stencil kept the generic plan. No numerical mismatches occurred.
 The corrected CPU diagnostic script completed all three scale cases
 and reported exact fields and histories separately.
+
+### Calibrated release and paired reports
+
+At b7fbd0a all four dev tips, diagnostics and 1,220 translation IDs
+matched the previous inventory. The revised profile changed 2,996,
+32,350 and 7,755 launches on the three isolated software Vulkan solves.
+
+| Case | Wall s | Estimated uncontended s | CPU s | Dispatches | Fences |
+|---|---:|---:|---:|---:|---:|
+| 100k PCG | 1.951 | 1.923 | 4.052 | 10,508 | 1,501 |
+| Canterbury | 8.240 | 7.681 | 22.448 | 122,315 | 33 |
+| 1M PCG | 57.566 | 56.104 | 148.098 | 38,798 | 5,173 |
+
+Only 100k passed every limit. The same histories and budget terms
+missed the strict checks. The 1M timing is close to generic. All 55
+calibration benchmark comparisons matched CPU bitwise, 17 used changed
+schedules. A 20M FP32 resident batch needed no new allocations or host
+transfers after setup. The 128 MiB binding limit excluded 20M FP64
+and mixed on this adapter.
+
+Passed 39 release engine tests, 136 default and 150 combined-feature
+workspace tests, the isolated host test and a CUDA/ROCm type check.
+Cargo audit found zero vulnerabilities and eight unmaintained warnings
+with advisory DB c5d0516f. No physical adapter was available.
+
+Add matched-methods.csv to model acceptance. Verified all 472 intervals
+in 158 rows against the separate records. Reject duplicate timings and
+conflicting scopes, split different settings and preserve missing values.

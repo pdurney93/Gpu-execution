@@ -64,8 +64,8 @@ original batch size. Both paths must still match the CPU and the
 candidate must retain a 5% margin. Calibration reports the number of
 these checks in `extended_confirmations` and how often the generic path
 was restored in `reverted`. Single-run trials keep their call counts.
-A family win is a
-heuristic. Check `adjusted_launches` and measure the actual solver.
+Check `adjusted_launches` and measure the actual solver. A faster
+calibration workload can still select a slower schedule for a model.
 The tuner does not change accuracy, convergence, boundary conditions
 or precision. Shared-memory caching, subgroup arithmetic and occupancy
 optimization remain outside the current search.
