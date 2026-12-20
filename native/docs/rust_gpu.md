@@ -156,8 +156,8 @@ Call `Gpu::begin` once per operator or RHS change and `Gpu::advance` for
 each batch, with the `CycleBackend` trait in scope. The caller owns
 convergence and validation. See the [manufactured Poisson test](../rust/dw-gpu/tests/compute.rs)
 for direct use, or pass `Some(&mut gpu)` to `Model::solve_on` for native
-groundwater acceptance checks. Layered 3D flow, routing, adjoints and
-the Python extension are outside this experimental path.
+groundwater acceptance checks. The [native Python solver and hydraulic coupling](native_coupling.md) use
+the same backend. Layered 3D flow, routing and adjoints remain separate.
 
 ## Verification
 

@@ -315,9 +315,12 @@ class NumpyTransportBackend:
         if advection != "upwind":
             raise ValueError("backward_euler currently requires upwind advection.")
         operator = _ImplicitTransportOperator(self, dt)
-        from .packed_cpu import numpy_solute
+        if getattr(self, "packed_enabled", False):
+            from .packed_cpu import numpy_solute
 
-        self._packed = operator.packed_cycle = numpy_solute(operator)
+            self._packed = operator.packed_cycle = numpy_solute(operator)
+        else:
+            self._packed = operator.packed_cycle = None
         rhs = self.problem.water_volume * self.state + dt * (
             self._source - self._divergence(self._offset_flux)
         )

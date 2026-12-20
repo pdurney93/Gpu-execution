@@ -156,7 +156,7 @@ class TransportSolver:
             "restart": int(linear_restart),
         }
         self.threads = transport_threads(backend, threads)
-        from .packed_cpu import enabled
+        from .preconditioning import enabled
 
         self.linear_preconditioner = linear_preconditioner
         self.packed_enabled = enabled(linear_preconditioner, device) and method == "backward_euler"

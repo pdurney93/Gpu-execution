@@ -1,0 +1,292 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Interchange tests using only native DarcyWarp and public producer schemas."""
+
+import os
+
+import numpy as np
+import pytest
+
+from DARCY_WARP_PACKAGE import create_solver
+from DARCY_WARP_PACKAGE.hydraulic_coupling import HydraulicSession
+from DARCY_WARP_PACKAGE.transport import (
+    CoupledTransportSolver,
+    StructuredGrid3D,
+    floodwarp_interval,
+    richardswarp_interval,
+)
+
+native = pytest.importorskip("darcywarp_rust")
+if not hasattr(native, "Native2D"):
+    pytest.skip("rebuild the native extension for 2D", allow_module_level=True)
+
+NY, NX = 7, 9
+SHAPE = NY, NX
+DAY = 86400.0
+ARGS = {
+    "formulation": "unconfined",
+    "K_field": 1.0,
+    "zbot_field": 0.0,
+    "ztop_field": 5.0,
+    "sy": 0.25,
+    "hclose": 1.0e-9,
+}
+
+
+def session(recharge=0.0, wells=None):
+    m = create_solver(
+        dim=2,
+        ny=NY,
+        nx=NX,
+        dx=1.0,
+        device=os.environ.get("DW_TEST_DEVICE", "cpu"),
+        backend="rust-native",
+        threads=2,
+    )
+    m.build_from_fields(10.0, recharge, np.ones(SHAPE), np.zeros(SHAPE), 0.0, wel_entries=wells)
+    return HydraulicSession(m, initial_head=2.0)
+
+
+def grid(factor=1, layers=1, offset=0.0):
+    return StructuredGrid3D(
+        NX * factor,
+        NY,
+        layers,
+        x_faces=offset + np.arange(NX * factor + 1) / factor,
+        y_faces=np.arange(NY + 1),
+        z_faces=np.arange(layers + 1),
+    )
+
+
+def surface(depth=0.3, *, start=0.0, end=DAY, injection=0.0):
+    g = grid()
+    return g, floodwarp_interval(
+        g,
+        start_time=start,
+        end_time=end,
+        water_depth_start=depth,
+        water_depth_end=depth + injection,
+        injection_depth=injection,
+        qx_volume=np.zeros((NY, NX + 1)),
+        qy_volume=np.zeros((NY + 1, NX)),
+    )
+
+
+def soil(amount=0.01, *, start=0.0, end=DAY, offset=0.0):
+    g = grid(factor=2, layers=2, offset=offset)
+    theta = np.full(g.shape, 0.4)
+    qz = np.zeros((3, NY, 2 * NX))
+    qz[-1] = amount
+    theta[-1] -= qz[-1] / 0.5
+    return g, richardswarp_interval(
+        g,
+        start_time=start,
+        end_time=end,
+        theta_start=0.4,
+        theta_end=theta,
+        qx_volume=0.0,
+        qy_volume=0.0,
+        qz_volume=qz,
+        inflow_concentrations={"zmin": 0.0},
+        absolute_face_volumes=(0.0, 0.0, np.abs(qz)),
+    )
+
+
+def test_foreign_producer_payloads_conserve_water_and_solute():
+    s = session()
+    rg, rp = soil()
+    fg, fp = surface()
+    t = s.trial(
+        end_time=DAY,
+        solve_arguments=ARGS,
+        surface_bed=2.0,
+        richards=(rg.transport_payload(), rp.transport_payload()),
+        flood=(fg.transport_payload(), fp.transport_payload()),
+    )
+    # Soil supplies .02 m3 per parent. Surface and groundwater share .32 m3
+    # with combined storage coefficient 1 + 0.25.
+    np.testing.assert_allclose(t.head, 2.256, atol=1e-9, rtol=0.0)
+    np.testing.assert_allclose(t.surface_volume_end_m3, 0.256, atol=1e-9, rtol=0.0)
+    np.testing.assert_allclose(t.receipt.storage_uptake_rate, 0.064)
+    np.testing.assert_allclose(t.exchanges[0].volumes, 0.01)
+    np.testing.assert_allclose(t.exchanges[1].volumes, -0.044)
+    assert t.exchanges[0].volumes.size == 2 * NX * NY
+    assert t.exchanges[1].volumes.size == NX * NY
+    assert np.all(s.model.R_field_host == 0.0)
+    initial = np.full((1, *SHAPE), 0.5)
+    inventories = {"groundwater_water_start": initial, "groundwater_water_end": initial + 0.064}
+    packets = t.transport_intervals(**inventories)
+    assert not np.any(packets["richards"].qz_volume[0])
+    assert not np.any(packets["groundwater"].injection_volume)
+    tr = CoupledTransportSolver({"groundwater": s.groundwater_grid, "richards": rg, "flood": fg})
+    tr.reset(
+        dict.fromkeys(packets, 1.0), water_volumes={k: i.water_volume_start for k, i in packets.items()}
+    )
+    report = tr.advance(packets, t.exchanges, record_exchange=True)
+    assert abs(report.budget.mass_error) < 1e-9
+    for link, mass in zip(t.exchanges, report.exchange_masses, strict=True):
+        np.testing.assert_allclose(mass, link.volumes, rtol=1e-8)
+    s.accept(t)
+    assert s.current_time == tr.current_time == DAY
+
+
+@pytest.mark.parametrize(
+    "depth,bed,h,end",
+    [(0.01, 3.0, 2.04, 0.0), (0.0, 1.0, 1.2, 0.2), (0.3, 2.0, 2.24, 0.24), (0.3, 2.1, 2.32, 0.22)],
+)
+def test_reservoir_wet_dry_transition_and_units(depth, bed, h, end):
+    s = session()
+    t = s.trial(end_time=3600.0, solve_arguments=ARGS, surface_bed=bed, flood=surface(depth, end=3600.0))
+    np.testing.assert_allclose(t.head, h, atol=1e-9, rtol=0.0)
+    np.testing.assert_allclose(t.surface_volume_end_m3, end, atol=1e-9)
+    np.testing.assert_allclose(t.exchanges[0].volumes, end - depth, atol=1e-9)
+    np.testing.assert_allclose(t.receipt.storage_uptake_rate, (depth - end) * 24)
+    assert t.receipt.dt == 1.0 / 24.0
+
+
+def test_replay_checkpoint_continuity_and_partial_mask():
+    s = session(wells=[((1, 3), 0.02), ((1, 3), -0.02)])
+    mask = np.zeros(SHAPE, bool)
+    mask[:, 3:7] = True
+    options = {
+        "end_time": DAY,
+        "solve_arguments": ARGS,
+        "surface_bed": 2.0,
+        "flood": surface(),
+        "contact_mask": mask,
+    }
+    start = s.checkpoint()
+    t = s.trial(**options)
+    np.testing.assert_array_equal(t.surface_volume_end_m3[~mask], 0.3)
+    assert t.receipt.source_components["wel"].extraction_rate[1, 3] == 0.02
+    with pytest.raises(ValueError):
+        t.head.flags.writeable = True
+    with pytest.raises(RuntimeError, match="outstanding"):
+        s.trial(**options)
+    s.reject(t)
+    np.testing.assert_array_equal(s.head, 2.0)
+    t2 = s.trial(**options)
+    np.testing.assert_array_equal(t2.head, t.head)
+    with pytest.raises(ValueError, match="stale"):
+        s.accept(t)
+    s.accept(t2)
+    with pytest.raises(ValueError, match="inventory"):
+        s.trial(**dict(options, end_time=2 * DAY, flood=surface(start=DAY, end=2 * DAY)))
+    t3 = s.trial(
+        **dict(
+            options,
+            end_time=2 * DAY,
+            flood=surface(t2.surface_volume_end_m3, start=DAY, end=2 * DAY, injection=0.01),
+        )
+    )
+    s.restore(start)
+    assert s.current_time == 0.0
+    with pytest.raises(ValueError, match="stale"):
+        s.accept(t3)
+    with pytest.raises(ValueError, match="different"):
+        s.restore(session().checkpoint())
+
+
+def test_opposing_fine_soil_fluxes_do_not_cancel_in_exchange_ledger():
+    s = session(recharge=0.02)
+    opposed = np.tile([0.01, -0.01], (NY, NX))
+    options = {"end_time": DAY, "solve_arguments": ARGS, "richards": soil(opposed)}
+    with pytest.raises(ValueError, match="recharge_mode"):
+        s.trial(**options)
+    for mode, h in (("add", 2.08), ("replace", 2.0)):
+        t = s.trial(**options, recharge_mode=mode)
+        np.testing.assert_allclose(t.head, h)
+        (link,) = t.exchanges
+        np.testing.assert_array_equal(link.volumes, opposed.ravel())
+        np.testing.assert_array_equal(link.second_cells, np.arange(NX * NY).repeat(2))
+        np.testing.assert_array_equal(link.absolute_volumes, 0.01)
+        s.reject(t)
+        np.testing.assert_array_equal(s.model.R_field_host, 0.02)
+
+
+def test_session_refuses_mismatched_time_grid_and_storage():
+    s = session()
+    options = {"end_time": DAY, "solve_arguments": ARGS}
+    with pytest.raises(ValueError, match="clock"):
+        s.trial(**options, richards=soil(end=3600.0))
+    with pytest.raises(ValueError, match="align"):
+        s.trial(**options, richards=soil(offset=0.25))
+    with pytest.raises(ValueError, match="owns"):
+        s.trial(end_time=DAY, solve_arguments=dict(ARGS, dt=1.0), richards=soil())
+    t = s.trial(**options, richards=soil())
+    water = np.ones((1, *SHAPE))
+    with pytest.raises(ValueError, match="storage"):
+        t.transport_intervals(groundwater_water_start=water, groundwater_water_end=water)
+    assert s.current_time == 0.0
+
+
+def test_synchronized_soil_surface_exchange_and_atomic_retry():
+    s = session()
+    rg = grid(factor=2, layers=2)
+    qz = np.zeros((3, NY, NX * 2))
+    qz[0, :, ::2] = 0.025
+    qz[0, :, 1::2] = -0.01
+    qz[-1] = 0.005
+    theta = np.full(rg.shape, 0.4)
+    theta[0] += qz[0] / 0.5
+    theta[-1] -= qz[-1] / 0.5
+    rp = richardswarp_interval(
+        rg,
+        start_time=0.0,
+        end_time=DAY,
+        theta_start=0.4,
+        theta_end=theta,
+        qx_volume=0.0,
+        qy_volume=0.0,
+        qz_volume=qz,
+        inflow_concentrations={"zmax": 0.0},
+    )
+    options = {"end_time": DAY, "solve_arguments": ARGS, "richards": (rg, rp), "link_soil_surface": True}
+    with pytest.raises(ValueError, match="gross"):
+        s.trial(**options, flood=surface())
+    fg = grid()
+    fp = floodwarp_interval(
+        fg,
+        start_time=0.0,
+        end_time=DAY,
+        water_depth_start=0.3,
+        water_depth_end=0.285,
+        extraction_depth=0.025,
+        injection_depth=0.01,
+        qx_volume=0.0,
+        qy_volume=0.0,
+    )
+    t = s.trial(**options, flood=(fg, fp))
+    np.testing.assert_allclose(t.head, 2.04)
+    np.testing.assert_allclose(t.surface_volume_end_m3, 0.285)
+    soil_to_aquifer, top, direct = t.exchanges
+    np.testing.assert_array_equal(top.volumes, qz[0].ravel())
+    assert not len(direct.volumes)
+    assert top.second_cells.min() == NX * NY * 2
+    assert soil_to_aquifer.first_cells.min() == 0
+    tr = CoupledTransportSolver({"groundwater": s.groundwater_grid, "richards": rg, "flood": fg})
+    initial = np.full((1, *SHAPE), 0.5)
+    tr.reset(
+        {"groundwater": 0.0, "richards": 1.0, "flood": 2.0},
+        water_volumes={
+            "groundwater": initial,
+            "richards": rp.water_volume_start,
+            "flood": fp.water_volume_start,
+        },
+    )
+    with pytest.raises(ValueError, match="water|inventory|volume"):
+        s.accept_with_transport(
+            t, transport=tr, groundwater_water_start=initial + 0.1, groundwater_water_end=initial + 0.11
+        )
+    assert s.current_time == tr.current_time == 0.0
+    report = s.accept_with_transport(
+        t,
+        transport=tr,
+        groundwater_water_start=initial,
+        groundwater_water_end=initial + 0.01,
+        record_exchange=True,
+    )
+    assert abs(report.budget.mass_error) < 1e-8
+    assert report.exchange_reverse > 0.0 and report.exchange_forward > 0.0
+    assert s.current_time == tr.current_time == DAY
+    with pytest.raises(ValueError, match="stale"):
+        s.accept(t)

@@ -14,14 +14,7 @@ from scipy import sparse
 
 from DARCY_WARP_PACKAGE._rust.dispatch import launch as _launch_kernel
 
-
-def enabled(choice, device):
-    if choice not in ("auto", "packed", "diagonal"):
-        raise ValueError("linear_preconditioner must be auto, packed or diagonal")
-    cpu = str(device) == "cpu"
-    if choice == "packed" and not cpu:
-        raise ValueError("packed requires a CPU device")
-    return cpu and choice != "diagonal"
+from .preconditioning import enabled as enabled
 
 
 @wp.kernel(enable_backward=False)

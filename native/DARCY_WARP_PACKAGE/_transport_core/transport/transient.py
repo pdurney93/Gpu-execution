@@ -200,7 +200,7 @@ class TransientTransportSolver:
         if not np.isfinite(mass_relative_tolerance) or mass_relative_tolerance < 0.0:
             raise ValueError("mass_relative_tolerance must be finite and nonnegative.")
         self.threads = transport_threads(backend, threads)
-        from .packed_cpu import enabled
+        from .preconditioning import enabled
 
         self.linear_preconditioner = linear_preconditioner
         self.packed_enabled = enabled(linear_preconditioner, device) and method == "backward_euler"

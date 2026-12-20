@@ -232,9 +232,12 @@ class NumpyCoupledBackend:
         rhs = self.mass + step.source_mass - step.divergence(step.face_offset)
         rhs[~step.active | step.reservoir] = 0.0
         operator = _CoupledOperator(step, self.policy)
-        from .packed_cpu import coupled
+        if getattr(self, "packed_enabled", False):
+            from .packed_cpu import coupled
 
-        self._packed = operator.packed_cycle = coupled(self, step)
+            self._packed = operator.packed_cycle = coupled(self, step)
+        else:
+            self._packed = operator.packed_cycle = None
         result = GMRESSolver(**linear_options).solve(operator, rhs, self.state.copy())
         auxiliary = result.solution
         self.flux = (
@@ -388,7 +391,7 @@ class CoupledTransportSolver:
             [grid.active.reshape(-1) for grid in self.grids.values()]
         )
         self.threads = transport_threads(backend, threads)
-        from .packed_cpu import enabled
+        from .preconditioning import enabled
 
         self.linear_preconditioner = linear_preconditioner
         self.packed_enabled = enabled(linear_preconditioner, device)

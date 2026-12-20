@@ -6,7 +6,7 @@ water receipts supply their flow, storage, geometry and applied package rates.
 No external universal-solver package or source checkout is required.
 """
 
-from .._refined_transport import DarcyTransport
+from .._transport_core.transport.adapters import floodwarp_interval, richardswarp_interval
 from .._transport_core import (
     ChannelAdvanceReport,
     ChannelExchange,
@@ -111,9 +111,17 @@ __all__ = [
     "darcywarp_random_walk_interval",
     "darcywarp_transport_grid",
     "darcywarp_transport_interval",
+    "floodwarp_interval",
+    "richardswarp_interval",
     "hydrodynamic_dispersion",
     "import_exchange_links",
     "import_flow_interval",
     "import_transport_grid",
     "pore_velocity",
 ]
+
+def __getattr__(name):
+    if name == "DarcyTransport":
+        from .._refined_transport import DarcyTransport
+        return DarcyTransport
+    raise AttributeError(name)

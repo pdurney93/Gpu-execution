@@ -271,9 +271,12 @@ class NumpyTransientTransportBackend(NumpyTransportBackend):
             )
         self._use_problem(self._end_problem)
         operator = _TransientImplicitOperator(self, dt)
-        from .packed_cpu import numpy_solute
+        if getattr(self, "packed_enabled", False):
+            from .packed_cpu import numpy_solute
 
-        self._packed = operator.packed_cycle = numpy_solute(operator)
+            self._packed = operator.packed_cycle = numpy_solute(operator)
+        else:
+            self._packed = operator.packed_cycle = None
         rhs = self.mass + dt * (self._source - self._divergence(self._offset_flux))
         rhs[~self.problem.active | operator.reservoir] = 0.0
         solver = GMRESSolver(
