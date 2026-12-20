@@ -103,6 +103,7 @@ struct NativeDeclaration;
 impl NativeDeclaration {
     fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         Ok(Kernel {
+            constraints: Vec::new(),
             key: function.getattr("__name__")?.extract()?,
             compiled: Err("native code snippets are unsupported".into()),
         })
@@ -115,11 +116,35 @@ fn func_native(_source: &str, adj_snippet: Option<&str>) -> NativeDeclaration {
 }
 
 #[pyfunction]
-fn overload(kernel: &Kernel, _signature: &Bound<'_, PyAny>) -> Kernel {
-    Kernel {
+fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
+    let mut result = Kernel {
         key: kernel.key.clone(),
-        compiled: Err("dynamic kernel overloads are unsupported".into()),
+        compiled: kernel.compiled.clone(),
+        constraints: Vec::new(),
+    };
+    let Ok(id) = result.compiled else {
+        return result;
+    };
+    let Ok(arguments) = signature.downcast::<pyo3::types::PyDict>() else {
+        result.compiled = Err("only named array overloads are supported".into());
+        return result;
+    };
+    for (name, value) in arguments {
+        let Ok(name) = name.extract::<String>() else {
+            result.compiled = Err("expected an argument name".into());
+            break;
+        };
+        let Some(index) = parameter_index(id, &name) else {
+            result.compiled = Err(format!("unknown overload parameter {name}"));
+            break;
+        };
+        let Ok(array) = value.extract::<PyRef<'_, Array>>() else {
+            result.compiled = Err("expected an array annotation".into());
+            break;
+        };
+        result.constraints.push((index, array.dtype_name.clone()));
     }
+    result
 }
 
 #[pyfunction]

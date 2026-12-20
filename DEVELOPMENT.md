@@ -186,3 +186,21 @@ the Python branch callbacks again. Conditions require a host decision and
 one integer readback (4 bytes measured). This is a Rust submission plan.
 It does not provide device-controlled indirect dispatch. Allocate buffers
 before capture. Host reads and explicit sync inside capture are rejected.
+
+## Specialisation and device control
+
+After `1880ef3`, generic arrays can use FP32 or FP64 storage. Their
+specialisations count as one definition. Overload selection checks actual
+array types. Device bounds, guarded continue and break, while loops and
+short-circuit guards passed CPU and Mesa tests. Each source now has one
+line index. The build reports static translation time separately.
+
+The seven-module differential sequence checked 32 arrays on Rust CPU and
+Mesa against Warp CPU. Every maximum and RMS error was zero. The two added
+FGMRES kernels used both precisions and both empty and nonempty masks.
+Six original RichardsWarp Krylov kernels used one structure. Its solution
+buffer was passed to SHANZ's relaxation step. The surface tests included
+different x and y face shapes, free and closed boundaries and scalar control.
+The four CPU aggregate builds reached 203 + 100 + 110 + 4 = 417 of 1,388.
+This counts compilation only. The suite exercises selected paths in each
+project, with two full solver runs in DarcyWarp.

@@ -98,6 +98,7 @@ fn category(name: &str) -> &'static str {
 struct Inventory<'a> {
     file: String,
     source: &'a str,
+    lines: warp_import::SourceLines,
     prefix: String,
     current: Option<usize>,
     in_device: bool,
@@ -112,7 +113,7 @@ struct Inventory<'a> {
 }
 impl Inventory<'_> {
     fn line(&self, node: &impl Ranged) -> usize {
-        self.source[..node.start().to_usize()].matches('\n').count() + 1
+        self.lines.line(node)
     }
     fn resolve(&self, expr: &Expr) -> String {
         let raw = path(expr);
@@ -357,6 +358,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
     }
     for (file, source) in files.iter().zip(&texts) {
         inv.source = source;
+        inv.lines = warp_import::SourceLines::new(source);
         inv.file = if root.is_file() {
             file.file_name().unwrap().to_string_lossy().into_owned()
         } else {

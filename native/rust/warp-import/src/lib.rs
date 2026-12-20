@@ -38,6 +38,9 @@ pub struct Argument {
 
 #[derive(Debug, Clone)]
 pub struct Translation {
+    /// Both entry points share a single discovery and one source identity.
+    pub float32: Option<Box<Translation>>,
+    pub generic: Option<usize>,
     pub arity: usize,
     pub name: String,
     pub rank: usize,
@@ -52,12 +55,23 @@ pub struct Finding {
     pub result: Result<Translation>,
 }
 
-fn line(source: &str, node: &impl Ranged) -> usize {
-    source[..node.start().to_usize()]
-        .bytes()
-        .filter(|&b| b == b'\n')
-        .count()
-        + 1
+/// Index Python byte offsets once per file for fast diagnostics.
+#[derive(Default)]
+pub struct SourceLines(Vec<usize>);
+impl SourceLines {
+    pub fn new(source: &str) -> Self {
+        let mut starts = vec![0];
+        for (offset, _) in source.match_indices('\n') {
+            starts.push(offset + 1);
+        }
+        Self(starts)
+    }
+    pub fn line(&self, node: &impl Ranged) -> usize {
+        match self.0.binary_search(&node.start().to_usize()) {
+            Ok(n) => n + 1,
+            Err(n) => n,
+        }
+    }
 }
 
 fn ident(e: &Expr) -> Option<&str> {
@@ -122,6 +136,7 @@ pub fn audit_with_globals(
     })?;
     let mut constants = globals.clone();
     let symbols = Symbols::collect(&ast, alias, &mut constants);
+    let lines = SourceLines::new(source);
     Ok(ast
         .iter()
         .filter_map(|s| {
@@ -129,16 +144,16 @@ pub fn audit_with_globals(
             if !f.decorator_list.iter().any(decorator) {
                 return None;
             }
-            let start = line(source, f);
+            let start = lines.line(f);
             let mut c = Compiler {
                 symbols: Some(&symbols),
-                source,
+                lines: Some(&lines),
                 alias,
                 constants: constants.clone(),
                 line: start,
                 ..Default::default()
             };
-            let result = c.translate(f).map_err(|e| format!("line {}: {e}", c.line));
+            let result = c.specialize(f).map_err(|e| format!("line {}: {e}", c.line));
             Some(Finding {
                 name: f.name.to_string(),
                 line: start,
@@ -217,14 +232,17 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
     if !(1..=3).contains(&rank) {
         return Err("invalid array rank".into());
     }
-    Ok((ty.ok_or("array dtype must be explicit")?, rank))
+    Ok((ty.unwrap_or("generic"), rank))
 }
 
 #[derive(Default)]
 struct Compiler<'a> {
+    generic: Option<usize>,
+    single_precision: bool,
+    loop_depth: usize,
     symbols: Option<&'a Symbols<'a>>,
     depth: u8,
-    source: &'a str,
+    lines: Option<&'a SourceLines>,
     alias: Option<Ty>,
     line: usize,
     indices: Vec<String>,
@@ -275,8 +293,29 @@ fn checked_name(s: &str) -> Result<&str> {
 }
 
 impl Compiler<'_> {
+    fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        let mut main = self.translate(f)?;
+        if self.generic.is_some() {
+            let mut second = Compiler {
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                single_precision: true,
+                ..Default::default()
+            };
+            let mut f32 = second.translate(f)?;
+            main.rust.push_str(&f32.rust);
+            f32.rust.clear();
+            main.float32 = Some(Box::new(f32));
+        }
+        Ok(main)
+    }
     fn translate(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
-        let name = checked_name(f.name.as_str())?.to_string();
+        let mut name = checked_name(f.name.as_str())?.to_string();
+        if self.single_precision {
+            name.push_str("__f32");
+        }
         if syn::parse_str::<syn::Ident>(&name).is_err() {
             return Err("kernel name conflicts with Rust syntax".into());
         }
@@ -307,7 +346,7 @@ impl Compiler<'_> {
         }
         let mut stmts = symbols::without_doc(&f.body);
         if let Some(Stmt::Assign(tid))=stmts.first().filter(|s| matches!(s,Stmt::Assign(a) if a.targets.len()==1 && is_tid(&a.value) && !matches!(a.targets[0],Expr::Subscript(_)))) {
-            self.line=line(self.source,tid);
+            self.line=self.lines.unwrap().line(tid);
             for e in items(&tid.targets[0]) {
                 let id=checked_name(ident(e).ok_or("expected thread index name")?)?.to_string();
                 if self.locals.insert(id.clone(),"i32").is_some() {return Err("repeated thread index".into());}
@@ -324,7 +363,7 @@ impl Compiler<'_> {
         }
         let mut arguments = vec![];
         for (position, arg) in a.args.iter().enumerate() {
-            self.line = line(self.source, &arg.def);
+            self.line = self.lines.unwrap().line(&arg.def);
             let id = checked_name(arg.def.arg.as_str())?.to_string();
             if !self.params.insert(id.clone())
                 || self.locals.contains_key(&id)
@@ -440,7 +479,9 @@ impl Compiler<'_> {
                     || self.ranks[&arg.name] != rank)
             {
                 let ndim = self.ranks[&arg.name];
-                let policy = if self.direct.contains(&arg.name) || arg.writable {
+                let policy = if arg.writable
+                    || self.direct.contains(&arg.name) && !self.neighbours.contains(&arg.name)
+                {
                     "covers"
                 } else {
                     "independent"
@@ -482,6 +523,8 @@ impl Compiler<'_> {
         }
         syn::parse_file(&rust).map_err(|e| format!("invalid Rust translation: {e}"))?;
         Ok(Translation {
+            generic: self.generic,
+            float32: None,
             arity: a.args.len(),
             name,
             rank,
@@ -490,10 +533,25 @@ impl Compiler<'_> {
         })
     }
 
+    // CubeCL 0.11 lacks continue. Lower it into an iteration-local flag,
+    // guarding only the remainder of the affected loop, including branches.
+    fn loop_body(&mut self, stmts: &[Stmt]) -> Result<String> {
+        self.loop_depth += 1;
+        let depth = self.loop_depth;
+        let mut body = self.statements(stmts)?;
+        if body.contains(&format!("__gpu_skip{depth} = true;")) {
+            body.insert_str(0, &format!("let mut __gpu_skip{depth}=false;\n"));
+        }
+        self.loop_depth -= 1;
+        Ok(body)
+    }
     fn statements(&mut self, stmts: &[Stmt]) -> Result<String> {
         let mut code = String::new();
+        let skip = format!("__gpu_skip{}", self.loop_depth);
+        let mark = format!("{skip} = true;");
+        let mut guarded = false;
         for s in stmts {
-            self.line = line(self.source, s);
+            self.line = self.lines.unwrap().line(s);
             let stmt = match s {
                 Stmt::Return(r) if r.value.is_none() => "return;".into(),
                 Stmt::Assign(a) if a.targets.len() == 1 => {
@@ -522,10 +580,29 @@ impl Compiler<'_> {
                     statement
                 }
                 Stmt::For(f) => self.range(f)?,
+                Stmt::While(w) if w.orelse.is_empty() => {
+                    let (test, t) = self.expr(&w.test)?;
+                    if t != "bool" {
+                        return Err("while requires a boolean condition".into());
+                    }
+                    let before = self.locals.clone();
+                    let body = self.loop_body(&w.body)?;
+                    self.locals = before;
+                    format!("while {test} {{\n{body}}}")
+                }
+                Stmt::Break(_) if self.loop_depth > 0 => "break;".into(),
+                Stmt::Continue(_) if self.loop_depth > 0 => mark.clone(),
                 Stmt::Expr(e) => self.atomic(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };
-            code.push_str(&stmt);
+            if guarded {
+                code.push_str(&format!("if !{skip} {{\n{stmt}}}"));
+            } else {
+                code.push_str(&stmt);
+            }
+            if self.loop_depth != 0 && stmt.contains(&mark) {
+                guarded = true;
+            }
             code.push('\n');
         }
         Ok(code)

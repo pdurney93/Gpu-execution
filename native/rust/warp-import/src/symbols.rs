@@ -32,7 +32,7 @@ fn integer(e: &Expr) -> Option<i32> {
         _ => None,
     }
 }
-fn decimal(e: &Expr) -> Option<f64> {
+pub(super) fn decimal(e: &Expr) -> Option<f64> {
     match e {
         Expr::Constant(a) => {
             if let Constant::Float(s) = a.value {
@@ -162,7 +162,7 @@ impl<'a> Compiler<'a> {
             depth: self.depth + 1,
             symbols: self.symbols,
             alias: self.alias,
-            source: self.source,
+            lines: self.lines,
             constants: self.constants.clone(),
             ..Default::default()
         };
@@ -268,7 +268,16 @@ impl Compiler<'_> {
         id: String,
         annotation: &Expr,
     ) -> Result<Argument> {
-        let (ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
+        let (mut ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
+        if ty == "generic" {
+            if field.is_some() {
+                return Err("struct array fields require explicit dtypes".into());
+            }
+            if self.generic.is_none() {
+                self.generic = Some(position);
+            }
+            ty = if self.single_precision { "f32" } else { "f64" };
+        }
         let array = ndim > 0;
         if array {
             self.arrays.insert(id.clone(), ty);

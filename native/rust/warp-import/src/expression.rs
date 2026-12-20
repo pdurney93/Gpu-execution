@@ -296,7 +296,7 @@ impl Compiler<'_> {
                 Ok((format!("({left} {op} {right})"), "bool"))
             }
             Expr::BoolOp(b) => {
-                let op = if b.op == BoolOp::And { " && " } else { " || " };
+                let conjunction = b.op == BoolOp::And;
                 let mut parts = vec![];
                 let previous = self.guarded.clone();
                 for v in &b.values {
@@ -310,7 +310,17 @@ impl Compiler<'_> {
                     parts.push(value);
                 }
                 self.guarded = previous;
-                Ok((format!("({})", parts.join(op)), "bool"))
+                // A CubeCL logical operator can eagerly evaluate both operands.
+                // Use real control flow for a bounds guard or an empty mask.
+                let mut code = parts.pop().ok_or("empty boolean expression")?;
+                while let Some(test) = parts.pop() {
+                    code = if conjunction {
+                        format!("(if {test} {{{code}}} else {{false}})")
+                    } else {
+                        format!("(if {test} {{true}} else {{{code}}})")
+                    };
+                }
+                Ok((code, "bool"))
             }
             Expr::IfExp(test) => {
                 let (cond, t) = self.expr(&test.test)?;
@@ -327,10 +337,10 @@ impl Compiler<'_> {
                         return Err("cast requires one operand".into());
                     };
                     // An explicit double constant must not pass through f32.
-                    if let Expr::Constant(v) = value {
-                        if let Constant::Float(x) = v.value {
-                            if t == "f64" && x.is_finite() {
-                                return Ok((format!("{x:?}f64"), t));
+                    if t == "f64" {
+                        if let Some(x) = symbols::decimal(value) {
+                            if x.is_finite() {
+                                return Ok((format!("({x:?}f64)"), t));
                             }
                         }
                     }
@@ -417,8 +427,8 @@ impl Compiler<'_> {
 }
 
 impl Compiler<'_> {
-    // Only loops with an upper bound traceable to an i32 argument can read
-    // arrays. The generated launcher checks that span before any work.
+    // Use a preflight span check for host counts. Device counts are read
+    // from their resident arrays inside the kernel.
     pub(super) fn range(&mut self, f: &ast::StmtFor) -> Result<String> {
         let index = checked_name(ident(&f.target).ok_or("expected a range index")?)?;
         if !f.orelse.is_empty() || self.locals.contains_key(index) || self.params.contains(index) {
@@ -434,35 +444,32 @@ impl Compiler<'_> {
             [hi] => ("0i32".into(), hi),
             [lo, hi] => {
                 let (arg, ty) = self.expr(lo)?;
-                if ty != "i32"
-                    || !matches!(lo,Expr::Name(n) if self.upper_bounds.contains_key(n.id.as_str()) || self.indices.iter().any(|i|i==n.id.as_str()))
-                {
-                    return Err("range start must be a nonnegative thread offset".into());
+                if ty != "i32" {
+                    return Err("range requires integer bounds".into());
                 }
                 (arg, hi)
             }
             _ => return Err("expected a unit-stride range".into()),
         };
-        let end = ident(upper).ok_or("expected bound variable")?;
-        let count = if self.params.contains(end) {
-            end.to_owned()
-        } else {
-            self.upper_bounds
-                .get(end)
-                .filter(|s| !s.is_empty())
-                .ok_or("expected count or min(offset, count)")?
-                .clone()
-        };
-        if self.locals.get(&count) != Some(&"i32") {
+        let (end, ty) = self.expr(upper)?;
+        if ty != "i32" {
             return Err("expected int32 range bound".into());
         }
         let previous = self.locals.clone();
         self.locals.insert(index.into(), "i32");
-        self.iterators.insert(index.into(), count);
-        let body = self.statements(&f.body)?;
+        if let Some(key) = ident(upper) {
+            if self.params.contains(key) {
+                self.iterators.insert(index.into(), key.to_owned());
+            } else if let Some(count) = self.upper_bounds.get(key) {
+                if !count.is_empty() {
+                    self.iterators.insert(index.into(), count.clone());
+                }
+            }
+        }
+        let body = self.loop_body(&f.body)?;
         self.locals = previous;
         self.iterators.remove(index);
-        Ok(format!("for v_{index} in {lo}..v_{end} {{\n{body}}}"))
+        Ok(format!("for v_{index} in {lo}..{end} {{\n{body}}}"))
     }
 }
 

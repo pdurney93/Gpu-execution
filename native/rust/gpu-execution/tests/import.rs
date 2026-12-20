@@ -33,6 +33,9 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 
 fn run(d: &Device) -> Result<()> {
     packed(d)?;
+    let mut totals = d.zeros::<i32>(5)?;
+    count_items(d, 5, &d.upload(&[0, 1, 5, 11, 24])?, &mut totals)?;
+    assert_eq!(totals.read()?, [0, 1, 9, 16, 16]);
     let mut coarse = d.upload(&[10, 20, 30, 40, 50, 60])?;
     assert!(coarse.reshape(&[2, 2]).is_err());
     coarse.reshape(&[2, 3])?;
@@ -165,5 +168,24 @@ def interpolate(data: wp.array2d(dtype=int), scale: wp.array(dtype=int), out: wp
     else:
         bias = 1
     out[j, i] = data[r,c] * scale[j] + bias
+"#
+);
+
+warp_source!(
+    count_items,
+    r#"
+@wp.kernel
+def count_items(limits:wp.array(dtype=int), out:wp.array(dtype=int)):
+    i = wp.tid()
+    j = 0
+    total = 0
+    while j < limits[i]:
+        j += 1
+        if j > 7:
+            break
+        if j % 2 == 0:
+            continue
+        total += j
+    out[i] = total
 "#
 );

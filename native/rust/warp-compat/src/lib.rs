@@ -552,6 +552,7 @@ struct Kernel {
     #[pyo3(get)]
     key: String,
     compiled: Result<usize, String>,
+    constraints: Vec<(usize, String)>,
 }
 
 // Re-translate each distinct module once. Equality of generated code
@@ -622,7 +623,11 @@ fn py_error(e: PyErr) -> String {
 fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     let key: String = function.getattr("__name__")?.extract()?;
     let compiled = inspect_kernel(function, &key);
-    Ok(Kernel { key, compiled })
+    Ok(Kernel {
+        key,
+        compiled,
+        constraints: Vec::new(),
+    })
 }
 
 #[pyclass]
@@ -693,6 +698,16 @@ fn launch(
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
     args.extend(outputs.unwrap_or_default());
+    for (index, expected) in &kernel.constraints {
+        let Some(arg) = args.get(*index) else {
+            return Err(value_error("missing overload argument"));
+        };
+        if arg.extract::<PyRef<'_, Array>>()?.dtype_name != *expected {
+            return Err(value_error(format!(
+                "argument {index} requires a {expected} array"
+            )));
+        }
+    }
     let target = if device.is_none() {
         args.iter()
             .find_map(|a| {

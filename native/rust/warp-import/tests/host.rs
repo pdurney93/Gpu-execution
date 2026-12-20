@@ -40,6 +40,14 @@ def evaluate(state: Fields, bias: wp.float64):
     state.result[i] = state.factor * state.x[i] + bias
 
 @wp.kernel
+def project(x:wp.array(ndim=2), n:wp.array(dtype=int), y:wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    v = wp.float64(0.)
+    for j in range(n[0]):
+        v += wp.float64(x[j,i])
+    y[i] = v
+
+@wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
     a[positions[i]+1] = i
@@ -53,6 +61,19 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+columns=wp.array([2],dtype=wp.int32)
+for precision in (wp.float32,wp.float64):
+    matrix=wp.array([[1.,3.,2.],[6.,4.,1.]],dtype=precision)
+    result=wp.empty_like(out)
+    method=wp.overload(project,{"x":wp.array2d(dtype=precision)})
+    wp.launch(method,3,inputs=[matrix,columns,result])
+    np.testing.assert_array_equal(result.numpy(),[7.,7.,3.])
+try:
+    wp.launch(method,3,inputs=[wp.zeros((2,3),dtype=wp.float32),columns,result])
+except ValueError:
+    pass
+else:
+    raise AssertionError("overload accepted an incorrect dtype")
 state=Fields()
 state.x=out
 state.result=wp.empty_like(out)

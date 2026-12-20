@@ -13,6 +13,7 @@ fn main() {
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
     if let Some(path) = env::var_os("WARP_SOURCES") {
+        let translation_start = std::time::Instant::now();
         for path in env::split_paths(&path) {
             println!("cargo:rerun-if-changed={}", path.display());
             for path in warp_import::sources(&path).expect("reading kernel sources") {
@@ -36,6 +37,10 @@ fn main() {
         assert!(
             !kernels.is_empty(),
             "no supported kernels, run warp-import audit on your source"
+        );
+        println!(
+            "cargo:warning=Source discovery and translation {:.6} s",
+            translation_start.elapsed().as_secs_f64()
         );
         println!("cargo:warning=Compiling {} distinct kernels, {skipped} unsupported definitions will raise on launch",kernels.len());
     }
@@ -79,56 +84,81 @@ fn main() {
             writeln!(dispatch, "let args=&[{fields}];").unwrap();
         }
         writeln!(dispatch, "let args=snapshot_aliases(args,&{outputs:?})?;").unwrap();
-        let mut args = String::new();
-        let mut exports = String::new();
-        for (i, a) in kernel.arguments.iter().enumerate() {
-            let ty = a.ty;
-            if a.array {
-                if a.field.is_some() {
-                    writeln!(
+        if let Some(index) = kernel.generic {
+            let mut flat = None;
+            for (i, a) in kernel.arguments.iter().enumerate() {
+                if a.position == index {
+                    flat = Some(i);
+                    break;
+                }
+            }
+            let pos = flat.unwrap();
+            writeln!(dispatch,"let use_f32=args[{pos}].extract::<PyRef<'_,Array>>()?.dtype_name==\"float32\"; if use_f32 {{").unwrap();
+        }
+        for kernel in kernel
+            .float32
+            .iter()
+            .map(Box::as_ref)
+            .chain(std::iter::once(kernel))
+        {
+            let mut args = String::new();
+            let mut exports = String::new();
+            for (i, a) in kernel.arguments.iter().enumerate() {
+                let ty = a.ty;
+                if a.array {
+                    if a.field.is_some() {
+                        writeln!(
                         dispatch,
                         "args[{i}].extract::<PyRefMut<'_, Array>>()?.import_view(args[{i}].py())?;"
                     )
-                    .unwrap();
-                    if a.writable {
-                        writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
+                        .unwrap();
+                        if a.writable {
+                            writeln!(exports, "a{i}.export_view(args[{i}].py())?;").unwrap();
+                        }
                     }
-                }
-                let (borrow, reference) = if a.writable {
-                    ("PyRefMut", "&mut")
-                } else {
-                    ("PyRef", "&")
-                };
-                let variant = ty.to_ascii_uppercase();
-                let expected = if a.uniform {
-                    "&[1]"
-                } else if matches!(a.layout, warp_import::Layout::Shaped { .. }) {
-                    "&[]"
-                } else if a.layout != warp_import::Layout::Direct {
-                    "&[0]"
-                } else {
-                    "dims"
-                };
-                let mutable = if a.writable { "mut" } else { "" };
-                writeln!(dispatch,"let {mutable} a{i}: {borrow}<'_,Array> = args[{i}].extract()?;
+                    let (borrow, reference) = if a.writable {
+                        ("PyRefMut", "&mut")
+                    } else {
+                        ("PyRef", "&")
+                    };
+                    let variant = ty.to_ascii_uppercase();
+                    let expected = if a.uniform {
+                        "&[1]"
+                    } else if matches!(a.layout, warp_import::Layout::Shaped { .. }) {
+                        "&[]"
+                    } else if a.layout != warp_import::Layout::Direct {
+                        "&[0]"
+                    } else {
+                        "dims"
+                    };
+                    let mutable = if a.writable { "mut" } else { "" };
+                    writeln!(dispatch,"let {mutable} a{i}: {borrow}<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;
                     let Storage::{variant}(arg{i})={reference} a{i}.storage else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
-            } else {
-                writeln!(dispatch, "let arg{i}: {ty} = args[{i}].extract()?;").unwrap();
+                } else {
+                    writeln!(dispatch, "let arg{i}: {ty} = args[{i}].extract()?;").unwrap();
+                }
+                write!(args, ",arg{i}").unwrap();
             }
-            write!(args, ",arg{i}").unwrap();
+            let shape = if rank == 1 {
+                "dims[0]".into()
+            } else {
+                format!("<[usize;{rank}]>::try_from(dims).unwrap()")
+            };
+            writeln!(
+                dispatch,
+                "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {exports} Ok(())",
+                kernel.name
+            )
+            .unwrap();
+            if kernel.generic.is_some() && kernel.float32.is_none() {
+                dispatch.push_str("} else {");
+            }
         }
-        let shape = if rank == 1 {
-            "dims[0]".into()
-        } else {
-            format!("<[usize;{rank}]>::try_from(dims).unwrap()")
-        };
-        writeln!(
-            dispatch,
-            "k{id}::{}(device,{shape}{args}).map_err(value_error)?; {exports} Ok(()) }},",
-            kernel.name
-        )
-        .unwrap();
+        if kernel.generic.is_some() {
+            dispatch.push('}');
+        }
+        dispatch.push_str("},");
     }
     let generated = format!(
         r#"{functions}
