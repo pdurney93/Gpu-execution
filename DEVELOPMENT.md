@@ -1172,3 +1172,20 @@ The importer rejects conflicting lane counts, precision and annotations.
 The original structured RichardsWarp storage, reference density and
 atmospheric update stages now translate. Execution of a full column
 requires more kernels.
+
+### Multidimensional vector records and re-exported helpers
+
+The compiler records a vector grid's logical axes separately from its
+scalar width. Workers can permute launch axes and loop over bounded
+additional axes. All reads and writes of a written grid must agree on
+the worker axes. The standalone Buffer::reshape_records API, CPU and
+device launchers and Python argument checks enforce the logical shape.
+Transposed 7 by 3 vector records and a 4 by 7 by 3 result passed on CPU
+and lavapipe. Six invalid launches preserved the destination. Six unsafe
+write patterns failed importer regression tests.
+
+A helper reached through another module retains its declaring scope.
+The original RichardsWarp 3-test column trace exercises 46 distinct
+kernels in 423 Warp launches. The current standard translation covers
+all five compact flat-donor stages. A successful model comparison still
+requires boundary search, convergence and additional packed stages.

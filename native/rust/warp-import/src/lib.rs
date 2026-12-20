@@ -15,6 +15,7 @@ mod expression;
 mod flow;
 mod fold;
 mod gathers;
+mod grid;
 mod guards;
 mod imports;
 mod intrinsics;
@@ -524,6 +525,8 @@ struct Compiler<'a> {
     required_lengths: HashMap<String, usize>,
     row: Option<(String, String)>,
     vectors: HashMap<String, usize>,
+    grids: HashMap<String, grid::Grid>,
+    grid_ranges: HashMap<String, grid::Axis>,
     full_grid: HashSet<String>,
     linear: HashSet<String>,
     flat: HashMap<String, String>,
@@ -1188,6 +1191,12 @@ impl Compiler<'_> {
                     "#[optional_lookup(v_{},{},{})] ",
                     lookup.map, arg.width, lookup.guarded
                 )
+            } else if arg.width > 1 && arg.rank > 1 {
+                if arg.uniform || reduction || self.ordered || self.tile_width.is_some() {
+                    return Err("invalid record grid layout".into());
+                }
+                arg.layout = Layout::Shaped { rank: arg.rank };
+                self.record_policy(&arg.name)?
             } else if arg.width > 1 {
                 if arg.uniform || reduction {
                     return Err("expected ordinary vector array access".into());

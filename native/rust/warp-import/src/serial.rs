@@ -72,12 +72,7 @@ impl Compiler<'_> {
         for arg in args {
             let id = &arg.name;
             if arg.writable {
-                let rank = self.ranks[id];
-                stage.push_str(&format!(
-                    "let mut stage_{id}=device.scratch_empty(v_{id}.len())?;
-                    stage_{id}.reshape(v_{id}.dimensions({rank},&[dim])?)?;
-                    stage_{id}.copy_from(v_{id},0,0,v_{id}.len())?;\n"
-                ));
+                stage.push_str(&format!("let mut stage_{id}=v_{id}.scratch_copy()?;\n"));
                 call.push_str(&format!(",&mut stage_{id}"));
                 publish.push_str(&format!(
                     "v_{id}.copy_from(&stage_{id},0,0,stage_{id}.len())?;\n"

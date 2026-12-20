@@ -335,6 +335,7 @@ impl<'a> Compiler<'a> {
             arrays,
             ranks,
             vectors,
+            grids,
             gathers,
             lookups,
             partitions,
@@ -1011,8 +1012,8 @@ impl<'a> Compiler<'a> {
         }
         let mut width = 1;
         if let Some((n, element)) = vector(ty) {
-            if ndim != 1 {
-                return Err("vectors require a one-dimensional vector array".into());
+            if ndim == 0 {
+                return Err("expected a vector array argument".into());
             }
             width = n;
             ty = element;

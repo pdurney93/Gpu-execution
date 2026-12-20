@@ -388,3 +388,26 @@ def select(inc:wp.array2d(dtype=int),dest:wp.array(dtype=int),pairs:wp.array(dty
         .rust
         .contains("link_bounds(v_dest,1,false)"));
 }
+
+#[test]
+fn record_writes_preserve_a_consistent_permutation() {
+    let source = r#"import warp as wp
+@wp.kernel
+def update(out:wp.array2d(dtype=wp.vec2d)):
+    i,j=wp.tid()
+    out[j,i]=wp.vec2d(wp.float64(0.))
+    out[j,i]+=wp.vec2d(wp.float64(1.))
+"#;
+    let t = translate(source, "update").unwrap();
+    assert!(t.rust.contains("record_grid"));
+    for invalid in [
+        source.replace("out[j,i]+=", "out[i,j]+="),
+        source.replace("out[j,i]", "out[j,0]"),
+        source.replace("out[j,i]", "out[j,j]"),
+        source.replace("out[j,i]+=", "out[0,i]+="),
+        source.replace("    out[j,i]+=", "    i+=1\n    out[j,i]+="),
+        source.replace("out[j,i]+=", "out[j,i]=out[i,j]+"),
+    ] {
+        assert!(translate(&invalid, "update").is_err(), "{invalid}");
+    }
+}

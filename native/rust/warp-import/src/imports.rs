@@ -298,6 +298,7 @@ impl Imports {
         for (unit, bindings) in links {
             let (foreign, integers) = scopes[*unit].as_ref();
             let index = table.dependencies.len();
+            table.dependencies.push(scopes[*unit].clone());
             for (name, asname) in bindings {
                 let mut keys = Vec::new();
                 if let Some(key) = name {
@@ -310,6 +311,7 @@ impl Imports {
                         .types
                         .keys()
                         .chain(foreign.constants.keys())
+                        .chain(foreign.imported.keys())
                         .chain(foreign.registrations.keys())
                         .chain(integers.keys())
                     {
@@ -333,10 +335,24 @@ impl Imports {
                         || foreign.helpers.contains_key(original.as_str())
                     {
                         table.imported.insert(bound, (index, original));
+                    } else if let Some((dep, source)) = foreign.imported.get(&original) {
+                        // A re-export keeps the declaring module's globals.
+                        // The source graph is acyclic and assembled bottom-up.
+                        let scope = &foreign.dependencies[*dep];
+                        let mut child = table.dependencies.len();
+                        for (slot, existing) in table.dependencies.iter().enumerate() {
+                            if std::rc::Rc::ptr_eq(existing, scope) {
+                                child = slot;
+                                break;
+                            }
+                        }
+                        if child == table.dependencies.len() {
+                            table.dependencies.push(scope.clone());
+                        }
+                        table.imported.insert(bound, (child, source.clone()));
                     }
                 }
             }
-            table.dependencies.push(scopes[*unit].clone());
         }
     }
 }

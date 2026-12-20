@@ -793,6 +793,9 @@ impl Compiler<'_> {
         if self.checked_single {
             return self.serial_offset(name, slice, write);
         }
+        if self.ranks[name] > 1 {
+            return self.grid_offset(name, slice, write);
+        }
         let (index, t) = self.expr(slice)?;
         if t != "i32" {
             return Err("expected integer vector index".into());

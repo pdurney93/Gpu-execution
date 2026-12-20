@@ -65,8 +65,8 @@ impl Compiler<'_> {
             return None;
         }
         let (height, backward) = match bounds {
-            [end] => (ident(end)?, false),
-            [start, end] if self.constant_index(start) == Some(1) => (ident(end)?, true),
+            [end] => (self.reference(end)?, false),
+            [start, end] if self.constant_index(start) == Some(1) => (self.reference(end)?, true),
             _ => return None,
         };
         let Stmt::Assign(start) = body.first()? else {
@@ -86,11 +86,11 @@ impl Compiler<'_> {
         }
         let (multiple, thread) = binary(&start.value, Operator::Add)?;
         let (level, step) = binary(multiple, Operator::Mult)?;
-        let stride = ident(step)?;
+        let stride = self.reference(step)?;
         if ident(thread) != Some(column) {
             return None;
         }
-        for parameter in [height, stride] {
+        for parameter in [&height, &stride] {
             if self.locals.get(parameter) != Some(&"i32")
                 || !self.params.contains(parameter)
                 || self.effects.modifies(parameter)
@@ -102,7 +102,7 @@ impl Compiler<'_> {
             let (last, k) = binary(level, Operator::Sub)?;
             let (end, one) = binary(last, Operator::Sub)?;
             if ident(k) != Some(index)
-                || ident(end) != Some(height)
+                || self.reference(end).as_ref() != Some(&height)
                 || self.constant_index(one) != Some(1)
             {
                 return None;
@@ -111,10 +111,7 @@ impl Compiler<'_> {
             return None;
         }
         Some(Sweep {
-            shape: Shape {
-                stride: stride.into(),
-                height: height.into(),
-            },
+            shape: Shape { stride, height },
             row: row.into(),
             induction: index.into(),
             backward,
@@ -132,7 +129,8 @@ impl Compiler<'_> {
             let Expr::BinOp(adj) = row else {
                 return Ok(false);
             };
-            if ident(&adj.left) != Some(&plan.row) || ident(&adj.right) != Some(&plan.shape.stride)
+            if ident(&adj.left) != Some(&plan.row)
+                || self.reference(&adj.right).as_ref() != Some(&plan.shape.stride)
             {
                 return Ok(false);
             }

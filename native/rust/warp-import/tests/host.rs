@@ -117,7 +117,7 @@ def columns_for(parts:Bundle,table:wp.array2d(dtype=wp.float64),extra:wp.array2d
 @wp.kernel
 def offset(box:ext.Box):
     i=wp.tid()
-    box.data[i]=adjust(box.data[i])+wp.float64(OFFSET)+wp.float64(ext.SHIFT)
+    box.data[i]=ext.extra(adjust(box.data[i]))+wp.float64(OFFSET)+wp.float64(ext.SHIFT)
 @wp.kernel
 def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     i=wp.tid()
@@ -145,6 +145,18 @@ def frame_step(x:wp.array(dtype=wp.vec2d),y:wp.array(dtype=wp.vec2d)):
     a,b,r=frame(x[i],i%2)
     b,a=a,b
     y[i]=a*r+b
+
+@wp.kernel
+def transpose_grid(x:wp.array2d(dtype=wp.vec2d),y:wp.array2d(dtype=wp.vec2d)):
+    i,j=wp.tid()
+    y[j,i]=x[i,j]+wp.vec2d(wp.float64(x.shape[0]),wp.float64(x.shape[1]))
+
+@wp.kernel
+def extract_grid(x:wp.array2d(dtype=wp.vec2d),y:wp.array3d(dtype=wp.vec2d),levels:int):
+    i=wp.tid()
+    for k in range(levels):
+        for side in range(3):
+            y[k,i,side]=x[side,i]*wp.float64(k+1)
 
 @wp.kernel
 def paths16(paths:wp.array(dtype=wp.uint16),codes:wp.array(dtype=wp.uint16),out:wp.array(dtype=int)):
@@ -902,6 +914,31 @@ answers=points.copy()
 answers[0::2]*=np.array([2.,3.])
 answers[1::2]=-points[1::2]*np.array([2.,4.])+points[1::2,::-1]*np.array([-1.,.5])
 np.testing.assert_array_equal(transformed.numpy(),answers)
+grid_data=np.arange(42,dtype=np.float64).reshape(7,3,2)
+gx=wp.array(grid_data,dtype=wp.vec2d)
+gy=wp.zeros((3,7),dtype=wp.vec2d)
+gz=wp.zeros((4,7,3),dtype=wp.vec2d)
+wp.launch(transpose_grid,(7,3),inputs=[gx,gy])
+expected_grid=grid_data+np.array([7.,3.])
+np.testing.assert_array_equal(gy.numpy(),np.transpose(expected_grid,(1,0,2)))
+wp.launch(extract_grid,7,inputs=[gy,gz,4])
+expected_volume=np.arange(1.,5.).reshape(4,1,1,1)*expected_grid
+np.testing.assert_array_equal(gz.numpy(),expected_volume)
+for kernel,dims,args in [
+    (transpose_grid,(7,3),[gy,gx]),
+    (transpose_grid,(8,3),[gx,gy]),
+    (extract_grid,7,[gy,gz,5]),
+    (extract_grid,7,[gy,gz,-1]),
+    (extract_grid,7,[gx,gz,4]),
+    (extract_grid,7,[gy,gz.reshape((3,7,4)),4]),
+]:
+    try:
+        wp.launch(kernel,dims,inputs=args)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid record dimensions were accepted")
+np.testing.assert_array_equal(gz.numpy(),expected_volume)
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

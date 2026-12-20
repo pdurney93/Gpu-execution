@@ -275,6 +275,14 @@ pub struct Buffer<T: Element> {
 impl<T: Element> Buffer<T> {
     /// Attach checked, contiguous row-major metadata without moving data.
     pub fn reshape(&mut self, shape: &[usize]) -> Result<()> {
+        self.reshape_records(shape, 1)
+    }
+    /// Set the logical array axes without changing the underlying packed
+    /// storage. One-dimensional vectors keep the legacy scalar length.
+    pub fn reshape_records(&mut self, shape: &[usize], width: usize) -> Result<()> {
+        if !(1..=4).contains(&width) {
+            return Err("invalid array record width".into());
+        }
         if !(1..=3).contains(&shape.len()) {
             return Err("expected one to three axes".into());
         }
@@ -285,9 +293,14 @@ impl<T: Element> Buffer<T> {
             }
             n = n.checked_mul(d).ok_or("array size overflow")?;
         }
-        if n != self.len {
+        if n.checked_mul(width) != Some(self.len) {
             return Err("reshape changes the number of elements".into());
         }
+        let shape = if shape.len() == 1 && width > 1 {
+            std::slice::from_ref(&self.len)
+        } else {
+            shape
+        };
         if self.shape != shape {
             self.shape.clear();
             self.shape.extend_from_slice(shape);
@@ -310,6 +323,33 @@ impl<T: Element> Buffer<T> {
             return Err(format!("expected a {rank}D array"));
         }
         Ok(&self.shape)
+    }
+    /// Confirm all axes refer to complete, densely packed records before
+    /// flattening their indices to signed scalar offsets in the shader.
+    #[doc(hidden)]
+    pub fn check_records(&self, width: usize, required: &[usize]) -> Result<()> {
+        if width == 0 || self.len > i32::MAX as usize {
+            return Err("record addressing exceeds int32".into());
+        }
+        if required.len() == 1 {
+            if !self.len.is_multiple_of(width) || self.len / width < required[0] {
+                return Err("invalid record count".into());
+            }
+            self.dimensions(1, &[])?;
+            return Ok(());
+        }
+        let shape = self.dimensions(required.len(), required)?;
+        let mut size = width;
+        for (&dim, &need) in shape.iter().zip(required) {
+            if dim < need {
+                return Err("array is too short along a record axis".into());
+            }
+            size = size.checked_mul(dim).ok_or("record shape overflow")?;
+        }
+        if size != self.len {
+            return Err("array dimensions disagree with record width".into());
+        }
+        Ok(())
     }
     #[doc(hidden)]
     pub fn covers(&self, launch: &[usize]) -> Result<()> {

@@ -173,6 +173,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut partials = None;
             let mut lookup = None;
             let mut serial_array = None;
+            let mut record_grid = false;
             let mut optional = false;
             let mut condition = None;
             let mut vector = None;
@@ -413,6 +414,26 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
                 }
+                if attr.path().is_ident("record_grid") {
+                    let args = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    let parts: Vec<_> = args.iter().collect();
+                    let Some((width, axes)) = parts.split_first() else {
+                        return Err(Error::new_spanned(attr, "expected record width and axes"));
+                    };
+                    if !(2..=3).contains(&axes.len()) {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected two or three record axes",
+                        ));
+                    }
+                    record_grid = true;
+                    checks.push(quote! {
+                        #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                        #ident.check_records(#width,&[#(#axes),*])?;
+                    });
+                }
                 if attr.path().is_ident("serial_array") {
                     let values = attr.parse_args_with(syn::punctuated::Punctuated::<syn::LitInt,syn::Token![,]>::parse_terminated)?;
                     if !single || values.len() != 2 {
@@ -579,11 +600,12 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         return Err(concat!("thread-zero slot out of bounds for ",stringify!(#ident)).into());
                     }
                 });
+            } else if record_grid {
+                // Each access has its own extent check above.
             } else if let Some((rank, width)) = serial_array {
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    #ident.dimensions(#rank,&__gpu_shape)?;
-                    if !#ident.len().is_multiple_of(#width) {return Err("invalid control vector length".into());}
+                    #ident.check_records(#width,&[0usize;#rank])?;
                 });
             } else if let Some(rank) = ordered_target {
                 if !ordered || mutability.is_none() {

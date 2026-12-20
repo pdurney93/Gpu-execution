@@ -985,6 +985,13 @@ impl Compiler<'_> {
                 }
             }
         }
+        if (bounds.len() == 1 || self.constant_index(&bounds[0]).is_some())
+            && !flow::Effects::of(&f.body).modifies(index)
+        {
+            if let Some(bound) = self.grid_extent(upper) {
+                self.grid_ranges.insert(index.to_string(), bound);
+            }
+        }
         let segment = self.segment(bounds, index, &f.body);
         if let Some((key, position, plan)) = &segment {
             self.segment_locals
@@ -1018,6 +1025,7 @@ impl Compiler<'_> {
             self.segment_locals.remove(&key);
             self.params.remove(index);
         }
+        self.grid_ranges.remove(index);
         self.fixed.remove(index);
         self.locals = previous;
         self.iterators.remove(index);

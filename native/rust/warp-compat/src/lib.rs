@@ -313,17 +313,15 @@ impl Array {
     fn prepare(&self, py: Python<'_>) -> PyResult<()> {
         self.import_view(py)?;
         let mut storage = self.data_mut()?;
-        if width(&self.dtype_name) > 1 {
-            return Ok(());
-        }
+        let lanes = width(&self.dtype_name);
         match &mut *storage {
-            Storage::F64(b) => b.reshape(&self.dims),
-            Storage::F32(b) => b.reshape(&self.dims),
-            Storage::I32(b) => b.reshape(&self.dims),
-            Storage::I64(b) => b.reshape(&self.dims),
-            Storage::U32(b) => b.reshape(&self.dims),
-            Storage::U16(b) => b.reshape(&self.dims),
-            Storage::U8(b) => b.reshape(&self.dims),
+            Storage::F64(b) => b.reshape_records(&self.dims, lanes),
+            Storage::F32(b) => b.reshape_records(&self.dims, lanes),
+            Storage::I32(b) => b.reshape_records(&self.dims, lanes),
+            Storage::I64(b) => b.reshape_records(&self.dims, lanes),
+            Storage::U32(b) => b.reshape_records(&self.dims, lanes),
+            Storage::U16(b) => b.reshape_records(&self.dims, lanes),
+            Storage::U8(b) => b.reshape_records(&self.dims, lanes),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)
@@ -467,9 +465,8 @@ impl Array {
                     device.empty(len)
                 }
                 .map_err(value_error)?;
-                if components == 1 {
-                    buf.reshape(&dims).map_err(value_error)?;
-                }
+                buf.reshape_records(&dims, components)
+                    .map_err(value_error)?;
                 Storage::$kind(buf)
             }};
         }
