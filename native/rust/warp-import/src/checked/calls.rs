@@ -29,15 +29,10 @@ fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Op
             }
         }
         Value::Array(a) => {
-            let Ok((ty, rank)) = parameter(annotation, alias, &module.types) else {
+            let Ok((ty, rank, width)) = record_parameter(annotation, alias, module) else {
                 return false;
             };
-            rank == a.rank as usize
-                && if a.width > 1 {
-                    vector(ty) == Some((a.width as usize, a.ty))
-                } else {
-                    a.ty == ty
-                }
+            rank == a.rank as usize && width == a.width as usize && a.ty == ty
         }
         Value::Object(class, _) => {
             let Some(key) = qualified(annotation) else {

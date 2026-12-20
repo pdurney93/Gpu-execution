@@ -5,6 +5,7 @@
 mod api;
 mod binding;
 mod graph;
+mod scalars;
 mod trace;
 mod utils;
 mod window;

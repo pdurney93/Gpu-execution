@@ -1096,9 +1096,12 @@ impl<'a> Compiler<'a> {
         field: Option<String>,
         id: String,
         annotation: &Expr,
-        types: &Aliases,
+        module: &Symbols<'_>,
     ) -> Result<Argument> {
-        let (mut ty, ndim) = parameter(annotation, self.alias, types)?;
+        let (mut ty, ndim, width) = record_parameter(annotation, self.alias, module)?;
+        if !self.checked && width > 4 {
+            return Err("wide record arrays require checked execution".into());
+        }
         if ty == "generic" {
             if field.is_some() {
                 return Err("struct array fields require explicit dtypes".into());
@@ -1108,13 +1111,10 @@ impl<'a> Compiler<'a> {
             }
             ty = if self.single_precision { "f32" } else { "f64" };
         }
-        let mut width = 1;
-        if let Some((n, element)) = vector(ty) {
+        if width > 1 {
             if ndim == 0 {
                 return Err("expected a vector array argument".into());
             }
-            width = n;
-            ty = element;
             self.vectors.insert(id.clone(), width);
         }
         let array = ndim > 0;
@@ -1221,13 +1221,7 @@ impl<'a> Compiler<'a> {
             self.members
                 .insert((record.owner.clone(), key.into()), id.clone());
             self.params.insert(id.clone());
-            args.push(self.argument(
-                position,
-                Some(path),
-                id,
-                &field.annotation,
-                &record.scope.types,
-            )?);
+            args.push(self.argument(position, Some(path), id, &field.annotation, record.scope)?);
         }
         if !used.is_empty() {
             return Err(format!("unknown member of {}", record.owner));

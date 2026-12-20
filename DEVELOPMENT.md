@@ -1742,3 +1742,19 @@ and zero allocations, with 8 pool hits. Changing +0 to -0 uploaded just
 16 bytes. Editing a same-length instruction array uploaded 96 bytes.
 Disabling scratch retention restored the initial costs and left zero
 idle entries. The native checked suite passed on CPU and Mesa Vulkan.
+
+### Custom vector records and host-side arithmetic
+
+Support named vector arrays up to 32 scalar lanes in checked programs,
+including helper arguments, rank-two columns, positive-step views and axis
+reductions. Record width participates in shape, ABI and replay checks.
+The extension now exposes host scalar min/max, abs, exponential, logarithm,
+square root, rounding and floating predicates. Direct Warp 1.17 probes
+confirmed FP32 rounding of Python floats, FP64 results for typed values,
+first-operand signed-zero ties and single-NaN handling in min/max.
+
+The 25-kernel suite passed on CPU and software Vulkan for wide vectors,
+invalid columns and signed-zero cases. The original three diversion cases
+also passed on both devices at 1e-13 absolute tolerance and exact total
+outflow. The tabular sampling kernel now translates, taking the routing
+module to 13/14. The level barrier still needs explicit synchronisation.

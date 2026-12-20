@@ -19,6 +19,8 @@ pub struct Layout {
     pub width: u32,
     pub access: Access,
 }
+/// Larger records still use independent scalar lanes in the checked IR.
+pub const MAX_RECORD_WIDTH: usize = 32;
 pub const WORDS: usize = 4;
 pub const HEADER: usize = 8;
 pub const QUANTUM: u32 = 4096;
@@ -139,7 +141,7 @@ pub fn verify(
     }
     for binding in bindings {
         if binding.rank > 3
-            || !(1..=4).contains(&binding.width)
+            || !(1..=MAX_RECORD_WIDTH as u32).contains(&binding.width)
             || binding.rank == 0 && (binding.width != 1 || binding.access != Access::Input)
         {
             return Err("invalid checked argument layout".into());

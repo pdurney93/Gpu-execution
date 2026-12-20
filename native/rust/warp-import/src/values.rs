@@ -4,7 +4,7 @@
 //! evaluates every RHS into temporaries, including for a swap.
 use super::*;
 
-pub(super) const LOCAL_LIMIT: usize = 32;
+pub(super) const LOCAL_LIMIT: usize = execution_ir::MAX_RECORD_WIDTH;
 
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
     let suffix = name.strip_prefix("vec")?;
@@ -15,8 +15,12 @@ pub fn vector(name: &str) -> Option<(usize, Ty)> {
         b's' => "i16",
         _ => return None,
     };
-    let width = suffix.get(..1)?.parse().ok()?;
-    if suffix.len() != 2 || !(2..=4).contains(&width) {
+    let digits = suffix.get(..suffix.len() - 1)?;
+    if digits.starts_with('0') || !digits.as_bytes().iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let width = digits.parse().ok()?;
+    if !(2..=LOCAL_LIMIT).contains(&width) {
         return None;
     }
     Some((width, ty))

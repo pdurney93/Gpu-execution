@@ -21,7 +21,7 @@ fn describe<T: crate::Element>(
     n: usize,
     kind: u32,
 ) -> Result<[u32; HEADER]> {
-    if !(1..=3).contains(&rank) || !(1..=4).contains(&width) {
+    if !(1..=3).contains(&rank) || !(1..=execution_ir::MAX_RECORD_WIDTH as u32).contains(&width) {
         return Err("invalid rank or record width".into());
     }
     buffer.check(device, 0, false, "checked program input")?;

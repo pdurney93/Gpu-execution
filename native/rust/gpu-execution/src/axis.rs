@@ -35,7 +35,10 @@ impl Layout {
         count: Option<usize>,
         inner: bool,
     ) -> Result<Self> {
-        if shape.is_empty() || shape.len() > 3 || !(1..=4).contains(&width) {
+        if shape.is_empty()
+            || shape.len() > 3
+            || !(1..=execution_ir::MAX_RECORD_WIDTH).contains(&width)
+        {
             return Err("invalid reduction shape or vector width".into());
         }
         let size = extent(shape)?;

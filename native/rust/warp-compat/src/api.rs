@@ -515,6 +515,7 @@ fn get_devices() -> Vec<DeviceInfo> {
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add("bool", np.getattr("bool_")?)?;
+    super::scalars::register(m)?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
     m.add_function(wrap_pyfunction!(configure_scratch, m)?)?;
     m.add_function(wrap_pyfunction!(scratch_stats, m)?)?;
@@ -535,7 +536,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("i", "int32"),
         ("s", "int16"),
     ] {
-        for width in 2..=4 {
+        for width in 2..=warp_import::MAX_RECORD_WIDTH {
             let name = format!("vec{width}{suffix}");
             m.add(
                 name.as_str(),

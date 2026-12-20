@@ -250,6 +250,21 @@ def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
 const RECORDS: &str = r#"
 import warp as wp
 Wide=wp.types.vector(length=7,dtype=wp.float64)
+WideInt=wp.types.vector(length=32,dtype=wp.int32)
+
+@wp.func
+def shifted(data:wp.array2d(dtype=Wide),row:int,col:int):
+    v=data[row,col]
+    v[0],v[6]=v[6],v[0]
+    return v
+@wp.kernel
+def reverse_ends(data:wp.array2d(dtype=Wide),out:wp.array(dtype=Wide),col:int):
+    row=wp.tid()
+    out[row]=shifted(data,row,col)
+@wp.kernel
+def last_component(x:wp.array(dtype=WideInt),y:wp.array(dtype=int)):
+    i=wp.tid()
+    y[i]=x[i][31]
 @wp.struct
 class Request:
     data:wp.array(dtype=wp.vec3d)
@@ -313,6 +328,47 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
     source
 }
 const VERIFY_RECORDS: &str = r#"
+assert Wide is wp.types.vector(length=7,dtype=wp.float64)
+assert Wide.itemsize==56
+t=np.arange(9*4*7,dtype=np.float64).reshape(9,4,7)
+tab=wp.array(t,dtype=Wide)
+assert tab.shape==(9,4) and tab.dtype is Wide
+column=wp.zeros(9,dtype=Wide)
+wp.launch(reverse_ends,9,inputs=[tab,column,3])
+expected=t[:,3,:].copy()
+expected[:,0],expected[:,6]=expected[:,6].copy(),expected[:,0].copy()
+np.testing.assert_array_equal(column.numpy(),expected)
+np.testing.assert_array_equal(tab[:,2].numpy(),t[:,2,:])
+np.testing.assert_array_equal(wp.utils.array_sum(tab,axis=1).numpy(),t.sum(axis=1,keepdims=True))
+for bad in [-1,4]:
+    try:
+        wp.launch(reverse_ends,9,inputs=[tab,column,bad])
+        raise AssertionError("wide vector column out of bounds")
+    except (ValueError,RuntimeError):
+        pass
+    np.testing.assert_array_equal(column.numpy(),expected)
+integers=np.arange(13*32,dtype=np.int32).reshape(13,32)
+last=wp.zeros(13,dtype=int)
+wp.launch(last_component,13,inputs=[wp.array(integers,dtype=WideInt),last])
+np.testing.assert_array_equal(last.numpy(),integers[:,-1])
+for op in (wp.min,wp.max):
+    for ty in (wp.float32,wp.float64,float):
+        assert op(ty(np.nan),ty(1.))==1. and op(ty(1.),ty(np.nan))==1.
+        assert np.signbit(op(ty(-0.),ty(0.))) and not np.signbit(op(ty(0.),ty(-0.)))
+    try:
+        op(1.,2)
+        raise AssertionError("mixed numeric overload")
+    except RuntimeError:
+        pass
+assert wp.exp(3.)==20.08553695678711
+assert wp.log(3.)==1.0986123085021973
+assert wp.abs(-3)==3 and wp.sqrt(3.)==1.7320507764816284
+assert wp.floor(3.75)==3. and wp.ceil(3.1)==4.
+assert wp.isnan(wp.sqrt(-1.)) and not wp.isfinite(wp.log(0.))
+assert isinstance(wp.exp(wp.float64(0.)),np.float64)
+assert wp.max(2.,3.)==3. and wp.min(-5,3)==-5
+assert wp.max(1.,1.+2.**-30)==1.
+assert wp.max(np.float64(1.),np.float64(1.+2.**-30))>1.
 assert group_channels.execution_mode=="checked_parallel"
 n=1031
 channels=np.arange(3*n,dtype=np.float64).reshape(n,3)%17-8.

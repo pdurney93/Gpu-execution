@@ -17,7 +17,7 @@ impl StridedLayout {
     pub fn new(shape: &[usize], strides: &[usize], start: usize, lanes: usize) -> Result<Self> {
         if shape.len() != strides.len()
             || !(1..=3).contains(&shape.len())
-            || !(1..=4).contains(&lanes)
+            || !(1..=execution_ir::MAX_RECORD_WIDTH).contains(&lanes)
         {
             return Err("invalid view rank, strides or record width".into());
         }

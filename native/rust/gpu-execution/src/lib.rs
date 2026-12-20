@@ -295,7 +295,7 @@ impl<T: Element> Buffer<T> {
     /// Set the logical array axes without changing the underlying packed
     /// storage. One-dimensional vectors keep the legacy scalar length.
     pub fn reshape_records(&mut self, shape: &[usize], width: usize) -> Result<()> {
-        if !(1..=4).contains(&width) {
+        if !(1..=execution_ir::MAX_RECORD_WIDTH).contains(&width) {
             return Err("invalid array record width".into());
         }
         if !(1..=3).contains(&shape.len()) {

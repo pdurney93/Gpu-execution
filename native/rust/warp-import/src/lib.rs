@@ -43,6 +43,7 @@ mod sweeps;
 mod symbols;
 mod tiles;
 mod values;
+pub use execution_ir::MAX_RECORD_WIDTH;
 use symbols::{Aliases, Symbols};
 pub use values::vector;
 
@@ -466,6 +467,17 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
     let Expr::Call(call) = expr else {
         return Ok((dtype(expr, alias, aliases)?, 0));
     };
+    let (element, rank) = array_annotation(call)?;
+    let ty = match element {
+        Some(e) => array_element(e, alias, aliases)?,
+        None => "generic",
+    };
+    Ok((ty, rank))
+}
+
+// Parse the annotation once for built-in and user-defined element types.
+// Duplicate and unsupported keywords must fail in both paths.
+fn array_annotation(call: &ast::ExprCall) -> Result<(Option<&Expr>, usize)> {
     let mut ndim = match warp(&call.func) {
         Some("array") => None,
         Some("array1d") => Some(1),
@@ -475,12 +487,12 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
     };
     let mut ty = match call.args.as_slice() {
         [] => None,
-        [e] => Some(array_element(e, alias, aliases)?),
+        [e] => Some(e),
         _ => return Err("invalid array annotation".into()),
     };
     for kw in &call.keywords {
         match kw.arg.as_ref().map(|v| v.as_str()) {
-            Some("dtype") if ty.is_none() => ty = Some(array_element(&kw.value, alias, aliases)?),
+            Some("dtype") if ty.is_none() => ty = Some(&kw.value),
             Some("ndim") if ndim.is_none() => {
                 let Expr::Constant(v) = &kw.value else {
                     return Err("expected constant ndim".into());
@@ -497,7 +509,26 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
     if !(1..=3).contains(&rank) {
         return Err("invalid array rank".into());
     }
-    Ok((ty.unwrap_or("generic"), rank))
+    Ok((ty, rank))
+}
+fn record_parameter(
+    expr: &Expr,
+    alias: Option<Ty>,
+    module: &Symbols<'_>,
+) -> Result<(Ty, usize, usize)> {
+    if let Expr::Call(call) = expr {
+        let (element, rank) = array_annotation(call)?;
+        if let Some(name) = element.and_then(ident) {
+            if let Some(&(width, ty)) = module.constructors.get(name) {
+                return Ok((ty, rank, width));
+            }
+        }
+    }
+    let (ty, rank) = parameter(expr, alias, &module.types)?;
+    if let Some((width, kind)) = vector(ty) {
+        return Ok((kind, rank, width));
+    }
+    Ok((ty, rank, 1))
 }
 
 #[derive(Default)]
@@ -876,7 +907,7 @@ impl Compiler<'_> {
                     continue;
                 }
             }
-            if let (ty, 0) = parameter(annotation, self.alias, &self.module().types)? {
+            if let Ok((ty, 0)) = parameter(annotation, self.alias, &self.module().types) {
                 if let Some((width, scalar)) = vector(ty) {
                     if !self.checked && self.effects.modifies(&id) {
                         return Err("mutating a vector argument requires checked execution".into());
@@ -902,8 +933,7 @@ impl Compiler<'_> {
                     continue;
                 }
             }
-            let input =
-                self.argument(position, None, id.clone(), annotation, &self.module().types)?;
+            let input = self.argument(position, None, id.clone(), annotation, self.module())?;
             if !input.array && input.ty == "i32" && !self.effects.modifies(&id) {
                 self.scalar_names.insert(id.clone(), id);
             }
