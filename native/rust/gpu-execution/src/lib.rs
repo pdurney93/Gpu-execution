@@ -249,3 +249,15 @@ pub fn launch_size(dims: &[usize]) -> Result<usize> {
         .filter(|&n| n > 0 && n <= i32::MAX as usize)
         .ok_or_else(|| "invalid or overflowing launch shape".into())
 }
+
+impl Device {
+    /// Complete all submitted work and surface deferred driver errors.
+    pub fn synchronize(&self) -> Result<()> {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            cubecl::future::block_on(a.client.sync())
+                .map_err(|e| format!("device synchronization failed: {e:?}"))?;
+        }
+        Ok(())
+    }
+}

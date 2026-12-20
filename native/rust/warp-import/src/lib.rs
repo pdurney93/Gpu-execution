@@ -79,6 +79,16 @@ pub fn audit(source: &str) -> Result<Vec<Finding>> {
 
 /// Explicit specialization for a project-wide WP_FLOAT alias.
 pub fn audit_with(source: &str, wp_float: Option<&str>) -> Result<Vec<Finding>> {
+    audit_with_globals(source, wp_float, &HashMap::new())
+}
+
+/// Host constants are restricted to integer values. The resulting code
+/// must match the compiled definition before it can be launched.
+pub fn audit_with_globals(
+    source: &str,
+    wp_float: Option<&str>,
+    globals: &HashMap<String, i32>,
+) -> Result<Vec<Finding>> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
         Some("f64") => Some("f64"),
@@ -95,6 +105,25 @@ pub fn audit_with(source: &str, wp_float: Option<&str>) -> Result<Vec<Finding>> 
             err.error
         )
     })?;
+    let mut constants = globals.clone();
+    for stmt in &ast {
+        if let Stmt::Assign(a) = stmt {
+            if let [Expr::Name(n)] = a.targets.as_slice() {
+                let name = n.id.as_str();
+                if name.chars().any(|c| c.is_ascii_lowercase()) {
+                    continue;
+                }
+                constants.remove(name);
+                if let Expr::Constant(c) = a.value.as_ref() {
+                    if let Constant::Int(i) = &c.value {
+                        if let Ok(k) = i.to_string().parse::<i32>() {
+                            constants.insert(name.into(), k);
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok(ast
         .iter()
         .filter_map(|s| {
@@ -106,6 +135,7 @@ pub fn audit_with(source: &str, wp_float: Option<&str>) -> Result<Vec<Finding>> 
             let mut c = Compiler {
                 source,
                 alias,
+                constants: constants.clone(),
                 line: start,
                 ..Default::default()
             };
@@ -196,6 +226,11 @@ struct Compiler<'a> {
     params: HashSet<String>,
     writes: HashSet<String>,
     neighbours: HashSet<String>,
+    constants: HashMap<String, i32>,
+    upper_bounds: HashMap<String, String>,
+    iterators: HashMap<String, String>,
+    spans: HashMap<String, String>,
+    single: bool,
 }
 
 fn is_tid(e: &Expr) -> bool {
@@ -338,7 +373,16 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if arg.uniform { "#[uniform] " } else { "" };
+            let uniform = if arg.uniform {
+                "#[uniform] ".to_owned()
+            } else if let Some(count) = self.spans.get(&arg.name) {
+                if arg.writable {
+                    return Err("a range input cannot be written".into());
+                }
+                format!("#[span(v_{count})] ")
+            } else {
+                String::new()
+            };
             signature.push(format!("{uniform}v_{}: {ty}", arg.name));
             arg.uniform |= reduction;
         }
@@ -347,7 +391,14 @@ impl Compiler<'_> {
         } else {
             format!("__map_{name}")
         };
-        let mut rust=format!("#[gpu_execution::kernel(exact)]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
+        let mode = if self.single {
+            "(single)"
+        } else if rank == 1 {
+            ""
+        } else {
+            "(exact)"
+        };
+        let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
         if !self.reductions.is_empty() {
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments));
         }
@@ -384,6 +435,7 @@ impl Compiler<'_> {
                     }
                     statement
                 }
+                Stmt::For(f) => self.range(f)?,
                 Stmt::Expr(e) => self.atomic(&e.value)?,
                 _ => return Err("unsupported statement, expected assignment, if or return".into()),
             };

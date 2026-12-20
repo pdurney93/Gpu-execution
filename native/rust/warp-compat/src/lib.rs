@@ -2,6 +2,7 @@
 //! Optional Python import boundary. Only registered Rust kernels may execute.
 #![cfg(feature = "python")]
 #![forbid(unsafe_code)]
+mod api;
 use gpu_execution::{Buffer, Device, Target};
 use pyo3::{
     exceptions::{PyNotImplementedError, PyValueError},
@@ -83,6 +84,9 @@ struct DeviceInfo {
 }
 #[pymethods]
 impl DeviceInfo {
+    fn __eq__(&self, other: &Self) -> bool {
+        self.alias == other.alias
+    }
     fn __str__(&self) -> String {
         self.alias.clone()
     }
@@ -130,7 +134,8 @@ struct Array {
 impl Array {
     #[allow(dead_code)]
     fn check(&self, dims: &[usize]) -> PyResult<()> {
-        if self.dims != dims {
+        let prefix = dims.len() == 1 && self.dims.len() == 1 && self.dims[0] >= dims[0];
+        if !prefix && self.dims != dims {
             return Err(value_error(
                 "array shape does not match the launch dimensions",
             ));
@@ -250,6 +255,11 @@ impl Array {
     fn size(&self) -> usize {
         self.dims.iter().product()
     }
+    /// Identity only. Never expose a host address as a device pointer.
+    #[getter]
+    fn ptr(slf: PyRef<'_, Self>) -> (&'static str, usize) {
+        ("opaque-buffer", slf.as_ptr() as usize)
+    }
     fn __len__(&self) -> usize {
         self.dims[0]
     }
@@ -291,7 +301,7 @@ impl Array {
     }
     fn assign(&mut self, py: Python<'_>, src: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Ok(src) = src.extract::<PyRef<'_, Array>>() {
-            return copy(self, &src);
+            return copy(self, &src, 0, 0, None);
         }
         let new = Self::allocate(
             py,
@@ -325,22 +335,72 @@ fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
         None,
     )
 }
-#[pyfunction]
-fn copy(dest: &mut Array, src: &Array) -> PyResult<()> {
-    if src.dims != dest.dims {
-        return Err(value_error("copy shape mismatch"));
+#[pyfunction(signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
+fn copy(
+    dest: &mut Array,
+    src: &Array,
+    dest_offset: usize,
+    src_offset: usize,
+    count: Option<usize>,
+) -> PyResult<()> {
+    let n = count.unwrap_or(src.size());
+    if dest_offset > dest.size()
+        || src_offset > src.size()
+        || n > dest.size() - dest_offset
+        || n > src.size() - src_offset
+    {
+        return Err(value_error("copy range exceeds an array"));
+    }
+    fn transfer<T: gpu_execution::Element>(
+        dest: &mut Buffer<T>,
+        src: &Buffer<T>,
+        d: usize,
+        s: usize,
+        n: usize,
+    ) -> PyResult<()> {
+        let input = src.read().map_err(value_error)?;
+        if n == dest.len() {
+            return dest.write(&input[s..s + n]).map_err(value_error);
+        }
+        let mut output = dest.read().map_err(value_error)?;
+        output[d..d + n].copy_from_slice(&input[s..s + n]);
+        dest.write(&output).map_err(value_error)
     }
     match (&mut dest.storage, &src.storage) {
-        (Storage::F64(d), Storage::F64(s)) => d.write(&s.read().map_err(value_error)?),
-        (Storage::F32(d), Storage::F32(s)) => d.write(&s.read().map_err(value_error)?),
-        (Storage::I32(d), Storage::I32(s)) => d.write(&s.read().map_err(value_error)?),
-        (Storage::U32(d), Storage::U32(s)) => d.write(&s.read().map_err(value_error)?),
-        _ => return Err(value_error("copy dtype mismatch")),
+        (Storage::F64(d), Storage::F64(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::F32(d), Storage::F32(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::U32(d), Storage::U32(s)) => transfer(d, s, dest_offset, src_offset, n),
+        _ => Err(value_error("copy dtype mismatch")),
     }
-    .map_err(value_error)
 }
 
-#[pyclass]
+// One Warp array may bind both a read-only parameter and the output of
+// a scalar operation. Preserve the input before taking mutable borrows.
+#[allow(dead_code)]
+fn snapshot_aliases<'py>(
+    args: &[Bound<'py, PyAny>],
+    outputs: &[usize],
+) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    let mut bound = args.to_vec();
+    for &out in outputs {
+        for (i, value) in args.iter().enumerate() {
+            if i == out || !value.is(&args[out]) {
+                continue;
+            }
+            if outputs.contains(&i) {
+                return Err(value_error("two writable arguments alias"));
+            }
+            let src = value.extract::<PyRef<'_, Array>>()?;
+            let mut temp = zeros_like(value.py(), &src)?;
+            copy(&mut temp, &src, 0, 0, None)?;
+            bound[i] = Bound::new(value.py(), temp)?.into_any();
+        }
+    }
+    Ok(bound)
+}
+
+#[pyclass(dict)]
 struct Kernel {
     #[pyo3(get)]
     key: String,
@@ -356,7 +416,22 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
             .and_then(|m| m.call_method1("getsource", (function,)))
             .and_then(|s| s.extract())
             .map_err(|e| format!("cannot inspect source: {e}"))?;
-        let parsed = warp_import::audit_with(&code, option_env!("WARP_FLOAT"))?
+        let globals = function.getattr("__globals__").map_err(|e| e.to_string())?;
+        let constants = globals
+            .cast::<pyo3::types::PyDict>()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .filter_map(|(k, v)| {
+                let key = k.extract::<String>().ok()?;
+                if key.chars().any(|ch| ch.is_ascii_lowercase())
+                    || !v.is_exact_instance_of::<pyo3::types::PyInt>()
+                {
+                    return None;
+                }
+                Some((key, v.extract::<i32>().ok()?))
+            })
+            .collect();
+        let parsed = warp_import::audit_with_globals(&code, option_env!("WARP_FLOAT"), &constants)?
             .into_iter()
             .find(|k| k.name == key)
             .ok_or("expected @wp.kernel")?
@@ -444,6 +519,7 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    api::register(m)?;
     let np = m.py().import("numpy")?;
     for name in ["float64", "float32", "int32", "uint32"] {
         m.add(name, np.getattr(name)?)?;

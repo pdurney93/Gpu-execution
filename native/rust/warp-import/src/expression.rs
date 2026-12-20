@@ -33,7 +33,35 @@ impl Compiler<'_> {
             return Ok(format!("{lhs} {assignment} {rhs};"));
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
-        if self.params.contains(key) || self.indices.iter().any(|i| i == key) {
+        self.upper_bounds.remove(key);
+        if op.is_none() && ty == "i32" {
+            if let Expr::BinOp(b) = value {
+                if b.op == Op::Mult
+                    && ident(&b.left).is_some_and(|n| self.indices.iter().any(|i| i == n))
+                    && ident(&b.right)
+                        .and_then(|n| self.constants.get(n))
+                        .is_some_and(|&k| k > 0)
+                {
+                    self.upper_bounds.insert(key.to_owned(), String::new());
+                }
+            }
+            if let Expr::Call(c) = value {
+                if warp(&c.func) == Some("min") {
+                    if let Some(n) = c
+                        .args
+                        .iter()
+                        .filter_map(ident)
+                        .find(|&n| self.params.contains(n))
+                    {
+                        self.upper_bounds.insert(key.to_owned(), n.to_owned());
+                    }
+                }
+            }
+        }
+        if self.iterators.contains_key(key)
+            || self.params.contains(key)
+            || self.indices.iter().any(|i| i == key)
+        {
             return Err("cannot reassign a parameter or thread index".into());
         }
         if let Some(prev) = self.locals.insert(key.into(), ty) {
@@ -64,6 +92,12 @@ impl Compiler<'_> {
                             self.indexed.insert(name.to_owned());
                         }
                         if axis < self.indices.len() {
+                            if self.indices.len() == 1 {
+                                return Ok((
+                                    format!("(v_{}.len() as i32)", ident(&a.value).unwrap()),
+                                    "i32",
+                                ));
+                            }
                             return Ok((format!("len_{axis}"), "i32"));
                         }
                     }
@@ -73,6 +107,28 @@ impl Compiler<'_> {
         }
         let name = ident(&s.value).ok_or("expected an array name")?;
         let ty = *self.arrays.get(name).ok_or("unknown array")?;
+        if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if !write {
+                if let Some(count) = ident(&s.slice).and_then(|v| self.iterators.get(v)) {
+                    let index = ident(&s.slice).unwrap();
+                    if self
+                        .spans
+                        .insert(name.to_owned(), count.clone())
+                        .is_some_and(|n| n != *count)
+                    {
+                        return Err("multiple range bounds for one buffer".into());
+                    }
+                    self.indexed.insert(name.to_owned());
+                    return Ok((format!("v_{name}[v_{index} as usize]"), ty));
+                }
+            } else if matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
+            {
+                self.single = true;
+                self.indexed.insert(name.to_owned());
+                self.writes.insert(name.to_owned());
+                return Ok((format!("v_{name}[0]"), ty));
+            }
+        }
         if !write
             && self.ranks[name] == 1
             && matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
@@ -125,6 +181,11 @@ impl Compiler<'_> {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }
             Expr::Name(n) => {
+                if !self.locals.contains_key(n.id.as_str()) {
+                    if let Some(k) = self.constants.get(n.id.as_str()) {
+                        return Ok((format!("{k}i32"), "i32"));
+                    }
+                }
                 let ty = self
                     .locals
                     .get(n.id.as_str())
@@ -225,6 +286,15 @@ impl Compiler<'_> {
                     ));
                 }
                 match (warp(&c.func), c.args.as_slice()) {
+                    (Some("isfinite"), [x]) => {
+                        let (v, t) = self.expr(x)?;
+                        let max = match t {
+                            "f32" => "3.4028235e38f32",
+                            "f64" => "1.7976931348623157e308f64",
+                            _ => return Err("expected floating point argument".into()),
+                        };
+                        Ok((format!("(({v}).abs() <= {max})"), "bool"))
+                    }
                     (Some(method @ ("sqrt" | "abs")), [x]) => {
                         let (v, t) = self.expr(x)?;
                         if !t.starts_with('f') {
@@ -250,5 +320,54 @@ impl Compiler<'_> {
             }
             _ => Err("unsupported expression".into()),
         }
+    }
+}
+
+impl Compiler<'_> {
+    // Only loops with an upper bound traceable to an i32 argument can read
+    // arrays. The generated launcher checks that span before any work.
+    pub(super) fn range(&mut self, f: &ast::StmtFor) -> Result<String> {
+        let index = checked_name(ident(&f.target).ok_or("expected a range index")?)?;
+        if !f.orelse.is_empty() || self.locals.contains_key(index) || self.params.contains(index) {
+            return Err("range requires a new local index and no else block".into());
+        }
+        let Expr::Call(range) = &*f.iter else {
+            return Err("only for loops over range are supported".into());
+        };
+        if ident(&range.func) != Some("range") || !range.keywords.is_empty() {
+            return Err("expected range".into());
+        }
+        let (lo, upper) = match range.args.as_slice() {
+            [hi] => ("0i32".into(), hi),
+            [lo, hi] => {
+                let (arg, ty) = self.expr(lo)?;
+                if ty != "i32"
+                    || !matches!(lo,Expr::Name(n) if self.upper_bounds.contains_key(n.id.as_str()) || self.indices.iter().any(|i|i==n.id.as_str()))
+                {
+                    return Err("range start must be a nonnegative thread offset".into());
+                }
+                (arg, hi)
+            }
+            _ => return Err("expected a unit-stride range".into()),
+        };
+        let end = ident(upper).ok_or("expected bound variable")?;
+        let count = if self.params.contains(end) {
+            end.to_owned()
+        } else {
+            self.upper_bounds
+                .get(end)
+                .filter(|s| !s.is_empty())
+                .ok_or("expected count or min(offset, count)")?
+                .clone()
+        };
+        if self.locals.get(&count) != Some(&"i32") {
+            return Err("expected int32 range bound".into());
+        }
+        self.locals.insert(index.into(), "i32");
+        self.iterators.insert(index.into(), count);
+        let body = self.statements(&f.body)?;
+        self.locals.remove(index);
+        self.iterators.remove(index);
+        Ok(format!("for v_{index} in {lo}..v_{end} {{\n{body}}}"))
     }
 }

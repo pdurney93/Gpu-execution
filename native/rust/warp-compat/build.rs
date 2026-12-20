@@ -45,9 +45,15 @@ fn main() {
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
         let rank = kernel.rank;
         let count = kernel.arguments.len();
+        let outputs: Vec<_> = kernel
+            .arguments
+            .iter()
+            .enumerate()
+            .filter_map(|(i, a)| a.writable.then_some(i))
+            .collect();
         writeln!(
             dispatch,
-            "{id} => {{ validate_call(args, dims, {rank}, {count})?;"
+            "{id} => {{ validate_call(args, dims, {rank}, {count})?; let args=snapshot_aliases(args,&{outputs:?})?;"
         )
         .unwrap();
         let mut args = String::new();

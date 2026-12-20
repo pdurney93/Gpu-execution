@@ -8,8 +8,9 @@ use syn::{parse_macro_input, Error, FnArg, ItemFn, Pat, Type};
 
 #[proc_macro_attribute]
 pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
-    let exact = match attr.to_string().as_str() {
-        "" => false,
+    let option = attr.to_string();
+    let exact = match option.as_str() {
+        "" | "single" => false,
         "exact" => true,
         _ => {
             return Error::new(
@@ -20,12 +21,16 @@ pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
             .into()
         }
     };
-    expand(parse_macro_input!(input as ItemFn), exact)
-        .unwrap_or_else(Error::into_compile_error)
-        .into()
+    expand(
+        parse_macro_input!(input as ItemFn),
+        exact,
+        option == "single",
+    )
+    .unwrap_or_else(Error::into_compile_error)
+    .into()
 }
 
-fn expand(f: ItemFn, exact: bool) -> syn::Result<Tokens> {
+fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     let ItemFn {
         attrs,
         vis,
@@ -77,7 +82,16 @@ fn expand(f: ItemFn, exact: bool) -> syn::Result<Tokens> {
             let scalar = &slice.elem;
             let mutability = reference.mutability;
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
-            if p.attrs.iter().any(|a| a.path().is_ident("uniform")) {
+            if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
+                if mutability.is_some() {
+                    return Err(Error::new_spanned(ty, "span buffers must be read-only"));
+                }
+                let count = span.parse_args::<syn::Ident>()?;
+                checks.push(quote! {
+                    if #count < 0 {return Err("negative span".into());}
+                    #ident.check(__gpu_device, (#count as usize).max(__gpu_n),false,stringify!(#ident))?;
+                });
+            } else if p.attrs.iter().any(|a| a.path().is_ident("uniform")) {
                 if mutability.is_some() {
                     return Err(Error::new_spanned(ty, "uniform buffers must be read-only"));
                 }
@@ -181,6 +195,7 @@ fn expand(f: ItemFn, exact: bool) -> syn::Result<Tokens> {
         #vis fn #name(__gpu_device: &::gpu_execution::Device, __gpu_dim: #dim_type, #(#args),*) -> ::gpu_execution::Result<()> {
             let __gpu_shape = #shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
+            if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             #(#checks)*
             #accel
             #[allow(clippy::too_many_arguments)]
