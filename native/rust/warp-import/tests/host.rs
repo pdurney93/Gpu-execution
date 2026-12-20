@@ -125,6 +125,14 @@ def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     y[i]=wp.vec2f(-p[1],p[0])
 
 @wp.kernel
+def paths16(paths:wp.array(dtype=wp.uint16),codes:wp.array(dtype=wp.uint16),out:wp.array(dtype=int)):
+    i=wp.tid()
+    code=paths[i]^wp.uint16(32768)
+    codes[i]=code
+    if code!=wp.uint16(0):
+        out[i]=wp.int32(code)
+
+@wp.kernel
 def select_flag(flags:wp.array(dtype=wp.uint8),values:wp.array(dtype=wp.float64)):
     i=wp.tid()
     if flags[i] != wp.uint8(0):
@@ -865,6 +873,27 @@ rotated=wp.empty_like(pairs)
 wp.launch(rotate,2,inputs=[pairs,rotated])
 assert pairs.strides==(8,) and pairs.shape==(2,)
 np.testing.assert_array_equal(rotated.numpy(),[[-2.,1.],[-4.,3.]])
+if wp.get_device().supports_uint16:
+    raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
+    paths=wp.array(raw,dtype=wp.uint16)
+    codes16=wp.empty(7,dtype=wp.uint16)
+    decoded=wp.zeros(7,dtype=wp.int32)
+    wp.launch(paths16,7,inputs=[paths,codes16,decoded])
+    expected=raw^np.uint16(32768)
+    np.testing.assert_array_equal(codes16.numpy(),expected)
+    np.testing.assert_array_equal(decoded.numpy(),expected)
+    assert paths.strides==(2,) and paths.numpy().dtype==np.uint16
+    wp.copy(paths,wp.clone(codes16))
+    np.testing.assert_array_equal(paths.numpy(),expected)
+    paths.fill_(65001)
+    np.testing.assert_array_equal(paths.numpy(),np.full(7,65001,dtype=np.uint16))
+else:
+    try:
+        wp.zeros(7,dtype=wp.uint16)
+    except ValueError as failed:
+        assert "16-bit" in str(failed)
+    else:
+        raise AssertionError("unsupported uint16 storage accepted")
 if wp.get_device().supports_uint8:
     codes=np.array([0,127,1,255,2,0,5],np.uint8)
     flags=wp.array(codes,dtype=wp.uint8)

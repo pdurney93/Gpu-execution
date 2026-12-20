@@ -168,8 +168,8 @@ impl Compiler<'_> {
             );
         };
         let (mut rhs, ty) = self.expr(value)?;
-        if ty == "u8" {
-            return Err("byte atomics require a wider counter".into());
+        if matches!(ty, "u8" | "u16") {
+            return Err("8-bit and 16-bit atomics require a wider counter".into());
         }
         if warp(&c.func) == Some("atomic_sub") {
             if ty == "u32" {

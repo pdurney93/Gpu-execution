@@ -405,6 +405,7 @@ mod accelerated {
     device_ops!(i64, fill_i64, copy_i64);
     device_ops!(i32, fill_i32, copy_i32);
     device_ops!(u32, fill_u32, copy_u32);
+    device_ops!(u16, fill_u16, copy_u16);
     device_ops!(u8, fill_u8, copy_u8);
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]

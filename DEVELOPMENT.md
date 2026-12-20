@@ -1147,3 +1147,12 @@ solutions exactly. Maximum absolute dense matrix residual was 8.89e-16
 (rounded up). Both rejected 24 malformed launches including invalid
 signed indices, overwritten maps and short coefficient buffers. The
 separate CUDA KINSOL bridge remains outside this result.
+
+### Native unsigned 16-bit arguments
+
+Warp uint16 arrays and scalars retain their two-byte representation.
+CubeCL must advertise both unsigned 16-bit arithmetic and storage for
+an accelerator launch. Device descriptors expose supports_uint16.
+The extension test used seven odd-length entries including 32768 and
+65535 on Rust CPU and lavapipe, with bitwise operations, casts, copies,
+fill and NumPy stride checks. Narrow atomic reductions remain rejected.
