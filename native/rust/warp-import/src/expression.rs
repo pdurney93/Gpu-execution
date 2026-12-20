@@ -314,6 +314,13 @@ impl Compiler<'_> {
             }
             return Ok((format!("v_{name}[{offset} as usize]"), ty));
         }
+        if !write && self.ranks[name] == 1 && self.peer_access(name, &s.slice)? {
+            let (value, ty_index) = self.expr(&s.slice)?;
+            if ty_index != "i32" {
+                return Err("expected 32-bit peer index".into());
+            }
+            return Ok((format!("v_{name}[({value}) as usize]"), ty));
+        }
         if self.sweeps.active.is_some() && self.line_access(name, &s.slice, write)? {
             let mut offset = String::new();
             for (axis, item) in items(&s.slice).iter().enumerate() {
@@ -441,7 +448,7 @@ impl Compiler<'_> {
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
         }
-        if axes.len() > 1 && self.uses_split(axes) {
+        if axes.len() > 1 && self.uses_record_coordinates(axes) {
             let offset = self.grid_offset(name, &s.slice, write)?;
             return Ok((format!("v_{name}[({offset}) as usize]"), ty));
         }
@@ -1021,17 +1028,21 @@ impl Compiler<'_> {
             None
         };
         let prior_band = std::mem::replace(&mut self.bands.active, band);
-        let top = self.loop_depth == 0;
+        let top = self.loop_depth == 0 && self.depth == 0;
         if top && step.is_none() {
-            self.sweeps.active = self.sweep(index, bounds, &f.body);
+            self.sweeps.start(self.sweep(index, bounds, &f.body));
         }
+        let peer = self.peer_loop(index, bounds, &f.body);
+        let previous_peer = std::mem::replace(&mut self.sweeps.peer, peer);
         let scope = self.orientation_scope(index, &f.body);
         let prior_orientation = std::mem::replace(&mut self.orientation.active, scope);
         let body = self.loop_body(&f.body)?;
         self.orientation.active = prior_orientation;
         if top {
             self.sweeps.active = None;
+            self.sweeps.coordinates = None;
         }
+        self.sweeps.peer = previous_peer;
         self.bands.active = prior_band;
         self.active_region = prior;
         if let Some((key, _, _)) = segment {

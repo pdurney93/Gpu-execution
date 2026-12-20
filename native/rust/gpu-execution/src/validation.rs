@@ -116,19 +116,23 @@ fn edges(
     n: u32,
     limit: u32,
     width: u32,
+    #[comptime] optional: bool,
 ) {
     let i = ABSOLUTE_POS;
     if i < n as usize {
         let row = rows[i] as u32;
         if row < limit {
             for col in 0u32..width {
-                let next = adjacent[(row * width + col) as usize] as u32;
-                if next >= limit {
-                    report[0].fetch_max(4294967295u32);
-                } else if row != next {
-                    let mask = 1u32 << (next % 32u32);
-                    if bits[(next / 32u32) as usize] & mask != 0u32 {
-                        report[0].fetch_max(4294967293u32);
+                let link = adjacent[(row * width + col) as usize];
+                if !optional || link >= 0i32 {
+                    let next = link as u32;
+                    if next >= limit {
+                        report[0].fetch_max(4294967295u32);
+                    } else if row != next {
+                        let mask = 1u32 << (next % 32u32);
+                        if bits[(next / 32u32) as usize] & mask != 0u32 {
+                            report[0].fetch_max(4294967293u32);
+                        }
                     }
                 }
             }
@@ -174,8 +178,9 @@ pub(super) fn independent(
     limit: usize,
     links: &Buffer<i32>,
     width: usize,
+    optional: bool,
 ) -> Result<usize> {
-    inspect(rows, n, limit, true, false, Some((links, width)))
+    inspect(rows, n, limit, true, false, Some((links, width, optional)))
 }
 fn inspect(
     rows: &Buffer<i32>,
@@ -183,7 +188,7 @@ fn inspect(
     limit: usize,
     unique: bool,
     signed: bool,
-    adjacency: Option<(&Buffer<i32>, usize)>,
+    adjacency: Option<(&Buffer<i32>, usize, bool)>,
 ) -> Result<usize> {
     if n == 0 {
         return Ok(0);
@@ -209,7 +214,7 @@ fn inspect(
         unique,
         signed,
     );
-    if let Some((adj, width)) = adjacency {
+    if let Some((adj, width, optional)) = adjacency {
         edges::launch(
             &gpu.client,
             count(n),
@@ -221,6 +226,7 @@ fn inspect(
             n as u32,
             limit as u32,
             width as u32,
+            optional,
         );
         dispatched(d, 2, 2);
     } else {

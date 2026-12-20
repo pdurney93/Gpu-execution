@@ -102,6 +102,15 @@ fn validate_large_map(d: &Device) -> Result<()> {
     assert!(selected.validate_independent(d, 2, 4, &links).is_err());
     links.write(&[0, 1, 0, 2, 1, 3, 2, 3])?;
     selected.validate_independent(d, 2, 4, &links)?;
+    links.write(&[-1, 1, 0, 2, 1, -1, 2, 3])?;
+    selected.validate_line_links(d, 2, 4, &links, true)?;
+    let warm = d.stats();
+    selected.validate_line_links(d, 2, 4, &links, true)?;
+    assert_eq!(warm.d2h_bytes, d.stats().d2h_bytes);
+    assert!(selected.validate_independent(d, 2, 4, &links).is_err());
+    links.write(&[-1, 2, 0, 2, 1, -1, 2, 3])?;
+    assert!(selected.validate_line_links(d, 2, 4, &links, true).is_err());
+    links.write(&[0, 1, 0, 2, 1, 3, 2, 3])?;
     selected.write(&[1, 2])?;
     assert!(selected.validate_independent(d, 2, 4, &links).is_err());
     selected.write(&[1, 1])?;

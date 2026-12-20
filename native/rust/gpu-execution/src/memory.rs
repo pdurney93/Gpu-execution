@@ -488,6 +488,7 @@ pub(super) struct IndexValidation {
 
 struct Independent {
     links: Arc<()>,
+    optional: bool,
     width: usize,
     count: usize,
     limit: usize,
@@ -568,11 +569,27 @@ impl Buffer<i32> {
         limit: usize,
         links: &Self,
     ) -> Result<()> {
+        self.validate_line_links(device, count, limit, links, false)
+    }
+    /// Negative neighbours are sentinels only in code with a dominating
+    /// nonnegative guard. That distinction is part of the cache key.
+    #[doc(hidden)]
+    pub fn validate_line_links(
+        &self,
+        device: &Device,
+        count: usize,
+        limit: usize,
+        links: &Self,
+        optional: bool,
+    ) -> Result<()> {
         self.check(device, count, false, "row indices")?;
         links.check(device, 0, false, "adjacency")?;
         let shape = links.dimensions(2, &[])?;
         let width = shape[1];
-        if width == 0 || shape[0] < limit || limit > i32::MAX as usize || std::ptr::eq(self, links)
+        if (width == 0 && !optional)
+            || shape[0] < limit
+            || limit > i32::MAX as usize
+            || std::ptr::eq(self, links)
         {
             return Err("invalid adjacency dimensions".into());
         }
@@ -589,7 +606,8 @@ impl Buffer<i32> {
             return Err("map cache unavailable".into());
         };
         if let Some(proof) = &cache.independent {
-            if proof.width == width
+            if proof.optional == optional
+                && proof.width == width
                 && proof.count == count
                 && proof.limit == limit
                 && Arc::ptr_eq(&proof.links, &token)
@@ -610,6 +628,9 @@ impl Buffer<i32> {
             for &row in &self.host()[..count] {
                 let start = row as usize * width;
                 for &next in &links.host()[start..start + width] {
+                    if optional && next < 0 {
+                        continue;
+                    }
                     if next as usize >= limit || (next != row && selected[next as usize]) {
                         return Err("invalid edge or in-place read from another writer".into());
                     }
@@ -619,7 +640,7 @@ impl Buffer<i32> {
         } else {
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             {
-                super::validation::independent(self, count, limit, links, width)?
+                super::validation::independent(self, count, limit, links, width, optional)?
             }
             #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
             {
@@ -629,6 +650,7 @@ impl Buffer<i32> {
         cache.rows = Some((count, end, true));
         cache.independent = Some(Independent {
             links: token,
+            optional,
             count,
             width,
             limit,

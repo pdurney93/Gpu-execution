@@ -27,6 +27,32 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
+@wp.struct
+class BlockView:
+    links:wp.array2d(dtype=int)
+    coefficients:wp.array2d(dtype=wp.vec2d)
+    width:int
+    height:int
+    values:wp.array(dtype=wp.float64)
+@wp.func
+def sum_peers(block:BlockView,col:int,layer:int,x:wp.array(dtype=wp.float64)):
+    total=wp.float64(0)
+    for edge in range(block.links.shape[1]):
+        other=block.links[col,edge]
+        if other>=0:
+            total+=x[layer*block.width+other]
+    return total
+@wp.kernel
+def selected_columns(cols:wp.array(dtype=int),block:BlockView):
+    col=cols[wp.tid()]
+    for z in range(block.height):
+        row=z*block.width+col
+        extra=sum_peers(block,col,z,block.values)
+        block.values[row]+=block.coefficients[col,z][0]*extra
+    for k in range(1,block.height):
+        z=block.height-1-k
+        row=z*block.width+col
+        block.values[row]+=block.coefficients[col,z][1]*block.values[row+block.width]
 @wp.kernel
 def transpose_chunks(data:wp.array2d(dtype=int),stride:int,out:wp.array3d(dtype=int)):
     i=wp.tid()
@@ -1148,6 +1174,43 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+blockview=BlockView()
+blockview.width=7
+blockview.height=5
+neighbours=np.array([[-1,1],[0,2],[1,3],[2,4],[3,5],[4,6],[5,-1]],np.int32)
+blockview.links=wp.array(neighbours,dtype=wp.int32)
+coefficients=np.ones((7,5,2),np.float64)
+coefficients[:,:,1]=.5
+blockview.coefficients=wp.array(coefficients,dtype=wp.vec2d)
+reference_values=np.arange(35,dtype=np.float64)
+blockview.values=wp.array(reference_values.copy(),dtype=wp.float64)
+even_columns=wp.array([6,2,4,0],dtype=wp.int32)
+wp.launch(selected_columns,4,inputs=[even_columns,blockview])
+for col_id in [6,2,4,0]:
+    for layer_id in range(5):
+        for adjacent in neighbours[col_id]:
+            if adjacent>=0:
+                reference_values[7*layer_id+col_id]+=reference_values[7*layer_id+adjacent]
+    for layer_id in [3,2,1,0]:
+        reference_values[7*layer_id+col_id]+=.5*reference_values[7*layer_id+col_id+7]
+np.testing.assert_array_equal(blockview.values.numpy(),reference_values)
+for invalid in [[2,3],[6,7],[4,4],[1,-2]]:
+    try:
+        wp.launch(selected_columns,2,inputs=[wp.array(invalid,dtype=wp.int32),blockview])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid column selection")
+    np.testing.assert_array_equal(blockview.values.numpy(),reference_values)
+neighbours[6,0]=2
+wp.copy(blockview.links,wp.array(neighbours,dtype=wp.int32))
+try:
+    wp.launch(selected_columns,4,inputs=[even_columns,blockview])
+except ValueError:
+    pass
+else:
+    raise AssertionError("stale proof on a changed line table")
+np.testing.assert_array_equal(blockview.values.numpy(),reference_values)
 rows_split=np.arange(33,dtype=np.int32).reshape((11,3))
 input_split=wp.array(rows_split,dtype=wp.int32)
 output_split=wp.zeros((4,3,3),dtype=wp.int32)

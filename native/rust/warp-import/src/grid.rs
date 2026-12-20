@@ -112,13 +112,15 @@ impl Compiler<'_> {
             .insert(col.into(), Axis::Remainder(width.clone()));
         self.grid_ranges.insert(layer.into(), Axis::Quotient(width));
     }
-    pub(super) fn uses_split(&self, axes: &[Expr]) -> bool {
+    pub(super) fn uses_record_coordinates(&self, axes: &[Expr]) -> bool {
         for e in axes {
             if let Some(name) = ident(e) {
-                if matches!(
-                    self.grid_ranges.get(name),
-                    Some(Axis::Remainder(_) | Axis::Quotient(_))
-                ) {
+                if self.sweeps.coordinate(name).is_some()
+                    || matches!(
+                        self.grid_ranges.get(name),
+                        Some(Axis::Remainder(_) | Axis::Quotient(_))
+                    )
+                {
                     return true;
                 }
             }
@@ -131,6 +133,9 @@ impl Compiler<'_> {
                 if name == key {
                     return Some(Axis::Worker(axis));
                 }
+            }
+            if let Some(axis) = self.sweeps.coordinate(key) {
+                return Some(axis);
             }
             if let Some(width) = self.fixed.get(key) {
                 return Some(Axis::Fixed(*width));
@@ -199,16 +204,14 @@ impl Compiler<'_> {
                     }
                 }
                 match bound {
-                    Axis::Remainder(id) => {
-                        if remainder.replace((axis, id)).is_some() {
-                            return Err("repeated remainder axis".into());
-                        }
+                    Axis::Remainder(_) if remainder.is_some() => {
+                        return Err("repeated remainder axis".into())
                     }
-                    Axis::Quotient(id) => {
-                        if quotient.replace((axis, id)).is_some() {
-                            return Err("repeated quotient axis".into());
-                        }
+                    Axis::Quotient(_) if quotient.is_some() => {
+                        return Err("repeated quotient axis".into())
                     }
+                    Axis::Remainder(id) => remainder = Some((axis, id)),
+                    Axis::Quotient(id) => quotient = Some((axis, id)),
                     _ => {}
                 }
                 extents.push(bound.extent());

@@ -331,6 +331,7 @@ impl<'a> Compiler<'a> {
     // accumulated set across nested calls, but use fresh lexical scopes.
     fn swap_access(&mut self, other: &mut Self) {
         macro_rules! exchange {($($field:ident),+)=>{$(std::mem::swap(&mut self.$field,&mut other.$field);)+};}
+        self.sweeps.exchange(&mut other.sweeps);
         exchange!(
             arrays,
             ranks,
@@ -590,6 +591,7 @@ impl<'a> Compiler<'a> {
         for axis in 0..self.indices.len() {
             inner.indices.push(format!("__gpu_axis_{axis}"));
         }
+        let mut coordinate_args = HashMap::new();
         for (arg, &i) in f.args.args.iter().zip(&positions) {
             let input = &inputs[i];
             let key = checked_name(&arg.def.arg)?;
@@ -616,6 +618,9 @@ impl<'a> Compiler<'a> {
                         continue;
                     }
                     if let Some(id) = ident(actual) {
+                        if *ty == "i32" && self.sweeps.coordinate(id).is_some() {
+                            coordinate_args.insert(id.into(), key.into());
+                        }
                         if let Some((local, map)) = &self.row {
                             if id == local {
                                 inner.row = Some((key.into(), map.clone()));
@@ -685,6 +690,7 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        inner.sweeps.coordinates = self.sweeps.forward(&coordinate_args);
         self.swap_access(&mut inner);
         let statements = without_doc(&f.body);
         inner.lookup_pattern(statements);

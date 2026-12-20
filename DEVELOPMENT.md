@@ -1294,3 +1294,19 @@ tests and all 41 active importer tests passed.
 39 of 46 traced column kernels translate in standard mode. Replaying
 the first assembly and freeze launches from the saturated and unsaturated
 cases gave exact matches on all four snapshots on both CPU and Mesa.
+
+### Parallel line updates from selected columns
+
+The sweep proof now accepts an immutable list of selected columns and
+a local descending layer. It follows layer and column arguments through
+helpers. A peer read requires a dominating nonnegative test and a checked
+adjacency table. Device-side validation rejects a duplicate writer or a
+read of a different selected column. The cache distinguishes optional
+links from mandatory links, even on the same buffers.
+
+Both backends matched the original saturated and unsaturated relaxation
+launches exactly. A separate five-layer, seven-column replay also matched
+Warp CPU on all 35 values. Both backends rejected five invalid selections
+or changed links before mutation. All 42 importer tests, CPU and Mesa
+memory tests and strict Clippy checks passed. The ten-module build now
+contains 72 of 102 definitions, including 40 of the 46 traced kernels.

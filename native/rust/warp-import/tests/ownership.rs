@@ -411,3 +411,50 @@ def update(out:wp.array2d(dtype=wp.vec2d)):
         assert!(translate(&invalid, "update").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn in_place_column_relaxation_requires_stable_ids_and_guarded_edges() {
+    let source = r#"import warp as wp
+@wp.struct
+class BlockView:
+    links:wp.array2d(dtype=int)
+    coefficients:wp.array2d(dtype=wp.vec2d)
+    width:int
+    height:int
+    values:wp.array(dtype=wp.float64)
+@wp.func
+def sum_peers(block:BlockView,col:int,layer:int,x:wp.array(dtype=wp.float64)):
+    total=wp.float64(0)
+    for edge in range(block.links.shape[1]):
+        other=block.links[col,edge]
+        if other>=0:
+            total+=x[layer*block.width+other]
+    return total
+@wp.kernel
+def selected_columns(cols:wp.array(dtype=int),block:BlockView):
+    col=cols[wp.tid()]
+    for z in range(block.height):
+        row=z*block.width+col
+        extra=sum_peers(block,col,z,block.values)
+        block.values[row]+=block.coefficients[col,z][0]*extra
+    for k in range(1,block.height):
+        z=block.height-1-k
+        row=z*block.width+col
+        block.values[row]+=block.coefficients[col,z][1]*block.values[row+block.width]
+"#;
+    let t = translate(source, "selected_columns").unwrap();
+    assert!(t.rust.contains("#[selected_lines("));
+    assert!(t.rust.contains("#[line_links("));
+    for bad in [
+        source.replace("if other>=0:", "if other>=-1:"),
+        source.replace("if other>=0:", "other+=1\n        if other>=0:"),
+        source.replace("block.links[col,edge]", "block.links[col+1,edge]"),
+        source.replace("layer*block.width+other", "layer*block.width+other+1"),
+        source.replace("block.height-1-k", "block.height-k"),
+        source.replace("        extra=", "        col+=2\n        extra="),
+        source.replace("1,block.height", "0,block.height"),
+        format!("{source}    cols[wp.tid()]=0\n"),
+    ] {
+        assert!(translate(&bad, "selected_columns").is_err(), "{bad}");
+    }
+}

@@ -1428,6 +1428,7 @@ impl Compiler<'_> {
                 if arg.width == 1 && !arg.writable && self.grids.contains_key(&arg.name) {
                     checks.push_str(&self.record_policy(&arg.name)?);
                 }
+                checks.push_str(&self.selection_checks(&arg.name)?);
                 checks.push_str(&self.gather_checks(&arg.name)?);
                 checks.push_str(&self.orientation_checks(&arg.name)?);
                 if let Some(n) = self.lane_limits.remove(&arg.name) {
@@ -1459,6 +1460,9 @@ impl Compiler<'_> {
                 signature.push(format!("{checks}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
+        }
+        if !self.sweeps.selections.is_empty() {
+            return Err("line selection cannot be validated on this mapping".into());
         }
         if !self.lane_limits.is_empty() {
             return Err("vector selector cannot be validated on this mapping".into());

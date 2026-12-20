@@ -345,6 +345,39 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         #map.validate_magnitudes(__gpu_device,#ident.len()/#width)?;
                     });
                 }
+                if attr.path().is_ident("selected_lines") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 2 || mutability.is_some() || indices.len() != 1 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "a line selection needs an immutable map and two dimensions",
+                        ));
+                    }
+                    let (stride, height) = (&parts[0], &parts[1]);
+                    checks.push(quote! {{
+                        if #stride<=0 || #height<=0 || #stride.checked_mul(#height).is_none() {
+                            return Err("invalid selected line shape".into());
+                        }
+                        #ident.validate_indices(__gpu_device,__gpu_n,#stride as usize,true)?;
+                    }});
+                }
+                if attr.path().is_ident("line_links") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 3 || indices.len() != 1 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected selected columns, neighbour IDs and stride",
+                        ));
+                    }
+                    let (map, adj, stride) = (&parts[0], &parts[1], &parts[2]);
+                    checks.push(quote! {
+                        #map.validate_line_links(__gpu_device,__gpu_n,#stride as usize,#adj,true)?;
+                    });
+                }
                 if attr.path().is_ident("sweep") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
