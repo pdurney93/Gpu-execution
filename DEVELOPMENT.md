@@ -1001,3 +1001,21 @@ capacity errors, INT32 overflow, negative lengths, empty input, all-zero
 masks and partial groups. The scan read four bytes on lavapipe. A second
 scan of the same length reused all temporary storage. The native atomic
 path also checks the starting count. No inter-workgroup spinlocks.
+
+### Stable converted append after 6bb82ca
+
+The importer recognizes a single unit ticket immediately consumed by a
+scalar or vector store, including a shared count at the front of an inline
+list. Syntax-tree use counts exclude any observable ticket or other counter
+use. Shape queries are immutable. An invocation emits a flag and payload.
+Parallel block prefix offsets then place records in input order. Existing
+count and other output slots survive, including on capacity errors. Extra
+outputs are staged until capacity validation. An empty optional counter
+permits zero reservations only.
+
+The CPU and lavapipe Python extension passed both forms, including a
+side-output rollback after an inline list overflow. Eight unsafe variants
+were rejected by standard compilation. Native tests included 100,003
+two-column FP64 records. FloodWarp donor_budget now translates in
+standard mode. The ordered implementation remains available for other
+cases. These are functional checks, with no physical GPU measurement.

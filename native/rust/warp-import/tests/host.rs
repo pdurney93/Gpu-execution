@@ -269,7 +269,7 @@ for inputs in [[pair,pair,none,1,sums],[pair,none,none,2,sums],[none,none,none,2
 np.testing.assert_array_equal(sums.numpy(),[1,0,7])
 wp.launch(choose_schedule,2,inputs=[none,none,pair,2,sums])
 np.testing.assert_array_equal(sums.numpy(),[8,1,7])
-assert collect_nonnegative.execution_mode=="ordered"
+assert collect_nonnegative.execution_mode=="standard"
 assert reservations.execution_mode=="ordered"
 assert norm.execution_mode=="standard"
 keys=wp.array([1,0,-1,1,0,2,0,2],dtype=wp.int32)
@@ -288,9 +288,32 @@ counter.zero_()
 try:
     wp.launch(collect_nonnegative,8,inputs=[keys,counter,wp.empty(6,dtype=wp.vec2i)])
 except ValueError as error:
-    assert "ordered atomic index" in str(error)
+    assert "append capacity" in str(error),error
 else:
     raise AssertionError("unguarded append")
+assert int(counter.numpy()[0])==0
+@wp.kernel
+def inline_list(keys:wp.array(dtype=int),tiles:wp.array(dtype=int),side:wp.array(dtype=int)):
+    i=wp.tid()
+    side[i]=keys[i]*3
+    if keys[i]>0:
+        slot=wp.atomic_add(tiles,0,1)
+        tiles[slot+1]=i
+assert inline_list.execution_mode=="standard"
+tiles=wp.array([1,11,-1,-1,-1,-1,-1],dtype=wp.int32)
+side=wp.zeros(8,dtype=wp.int32)
+wp.launch(inline_list,8,inputs=[keys,tiles,side])
+np.testing.assert_array_equal(tiles.numpy(),[5,11,0,3,5,7,-1])
+np.testing.assert_array_equal(side.numpy(),keys.numpy()*3)
+side.zero_()
+try:
+    wp.launch(inline_list,8,inputs=[keys,tiles,side])
+except ValueError as error:
+    assert "append capacity" in str(error),error
+else:
+    raise AssertionError("inline list overflow")
+np.testing.assert_array_equal(tiles.numpy(),[5,11,0,3,5,7,-1])
+np.testing.assert_array_equal(side.numpy(),np.zeros(8))
 states=wp.array([10,4,-2],dtype=wp.int32)
 positions=wp.zeros(8,dtype=wp.int32)
 wp.launch(reservations,8,inputs=[keys,states,positions])

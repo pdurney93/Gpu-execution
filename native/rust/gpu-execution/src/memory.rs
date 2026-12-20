@@ -229,6 +229,14 @@ impl<T: Element> Buffer<T> {
         }
         Ok(())
     }
+    /// A temporary copy with the same shape, for transactional launches.
+    #[doc(hidden)]
+    pub fn scratch_copy(&self) -> Result<Self> {
+        let mut staged = self.device().scratch_empty(self.len)?;
+        staged.shape.clone_from(&self.shape);
+        staged.copy_from(self, 0, 0, self.len)?;
+        Ok(staged)
+    }
     /// Same-session copy. Out-of-range requests fail before dispatch.
     pub fn copy_from(
         &mut self,

@@ -2,7 +2,17 @@
 //! Hierarchical INT32 scans and reservations. Each lane handles at most
 //! 32 values. Inter-dispatch ordering replaces inter-group synchronization.
 //! Validate the root total before publishing any externally visible writes.
-use crate::{kernel, Buffer, Result};
+use crate::{kernel, Buffer, Element, Result};
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub trait Record: Element + cubecl::prelude::Numeric {}
+#[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+pub trait Record: Element {}
+impl Record for i32 {}
+impl Record for i64 {}
+impl Record for u32 {}
+impl Record for f64 {}
+impl Record for f32 {}
+impl Record for u8 {}
 const BLOCK: usize = 32;
 
 #[kernel]
@@ -119,6 +129,79 @@ impl Buffer<i32> {
         Ok(end)
     }
 
+    /// Compact fixed-width records in input order. Unselected payloads
+    /// need not be initialized. Validate the capacity before writing.
+    pub fn compact_records<T: Record>(
+        &self,
+        records: &Buffer<T>,
+        out: &mut Buffer<T>,
+        base: i32,
+        width: usize,
+    ) -> Result<i32> {
+        let d = self.device();
+        out.check(d, 0, false, "record destination")?;
+        if !(1..=16).contains(&width) || !out.len().is_multiple_of(width) {
+            return Err("invalid compact record width".into());
+        }
+        records.check(
+            d,
+            self.len()
+                .checked_mul(width)
+                .ok_or("record length overflow")?,
+            true,
+            "record payload",
+        )?;
+        if base < 0 || base as usize > out.len() / width {
+            return Err("invalid initial append count".into());
+        }
+        if self.is_empty() {
+            return Ok(base);
+        }
+        let (starts, end) = offsets(self, base, true)?;
+        if end as usize > out.len() / width {
+            return Err("append capacity exceeded".into());
+        }
+        if end == base {
+            return Ok(end);
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(gpu) = d.accelerator() {
+            d.require(false, 4)?;
+            out.invalidate();
+            accelerated::records(gpu, self, &starts, records, out, width);
+            d.submitted();
+            return Ok(end);
+        }
+        let _ = starts;
+        let dst = out.host_mut();
+        let mut at = base as usize * width;
+        for (selected, row) in self.host().iter().zip(records.host().chunks_exact(width)) {
+            if *selected != 0 {
+                dst[at..at + width].copy_from_slice(row);
+                at += width;
+            }
+        }
+        Ok(end)
+    }
+
+    /// Fetch the header of a resident count or an inline list. Only one
+    /// scalar is transferred even if the list has millions of slots.
+    pub fn read_count(&self) -> Result<i32> {
+        if self.len() == 1 {
+            return Ok(self.read()?[0]);
+        }
+        let mut head = self.device().scratch_empty(1)?;
+        head.copy_from(self, 0, 0, 1)?;
+        Ok(head.read()?[0])
+    }
+    pub fn write_count(&mut self, count: i32) -> Result<()> {
+        if self.len() == 1 {
+            return self.fill(count);
+        }
+        let head = self.device().scratch(1, count)?;
+        self.copy_from(&head, 0, 0, 1)
+    }
+
     /// Atomically reserve a non-negative number of slots per input.
     /// Each prior value names a disjoint interval of the requested length.
     /// Accelerator scheduling is unspecified. Use exclusive_scan for stability.
@@ -198,6 +281,53 @@ mod accelerated {
             starts.arg(),
             out.arg(),
             input.len() as u32,
+        );
+    }
+
+    #[allow(clippy::collapsible_if)]
+    #[cube(launch)]
+    fn scatter_records<T: Numeric>(
+        flags: &[i32],
+        starts: &[i32],
+        values: &[T],
+        out: &mut [T],
+        n: u32,
+        width: u32,
+    ) {
+        let i = ABSOLUTE_POS;
+        if i < starts.len() {
+            let mut k = starts[i] as usize * width as usize;
+            for j in 0..32 {
+                let row = i * 32usize + j as usize;
+                if row < n as usize {
+                    if flags[row] != 0i32 {
+                        for col in 0u32..width {
+                            out[k] = values[row * width as usize + col as usize];
+                            k += 1usize;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn records<T: super::Record>(
+        gpu: &Accelerator,
+        input: &Buffer<i32>,
+        starts: &Buffer<i32>,
+        values: &Buffer<T>,
+        out: &Buffer<T>,
+        width: usize,
+    ) {
+        scatter_records::launch::<T>(
+            &gpu.client,
+            count(starts.len()),
+            CubeDim::new_1d(LANES),
+            input.arg(),
+            starts.arg(),
+            values.arg(),
+            out.arg(),
+            input.len() as u32,
+            width as u32,
         );
     }
 

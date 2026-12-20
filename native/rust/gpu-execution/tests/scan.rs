@@ -65,6 +65,27 @@ fn exercise(d: &Device) -> Result<()> {
         assert_eq!(counter.read()?, [1]);
         assert_eq!(unchanged.read()?, [91, 92]);
     }
+    let mut payload = Vec::new();
+    let mut packed = vec![-2.0, -2.0];
+    for (i, flag) in sizes.iter().enumerate() {
+        let record = [i as f64, -(i as f64)];
+        payload.extend(record);
+        if *flag != 0 {
+            packed.extend(record);
+        }
+    }
+    let items = d.upload(&payload)?;
+    let mut list = d.upload(&vec![-2.0; packed.len()])?;
+    let end = x.compact_records(&items, &mut list, 1, 2)?;
+    assert_eq!(end as usize * 2, packed.len());
+    assert_eq!(list.read()?, packed);
+    assert!(x.compact_records(&items, &mut list, 2, 2).is_err());
+    assert!(x.compact_records(&items, &mut list, 0, 3).is_err());
+    assert_eq!(list.read()?, packed);
+    let mut header = d.upload(&[7, 8, 9])?;
+    assert_eq!(header.read_count()?, 7);
+    header.write_count(11)?;
+    assert_eq!(header.read()?, [11, 8, 9]);
     let mut short = d.upload(&[42])?;
     counter.write(&[9])?;
     let one = d.upload(&[1])?;

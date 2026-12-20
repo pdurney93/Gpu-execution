@@ -258,3 +258,36 @@ def smooth(x:wp.array(dtype=int),adj:wp.array2d(dtype=int),ids:wp.array(dtype=in
     }
     assert!(translate(&source.replace("adj[i,0]", "adj[i+1,0]"), "smooth").is_err());
 }
+
+#[test]
+fn compaction_requires_an_exclusive_pair_and_single_ticket() {
+    let source = r#"import warp as wp
+@wp.kernel
+def compact(ids:wp.array(dtype=int), count:wp.array(dtype=int), items:wp.array(dtype=int), side:wp.array(dtype=int)):
+    i=wp.tid()
+    if count.shape[0]>0 and ids[i]>=0:
+        slot=wp.atomic_add(count,0,1)
+        items[slot]=ids[i]
+        side[i]=ids[i]
+"#;
+    let t = translate(source, "compact").unwrap();
+    assert!(!t.ordered && !t.single);
+    assert!(t.rust.contains("compact_records"));
+    for change in [
+        "side[i]=slot",
+        "side[i]=count[0]",
+        "side[i]=items[i]",
+        "items[i]=i",
+        "index=wp.atomic_add(count,0,1)\n        items[index]=i",
+    ] {
+        let invalid = source.replace("side[i]=ids[i]", change);
+        assert!(translate(&invalid, "compact").is_err(), "{change}");
+    }
+    for invalid in [
+        source.replace("count,0,1", "count,0,2"),
+        source.replace("items[slot]", "items[slot+1]"),
+        source.replace("if count.shape[0]>0 and ids[i]>=0:", "for j in range(2):"),
+    ] {
+        assert!(translate(&invalid, "compact").is_err(), "{invalid}");
+    }
+}

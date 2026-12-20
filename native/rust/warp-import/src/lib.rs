@@ -9,6 +9,7 @@ use rustpython_parser::{
 use std::collections::{HashMap, HashSet};
 mod bands;
 mod bins;
+mod compaction;
 pub mod discovery;
 mod expression;
 mod flow;
@@ -504,6 +505,7 @@ struct Compiler<'a> {
     ordered: bool,
     ordered_targets: HashSet<String>,
     ordered_checked: bool,
+    append_plan: Option<compaction::Append>,
     checked_single: bool,
     extra_rows: HashMap<String, String>,
     extended: HashMap<String, String>,
@@ -918,6 +920,18 @@ impl Compiler<'_> {
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
         }
+        if let Some(plan) = &self.append_plan {
+            if rank != 1
+                || self.single
+                || self.tile_width.is_some()
+                || self.grouped.is_some()
+                || self.combine.is_some()
+                || !self.reductions.is_empty()
+            {
+                return Err("stable append requires a one-dimensional independent launch".into());
+            }
+            plan.validate(f)?;
+        }
         let fixed_tile = if let Some(plan) = &self.combine {
             signature.push(format!(
                 "#[tile_width] #[literal({})] combine_width:i32",
@@ -942,6 +956,11 @@ impl Compiler<'_> {
                 }
                 arg.layout = Layout::Optional;
                 signature.push(format!("#[empty] v_{}: &[i32]", arg.name));
+                continue;
+            }
+            if matches!(&self.append_plan,Some(plan) if plan.owns(&arg.name)) {
+                arg.layout = Layout::Shaped { rank: 1 };
+                signature.push(format!("#[independent(1)] v_{}:&[{}]", arg.name, arg.ty));
                 continue;
             }
             if let Some(combine) = &self.combine {
@@ -1335,7 +1354,10 @@ impl Compiler<'_> {
             name = format!("__checked_{name}");
         }
         let wrapper = !self.reductions.is_empty();
-        let kernel_name = if !wrapper {
+        let kernel_name = if let Some(plan) = &self.append_plan {
+            plan.signature(&mut signature);
+            format!("__select_{name}")
+        } else if !wrapper {
             name.clone()
         } else {
             format!("__map_{name}")
@@ -1350,7 +1372,9 @@ impl Compiler<'_> {
             "(exact)"
         };
         let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens,unused_assignments)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
-        if self.exclude.is_some() {
+        if let Some(plan) = &self.append_plan {
+            rust.push_str(&plan.wrapper(&name, &arguments));
+        } else if self.exclude.is_some() {
             if wrapper {
                 return Err("specialization still requires a reduction".into());
             }
@@ -1457,13 +1481,22 @@ impl Compiler<'_> {
         let exit = format!("{returned} = true;");
         let mut after_return = false;
         let mut facts = guards::Facts::default();
+        let mut consumed = false;
         for (position, s) in stmts.iter().enumerate() {
+            if consumed {
+                consumed = false;
+                facts.invalidate(s);
+                continue;
+            }
             self.line = self.lines.unwrap().line(s);
             let leader = match s {
                 Stmt::If(test) => self.leader(test)?,
                 _ => None,
             };
-            let stmt = if let Some(store) = leader {
+            let stmt = if let Some(record) = self.select_record(s, stmts.get(position + 1))? {
+                consumed = true;
+                record
+            } else if let Some(store) = leader {
                 store
             } else {
                 match s {
