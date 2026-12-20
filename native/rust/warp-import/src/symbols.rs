@@ -342,6 +342,8 @@ impl<'a> Compiler<'a> {
             uniform,
             guarded_lengths,
             index_limits,
+            positive,
+            stride_axes,
             extended,
             required_lengths,
             ordered_targets,
@@ -631,10 +633,19 @@ impl<'a> Compiler<'a> {
                     block.push_str(&format!("let v_{key}=argument_{i};\n"));
                 }
                 Operand::Vector(lanes, t) => {
+                    if inner.effects.modifies(key) && (procedure || self.expanded) {
+                        return Err("vector parameter edits require a value-returning helper outside expanded batches".into());
+                    }
                     inner.products.insert(key.into(), lanes.len());
                     for j in 0..lanes.len() {
                         let lane = values::lane_name(key, j);
-                        block.push_str(&format!("let v_{lane}=argument_{i}_{j};\n"));
+                        if inner.effects.modifies(key) {
+                            block.push_str(&format!(
+                                "let mut v_{lane}=0{t};v_{lane}=argument_{i}_{j};\n"
+                            ));
+                        } else {
+                            block.push_str(&format!("let v_{lane}=argument_{i}_{j};\n"));
+                        }
                         inner.locals.insert(lane, *t);
                     }
                 }
@@ -703,9 +714,6 @@ impl<'a> Compiler<'a> {
                 Err(reason) => return Err(format!("helper {name}: {reason}")),
             }
         };
-        if !inner.positive.is_empty() {
-            return Err("cannot validate a helper loop stride".into());
-        }
         for id in inner.locals.keys().chain(inner.declarations.keys()) {
             for name in inner.handles.values() {
                 if name == id {

@@ -504,6 +504,7 @@ struct Compiler<'a> {
     leaders: HashMap<String, String>,
     partial_tile: bool,
     positive: HashSet<String>,
+    stride_axes: std::collections::BTreeSet<(String, usize, usize)>,
     index_limits: HashMap<String, usize>,
     clamped: HashMap<String, usize>,
     ones: HashSet<String>,
@@ -785,7 +786,7 @@ impl Compiler<'_> {
             }
             let input =
                 self.argument(position, None, id.clone(), annotation, &self.module().types)?;
-            if !input.array && input.ty == "i32" {
+            if !input.array && input.ty == "i32" && !self.effects.modifies(&id) {
                 self.scalar_names.insert(id.clone(), id);
             }
             arguments.push(input);
@@ -1399,6 +1400,11 @@ impl Compiler<'_> {
                 let mut checks = prefix;
                 checks.push_str(&self.gather_checks(&arg.name)?);
                 checks.push_str(&self.orientation_checks(&arg.name)?);
+                for (input, rank, axis) in &self.stride_axes {
+                    if *input == arg.name {
+                        checks.push_str(&format!("#[positive_axis({rank},{axis})] "));
+                    }
+                }
                 if let Some(fold) = &self.grouped {
                     if fold.width == arg.name {
                         checks.push_str(&format!("#[fold_span(v_{})] ", fold.span));

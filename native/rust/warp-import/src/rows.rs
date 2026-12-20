@@ -396,6 +396,24 @@ impl Compiler<'_> {
                 Expr::Name(y) if self.fixed.contains_key(y.id.as_str()) => {
                     (self.fixed[y.id.as_str()], format!("v_{}", y.id))
                 }
+                Expr::BinOp(a) if a.op == ast::Operator::Add => {
+                    let (first, var) = if let Some(c) = self.constant_index(&a.left) {
+                        (c, &a.right)
+                    } else if let Some(c) = self.constant_index(&a.right) {
+                        (c, &a.left)
+                    } else {
+                        return Ok(None);
+                    };
+                    let Some(k) = ident(var) else { return Ok(None) };
+                    let Some(width) = self.fixed.get(k) else {
+                        return Ok(None);
+                    };
+                    let limit = first.checked_add(*width).ok_or("table column overflow")?;
+                    if limit > i32::MAX as usize {
+                        return Err("table column exceeds int32".into());
+                    }
+                    (limit, format!("({first}i32+v_{k})"))
+                }
                 Expr::Constant(c) if matches!(&c.value, Constant::Int(_)) => {
                     let Constant::Int(i) = &c.value else {
                         unreachable!()

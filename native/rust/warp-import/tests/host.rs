@@ -27,6 +27,30 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
+@wp.func
+def alter_pair(a:wp.vec2d,slot:int):
+    a[slot] += wp.float64(4.)
+    a[0] += wp.float64(1.)
+    return a
+@wp.func
+def transform_block(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.vec2d),worker:int,step:int):
+    pair=wp.vec2d(wp.float64(1.),wp.float64(2.))
+    for i in range(worker,x.shape[0],step):
+        new=alter_pair(pair,1)
+        pair=wp.vec2d(pair[0]+new[0],pair[1]+new[1]+x[i])
+    out[worker]=pair
+@wp.kernel
+def split_block(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.vec2d),step:int):
+    transform_block(x,out,wp.tid(),step)
+
+@wp.kernel
+def step_by_shape(x:wp.array(dtype=wp.float64),jobs:wp.array2d(dtype=wp.vec2d),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    total=wp.float64(0.)
+    for j in range(i,x.shape[0],jobs.shape[0]):
+        total+=x[j]
+    out[i]=total
+
 _WIDTH = 4
 
 @wp.func
@@ -1019,6 +1043,28 @@ first_config.history.previous=wp.array([1.,2.,3.],dtype=wp.float64)
 first_config.history.rounding=.5
 wp.launch(with_optional_history,3,inputs=[first_config,0,history_out])
 np.testing.assert_array_equal(history_out.numpy(),[1.5,2.5,3.5])
+block_x=wp.array([1.,2.,3.,4.,5.],dtype=wp.float64)
+block_y=wp.zeros(3,dtype=wp.vec2d)
+wp.launch(split_block,3,inputs=[block_x,block_y,3])
+np.testing.assert_array_equal(block_y.numpy(),[[7.,26.],[7.,29.],[3.,11.]])
+for step in (0,-1):
+    try:
+        wp.launch(split_block,3,inputs=[block_x,block_y,step])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid forwarded range step")
+np.testing.assert_array_equal(block_y.numpy(),[[7.,26.],[7.,29.],[3.,11.]])
+strided_sum=wp.zeros(3,dtype=wp.float64)
+wp.launch(step_by_shape,3,inputs=[block_x,wp.zeros((3,2),dtype=wp.vec2d),strided_sum])
+np.testing.assert_array_equal(strided_sum.numpy(),[5.,7.,3.])
+try:
+    wp.launch(step_by_shape,3,inputs=[block_x,wp.zeros((0,2),dtype=wp.vec2d),strided_sum])
+except ValueError:
+    pass
+else:
+    raise AssertionError("zero-length dimension used as step")
+np.testing.assert_array_equal(strided_sum.numpy(),[5.,7.,3.])
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

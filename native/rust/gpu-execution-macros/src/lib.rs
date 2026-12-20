@@ -414,6 +414,18 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
                 }
+                if attr.path().is_ident("positive_axis") {
+                    let values=attr.parse_args_with(syn::punctuated::Punctuated::<syn::LitInt,syn::Token![,]>::parse_terminated)?;
+                    if values.len() != 2 {
+                        return Err(Error::new_spanned(attr, "expected rank and axis"));
+                    }
+                    let rank = values[0].base10_parse::<usize>()?;
+                    let axis = values[1].base10_parse::<usize>()?;
+                    if axis >= rank {
+                        return Err(Error::new_spanned(attr, "invalid step axis"));
+                    }
+                    checks.push(quote!{if #ident.dimensions(#rank,&__gpu_shape)?[#axis]==0{return Err("loop stride must be positive".into());}});
+                }
                 if attr.path().is_ident("record_grid") {
                     let args = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,

@@ -934,19 +934,24 @@ impl Compiler<'_> {
         let mut step = None;
         let mut bounds = range.args.as_slice();
         if let [_, _, stride] = bounds {
-            let name = ident(stride).ok_or("expected a positive integer parameter as step")?;
-            if self.locals.get(name) == Some(&"i32") && self.ones.contains(name) {
-                // A portable host-width intrinsic resolved to one.
-            } else if self.depth == 0
-                && self.locals.get(name) == Some(&"i32")
-                && self.params.contains(name)
-            {
-                self.positive.insert(name.into());
-                step = Some(name);
+            if let Some(name) = ident(stride) {
+                if self.locals.get(name) != Some(&"i32")
+                    || self.effects.modifies(name) && !self.ones.contains(name)
+                {
+                    return Err("range step requires an immutable integer".into());
+                }
+                if !self.ones.contains(name) && self.constant_index(stride) != Some(1) {
+                    let input = self.scalar_names.get(name).ok_or(
+                        "step must be an immutable kernel parameter or a known unit stride",
+                    )?;
+                    self.positive.insert(input.clone());
+                    step = Some(format!("v_{name}"));
+                }
+            } else if let Some(grid::Axis::Dimension(id, rank, axis)) = self.grid_extent(stride) {
+                self.stride_axes.insert((id, rank, axis));
+                step = Some(self.expr(stride)?.0);
             } else {
-                return Err(
-                    "step must be a positive kernel parameter or a known unit stride".into(),
-                );
+                return Err("expected a positive integer parameter or array extent as step".into());
             }
             bounds = &bounds[..2];
         }
@@ -1030,7 +1035,7 @@ impl Compiler<'_> {
         self.locals = previous;
         self.iterators.remove(index);
         if let Some(step) = step {
-            return Ok(format!("{{let mut v_{index}={lo}; let upper_{index}={end}; while v_{index}<upper_{index} {{\n{body}if v_{index}>2147483647i32-v_{step} {{break;}} v_{index}+=v_{step};}}}}"));
+            return Ok(format!("{{let mut v_{index}={lo}; let upper_{index}={end}; while v_{index}<upper_{index} {{\n{body}if v_{index}>2147483647i32-({step}) {{break;}} v_{index}+=({step});}}}}"));
         }
         Ok(format!("for v_{index} in {lo}..{end} {{\n{body}}}"))
     }

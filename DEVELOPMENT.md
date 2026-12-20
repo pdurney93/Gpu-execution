@@ -1216,3 +1216,16 @@ arrays. Tests on Rust CPU and Mesa accepted missing disabled history,
 rejected both missing and truncated enabled history before any output
 change and verified independent mutable defaults. The same defaults were
 checked against Warp 1.17 CPU.
+
+### Strided helper loops and local vector mutation
+
+Immutable kernel parameters passed into helpers and checked array
+dimensions can supply a positive range step. Zero and negative steps
+are rejected before dispatch. Bounded column loops also accept a
+nonnegative literal shift. Returning helpers use private copies of
+vector components. Calls that edit a vector in a procedure or in an
+expanded batch still fail conservatively. A first implementation also
+accepted a mutating batch procedure, caught by the ownership regression
+and fixed before commit. All 39 active importer tests passed. The fresh
+host comparison matched all three Warp CPU output pairs on Rust CPU
+and Mesa, including edits to fixed and selected components.

@@ -395,9 +395,6 @@ impl Compiler<'_> {
         ty: Ty,
     ) -> Result<String> {
         let key = ident(&s.value).ok_or("expected vector local")?;
-        if self.params.contains(key) {
-            return Err("cannot mutate a helper input vector".into());
-        }
         let count = self.products[key];
         let (index, range) = self.selector(&s.slice, count)?;
         let mut code = format!("{{let __gpu_index={index};let __gpu_val={rhs};\n");
@@ -444,13 +441,6 @@ impl Compiler<'_> {
         };
         if write && ident(&s.value).is_none() {
             return Err("component target must be a local".into());
-        }
-        if write {
-            if let Some(id) = ident(&s.value) {
-                if self.params.contains(id) {
-                    return Err("cannot mutate a helper input vector".into());
-                }
-            }
         }
         let lane = i.to_string().parse().map_err(|_| "invalid component")?;
         Ok(Some(self.project(&s.value, lane, count)?))
