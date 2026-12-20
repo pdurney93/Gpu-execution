@@ -180,6 +180,7 @@ pub struct Buffer<T: Element> {
     len: usize,
     storage: Storage<T>,
     recycle: bool,
+    index_cache: std::sync::Mutex<Option<(usize, usize, bool)>>,
 }
 
 impl<T: Element> Buffer<T> {
@@ -216,6 +217,7 @@ impl<T: Element> Buffer<T> {
         if self.len != values.len() {
             return Err("buffer length mismatch".into());
         }
+        self.invalidate();
         match &mut self.storage {
             Storage::Cpu(v) => v.copy_from_slice(values),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -253,6 +255,7 @@ impl<T: Element> Buffer<T> {
     }
     #[doc(hidden)]
     pub fn host_mut(&mut self) -> &mut [T] {
+        self.invalidate();
         match &mut self.storage {
             Storage::Cpu(v) => v,
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]

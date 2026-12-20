@@ -37,7 +37,7 @@ macro_rules! impl_reduce {
                     if mode==0u32 {value+=b;}
                     else if mode==1u32 {value=value.min(b);}
                     else if mode==2u32 {value=value.max(b);}
-                    else {value=value $or b;}
+                    else {value $or b;}
                 }
             }
             if final_pass!=0u32 {
@@ -45,7 +45,7 @@ macro_rules! impl_reduce {
                 if mode==0u32 {value+=a;}
                 else if mode==1u32 {value=a.min(value);}
                 else if mode==2u32 {value=a.max(value);}
-                else {value=a $or value;}
+                else {value $or a;}
             }
             out[i]=value;
         }
@@ -58,10 +58,10 @@ macro_rules! impl_reduce {
     };
 }
 // The fourth mode is unreachable for floats, rejected before dispatch.
-impl_reduce!(f64,blocks_f64,false,+);
-impl_reduce!(f32,blocks_f32,false,+);
-impl_reduce!(i32,blocks_i32,true,|);
-impl_reduce!(u32,blocks_u32,true,|);
+impl_reduce!(f64,blocks_f64,false,+=);
+impl_reduce!(f32,blocks_f32,false,+=);
+impl_reduce!(i32,blocks_i32,true,|=);
+impl_reduce!(u32,blocks_u32,true,|=);
 
 impl<T: Reducible> Buffer<T> {
     /// Combine a vector with the existing scalar. Empty inputs leave it intact.

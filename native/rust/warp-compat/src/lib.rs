@@ -116,15 +116,21 @@ impl DeviceInfo {
     }
 }
 
-#[pyfunction(signature=(device=None))]
-fn get_device(device: Option<&Bound<'_, PyAny>>) -> PyResult<DeviceInfo> {
-    let alias = device_name(device)?;
+#[pyfunction(signature=(device=None,*,ident=None))]
+fn get_device(
+    device: Option<&Bound<'_, PyAny>>,
+    ident: Option<&Bound<'_, PyAny>>,
+) -> PyResult<DeviceInfo> {
+    if device.is_some() && ident.is_some() {
+        return Err(value_error("device specified twice"));
+    }
+    let alias = device_name(device.or(ident))?;
     open(&alias)?;
     Ok(DeviceInfo { alias })
 }
 #[pyfunction]
 fn init() -> PyResult<()> {
-    get_device(None).map(|_| ())
+    get_device(None, None).map(|_| ())
 }
 
 enum Storage {
@@ -557,12 +563,15 @@ impl Decorator {
         decorate(function)
     }
 }
-#[pyfunction(signature=(function=None,*,enable_backward=false))]
+#[pyfunction(signature=(function=None,*,enable_backward=false,grid_stride=None))]
 fn kernel(
     py: Python<'_>,
     function: Option<&Bound<'_, PyAny>>,
     enable_backward: bool,
+    grid_stride: Option<bool>,
 ) -> PyResult<Py<PyAny>> {
+    // Both modes map to a full launch with one logical thread per element.
+    let _ = grid_stride;
     if enable_backward {
         return Err(unsupported("backward kernels are unavailable"));
     }
@@ -588,14 +597,23 @@ fn validate_call(
     Ok(())
 }
 
-#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None))]
+#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false))]
 fn launch(
     kernel: &Kernel,
     dim: &Bound<'_, PyAny>,
     inputs: Option<Vec<Bound<'_, PyAny>>>,
     outputs: Option<Vec<Bound<'_, PyAny>>>,
     device: Option<&Bound<'_, PyAny>>,
+    block_dim: Option<usize>,
+    record_tape: bool,
 ) -> PyResult<()> {
+    // Imported elementwise kernels have no block-dependent semantics.
+    if block_dim == Some(0) {
+        return Err(value_error("invalid block size"));
+    }
+    if record_tape {
+        return Err(unsupported("automatic differentiation is unavailable"));
+    }
     let id = kernel
         .compiled
         .as_ref()

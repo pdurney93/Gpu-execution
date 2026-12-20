@@ -13,9 +13,18 @@ mod reduction;
 pub type Result<T> = std::result::Result<T, String>;
 type Ty = &'static str;
 
+/// Typed binding policy shared by the standalone Rust and Python backends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Layout {
+    Direct,
+    Optional,
+    Packed { rows: String, unique: bool },
+}
+
 #[derive(Debug, Clone)]
 pub struct Argument {
     pub name: String,
+    pub layout: Layout,
     pub ty: Ty,
     pub array: bool,
     pub uniform: bool,
@@ -231,6 +240,11 @@ struct Compiler<'a> {
     iterators: HashMap<String, String>,
     spans: HashMap<String, String>,
     single: bool,
+    packed: HashMap<String, String>,
+    lengths: std::collections::BTreeSet<String>,
+    optional: HashSet<String>,
+    guarded: HashSet<String>,
+    direct: HashSet<String>,
 }
 
 fn is_tid(e: &Expr) -> bool {
@@ -332,6 +346,7 @@ impl Compiler<'_> {
             }
             arguments.push(Argument {
                 name: id,
+                layout: Layout::Direct,
                 ty,
                 array,
                 writable: false,
@@ -349,6 +364,9 @@ impl Compiler<'_> {
         body.push_str(&self.statements(stmts)?);
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
+        }
+        for name in &self.lengths {
+            signature.push(format!("#[length(v_{name})] length_{name}: i32"));
         }
         for arg in &mut arguments {
             arg.writable = self.writes.contains(&arg.name);
@@ -377,7 +395,30 @@ impl Compiler<'_> {
                 (true, false) => format!("&[{}]", arg.ty),
                 _ => arg.ty.into(),
             };
-            let uniform = if arg.uniform {
+            let uniform = if let Some(rows) = self.packed.get(&arg.name) {
+                if self.writes.contains(rows)
+                    || self.direct.contains(&arg.name)
+                    || arg.uniform
+                    || reduction
+                    || self.spans.contains_key(&arg.name)
+                {
+                    return Err(
+                        "a packed map must be immutable and cannot alias direct writes".into(),
+                    );
+                }
+                arg.layout = Layout::Packed {
+                    rows: rows.clone(),
+                    unique: arg.writable,
+                };
+                let policy = if arg.writable { "scatter" } else { "gather" };
+                format!("#[{policy}(v_{rows})] ")
+            } else if self.optional.contains(&arg.name)
+                && !self.direct.contains(&arg.name)
+                && !arg.writable
+            {
+                arg.layout = Layout::Optional;
+                "#[optional] ".into()
+            } else if arg.uniform {
                 "#[uniform] ".to_owned()
             } else if let Some(count) = self.spans.get(&arg.name) {
                 if arg.writable {

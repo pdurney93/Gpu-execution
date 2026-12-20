@@ -21,7 +21,7 @@ def tiles(a: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp.floa
 @wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), slots: wp.array(dtype=wp.int32)):
     i = wp.tid()
-    a[slots[i]] = i
+    a[slots[i]+1] = i
 
 @wp.kernel(enable_backward=False)
 def adjust(buf: wp.array(dtype=wp.float64)):

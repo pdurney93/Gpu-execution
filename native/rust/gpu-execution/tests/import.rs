@@ -32,6 +32,7 @@ def fill(data: wp.array(dtype=wp.int32), value: wp.int32):
 );
 
 fn run(d: &Device) -> Result<()> {
+    packed(d)?;
     let mut mask = d.zeros::<i32>(15)?;
     fill(d, 15, &mut mask, 1)?;
     let mut host = mask.read()?;
@@ -64,4 +65,47 @@ fn device_import() -> Result<()> {
         .parse()?;
     assert_ne!(t, gpu_execution::Target::Cpu);
     run(&Device::open(t)?)
+}
+
+warp_source!(
+    load_active,
+    r#"
+@wp.kernel
+def load_active(order: wp.array(dtype=wp.int32), dense: wp.array(dtype=wp.float64), mask: wp.array(dtype=wp.int32), values: wp.array(dtype=wp.float64)):
+    k = wp.tid()
+    if mask.shape[0] == 0 or mask[k] != 0:
+        values[k] = dense[order[k]]
+"#
+);
+
+warp_source!(
+    store_active,
+    r#"
+@wp.kernel
+def store_active(values: wp.array(dtype=wp.float64), order: wp.array(dtype=wp.int32), dense: wp.array(dtype=wp.float64)):
+    k = wp.tid()
+    dense[order[k]] = values[k]
+"#
+);
+
+fn packed(d: &Device) -> Result<()> {
+    let mut order = d.upload(&[3, 0, 4])?;
+    let dense = d.upload(&[11., 12., 13., 14., 15.])?;
+    let mut values = d.zeros(3)?;
+    let mask = d.zeros(0)?;
+    let mut restored = d.zeros(5)?;
+    load_active(d, 3, &order, &dense, &mask, &mut values)?;
+    assert_eq!(values.read()?, [14., 11., 15.]);
+    store_active(d, 3, &values, &order, &mut restored)?;
+    let reads = d.stats().d2h_count;
+    store_active(d, 3, &values, &order, &mut restored)?;
+    assert_eq!(reads, d.stats().d2h_count);
+    fill(d, 3, &mut order, 1)?;
+    assert!(store_active(d, 3, &values, &order, &mut restored).is_err());
+    assert_eq!(restored.read()?, [11., 0., 0., 14., 15.]);
+    order.write(&[-1, 0, 1])?;
+    assert!(load_active(d, 3, &order, &dense, &mask, &mut values).is_err());
+    order.write(&[5, 0, 1])?;
+    assert!(store_active(d, 3, &values, &order, &mut restored).is_err());
+    Ok(())
 }

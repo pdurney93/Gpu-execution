@@ -26,7 +26,7 @@ def norm(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64)):
 @wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
-    a[positions[i]] = i
+    a[positions[i]+1] = i
 
 x=wp.array(np.arange(1,10,dtype=np.float64),dtype=wp.float64)
 out=wp.zeros(3,dtype=wp.float64)

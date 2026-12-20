@@ -57,6 +57,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     let mut host = vec![];
     let mut gpu = vec![];
     let mut checks = vec![];
+    let mut invalidate = vec![];
     let mut output = false;
     for param in sig.inputs {
         let FnArg::Typed(p) = param else {
@@ -82,7 +83,23 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let scalar = &slice.elem;
             let mutability = reference.mutability;
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
-            if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
+            let mut packed = None;
+            let mut optional = false;
+            for attr in &p.attrs {
+                if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
+                    packed = Some(attr.parse_args::<syn::Ident>()?);
+                }
+                optional |= attr.path().is_ident("optional");
+            }
+            if let Some(rows) = packed {
+                let unique = mutability.is_some();
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    #rows.validate_indices(__gpu_device,__gpu_n,#ident.len(),#unique)?;
+                });
+            } else if optional {
+                checks.push(quote!(#ident.check(__gpu_device,if #ident.is_empty(){0}else{__gpu_n},false,stringify!(#ident))?;));
+            } else if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
                 if mutability.is_some() {
                     return Err(Error::new_spanned(ty, "span buffers must be read-only"));
                 }
@@ -102,6 +119,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 );
             }
             if mutability.is_some() {
+                invalidate.push(quote!(#ident.invalidate();));
                 output = true;
                 host.push(quote!(#ident.host_mut()));
             } else {
@@ -110,7 +128,15 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             gpu.push(quote!(#ident.arg()));
             scalar
         } else {
-            let value = if let Some(extent) = p.attrs.iter().find(|a| a.path().is_ident("extent")) {
+            let mut length = None;
+            for attr in &p.attrs {
+                if attr.path().is_ident("length") {
+                    length = Some(attr.parse_args::<syn::Ident>()?);
+                }
+            }
+            let value = if let Some(buffer) = length {
+                quote!(#buffer.len() as i32)
+            } else if let Some(extent) = p.attrs.iter().find(|a| a.path().is_ident("extent")) {
                 let axis = extent
                     .parse_args::<syn::LitInt>()?
                     .base10_parse::<usize>()?;
@@ -197,6 +223,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             #(#checks)*
+            #(#invalidate)*
             #accel
             #[allow(clippy::too_many_arguments)]
             fn __gpu_element(#(#indices: usize,)* #(#params),*) #block

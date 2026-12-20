@@ -93,10 +93,9 @@ impl Compiler<'_> {
                         }
                         if axis < self.indices.len() {
                             if self.indices.len() == 1 {
-                                return Ok((
-                                    format!("(v_{}.len() as i32)", ident(&a.value).unwrap()),
-                                    "i32",
-                                ));
+                                let name = ident(&a.value).unwrap();
+                                self.lengths.insert(name.to_string());
+                                return Ok((format!("length_{name}"), "i32"));
                             }
                             return Ok((format!("len_{axis}"), "i32"));
                         }
@@ -108,6 +107,26 @@ impl Compiler<'_> {
         let name = ident(&s.value).ok_or("expected an array name")?;
         let ty = *self.arrays.get(name).ok_or("unknown array")?;
         if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if let Expr::Subscript(map) = s.slice.as_ref() {
+                let rows = ident(&map.value).ok_or("expected row indices")?;
+                if self.ranks.get(rows) != Some(&1)
+                    || self.arrays.get(rows) != Some(&"i32")
+                    || !(ident(&map.slice) == Some(self.indices[0].as_str()) || is_tid(&map.slice))
+                {
+                    return Err("packed indexing requires a one-dimensional int32 row array indexed by thread".into());
+                }
+                if let Some(prev) = self.packed.insert(name.into(), rows.into()) {
+                    if prev != rows {
+                        return Err("multiple packed maps for one array".into());
+                    }
+                }
+                let (index, _) = self.subscript(map, false)?;
+                self.indexed.insert(name.into());
+                if write {
+                    self.writes.insert(name.into());
+                }
+                return Ok((format!("v_{name}[({index}) as usize]"), ty));
+            }
             if !write {
                 if let Some(count) = ident(&s.slice).and_then(|v| self.iterators.get(v)) {
                     let index = ident(&s.slice).unwrap();
@@ -137,6 +156,11 @@ impl Compiler<'_> {
             return Ok((format!("v_{name}[0]"), ty));
         }
         self.indexed.insert(name.to_owned());
+        if self.guarded.contains(name) {
+            self.optional.insert(name.into());
+        } else {
+            self.direct.insert(name.into());
+        }
         let axes = items(&s.slice);
         if axes.len() != self.indices.len() {
             return Err("wrong number of indices".into());
@@ -256,13 +280,18 @@ impl Compiler<'_> {
             Expr::BoolOp(b) => {
                 let op = if b.op == BoolOp::And { " && " } else { " || " };
                 let mut parts = vec![];
+                let previous = self.guarded.clone();
                 for v in &b.values {
                     let (value, ty) = self.expr(v)?;
+                    if let Some(name) = mask_guard(v, b.op) {
+                        self.guarded.insert(name.into());
+                    }
                     if ty != "bool" {
                         return Err("boolean operands required".into());
                     }
                     parts.push(value);
                 }
+                self.guarded = previous;
                 Ok((format!("({})", parts.join(op)), "bool"))
             }
             Expr::Call(c) if c.keywords.is_empty() => {
@@ -381,4 +410,31 @@ impl Compiler<'_> {
         self.iterators.remove(index);
         Ok(format!("for v_{index} in {lo}..v_{end} {{\n{body}}}"))
     }
+}
+
+fn zero(expr: &Expr) -> bool {
+    matches!(expr,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
+}
+// An empty optional mask is legal only under a matching short-circuit guard.
+fn mask_guard(e: &Expr, op: BoolOp) -> Option<&str> {
+    let Expr::Compare(c) = e else { return None };
+    if c.ops.len() != 1 || !zero(&c.comparators[0]) {
+        return None;
+    }
+    if !matches!(
+        (op, c.ops[0]),
+        (BoolOp::Or, CmpOp::Eq) | (BoolOp::And, CmpOp::NotEq | CmpOp::Gt)
+    ) {
+        return None;
+    }
+    let Expr::Subscript(sub) = c.left.as_ref() else {
+        return None;
+    };
+    let Expr::Attribute(a) = sub.value.as_ref() else {
+        return None;
+    };
+    if a.attr.as_str() != "shape" || !zero(&sub.slice) {
+        return None;
+    }
+    ident(&a.value)
 }

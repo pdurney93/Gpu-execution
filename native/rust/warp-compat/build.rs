@@ -13,21 +13,23 @@ fn main() {
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
     if let Some(path) = env::var_os("WARP_SOURCES") {
-        let path = PathBuf::from(path);
-        println!("cargo:rerun-if-changed={}", path.display());
-        for path in warp_import::sources(&path).expect("reading kernel sources") {
-            let text = fs::read_to_string(&path).expect("reading Warp source");
-            if !(text.contains("wp.kernel") || text.contains("warp.kernel")) {
-                continue;
-            }
-            let entries = warp_import::audit_with(&text, env::var("WARP_FLOAT").ok().as_deref())
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            for finding in entries {
-                match finding.result {
-                    Ok(t) => {
-                        kernels.insert(t.rust.clone(), t);
+        for path in env::split_paths(&path) {
+            println!("cargo:rerun-if-changed={}", path.display());
+            for path in warp_import::sources(&path).expect("reading kernel sources") {
+                let text = fs::read_to_string(&path).expect("reading Warp source");
+                if !(text.contains("wp.kernel") || text.contains("warp.kernel")) {
+                    continue;
+                }
+                let entries =
+                    warp_import::audit_with(&text, env::var("WARP_FLOAT").ok().as_deref())
+                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                for finding in entries {
+                    match finding.result {
+                        Ok(t) => {
+                            kernels.insert(t.rust.clone(), t);
+                        }
+                        Err(_) => skipped += 1,
                     }
-                    Err(_) => skipped += 1,
                 }
             }
         }
@@ -66,7 +68,13 @@ fn main() {
                     ("PyRef", "&")
                 };
                 let variant = ty.to_ascii_uppercase();
-                let expected = if a.uniform { "&[1]" } else { "dims" };
+                let expected = if a.uniform {
+                    "&[1]"
+                } else if a.layout != warp_import::Layout::Direct {
+                    "&[0]"
+                } else {
+                    "dims"
+                };
                 let mutable = if a.writable { "mut" } else { "" };
                 writeln!(dispatch,"let {mutable} a{i}: {borrow}<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;

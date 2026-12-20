@@ -82,6 +82,7 @@ impl Device {
             len,
             storage,
             recycle: false,
+            index_cache: Default::default(),
         }
     }
     /// Exact-sized, bounded scratch reuse. The caller must write the full range.
@@ -102,6 +103,7 @@ impl Device {
                         len,
                         storage: *storage,
                         recycle: true,
+                        index_cache: Default::default(),
                     });
                 }
             }
@@ -156,6 +158,7 @@ impl<T: Element> Buffer<T> {
         if self.is_empty() {
             return Ok(());
         }
+        self.invalidate();
         match &mut self.storage {
             Storage::Cpu(v) => v.fill(value),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -192,6 +195,7 @@ impl<T: Element> Buffer<T> {
         if count == 0 {
             return Ok(());
         }
+        self.invalidate();
         match (&mut self.storage, &src.storage) {
             (Storage::Cpu(d), Storage::Cpu(s)) => d[dst_offset..dst_offset + count]
                 .copy_from_slice(&s[src_offset..src_offset + count]),
@@ -285,3 +289,62 @@ mod accelerated {
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub use accelerated::Ops;
+
+impl<T: Element> Buffer<T> {
+    #[doc(hidden)]
+    pub fn invalidate(&mut self) {
+        if let Ok(cache) = self.index_cache.get_mut() {
+            *cache = None;
+        }
+    }
+}
+
+impl Buffer<i32> {
+    /// Check a packed map once per version, including injectivity for writes.
+    /// The first check of a device-generated map performs a visible readback.
+    #[doc(hidden)]
+    pub fn validate_indices(
+        &self,
+        device: &Device,
+        count: usize,
+        limit: usize,
+        unique: bool,
+    ) -> Result<()> {
+        self.check(device, count, false, "row indices")?;
+        let Ok(mut cache) = self.index_cache.lock() else {
+            return Err("index cache unavailable".into());
+        };
+        if let Some((checked, bound, distinct)) = *cache {
+            if checked == count && bound == limit && (!unique || distinct) {
+                return Ok(());
+            }
+        }
+        let data;
+        let rows = if self.device().target() == super::Target::Cpu {
+            self.host()
+        } else {
+            data = self.read()?;
+            &data
+        };
+        let mut bits = if unique {
+            vec![0u64; limit.div_ceil(64)]
+        } else {
+            Vec::new()
+        };
+        for &row in &rows[..count] {
+            let i = row as usize;
+            if i >= limit {
+                return Err(format!("packed row {row} outside [0, {limit})"));
+            }
+            if unique {
+                let mask = 1u64 << (i % 64);
+                if bits[i / 64] & mask != 0 {
+                    return Err(format!("conflicting scatter writes to row {row}"));
+                }
+                bits[i / 64] |= mask;
+            }
+        }
+        *cache = Some((count, limit, unique));
+        Ok(())
+    }
+}

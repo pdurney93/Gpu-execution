@@ -4,7 +4,7 @@ mod inventory;
 use std::{env, fs, path::Path, process::Command};
 use warp_import::{audit_with, sources, translate, Result};
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release]";
+const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -101,13 +101,36 @@ rocm = ["gpu-execution/rocm"]
     Ok(())
 }
 
-fn build(root: &Path, out: &Path, feature: &str, release: bool) -> Result<()> {
+fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
+    let mut feature = None;
+    let mut release = false;
+    let mut paths = vec![root.to_path_buf()];
+    let mut parts = args.iter();
+    while let Some(arg) = parts.next() {
+        match arg.as_str() {
+            "--release" => release = true,
+            "--also" => paths.push(parts.next().ok_or(USAGE)?.into()),
+            other if feature.is_none() => feature = Some(other),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    let feature = feature.unwrap_or("cpu");
     let features = match feature {
         "cpu" => "python".into(),
         "vulkan" | "cuda" | "rocm" => format!("python,{feature}"),
         _ => return Err(USAGE.into()),
     };
-    let source = root.canonicalize().map_err(|e| e.to_string())?;
+    let mut roots = Vec::new();
+    for path in paths {
+        match path.canonicalize() {
+            Ok(p) => roots.push(p),
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    let source = match env::join_paths(roots) {
+        Ok(paths) => paths,
+        Err(e) => return Err(e.to_string()),
+    };
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../warp-compat/Cargo.toml");
     let mut command = Command::new("cargo");
     command.arg("build");
@@ -181,14 +204,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        ("build", [root, out]) => build(Path::new(root), Path::new(out), "cpu", false),
-        ("build", [root, out, flag]) if flag == "--release" => {
-            build(Path::new(root), Path::new(out), "cpu", true)
-        }
-        ("build", [root, out, feature]) => build(Path::new(root), Path::new(out), feature, false),
-        ("build", [root, out, feature, flag]) if flag == "--release" => {
-            build(Path::new(root), Path::new(out), feature, true)
-        }
+        ("build", [root, out, args @ ..]) => build(Path::new(root), Path::new(out), args),
         ("--help" | "-h", []) => {
             println!("{USAGE}");
             Ok(())

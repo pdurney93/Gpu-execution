@@ -82,3 +82,23 @@ or synchronizations on Mesa software Vulkan. Signed and unsigned integer OR,
 negative maxima, infinity, NaN, initial accumulator values, empty inputs and
 partial copies are covered. The tree changes rounding order. Scalar reductions
 still use a full map buffer and do not handle arbitrary atomic scatter.
+
+## Packed arrays and multiple source roots
+
+`1c9d8f8` changed PCG's reduction order. The software Vulkan run still used
+39 iterations. Maximum head error was 2.56e-13 m. The 239 scratch hits,
+80 readbacks (including convergence and residual monitoring) and 43,720
+peak logical bytes are for the 17 by 13 case with history enabled.
+
+The initial packed regression used an unchanged production FGMRES module,
+31 rows out of 73, an empty mask and a nonempty mask. Gather, scatter and
+masked copy matched on Warp CPU, native CPU and software Vulkan. Packed maps
+are checked before use. Validation reads a device map once per applicable
+version, and writes invalidate cached checks. Duplicate scatter destinations,
+negative indices and out-of-range indices fail before any stores. Arbitrary
+computed scatter destinations remain unsupported.
+
+Use `warp-import build FILE OUT_DIR vulkan --also FILE2 --also DIR3`
+to make one registry from disjoint projects. Importing native declarations
+never runs CUDA snippets. The optional linear module can construct an operator.
+Calling its external BiCGSTAB solver raises an unsupported-operation error.

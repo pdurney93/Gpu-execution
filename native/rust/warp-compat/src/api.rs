@@ -106,8 +106,9 @@ impl NativeDeclaration {
         })
     }
 }
-#[pyfunction]
-fn func_native(_source: &str) -> NativeDeclaration {
+#[pyfunction(signature=(_source,adj_snippet=None))]
+fn func_native(_source: &str, adj_snippet: Option<&str>) -> NativeDeclaration {
+    let _ = adj_snippet;
     NativeDeclaration
 }
 
@@ -133,6 +134,19 @@ fn vector<'py>(
         .call1(((dtype, (length,)),))
 }
 
+#[pyfunction]
+fn matrix<'py>(
+    py: Python<'py>,
+    shape: (usize, usize),
+    dtype: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if shape.0 == 0 || shape.1 == 0 {
+        return Err(value_error("matrix dimensions must be positive"));
+    }
+    py.import("numpy")?
+        .getattr("dtype")?
+        .call1(((dtype, shape),))
+}
 #[pyfunction]
 fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usize> {
     py.import("numpy")?
@@ -162,10 +176,77 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
     ))
 }
 
+/// Only the supported forward, default-precision configuration is accepted.
+#[pyfunction]
+fn set_module_options(options: HashMap<String, bool>) -> PyResult<()> {
+    for (name, value) in options {
+        match (name.as_str(), value) {
+            ("enable_backward" | "fuse_fp" | "fast_math", false)
+            | ("enable_vector_component_overwrites", true) => {}
+            _ => {
+                return Err(unsupported(format!(
+                    "unsupported module option {name}={value}"
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+#[pyclass(name = "LinearOperator", module = "warp.optim.linear")]
+struct LinearOperator {
+    #[pyo3(get)]
+    shape: (usize, usize),
+    #[pyo3(get)]
+    dtype: Py<PyAny>,
+    #[pyo3(get)]
+    device: Py<PyAny>,
+    #[pyo3(get)]
+    matvec: Py<PyAny>,
+    #[pyo3(get)]
+    batch_offsets: Option<Py<PyAny>>,
+}
+#[pymethods]
+impl LinearOperator {
+    #[new]
+    #[pyo3(signature=(shape,dtype,device,matvec,batch_offsets=None))]
+    fn new(
+        py: Python<'_>,
+        shape: (usize, usize),
+        dtype: Py<PyAny>,
+        device: Py<PyAny>,
+        matvec: Py<PyAny>,
+        batch_offsets: Option<Py<PyAny>>,
+    ) -> PyResult<Self> {
+        if !matvec.bind(py).is_callable() {
+            return Err(value_error("matvec callback is required"));
+        }
+        Ok(Self {
+            shape,
+            dtype,
+            device,
+            matvec,
+            batch_offsets,
+        })
+    }
+}
+#[pyfunction(signature=(*args,**kwargs))]
+fn bicgstab(
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
+) -> PyResult<()> {
+    let _ = (args, kwargs);
+    Err(unsupported(
+        "warp.optim.linear.bicgstab is unavailable for this execution backend",
+    ))
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
-    for name in ["int64", "uint8", "uint16", "nan"] {
+    m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
+    for name in [
+        "int64", "uint64", "int8", "int16", "uint8", "uint16", "nan", "inf",
+    ] {
         m.add(name, np.getattr(name)?)?;
     }
     // Subarray descriptors support declarations only. Unsupported vector
@@ -182,7 +263,17 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let types = PyModule::new(m.py(), "types")?;
     types.add_function(wrap_pyfunction!(type_size_in_bytes, &types)?)?;
     types.add_function(wrap_pyfunction!(vector, &types)?)?;
+    types.add_function(wrap_pyfunction!(matrix, &types)?)?;
     m.add("types", types)?;
+    let optim = PyModule::new(m.py(), "warp.optim")?;
+    let linear = PyModule::new(m.py(), "warp.optim.linear")?;
+    linear.add_class::<LinearOperator>()?;
+    linear.add_function(wrap_pyfunction!(bicgstab, &linear)?)?;
+    optim.add("linear", &linear)?;
+    m.add("optim", &optim)?;
+    let modules = m.py().import("sys")?.getattr("modules")?;
+    modules.set_item("warp.optim", optim)?;
+    modules.set_item("warp.optim.linear", linear)?;
     m.add_function(wrap_pyfunction!(synchronize_device, m)?)?;
     m.add_function(wrap_pyfunction!(synchronize, m)?)?;
     m.add_function(wrap_pyfunction!(full, m)?)?;
