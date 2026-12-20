@@ -11,7 +11,7 @@ fn scatter(d: &Device) -> Result<()> {
     let x = d.upload(&(0..n as u16).collect::<Vec<_>>())?;
     let mut out = d.upload(&[-1.0; 137])?;
     let mut counter = d.upload(&[5])?;
-    let mut code = [
+    let code = [
         [TID, 0, 0, 0],
         [LOAD, 1, 0, 0],
         [LOAD, 2, 1, 0],
@@ -39,14 +39,20 @@ fn scatter(d: &Device) -> Result<()> {
         rows.write(&permutation)?;
         out.fill(-1.)?;
         counter.fill(count)?;
-        if expected == "conflict" {
-            code[9 * 4 + 3] = 0;
+        let mut instructions = code.clone();
+        if expected == "more than" {
+            // Only test duplicate writes here. If the successful worker
+            // also reloads the disputed output after the other claim,
+            // a read/write conflict can take precedence on the device.
+            instructions[9 * 4 + 2] = 1; // Read the immutable input.
+        } else if expected == "conflict" {
+            instructions[9 * 4 + 3] = 0;
         }
         let result = execute(
             d,
             n,
             7,
-            &code,
+            &instructions,
             &[2., 1., 0.],
             &mut [
                 Binding::Input(&rows, 1, 1),
@@ -818,6 +824,7 @@ fn packed_words(d: &Device) -> Result<()> {
 }
 
 fn exercise(d: &Device) -> Result<()> {
+    delayed_packets(d)?;
     packed_words(d)?;
     retained_inputs(d)?;
     verified_replay(d)?;
@@ -842,4 +849,86 @@ fn device() -> Result<()> {
     let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
     assert_ne!(target, Target::Cpu);
     exercise(&Device::open(target)?)
+}
+// Lanes in different workgroups encounter their first packet on different
+// ticks, then fill one packet and resume for a ninth contribution.
+fn delayed_packets(d: &Device) -> Result<()> {
+    let mut code = vec![
+        [TID, 0, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [LITERAL, 2, 1, 0],
+        [LOAD, 3, 0, 0],
+        [LITERAL, 4, 0, 0],
+        [I_ADD, 4, 4, 2],
+        [LT, 5, 4, 3],
+        [BRANCH_ZERO, 9, 5, 0],
+        [JUMP, 5, 0, 0],
+        [I_ADD, 6, 0, 2],
+    ];
+    code.extend([[F_ATOMIC_ADD, 6, 1, 1]; 9]);
+    code.extend([[STORE, 6, 2, 0], [END, 0, 0, 0]]);
+    for n in [1usize, 137] {
+        let mut limits = vec![8301i32; n];
+        for (i, bound) in limits.iter_mut().enumerate() {
+            *bound += (i % 3) as i32 * 4200;
+        }
+        let input = d.upload(&limits)?;
+        let mut sum = d.upload(&[0.25f64])?;
+        let mut out = d.zeros::<i32>(n)?;
+        let start = d.stats();
+        let mut args = [
+            Binding::Input(&input, 1, 1),
+            Binding::Update(&mut sum, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+        ];
+        execute(d, n, 7, &code.concat(), &[0., 1.], &mut args)?;
+        if n == 1 {
+            assert!(d.stats().d2h_count - start.d2h_count <= 7);
+        }
+        let expected = 0.25 + (9 * n * (n + 1) / 2) as f64;
+        assert_eq!(sum.read()?, [expected]);
+        let rows = (1..=n as i32).collect::<Vec<_>>();
+        assert_eq!(out.read()?, rows);
+        let mut fault = code.clone();
+        fault[19][3] = 6; // Last worker writes out of range after a flush.
+        let error = execute(
+            d,
+            n,
+            7,
+            &fault.concat(),
+            &[0., 1.],
+            &mut [
+                Binding::Input(&input, 1, 1),
+                Binding::Update(&mut sum, 1, 1),
+                Binding::Update(&mut out, 1, 1),
+            ],
+        )
+        .unwrap_err();
+        assert!(error.contains("index"), "{error}");
+        assert_eq!(sum.read()?, [expected]);
+        assert_eq!(out.read()?, rows);
+    }
+    if d.target() != Target::Cpu {
+        // A cancellation distinguishes tick order (0, 2, 1) from a
+        // merged packet in lane order (0, 1, 2), which would lose 1.
+        code.truncate(9);
+        code.extend([[LOAD, 6, 2, 0], [F_ATOMIC_ADD, 6, 1, 1], [END, 0, 0, 0]]);
+        let limits = d.upload(&[8301, 12501, 10401])?;
+        let values = d.upload(&[1e20f64, 1., -1e20])?;
+        let mut sum = d.zeros::<f64>(1)?;
+        execute(
+            d,
+            3,
+            7,
+            &code.concat(),
+            &[0., 1.],
+            &mut [
+                Binding::Input(&limits, 1, 1),
+                Binding::Update(&mut sum, 1, 1),
+                Binding::Input(&values, 1, 1),
+            ],
+        )?;
+        assert_eq!(sum.read()?, [1.]);
+    }
+    Ok(())
 }

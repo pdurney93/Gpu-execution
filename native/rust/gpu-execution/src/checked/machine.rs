@@ -439,24 +439,44 @@ mod gpu {
         n: u32,
         first: u32,
         packet: u32,
+        part: u32,
         last: u32,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
-            let status = run(
-                lane,
-                first as usize,
-                n as usize,
-                packet as usize,
-                code,
-                bind,
-                input,
-                staged,
-                regs,
-                tags,
-            );
-            if packet > 0u32 {
-                report[2].fetch_max(regs[packet as usize + lane] as i32);
+            let base = part as i32 * crate::checked::PACKET_STRIDE;
+            let mut paused = false;
+            if packet > 0u32 && part > 0u32 {
+                // A prior dispatch's packet survives until drained. A
+                // concurrent lane in the current dispatch publishes a value
+                // strictly above base, so it cannot pause its peers.
+                let mark = report[2].load();
+                paused = mark > 0i32 && mark < base;
+            }
+            let mut status = 0i32;
+            if paused {
+                if regs[lane] >= 0.0f64 {
+                    status = 1i32;
+                }
+            } else {
+                status = run(
+                    lane,
+                    first as usize,
+                    n as usize,
+                    packet as usize,
+                    code,
+                    bind,
+                    input,
+                    staged,
+                    regs,
+                    tags,
+                );
+                if packet > 0u32 {
+                    let width = regs[packet as usize + lane] as i32;
+                    if width > 0i32 {
+                        report[2].fetch_max(base + width);
+                    }
+                }
             }
             // An error is sticky for the whole batch. Never resume a lane
             // after a failed bounds, ownership or conversion instruction.

@@ -16,6 +16,10 @@ pub use storage::Binding;
 // remain live across these dispatches until the entire launch validates.
 const BANK_SLOTS: usize = 32 * 1024 * 1024 / size_of::<f64>();
 const MAX_TICKS: usize = 1024;
+// A nonempty packet encodes the zero-based tick and its widest lane.
+// Zero means no packet. Widths 1..=PACKET fit in one stride.
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+const PACKET_STRIDE: i32 = execution_ir::PACKET as i32 + 1;
 fn size(total: &mut usize, extra: usize) -> Result<u32> {
     let start = *total;
     *total = start.checked_add(extra).ok_or("checked storage overflow")?;
@@ -312,7 +316,8 @@ impl Job<'_> {
             let mut status = 1;
             // Probe short programs first. Long-running workers share one
             // completion count and sticky error across several ticks.
-            // Floating packets still need draining before every resume.
+            // The first nonempty packet stops all later ticks in the
+            // batch, so the reduction order and instruction cap stay fixed.
             let mut tick = 0;
             let mut batch = 1;
             while tick < MAX_TICKS {
@@ -340,21 +345,32 @@ impl Job<'_> {
                         self.active as u32,
                         first as u32,
                         self.packet as u32,
+                        part as u32,
                         u32::from(part + 1 == steps),
                     );
                     device.submitted();
-                }
-                tick += steps;
-                if self.packet == 0 && tick >= 2 {
-                    batch = (batch * 2).min(16);
                 }
                 let result = report.read()?;
                 if result[1] != expected {
                     return Err("incomplete checked dispatch".into());
                 }
                 status = result[0];
-                if status <= 1 && self.packet > 0 && result[2] != 0 {
-                    self.flush_device(result[2] as usize)?;
+                if self.packet > 0 && result[2] != 0 {
+                    let part = result[2] / PACKET_STRIDE;
+                    let width = result[2] % PACKET_STRIDE;
+                    if width <= 0 || part < 0 || part as usize >= steps {
+                        return Err("invalid checked packet report".into());
+                    }
+                    if status <= 1 {
+                        self.flush_device(width as usize)?;
+                    }
+                    tick += part as usize + 1;
+                    batch = 1;
+                } else {
+                    tick += steps;
+                    if tick >= 2 {
+                        batch = (batch * 2).min(16);
+                    }
                 }
                 if status != 1 {
                     break;

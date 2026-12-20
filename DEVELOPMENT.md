@@ -2620,3 +2620,25 @@ adjusted. The Warp inputs and reference histories matched the archived
 arrays exactly. The other two Vulkan runs reused their saved references
 and retained both prior comparison failures. The profile kept generic
 launches on Canterbury. Fewer readback fences did not improve 1M time.
+
+### Checked updates with sparse floating-point atomics
+
+The original 20-step Hancock restart made 540 device reads. Of those,
+520 occurred inside launches and 200 inside the Euler update. Its
+checked program rarely produced floating-point updates, yet the host
+read every tick to check whether it needed to apply one.
+
+Batch empty ticks. A nonempty packet records the tick and maximum lane
+width together. Later dispatches in that batch leave all lanes and
+packet storage intact until the host drains the packet. Preserve the
+instruction limit, sticky errors, ownership checks and reduction order.
+A forced-generic release comparison saved 100 fences and 1,200 bytes
+per layout for 20 additional dispatches. All seven arrays, restart,
+steps and both budgets matched bitwise or exactly.
+
+CPU and software Vulkan tests covered delayed updates in 137 workers,
+a full packet followed by a ninth contribution and a subsequent bad
+index. The device cancellation test distinguishes time order from
+merged lane order. Isolated the existing duplicate-writer test from
+a simultaneous read/write fault that could take diagnostic precedence.
+Both still require an error and intact outputs.
