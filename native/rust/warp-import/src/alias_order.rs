@@ -5,6 +5,36 @@
 use super::*;
 use std::collections::BTreeSet;
 
+/// Storage permissions and loop back edges depend on *all* stores.
+/// A snapshot hazard only exists for stores that can reach this read.
+#[derive(Default)]
+pub(super) struct Writes {
+    pub(super) all: HashSet<String>,
+    pub(super) reaching: HashSet<String>,
+}
+impl Writes {
+    pub(super) fn insert(&mut self, key: String) {
+        self.reaching.insert(key.clone());
+        self.all.insert(key);
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+    pub(super) fn contains(&self, key: &str) -> bool {
+        self.all.contains(key)
+    }
+}
+
+/// A return from an inlined helper can rejoin its caller. Only remove
+/// stores from paths which definitely leave this kernel invocation.
+pub(super) fn exits(block: &[Stmt]) -> bool {
+    match block.last() {
+        Some(Stmt::Return(_)) => true,
+        Some(Stmt::If(test)) => exits(&test.body) && exits(&test.orelse),
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Order {
     reads: Vec<String>,
@@ -40,7 +70,7 @@ impl Compiler<'_> {
         *self.all_reads_guarded.entry(name.into()).or_insert(true) &= nonempty;
         let start = self.order.scope();
         self.order.reads.push(name.into());
-        self.order.back_edge(start, &self.writes);
+        self.order.back_edge(start, &self.writes.reaching);
     }
     pub(super) fn alias_plans(&self, f: &ast::StmtFunctionDef, main: &mut Translation) {
         if self.order.redirect.is_some() || self.exclude.is_some() {

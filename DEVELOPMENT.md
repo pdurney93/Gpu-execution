@@ -1671,3 +1671,20 @@ passed on Rust CPU and Mesa software Vulkan, including an empty disabled
 pair, short data, negative endpoints and invalidation on a changed map.
 The original transient packed test now reaches the independent dense solve.
 That comparison still needs precision-alias and in-place binding support.
+
+### In-place residuals, mixed defaults and scalar tile paths
+
+The alias analysis keeps the union of writes for storage permissions and
+back edges and uses reaching stores for snapshot hazards. Only a proven
+kernel exit can remove stores at a join. A helper return does not exit its
+caller. The module cache includes the observed precision, re-translates a
+mixed module and requires the exact compiled identity for each kernel.
+An immutable boolean may disable a direct input requirement. Paired
+collectives can select their explicit width-one path on any device while
+carrying a larger host block hint. The effective width is frozen for replay
+even without a hint. Unpaired collectives still require matching dimensions.
+
+Twenty-kernel CPU and Mesa extension checks passed. Cases include changing
+a module default between two declarations, FP32/FP64 in-place rows, command
+edits with an invalid active table and a changed tile width. Branch tests
+retain hazards after a conditional exit and after either arm can write.

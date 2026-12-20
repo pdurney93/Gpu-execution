@@ -59,6 +59,17 @@ impl Compiler<'_> {
         Some(format!("v_{id}>0{ty}"))
     }
     pub(super) fn uniform_test(&self, test: &Expr) -> Option<String> {
+        // Boolean launch parameters use an i32 at the Rust ABI. The
+        // kernel and the argument check must use the same truth test.
+        if let Some(id) = ident(test) {
+            if self.depth == 0
+                && self.params.contains(id)
+                && self.locals.get(id) == Some(&"bool")
+                && !self.effects.modifies(id)
+            {
+                return Some(format!("v_{id}!=0i32"));
+            }
+        }
         // A condition on a rank-one leading extent is fixed for this
         // dispatch. Retain the source binding so a sibling input guarded
         // by the same condition is required exactly when its branch runs.

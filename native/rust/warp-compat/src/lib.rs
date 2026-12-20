@@ -982,6 +982,7 @@ impl Kernel {
 // Do not key by function name, line number or modification time alone.
 type Registry = HashMap<String, Result<usize, String>>;
 struct CompiledModule {
+    precision: Option<&'static str>,
     source: String,
     dependencies: Vec<warp_import::Dependency>,
     registry: Registry,
@@ -1010,25 +1011,27 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
         .extract::<String>()
         .map_err(py_error)?;
     let source = std::fs::read_to_string(&path).map_err(io_error)?;
-    if let Some(precision) = option_env!("WARP_FLOAT") {
+    // A module may combine explicitly typed kernels, generic functions
+    // and a configurable default. Re-link with the observed precision and
+    // require an exact match against a compiled translation for each kernel.
+    let built = option_env!("WARP_FLOAT");
+    let mut precision = built;
+    if built.is_some() {
         let globals = function.getattr("__globals__").map_err(py_error)?;
         if let Ok(value) = globals.get_item("WP_FLOAT") {
             let ty = dtype_name(function.py(), Some(&value)).map_err(py_error)?;
-            if !matches!(
-                (precision, ty.as_str()),
-                ("f32", "float32") | ("f64", "float64")
-            ) {
-                return Err(format!(
-                    "WP_FLOAT is {ty}, rebuild with the application's precision"
-                ));
-            }
+            precision = Some(match ty.as_str() {
+                "float32" => "f32",
+                "float64" => "f64",
+                _ => return Err(format!("unsupported WP_FLOAT {ty}")),
+            });
         }
     }
     let Ok(mut cache) = MODULES.get_or_init(Default::default).lock() else {
         return Err("module cache unavailable".into());
     };
     let current = match cache.get(&path) {
-        Some(entry) => entry.current(&source),
+        Some(entry) => entry.precision == precision && entry.current(&source),
         None => false,
     };
     if !current {
@@ -1036,15 +1039,18 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
         let linked = warp_import::audit_modes(
             std::path::Path::new(&path),
             &source,
-            option_env!("WARP_FLOAT"),
+            precision,
             option_env!("WARP_IMPORT_ROOTS"),
             option_env!("WARP_ORDERED"),
             option_env!("WARP_CHECKED"),
         )?;
         for f in linked.findings {
             let status = match f.result {
-                Ok(t) => compiled_id(&t.rust)
-                    .ok_or("source is new or changed, rebuild this project's extension".into()),
+                Ok(t) => match compiled_id(&t.rust) {
+                    Some(id) => Ok(id),
+                    None if built != precision => Err("WP_FLOAT differs from this build, rebuild with the application's precision".into()),
+                    None => Err("source is new or changed, rebuild this project's extension".into()),
+                },
                 Err(reason) => Err(reason),
             };
             match registry.entry(f.name) {
@@ -1062,6 +1068,7 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
         cache.insert(
             path.clone(),
             CompiledModule {
+                precision,
                 source,
                 dependencies: linked.dependencies,
                 registry,

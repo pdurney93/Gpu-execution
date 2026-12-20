@@ -171,7 +171,7 @@ impl Compiler<'_> {
         }
         self.tile_width = Some(lanes.clone());
         let per_lane = self.statements(body)?;
-        for output in &self.writes {
+        for output in &self.writes.all {
             if !self.partitions.contains_key(output) {
                 return Err("tile lane writes require an injective partition".into());
             }

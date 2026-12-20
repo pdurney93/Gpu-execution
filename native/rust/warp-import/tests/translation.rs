@@ -711,3 +711,35 @@ def apply(a:wp.array(dtype=wp.vec2d),result:wp.array(dtype=wp.float64)):
         assert!(translate(&invalid, "apply").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn return_only_discards_hazards_on_terminated_kernel_paths() {
+    let source = r#"
+@wp.kernel
+def update(x:wp.array(ndim=1), y:wp.array(ndim=1), mask:wp.array(dtype=int)):
+    i=wp.tid()
+    if mask[i]==0:
+        y[i]=type(x[0])(2.)
+        return
+    y[i]=x[i]
+"#;
+    let safe = translate(source, "update").unwrap();
+    assert!(safe.aliases.is_empty());
+    assert!(safe.arguments[1].writable);
+    for change in [
+        "",
+        "if mask[i]<0:\n            return",
+        "y[i]=x[i]\n        return",
+    ] {
+        let modified = source.replace("return", change);
+        let unsafe_path = translate(&modified, "update").unwrap();
+        assert!(unsafe_path.aliases.contains(&(0, 1, None)), "{change}");
+    }
+    let alternate = source.replace(
+        "        return\n    y[i]=x[i]",
+        "    else:\n        y[i]=x[i]",
+    );
+    assert!(translate(&alternate, "update").unwrap().aliases.is_empty());
+    let join = format!("{alternate}    y[i]=x[i]\n");
+    assert_eq!(translate(&join, "update").unwrap().aliases, [(0, 1, None)]);
+}

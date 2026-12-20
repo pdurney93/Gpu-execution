@@ -160,15 +160,15 @@ impl Contract {
             (None, Some(name)) => name,
             _ => device_name(device)?,
         };
-        // Warp CPU runs the explicit width-one branch of paired tile
-        // programs even when the caller also supplies a GPU block hint.
-        // Freeze the effective width on the initial command.
+        // A paired program explicitly selects direct stores at width
+        // one. Hosts can choose that path on any device and still pass a
+        // GPU block hint. Unpaired collectives always need matching widths.
+        // Freeze the effective width even when no block hint was supplied.
         let mut block_dim = block_dim;
-        if target == "cpu" && block_dim != Some(0) && !schema.partial_tile {
-            if let Some(slot) = schema.tile {
-                if args[slot].extract::<i32>()? == 1 {
-                    block_dim = Some(1);
-                }
+        if let Some(slot) = schema.tile {
+            let width = args[slot].extract::<usize>()?;
+            if block_dim.is_none() || (width == 1 && !schema.partial_tile && block_dim != Some(0)) {
+                block_dim = Some(width);
             }
         }
         let contract = Self {
@@ -281,7 +281,12 @@ impl Contract {
                 }
             }
             if field.direct {
-                array.check(dims)?;
+                if let Err(err) = array.check(dims) {
+                    return Err(value_error(format!(
+                        "argument {position} has shape {:?} for launch {dims:?} ({err})",
+                        array.dims
+                    )));
+                }
             }
         }
         if self.schema.single && groups != 1 {

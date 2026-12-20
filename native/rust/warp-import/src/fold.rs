@@ -170,7 +170,7 @@ impl Compiler<'_> {
         {
             return Err("expected independent partials and separate grouped output".into());
         }
-        for id in &self.writes {
+        for id in &self.writes.all {
             if !self.partitions.contains_key(id) {
                 return Err("grouped side effects need disjoint partitions".into());
             }

@@ -6,6 +6,49 @@ import warp as wp
 import numpy as np
 wp.init()
 
+def configured(bits):
+    return wp.float64 if bits==64 else wp.float32
+WP_FLOAT=configured(32)
+
+@wp.kernel
+def default_type(x:wp.array(dtype=WP_FLOAT)):
+    i=wp.tid()
+    x[i]=WP_FLOAT(2.)
+
+@wp.kernel
+def grouped_total(a:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),width:int):
+    i=wp.tid()
+    group=i//width
+    v=a[i]
+    if width==1:
+        out[group]=v
+    else:
+        wp.tile_store(out,wp.tile_sum(wp.tile(v)),offset=group)
+
+@wp.kernel
+def maybe_mapped(rows:wp.array(dtype=int),out:wp.array(dtype=int),enabled:bool):
+    i=wp.tid()
+    j=i
+    if enabled:
+        j=rows[i]
+    out[i]=j
+
+@wp.kernel
+def masked_copy(a:wp.array(ndim=1),b:wp.array(ndim=1),flags:wp.array(dtype=int)):
+    i=wp.tid()
+    if flags[i]==0:
+        b[i]=type(a[0])(0.)
+        return
+    b[i]=a[i]+a[i]
+
+WP_FLOAT=configured(64)
+
+@wp.kernel
+def reconfigured(x:wp.array(dtype=WP_FLOAT)):
+    i=wp.tid()
+    x[i]=WP_FLOAT(3.)
+
+
 @wp.func_native("""
 #ifdef __CUDA_ARCH__
     return false;
@@ -205,6 +248,50 @@ def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
 const REDUCTIONS: &str = r#"
+# A paired width-one program takes no collective, even on a GPU.
+samples=wp.array([1.,3.,-4.,6.],dtype=wp.float64)
+for width,hint,expected in ((1,128,[1.,3.,-4.,6.]),(2,None,[4.,2.])):
+    out=wp.zeros(len(expected),dtype=wp.float64)
+    cmd=wp.launch(grouped_total,4,inputs=[samples,out,width],block_dim=hint,record_cmd=True)
+    try:
+        cmd.set_param_by_name("width",4)
+        raise AssertionError("changed the logical tile width")
+    except (ValueError,RuntimeError):
+        pass
+    cmd.launch()
+    np.testing.assert_array_equal(out.numpy(),expected)
+rows=wp.array([3,2],dtype=int)
+dst=wp.zeros(5,dtype=int)
+cmd=wp.launch(maybe_mapped,5,inputs=[rows,dst,False],record_cmd=True)
+cmd.launch()
+np.testing.assert_array_equal(dst.numpy(),np.arange(5))
+try:
+    cmd.set_param_at_index(2,True)
+    cmd.launch()
+    raise AssertionError("read beyond a short enabled table")
+except (ValueError,RuntimeError):
+    pass
+np.testing.assert_array_equal(dst.numpy(),np.arange(5))
+cmd.set_params([wp.array([4,1,3,0,2],dtype=int),dst,True])
+cmd.launch()
+np.testing.assert_array_equal(dst.numpy(),[4,1,3,0,2])
+
+assert default_type.translation_id is None
+assert reconfigured.translation_id is not None
+assert masked_copy.execution_mode=="standard"
+x=wp.zeros(5,dtype=wp.float64)
+try:
+    wp.launch(default_type,5,inputs=[x])
+    raise AssertionError("mixed module silently used wrong precision")
+except (ValueError,RuntimeError) as problem:
+    assert "WP_FLOAT" in str(problem),problem
+wp.launch(reconfigured,5,inputs=[x])
+np.testing.assert_array_equal(x.numpy(),[3.]*5)
+flags=wp.array([1,0,1,0,1],dtype=int)
+for precision in (wp.float32,wp.float64):
+    x=wp.array([4.,2.,5.,3.,7.],dtype=precision)
+    wp.launch(masked_copy,5,inputs=[x,x,flags])
+    np.testing.assert_array_equal(x.numpy(),[8.,0.,10.,0.,14.])
 from warp.utils import array_inner,array_sum
 for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
     x=np.arange(3*1031*5,dtype=np.int32).reshape(3,1031,5)
@@ -564,6 +651,7 @@ fn dynamic_records_and_rollback() {
         .arg(&ext)
         .arg(backend)
         .arg("--strict")
+        .env("WARP_FLOAT", "f64")
         .env("WARP_ORDERED", "0")
         .env("WARP_CHECKED", "1")
         .status()

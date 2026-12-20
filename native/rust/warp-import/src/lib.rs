@@ -601,7 +601,7 @@ struct Compiler<'a> {
     axes: std::collections::BTreeSet<(String, usize)>,
     locals: HashMap<String, Ty>,
     params: HashSet<String>,
-    writes: HashSet<String>,
+    writes: alias_order::Writes,
     order: alias_order::Order,
     neighbours: HashSet<String>,
     constants: HashMap<String, i32>,
@@ -750,7 +750,7 @@ impl Compiler<'_> {
         let mut main = self.translate(f)?;
         if main.ordered {
             // Ordered execution can observe writes by previous workers.
-            self.order.back_edge(0, &self.writes);
+            self.order.back_edge(0, &self.writes.all);
         }
         self.alias_plans(f, &mut main);
         if self.generic.is_some() {
@@ -1013,7 +1013,7 @@ impl Compiler<'_> {
         } else {
             self.statements(stmts)?
         };
-        if !setup_reads.is_disjoint(&self.writes) {
+        if !setup_reads.is_disjoint(&self.writes.all) {
             return Err("batch setup reads an array changed by the loop".into());
         }
         if prelude_exit && (self.tile_width.is_some() || self.combine.is_some()) {
@@ -1784,7 +1784,7 @@ impl Compiler<'_> {
         let depth = self.loop_depth;
         let read_start = self.order.scope();
         let mut body = self.statements(stmts)?;
-        self.order.back_edge(read_start, &self.writes);
+        self.order.back_edge(read_start, &self.writes.all);
         if flow::Effects::of(stmts).continues {
             body.insert_str(0, &format!("let mut __gpu_skip{depth}=false;\n"));
         }
@@ -1890,7 +1890,10 @@ impl Compiler<'_> {
                         }
                         let added = self.sign_guard(&test.test);
                         let interior = self.sweeps.assume(&test.test);
+                        let incoming = self.writes.reaching.clone();
+                        let can_exit = self.depth == 0 && self.loop_depth == 0 && !self.expanded;
                         let yes = self.statements(&test.body)?;
+                        let then_stores = std::mem::replace(&mut self.writes.reaching, incoming);
                         self.sweeps.restore(interior);
                         if added.is_some() {
                             if let Some(scope) = &mut self.orientation.active {
@@ -1933,6 +1936,12 @@ impl Compiler<'_> {
                             }
                             statement.push_str(&format!(" else {{\n{no}}}"));
                         }
+                        if can_exit && alias_order::exits(&test.orelse) {
+                            self.writes.reaching.clear();
+                        }
+                        if !(can_exit && alias_order::exits(&test.body)) {
+                            self.writes.reaching.extend(then_stores);
+                        }
                         // Branch-local range proofs do not apply at a join.
                         self.clamped.clear();
                         statement
@@ -1943,7 +1952,7 @@ impl Compiler<'_> {
                         let test = self.condition(&w.test)?;
                         let before = self.locals.clone();
                         let body = self.loop_body(&w.body)?;
-                        self.order.back_edge(condition_reads, &self.writes);
+                        self.order.back_edge(condition_reads, &self.writes.all);
                         self.locals = before;
                         format!("while {test} {{\n{body}}}")
                     }
