@@ -2403,3 +2403,14 @@ error in the math regression fell from 6.95e-14 to 2.09e-16. Host and
 Mesa rounding, math and local importer tests passed. An isolated storage
 calculation matched the source after guarding cancellation. A ten-step
 test still diverged at step three before fixing the exp range reduction.
+
+### Concurrent conversion
+
+Two importers can share a Cargo target and generate different registries
+under one cdylib name. Cargo releases its own lock before the caller
+copies that file. Hold a separate target lock from before build through
+atomic publication. Resolve the configured target with locked, no-deps
+metadata in the engine directory. Tests check lock contention, separate
+targets, symlinks and preservation of the prior module. This coordinates
+warp-import processes. Direct builds of warp-compat require a separate
+target while importing.

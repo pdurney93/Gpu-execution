@@ -66,7 +66,10 @@ Use new report paths and a new directory for each converted crate. The
 extension installer requires an empty directory for the first build.
 It atomically replaces its own library on rebuild. Keep the output and
 its parents under your control. Build commands run Cargo from the engine
-checkout. Generated crates start with a copy of the engine lockfile.
+checkout. Concurrent `warp-import build` commands sharing a Cargo target
+serialize compilation and publication. Keep that target under your
+control and avoid independent Cargo builds of `warp-compat` there while
+publishing. Generated crates start with a copy of the engine lockfile.
 Cargo updates the local package entries on their first build. Set
 `CARGO_NET_OFFLINE=true` once the dependencies are cached.
 

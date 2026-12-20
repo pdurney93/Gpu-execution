@@ -123,6 +123,35 @@ rocm = ["gpu-execution/rocm"]
     Ok(())
 }
 
+fn extension_lock(manifest: &Path) -> Result<fs::File> {
+    // Resolve the actual target even with Cargo config or a relative
+    // CARGO_TARGET_DIR. Use the same trusted working directory as build.
+    let metadata = Command::new("cargo")
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "metadata",
+            "--locked",
+            "--no-deps",
+            "--format-version=1",
+            "--manifest-path",
+        ])
+        .arg(manifest)
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !metadata.status.success() {
+        return Err("could not locate the extension build directory".into());
+    }
+    let workspace: serde_json::Value =
+        serde_json::from_slice(&metadata.stdout).map_err(|e| e.to_string())?;
+    let target = workspace["target_directory"]
+        .as_str()
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .ok_or("missing absolute Cargo target directory")?;
+    output::lock_extension(target).map_err(|e| format!("locking extension build directory: {e}"))
+}
+
 fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     let mut feature = None;
     let mut release = false;
@@ -156,6 +185,7 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
         Err(e) => return Err(e.to_string()),
     };
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../warp-compat/Cargo.toml");
+    let _lock = extension_lock(&manifest)?;
     let mut command = Command::new("cargo");
     // Never discover Cargo configuration in the caller's model directory.
     command.current_dir(env!("CARGO_MANIFEST_DIR")).arg("build");

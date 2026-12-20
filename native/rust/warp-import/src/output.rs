@@ -43,6 +43,23 @@ fn regular(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// Cargo releases its build lock before the calling process can copy the
+/// shared cdylib. Serialize cooperating importers through publication as
+/// well. Leave the lock file in place so waiters always use the same inode.
+pub fn lock_extension(target: &Path) -> io::Result<File> {
+    fs::create_dir_all(target)?;
+    let path = target.join(".warp-import.lock");
+    regular(&path)?;
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
 pub fn install(out: &Path, artifact: &Path) -> io::Result<()> {
     fs::create_dir_all(out)?;
     if !fs::symlink_metadata(out)?.is_dir() {
@@ -78,6 +95,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn conversions_share_a_lock_only_in_the_same_target() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        let lock = lock_extension(&target).unwrap();
+        let other = File::options()
+            .read(true)
+            .write(true)
+            .open(target.join(".warp-import.lock"))
+            .unwrap();
+        assert!(matches!(
+            other.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        let _independent = lock_extension(&root.path().join("other")).unwrap();
+        drop(lock);
+        other.try_lock().unwrap();
+    }
+
+    #[test]
     fn publication_requires_owned_output_and_preserves_previous_build_on_failure() {
         let root = tempfile::tempdir().unwrap();
         let out = root.path().join("compat");
@@ -104,6 +140,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let artifact = root.path().join("artifact");
         fs::write(&artifact, MARKER).unwrap();
+        symlink(&artifact, root.path().join(".warp-import.lock")).unwrap();
+        assert!(lock_extension(root.path()).is_err());
         for name in [LIBRARY, ".gpu-execution"] {
             let out = root.path().join(format!("out-{name}"));
             fs::create_dir(&out).unwrap();
