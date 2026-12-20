@@ -1995,3 +1995,22 @@ All 15 FGMRES and packed-cycle comparisons now run with ordered fallback
 disabled. Finite checks exempt exactly four intentional NaN positions
 verified against Warp CPU, including the negative squared norm. The
 largest packed-cycle difference on Mesa was 2.23e-16 or less.
+
+### Hardware and original-model acceptance from e01043c
+
+Added a selector-checked Bash runner and two optional original-model
+comparisons. RichardsWarp steady recharge and hydrostatic columns at 8 and
+16 layers matched Warp CPU exactly on Rust CPU and Mesa across 16 fields.
+For SHANZ mixed resolution, cold software pipeline compilation exceeded
+the original deadline. A separate warm-up allowed both device and host
+supply tests to pass unchanged, including checkpoint continuation.
+Maximum field error was 1.33e-23 or less across 22 fields per test.
+
+The original 100,000-cell confined solve matched 749 PCG iterations and
+the full residual history, with maximum head error 3.43e-11 m or less.
+At 1M cells Mesa reached 2,585 iterations with max head difference
+1.74e-8 m, inside the agreed 1e-7 m scale-case cap but outside the
+small-case allclose diagnostic. Initial rho was 751531795.7230159 for
+sequential Warp CPU accumulation versus 751531795.7229947 for the
+32-way Rust tree on both targets, also the math.fsum result. This
+identifies an early rounding difference. The full cause remains open.

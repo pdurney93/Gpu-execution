@@ -26,11 +26,16 @@ def prepare_driver():
     # A first Vulkan pipeline build can exhaust a physical interval's
     # deadline. Warm a separate model, leaving every test budget unchanged.
     for attempt in range(3):
-        trial=factory(device=dev,interval_s=.01,surface_depth_m=.2,subsurface_head_m=.1,
-                      time_scheme="bdf2",temporal_control=True)
+        if group=="mixed":
+            trial=factory(device=dev,device_acceptance=True,device_supply=True)
+            duration=.02
+        else:
+            trial=factory(device=dev,interval_s=.01,surface_depth_m=.2,subsurface_head_m=.1,
+                          time_scheme="bdf2",temporal_control=True)
+            duration=.01
         start=time.perf_counter()
         try:
-            trial.advance_interval(duration_s=.01)
+            trial.advance_interval(duration_s=duration)
             wp.synchronize_device(dev)
         except Exception as exc:
             if "wall_budget:" not in str(exc) or attempt==2:
@@ -40,9 +45,9 @@ def prepare_driver():
         else:
             warmup.append(dict(elapsed=time.perf_counter()-start))
             break
-    print("separate BDF2 warm-up",warmup,flush=True)
+    print("separate warm-up",group,warmup,flush=True)
 
-if group=="column" and dev!="cpu" and os.environ.get("WARP_COUPLED_WARMUP")=="1":
+if group in ("column","mixed") and dev!="cpu" and os.environ.get("WARP_COUPLED_WARMUP")=="1":
     prepare_driver()
 
 def observe_model(**kwargs):

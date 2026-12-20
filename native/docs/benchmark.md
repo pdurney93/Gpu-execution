@@ -125,3 +125,42 @@ do
   GPU_EXECUTION_DEVICE="$target" PYTHONPATH="$ext" "$WARP_TEST_PYTHON" -B native/tests/fixtures/replay.py "$target"
 done
 ```
+
+## Hardware acceptance
+
+Run from a trusted Linux checkout with Bash, jq, git, Rust and the vendor
+driver. Set `WARP_RESULTS` to the parent of a new private results directory.
+Each invocation records the selection, adapter limits, toolchain, revision,
+per-phase measurements and the native test log.
+
+```sh
+WARP_RESULTS="$HOME/gpu-results" bash native/tests/accept-vulkan.sh vulkan:0
+# Optional, after configuring the interpreters and checkouts in warp_compatibility.md
+bash native/tests/accept-vulkan.sh vulkan:0 --models --large
+```
+
+Choose the selector shown by `dw --list-vulkan` for each NVIDIA, AMD or
+Intel adapter. Physical selection rejects CPU, virtual and unknown devices.
+Use `vulkan-software` for software-only correctness tests. FP32 runs first.
+Full acceptance requires both advertised FP64 and an arithmetic readback.
+The resident cases use 100,003 and 1,000,003 elements in FP32, mixed and
+FP64. `--large` adds 20 million where one storage binding fits. Allow
+sufficient host and device memory for all arrays and driver overhead.
+Binding limits alone do not ensure the allocations fit. `--debug` is for
+diagnosis. Use the release default for performance.
+
+`--models` executes trusted original model and test code. Set absolute paths
+for `DARCYWARP_ROOT`, `RICHARDSWARP_ROOT`, `FLOODWARP_ROOT`, `SHANZ_ROOT`,
+`WARP_REFERENCE_PYTHON` and `WARP_TEST_PYTHON`. This adds original application
+comparisons, including RichardsWarp direct steady columns and a 400 × 250
+DarcyWarp confined solve (1,000 × 1,000 with `--large` in addition).
+The latter uses the original MF6 truth geometry, 100 m cells, T = 50 m²/d,
+recharge 0.00025 m/d, zero initial heads and a device diagonal preconditioner.
+The head limit for these scale cases is a maximum absolute 1e-7 m.
+Results retain the stricter allclose diagnostic. Residual histories still
+require rtol 1e-12 and atol 1e-10, with exact iteration counts. Timings
+include a synchronized solve separately from construction and assembly.
+Initial pipeline preparation can still fall inside the first solver call.
+Linux process peak RSS is in KiB. Engine peak bytes exclude driver overhead.
+Cold SHANZ pipelines may consume the original time budget. The suite uses
+a separate warm-up model and records any deadline failure there.
