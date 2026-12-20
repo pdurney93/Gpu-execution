@@ -1813,3 +1813,21 @@ arrays and invalid overlapping bindings. A failed first verification
 did not block a later valid request. The 28-kernel generated extension
 passed on CPU. The registers example now has `reverify` and `retained`
 modes for the same guarded program with 32,768 conditional additions.
+
+### Ownership memory and status transfers
+
+When verified instructions never read mutable storage and there are no
+aliases or floating packets, a single 32-bit writer ID suffices for each
+staged scalar. This saves eight bytes per staged scalar and retains the
+duplicate-writer check. Reader tracking is restored when the caller
+rebinds an input to the same output. On Vulkan, the last worker window
+queues global reader validation before reading status. The validation
+shader only reports conflicts on a completed successful quantum.
+
+The native CPU and software Vulkan suites passed. The 139-worker alias
+test switched from legal out-of-place reversal to conflicting in-place
+reversal, then legal identity reads with and without aliasing. One
+eight-byte readback per Mesa launch covered both completion and errors.
+Only the two aliased calls issued an extra validation kernel. Failed
+results stayed private. Existing multi-window conflict and packet
+reduction tests also passed.

@@ -252,7 +252,11 @@ macro_rules! evaluator {
                                 }
                                 regs[target] = value;
                             } else if inst == op::STORE {
-                                let prior = tags[offset * 3usize].fetch_max(owner);
+                                let mut writer = offset;
+                                if bind[base + 3usize] != 3u32 {
+                                    writer = offset * 3usize;
+                                }
+                                let prior = tags[writer].fetch_max(owner);
                                 if prior == 0i32 || prior == owner {
                                     let kind = bind[base + 7usize];
                                     let mut value = regs[target];
@@ -418,7 +422,7 @@ mod gpu {
     pub(crate) fn validate(tags: &[i32], report: &mut [Atomic<i32>], n: u32) {
         let i = ABSOLUTE_POS;
         if i < n as usize {
-            if conflict(tags, i) {
+            if conflict(tags, i) && report[0].load() == 0i32 {
                 report[0].fetch_max(4i32);
             }
         }

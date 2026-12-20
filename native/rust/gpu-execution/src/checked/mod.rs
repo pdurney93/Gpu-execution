@@ -145,12 +145,24 @@ fn dispatch(
         }
         *reader = writer;
     }
-    let mut tag_len = staged_len.checked_mul(3).ok_or("tag size overflow")?;
+    // With no reads of mutable bindings a single writer tag is sufficient.
+    // Aliases change per launch, so re-evaluate this choice after binding.
+    // Packet reducers still index a three-word record during their merge.
+    let check_readers = staged_len != 0 && (plan.reads_updates || !aliases.is_empty());
+    let compact = !check_readers && !plan.packets;
+    let mut tag_len = if compact {
+        staged_len
+    } else {
+        staged_len.checked_mul(3).ok_or("tag size overflow")?
+    };
     size(&mut tag_len, 0)?;
     for (arg, header) in bindings
         .iter()
         .zip(table.as_chunks_mut::<HEADER>().0.iter_mut())
     {
+        if compact && header[3] == 1 {
+            header[3] = 3;
+        }
         if let Binding::Atomic(x, _) = arg {
             header[2] = size(&mut tag_len, x.len())?;
             header[3] = 2;
@@ -194,6 +206,7 @@ fn dispatch(
         registers: &mut registers,
         tags: &mut tags,
         staged_len,
+        check_readers,
         packet,
     };
     job.run()?;
@@ -221,6 +234,7 @@ struct Job<'a> {
     registers: &'a mut Buffer<f64>,
     tags: &'a mut Buffer<i32>,
     staged_len: usize,
+    check_readers: bool,
     packet: usize,
 }
 fn failed(status: i32) -> String {
@@ -277,9 +291,11 @@ impl Job<'_> {
         for (dst, tag) in self.tags.host_mut().iter_mut().zip(&tags) {
             *dst = tag.load();
         }
-        for i in 0..self.staged_len {
-            if machine::conflict(self.tags.host(), i) {
-                return Err(failed(4));
+        if self.check_readers {
+            for i in 0..self.staged_len {
+                if machine::conflict(self.tags.host(), i) {
+                    return Err(failed(4));
+                }
             }
         }
         self.device.submitted();
@@ -321,6 +337,25 @@ impl Job<'_> {
                     self.packet as u32,
                 );
                 device.submitted();
+                // Readers and writers can belong to different windows. Check
+                // the complete tag set after the last one. Validation only
+                // publishes conflicts on the final, successful tick.
+                if self.check_readers && first + self.active == self.total {
+                    machine::validate::launch(
+                        &gpu.client,
+                        count(self.staged_len),
+                        CubeDim::new_1d(LANES),
+                        self.tags.arg(),
+                        report.arg(),
+                        self.staged_len as u32,
+                    );
+                    device.submitted();
+                    device
+                        .0
+                        .metrics
+                        .validation_dispatches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
                 let result = report.read()?;
                 if result[1] as usize != self.active {
                     return Err("incomplete checked dispatch".into());
@@ -335,26 +370,6 @@ impl Job<'_> {
             }
             if status != 0 {
                 return Err(failed(status));
-            }
-        }
-        if self.staged_len > 0 {
-            machine::validate::launch(
-                &gpu.client,
-                count(self.staged_len),
-                CubeDim::new_1d(LANES),
-                self.tags.arg(),
-                report.arg(),
-                self.staged_len as u32,
-            );
-            device.submitted();
-            device
-                .0
-                .metrics
-                .validation_dispatches
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let result = report.read()?[0];
-            if result != 0 {
-                return Err(failed(result));
             }
         }
         Ok(())

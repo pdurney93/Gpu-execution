@@ -561,9 +561,64 @@ fn verified_replay(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn reader_validation(d: &Device) -> Result<()> {
+    let n = 139;
+    let src = d.upload(&[19.0f64; 139])?;
+    let mut dst = d.upload(&[-7.0f64; 139])?;
+    let mut offsets = d.upload(&(0..139i32).rev().collect::<Vec<_>>())?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 1, 0],
+        [LOAD, 2, 0, 1],
+        [STORE, 2, 2, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    // One verified program changes its alias policy twice. Reverse reads
+    // are legal out of place and conflict in place. Identity reads of an
+    // updated element by its own worker are legal in both cases.
+    let p = Program::new(3, &code, &[]);
+    for (reverse, alias) in [(true, false), (true, true), (false, true), (false, false)] {
+        if !reverse {
+            offsets.write(&(0..139i32).collect::<Vec<_>>())?;
+        }
+        dst.fill(-7.)?;
+        let aliases: &[(usize, usize)] = if alias { &[(0, 2)] } else { &[] };
+        let start = d.stats();
+        let result = p.execute_with_aliases(
+            d,
+            n,
+            &mut [
+                Binding::Input(&src, 1, 1),
+                Binding::Input(&offsets, 1, 1),
+                Binding::Update(&mut dst, 1, 1),
+            ],
+            aliases,
+        );
+        let end = d.stats();
+        if d.target() != Target::Cpu {
+            assert_eq!(
+                end.validation_dispatches - start.validation_dispatches,
+                usize::from(alias)
+            );
+            assert_eq!(end.d2h_count - start.d2h_count, 1);
+            assert_eq!(end.d2h_bytes - start.d2h_bytes, 8);
+        }
+        if reverse && alias {
+            let err = result.unwrap_err();
+            assert!(err.contains("cross-worker"), "{err}");
+        } else {
+            result?;
+        }
+        assert_eq!(dst.read()?, [if alias { -7. } else { 19. }; 139]);
+    }
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
     retained_inputs(d)?;
     verified_replay(d)?;
+    reader_validation(d)?;
     bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;

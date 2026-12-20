@@ -177,6 +177,15 @@ Use trusted projects for differential tests.
   and uses eight register bytes per worker per allocated slot. It
   reuses slots after the last possible read across branches and loops.
   Dynamic vector component addressing keeps contiguous slots.
+  Each generated kernel retains an immutable Rust `checked::Program`.
+  It verifies all instructions on first use. Replays check argument
+  layouts and validate actual accesses with the current device, values,
+  arrays and aliases. A write-only scalar destination needs one 32-bit
+  writer tag per element. Mutable reads, in-place aliases and floating
+  reduction packets require three words. The conflict check shares
+  the completion readback on Vulkan. Staged writes are committed after
+  validation of the final window.
+
   Per-worker storage is reused serially on CPU. GPU register banks
   are bounded to 32 MiB including program counters and pending FP64
   reductions. Ownership checks cover the full launch across banks.
