@@ -2588,3 +2588,35 @@ for bit. The two orders of the comparison gave separate/paired estimates
 of 1.765/2.153 s and 2.203/2.093 s. No consistent solver speedup.
 Host tests covered replay, alias writes and overrides. The tuner tests
 cover FP32 and FP64 contents, counters and invalid profile geometries.
+
+### Release verification at 8a29099
+
+The four dev revisions at the top of this log were unchanged. Rebuilt
+and Vulkan-checked every supported definition. All translation IDs and
+diagnostics matched 9559c21. All 40 native tests and 14 application groups
+passed, followed by the standalone model controls. The report step used
+a relative path after changing directories. Locate the filter from the
+checkout root and rerun that step on the saved measurements. Verified
+all 472 intervals in 158 matched rows, including 215 solver windows.
+Short intervals lacked enough scheduler data for 43 estimates.
+
+llvmpipe calibration tested 561 configurations in 113 classes over
+50.44 s. It changed 46 schedules and reverted nine during extended
+confirmation. Reusing all choices took 5.7 ms. All 57 separate batch
+comparisons matched CPU exactly. Twenty-one changed strategy. One tiny
+graph was slower. For 64 paired FP64 reads the generic and selected
+batches took 4.89 and 2.53 ms adjusted, with 129 and 65 fences.
+RustSec 6fe4086e reported zero vulnerabilities and eight unmaintained
+warnings for the unchanged lockfile.
+
+| Solver on llvmpipe | Wall s | Estimated s | CPU s | Paired reads | Fences |
+|---|---:|---:|---:|---:|---:|
+| 100k PCG | 1.918 | 1.864 | 3.968 | 748 | 754 |
+| Canterbury | 8.366 | 7.674 | 22.196 | 0 | 33 |
+| 1M PCG | 58.984 | 57.717 | 149.198 | 2,584 | 2,590 |
+
+The fresh 100k Warp CPU and Rust CPU solves took 3.227 and 2.552 s
+adjusted. The Warp inputs and reference histories matched the archived
+arrays exactly. The other two Vulkan runs reused their saved references
+and retained both prior comparison failures. The profile kept generic
+launches on Canterbury. Fewer readback fences did not improve 1M time.
