@@ -468,6 +468,7 @@ struct Compiler<'a> {
     pure: bool,
     tail_call: bool,
     local_return: bool,
+    return_value: Option<Ty>,
     fusing: bool,
     slots: HashMap<String, std::collections::BTreeSet<usize>>,
     constant_writes: HashSet<String>,
@@ -1584,6 +1585,9 @@ impl Compiler<'_> {
         if flow::Effects::of(stmts).continues {
             body.insert_str(0, &format!("let mut __gpu_skip{depth}=false;\n"));
         }
+        if self.return_value.is_some() && values::returns(stmts) {
+            body.push_str(&format!("if __gpu_done{} {{break;}}\n", self.depth));
+        }
         self.loop_depth -= 1;
         Ok(body)
     }
@@ -1615,6 +1619,9 @@ impl Compiler<'_> {
                 store
             } else {
                 match s {
+                    Stmt::Return(r) if self.return_value.is_some() => self.capture_return(
+                        r.value.as_deref().ok_or("expected helper return value")?,
+                    )?,
                     Stmt::Return(r) if r.value.is_none() && self.local_return => {
                         if self.loop_depth > 0 {
                             return Err("procedure return inside a loop".into());
@@ -1749,7 +1756,9 @@ impl Compiler<'_> {
                 }
             };
             facts.invalidate(s);
-            if after_return {
+            if after_return && guarded {
+                code.push_str(&format!("if !{returned} && !{skip} {{\n{stmt}}}"));
+            } else if after_return {
                 code.push_str(&format!("if !{returned} {{\n{stmt}}}"));
             } else if guarded {
                 code.push_str(&format!("if !{skip} {{\n{stmt}}}"));

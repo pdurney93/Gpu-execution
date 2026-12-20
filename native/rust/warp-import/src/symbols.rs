@@ -762,7 +762,80 @@ impl<'a> Compiler<'a> {
         Ok((format!("{{{block}{body}}}"), ty))
     }
 
+    fn capture_fields(&mut self, value: &Expr) -> Result<String> {
+        let mut code = String::new();
+        let (bindings, components) = self.bind_fields(value, self.results.len())?;
+        code.push_str(&bindings);
+        for (i, ty) in components.into_iter().enumerate() {
+            if self.results[i].width != 0 && self.results[i] != ty {
+                return Err("inconsistent return component type".into());
+            }
+            self.results[i] = ty;
+            for lane in 0..ty.width {
+                let slot = ty.suffix(i, lane);
+                code.push_str(&format!(
+                    "__gpu_result_{}_{slot}=__gpu_tuple_{slot};\n",
+                    self.depth
+                ));
+            }
+        }
+        Ok(code)
+    }
+
+    pub(super) fn capture_return(&mut self, value: &Expr) -> Result<String> {
+        if !self.results.is_empty() {
+            let code = self.capture_fields(value)?;
+            return Ok(format!("{code}__gpu_done{}=true;", self.depth));
+        }
+        let (result, ty) = if let Some((part, count)) = self.projection {
+            self.project(value, part, count)?
+        } else {
+            self.expr(value)?
+        };
+        if let Some(previous) = self.return_value.replace(ty) {
+            if !previous.is_empty() && previous != ty {
+                return Err("inconsistent helper loop return type".into());
+            }
+        }
+        let depth = self.depth;
+        Ok(format!(
+            "__gpu_return_{depth}={result};__gpu_done{depth}=true;"
+        ))
+    }
+    fn loop_returns(&mut self, stmts: &[Stmt]) -> Result<(String, Ty)> {
+        if !matches!(stmts.last(),Some(Stmt::Return(r)) if r.value.is_some()) {
+            return Err("helper with loop return requires a final return".into());
+        }
+        self.local_return = true;
+        self.return_value = Some("");
+        let source = self.statements(stmts)?;
+        if !self.results.is_empty() {
+            return Ok((
+                format!("let mut __gpu_done{}=false;\n{source}", self.depth),
+                "void",
+            ));
+        }
+        let Some(ty) = self.return_value else {
+            return Err("untyped helper return".into());
+        };
+        if !matches!(
+            ty,
+            "bool" | "i32" | "u8" | "u16" | "u32" | "i64" | "f32" | "f64"
+        ) {
+            return Err("expected scalar loop return".into());
+        }
+        let init = if ty == "bool" {
+            "false".to_owned()
+        } else {
+            format!("0{ty}")
+        };
+        let depth = self.depth;
+        Ok((format!("let mut __gpu_done{depth}=false;let mut __gpu_return_{depth}={init};\n{source}__gpu_return_{depth}"),ty))
+    }
     fn return_body(&mut self, stmts: &[Stmt]) -> Result<(String, Ty)> {
+        if values::returns_in_loop(stmts) {
+            return self.loop_returns(stmts);
+        }
         self.return_path(stmts, &[], &mut 4096)
     }
 
@@ -784,21 +857,7 @@ impl<'a> Compiler<'a> {
                 Stmt::Return(ret) if pos + 1 == stmts.len() => {
                     let value = ret.value.as_deref().ok_or("expected helper result")?;
                     if !self.results.is_empty() {
-                        let (bindings, components) = self.bind_fields(value, self.results.len())?;
-                        code.push_str(&bindings);
-                        for (i, ty) in components.into_iter().enumerate() {
-                            if self.results[i].width != 0 && self.results[i] != ty {
-                                return Err("inconsistent return component type".into());
-                            }
-                            self.results[i] = ty;
-                            for lane in 0..ty.width {
-                                let slot = ty.suffix(i, lane);
-                                code.push_str(&format!(
-                                    "__gpu_result_{}_{slot}=__gpu_tuple_{slot};\n",
-                                    self.depth
-                                ));
-                            }
-                        }
+                        code.push_str(&self.capture_fields(value)?);
                         return Ok((code, "void"));
                     }
                     let (result, ty) = if let Some((part, count)) = self.projection {

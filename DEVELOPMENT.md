@@ -1229,3 +1229,18 @@ accepted a mutating batch procedure, caught by the ownership regression
 and fixed before commit. All 39 active importer tests passed. The fresh
 host comparison matched all three Warp CPU output pairs on Rust CPU
 and Mesa, including edits to fixed and selected components.
+
+### Returning from a loop inside a helper
+
+Returning a scalar, projected component or mixed tuple from a helper
+loop now stores the typed result and exits all enclosing loops in that
+helper. The caller continues. The importer requires a final fallback
+return and keeps iteration-local continue flags separate from the exit
+flag. Nine inputs checked early exits, fallthrough, skipped iterations
+and a vector plus boolean return on both Rust CPU and software Vulkan.
+The 39 active importer tests and the CPU workspace Clippy check passed.
+
+A separate Warp 1.17 CPU trace of three original RichardsWarp nonlinear
+flow tests recorded 423 launches of 46 distinct kernels. All three
+reference cases passed. This trace guides the next integration tests,
+including which kernels are required for failure recovery.

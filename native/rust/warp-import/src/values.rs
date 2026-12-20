@@ -59,6 +59,20 @@ pub(super) fn lane_name(base: &str, i: usize) -> String {
     format!("__gpu_lane_{i}_{base}")
 }
 
+// A helper return inside nested loops exits the entire helper and
+// leaves the caller active. Use one typed accumulator and an explicit
+// exit flag. No duplication of the loop body or fallthrough path.
+pub(super) fn returns_in_loop(stmts: &[Stmt]) -> bool {
+    for s in stmts {
+        match s {
+            Stmt::For(f) if returns(&f.body) => return true,
+            Stmt::While(w) if returns(&w.body) => return true,
+            Stmt::If(b) if returns_in_loop(&b.body) || returns_in_loop(&b.orelse) => return true,
+            _ => {}
+        }
+    }
+    false
+}
 pub fn returns(stmts: &[Stmt]) -> bool {
     for s in stmts {
         match s {

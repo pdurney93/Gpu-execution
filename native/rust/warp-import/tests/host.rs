@@ -28,6 +28,47 @@ import warp as wp
 import numpy as np
 wp.init()
 @wp.func
+def first_candidate(key:int):
+    for group in range(4):
+        for slot in range(5):
+            if slot==1:
+                continue
+            found=5*group+slot
+            if found==key:
+                return found+1
+            if slot==4 and group==2:
+                return -1
+    return -2
+@wp.func
+def until_zero(key:int):
+    remaining=key
+    while remaining>0:
+        if remaining==2:
+            return 80
+        remaining-=1
+    return 40
+@wp.kernel
+def call_returning_helpers(keys:wp.array(dtype=int),out:wp.array(dtype=int)):
+    i=wp.tid()
+    pos=first_candidate(keys[i])
+    extra=until_zero(keys[i])
+    out[i]=pos+extra
+
+@wp.func
+def find_pair(key:int):
+    for value in range(5):
+        if value==key:
+            return wp.vec2d(wp.float64(value),wp.float64(key+1)),True
+    return wp.vec2d(wp.float64(-1),wp.float64(-2)),False
+@wp.kernel
+def read_pair(keys:wp.array(dtype=int),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    pair,ok=find_pair(keys[i])
+    total=pair[0]+pair[1]
+    if ok:
+        total+=wp.float64(10)
+    out[i]=total
+@wp.func
 def alter_pair(a:wp.vec2d,slot:int):
     a[slot] += wp.float64(4.)
     a[0] += wp.float64(1.)
@@ -1065,6 +1106,14 @@ except ValueError:
 else:
     raise AssertionError("zero-length dimension used as step")
 np.testing.assert_array_equal(strided_sum.numpy(),[5.,7.,3.])
+keys_for_return=wp.array([0,1,2,6,10,14,16,21,-3],dtype=wp.int32)
+values_for_return=wp.zeros(9,dtype=wp.int32)
+wp.launch(call_returning_helpers,9,inputs=[keys_for_return,values_for_return])
+np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79,39])
+
+tuple_answers=wp.zeros(9,dtype=wp.float64)
+wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
+np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)
