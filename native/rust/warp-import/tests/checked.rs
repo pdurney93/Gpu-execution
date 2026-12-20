@@ -276,6 +276,27 @@ cmd.set_params([wp.array([4,1,3,0,2],dtype=int),dst,True])
 cmd.launch()
 np.testing.assert_array_equal(dst.numpy(),[4,1,3,0,2])
 
+m=wp.zeros((5,3),dtype=wp.float64)
+assert m.capacity==m.flatten().capacity==120
+assert m[1:4].capacity==72 and m[:,1].capacity==120
+assert m.transpose().capacity==24
+assert m[::2].capacity==144
+wp.launch(reconfigured,5,inputs=[m[:,1]])
+wp.launch(reconfigured,3,inputs=[m[::2,-1]])
+expected=np.zeros((5,3))
+expected[:,1]=3.
+expected[::2,2]=3.
+np.testing.assert_array_equal(m.numpy(),expected)
+np.testing.assert_array_equal(m.transpose()[1:,::2].numpy(),expected.T[1:,::2])
+assert m[5:,2].shape==(0,)
+for key in [(slice(None),3),(slice(None),-4),(slice(None),2,1)]:
+    try:
+        m[key]
+        raise AssertionError("bad view")
+    except IndexError:
+        pass
+assert wp.zeros((5,3),dtype=wp.vec3d).capacity==360
+assert wp.zeros(0,dtype=int).capacity==0
 assert default_type.translation_id is None
 assert reconfigured.translation_id is not None
 assert masked_copy.execution_mode=="standard"

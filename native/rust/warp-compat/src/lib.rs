@@ -625,6 +625,17 @@ impl Array {
     fn size(&self) -> usize {
         self.dims.iter().product()
     }
+    /// Warp reports shape[0] times the leading byte stride, including
+    /// for strided views. This metadata is never a storage bounds proof.
+    #[getter]
+    fn capacity(&self) -> PyResult<usize> {
+        let Some(&rows) = self.dims.first() else {
+            return Ok(0);
+        };
+        let bytes = element_bytes(&self.dtype_name)?;
+        let stride = self.steps()[0].checked_mul(bytes).ok_or_else(too_large)?;
+        rows.checked_mul(stride).ok_or_else(too_large)
+    }
     /// Identity only. Never expose a host address as a device pointer.
     #[getter]
     fn ptr(&self) -> (&'static str, usize, usize) {

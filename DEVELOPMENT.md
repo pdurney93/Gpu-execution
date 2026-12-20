@@ -1688,3 +1688,15 @@ Twenty-kernel CPU and Mesa extension checks passed. Cases include changing
 a module default between two declarations, FP32/FP64 in-place rows, command
 edits with an invalid active table and a changed tile width. Branch tests
 retain hazards after a conditional exit and after either arm can write.
+
+### Rectangular views and capacity
+
+Measured Warp 1.17 CPU array capacity on dense, sliced, transposed and vector
+arrays. It is the leading dimension times the leading byte stride. A
+5×3 FP64 array reports 120 bytes, its transpose 24, and alternate rows 144.
+This value describes the view for host accounting. Bounds and overlap checks
+use the actual allocation and reachable address interval. Positive-step
+tuples, columns, integer axes and nested views share the existing device
+gather/scatter path. Negative strides remain unsupported. Extension checks
+passed on Rust CPU and Mesa Vulkan, including writes through a column and
+alternate rows, out-of-range axes and a transposed subview.

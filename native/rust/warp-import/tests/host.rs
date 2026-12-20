@@ -1677,12 +1677,13 @@ if wp.get_device().is_cpu:
 middle.assign(np.arange(5,dtype=np.float64)+4)
 np.testing.assert_array_equal(table.numpy()[1],np.arange(5)+4)
 assert table[3:].shape==(0,5)
+np.testing.assert_array_equal(table[::2].numpy(),table.numpy()[::2])
 try:
-    table[::2]
+    table[::-1]
 except NotImplementedError:
     pass
 else:
-    raise AssertionError("strided rows should fail")
+    raise AssertionError("negative strides should fail")
 assert wp.__version__=="1.17.0" and "Rust" in wp.__implementation__
 from warp.optim.linear import GMRES
 from warp._src.optim.linear import _gmres_update_x_kernel

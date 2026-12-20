@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Shared leading slices and permutations. The root stays authoritative.
+//! Shared rectangular slices and permutations. The root stays authoritative.
 //! Synchronize a packed device-local window at command boundaries only.
 use super::*;
 use pyo3::types::{PySlice, PySliceMethods};
@@ -125,39 +125,58 @@ impl Array {
         self.rectangle(py, shape, steps, 0)
     }
     pub(super) fn select(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let length = self.dims[0] as isize;
-        let mut steps = self.steps();
-        let stride = steps[0];
-        let (first, shape) = if let Ok(slice) = key.downcast::<PySlice>() {
-            let range = slice.indices(length)?;
-            if range.step != 1 {
-                return Err(unsupported("only unit-stride slices are implemented"));
-            }
-            let mut dims = self.dims.clone();
-            dims[0] = range.slicelength;
-            (range.start as usize, dims)
+        let axes = if let Ok(tuple) = key.downcast::<PyTuple>() {
+            tuple.iter().collect::<Vec<_>>()
         } else {
-            let i = key.extract::<isize>()?;
-            let i = if i < 0 { i + length } else { i };
-            if i < 0 || i >= length {
-                return Err(pyo3::exceptions::PyIndexError::new_err(
-                    "row index out of bounds",
-                ));
-            }
-            if self.dims.len() == 1 {
-                return Err(unsupported(
-                    "host scalar indexing is unavailable, use numpy() for readback",
-                ));
-            }
-            steps.remove(0);
-            (i as usize, self.dims[1..].to_vec())
+            vec![key.clone()]
         };
-        self.rectangle(
-            key.py(),
-            shape,
-            steps,
-            first.checked_mul(stride).ok_or_else(too_large)?,
-        )
+        if axes.len() > self.dims.len() {
+            return Err(pyo3::exceptions::PyIndexError::new_err("too many indices"));
+        }
+        let strides = self.steps();
+        let mut offset = 0usize;
+        let mut shape = vec![];
+        let mut steps = vec![];
+        for (axis, (&dim, &stride)) in self.dims.iter().zip(&strides).enumerate() {
+            let Some(part) = axes.get(axis) else {
+                shape.push(dim);
+                steps.push(stride);
+                continue;
+            };
+            let Ok(length) = isize::try_from(dim) else {
+                return Err(too_large());
+            };
+            let first = if let Ok(slice) = part.downcast::<PySlice>() {
+                let range = slice.indices(length)?;
+                if range.step <= 0 {
+                    return Err(unsupported("only positive slice steps are implemented"));
+                }
+                shape.push(range.slicelength);
+                steps.push(
+                    stride
+                        .checked_mul(range.step as usize)
+                        .ok_or_else(too_large)?,
+                );
+                range.start as usize
+            } else {
+                let i = part.extract::<isize>()?;
+                let i = if i < 0 { i + length } else { i };
+                if i < 0 || i >= length {
+                    return Err(pyo3::exceptions::PyIndexError::new_err(format!(
+                        "index outside axis {axis}"
+                    )));
+                }
+                i as usize
+            };
+            let delta = first.checked_mul(stride).ok_or_else(too_large)?;
+            offset = offset.checked_add(delta).ok_or_else(too_large)?;
+        }
+        if shape.is_empty() {
+            return Err(unsupported(
+                "host scalar indexing is unavailable, use numpy() for readback",
+            ));
+        }
+        self.rectangle(key.py(), shape, steps, offset)
     }
 }
 impl Window {
