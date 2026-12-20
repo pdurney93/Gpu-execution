@@ -2746,3 +2746,17 @@ matched the Warp CPU fields exactly. The instrumented mixed Euler,
 contact flux and acceptance launches fell from 56.6/43.4/30.1 ms to
 20.4/18.1/11.1 ms. The small dense and sparse restart intervals measured
 8.64 and 6.45 ms. These figures exclude extension build and warm-up.
+
+### Larger upstream channel control
+
+Add the upstream Hancock channel to the adaptive acceptance run and an
+optional separate per-call profiler. On 400 by 250 cells and five steps,
+estimated uncontented times in milliseconds were Warp CPU 26.55, Rust
+CPU 1,495.85 and Mesa 7,039.75 on the starting build. At `9ff547b`
+the figures were 23.49, 610.61 and 1,810.82. Device dispatches and waits
+fell from 11,660 and 1,630 to 1,261 and 115. Rust CPU agreed exactly
+and the largest Mesa difference was 8.88e-16. All three reported
+-1.46e-11 m³ residual. Storm intervals remain untested here.
+In the 128 by 80 mixed-power control, the default FP32 power operation
+first differed in the source pass on Mesa. Maximum state difference
+was 6.50e-10 and the strict comparison failed on both old and new builds.

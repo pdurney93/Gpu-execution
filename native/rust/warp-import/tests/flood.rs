@@ -332,7 +332,11 @@ fn adaptive_restart() {
             ("WARP_TEST_PYTHON", target)
         };
         let path = common::python_path(paths);
-        for source in [RESTART, include_str!("../../../tests/structure_links.py")] {
+        for source in [
+            RESTART,
+            include_str!("../../../tests/structure_links.py"),
+            include_str!("../../../tests/hancock_channel.py"),
+        ] {
             let status = Command::new(env::var_os(python).unwrap())
                 .args(["-B", "-c", source, selected, target])
                 .env("GPU_EXECUTION_DEVICE", selected)

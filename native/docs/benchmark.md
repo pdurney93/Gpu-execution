@@ -285,3 +285,21 @@ quota throttling can overlap these delays and is reported separately.
 This is an estimate because worker activity can overlap and guest-wide
 steal cannot be assigned to individual threads. Short windows with no
 tick sample keep the raw timing. Physical GPU time stays unadjusted.
+
+### Hancock channel
+
+The ignored FloodWarp `adaptive_restart` test also runs the upstream
+`validation.hancock_channel.channel` reservoir and dry floodplain on
+Warp CPU and the converted devices. The default is a 128 by 80 dense
+grid with 10 m cells, FP64 Manning power and three simulated seconds.
+Set `WARP_HANCOCK_GRID=400x250` for 100,000 cells. Use a fresh results
+directory per run. Model construction, warm-up and in-place restoration
+are outside the synchronized solve clock. The original launch schedule
+and adaptive rejections, final fields and water budget are checked.
+
+Set `WARP_HANCOCK_PROFILE=1` for a separate diagnostic replay after
+validation. The `synchronized_launches` section groups call counts, wall
+and process CPU nanoseconds, and available device counters by kernel.
+Its extra waits affect scheduling. Use `runs[0].solve_timing` for
+whole-solver comparisons. `WARP_HANCOCK_MANNING=fp32_power` exercises
+the upstream mixed mode with the same strict field comparisons.

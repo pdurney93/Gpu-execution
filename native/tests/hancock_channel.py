@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Original FloodWarp channel, initial flow from the reservoir across a dry floodplain."""
+from collections import Counter, defaultdict
+import json
+import os
+from pathlib import Path
+import resource
+import sys
+import time
+
+import numpy as np
+import warp as wp
+from validation.hancock_channel import channel
+
+from host_timing import Measurement
+
+
+def run(device, label):
+    converted = label != "reference"
+    assert converted == hasattr(wp, "device_stats")
+    nx, ny = map(int, os.getenv("WARP_HANCOCK_GRID", "128x80").split("x"))
+    if min(nx, ny) < 8 or nx * ny > 2**31 - 1:
+        raise ValueError("Invalid channel dimensions")
+    precision = os.getenv("WARP_HANCOCK_MANNING", "fp64")
+    if precision not in ("fp32_power", "fp64"):
+        raise ValueError("Choose fp32_power or fp64 Manning power")
+    scenario = f"hancock-channel-{nx}x{ny}-{precision}"
+    case = scenario + "-" + label
+
+    def counters():
+        return wp.device_stats(device) if converted else {}
+
+    def change(before):
+        after = counters()
+        return {k: after[k]-v for k, v in before.items() if k not in ("allocated_bytes", "peak_bytes")}
+
+    start = time.perf_counter()
+    solver, river = channel(nx=nx, ny=ny, mode="dense", device=device, manning_precision=precision)
+    initial = solver.capture_state()
+    wp.synchronize_device(device)
+    built = time.perf_counter()
+
+    def restore():
+        for name, values in initial["arrays"].items():
+            solver._fields[name].assign(values)
+        solver.time, solver.steps = initial["time"], initial["steps"]
+        solver.ctrl.assign(initial["control"])
+        wp.synchronize_device(device)
+
+    # Follow the upstream warm-up and in-place restore protocol.
+    warm = solver.run_device_loop(duration=1., use_cuda_graph=False)
+    restore()
+    ready = time.perf_counter()
+    if converted:
+        wp.start_kernel_trace(device)
+    try:
+        before = counters()
+        timer = Measurement()
+        stats = solver.run_device_loop(duration=3., use_cuda_graph=False)
+        wp.synchronize_device(device)
+        timing = timer.finish(device)
+        counts = change(before)
+    finally:
+        trace = wp.stop_kernel_trace() if converted else []
+    end = time.perf_counter()
+    water = solver.cumulative_accounting()
+    fields = dict(state=solver.get_conservative_state().copy(), peak=solver.get_max_water_depth(),
+                  infiltration=solver.cumulative_infiltration_m(),
+                  steps=np.array([stats["steps"], stats["rejected_cfl_trials"]]),
+                  time=np.array(solver.time))
+    fields.update(solver.get_cumulative_face_volumes())
+    errors = {}
+    run_info = dict(layout="dense", solve_timing=timing, duration_s=3., steps=stats["steps"],
+                    counters=counts, compilation_s=stats["compilation_seconds"],
+                    graph_capture_s=stats["graph_capture_seconds"])
+    report = dict(device=device, scenario=scenario, level="model", trace=trace,
+                  scope="Three seconds of adaptive Hancock flow with reservoir inflow and an open outlet",
+                  precision=solver.numerical_precision(), construction_and_upload_s=built-start,
+                  warmup_and_restore_s=ready-built, warmup_compilation_s=warm["compilation_seconds"],
+                  runs=[run_info], water=water, validated=False, max_errors=errors,
+                  counters=counters(), process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                  end_to_end_s=end-start)
+    try:
+        assert np.isfinite(list(water.values())).all()
+        assert abs(water["residual"]) <= 1.e-9 * max(1., solver.initial_volume)
+        assert water["boundary_inflow"] > 0. and water["boundary_outflow"] > 0.
+        assert all(np.isfinite(x).all() for x in fields.values())
+        assert fields["state"][:, :, 0].min() >= 0. and river.any()
+        oracle = Path(scenario + ".npz")
+        if converted:
+            assert trace and all(row["launches"] > 0 and row["execution_mode"] in
+                                 ("standard", "checked_parallel") for row in trace)
+            with np.load(oracle) as expected:
+                assert set(fields) == set(expected.files)
+                for key, value in fields.items():
+                    ref = expected[key]
+                    assert value.shape == ref.shape and value.dtype == ref.dtype
+                    assert np.isfinite(ref).all()
+                    if value.dtype.kind == "f":
+                        errors[key] = float(np.max(np.abs(value-ref), initial=0.))
+                        np.testing.assert_allclose(value, ref, rtol=2.e-13, atol=2.e-14,
+                                                   equal_nan=False, err_msg=key)
+                    else:
+                        np.testing.assert_array_equal(value, ref, err_msg=key)
+        else:
+            with oracle.open("xb") as stream:
+                np.savez(stream, **fields)
+        if os.getenv("WARP_HANCOCK_PROFILE") == "1":
+            # The diagnostic run is separate. Synchronising each launch
+            # perturbs scheduling and cannot supply the whole-solver time.
+            restore()
+            calls = defaultdict(Counter)
+            launch = wp.launch
+
+            def profile(*args, **kwargs):
+                kernel = kwargs["kernel"] if "kernel" in kwargs else args[0]
+                row = calls[kernel.key.split(".")[-1]]
+                prior = counters()
+                wall = time.perf_counter_ns()
+                cpu = time.process_time_ns()
+                result = launch(*args, **kwargs)
+                wp.synchronize_device(device)
+                row["process_cpu_ns"] += time.process_time_ns()-cpu
+                row["wall_ns"] += time.perf_counter_ns()-wall
+                row["calls"] += 1
+                row.update(change(prior))
+                return result
+
+            wp.launch = profile
+            try:
+                solver.run_device_loop(duration=3., use_cuda_graph=False)
+                wp.synchronize_device(device)
+            finally:
+                wp.launch = launch
+            np.testing.assert_array_equal(solver.get_conservative_state(), fields["state"])
+            report["synchronized_launches"] = calls
+        report["validated"] = True
+    finally:
+        with Path(case+".json").open("x") as stream:
+            json.dump(report, stream, indent=2, sort_keys=True, allow_nan=False)
+    print(case, stats["steps"], timing, max(errors.values(), default=0.), flush=True)
+
+
+run(*sys.argv[1:])
