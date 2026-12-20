@@ -321,6 +321,7 @@ impl Compiler<'_> {
         }
         if self.ranks[name] == 1 {
             self.observe_loop_read(name, &s.slice);
+            self.row_input(name, &s.slice);
         }
         if self.checked_single && (self.ranks[name] != 1 || self.constant_index(&s.slice).is_none())
         {
@@ -1051,6 +1052,9 @@ impl Compiler<'_> {
             }
         }
         self.enter_extent(index, bounds, upper, &f.body);
+        if step.is_none() {
+            self.enter_rows(index, bounds, &f.body);
+        }
         let segment = self.segment(bounds, index, &f.body);
         if let Some((key, position, plan)) = &segment {
             self.segment_locals
@@ -1076,6 +1080,7 @@ impl Compiler<'_> {
         let scope = self.orientation_scope(index, &f.body);
         let prior_orientation = std::mem::replace(&mut self.orientation.active, scope);
         let body = self.loop_body(&f.body)?;
+        self.range_indices.remove(index);
         self.orientation.active = prior_orientation;
         if top {
             self.sweeps.active = None;

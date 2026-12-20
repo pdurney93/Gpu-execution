@@ -29,6 +29,7 @@ pub use imports::{Audit, Dependency};
 mod ordered;
 mod orientation;
 mod partition;
+mod ranges;
 mod reduction;
 #[path = "../revision.rs"]
 pub mod revision;
@@ -505,6 +506,8 @@ struct Compiler<'a> {
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
     row_aliases: HashMap<String, String>,
+    ranges: ranges::Ranges,
+    range_indices: HashMap<String, (String, String)>,
     segment_locals: HashMap<String, (usize, rows::Segment)>,
     segmented: HashMap<String, rows::Segment>,
     bypass: Option<String>,
@@ -1575,6 +1578,7 @@ impl Compiler<'_> {
                     String::new()
                 };
                 let mut checks = prefix;
+                checks.push_str(&self.range_checks(arg)?);
                 if arg.width == 1 && !arg.writable && self.grids.contains_key(&arg.name) {
                     checks.push_str(&self.record_policy(&arg.name)?);
                 }

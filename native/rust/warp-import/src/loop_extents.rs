@@ -32,6 +32,32 @@ impl Requirement {
     }
 }
 impl Compiler<'_> {
+    // Keep host-side launch requirements tied to immutable parameters.
+    // An explicitly typed zero is exactly representable in both precisions.
+    fn positive_scalar(&self, c: &ast::ExprCompare) -> Option<String> {
+        if self.depth != 0 || c.ops.as_slice() != [ast::CmpOp::Gt] {
+            return None;
+        }
+        let id = ident(&c.left)?;
+        if !self.params.contains(id) || self.effects.modifies(id) {
+            return None;
+        }
+        let [Expr::Call(zero)] = c.comparators.as_slice() else {
+            return None;
+        };
+        let [value] = zero.args.as_slice() else {
+            return None;
+        };
+        if !zero.keywords.is_empty() || symbols::decimal(value) != Some(0.0) {
+            return None;
+        }
+        let ty = match (self.locals.get(id), warp(&zero.func)) {
+            (Some(&"f64"), Some("float64")) => "f64",
+            (Some(&"f32"), Some("float32")) => "f32",
+            _ => return None,
+        };
+        Some(format!("v_{id}>0{ty}"))
+    }
     pub(super) fn uniform_test(&self, test: &Expr) -> Option<String> {
         // A condition on a rank-one leading extent is fixed for this
         // dispatch. Retain the source binding so a sibling input guarded
@@ -40,6 +66,9 @@ impl Compiler<'_> {
             return Some(format!("!v_{key}.is_empty()"));
         }
         if let Expr::Compare(c) = test {
+            if let Some(guard) = self.positive_scalar(c) {
+                return Some(guard);
+            }
             if let Some(grid::Axis::Dimension(key, 1, 0)) = self.grid_extent(&c.left) {
                 if c.comparators.len() == 1 && expression::zero(&c.comparators[0]) {
                     match c.ops.as_slice() {

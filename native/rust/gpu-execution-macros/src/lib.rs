@@ -267,6 +267,31 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         quote!(#ids.validate_independent(__gpu_device,__gpu_n,#ident.len(),#adj)?;),
                     );
                 }
+                if attr.path().is_ident("csr_offsets") {
+                    let active = attr.parse_args::<syn::Expr>()?;
+                    checks.push(quote! {
+                        if #active {
+                            #ident.check(__gpu_device,__gpu_n+1,false,stringify!(#ident))?;
+                        }
+                    });
+                }
+                if attr.path().is_ident("csr_values") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 2 || mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected offsets and a uniform test on a read-only input",
+                        ));
+                    }
+                    let (offsets, active) = (&parts[0], &parts[1]);
+                    checks.push(quote! {
+                        if #active {
+                            #offsets.validate_indices(__gpu_device,__gpu_n+1,#ident.len()+1,false)?;
+                        }
+                    });
+                }
                 if attr.path().is_ident("checked_width") {
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,

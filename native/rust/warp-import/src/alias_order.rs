@@ -35,6 +35,7 @@ impl Order {
 }
 impl Compiler<'_> {
     pub(super) fn observe_read(&mut self, name: &str) {
+        self.ranges.read(name, &self.branch);
         let nonempty = self.guarded_lengths.get(name).copied().unwrap_or(0) > 0;
         *self.all_reads_guarded.entry(name.into()).or_insert(true) &= nonempty;
         let start = self.order.scope();

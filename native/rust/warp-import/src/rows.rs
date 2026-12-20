@@ -50,14 +50,7 @@ pub(super) struct Segment {
     pub required_if: Option<String>,
 }
 impl Compiler<'_> {
-    // One thread owns [offsets[i],offsets[i+1]). The first statement
-    // binds the row ID. Freeze it for this lexical loop only.
-    pub(super) fn segment(
-        &self,
-        bounds: &[Expr],
-        index: &str,
-        body: &[Stmt],
-    ) -> Option<(String, usize, Segment)> {
+    pub(super) fn segment_offsets(&self, bounds: &[Expr]) -> Option<String> {
         let [tid] = self.indices.as_slice() else {
             return None;
         };
@@ -77,6 +70,23 @@ impl Compiler<'_> {
         {
             return None;
         }
+        if self.arrays.get(&offsets) != Some(&"i32")
+            || self.ranks.get(&offsets) != Some(&1)
+            || self.vectors.contains_key(&offsets)
+        {
+            return None;
+        }
+        Some(offsets)
+    }
+    // One thread owns [offsets[i],offsets[i+1]). The first statement
+    // binds the row ID. Freeze it for this lexical loop only.
+    pub(super) fn segment(
+        &self,
+        bounds: &[Expr],
+        index: &str,
+        body: &[Stmt],
+    ) -> Option<(String, usize, Segment)> {
+        let offsets = self.segment_offsets(bounds)?;
         let Stmt::Assign(set) = body.first()? else {
             return None;
         };

@@ -190,6 +190,18 @@ def rotate2(x:wp.array2d(dtype=wp.float64), y:wp.array2d(dtype=wp.float64)):
     r,c=wp.tid()
     v=x[r,c]
     y[r,(c+1)%y.shape[1]]=v+wp.float64(100*r+c)
+@wp.kernel
+def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
+                    weight:wp.array(dtype=wp.float64),extra:wp.array(dtype=wp.float64),
+                    flag:int,scale:wp.float64,y:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    total=wp.float64(1.)
+    if flag!=0:
+        for k in range(bounds[i],bounds[i+1]):
+            total+=x[k]*weight[k]
+    if scale>wp.float64(0.):
+        total+=scale*extra[i]
+    y[i]=total
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
 const REDUCTIONS: &str = r#"
@@ -258,6 +270,36 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+assert segmented_total.execution_mode=="standard"
+result=wp.zeros(4,dtype=wp.float64)
+empty=wp.zeros(0,dtype=wp.float64)
+wp.launch(segmented_total,4,inputs=[None,None,None,empty,0,0.,result])
+np.testing.assert_array_equal(result.numpy(),np.ones(4))
+ends=wp.array([0,2,2,2,3],dtype=int)
+terms=wp.array([1.,2.,4.],dtype=wp.float64)
+mult=wp.array([2.,3.,5.],dtype=wp.float64)
+extra=wp.array([1.,3.,5.,7.],dtype=wp.float64)
+valid=[ends,terms,mult,extra,1,2.,result]
+wp.launch(segmented_total,4,inputs=valid)
+expected=[11.,7.,11.,35.]
+np.testing.assert_array_equal(result.numpy(),expected)
+for index,invalid in [(0,None),(1,None),(2,None),(3,empty),(0,wp.zeros(4,dtype=int)),
+                      (0,wp.array([0,0,-1,1,3],dtype=int)),(2,wp.zeros(2,dtype=wp.float64))]:
+    args=valid.copy()
+    args[index]=invalid
+    try:
+        wp.launch(segmented_total,4,inputs=args)
+        raise AssertionError("invalid range bounds")
+    except (ValueError,RuntimeError):
+        pass
+    np.testing.assert_array_equal(result.numpy(),expected)
+ends.assign(np.array([0,2,2,2,4],dtype=np.int32))
+try:
+    wp.launch(segmented_total,4,inputs=valid)
+    raise AssertionError("stale offset check")
+except (ValueError,RuntimeError):
+    pass
+np.testing.assert_array_equal(result.numpy(),expected)
 assert rotate3.execution_mode==rotate2.execution_mode=="checked_parallel"
 shape=(3,5,11)
 d,r,c=np.indices(shape,dtype=np.int32)

@@ -1658,3 +1658,16 @@ The optional WARP_COUPLED_WARMUP=1 test mode exercises a separate model
 before the measured cases. The harness records its time and any failed
 attempts, accepted times and rejection reasons. No numerical or wall-clock
 limits are changed.
+
+### Guarded variable-length row reads
+
+The importer recognises a read-only range between adjacent endpoints of a
+stable row map under a scalar launch predicate. It checks the extra endpoint
+and each referenced table extent through the existing device index summary
+before the first output store. A disabled term may omit both buffers only
+when their reads are dominated by the same guard. A positive typed scalar
+may also guard a direct storage term. The 15-kernel extension regression
+passed on Rust CPU and Mesa software Vulkan, including an empty disabled
+pair, short data, negative endpoints and invalidation on a changed map.
+The original transient packed test now reaches the independent dense solve.
+That comparison still needs precision-alias and in-place binding support.

@@ -341,6 +341,7 @@ impl<'a> Compiler<'a> {
             row_guards,
             guarded_lengths,
             all_reads_guarded,
+            ranges,
             index_limits,
             lane_limits,
             positive,
