@@ -393,6 +393,8 @@ struct Compiler<'a> {
     optional: HashSet<String>,
     guarded: HashSet<String>,
     direct: HashSet<String>,
+    branch: Option<String>,
+    conditional_reads: HashMap<String, Option<String>>,
 }
 
 fn is_tid(e: &Expr) -> bool {
@@ -763,6 +765,13 @@ impl Compiler<'_> {
                 };
                 arg.layout = Layout::Shaped { rank: ndim };
                 format!("#[{policy}({ndim})] ")
+            } else if rank == 1 && !arg.writable && slots.is_none() {
+                if let Some(Some(predicate)) = self.conditional_reads.get(&arg.name) {
+                    arg.layout = Layout::Optional;
+                    format!("#[required_if({predicate})] ")
+                } else {
+                    String::new()
+                }
             } else {
                 String::new()
             };
@@ -919,7 +928,12 @@ impl Compiler<'_> {
                             inserted = Some(slot);
                         }
                     }
+                    let outer = self.branch.clone();
+                    if outer.is_none() {
+                        self.branch = self.scalar_test(&test.test);
+                    }
                     let yes = self.statements(&test.body)?;
+                    let branch = std::mem::replace(&mut self.branch, outer.clone());
                     if let Some(slot) = inserted {
                         self.nonnegative.remove(&slot);
                     }
@@ -928,7 +942,13 @@ impl Compiler<'_> {
                     let mut statement = format!("if {cond} {{\n{yes}}}");
                     if !test.orelse.is_empty() {
                         let first = self.reductions.is_empty();
+                        if outer.is_none() {
+                            if let Some(condition) = branch {
+                                self.branch = Some(format!("!({condition})"));
+                            }
+                        }
                         let no = self.statements(&test.orelse)?;
+                        self.branch = outer;
                         if first && !self.reductions.is_empty() {
                             if let Some(predicate) = self.scalar_test(&test.test) {
                                 self.bypass = Some(predicate);

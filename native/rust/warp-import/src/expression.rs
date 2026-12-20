@@ -359,6 +359,16 @@ impl Compiler<'_> {
         if self.guarded.contains(name) {
             self.optional.insert(name.into());
         } else if direct {
+            // Only a uniform launch scalar can remove a required binding.
+            // Any unconditional read or different guard restores the usual
+            // size requirement. Track through helper storage aliases.
+            let seen = self
+                .conditional_reads
+                .entry(name.into())
+                .or_insert(self.branch.clone());
+            if self.branch != *seen {
+                *seen = None;
+            }
             self.direct.insert(name.into());
         }
         if write {

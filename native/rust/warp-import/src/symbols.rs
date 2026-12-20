@@ -206,6 +206,7 @@ impl<'a> Compiler<'a> {
             segmented,
             lengths,
             optional,
+            conditional_reads,
             direct
         );
     }

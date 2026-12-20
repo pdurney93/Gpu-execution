@@ -133,6 +133,29 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+@wp.kernel
+def switched(first:wp.array(dtype=int),second:wp.array(dtype=int),mode:int,output:wp.array(dtype=int)):
+    i=wp.tid()
+    if mode!=0:
+        output[i]=first[i]
+    else:
+        output[i]=second[i]
+
+v=wp.array(np.arange(6,dtype=np.int32))
+missing=wp.empty(0,dtype=wp.int32)
+dst=wp.zeros(6,dtype=wp.int32)
+for mode in (1,0):
+    supplied=[v,missing] if mode else [missing,v]
+    dst.zero_()
+    wp.launch(switched,dim=6,inputs=supplied+[mode,dst])
+    np.testing.assert_array_equal(dst.numpy(),np.arange(6))
+    try:
+        wp.launch(switched,dim=6,inputs=supplied+[1-mode,dst])
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("missing active input")
+
 from typing import Any
 
 def registered_kernel(fn,*,sparse=False):

@@ -657,6 +657,102 @@ def fv2_reconstruction():
             output[f"fv2_slope_{direction}_{scenario}"]=check
 fv2_reconstruction()
 
+from richardswarp import _heat_tvd as heat, _heat_geometry as thermal
+from richardswarp._transport_core.transport import adjoint as transport
+
+def closed_transport():
+    dims=(6,3,2)
+    n=int(np.prod(dims))
+    cell=np.arange(n).reshape(dims)
+    centre=np.array(list(np.ndindex(dims)),dtype=np.float64)
+    coord=centre[:,0]
+    left,right,axes=[],[],[]
+    faces=np.empty((n,6),dtype=np.int32)
+    neighbours=np.full((n,6),-1,dtype=np.int32)
+    for axis in range(3):
+        shape=list(dims)
+        shape[axis]+=1
+        for face in np.ndindex(tuple(shape)):
+            low=list(face)
+            low[axis]-=1
+            l=int(cell[tuple(low)]) if low[axis]>=0 else -1
+            r=int(cell[face]) if face[axis]<dims[axis] else -1
+            if l>=0:
+                faces[l,2*axis+1]=len(left)
+                neighbours[l,2*axis+1]=r
+            if r>=0:
+                faces[r,2*axis]=len(left)
+                neighbours[r,2*axis]=l
+            left.append(l)
+            right.append(r)
+            axes.append(axis)
+    m=len(left)
+    interior=(np.array(left)>=0)&(np.array(right)>=0)
+    q=np.where(interior,np.where(np.array(axes)==1,-0.03125,0.0625),0.)
+    q=np.where(interior & (np.array(axes)==0) & (np.arange(m)%2==0),-0.125,q)
+    g=heat._Grid()
+    g.active=data(np.ones(n,dtype=np.int32),wp.int32)
+    g.left,g.right=data(left,wp.int32),data(right,wp.int32)
+    g.axis,g.cell_faces=data(axes,wp.int32),data(faces,wp.int32)
+    g.cell_widths=data(1.+centre/16.)
+    g.strongest=wp.empty(n,dtype=wp.int32,device=dev)
+    flow=data(q)
+    previous=data(8.+centre@np.array([1.,.25,-.5]))
+    delta=data((coord%3)/128.)
+    perturb=data((coord**2-5.)/64.)
+    conductivity=zeros(n)
+    status=wp.zeros(1,dtype=wp.int32,device=dev)
+    for explicit in (0,1):
+        moisture=data(.125+coord/64.)
+        retention=moisture if explicit else zeros(0)
+        launch(thermal._bulk,n,zeros(n) if explicit else moisture,data(np.ones(n)),retention,explicit,
+               data(np.full(n,.4)),data(np.full(n,.25)),data(np.full(n,2.)),conductivity,status)
+        np.testing.assert_array_equal(conductivity.numpy(),.5+coord/32.)
+        assert not status.numpy()[0]
+        output[f"conductivity_{explicit}"]=conductivity.numpy()
+    launch(heat._strongest_inflow,n,g,flow)
+    output["inflow_side"]=g.strongest.numpy()
+    for mode in (0,1):
+        g.mf6=mode
+        terms=wp.empty(m,dtype=wp.vec3d,device=dev)
+        defect,action,update=zeros(n),zeros(n),zeros(n)
+        launch(heat._linearize,m,g,flow,wp.float64(4.),previous,delta,terms)
+        launch(heat._defect,n,g,terms,zeros(n),defect)
+        launch(heat._add_jacobian,n,g,terms,perturb,action)
+        launch(heat._correct,n,data(np.full(n,2.)),defect,action,update)
+        assert np.any(defect.numpy()) and np.any(action.numpy())
+        assert abs(defect.numpy().sum())<1.e-14 and abs(action.numpy().sum())<1.e-14
+        for name,field in (("terms",terms),("residual",defect),("jacobian",action),("correction",update)):
+            output[f"heat_{mode}_{name}"]=field.numpy()
+
+    c=data(0.75+coord/16.)
+    w=data(np.full(n,1.5))
+    dm=data((coord-2.)/64.)
+    dc=zeros(n)
+    launch(transport._concentration,n,c,w,g.active,dm,delta,dc)
+    output["delta_concentration"]=dc.numpy()
+    for muscl in (0,1):
+        df,dr,scaled,step,blend,gradient,loss=zeros(m),zeros(n),zeros(m),zeros(n),zeros(n),zeros(n),zeros(n)
+        launch(transport._flux,m,c,data(np.tile([.0625,0.,0.],(n,1))),data(np.ones((n,3))),
+               g.left,g.right,g.axis,flow,zeros(m),data(np.zeros(m+1,dtype=np.int32),wp.int32),
+               wp.empty(0,dtype=wp.int32,device=dev),zeros(0),data(neighbours,wp.int32),data(centre),muscl,
+               dc,data(q/4.),zeros(m),zeros(0),zeros(m),df)
+        z=zeros(n)
+        dt=wp.float64(.25)
+        launch(transport._factors,n,c,data(np.full(n,.01)),g.active,g.cell_faces,z,z,flow,dt,wp.float64(.95),
+               dc,dm,z,z,df,dr)
+        factor=data(np.full(n,.75))
+        launch(transport._scaled,m,flow,factor,g.left,g.right,g.active,df,dr,scaled)
+        launch(transport._euler,n,c,g.active,g.cell_faces,z,factor,dt,dc,dm,z,z,dr,scaled,step)
+        launch(transport._blend,n,dm,step,blend)
+        launch(transport._residual,n,blend,dm,factor,gradient,loss)
+        assert np.any(dr.numpy()) and np.any(loss.numpy())
+        assert abs(step.numpy().sum()-dm.numpy().sum())<1.e-14
+        for name,field in (("flux",df),("factor",dr),("scaled",scaled),("step",step),
+                           ("blend",blend),("gradient",gradient),("loss",loss)):
+            output[f"solute_{muscl}_{name}"]=field.numpy()
+closed_transport()
+
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -704,6 +800,9 @@ fn cross_project_sequence() {
         sh.join("shanz/coupling/well_sources.py"),
         rw.join("richardswarp/parflow/kernels.py"),
         rw.join("richardswarp/local_exchange.py"),
+        rw.join("richardswarp/_heat_geometry.py"),
+        rw.join("richardswarp/_heat_tvd.py"),
+        rw.join("richardswarp/_transport_core/transport/adjoint.py"),
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
         sh.join("shanz/coupling/multiresolution/device_supply.py"),
         rw.join("richardswarp/fv3d/nmpfa_krylov.py"),

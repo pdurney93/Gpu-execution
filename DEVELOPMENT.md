@@ -610,3 +610,20 @@ packed and packed mixed-predictor comparisons. Seven arrays matched
 Warp CPU exactly on Rust CPU, with largest absolute error 1.39e-17 on
 lavapipe. Unselected rows remained zero. The alternate tile layout,
 atomic scheduling and a full Hancock step remain open.
+
+## Thermal and solute operators
+
+At `e2911a1`, RichardsWarp heat and solute kernels built, but bulk
+conductivity rejected an unused empty retention field. Launch checks
+now recognize reads dominated by a uniform integer comparison. Enabling
+a missing input fails. A second guard or an unconditional use restores
+the ordinary length requirement.
+
+On a 6 by 3 by 2 closed grid with reversing flow, each retention variant
+passed 25 comparisons including TVD heat corrections and Jacobian actions,
+solute concentration, flux, limiter factors, Euler and blend sensitivities.
+The largest absolute difference was zero on CPU and 1.74e-18 on Mesa.
+Closed-grid heat residual and Jacobian sums, and solute increment balance,
+were below 1e-14. The two retention modes also agreed with the analytical
+conductivity. These are operator tests. Full thermal and solute solvers
+remain unverified.

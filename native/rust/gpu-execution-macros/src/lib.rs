@@ -147,6 +147,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let mut packed = None;
             let mut segments = None;
             let mut optional = false;
+            let mut condition = None;
             let mut vector = None;
             let mut full_grid = false;
             let mut mapped = None;
@@ -163,6 +164,9 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
                 }
                 optional |= attr.path().is_ident("optional");
+                if attr.path().is_ident("required_if") {
+                    condition = Some(attr.parse_args::<syn::Expr>()?);
+                }
                 full_grid |= attr.path().is_ident("full_grid");
                 if attr.path().is_ident("vectors") || attr.path().is_ident("vector_input") {
                     let width = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
@@ -276,6 +280,16 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 if layout.path().is_ident("covers") {
                     checks.push(quote!(#ident.covers(&__gpu_shape)?;));
                 }
+            } else if let Some(test) = condition {
+                if mutability.is_some() {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "conditional inputs must be read-only",
+                    ));
+                }
+                checks.push(quote!{
+                    #ident.check(__gpu_device,if #test {__gpu_n} else {0},false,stringify!(#ident))?;
+                });
             } else if optional {
                 checks.push(quote!(#ident.check(__gpu_device,if #ident.is_empty(){0}else{__gpu_n},false,stringify!(#ident))?;));
             } else if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
