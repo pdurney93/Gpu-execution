@@ -1726,3 +1726,19 @@ Rust CPU was exact (878 standard, 518 checked launches). Mesa software
 Vulkan reached 3.56e-15 maximum absolute error (832 standard, 588 checked).
 Both used zero ordered launches. The routing module translates 12/14 with
 checked execution. A native barrier and a separate sampling kernel remain.
+
+### Bounded device reuse for checked dispatch
+
+Checked launches lease immutable instruction words, binding metadata and
+the literal/scalar prefix from the existing device pool. Match complete
+bit patterns including signed zeros. These leases cannot be confused with
+writable scratch and share the configurable byte and entry limits. Each
+idle image also has a host comparison copy. Device counters exclude
+host copies. CPU copies directly to its scratch bank.
+
+On a 37-item software Vulkan probe a cold launch performed 3 uploads
+(144 bytes) with 8 logical allocations. Repeating it needed zero uploads
+and zero allocations, with 8 pool hits. Changing +0 to -0 uploaded just
+16 bytes. Editing a same-length instruction array uploaded 96 bytes.
+Disabling scratch retention restored the initial costs and left zero
+idle entries. The native checked suite passed on CPU and Mesa Vulkan.

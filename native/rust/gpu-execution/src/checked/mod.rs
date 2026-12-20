@@ -155,7 +155,14 @@ pub fn execute_with_aliases(
     let mut tags = device.scratch(tag_len.max(1), 0i32)?;
     let mut registers = device.scratch(register_count, 0f64)?;
     if !prefix.is_empty() {
-        inputs.copy_from(&device.upload(&prefix)?, 0, 0, prefix.len())?;
+        match &mut inputs.storage {
+            crate::Storage::Cpu(slice) => slice[..prefix.len()].copy_from_slice(&prefix),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            crate::Storage::Gpu(_) => {
+                let constants = device.resident(&prefix)?;
+                inputs.copy_from(&constants, 0, 0, prefix.len())?;
+            }
+        }
     }
     for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
@@ -278,8 +285,8 @@ impl Job<'_> {
         use cubecl::prelude::CubeDim;
         let device = self.device;
         let gpu = device.accelerator().ok_or("expected accelerator")?;
-        let table = device.upload(self.table)?;
-        let code = device.upload(self.code)?;
+        let table = device.resident(self.table)?;
+        let code = device.resident(self.code)?;
         let mut report = device.scratch(if self.packet == 0 { 2 } else { 3 }, 0i32)?;
         let capacity = self.active;
         for first in (0..self.total).step_by(capacity) {

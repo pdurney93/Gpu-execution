@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Typed device primitives. A scratch lease never shares its storage with
 //! a live buffer. Only the underlying storage is cached, never a Device Arc.
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod resident;
 use super::{Buffer, Device, Element, Result, Storage};
 use std::{
     any::Any,
@@ -76,6 +78,13 @@ impl Default for Pool {
     }
 }
 impl Pool {
+    fn admit(&mut self, bytes: usize, counters: &Counters) -> bool {
+        if self.entries == 0 || bytes == 0 || bytes > self.bytes {
+            return false;
+        }
+        self.evict_to(self.bytes - bytes, self.entries - 1, counters);
+        true
+    }
     fn evict_to(&mut self, bytes: usize, entries: usize, counters: &Counters) {
         let before = self.total;
         while self.total > bytes || self.cached.len() > entries {
@@ -242,9 +251,7 @@ impl<T: Element> Drop for Buffer<T> {
         let bytes = self.len * size_of::<T>();
         if self.recycle && bytes > 0 {
             if let Ok(mut pool) = self.owner.0.pool.lock() {
-                if pool.entries > 0 && bytes <= pool.bytes {
-                    let (available, slots) = (pool.bytes - bytes, pool.entries - 1);
-                    pool.evict_to(available, slots, &self.owner.0.metrics);
+                if pool.admit(bytes, &self.owner.0.metrics) {
                     let old = std::mem::replace(&mut self.storage, Storage::Cpu(Vec::new()));
                     pool.cached.push(Entry {
                         bytes,

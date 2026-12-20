@@ -369,7 +369,74 @@ fn bounded_bank(d: &Device) -> Result<()> {
     }
     Ok(())
 }
+
+fn retained_inputs(d: &Device) -> Result<()> {
+    let n = 37;
+    let mut out = d.upload(&[99.0f64; 37])?;
+    let mut code = [
+        [TID, 0, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [LITERAL, 2, 1, 0],
+        [MOV, 1, 1, 0],
+        [STORE, 1, 0, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let mut literals = [0.0f64, 9.0];
+    for stage in 0..6 {
+        match stage {
+            2 => literals[0] = -0.0,
+            3 => code[14] = 2,
+            4 => d.configure_scratch(0, 0)?,
+            _ => {}
+        }
+        let before = d.stats();
+        execute(
+            d,
+            n,
+            3,
+            &code,
+            &literals,
+            &mut [Binding::Update(&mut out, 1, 1)],
+        )?;
+        let after = d.stats();
+        let expected = if stage < 3 { literals[0] } else { literals[1] };
+        for value in out.read()? {
+            assert_eq!(value.to_bits(), expected.to_bits(), "stage {stage}");
+        }
+        if stage == 1 {
+            assert_eq!(after.h2d_count, before.h2d_count);
+            assert_eq!(after.allocations, before.allocations);
+        }
+        if d.target() != Target::Cpu {
+            match stage {
+                2 => assert_eq!(after.h2d_bytes - before.h2d_bytes, size_of_val(&literals)),
+                3 => assert_eq!(
+                    after.h2d_bytes - before.h2d_bytes,
+                    size_of_val(code.as_slice())
+                ),
+                4 | 5 => assert_eq!(after.h2d_count - before.h2d_count, 3),
+                _ => {}
+            }
+        }
+        if stage >= 4 {
+            assert_eq!(d.scratch_stats()?.cached_entries, 0);
+            assert_eq!(after.allocated_bytes, n * size_of::<f64>());
+        }
+        eprintln!(
+            "checked replay stage={stage} uploads={} h2d={} allocations={} scratch_hits={}",
+            after.h2d_count - before.h2d_count,
+            after.h2d_bytes - before.h2d_bytes,
+            after.allocations - before.allocations,
+            after.scratch_hits - before.scratch_hits
+        );
+    }
+    d.configure_scratch(256 * 1024 * 1024, 32)?;
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
+    retained_inputs(d)?;
     bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;
