@@ -53,6 +53,18 @@ fn device_name(device: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
     })
 }
 
+fn array_size(dims: &[usize]) -> PyResult<usize> {
+    if dims.contains(&0) {
+        for n in dims {
+            if *n > i32::MAX as usize {
+                return Err(value_error("array extent too large"));
+            }
+        }
+        return Ok(0);
+    }
+    gpu_execution::launch_size(dims).map_err(value_error)
+}
+
 fn shape(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     let dims = if let Ok(n) = value.extract::<usize>() {
         vec![n]
@@ -62,7 +74,7 @@ fn shape(value: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
     if !(1..=3).contains(&dims.len()) {
         return Err(value_error("expected a 1D, 2D or 3D shape"));
     }
-    gpu_execution::launch_size(&dims).map_err(value_error)?;
+    array_size(&dims)?;
     Ok(dims)
 }
 
@@ -195,9 +207,10 @@ impl Array {
         ty: String,
         target: String,
         data: Option<&Bound<'_, PyAny>>,
+        initialize: bool,
     ) -> PyResult<Self> {
         let device = open(&target)?;
-        let len = gpu_execution::launch_size(&dims).map_err(value_error)?;
+        let len = array_size(&dims)?;
         let values = if let Some(data) = data {
             Some(
                 py.import("numpy")?
@@ -217,8 +230,10 @@ impl Array {
                         return Err(value_error("array data and shape disagree"));
                     }
                     device.from_vec(host)
-                } else {
+                } else if initialize {
                     device.zeros(len)
+                } else {
+                    device.empty(len)
                 }
                 .map_err(value_error)?;
                 Storage::$kind(buf)
@@ -279,7 +294,7 @@ impl Array {
         if ndim.is_some_and(|n| n != dims.len()) {
             return Err(value_error("array rank mismatch"));
         }
-        Self::allocate(py, dims, ty, target, data)
+        Self::allocate(py, dims, ty, target, data, true)
     }
     #[getter]
     fn device(&self) -> DeviceInfo {
@@ -324,10 +339,10 @@ impl Array {
     }
     fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
         match &mut self.storage {
-            Storage::F64(b) => b.write(&vec![0.; b.len()]),
-            Storage::F32(b) => b.write(&vec![0.; b.len()]),
-            Storage::I32(b) => b.write(&vec![0; b.len()]),
-            Storage::U32(b) => b.write(&vec![0; b.len()]),
+            Storage::F64(b) => b.fill(0.),
+            Storage::F32(b) => b.fill(0.),
+            Storage::I32(b) => b.fill(0),
+            Storage::U32(b) => b.fill(0),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;
@@ -335,10 +350,10 @@ impl Array {
     }
     fn fill_(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
         match &mut self.storage {
-            Storage::F64(b) => b.write(&vec![value.extract()?; b.len()]),
-            Storage::F32(b) => b.write(&vec![value.extract()?; b.len()]),
-            Storage::I32(b) => b.write(&vec![value.extract()?; b.len()]),
-            Storage::U32(b) => b.write(&vec![value.extract()?; b.len()]),
+            Storage::F64(b) => b.fill(value.extract()?),
+            Storage::F32(b) => b.fill(value.extract()?),
+            Storage::I32(b) => b.fill(value.extract()?),
+            Storage::U32(b) => b.fill(value.extract()?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
         }
         .map_err(value_error)?;
@@ -348,14 +363,20 @@ impl Array {
         if let Ok(mut src) = src.extract::<PyRefMut<'_, Array>>() {
             return copy(py, self, &mut src, 0, 0, None);
         }
-        let new = Self::allocate(
-            py,
-            self.dims.clone(),
-            self.dtype_name.clone(),
-            self.target.clone(),
-            Some(src),
-        )?;
-        self.storage = new.storage;
+        let data = py
+            .import("numpy")?
+            .getattr("asarray")?
+            .call1((src, &self.dtype_name))?
+            .call_method0("ravel")?
+            .call_method0("tolist")?;
+        match &mut self.storage {
+            Storage::F64(b) => b.write(&data.extract::<Vec<f64>>()?),
+            Storage::F32(b) => b.write(&data.extract::<Vec<f32>>()?),
+            Storage::I32(b) => b.write(&data.extract::<Vec<i32>>()?),
+            Storage::U32(b) => b.write(&data.extract::<Vec<u32>>()?),
+            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        }
+        .map_err(value_error)?;
         self.export_view(py)
     }
 }
@@ -378,6 +399,38 @@ fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
         src.dtype_name.clone(),
         src.target.clone(),
         None,
+        true,
+    )
+}
+#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
+fn empty(
+    py: Python<'_>,
+    shape: &Bound<'_, PyAny>,
+    dtype: Option<&Bound<'_, PyAny>>,
+    device: Option<&Bound<'_, PyAny>>,
+    requires_grad: bool,
+) -> PyResult<Array> {
+    if requires_grad {
+        return Err(unsupported("automatic differentiation is unavailable"));
+    }
+    Array::allocate(
+        py,
+        crate::shape(shape)?,
+        dtype_name(py, dtype)?,
+        device_name(device)?,
+        None,
+        false,
+    )
+}
+#[pyfunction]
+fn empty_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
+    Array::allocate(
+        py,
+        src.dims.clone(),
+        src.dtype_name.clone(),
+        src.target.clone(),
+        None,
+        false,
     )
 }
 #[pyfunction(signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
@@ -404,6 +457,9 @@ fn copy(
         s: usize,
         n: usize,
     ) -> PyResult<()> {
+        if dest.device().same_session(src.device()) {
+            return dest.copy_from(src, d, s, n).map_err(value_error);
+        }
         let input = src.read().map_err(value_error)?;
         if n == dest.len() {
             return dest.write(&input[s..s + n]).map_err(value_error);
@@ -443,7 +499,7 @@ fn snapshot_aliases<'py>(
                 return Err(value_error("two writable arguments alias"));
             }
             let mut src = value.extract::<PyRefMut<'_, Array>>()?;
-            let mut temp = zeros_like(value.py(), &src)?;
+            let mut temp = empty_like(value.py(), &src)?;
             copy(value.py(), &mut temp, &mut src, 0, 0, None)?;
             bound[i] = Bound::new(value.py(), temp)?.into_any();
         }
@@ -597,12 +653,12 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zeros, m)?)?;
     m.add_function(wrap_pyfunction!(zeros_like, m)?)?;
     m.add_function(wrap_pyfunction!(copy, m)?)?;
+    m.add_function(wrap_pyfunction!(empty, m)?)?;
+    m.add_function(wrap_pyfunction!(empty_like, m)?)?;
     for (alias, name) in [
         ("array1d", "array"),
         ("array2d", "array"),
         ("array3d", "array"),
-        ("empty", "zeros"),
-        ("empty_like", "zeros_like"),
         ("from_numpy", "array"),
     ] {
         m.add(alias, m.getattr(name)?)?;

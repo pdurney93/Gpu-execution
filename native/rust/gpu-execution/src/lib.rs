@@ -17,6 +17,8 @@
 //! ```
 
 extern crate self as gpu_execution;
+mod memory;
+pub use memory::DeviceStats;
 pub mod reduction;
 
 use std::sync::{
@@ -42,9 +44,9 @@ pub mod accelerator;
 pub use cubecl;
 
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-pub trait Element: cubecl::prelude::CubeElement + Default + Copy {}
+pub trait Element: cubecl::prelude::CubeElement + Default + memory::Ops {}
 #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
-pub trait Element: Default + Copy {}
+pub trait Element: Default + Copy + Send + Sync + 'static {}
 
 impl Element for i32 {}
 impl Element for u32 {}
@@ -52,6 +54,8 @@ impl Element for f32 {}
 impl Element for f64 {}
 
 struct Session {
+    metrics: memory::Counters,
+    pool: std::sync::Mutex<memory::Pool>,
     target: Target,
     launches: AtomicUsize,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -71,6 +75,8 @@ impl Device {
         return Ok(Self(Arc::new(Session {
             target,
             launches: AtomicUsize::new(0),
+            metrics: Default::default(),
+            pool: Default::default(),
             gpu: Some(accelerator::Accelerator::open(target)?),
         })));
         #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
@@ -83,6 +89,8 @@ impl Device {
         Self(Arc::new(Session {
             target: Target::Cpu,
             launches: AtomicUsize::new(0),
+            metrics: Default::default(),
+            pool: Default::default(),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             gpu: None,
         }))
@@ -90,6 +98,9 @@ impl Device {
 
     pub fn target(&self) -> Target {
         self.0.target
+    }
+    pub fn same_session(&self, other: &Device) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
     pub fn adapter(&self) -> &str {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -104,6 +115,7 @@ impl Device {
     }
     #[doc(hidden)]
     pub fn submitted(&self) {
+        self.0.metrics.dispatches.fetch_add(1, Ordering::Relaxed);
         self.0.launches.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -116,8 +128,8 @@ impl Device {
         let bytes = len
             .checked_mul(size_of::<T>())
             .ok_or("buffer size overflow")?;
-        if bytes == 0 || bytes > u32::MAX as usize {
-            return Err("buffer must fit non-empty 32-bit byte addressing".into());
+        if bytes > u32::MAX as usize {
+            return Err("buffer must fit 32-bit byte addressing".into());
         }
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(a) = self.accelerator() {
@@ -131,8 +143,11 @@ impl Device {
     }
 
     pub fn zeros<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
-        self.validate_len::<T>(len)?;
-        self.from_vec(vec![T::default(); len])
+        let mut b = self.empty::<T>(len)?;
+        if self.target() != Target::Cpu {
+            b.fill(T::default())?;
+        }
+        Ok(b)
     }
 
     pub fn upload<T: Element>(&self, values: &[T]) -> Result<Buffer<T>> {
@@ -144,18 +159,12 @@ impl Device {
         let len = values.len();
         self.validate_len::<T>(len)?;
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-        let storage = if let Some(a) = self.accelerator() {
-            Storage::Gpu(accelerator::RawBuffer::upload(&a.client, &values))
-        } else {
-            Storage::Cpu(values)
-        };
-        #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
-        let storage = Storage::Cpu(values);
-        Ok(Buffer {
-            owner: self.clone(),
-            len,
-            storage,
-        })
+        if self.accelerator().is_some() {
+            let mut b = self.empty(len)?;
+            b.write(&values)?;
+            return Ok(b);
+        }
+        Ok(self.owned(len, Storage::Cpu(values)))
     }
 }
 
@@ -170,6 +179,7 @@ pub struct Buffer<T: Element> {
     owner: Device,
     len: usize,
     storage: Storage<T>,
+    recycle: bool,
 }
 
 impl<T: Element> Buffer<T> {
@@ -183,10 +193,22 @@ impl<T: Element> Buffer<T> {
         &self.owner
     }
     pub fn read(&self) -> Result<Vec<T>> {
+        if self.len == 0 {
+            return Ok(Vec::new());
+        }
         match &self.storage {
             Storage::Cpu(v) => Ok(v.clone()),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-            Storage::Gpu(v) => v.read(&self.owner.accelerator().unwrap().client),
+            Storage::Gpu(v) => {
+                let data = v.read(&self.owner.accelerator().unwrap().client)?;
+                let stats = &self.owner.0.metrics;
+                stats.d2h_count.fetch_add(1, Ordering::Relaxed);
+                stats
+                    .d2h_bytes
+                    .fetch_add(self.len * size_of::<T>(), Ordering::Relaxed);
+                stats.synchronizations.fetch_add(1, Ordering::Relaxed);
+                Ok(data)
+            }
         }
     }
 
@@ -197,7 +219,12 @@ impl<T: Element> Buffer<T> {
         match &mut self.storage {
             Storage::Cpu(v) => v.copy_from_slice(values),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-            Storage::Gpu(v) => v.write(&self.owner.accelerator().unwrap().client, values),
+            Storage::Gpu(v) => {
+                if !values.is_empty() {
+                    v.write(&self.owner.accelerator().unwrap().client, values);
+                    self.owner.0.metrics.upload(std::mem::size_of_val(values));
+                }
+            }
         }
         Ok(())
     }
@@ -253,6 +280,10 @@ pub fn launch_size(dims: &[usize]) -> Result<usize> {
 impl Device {
     /// Complete all submitted work and surface deferred driver errors.
     pub fn synchronize(&self) -> Result<()> {
+        self.0
+            .metrics
+            .synchronizations
+            .fetch_add(1, Ordering::Relaxed);
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(a) = self.accelerator() {
             cubecl::future::block_on(a.client.sync())

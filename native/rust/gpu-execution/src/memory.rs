@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Typed device primitives. A scratch lease never shares its storage with
+//! a live buffer. Only the underlying storage is cached, never a Device Arc.
+use super::{Buffer, Device, Element, Result, Storage};
+use std::{
+    any::Any,
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        Arc,
+    },
+};
+
+macro_rules! counters {
+    ($($field:ident),*) => {
+        /// Logical buffer bytes, excluding driver internals, JIT memory and scalar bindings.
+        #[derive(Debug,Clone,Copy,Default,PartialEq,Eq)]
+        pub struct DeviceStats { $(pub $field:usize,)* }
+        #[derive(Default)]
+        pub(super) struct Counters { $(pub(super) $field:AtomicUsize,)* }
+        impl Device {
+            pub fn stats(&self)->DeviceStats {
+                DeviceStats { $($field:self.0.metrics.$field.load(Relaxed),)* }
+            }
+        }
+    };
+}
+counters!(
+    allocations,
+    allocated_bytes,
+    peak_bytes,
+    scratch_hits,
+    h2d_count,
+    h2d_bytes,
+    d2h_count,
+    d2h_bytes,
+    d2d_count,
+    d2d_bytes,
+    dispatches,
+    synchronizations
+);
+
+impl Counters {
+    pub(super) fn allocate(&self, bytes: usize) {
+        self.allocations.fetch_add(1, Relaxed);
+        let current = self.allocated_bytes.fetch_add(bytes, Relaxed) + bytes;
+        self.peak_bytes.fetch_max(current, Relaxed);
+    }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) fn upload(&self, bytes: usize) {
+        self.h2d_count.fetch_add(1, Relaxed);
+        self.h2d_bytes.fetch_add(bytes, Relaxed);
+    }
+}
+
+struct Entry {
+    bytes: usize,
+    storage: Box<dyn Any + Send + Sync>,
+}
+#[derive(Default)]
+pub(super) struct Pool {
+    cached: Vec<Entry>,
+    total: usize,
+}
+const CACHE_LIMIT: usize = 256 * 1024 * 1024;
+
+impl Device {
+    /// Allocate without a host upload. CPU storage is safely default-initialized.
+    /// Overwrite all elements before reading device storage.
+    pub fn empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
+        self.validate_len::<T>(len)?;
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(gpu) = self.accelerator() {
+            let raw = super::accelerator::RawBuffer::new(&gpu.client, len.max(1));
+            return Ok(self.owned(len, Storage::Gpu(raw)));
+        }
+        Ok(self.owned(len, Storage::Cpu(vec![T::default(); len])))
+    }
+    pub(super) fn owned<T: Element>(&self, len: usize, storage: Storage<T>) -> Buffer<T> {
+        self.0.metrics.allocate(len * size_of::<T>());
+        Buffer {
+            owner: self.clone(),
+            len,
+            storage,
+            recycle: false,
+        }
+    }
+    /// Exact-sized, bounded scratch reuse. The caller must write the full range.
+    pub(crate) fn scratch_empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
+        self.validate_len::<T>(len)?;
+        let bytes = len * size_of::<T>();
+        if let Ok(mut pool) = self.0.pool.lock() {
+            for i in 0..pool.cached.len() {
+                if pool.cached[i].bytes == bytes && pool.cached[i].storage.is::<Storage<T>>() {
+                    let entry = pool.cached.swap_remove(i);
+                    pool.total -= bytes;
+                    self.0.metrics.scratch_hits.fetch_add(1, Relaxed);
+                    let Ok(storage) = entry.storage.downcast::<Storage<T>>() else {
+                        unreachable!()
+                    };
+                    return Ok(Buffer {
+                        owner: self.clone(),
+                        len,
+                        storage: *storage,
+                        recycle: true,
+                    });
+                }
+            }
+        }
+        let mut buffer = self.empty(len)?;
+        buffer.recycle = true;
+        Ok(buffer)
+    }
+    pub fn scratch<T: Element>(&self, len: usize, initial: T) -> Result<Buffer<T>> {
+        let mut buffer = self.scratch_empty(len)?;
+        buffer.fill(initial)?;
+        Ok(buffer)
+    }
+    pub fn trim_scratch(&self) {
+        if let Ok(mut pool) = self.0.pool.lock() {
+            pool.cached.clear();
+            self.0
+                .metrics
+                .allocated_bytes
+                .fetch_sub(pool.total, Relaxed);
+            pool.total = 0;
+        }
+    }
+}
+
+impl<T: Element> Drop for Buffer<T> {
+    fn drop(&mut self) {
+        let bytes = self.len * size_of::<T>();
+        if self.recycle && bytes > 0 && bytes <= CACHE_LIMIT {
+            if let Ok(mut pool) = self.owner.0.pool.lock() {
+                if pool.cached.len() < 32 && pool.total + bytes <= CACHE_LIMIT {
+                    let old = std::mem::replace(&mut self.storage, Storage::Cpu(Vec::new()));
+                    pool.cached.push(Entry {
+                        bytes,
+                        storage: Box::new(old),
+                    });
+                    pool.total += bytes;
+                    return;
+                }
+            }
+        }
+        self.owner
+            .0
+            .metrics
+            .allocated_bytes
+            .fetch_sub(bytes, Relaxed);
+    }
+}
+
+impl<T: Element> Buffer<T> {
+    pub fn fill(&mut self, value: T) -> Result<()> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        match &mut self.storage {
+            Storage::Cpu(v) => v.fill(value),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Storage::Gpu(raw) => {
+                T::dispatch_fill(
+                    self.owner.accelerator().unwrap(),
+                    raw.arg(),
+                    value,
+                    self.len,
+                );
+                self.owner.0.metrics.dispatches.fetch_add(1, Relaxed);
+            }
+        }
+        Ok(())
+    }
+    /// Same-session copy. Out-of-range requests fail before dispatch.
+    pub fn copy_from(
+        &mut self,
+        src: &Self,
+        dst_offset: usize,
+        src_offset: usize,
+        count: usize,
+    ) -> Result<()> {
+        if !Arc::ptr_eq(&self.owner.0, &src.owner.0) {
+            return Err("different device sessions".into());
+        }
+        if count > self.len
+            || count > src.len
+            || dst_offset > self.len - count
+            || src_offset > src.len - count
+        {
+            return Err("copy range exceeds buffer".into());
+        }
+        if count == 0 {
+            return Ok(());
+        }
+        match (&mut self.storage, &src.storage) {
+            (Storage::Cpu(d), Storage::Cpu(s)) => d[dst_offset..dst_offset + count]
+                .copy_from_slice(&s[src_offset..src_offset + count]),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            (Storage::Gpu(d), Storage::Gpu(s)) => {
+                T::dispatch_copy(
+                    self.owner.accelerator().unwrap(),
+                    d.arg(),
+                    s.arg(),
+                    dst_offset,
+                    src_offset,
+                    count,
+                );
+                let stats = &self.owner.0.metrics;
+                stats.dispatches.fetch_add(1, Relaxed);
+                stats.d2d_count.fetch_add(1, Relaxed);
+                stats.d2d_bytes.fetch_add(count * size_of::<T>(), Relaxed);
+            }
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod accelerated {
+    use super::super::{
+        accelerator::{count, Accelerator},
+        LANES,
+    };
+    use cubecl::prelude::*;
+    #[doc(hidden)]
+    pub trait Ops: Copy + Send + Sync + 'static {
+        fn dispatch_fill(gpu: &Accelerator, dst: BufferArg, value: Self, len: usize);
+        fn dispatch_copy(
+            gpu: &Accelerator,
+            dst: BufferArg,
+            src: BufferArg,
+            d: usize,
+            s: usize,
+            len: usize,
+        );
+    }
+    macro_rules! device_ops {
+        ($ty:ident,$fill:ident,$copy:ident) => {
+            #[cube(launch)]
+            fn $fill(output: &mut [$ty], value: $ty) {
+                let i = ABSOLUTE_POS;
+                if i < output.len() {
+                    output[i] = value;
+                }
+            }
+            #[cube(launch)]
+            fn $copy(output: &mut [$ty], input: &[$ty], d: u32, s: u32, n: u32) {
+                let i = ABSOLUTE_POS;
+                if i < n as usize {
+                    output[i + d as usize] = input[i + s as usize];
+                }
+            }
+            impl Ops for $ty {
+                fn dispatch_fill(gpu: &Accelerator, dst: BufferArg, value: Self, len: usize) {
+                    $fill::launch(&gpu.client, count(len), CubeDim::new_1d(LANES), dst, value);
+                }
+                fn dispatch_copy(
+                    gpu: &Accelerator,
+                    dst: BufferArg,
+                    src: BufferArg,
+                    d: usize,
+                    s: usize,
+                    len: usize,
+                ) {
+                    $copy::launch(
+                        &gpu.client,
+                        count(len),
+                        CubeDim::new_1d(LANES),
+                        dst,
+                        src,
+                        d as u32,
+                        s as u32,
+                        len as u32,
+                    );
+                }
+            }
+        };
+    }
+    device_ops!(f64, fill_f64, copy_f64);
+    device_ops!(f32, fill_f32, copy_f32);
+    device_ops!(i32, fill_i32, copy_i32);
+    device_ops!(u32, fill_u32, copy_u32);
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub use accelerated::Ops;

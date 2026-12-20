@@ -1,111 +1,83 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Pairwise reductions over resident buffers. Every level uses disjoint
-//! writes. The final value is combined with the initial accumulator, as
-//! required by scalar Warp atomics. No floating atomic extension is needed.
+//! A fixed, coalesced 32-way tree with one output per lane. Each pass
+//! accesses contiguous rows at a common stride. No floating-point atomics,
+//! subgroup size assumptions, host staging or workgroup barriers are needed.
+//! CubeCL 0.11's SPIR-V backend has a known shared-pointer lowering issue.
 use crate::{kernel, Buffer, Element, Result};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
 pub enum Reduce {
     Sum,
     Min,
     Max,
+    BitOr,
 }
 
 pub trait Reducible: Element {
-    fn pairwise(
+    const INTEGER: bool;
+    fn pass(
         input: &Buffer<Self>,
         output: &mut Buffer<Self>,
-        count: usize,
         op: Reduce,
+        final_pass: bool,
     ) -> Result<()>;
-    fn accumulate(input: &Buffer<Self>, output: &mut Buffer<Self>, op: Reduce) -> Result<()>;
 }
 
 macro_rules! impl_reduce {
-    ($ty:ident,$step:ident,$finish:ident) => {
+    ($ty:ident,$step:ident,$integer:literal,$or:tt)=>{
         #[kernel]
-        fn $step(i: usize, input: &[$ty], output: &mut [$ty], count: u32, mode: u32) {
-            let j = i * 2;
-            let a = input[j];
-            if j + 1 < count as usize {
-                let b = input[j + 1];
-                if mode == 0u32 {
-                    output[i] = a + b;
-                } else if mode == 1u32 {
-                    output[i] = a.min(b);
-                } else {
-                    output[i] = a.max(b);
+        fn $step(i:usize,input:&[$ty],out:&mut [$ty],mode:u32,final_pass:u32) {
+            let stride=out.len();
+            let mut value=input[i];
+            for j in 1..32 {
+                let pos=i+(j as usize)*stride;
+                if pos<input.len() {
+                    let b=input[pos];
+                    if mode==0u32 {value+=b;}
+                    else if mode==1u32 {value=value.min(b);}
+                    else if mode==2u32 {value=value.max(b);}
+                    else {value=value $or b;}
                 }
-            } else {
-                output[i] = a;
             }
-        }
-        #[kernel]
-        fn $finish(i: usize, input: &[$ty], output: &mut [$ty], mode: u32) {
-            let a = output[i];
-            let b = input[i];
-            if mode == 0u32 {
-                output[i] = a + b;
-            } else if mode == 1u32 {
-                output[i] = a.min(b);
-            } else {
-                output[i] = a.max(b);
+            if final_pass!=0u32 {
+                let a=out[i];
+                if mode==0u32 {value+=a;}
+                else if mode==1u32 {value=a.min(value);}
+                else if mode==2u32 {value=a.max(value);}
+                else {value=a $or value;}
             }
+            out[i]=value;
         }
         impl Reducible for $ty {
-            fn pairwise(
-                input: &Buffer<Self>,
-                output: &mut Buffer<Self>,
-                count: usize,
-                op: Reduce,
-            ) -> Result<()> {
-                if count == 0 || count > input.len() {
-                    return Err("invalid reduction extent".into());
-                }
-                $step(
-                    input.device(),
-                    count.div_ceil(2),
-                    input,
-                    output,
-                    count as u32,
-                    op as u32,
-                )
-            }
-            fn accumulate(
-                input: &Buffer<Self>,
-                output: &mut Buffer<Self>,
-                op: Reduce,
-            ) -> Result<()> {
-                $finish(input.device(), 1, input, output, op as u32)
+            const INTEGER:bool=$integer;
+            fn pass(input:&Buffer<Self>,output:&mut Buffer<Self>,op:Reduce,final_pass:bool)->Result<()> {
+                $step(input.device(),output.len(),input,output,op as u32,final_pass as u32)
             }
         }
     };
 }
-
-impl_reduce!(f64, pairs_f64, finish_f64);
-impl_reduce!(f32, pairs_f32, finish_f32);
-impl_reduce!(i32, pairs_i32, finish_i32);
-impl_reduce!(u32, pairs_u32, finish_u32);
+// The fourth mode is unreachable for floats, rejected before dispatch.
+impl_reduce!(f64,blocks_f64,false,+);
+impl_reduce!(f32,blocks_f32,false,+);
+impl_reduce!(i32,blocks_i32,true,|);
+impl_reduce!(u32,blocks_u32,true,|);
 
 impl<T: Reducible> Buffer<T> {
-    /// Fold a vector into an existing one-element accumulator on this device.
+    /// Combine a vector with the existing scalar. Empty inputs leave it intact.
     pub fn reduce_into(&self, out: &mut Buffer<T>, op: Reduce) -> Result<()> {
         out.check(self.device(), 1, true, "reduction accumulator")?;
-        let mut count = self.len();
-        if count == 1 {
-            return T::accumulate(self, out, op);
+        if op == Reduce::BitOr && !T::INTEGER {
+            return Err("bitwise OR requires integers".into());
         }
-        let mut a = self.device().zeros(count.div_ceil(2))?;
-        T::pairwise(self, &mut a, count, op)?;
-        count = count.div_ceil(2);
-        if count > 1 {
-            let mut b = self.device().zeros(count.div_ceil(2))?;
-            while count > 1 {
-                T::pairwise(&a, &mut b, count, op)?;
-                count = count.div_ceil(2);
-                std::mem::swap(&mut a, &mut b);
-            }
+        if self.is_empty() {
+            return Ok(());
         }
-        T::accumulate(&a, out, op)
+        if self.len() <= 32 {
+            return T::pass(self, out, op, true);
+        }
+        let mut reduced = self.device().scratch_empty(self.len().div_ceil(32))?;
+        T::pass(self, &mut reduced, op, false)?;
+        reduced.reduce_into(out, op)
     }
 }

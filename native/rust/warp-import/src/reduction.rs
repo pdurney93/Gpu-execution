@@ -10,6 +10,7 @@ impl Compiler<'_> {
         };
         let op = match warp(&c.func) {
             Some("atomic_add") => "Sum",
+            Some("atomic_or") => "BitOr",
             Some("atomic_max") => "Max",
             Some("atomic_min") => "Min",
             _ => {
@@ -30,6 +31,9 @@ impl Compiler<'_> {
             return Err("only reduction into slot zero of a scalar array is supported".into());
         }
         let (rhs, ty) = self.expr(value)?;
+        if op == "BitOr" && !matches!(ty, "i32" | "u32") {
+            return Err("atomic_or requires an integer array".into());
+        }
         if self.arrays[id] != ty {
             return Err("atomic operand type mismatch".into());
         }
@@ -48,6 +52,7 @@ impl Compiler<'_> {
         let dst = format!("v_{id}[{index}]");
         Ok(match op {
             "Sum" => format!("{dst} += {rhs};"),
+            "BitOr" => format!("{dst} = {dst} | {rhs};"),
             "Min" => format!("{dst} = {dst}.min({rhs});"),
             _ => format!("{dst} = {dst}.max({rhs});"),
         })
@@ -80,16 +85,14 @@ impl Compiler<'_> {
             parameters.push_str(&format!(",v_{id}:{parameter}"));
             if let Some(&op) = self.reductions.get(id) {
                 let init = match (op, ty) {
-                    ("Sum", _) => format!("0{ty}"),
+                    ("Sum" | "BitOr", _) => format!("0{ty}"),
                     ("Max", "f64" | "f32") => format!("{ty}::NEG_INFINITY"),
                     ("Min", "f64" | "f32") => format!("{ty}::INFINITY"),
                     ("Max", _) => format!("{ty}::MIN"),
                     _ => format!("{ty}::MAX"),
                 };
                 check.push_str(&format!("v_{id}.check(device,1,true,\"{id}\")?;\n"));
-                setup.push_str(&format!(
-                    "let mut tmp_{id}=device.from_vec(vec![{init};n])?;\n"
-                ));
+                setup.push_str(&format!("let mut tmp_{id}=device.scratch(n,{init})?;\n"));
                 args.push_str(&format!(", &mut tmp_{id}"));
                 finish.push_str(&format!(
                     "tmp_{id}.reduce_into(v_{id},gpu_execution::reduction::Reduce::{op})?;\n"

@@ -50,6 +50,21 @@ np.testing.assert_array_equal(view,np.full((2,2),2.))
 wp.copy(stage,copied)
 np.testing.assert_array_equal(view,[[1.,2.],[3.,4.]])
 assert wp.types.vector(3,wp.float64).itemsize==24
+before=wp.device_stats()
+buf=wp.empty(11,dtype=wp.float32)
+buf.fill_(-1.)
+other=wp.empty_like(buf)
+other.zero_()
+wp.copy(other,buf,dest_offset=1,src_offset=3,count=7)
+saved=wp.clone(other)
+buf.assign(saved)
+after=wp.device_stats()
+assert after["d2h_bytes"]==before["d2h_bytes"] and after["h2d_bytes"]==before["h2d_bytes"]
+assert after["synchronizations"]==before["synchronizations"]
+if not wp.get_device().is_cpu:
+    assert after["d2d_bytes"]-before["d2d_bytes"]==4*(7+11+11)
+np.testing.assert_array_equal(buf.numpy(),[0.]+[-1.]*7+[0.]*3)
+assert wp.zeros((0,7),dtype=wp.int32).numpy().shape==(0,7)
 try:
     wp.launch(scatter,dim=1,inputs=[])
 except NotImplementedError as err:

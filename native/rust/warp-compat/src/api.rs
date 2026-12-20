@@ -34,7 +34,7 @@ fn full(
     dtype: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Array> {
-    let mut a = zeros(py, shape, dtype, device, false)?;
+    let mut a = empty(py, shape, dtype, device, false)?;
     a.fill_(value)?;
     Ok(a)
 }
@@ -56,7 +56,7 @@ fn ones(
 
 #[pyfunction]
 fn ones_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
-    let mut a = zeros_like(py, src)?;
+    let mut a = empty_like(py, src)?;
     a.fill_(&1i32.into_pyobject(py)?.into_any())?;
     Ok(a)
 }
@@ -72,7 +72,14 @@ fn clone_array(
     } else {
         device_name(device)?
     };
-    let mut a = Array::allocate(py, src.dims.clone(), src.dtype_name.clone(), name, None)?;
+    let mut a = Array::allocate(
+        py,
+        src.dims.clone(),
+        src.dtype_name.clone(),
+        name,
+        None,
+        false,
+    )?;
     copy(py, &mut a, src, 0, 0, None)?;
     Ok(a)
 }
@@ -135,8 +142,29 @@ fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usiz
         .extract()
 }
 
+#[pyfunction(signature=(device=None))]
+fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static str, usize>> {
+    let stats = open(&device_name(device)?)?.stats();
+    macro_rules! fields { ($($name:ident),*)=>{HashMap::from([$( (stringify!($name),stats.$name) ),*])}; }
+    Ok(fields!(
+        allocations,
+        allocated_bytes,
+        peak_bytes,
+        scratch_hits,
+        h2d_count,
+        h2d_bytes,
+        d2h_count,
+        d2h_bytes,
+        d2d_count,
+        d2d_bytes,
+        dispatches,
+        synchronizations
+    ))
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
+    m.add_function(wrap_pyfunction!(device_stats, m)?)?;
     for name in ["int64", "uint8", "uint16", "nan"] {
         m.add(name, np.getattr(name)?)?;
     }

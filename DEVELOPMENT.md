@@ -64,3 +64,21 @@ DW_TEST_DEVICE=vulkan-software WARP_RESULTS=outputs/pcg \
 The test writes reference and converted JSON, launch counts, timings, error
 metrics, the reference state and a project-specific extension into the output
 directory. Keep outputs local. Select cpu or arc for the other test targets.
+
+## Resident storage and reductions
+
+Added raw device allocation, typed fills, same-session range copies, zero-length
+logical storage and a bounded, exact-size scratch pool. The pool retains up to
+32 released allocations or 256 MiB per session. Call `Device::trim_scratch`
+to release them. `Device::stats` and `wp.device_stats(device)` report logical
+allocation bytes (including retained scratch), peak, data transfers, dispatches
+and syncs. They exclude driver memory, scalar bindings and setup probes.
+
+The 32-way fixed tree uses coalesced reads and avoids native floating atomics
+and a CubeCL 0.11.4 workgroup pointer lowering problem. For 1,033 values the
+tree needs three dispatches including the final accumulator. Nine additional
+reductions reused 18 scratch buffers and performed no new allocations, transfers
+or synchronizations on Mesa software Vulkan. Signed and unsigned integer OR,
+negative maxima, infinity, NaN, initial accumulator values, empty inputs and
+partial copies are covered. The tree changes rounding order. Scalar reductions
+still use a full map buffer and do not handle arbitrary atomic scatter.
