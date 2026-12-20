@@ -247,6 +247,65 @@ def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
     y[i]=total
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
+const COLUMN: &str = r#"
+import warp as wp
+@wp.kernel
+def column_work(src:wp.array(ndim=3),scratch:wp.array(ndim=3),dst:wp.array(ndim=3),
+                sx:int,sy:int,sz:int):
+    n=wp.tid()
+    x=n%sx
+    y=n//sx
+    for z in range(sz):
+        total=wp.float64(src[z,y,x])
+        weight=wp.float64(2.)
+        if x+1>=sx or src[z,y,x+1]<type(src[0,0,0])(0.):
+            weight=wp.float64(0.)
+        if weight>wp.float64(0.):
+            total+=weight*wp.float64(src[z,y,x+1])
+        if y+1>=sy:
+            total+=wp.float64(1.)
+        else:
+            total+=wp.float64(src[z,y+1,x])
+        if z==0:
+            scratch[z,y,x]=type(src[0,0,0])(total)
+        else:
+            scratch[z,y,x]=type(src[0,0,0])(total+wp.float64(scratch[z-1,y,x]))
+    prev=wp.float64(0.)
+    for step in range(sz):
+        z=sz-1-step
+        prev+=wp.float64(scratch[z,y,x])
+        dst[z,y,x]=type(src[0,0,0])(prev)
+"#;
+#[test]
+fn unique_columns_and_guarded_neighbours_require_dominating_proofs() {
+    let t = warp_import::translate(COLUMN, "column_work").unwrap();
+    assert!(!t.checked && !t.ordered && t.float32.is_some());
+    for (before, after) in [
+        ("y=n//sx", "y=n//sy"),
+        ("y=n//sx", "y=n//sx\n    x^=1"),
+        ("y=n//sx", "y=n//sx\n    y,x=x,y"),
+        ("x+1>=sx", "x+1>=sy"),
+        ("x+1>=sx or", "x+1>=sx and"),
+        ("weight=wp.float64(0.)", "weight=wp.float64(1.)"),
+        ("if weight>", "weight=wp.float64(1.)\n        if weight>"),
+        ("if weight>", "if weight>="),
+        ("if z==0:", "if z==1:"),
+        ("scratch[z-1,y,x]", "scratch[z-1,y,x+1]"),
+        ("src[z,y,x+1]", "scratch[z,y,x+1]"),
+        ("z=sz-1-step", "z=sz-step"),
+        ("z=sz-1-step", "z=sz-1-step\n        z+=1"),
+        ("dst[z,y,x]", "dst[z,y,x+1]"),
+        ("range(sz)", "range(sz+1)"),
+    ] {
+        let changed = COLUMN.replace(before, after);
+        assert_ne!(changed, COLUMN);
+        assert!(
+            warp_import::translate(&changed, "column_work").is_err(),
+            "{after}"
+        );
+    }
+}
+
 const RECORDS: &str = r#"
 import warp as wp
 Wide=wp.types.vector(length=7,dtype=wp.float64)
@@ -328,6 +387,37 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
     source
 }
 const VERIFY_RECORDS: &str = r#"
+assert column_work.execution_mode=="standard"
+for shape in ((1,1,1),(5,3,7),(3,9,17)):
+    z,y,x=shape
+    src=np.arange(z*y*x).reshape(shape)%23-7
+    terms=src.copy()
+    terms[:,:,:-1]+=2*np.maximum(src[:,:,1:],0)
+    terms[:,:-1]+=src[:,1:]
+    terms[:,-1]+=1
+    forward=np.cumsum(terms,axis=0)
+    reverse=np.cumsum(forward[::-1],axis=0)[::-1]
+    for precision in (wp.float32,wp.float64):
+        field=wp.array(src,dtype=precision)
+        tmp=wp.zeros(shape,dtype=precision)
+        out=wp.zeros(shape,dtype=precision)
+        args=[field,tmp,out,x,y,z]
+        wp.launch(column_work,x*y,inputs=args)
+        np.testing.assert_array_equal(tmp.numpy(),forward)
+        np.testing.assert_array_equal(out.numpy(),reverse)
+        for dim,i,bad in [(x*y,3,0),(x*y,3,x+1),(x*y,4,y+1),(x*y,5,z+1),
+                          (x*y,1,wp.zeros((z,y,x+1),dtype=precision)),
+                          (x*y+1,3,x),(x*y,5,-1),(x*y,5,2147483647)]:
+            invalid=args.copy()
+            invalid[i]=bad
+            try:
+                wp.launch(column_work,dim,inputs=invalid)
+                raise AssertionError("accepted invalid column grid")
+            except (RuntimeError,ValueError):
+                pass
+            np.testing.assert_array_equal(tmp.numpy(),forward)
+            np.testing.assert_array_equal(out.numpy(),reverse)
+
 assert Wide is wp.types.vector(length=7,dtype=wp.float64)
 assert Wide.itemsize==56
 t=np.arange(9*4*7,dtype=np.float64).reshape(9,4,7)
@@ -884,7 +974,7 @@ fn dynamic_records_and_rollback() {
     let programs = shared_source();
     fs::write(
         &script,
-        format!("{SOURCE}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"),
+        format!("{SOURCE}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"),
     )
     .unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());

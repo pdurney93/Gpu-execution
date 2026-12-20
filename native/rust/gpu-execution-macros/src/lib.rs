@@ -179,6 +179,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut serial_array = None;
             let mut record_grid = false;
             let mut optional = false;
+            let mut column_grid = false;
             let mut condition = None;
             let mut vector = None;
             let mut full_grid = false;
@@ -405,6 +406,33 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     checks.push(quote! {
                         #map.validate_line_links(__gpu_device,__gpu_n,#stride as usize,#adj,true)?;
                     });
+                }
+                if attr.path().is_ident("column_grid") {
+                    column_grid = true;
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if indices.len() != 1 || !(2..=3).contains(&parts.len()) {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected one worker axis and immutable grid extents",
+                        ));
+                    }
+                    let (depth, width) = (&parts[0], &parts[1]);
+                    let rows = if parts.len() == 3 {
+                        let height = &parts[2];
+                        quote!(#height>0 && shape[1]==#height as usize)
+                    } else {
+                        quote!(true)
+                    };
+                    checks.push(quote!{{
+                        let shape=#ident.dimensions(3,&__gpu_shape)?;
+                        if #depth<=0 || #width<=0 || !(#rows) || shape[0]!=#depth as usize
+                            || shape[2]!=#width as usize || shape[1].checked_mul(shape[2])!=Some(__gpu_n)
+                            || __gpu_n.checked_mul(shape[0])!=Some(#ident.len()) || #ident.len()>i32::MAX as usize {
+                            return Err(concat!("invalid layer, column or launch extent for ",stringify!(#ident)).into());
+                        }
+                    }});
                 }
                 if attr.path().is_ident("sweep") {
                     let parts = attr.parse_args_with(
@@ -876,6 +904,9 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         #ident.dimensions(1,&__gpu_shape)?;
                     }
                 });
+            } else if column_grid {
+                // Full rank, shape and allocation length are checked above.
+                checks.push(quote!(#ident.check(__gpu_device,0,false,stringify!(#ident))?;));
             } else if let Some(layout) = p.attrs.iter().find(is_shaped) {
                 let rank = layout
                     .parse_args::<syn::LitInt>()?

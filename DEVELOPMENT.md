@@ -1758,3 +1758,22 @@ invalid columns and signed-zero cases. The original three diversion cases
 also passed on both devices at 1e-13 absolute tolerance and exact total
 outflow. The tabular sampling kernel now translates, taking the routing
 module to 13/14. The level barrier still needs explicit synchronisation.
+
+### Parallel sweeps over vertical columns
+
+A syntax-tree analysis proves a unique horizontal coordinate pair for
+each worker and bounds forward and reverse layer scans. Reads one step
+off the current cell require a dominating boundary check. The analysis
+recognises short-circuit disjunctions and a coefficient zeroed on the
+edge before a positive test. Stores stay in the current cell. Mutable
+arrays cannot supply horizontal neighbours. Generated wrappers check
+the full grid shape, layer count, worker count and signed offset range
+before dispatch. Unsupported helper effects fail translation.
+
+The standard importer now covers 19/19 definitions in DarcyWarp's 3D
+kernel module. Fifteen mutations of valid sweeps failed translation.
+The 26-kernel extension passed on CPU and software Vulkan, including
+FP32 and FP64 cumulative sums in both directions on 1, 105 and 459
+cells and preservation of both outputs on eight invalid launch variants.
+The first 36-field stream restart comparison moved 308 launches from
+checked execution to standard on each backend with the same results.

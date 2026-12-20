@@ -11,6 +11,7 @@ mod alias_order;
 mod bands;
 mod bins;
 mod checked;
+mod column_grid;
 mod compaction;
 pub mod discovery;
 mod expression;
@@ -534,6 +535,7 @@ fn record_parameter(
 #[derive(Default)]
 struct Compiler<'a> {
     effects: flow::Effects,
+    column_grid: Option<column_grid::Plan>,
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
     row_aliases: HashMap<String, String>,
@@ -987,6 +989,9 @@ impl Compiler<'_> {
         if self.scatter.is_some() {
             self.scatter = Some(scatter::Plan::with_guard(stmts));
         }
+        if guards.is_empty() && requires_empty.is_none() {
+            self.column_grid = column_grid::Plan::detect(self, stmts);
+        }
         let mut prelude = self.statements(guards)?;
         let mut prelude_exit = !guards.is_empty() || gate.is_some();
         if let Some(plan) = &span {
@@ -1156,6 +1161,19 @@ impl Compiler<'_> {
         }
         for arg in &mut arguments {
             arg.writable = self.writes.contains(&arg.name);
+            if let Some(plan) = &self.column_grid {
+                if arg.array {
+                    if !self.reductions.is_empty()
+                        || self.single
+                        || self.ordered
+                        || self.tile_width.is_some()
+                    {
+                        return Err("incompatible column ownership and reduction".into());
+                    }
+                    signature.push(plan.declaration(arg)?);
+                    continue;
+                }
+            }
             let reduction = self.reductions.contains_key(&arg.name);
             if requires_empty.as_ref() == Some(&arg.name) {
                 if arg.writable

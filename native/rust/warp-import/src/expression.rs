@@ -319,6 +319,27 @@ impl Compiler<'_> {
         if !write {
             self.observe_read(name);
         }
+        if let Some(plan) = &mut self.column_grid {
+            plan.check(name, s, write)?;
+            self.indexed.insert(name.to_owned());
+            if write {
+                self.writes.insert(name.into());
+            }
+            let mut offset = String::new();
+            for (axis, item) in items(&s.slice).iter().enumerate() {
+                let (value, kind) = self.expr(item)?;
+                if kind != "i32" {
+                    return Err("column coordinate requires int32".into());
+                }
+                if axis == 0 {
+                    offset = value;
+                } else {
+                    self.axes.insert((name.to_owned(), axis));
+                    offset = format!("(({offset}) * size_{name}_{axis} + ({value}))");
+                }
+            }
+            return Ok((format!("v_{name}[({offset}) as usize]"), ty));
+        }
         if self.ranks[name] == 1 {
             self.observe_loop_read(name, &s.slice);
             self.row_input(name, &s.slice);
