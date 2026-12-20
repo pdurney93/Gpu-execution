@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-#![cfg(feature = "vulkan")]
+#![cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 use dw_core::kcycle::{
     backend::{CycleBackend, Stencil, System},
     unconfined::{Conditions, Controls, GeneralHead, Model, Storage},
     CycleKind,
 };
-use dw_gpu::{Gpu, Target};
+use dw_gpu::Gpu;
 
 fn gpu() -> Gpu {
-    let target = match std::env::var("DW_TEST_DEVICE").as_deref() {
-        Ok("vulkan-software") => Target::VulkanSoftware,
-        Ok("vulkan") | Err(_) => Target::Vulkan,
-        _ => panic!("use DW_TEST_DEVICE=vulkan or vulkan-software"),
-    };
+    let target = std::env::var("DW_TEST_DEVICE")
+        .unwrap_or_else(|_| "vulkan".into())
+        .parse()
+        .unwrap();
     let gpu = Gpu::new(target).unwrap();
     eprintln!("testing {target:?} on {}", gpu.adapter());
     gpu
@@ -22,7 +21,7 @@ fn gpu() -> Gpu {
 // A screened Poisson equation with an analytic manufactured solution.
 // The bottom grid is deliberately larger than one workgroup.
 #[test]
-#[ignore = "requires an FP64 Vulkan device"]
+#[ignore = "requires an FP64 compute device"]
 fn one_level_poisson_and_restart() {
     let mut gpu = gpu();
     let (h, w) = (17, 19);
@@ -105,7 +104,7 @@ fn strip(h: usize, w: usize) -> Model {
 }
 
 #[test]
-#[ignore = "requires an FP64 Vulkan device"]
+#[ignore = "requires an FP64 compute device"]
 fn multilevel_odd_even_mask_and_channel() {
     let mut gpu = gpu();
     // Include a disconnected strip and repeated edges, then replace
@@ -171,7 +170,7 @@ fn multilevel_odd_even_mask_and_channel() {
 }
 
 #[test]
-#[ignore = "requires an FP64 Vulkan device"]
+#[ignore = "requires an FP64 compute device"]
 fn transient_refresh_storage_and_general_heads() {
     let mut gpu = gpu();
     let mut m = strip(17, 19);

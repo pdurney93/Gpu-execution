@@ -18,3 +18,5 @@ dw-gpu = { path = "../dw-gpu", optional = true }
 
 [features]
 vulkan = ["dep:dw-gpu", "dw-gpu/vulkan"]
+cuda = ["dep:dw-gpu", "dw-gpu/cuda"]
+rocm = ["dep:dw-gpu", "dw-gpu/rocm"]

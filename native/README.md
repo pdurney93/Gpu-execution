@@ -17,7 +17,7 @@ ensemble benchmarks.
 
 **Rust CPU backend** · [Install, run and verify](docs/rust_cpu.md) · [Benchmark records](benchmark_results/rust_cpu/)
 
-**Experimental Rust GPU backend** · [Run the native 2D solver with FP64 Vulkan](docs/rust_gpu.md)
+**Experimental Rust GPU backend** · [Run native FP64 flow with Vulkan, CUDA or ROCm](docs/rust_gpu.md) · [Check Intel Arc support](docs/rust_gpu.md#intel-arc-and-fp64)
 
 **High priority** · [Compare V-cycle and K-cycle on GPU for high-contrast transmissivity](docs/rust_dev_validation.md#gpu-cycle-comparison)
 

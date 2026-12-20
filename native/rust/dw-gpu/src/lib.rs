@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Experimental FP64 CubeCL multigrid backend.
-#![cfg(feature = "vulkan")]
+#![cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 
 mod device;
 mod kernels;
 mod multigrid;
+#[cfg(test)]
+mod offline;
+#[cfg(feature = "vulkan")]
+mod vulkan;
+#[cfg(feature = "vulkan")]
+pub use vulkan::{vulkan_adapters, VulkanAdapter};
 
 use device::Device;
 pub use device::Target;
@@ -37,8 +43,12 @@ impl Gpu {
         &self.device.client.properties().identity.name
     }
 
-    pub fn driver(&self) -> &str {
-        &self.device.driver
+    pub fn driver(&self) -> Option<&str> {
+        self.device.driver.as_deref()
+    }
+
+    pub fn runtime(&self) -> &str {
+        self.device.client.name()
     }
 
     /// Completed batches, including synchronisation and readback.

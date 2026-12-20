@@ -1,8 +1,9 @@
 # Experimental native Rust GPU backend
 
-The native 2D solver can run FP64 multigrid on a Vulkan compute device.
-[CubeCL](https://github.com/tracel-ai/cubecl) compiles the Rust kernels
-to SPIR-V at run time. The executable needs neither Python nor NVIDIA Warp.
+The native 2D solver can run FP64 multigrid through Vulkan, CUDA or
+ROCm. [CubeCL](https://github.com/tracel-ai/cubecl) compiles the same
+Rust kernels for the selected device at run time. The executable needs
+neither Python nor NVIDIA Warp.
 The existing CPU build stays the default and has no GPU runtime dependency.
 
 ## Try a model
@@ -14,6 +15,8 @@ repository root run
 ```bash
 cd rust
 cargo build --release --locked -p dw-cli --features vulkan
+target/release/dw --list-vulkan
+target/release/dw --probe vulkan
 f=../tests/fixtures/unconfined_2d/truth_50x50.npz.lzma
 target/release/dw "$f" --device vulkan --threads 4 --check
 target/release/dw "$f" --device cpu --threads 4 --check
@@ -30,15 +33,84 @@ reference heads. Independent physical acceptance checks run even without it.
 | Device option | Execution |
 | --- | --- |
 | `cpu` (default) | Existing native Rust solver |
-| `vulkan` | Hardware Vulkan adapter with native FP64 |
+| `arc` | Intel Arc via Vulkan, preferring a discrete FP64-capable adapter |
+| `vulkan` | Hardware Vulkan adapter with shader FP64 |
+| `cuda` | NVIDIA CUDA runtime, first visible device |
+| `rocm` | AMD HIP runtime, first visible device |
 | `vulkan-software` | Explicit CPU Vulkan adapter such as Mesa lavapipe, for correctness tests |
 
-The hardware path targets compatible NVIDIA, AMD and Intel drivers on
-Linux and Windows. Device capabilities determine support. There is no
+The Vulkan path targets compatible NVIDIA, AMD and Intel drivers on
+Linux and Windows. CubeCL needs Vulkan buffer device addresses and the
+Vulkan memory model with device scope in addition to shader FP64. There is no
 FP32 fallback or Apple target. On a multi-adapter machine, CubeCL accepts
 a selector such as `CUBECL_WGPU_DEFAULT_DEVICE='DiscreteGpu(1)'`.
 Check the adapter name in the output. A missing driver, unsupported
 device or failed kernel ends the run. Use `--device cpu` to run on the host.
+
+### Intel Arc and FP64
+
+Use the same `--features vulkan` build. From `rust/` run
+
+```bash
+target/release/dw --list-vulkan
+target/release/dw --probe arc
+target/release/dw ../tests/fixtures/unconfined_2d/truth_50x50.npz.lzma --device arc --check
+DW_TEST_FULL=1 bash check-gpu.sh arc
+```
+
+Look for `intel_arc: true` and `shader_float64: true` in the adapter
+list. The selector checks Intel's vendor ID (0x8086) and looks for
+Arc, DG2 or BMG in the driver name. It prefers discrete cards and verifies
+the actual adapter again at startup. A system with a different brand of
+discrete GPU can still use an integrated Arc. If the driver uses a
+different name, check its identity in the list and use the explicit
+`CUBECL_WGPU_DEFAULT_DEVICE` selector with `--device vulkan`.
+
+Here FP64 means double-precision floating-point arithmetic. A 64-bit
+operating system or integer support alone is insufficient. Every GPU
+session dispatches a small kernel that divides 1 ± 2⁻⁴⁰ by 2 and checks
+both results exactly after readback. The standalone probe reports
+`"fp64_probe":true` on success. It tests precision and the driver path.
+The model tests check the multigrid kernels and water balance.
+
+* **Arc B-series (Battlemage)** has hardware FP64 in
+  [Mesa's Xe2 device definitions](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/intel/dev/intel_device_info.c).
+  Check that the installed Vulkan driver exposes it.
+* **Arc A-series (Alchemist)** can require driver emulation. Some Linux
+  [Mesa ANV drivers](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/intel/vulkan/anv_physical_device.c)
+  offer an optional [software FP64 setting](https://gitlab.freedesktop.org/mesa/mesa/-/blob/main/src/intel/vulkan/anv_drirc_gen.py).
+  To test it for one invocation use
+  `fp64_workaround_enabled=true target/release/dw --probe arc`.
+  Apply that same environment setting to the list, solve and test commands
+  if needed. Emulation can be slow. The application never enables it
+  automatically.
+
+The driver may expose the same capability for native and emulated FP64.
+If the capability is missing or the probe fails, the Arc solve stops.
+Physical Arc hardware has yet to be tested.
+
+### Optional native vendor builds
+
+On a compute node with a CUDA or ROCm driver, build the corresponding
+Cargo feature and select it explicitly. For example, from `rust/` run
+
+```bash
+cargo build --locked --release -p dw-cli --features cuda
+target/release/dw --probe cuda
+f=../tests/fixtures/unconfined_2d/truth_50x50.npz.lzma
+target/release/dw "$f" --device cuda --check
+```
+
+For AMD use `--features rocm` and `--device rocm`. Features can be
+combined, for example `--features cuda,rocm`. The native vendor runtimes
+add a C++ build step and CubeCL's LLVM bundle download. Use `--locked`
+to keep the compatible LLVM bindings in the workspace lockfile. The Vulkan-only
+build does not need the vendor SDKs. To control device visibility use the
+vendor's environment variables, such as `CUDA_VISIBLE_DEVICES` or
+`ROCR_VISIBLE_DEVICES`. The combined CUDA and ROCm binary was built
+on Linux x86-64 and tested for missing drivers. The offline tests below
+exercise compilation. Driver loading and kernel execution still require
+physical hardware validation.
 
 ## What runs where
 
@@ -60,9 +132,10 @@ updates, stopping criteria and water accounting. Each new linearisation
 reloads the operator and resets the search direction. Grids with six or
 fewer cells in either dimension use the existing CPU band solver.
 
-The CLI records the requested `device`, worker and device setup in
-`init_s`, and the timed solve (including first-use compilation and data
-transfers) in `solve_s`. The `gpu` object records the adapter, driver, precision,
+The CLI records the requested `device`, worker and device setup including
+the precision probe in `init_s`, and the timed solve (including remaining
+first-use compilation and data transfers) in `solve_s`. The `gpu` object
+records the adapter, runtime, Vulkan driver when available, precision,
 number of frozen systems uploaded and completed batches. It is null on
 CPU runs. A band-only solve reports zero GPU batches. `--threads` controls
 host workers.
@@ -81,12 +154,34 @@ coarse corrections have homogeneous boundaries.
 
 Call `Gpu::begin` once per operator or RHS change and `Gpu::advance` for
 each batch, with the `CycleBackend` trait in scope. The caller owns
-convergence and validation. See the [manufactured Poisson test](../rust/dw-gpu/tests/vulkan.rs)
+convergence and validation. See the [manufactured Poisson test](../rust/dw-gpu/tests/compute.rs)
 for direct use, or pass `Some(&mut gpu)` to `Model::solve_on` for native
 groundwater acceptance checks. Layered 3D flow, routing, adjoints and
 the Python extension are outside this experimental path.
 
 ## Verification
+
+### Compile kernels without a GPU
+
+Building the CLI compiles the host code. These tests also compile all
+15 device kernel variants with representative device properties. They
+run without a driver. From the repository root run
+
+```bash
+cd rust
+cargo test --locked -p dw-gpu --features vulkan --lib offline
+# Also check the binary modules if SPIRV-Tools is on PATH
+DW_SPIRV_VAL=1 cargo test --locked -p dw-gpu --features vulkan --lib offline
+# Optional vendor toolchains
+cargo test --locked -p dw-gpu --features cuda,rocm --lib offline
+```
+
+The tests check for the Float64 capability in Vulkan SPIR-V, FP64
+instructions in NVIDIA PTX (sm_80) and double precision in LLVM IR plus
+an AMDGPU code object (gfx90a). These checks passed on Linux x86-64.
+They cannot establish numerical accuracy or throughput on a card.
+
+### Run the numerical tests
 
 The following commands run from the repository root. They require no
 Python packages or live MODFLOW installation. The Rust tests that need
@@ -95,12 +190,13 @@ a driver are ignored by default. The script explicitly enables them.
 ```bash
 # On a physical GPU
 bash rust/check-gpu.sh vulkan
+# Select arc, cuda or rocm to test a specific vendor.
 
 # On a Linux CPU with a Vulkan loader and mesa-vulkan-drivers
 DW_TEST_FULL=1 bash rust/check-gpu.sh vulkan-software
 ```
 
-The script compares the CPU and Vulkan head arrays to within 1e-7 m
+The script compares the CPU and selected device head arrays to within 1e-7 m
 and also checks both against saved MF6 heads to within 1e-3 m.
 It covers all five profiles at 50 × 50. Set `DW_TEST_FULL=1` on
 either command to include a 1,000 × 1,000 V-FCG solve. It also exercises
@@ -145,8 +241,6 @@ operator refresh can also dominate small or rapidly changing solves.
 
 CubeCL 0.11.4 generated an invalid SPIR-V workgroup pointer for a shared
 FP64 slice during development. The reduction now uses disjoint storage
-buffer regions with explicit barriers. The resulting V-FCG and K-FCG
-shader variants from the 50² runs passed `spirv-val` after reassembly
-of CubeCL's logged SPIR-V with `spirv-as --target-env vulkan1.3`.
-Recheck the generated modules and rerun the numerical tests when changing
-the pinned compiler version.
+buffer regions with explicit barriers. All 15 generated SPIR-V variants
+passed `spirv-val --target-env vulkan1.3`. Recheck the generated modules
+and rerun the numerical tests when changing the pinned compiler version.

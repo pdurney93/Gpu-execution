@@ -6,6 +6,8 @@ edition.workspace = true
 
 [features]
 vulkan = ["dep:dw-core", "dep:cubecl", "cubecl/vulkan"]
+cuda = ["dep:dw-core", "dep:cubecl", "cubecl/cuda"]
+rocm = ["dep:dw-core", "dep:cubecl", "cubecl/rocm"]
 
 [dependencies]
 dw-core = { path = "../dw-core", optional = true }

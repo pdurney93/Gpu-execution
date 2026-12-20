@@ -23,7 +23,7 @@ use zip::ZipArchive;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Archive = ZipArchive<Cursor<Vec<u8>>>;
 const USAGE: &str =
-    "dw MODEL.npz[.lzma] [--device cpu|vulkan|vulkan-software] [--threads N] [--cycle v-fcg|v|v-input|k|k-fcg] [--hclose METRES] [--check] [--output HEADS.npy]";
+    "dw MODEL.npz[.lzma] [--device cpu|arc|vulkan|cuda|rocm|vulkan-software] [--threads N] [--cycle v-fcg|v|v-input|k|k-fcg] [--hclose METRES] [--check] [--output HEADS.npy]\ndw --list-vulkan\ndw --probe arc|vulkan|cuda|rocm|vulkan-software";
 const MAX_BYTES: u64 = 4 << 30;
 
 fn open(path: &Path) -> Result<Archive> {
@@ -386,6 +386,22 @@ fn main() -> Result<()> {
     let input = args.next().ok_or(USAGE)?;
     if input == "--help" || input == "-h" {
         println!("{USAGE}");
+        return Ok(());
+    }
+    if input == "--list-vulkan" && args.len() == 0 {
+        println!("{}", device::list_vulkan()?);
+        return Ok(());
+    }
+    if input == "--probe" && args.len() == 1 {
+        let name = args.next().ok_or(USAGE)?;
+        if name == "cpu" {
+            return Err("select a GPU runtime to probe".into());
+        }
+        let session = device::Session::open(&name)?;
+        println!(
+            "{}",
+            json!({"device":name,"gpu":session.report(),"fp64_probe":true})
+        );
         return Ok(());
     }
     let mut threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));

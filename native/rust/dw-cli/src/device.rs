@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use dw_core::{kcycle::backend::CycleBackend, Result};
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 use serde_json::json;
 use serde_json::Value;
 
-#[cfg(feature = "vulkan")]
-use dw_gpu::{Gpu, Target};
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+use dw_gpu::Gpu;
 
 pub struct Session {
-    #[cfg(feature = "vulkan")]
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     gpu: Option<Gpu>,
 }
 
@@ -16,32 +16,29 @@ impl Session {
     pub fn open(name: &str) -> Result<Self> {
         match name {
             "cpu" => Ok(Self {
-                #[cfg(feature = "vulkan")]
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 gpu: None,
             }),
-            #[cfg(feature = "vulkan")]
-            "vulkan" | "vulkan-software" => {
-                let target = if name == "vulkan" {
-                    Target::Vulkan
-                } else {
-                    Target::VulkanSoftware
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => Ok(Self {
+                gpu: Some(Gpu::new(name.parse()?)?),
+            }),
+            #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+            _ => {
+                let feature = match name {
+                    "arc" | "vulkan" | "vulkan-software" => "vulkan",
+                    "cuda" | "rocm" => name,
+                    _ => return Err(format!("unknown device {name}")),
                 };
-                Ok(Self {
-                    gpu: Some(Gpu::new(target)?),
-                })
+                Err(format!(
+                    "rebuild dw-cli with --features {feature} for experimental GPU support"
+                ))
             }
-            #[cfg(not(feature = "vulkan"))]
-            "vulkan" | "vulkan-software" => {
-                Err("rebuild dw-cli with --features vulkan for experimental GPU support".into())
-            }
-            _ => Err(format!(
-                "unknown device {name}, expected cpu, vulkan or vulkan-software"
-            )),
         }
     }
 
     pub fn backend(&mut self) -> Option<&mut dyn CycleBackend> {
-        #[cfg(feature = "vulkan")]
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(gpu) = &mut self.gpu {
             return Some(gpu);
         }
@@ -49,11 +46,24 @@ impl Session {
     }
 
     pub fn report(&self) -> Value {
-        #[cfg(feature = "vulkan")]
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(gpu) = &self.gpu {
-            return json!({"adapter":gpu.adapter(),"driver":gpu.driver(),"runtime":"CubeCL Vulkan SPIR-V","precision":"fp64",
+            return json!({"adapter":gpu.adapter(),"driver":gpu.driver(),"runtime":gpu.runtime(),"precision":"fp64",
                 "systems":gpu.systems(),"batches":gpu.batches()});
         }
         Value::Null
     }
+}
+
+pub fn list_vulkan() -> Result<Value> {
+    #[cfg(feature = "vulkan")]
+    {
+        Ok(Value::Array(dw_gpu::vulkan_adapters().into_iter().map(|a| json!({
+            "name": a.name, "driver": a.driver, "kind":format!("{:?}",a.kind),
+            "vendor_id":format!("{:#06x}",a.vendor_id), "device_id":format!("{:#06x}",a.device_id),
+            "intel_arc": a.is_arc(), "shader_float64":a.shader_float64
+        })).collect()))
+    }
+    #[cfg(not(feature = "vulkan"))]
+    Err("rebuild with --features vulkan to list adapters".into())
 }

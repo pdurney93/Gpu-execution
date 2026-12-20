@@ -186,20 +186,60 @@ fn device_selection_is_explicit() {
         .unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("unknown device"));
-    #[cfg(not(feature = "vulkan"))]
-    {
-        let out = case("strip").args(["--device", "vulkan"]).output().unwrap();
-        assert!(!out.status.success());
-        assert!(String::from_utf8_lossy(&out.stderr).contains("--features vulkan"));
+    for (name, feature, built) in [
+        ("arc", "vulkan", cfg!(feature = "vulkan")),
+        ("vulkan", "vulkan", cfg!(feature = "vulkan")),
+        ("vulkan-software", "vulkan", cfg!(feature = "vulkan")),
+        ("cuda", "cuda", cfg!(feature = "cuda")),
+        ("rocm", "rocm", cfg!(feature = "rocm")),
+    ] {
+        if !built {
+            let out = case("strip").args(["--device", name]).output().unwrap();
+            assert!(!out.status.success());
+            assert!(String::from_utf8_lossy(&out.stderr).contains(&format!("--features {feature}")));
+        }
     }
 }
 
-#[cfg(feature = "vulkan")]
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 #[test]
-#[ignore = "requires an FP64 Vulkan device"]
+#[ignore = "requires an FP64 compute device"]
 fn gpu_profiles_match_mf6_fixture() {
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "vulkan".to_owned());
-    let dir = std::env::temp_dir().join(format!("dw-vulkan-{}", std::process::id()));
+    let probe = run(Command::new(env!("CARGO_BIN_EXE_dw")).args(["--probe", &device]));
+    assert_eq!(probe["device"], device);
+    assert_eq!(probe["fp64_probe"], true);
+    assert_eq!(probe["gpu"]["systems"], 0);
+    assert_eq!(probe["gpu"]["batches"], 0);
+    if matches!(device.as_str(), "arc" | "vulkan" | "vulkan-software") {
+        let list = run(Command::new(env!("CARGO_BIN_EXE_dw")).arg("--list-vulkan"));
+        let adapters = list.as_array().unwrap();
+        assert!(
+            adapters.iter().any(|a| {
+                a["name"] == probe["gpu"]["adapter"]
+                    && a["shader_float64"] == true
+                    && (a["kind"] == "Cpu") == (device == "vulkan-software")
+                    && (device != "arc" || a["intel_arc"] == true && a["vendor_id"] == "0x8086")
+            }),
+            "selected adapter missing from {list}"
+        );
+        if !adapters
+            .iter()
+            .any(|a| a["intel_arc"] == true && a["shader_float64"] == true)
+        {
+            let out = Command::new(env!("CARGO_BIN_EXE_dw"))
+                .args(["--probe", "arc"])
+                .output()
+                .unwrap();
+            assert!(!out.status.success());
+            let reason = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                reason.contains("no Intel Arc") || reason.contains("shaderFloat64"),
+                "{reason}"
+            );
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("dw-gpu-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let output = dir.join("heads.npy");
     let mut cases = vec![
@@ -217,7 +257,7 @@ fn gpu_profiles_match_mf6_fixture() {
             "../../tests/fixtures/unconfined_2d/truth_{size}x{size}.npz.lzma"
         ));
         let solve = |target: &str| {
-            // The Vulkan loader and adapter selection use the child environment.
+            // The runtime loader and adapter selection use the child environment.
             let j = run(Command::new(env!("CARGO_BIN_EXE_dw"))
                 .arg(&path)
                 .args([
@@ -251,6 +291,7 @@ fn gpu_profiles_match_mf6_fixture() {
         eprintln!("{size} {profile} max CPU difference {max_diff:e} m, device result {j}");
         assert_eq!(j["device"], device);
         assert_eq!(j["gpu"]["precision"], "fp64");
+        assert_eq!(j["gpu"]["adapter"], probe["gpu"]["adapter"]);
         assert!(j["gpu"]["batches"].as_u64().unwrap() > 0);
         assert_eq!(
             j["gpu"]["systems"].as_u64().unwrap(),

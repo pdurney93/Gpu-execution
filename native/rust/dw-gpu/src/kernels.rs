@@ -26,7 +26,7 @@ fn apply(east: &[f64], south: &[f64], d: &[f64], x: &[f64], w: usize, i: usize) 
 
 #[cube(launch)]
 pub fn first_sweep(d: &[f64], b: &[f64], x: &mut [f64], weight: f64) {
-    let i = ABSOLUTE_POS as usize;
+    let i = ABSOLUTE_POS;
     if i < d.len() {
         let mut value = 0.0f64;
         if d[i] > 0.0 {
@@ -52,7 +52,7 @@ pub fn stencil(
     weight: f64,
     #[comptime] op: u32,
 ) {
-    let i = ABSOLUTE_POS as usize;
+    let i = ABSOLUTE_POS;
     if i < d.len() {
         let mut value = 0.0f64;
         if d[i] > 0.0 {
@@ -92,10 +92,10 @@ fn row_dot(r: &[f64], w: usize, y: usize, x: usize) -> f64 {
 
 #[cube(launch)]
 pub fn restrict(d: &[f64], r: &[f64], b: &mut [f64], width: u32, #[comptime] transpose: bool) {
-    let i = ABSOLUTE_POS as usize;
+    let i = ABSOLUTE_POS;
     if i < b.len() {
         let w = width as usize;
-        let cw = (w + 1) / 2;
+        let cw = w.div_ceil(2);
         let x = (i % cw) * 2;
         let y = (i / cw) * 2;
         let h = r.len() / w;
@@ -138,10 +138,10 @@ pub fn restrict(d: &[f64], r: &[f64], b: &mut [f64], width: u32, #[comptime] tra
 
 #[cube(launch)]
 pub fn prolong(d: &[f64], c: &[f64], x: &mut [f64], width: u32) {
-    let i = ABSOLUTE_POS as usize;
+    let i = ABSOLUTE_POS;
     if i < d.len() && d[i] > 0.0 {
         let w = width as usize;
-        let cw = (w + 1) / 2;
+        let cw = w.div_ceil(2);
         let row = i / w;
         let col = i % w;
         let j = row / 2;
@@ -162,7 +162,7 @@ pub fn prolong(d: &[f64], c: &[f64], x: &mut [f64], width: u32) {
 fn sum(scratch: &mut [f64], value: f64) -> f64 {
     // CubeCL 0.11.4 lowers Shared<[f64]> to an invalid workgroup
     // pointer-to-pointer in SPIR-V. Use a disjoint storage span per group.
-    let base = CUBE_POS as usize * CUBE_DIM as usize;
+    let base = CUBE_POS * CUBE_DIM as usize;
     let lane = UNIT_POS as usize;
     scratch[base + lane] = value;
     sync_storage();
@@ -261,11 +261,7 @@ pub fn products(
     let mut pap = 0.0f64;
     let mut numerator = 0.0f64;
     let mut nonzero = 0.0f64;
-    for i in range_stepped(
-        ABSOLUTE_POS as usize,
-        p.len(),
-        CUBE_COUNT * CUBE_DIM as usize,
-    ) {
+    for i in range_stepped(ABSOLUTE_POS, p.len(), CUBE_COUNT * CUBE_DIM as usize) {
         pap += p[i] * ap[i];
         if comptime!(!project) {
             numerator += p[i] * r[i];
@@ -278,7 +274,7 @@ pub fn products(
     let b = sum(scratch, numerator);
     let c = sum(scratch, nonzero);
     if UNIT_POS == 0 {
-        let j = CUBE_POS as usize * 3;
+        let j = CUBE_POS * 3;
         blocks[j] = a;
         blocks[j + 1] = b;
         blocks[j + 2] = c;
@@ -334,7 +330,7 @@ pub fn scale(
 
 #[cube(launch)]
 pub fn update(x: &mut [f64], y: &[f64], state: &[f64], #[comptime] project: bool) {
-    let i = ABSOLUTE_POS as usize;
+    let i = ABSOLUTE_POS;
     if i < x.len() {
         if comptime!(project) {
             x[i] = y[i] + state[0] * x[i];

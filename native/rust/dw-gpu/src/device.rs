@@ -1,89 +1,140 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::kernels::LANES;
-use cubecl::{
-    bytes::Bytes,
-    features::TypeUsage,
-    ir::FloatKind,
-    prelude::*,
-    server::Handle,
-    wgpu::{self, RuntimeOptions, Vulkan, WgpuBackend, WgpuDevice, WgpuDeviceKind},
-};
+use cubecl::{bytes::Bytes, features::TypeUsage, ir::FloatKind, prelude::*, server::Handle};
 use dw_core::Result;
-use std::sync::OnceLock;
+use std::str::FromStr;
 
-/// Software Vulkan is a separate, explicit test target. Never report it as
-/// hardware acceleration, even on a machine with no other Vulkan adapters.
+/// CUDA and ROCm select the first visible device. Software Vulkan is a
+/// separate explicit target, even on a machine without a physical GPU.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Vulkan,
+    Arc,
     VulkanSoftware,
+    Cuda,
+    Rocm,
+}
+
+impl FromStr for Target {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "arc" => Ok(Self::Arc),
+            "vulkan" => Ok(Self::Vulkan),
+            "vulkan-software" => Ok(Self::VulkanSoftware),
+            "cuda" => Ok(Self::Cuda),
+            "rocm" => Ok(Self::Rocm),
+            _ => Err(format!(
+                "unknown device {s}, expected cpu, arc, vulkan, vulkan-software, cuda or rocm"
+            )),
+        }
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct Device {
     pub client: Client,
     pub max_len: usize,
-    pub driver: String,
+    pub driver: Option<String>,
 }
 
 impl Device {
     pub fn open(target: Target) -> Result<Self> {
-        // CubeCL registers each selector once per process.
-        static HARDWARE: OnceLock<Result<Device>> = OnceLock::new();
-        static SOFTWARE: OnceLock<Result<Device>> = OnceLock::new();
-        let entry = match target {
-            Target::Vulkan => &HARDWARE,
-            Target::VulkanSoftware => &SOFTWARE,
-        };
-        entry.get_or_init(|| Self::init(target)).clone()
+        let device = match target {
+            Target::Cuda if !cfg!(feature = "cuda") => {
+                return Err("rebuild with --features cuda".into())
+            }
+            Target::Rocm if !cfg!(feature = "rocm") => {
+                return Err("rebuild with --features rocm".into())
+            }
+            Target::Cuda => cubecl::Device::cuda(0),
+            Target::Rocm => cubecl::Device::rocm(0),
+            Target::Arc | Target::Vulkan | Target::VulkanSoftware => {
+                #[cfg(feature = "vulkan")]
+                return Self::vulkan(target);
+                #[cfg(not(feature = "vulkan"))]
+                return Err("rebuild with --features vulkan".into());
+            }
+        }
+        .map_err(|e| format!("{target:?} unavailable: {e}"))?;
+        Self::checked(device.client(), None)
     }
 
-    fn init(target: Target) -> Result<Self> {
+    #[cfg(feature = "vulkan")]
+    fn vulkan(target: Target) -> Result<Self> {
+        use std::sync::OnceLock;
+        // CubeCL registers each Vulkan selector once per process.
+        static HARDWARE: OnceLock<Result<Device>> = OnceLock::new();
+        static SOFTWARE: OnceLock<Result<Device>> = OnceLock::new();
+        static ARC: OnceLock<Result<Device>> = OnceLock::new();
+        let entry = match target {
+            Target::VulkanSoftware => &SOFTWARE,
+            Target::Arc => &ARC,
+            _ => &HARDWARE,
+        };
+        entry.get_or_init(|| Self::init_vulkan(target)).clone()
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn init_vulkan(target: Target) -> Result<Self> {
+        use cubecl::wgpu::{self, RuntimeOptions, Vulkan, WgpuBackend, WgpuDevice, WgpuDeviceKind};
         let kind = match target {
-            Target::Vulkan => WgpuDeviceKind::DefaultDevice,
             Target::VulkanSoftware => WgpuDeviceKind::Cpu,
+            Target::Arc => crate::vulkan::select_arc(&crate::vulkan_adapters())?
+                .kind
+                .clone(),
+            _ => WgpuDeviceKind::DefaultDevice,
         };
         let dev = WgpuDevice::new(kind).on(WgpuBackend::Vulkan);
         let opts = RuntimeOptions::try_default().map_err(|e| format!("Vulkan options: {e}"))?;
         let setup = wgpu::try_init_setup::<Vulkan>(&dev, opts)
-            .map_err(|e| format!("cannot initialise {target:?}: {e}"))?;
+            .map_err(|e| format!("cannot initialise Vulkan: {e}"))?;
         let info = setup.adapter.get_info();
+        // Enumeration and registration use separate Vulkan instances. Verify
+        // the actual adapter before dispatching even the precision probe.
+        if target == Target::Arc && !crate::vulkan::matches_arc(&info) {
+            return Err(format!("expected an Intel Arc GPU, got {}", info.name));
+        }
         if (info.device_type == wgpu::wgpu::DeviceType::Cpu) != (target == Target::VulkanSoftware) {
             return Err(format!(
-                "{} is a software adapter. Use vulkan-software explicitly for testing",
+                "unexpected adapter {}. Use vulkan-software for software testing",
                 info.name
             ));
         }
         let client = cubecl::Device::Wgpu(dev).client();
+        if client.name() != "wgpu<spirv>" {
+            return Err(format!("{} lacks native SPIR-V support", info.name));
+        }
+        let driver = format!("{} {}", info.driver, info.driver_info)
+            .trim()
+            .to_owned();
+        Self::checked(client, Some(driver))
+    }
+
+    fn checked(client: Client, driver: Option<String>) -> Result<Self> {
         let usage = client
             .features()
             .type_usage(ElemType::Float(FloatKind::F64));
+        let props = client.properties();
+        let name = &props.identity.name;
         if !usage.contains(TypeUsage::Arithmetic) || !usage.contains(TypeUsage::Buffer) {
-            return Err(format!("{} lacks required Vulkan FP64 support", info.name));
+            return Err(format!("{name} lacks required FP64 support"));
         }
-        let hw = &client.properties().hardware;
-        if client.name() != "wgpu<spirv>"
-            || hw.max_units_per_cube < LANES
+        let hw = &props.hardware;
+        if hw.max_units_per_cube < LANES
             || hw.max_cube_dim.0 < LANES
             || !client.features().device_memory_scope
         {
             return Err(format!(
-                "{} does not support the required SPIR-V compute pipeline",
-                info.name
+                "{name} lacks required workgroup or storage barrier support"
             ));
         }
-        let max_len = client
-            .properties()
-            .memory
-            .max_page_size
-            .min(u32::MAX as u64) as usize
-            / size_of::<f64>();
+        verify_fp64(&client)?;
+        let max_len = props.memory.max_page_size.min(u32::MAX as u64) as usize / size_of::<f64>();
         Ok(Self {
             client,
             max_len,
-            driver: format!("{} {}", info.driver, info.driver_info)
-                .trim()
-                .to_owned(),
+            driver,
         })
     }
 }
@@ -132,4 +183,34 @@ impl Buffer {
         let rows = groups.div_ceil(65535);
         CubeCount::Static(groups.div_ceil(rows), rows, 1)
     }
+}
+
+/// Exercise a real kernel, including scalar binding, FP64 arithmetic,
+/// storage and readback. Both expected results would round to 0.5 in FP32.
+fn verify_fp64(client: &Client) -> Result<()> {
+    let d = Buffer::new(client, 2);
+    let b = Buffer::new(client, 2);
+    let out = Buffer::new(client, 2);
+    let delta = 2_f64.powi(-40);
+    d.write(client, &[2., 2.]);
+    b.write(client, &[1. + delta, 1. - delta]);
+    crate::kernels::first_sweep::launch(
+        client,
+        out.count(),
+        CubeDim::new_1d(LANES),
+        d.arg(),
+        b.arg(),
+        out.arg(),
+        1.,
+    );
+    let bytes = client
+        .read_one(out.handle())
+        .map_err(|e| format!("FP64 probe dispatch failed: {e:?}"))?;
+    if f64::from_bytes(&bytes) != [0.5 + delta / 2., 0.5 - delta / 2.] {
+        return Err(format!(
+            "{} failed the FP64 arithmetic probe",
+            client.properties().identity.name
+        ));
+    }
+    Ok(())
 }
