@@ -22,6 +22,7 @@ mod guards;
 mod imports;
 mod interval;
 mod intrinsics;
+mod loop_extents;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency};
 mod ordered;
@@ -594,6 +595,9 @@ struct Compiler<'a> {
     guarded: HashSet<String>,
     direct: HashSet<String>,
     branch: Option<String>,
+    extent_vars: HashMap<String, loop_extents::Extent>,
+    loop_ranges: HashMap<String, loop_extents::Extent>,
+    loop_reads: HashMap<String, Option<loop_extents::Requirement>>,
     conditional_reads: HashMap<String, Option<String>>,
 }
 
@@ -1434,6 +1438,14 @@ impl Compiler<'_> {
                     return Err("a range input cannot be written".into());
                 }
                 format!("#[span(v_{count})] ")
+            } else if let (Some(Some(rule)), true) = (
+                self.loop_reads.get(&arg.name),
+                !arg.writable
+                    && !reduction
+                    && !self.direct.contains(&arg.name)
+                    && self.neighbours.contains(&arg.name),
+            ) {
+                rule.attribute(arg)
             } else if arg.array
                 && !reduction
                 && (self.ranks[&arg.name] > 1
@@ -1779,7 +1791,7 @@ impl Compiler<'_> {
                             }
                         }
                         let outer = self.branch.clone();
-                        let predicate = self.scalar_test(&test.test);
+                        let predicate = self.uniform_test(&test.test);
                         self.branch = match (&outer, &predicate) {
                             (Some(a), Some(b)) => Some(format!("({a}) && ({b})")),
                             _ => outer.clone().or(predicate.clone()),

@@ -51,6 +51,9 @@ fn is_group_column(attr: &syn::Attribute) -> bool {
 fn is_empty_argument(attr: &syn::Attribute) -> bool {
     attr.path().is_ident("empty")
 }
+fn is_loop_input(a: &&syn::Attribute) -> bool {
+    a.path().is_ident("loop_input")
+}
 fn is_shaped(a: &&syn::Attribute) -> bool {
     a.path().is_ident("independent") || a.path().is_ident("covers")
 }
@@ -813,6 +816,28 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 checks.push(quote! {
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
                     #rows.validate_indices(__gpu_device,__gpu_n,#ident.len(),#unique)?;
+                });
+            } else if let Some(attr) = p.attrs.iter().find(is_loop_input) {
+                let parts = attr.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                )?;
+                if parts.len() != 3 || mutability.is_some() {
+                    return Err(Error::new_spanned(
+                        attr,
+                        "a loop input requires a predicate and two dimensions",
+                    ));
+                }
+                let (active, rows, cols) = (&parts[0], &parts[1], &parts[2]);
+                checks.push(quote! {
+                    {
+                        let rows:i32=#rows;
+                        let cols:i32=#cols;
+                        if rows<0 || cols<0{return Err("negative loop dimension".into());}
+                        let count=rows.checked_mul(cols).ok_or("loop extent exceeds int32")?;
+                        let need=if #active {count as usize}else{0usize};
+                        #ident.check(__gpu_device,need,false,stringify!(#ident))?;
+                        #ident.dimensions(1,&__gpu_shape)?;
+                    }
                 });
             } else if let Some(layout) = p.attrs.iter().find(is_shaped) {
                 let rank = layout

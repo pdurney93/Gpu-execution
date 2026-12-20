@@ -1389,3 +1389,24 @@ snapshots have no changed outputs. These are isolated comparisons only.
 The initial full-suite run failed all three tests at a later convergence
 helper because the host rejected an unset nested array behind a disabled
 flag. No complete solve is credited at this checkpoint.
+
+### Guarded inputs to strided helper loops
+
+The failing convergence kernel reads an unset nested array only when
+two launch flags permit it. Both Warp and the extension default that
+field to None. The importer now propagates an immutable scalar or a
+checked product of two launch dimensions as the logical read extent.
+Conflicting uses invalidate the optional binding. CPU and Mesa host
+tests cover both disabled combinations, the full 15-element table on
+four workers, missing and short tables, negative dimensions and overflow.
+Six changes to index, guard or assignment invalidate the proof.
+
+All three original Newton tests passed unchanged on the CPU-only Rust
+extension. The separate `--test newton` driver selects the device and
+observes 22 top-level array fields after each test. CPU matched Warp
+exactly after 423 launches, 376 standard and 47 checked. Saturated
+pressure was 0.46944444444444444 in one iteration. The failure path
+restored the entry state exactly. Unsaturated pressure reached
+−0.9876606400809405 in four iterations with an independent budget error
+of 3.31e−15 m³. These are one-cell column tests with an FP32 Krylov
+basis in the two successful solves.

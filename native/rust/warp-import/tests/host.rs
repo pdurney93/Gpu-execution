@@ -1241,6 +1241,51 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+@wp.struct
+class Correction:
+    active: int
+    table: wp.array(dtype=wp.float64)
+@wp.struct
+class Batch:
+    columns: int
+    levels: int
+    config: Correction
+@wp.func
+def batch_sum(worker:int,step:int,skip:int,params:Batch,out:wp.array(dtype=wp.float64)):
+    count=params.columns*params.levels
+    total=wp.float64(0.)
+    for row in range(worker,count,step):
+        if skip==0 and params.config.active!=0:
+            total+=params.config.table[row]
+    out[worker]=total
+@wp.kernel
+def strided_read(params:Batch,skip:int,workers:int,out:wp.array(dtype=wp.float64)):
+    batch_sum(wp.tid(),workers,skip,params,out)
+
+params=Batch()
+params.columns=3
+params.levels=5
+stride_result=wp.zeros(4,dtype=wp.float64)
+assert strided_read.execution_mode=="standard"
+wp.launch(strided_read,4,inputs=[params,0,4,stride_result])
+params.config.active=1
+wp.launch(strided_read,4,inputs=[params,1,4,stride_result])
+np.testing.assert_array_equal(stride_result.numpy(),np.zeros(4))
+for columns,levels,size in [(3,5,-1),(3,5,14),(-1,5,15),(65536,65536,15)]:
+    params.columns=columns
+    params.levels=levels
+    if size>=0:
+        params.config.table=wp.array(np.arange(size),dtype=wp.float64)
+    try:
+        wp.launch(strided_read,4,inputs=[params,0,4,stride_result])
+        raise AssertionError("unsafe strided input")
+    except (RuntimeError,ValueError):
+        pass
+    np.testing.assert_array_equal(stride_result.numpy(),np.zeros(4))
+params.columns=3
+params.levels=5
+wp.launch(strided_read,4,inputs=[params,0,4,stride_result])
+np.testing.assert_array_equal(stride_result.numpy(),[24.,28.,32.,21.])
 levels_tree=wp.array([0,1,2,3,4,5,6,7,16,31,32,99],dtype=wp.int32)
 totals_tree=wp.zeros(12,dtype=wp.int32)
 wp.launch(count_leaves,12,inputs=[levels_tree,totals_tree])

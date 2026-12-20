@@ -97,6 +97,9 @@ impl Compiler<'_> {
     }
 
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
+        if op.is_none() {
+            self.observe_extent(target, value);
+        }
         if let Expr::Subscript(s) = target {
             if let Some(key) = ident(&s.value) {
                 self.products_from.remove(key);
@@ -302,6 +305,9 @@ impl Compiler<'_> {
         let ty = *self.arrays.get(name).ok_or("unknown array")?;
         if self.vectors.contains_key(name) {
             return Err("expected a vector component".into());
+        }
+        if self.ranks[name] == 1 {
+            self.observe_loop_read(name, &s.slice);
         }
         if self.checked_single && (self.ranks[name] != 1 || self.constant_index(&s.slice).is_none())
         {
@@ -1025,6 +1031,7 @@ impl Compiler<'_> {
                 self.grid_ranges.insert(index.to_string(), bound);
             }
         }
+        self.enter_extent(index, bounds, upper, &f.body);
         let segment = self.segment(bounds, index, &f.body);
         if let Some((key, position, plan)) = &segment {
             self.segment_locals
@@ -1062,6 +1069,7 @@ impl Compiler<'_> {
             self.segment_locals.remove(&key);
             self.params.remove(index);
         }
+        self.loop_ranges.remove(index);
         self.grid_ranges.remove(index);
         self.fixed.remove(index);
         self.locals = previous;
