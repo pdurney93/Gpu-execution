@@ -136,6 +136,14 @@ impl Compiler<'_> {
         {
             return Err("expected one-dimensional scalar reduction array".into());
         }
+        if self.segments.is_some() {
+            let (rhs, ty) = self.expr(value)?;
+            if self.arrays[id] != ty {
+                return Err("partial sum operand type mismatch".into());
+            }
+            self.writes.insert(id.into());
+            return self.segments.as_mut().unwrap().accumulate(c, id, ty, rhs);
+        }
         let slot = match index {
             Expr::Constant(v) => {
                 let Constant::Int(i) = &v.value else {

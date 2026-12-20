@@ -179,7 +179,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut serial_array = None;
             let mut record_grid = false;
             let mut optional = false;
-            let mut column_grid = false;
+            let mut checked_volume = false;
             let mut condition = None;
             let mut vector = None;
             let mut full_grid = false;
@@ -407,8 +407,31 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         #map.validate_line_links(__gpu_device,__gpu_n,#stride as usize,#adj,true)?;
                     });
                 }
+                if attr.path().is_ident("volume") {
+                    checked_volume = true;
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if indices.len() != 1 || parts.len() != 3 || mutability.is_some() {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected three immutable extents for a volume input",
+                        ));
+                    }
+                    let (z, y, x) = (&parts[0], &parts[1], &parts[2]);
+                    checks.push(quote!{{
+                        let shape=#ident.dimensions(3,&__gpu_shape)?;
+                        let n=shape[0].checked_mul(shape[1]).ok_or("volume size overflow")?;
+                        if #z<=0 || #y<=0 || #x<=0 || shape[0]!=#z as usize
+                            || shape[1]!=#y as usize || shape[2]!=#x as usize
+                            || n.checked_mul(shape[2])!=Some(#ident.len())
+                            || #ident.len()>i32::MAX as usize {
+                            return Err(concat!("invalid flattened volume for ",stringify!(#ident)).into());
+                        }
+                    }});
+                }
                 if attr.path().is_ident("column_grid") {
-                    column_grid = true;
+                    checked_volume = true;
                     let parts = attr.parse_args_with(
                         syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
                     )?;
@@ -904,7 +927,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                         #ident.dimensions(1,&__gpu_shape)?;
                     }
                 });
-            } else if column_grid {
+            } else if checked_volume {
                 // Full rank, shape and allocation length are checked above.
                 checks.push(quote!(#ident.check(__gpu_device,0,false,stringify!(#ident))?;));
             } else if let Some(layout) = p.attrs.iter().find(is_shaped) {

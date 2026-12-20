@@ -1777,3 +1777,22 @@ FP32 and FP64 cumulative sums in both directions on 1, 105 and 459
 cells and preservation of both outputs on eight invalid launch variants.
 The first 36-field stream restart comparison moved 308 launches from
 checked execution to standard on each backend with the same results.
+
+### Independent partial outputs
+
+Recognise a sum or subtraction into `tid // span` for an immutable positive
+span. Each physical worker owns one partial, starts with its existing
+value and applies the masked additions in logical input order. Multiple
+outputs share the pass. Work within a segment is sequential, so this
+mapping benefits from many segments. It uses no contribution array or
+cross-workgroup synchronisation. A new proof recognises the row-major
+3D inverse with a dominating size guard. Check all three dimensions and
+the product before dispatch. Unproven shifts still require checked mode.
+
+The 28-kernel CPU and Mesa extension suite passed, including 100,003
+FP32 and FP64 inputs with spans 1, 17, 256 and 100,019. Both destinations
+matched independent indexed NumPy updates exactly on repeated launches.
+Volume cases included truncated, exact and padded launches. Thirteen
+invalid mapping mutations failed standard translation. The FP64 3D face
+module now translates 7/10 definitions in standard mode, including both
+the masked dot partials and the head residual norm.

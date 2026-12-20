@@ -23,7 +23,7 @@ pub(super) struct Plan {
     scans: Vec<Scan>,
     neighbours: HashSet<String>,
 }
-fn assignment(stmt: &Stmt) -> Option<(&str, &Expr)> {
+pub(super) fn assignment(stmt: &Stmt) -> Option<(&str, &Expr)> {
     let Stmt::Assign(a) = stmt else {
         return None;
     };
@@ -32,7 +32,7 @@ fn assignment(stmt: &Stmt) -> Option<(&str, &Expr)> {
     };
     Some((ident(target)?, &a.value))
 }
-fn binary(e: &Expr, op: Operator) -> Option<(&Expr, &Expr)> {
+pub(super) fn binary(e: &Expr, op: Operator) -> Option<(&Expr, &Expr)> {
     let Expr::BinOp(b) = e else {
         return None;
     };
@@ -60,7 +60,7 @@ fn coordinate(e: &Expr, axis: &str) -> Option<i8> {
         _ => None,
     }
 }
-fn split<'a>(stmt: &'a Stmt, tid: &str, op: Operator) -> Option<(&'a str, &'a str)> {
+pub(super) fn split<'a>(stmt: &'a Stmt, tid: &str, op: Operator) -> Option<(&'a str, &'a str)> {
     let (target, expr) = assignment(stmt)?;
     let (left, right) = binary(expr, op)?;
     if ident(left) != Some(tid) {

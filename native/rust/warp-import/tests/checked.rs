@@ -247,6 +247,71 @@ def segmented_total(bounds:wp.array(dtype=int),x:wp.array(dtype=wp.float64),
     y[i]=total
 "#;
 // Shared reductions follow the same device and capture rules as imported programs.
+const PARTIALS: &str = r#"
+import warp as wp
+
+@wp.kernel
+def bins(src:wp.array(ndim=1),dst:wp.array(ndim=1),reverse:wp.array(ndim=1),flags:wp.array(dtype=int),span:int):
+    t=wp.tid()
+    if flags[t]==0:
+        return
+    current=src[t]
+    wp.atomic_add(dst,t//span,current)
+    if flags[t]==1:
+        wp.atomic_sub(reverse,t//span,current)
+
+@wp.kernel
+def volume_sum(src:wp.array3d(dtype=wp.float64),dst:wp.array(dtype=wp.float64),width:int,height:int,depth:int,span:int):
+    t=wp.tid()
+    count=width*height*depth
+    if t>=count:
+        return
+    x=t%width
+    y=(t//width)%height
+    z=t//(width*height)
+    a=src[z,y,x]
+    if a<=wp.float64(0.):
+        return
+    wp.atomic_add(dst,t//span,a*a)
+"#;
+#[test]
+fn partial_reductions_require_a_proven_disjoint_mapping() {
+    for name in ["volume_sum", "bins"] {
+        let m = warp_import::translate(PARTIALS, name).unwrap();
+        assert!(!m.ordered && !m.single && !m.checked && !m.indirect);
+        assert_eq!(m.tile_width, None);
+    }
+    for (before, after) in [
+        ("width*height*depth", "width*height+depth"),
+        ("t>=count", "t>count"),
+        ("x=t%width", "x=t%height"),
+        ("y=(t//width)%height", "y=(t//width)%width"),
+        ("z=t//(width*height)", "z=t//width"),
+        ("a=src[z,y,x]", "x^=1\n    a=src[z,y,x]"),
+        ("a=src[z,y,x]", "a=src[z,y,x+1]"),
+        ("t//span", "(t+1)//span"),
+        ("a*a)", "a*dst[t])"),
+        ("count=width", "span+=1\n    count=width"),
+    ] {
+        let changed = PARTIALS.replace(before, after);
+        assert_ne!(changed, PARTIALS);
+        assert!(
+            warp_import::translate(&changed, "volume_sum").is_err(),
+            "{after}"
+        );
+    }
+    for (before, after) in [
+        ("reverse,t//span", "reverse,t//t"),
+        ("current=src[t]", "current=src[t+1]"),
+        ("current=src[t]", "dst[t]=src[t]\n    current=src[t]"),
+    ] {
+        assert!(
+            warp_import::translate(&PARTIALS.replace(before, after), "bins").is_err(),
+            "{after}"
+        );
+    }
+}
+
 const COLUMN: &str = r#"
 import warp as wp
 @wp.kernel
@@ -387,6 +452,56 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
     source
 }
 const VERIFY_RECORDS: &str = r#"
+assert bins.execution_mode==volume_sum.execution_mode=="standard"
+n=100003
+indexes=np.arange(n)
+flags=indexes.astype(np.int32)%3
+for dtype in (np.float64,np.float32):
+    raw=(indexes%37-18).astype(dtype)
+    source=wp.array(raw)
+    mask=wp.array(flags)
+    for span in (1,17,256,100019):
+        count=(n+span-1)//span
+        initial=np.arange(count+1,dtype=dtype)+.5
+        dst=wp.array(initial)
+        reverse=wp.array(-initial)
+        expected=initial.copy()
+        negative=-initial.copy()
+        for repeat in range(2):
+            np.add.at(expected,indexes[flags!=0]//span,raw[flags!=0])
+            np.subtract.at(negative,indexes[flags==1]//span,raw[flags==1])
+            wp.launch(bins,n,inputs=[source,dst,reverse,mask,span])
+            np.testing.assert_array_equal(dst.numpy(),expected)
+            np.testing.assert_array_equal(reverse.numpy(),negative)
+    for w,a,b,c in ((0,source,dst,reverse),(-1,source,dst,reverse),(256,source,dst,reverse),
+                    (17,source,source,source),(1,source,source,reverse),(1,source,reverse,source)):
+        try:
+            wp.launch(bins,n,inputs=[a,b,c,mask,w])
+            raise AssertionError("invalid partial reduction accepted")
+        except (RuntimeError,ValueError):
+            pass
+        np.testing.assert_array_equal(source.numpy(),raw)
+        np.testing.assert_array_equal(dst.numpy(),expected)
+        np.testing.assert_array_equal(reverse.numpy(),negative)
+
+vol=(np.arange(3*9*17).reshape(3,9,17)%17-6).astype(np.float64)
+v=wp.array(vol)
+for dim in (433,459,512):
+    data=np.zeros(dim)
+    cells=min(dim,vol.size)
+    data[:cells]=np.maximum(vol.ravel()[:cells],0)**2
+    expected=np.add.reduceat(data,np.arange(0,dim,31))+1.5
+    dst=wp.array(np.full(expected.size,1.5))
+    wp.launch(volume_sum,dim,inputs=[v,dst,17,9,3,31])
+    np.testing.assert_array_equal(dst.numpy(),expected)
+    for x,y,z in ((0,9,3),(9,17,3),(17,9,4),(17,2147483647,3)):
+        try:
+            wp.launch(volume_sum,dim,inputs=[v,dst,x,y,z,31])
+            raise AssertionError("invalid flattened volume accepted")
+        except (ValueError,RuntimeError):
+            pass
+        np.testing.assert_array_equal(dst.numpy(),expected)
+
 assert column_work.execution_mode=="standard"
 for shape in ((1,1,1),(5,3,7),(3,9,17)):
     z,y,x=shape
@@ -974,7 +1089,9 @@ fn dynamic_records_and_rollback() {
     let programs = shared_source();
     fs::write(
         &script,
-        format!("{SOURCE}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"),
+        format!(
+            "{SOURCE}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}"
+        ),
     )
     .unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());

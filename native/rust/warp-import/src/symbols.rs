@@ -449,8 +449,8 @@ impl<'a> Compiler<'a> {
         procedure: bool,
         outputs: &mut [values::Field],
     ) -> Result<(String, Ty)> {
-        if self.column_grid.is_some() {
-            return Err("cannot transfer column ownership through a helper".into());
+        if self.column_grid.is_some() || self.segments.is_some() {
+            return Err("cannot transfer grouped ownership through a helper".into());
         }
         let module = self.module();
         let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {

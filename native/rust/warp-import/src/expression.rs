@@ -319,6 +319,15 @@ impl Compiler<'_> {
         if !write {
             self.observe_read(name);
         }
+        if let Some(plan) = &self.segments {
+            if write {
+                return Err("ordinary writes in a partial reduction are unsupported".into());
+            }
+            plan.load(s, self.ranks[name])?;
+            self.indexed.insert(name.to_owned());
+            self.direct.insert(name.to_owned());
+            return Ok((format!("v_{name}[tid_0]"), ty));
+        }
         if let Some(plan) = &mut self.column_grid {
             plan.check(name, s, write)?;
             self.indexed.insert(name.to_owned());

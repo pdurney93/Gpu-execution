@@ -35,6 +35,7 @@ mod reduction;
 #[path = "../revision.rs"]
 pub mod revision;
 mod scatter;
+mod segments;
 mod serial;
 pub const ENGINE_REVISION: &str = env!("WARP_ENGINE_REVISION");
 mod registrations;
@@ -536,6 +537,7 @@ fn record_parameter(
 struct Compiler<'a> {
     effects: flow::Effects,
     column_grid: Option<column_grid::Plan>,
+    segments: Option<segments::Plan>,
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
     row_aliases: HashMap<String, String>,
@@ -991,6 +993,8 @@ impl Compiler<'_> {
         }
         if guards.is_empty() && requires_empty.is_none() {
             self.column_grid = column_grid::Plan::detect(self, stmts);
+            self.segments = segments::Plan::detect(self, stmts);
+            self.local_return |= self.segments.is_some();
         }
         let mut prelude = self.statements(guards)?;
         let mut prelude_exit = !guards.is_empty() || gate.is_some();
@@ -1147,6 +1151,11 @@ impl Compiler<'_> {
             }
             plan.validate(f)?;
         }
+        if let Some(plan) = &self.segments {
+            plan.validate(self)?;
+            self.order.back_edge(0, &self.writes.all);
+            body = plan.kernel(&body);
+        }
         let fixed_tile = if let Some(plan) = &self.combine {
             signature.push(format!(
                 "#[tile_width] #[literal({})] combine_width:i32",
@@ -1161,6 +1170,12 @@ impl Compiler<'_> {
         }
         for arg in &mut arguments {
             arg.writable = self.writes.contains(&arg.name);
+            if let Some(plan) = &self.segments {
+                if let Some(decl) = plan.declaration(arg) {
+                    signature.push(decl);
+                    continue;
+                }
+            }
             if let Some(plan) = &self.column_grid {
                 if arg.array {
                     if !self.reductions.is_empty()
@@ -1792,6 +1807,7 @@ impl Compiler<'_> {
             && self.grouped.is_none()
             && self.combine.is_none()
             && tile_width.is_none()
+            && self.segments.is_none()
             && self.positive.is_empty()
             && self.index_limits.is_empty();
         for a in &arguments {
