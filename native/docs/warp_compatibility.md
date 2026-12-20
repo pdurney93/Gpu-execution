@@ -110,6 +110,13 @@ Use trusted projects for differential tests.
   lists, stencil shapes and dynamic neighbour indices must be valid for
   every reachable read. The compiler cannot prove bounds for arbitrary
   Python expressions.
+* A worker may own an entire vertical column of a 3D grid. Forward
+  and reverse sweeps check the immutable layer and horizontal extents.
+  Neighbour reads need a recognised boundary test. A horizontal neighbour
+  must belong to an immutable input. For contiguous partial reductions
+  into `tid // span`, a worker owns one output row, including a short
+  final row. Positive spans, input lengths, reduced output capacity
+  and any reconstructed 3D dimensions are checked before launch.
 * A deterministic 32-way reduction tree handles supported scalar slots
   and bounded histograms without floating-point atomics. This changes
   addition order. Selected tile reductions use a logical tile loop.
@@ -269,6 +276,35 @@ solute scenarios on 340 cells, with FP64 and mixed storage. A solver's
 own acceptance criteria run before output comparison. The projects test runs synthetic inputs through original source
 modules from all four applications. It includes individual kernels and
 short sequences. It does not certify all combinations of their parameters.
+
+### Transient groundwater and stream routing
+
+The history check uses DarcyWarp's own solver, test setup and assertions.
+It also requires pytest in both interpreters. Give each invocation a fresh
+output directory. The harness sets FP64, enables checked parallel support
+for stream work and disables ordered execution.
+
+```sh
+WARP_RESULTS="$(mktemp -d)" cargo test --locked -p warp-import --test history \
+    -- --ignored --nocapture
+```
+
+For stream routing it checks four uneven periods, a split run and a
+checkpoint resume against Warp CPU. The 35 additional cases use original
+test assertions. For groundwater it compares nine outputs, including
+dense and packed histories and two directional responses. This case must
+complete entirely in standard mode. The CPU default uses PCG in the
+symmetric packed phase. Vulkan defaults to FGMRES. The harness selects
+`npf_krylov_method="fgmres"` in a second CPU run to match the GPU method,
+and checks the actual method at every observed solve and period.
+
+Reports named `npf-history-fgmres-vs-pcg-*.json` are separate controls.
+They compare two different solver choices with the same tight thresholds.
+Two fields exceed those thresholds even between the two Warp CPU runs.
+The reports preserve those failures. Use the method-matched comparisons
+to assess translation accuracy.
+
+### Translation and execution evidence
 
 The inventory counts definitions in the supplied tree, including detected
 custom and nested registrations. Static analysis cannot enumerate

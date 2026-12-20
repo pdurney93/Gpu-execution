@@ -1831,3 +1831,33 @@ eight-byte readback per Mesa launch covered both completion and errors.
 Only the two aliased calls issued an extra validation kernel. Failed
 results stayed private. Existing multi-window conflict and packet
 reduction tests also passed.
+
+### Stream and groundwater histories on 6ee46a7
+
+The original four-period stream history, split and checkpoint test passed.
+Across 36 arrays the maximum absolute error against Warp 1.17 CPU was
+zero on Rust CPU and 3.55e-15 on Mesa. Each used 210 checked launches
+and 1,186 or 1,210 standard launches, respectively. All 35 additional
+routing scenarios passed on all three runtimes. Rust CPU used 16,382
+standard and 1,244 checked launches. Mesa used 16,359 and 1,057.
+Neither case used ordered execution.
+
+The original 459-cell masked steady and transient case exercises a
+packed multigrid hierarchy, three time steps, conductivity rebinding,
+directional responses, restore and a dense rerun. Eleven reported
+Krylov choices include the six period records. Default Rust CPU matched
+Warp CPU to 2.78e-17 maximum across nine arrays with 48,125 standard
+launches. For matching FGMRES runs, CPU matched exactly and Mesa differed
+by at most 1.78e-15. Both three-period histories matched exactly. All
+52,139 Rust CPU and 52,644 Mesa launches used standard mode. The last
+543 converted partial sums cut Mesa dispatches from 78,417 to 62,670,
+synchronisations from 3,818 to 1,646 and allocations from 3,343 to 2,242.
+
+The initial default GPU versus CPU comparison failed the additional
+1e-10 absolute / 1e-12 relative thresholds on two fields despite passing
+all original assertions. The CPU default automatically chooses PCG for
+the symmetric packed problem. Repeating with the public FGMRES option
+on Warp CPU alone reproduces both differences, up to 3.90618e-10.
+Keep these failed controls in the reports. The method-matched comparisons
+use unchanged thresholds. The test selects devices and the CPU method
+through the host interface. It leaves the production sources untouched.
