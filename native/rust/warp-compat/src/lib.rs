@@ -194,6 +194,70 @@ enum Storage {
     U8(Buffer<u8>),
 }
 
+fn element_bytes(ty: &str) -> PyResult<usize> {
+    let bytes = match base(ty) {
+        "float64" | "int64" => 8,
+        "float32" | "int32" | "uint32" => 4,
+        "uint8" => 1,
+        _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
+    };
+    Ok(width(ty) * bytes)
+}
+
+impl Storage {
+    // There is exactly one active typed owner for all aliases. A change of
+    // interpretation transfers that ownership, invalidating cached index proofs.
+    fn activate(&mut self, ty: &str) -> PyResult<()> {
+        let kind = match self {
+            Self::Annotation => return Err(value_error("annotation has no array data")),
+            Self::F64(_) => "float64",
+            Self::F32(_) => "float32",
+            Self::I32(_) => "int32",
+            Self::I64(_) => "int64",
+            Self::U32(_) => "uint32",
+            Self::U8(_) => "uint8",
+        };
+        if base(ty) == kind {
+            return Ok(());
+        }
+        macro_rules! change {
+            ($value:ident,$old:ident,$new:ident) => {
+                match $value.reinterpret() {
+                    Ok(next) => Self::$new(next),
+                    Err(err) => {
+                        let (previous, error) = *err;
+                        *self = Self::$old(previous);
+                        return Err(value_error(error));
+                    }
+                }
+            };
+        }
+        macro_rules! bind {
+            ($value:ident,$old:ident) => {
+                match base(ty) {
+                    "float64" => change!($value, $old, F64),
+                    "float32" => change!($value, $old, F32),
+                    "int32" => change!($value, $old, I32),
+                    "int64" => change!($value, $old, I64),
+                    "uint32" => change!($value, $old, U32),
+                    "uint8" => change!($value, $old, U8),
+                    _ => unreachable!("validated view type"),
+                }
+            };
+        }
+        *self = match std::mem::replace(self, Self::Annotation) {
+            Self::F64(b) => bind!(b, F64),
+            Self::F32(b) => bind!(b, F32),
+            Self::I32(b) => bind!(b, I32),
+            Self::I64(b) => bind!(b, I64),
+            Self::U32(b) => bind!(b, U32),
+            Self::U8(b) => bind!(b, U8),
+            Self::Annotation => unreachable!(),
+        };
+        Ok(())
+    }
+}
+
 #[pyclass(name = "array", unsendable)]
 struct Array {
     host_view: Rc<std::cell::OnceCell<Py<PyAny>>>,
@@ -229,15 +293,18 @@ impl Array {
         self.storage.try_borrow().map_err(alias_error)
     }
     fn data_mut(&self) -> PyResult<RefMut<'_, Storage>> {
-        self.storage.try_borrow_mut().map_err(alias_error)
+        let mut storage = self.storage.try_borrow_mut().map_err(alias_error)?;
+        storage.activate(&self.dtype_name)?;
+        Ok(storage)
     }
     #[allow(dead_code)]
     fn prepare(&self, py: Python<'_>) -> PyResult<()> {
         self.import_view(py)?;
+        let mut storage = self.data_mut()?;
         if width(&self.dtype_name) > 1 {
             return Ok(());
         }
-        match &mut *self.data_mut()? {
+        match &mut *storage {
             Storage::F64(b) => b.reshape(&self.dims),
             Storage::F32(b) => b.reshape(&self.dims),
             Storage::I32(b) => b.reshape(&self.dims),
@@ -248,7 +315,7 @@ impl Array {
         }
         .map_err(value_error)
     }
-    fn view(&self, dims: Vec<usize>) -> PyResult<Self> {
+    fn reshaped(&self, dims: Vec<usize>) -> PyResult<Self> {
         if array_size(&dims)? != self.size() {
             return Err(value_error("reshape changes the element count"));
         }
@@ -286,8 +353,12 @@ impl Array {
             py.import("numpy")?.call_method1(
                 "copyto",
                 (
-                    view.bind(py).call_method0("ravel")?,
-                    self.snapshot(py)?.call_method0("ravel")?,
+                    view.bind(py)
+                        .call_method0("ravel")?
+                        .call_method1("view", ("uint8",))?,
+                    self.snapshot(py)?
+                        .call_method0("ravel")?
+                        .call_method1("view", ("uint8",))?,
                 ),
             )?;
         }
@@ -484,12 +555,7 @@ impl Array {
     }
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
-        let mut stride = match base(&self.dtype_name) {
-            "float64" | "int64" => 8usize,
-            "uint8" => 1,
-            _ => 4,
-        };
-        stride *= width(&self.dtype_name);
+        let mut stride = element_bytes(&self.dtype_name)?;
         let mut steps = Vec::new();
         for d in self.dims.iter().rev() {
             steps.push(stride);
@@ -497,14 +563,23 @@ impl Array {
         }
         PyTuple::new(py, steps.into_iter().rev())
     }
+    fn view(&self, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
+        let name = dtype_name(dtype.py(), Some(dtype))?;
+        if element_bytes(&name)? != element_bytes(&self.dtype_name)? {
+            return Err(value_error("view requires equal element sizes"));
+        }
+        let mut result = self.reshaped(self.dims.clone())?;
+        result.dtype_name = name;
+        Ok(result)
+    }
     fn reshape(&self, shape: &Bound<'_, PyAny>) -> PyResult<Array> {
-        self.view(crate::shape(shape)?)
+        self.reshaped(crate::shape(shape)?)
     }
     fn flatten(&self) -> PyResult<Array> {
-        self.view(vec![self.size()])
+        self.reshaped(vec![self.size()])
     }
     fn contiguous(&self) -> PyResult<Array> {
-        self.view(self.dims.clone())
+        self.reshaped(self.dims.clone())
     }
     fn __len__(&self) -> usize {
         self.dims[0]
@@ -515,7 +590,11 @@ impl Array {
             return self.snapshot(py);
         }
         if let Some(v) = self.host_view.get() {
-            return v.bind(py).call_method1("reshape", (self.numpy_shape(py)?,));
+            return v
+                .bind(py)
+                .call_method0("ravel")?
+                .call_method1("view", (base(&self.dtype_name),))?
+                .call_method1("reshape", (self.numpy_shape(py)?,));
         }
         let v = self.snapshot(py)?;
         self.host_view.set(v.clone().unbind()).map_err(view_error)?;
@@ -661,7 +740,11 @@ fn copy(
         output[d..d + n].copy_from_slice(&input[s..s + n]);
         dest.write(&output).map_err(value_error)
     }
+    if src.dtype_name != dest.dtype_name {
+        return Err(value_error("copy dtype mismatch"));
+    }
     src.import_view(py)?;
+    drop(src.data_mut()?);
     if n != dest.size() {
         dest.import_view(py)?;
     }
@@ -672,9 +755,6 @@ fn copy(
         return Err(unsupported(
             "overlapping array copies require a separate temporary",
         ));
-    }
-    if src.dtype_name != dest.dtype_name {
-        return Err(value_error("copy dtype mismatch"));
     }
     let lanes = width(&src.dtype_name);
     let (dest_offset, src_offset, n) = (dest_offset * lanes, src_offset * lanes, n * lanes);
@@ -724,9 +804,12 @@ fn snapshot_aliases<'py>(
     let mut views = HashMap::new();
     for item in &bound {
         if let Ok(a) = item.extract::<PyRef<'_, Array>>() {
-            if let Some(previous) = views.insert(a.ptr(), a.dims.clone()) {
-                if previous != a.dims {
-                    return Err(unsupported("different input shapes on a shared allocation"));
+            let layout = (a.dims.clone(), a.dtype_name.clone());
+            if let Some(previous) = views.insert(a.ptr(), layout.clone()) {
+                if previous != layout {
+                    return Err(unsupported(
+                        "different input layouts on a shared allocation",
+                    ));
                 }
             }
             a.prepare(item.py())?;

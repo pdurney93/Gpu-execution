@@ -6,12 +6,14 @@ edition.workspace = true
 description = "Typed Rust kernels and resident buffers for CPU, Vulkan, CUDA and ROCm"
 
 [features]
+views = ["dep:bytemuck"]
 vulkan = ["dep:cubecl", "cubecl/vulkan", "gpu-execution-macros/accelerator"]
 cuda = ["dep:cubecl", "cubecl/cuda", "gpu-execution-macros/accelerator"]
 rocm = ["dep:cubecl", "cubecl/rocm", "gpu-execution-macros/accelerator"]
 warp = ["gpu-execution-macros/warp"]
 
 [dependencies]
+bytemuck = { version = "1", optional = true }
 gpu-execution-macros = { path = "../gpu-execution-macros" }
 cubecl = { version = "=0.11.4", default-features = false, features = ["std"], optional = true }
 

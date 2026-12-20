@@ -705,3 +705,14 @@ tests cover alternating branches, helper argument copies and vector
 updates on both targets. SHANZ now translates 21 of 31 definitions.
 One remaining call supplies eight arguments to a nine-argument helper
 with no default in the reviewed FloodWarp revision. It fails explicitly.
+
+### Typed storage views after be91853
+
+`array.view(dtype=...)` supports equal-sized elements sharing an
+allocation. A Vulkan reinterpretation takes over the same typed handle.
+The memory tests round-trip signed zero, infinity and a NaN payload.
+The Python test stores 61 integer pairs through a view of doubles.
+Vulkan recorded no additional allocation, transfer or synchronization
+in that launch. Both targets passed the NumPy, copy and fill checks.
+CPU type changes copy bytes into aligned storage. Simultaneous
+incompatible read-only layouts on one buffer remain unsupported.

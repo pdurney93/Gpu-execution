@@ -83,6 +83,10 @@ def scale_one(gain:wp.float64,amount:wp.float64):
     gain+=amount
     return gain
 @wp.kernel
+def store_pair(a:wp.array(dtype=wp.vec2i)):
+    i=wp.tid()
+    a[i]=wp.vec2i(i,-2-i)
+@wp.kernel
 def lane_copy(gain:wp.float64,table:wp.array(dtype=wp.vec3d)):
     i=wp.tid()
     if i%2==1:
@@ -334,6 +338,37 @@ wp.launch(nested,2,inputs=[scratch])
 np.testing.assert_array_equal(scratch.numpy(),[[2.,3.],[-2.,4.]])
 wp.copy(pairs,rotated,dest_offset=1,count=1)
 np.testing.assert_array_equal(pairs.numpy(),[[1.,2.],[-2.,1.]])
+aliased=wp.zeros(61,dtype=wp.float64)
+original_view=aliased.numpy()
+before=wp.device_stats()
+ids=aliased.view(dtype=wp.vec2i)
+assert ids.ptr==aliased.ptr and ids.strides==(8,)
+wp.launch(store_pair,61,inputs=[ids])
+after=wp.device_stats()
+for key in ("h2d_bytes","d2h_bytes","synchronizations","d2d_bytes"):
+    assert after[key]==before[key]
+if not wp.get_device().is_cpu:
+    assert after["allocations"]==before["allocations"]
+index=np.arange(61,dtype=np.int32)
+expected_ids=np.stack([index,-2-index],axis=1)
+np.testing.assert_array_equal(aliased.numpy().view(np.int32).reshape((-1,2)),expected_ids)
+np.testing.assert_array_equal(ids.numpy(),expected_ids)
+saved_ids=wp.clone(ids)
+aliased.fill_(2.)
+np.testing.assert_array_equal(ids.numpy(),np.full(61,2.).view(np.int32).reshape((-1,2)))
+if wp.get_device().is_cpu:
+    np.testing.assert_array_equal(original_view,np.full(61,2.))
+    ids.numpy()[:]=expected_ids
+    np.testing.assert_array_equal(aliased.numpy().view(np.int32),expected_ids.ravel())
+ids.zero_()
+wp.copy(ids,saved_ids)
+np.testing.assert_array_equal(ids.numpy(),expected_ids)
+try:
+    ids.view(dtype=wp.int32)
+except ValueError:
+    pass
+else:
+    raise AssertionError("accepted unequal element widths")
 raw=np.arange(20,dtype=np.float64).reshape(4,5)
 on_device=wp.array(raw[:,::2])
 before=wp.device_stats()

@@ -150,7 +150,54 @@ fn exercise(d: &Device) -> Result<()> {
     } else {
         assert!(d.empty::<i64>(1).is_err());
     }
+    #[cfg(feature = "views")]
+    check_views(d)?;
     d.synchronize()?;
+    Ok(())
+}
+
+#[cfg(feature = "views")]
+fn check_views(d: &Device) -> Result<()> {
+    let initial = d.stats().allocated_bytes;
+    let values = [
+        0.0f64,
+        -0.0,
+        f64::INFINITY,
+        f64::from_bits(0x7ff8_1234_0000_0000),
+    ];
+    let a = d.upload(&values)?;
+    let before = d.stats();
+    let mut bits = match a.reinterpret::<u32>() {
+        Ok(v) => v,
+        Err(e) => return Err(e.1),
+    };
+    assert_eq!(bits.len(), 8);
+    let after = d.stats();
+    assert_eq!(before.allocated_bytes, after.allocated_bytes);
+    if d.target() != Target::Cpu {
+        assert_eq!(before.allocations, after.allocations);
+        assert_eq!(before.d2h_bytes, after.d2h_bytes);
+        assert_eq!(before.h2d_bytes, after.h2d_bytes);
+    }
+    assert_eq!(
+        bytemuck::cast_slice::<_, u8>(&bits.read()?),
+        bytemuck::cast_slice::<_, u8>(&values)
+    );
+    bits.fill(0)?;
+    let back = match bits.reinterpret::<f64>() {
+        Ok(v) => v,
+        Err(e) => return Err(e.1),
+    };
+    assert_eq!(back.read()?, [0.; 4]);
+    drop(back);
+    let uneven = d.upload(&[2u32, 3, 4])?;
+    let Err(error) = uneven.reinterpret::<f64>() else {
+        panic!("partial view");
+    };
+    let (original, _) = *error;
+    assert_eq!(original.read()?, [2, 3, 4]);
+    drop(original);
+    assert_eq!(initial, d.stats().allocated_bytes);
     Ok(())
 }
 #[test]

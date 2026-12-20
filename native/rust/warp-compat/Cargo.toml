@@ -19,7 +19,7 @@ rocm = ["gpu-execution?/rocm"]
 
 [dependencies]
 bytemuck = { version = "1", optional = true }
-gpu-execution = { path = "../gpu-execution", optional = true }
+gpu-execution = { path = "../gpu-execution", optional = true, features = ["views"] }
 pyo3 = { version = "0.26", features = ["extension-module","abi3-py310"], optional = true }
 warp-import = { path = "../warp-import", optional = true }
 

@@ -85,7 +85,10 @@ Use trusted projects for differential tests.
   signature check, a portable lowering and a differential test for any
   new pattern. A barrier or a CUDA reservation needs its own semantics.
 * Arrays may have independent dimensions. Contiguous reshape and flatten
-  share storage. Strided NumPy inputs are packed. General strided device
+  share storage. Equal-size dtype views reuse one device allocation,
+  including FP64 and two-component int32 views. A CPU change of storage
+  type repacks bytes for alignment. Strided NumPy inputs are packed.
+  General strided device
   slicing remains unsupported. An escaped writable CPU NumPy view requires
   reconciliation at operation boundaries. Reading a device array with
   `.numpy()` entails a transfer.

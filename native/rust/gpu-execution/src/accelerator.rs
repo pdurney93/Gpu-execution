@@ -187,6 +187,15 @@ impl<T: CubeElement> RawBuffer<T> {
             element: Default::default(),
         }
     }
+    #[cfg(feature = "views")]
+    pub(super) fn retype<U: CubeElement>(self, len: usize) -> RawBuffer<U> {
+        assert_eq!(self.len * size_of::<T>(), len * size_of::<U>());
+        RawBuffer {
+            handle: self.handle,
+            len,
+            element: Default::default(),
+        }
+    }
     pub fn upload(client: &Client, data: &[T]) -> Self {
         let buf = Self::new(client, data.len());
         buf.write(client, data);

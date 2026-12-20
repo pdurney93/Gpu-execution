@@ -132,6 +132,57 @@ impl Device {
     }
 }
 
+#[cfg(feature = "views")]
+impl<T: Element + bytemuck::Pod> Buffer<T> {
+    /// Reinterpret the entire allocation, consuming the old typed handle.
+    /// Device bytes stay resident and ordered on the original stream.
+    /// CPU vectors can have incompatible alignments, so copy their bytes
+    /// into a correctly aligned vector. Return ownership on validation error.
+    pub fn reinterpret<U: Element + bytemuck::Pod>(
+        mut self,
+    ) -> std::result::Result<Buffer<U>, Box<(Self, String)>> {
+        let bytes = self.len * size_of::<T>();
+        if size_of::<U>() == 0 || size_of::<T>() == 0 || !bytes.is_multiple_of(size_of::<U>()) {
+            return Err(Box::new((
+                self,
+                "view size must divide the buffer byte length".into(),
+            )));
+        }
+        let len = bytes / size_of::<U>();
+        if let Err(error) = self.owner.validate_len::<U>(len) {
+            return Err(Box::new((self, error)));
+        }
+        match std::mem::replace(&mut self.storage, Storage::Cpu(Vec::new())) {
+            Storage::Cpu(values) => {
+                let mut v = vec![U::zeroed(); len];
+                bytemuck::cast_slice_mut::<U, u8>(&mut v)
+                    .copy_from_slice(bytemuck::cast_slice(&values));
+                self.recycle = false;
+                Ok(self.owner.owned(len, Storage::Cpu(v)))
+            }
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Storage::Gpu(raw) => {
+                // Zero logical length uses a nonempty, typed binding.
+                let next = if len == 0 {
+                    super::accelerator::RawBuffer::new(&self.owner.accelerator().unwrap().client, 1)
+                } else {
+                    raw.retype(len)
+                };
+                // Allocation and pool accounting belong to the new owner.
+                self.len = 0;
+                Ok(Buffer {
+                    owner: self.owner.clone(),
+                    len,
+                    storage: Storage::Gpu(next),
+                    recycle: self.recycle,
+                    shape: Vec::new(),
+                    index_cache: Default::default(),
+                })
+            }
+        }
+    }
+}
+
 impl<T: Element> Drop for Buffer<T> {
     fn drop(&mut self) {
         let bytes = self.len * size_of::<T>();
