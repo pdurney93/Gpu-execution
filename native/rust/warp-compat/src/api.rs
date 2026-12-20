@@ -240,9 +240,68 @@ fn bicgstab(
     ))
 }
 
+#[pyfunction]
+fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
+    let _ = py;
+    #[allow(unused_mut)]
+    let mut devices = Vec::new();
+    #[cfg(feature = "vulkan")]
+    for a in gpu_execution::vulkan_adapters() {
+        let item = pyo3::types::PyDict::new(py);
+        item.set_item("selector", &a.selector)?;
+        item.set_item("name", &a.name)?;
+        item.set_item("vendor", a.vendor())?;
+        item.set_item("vendor_id", a.vendor_id)?;
+        item.set_item("device_id", a.device_id)?;
+        item.set_item("pci_bus_id", &a.pci_bus_id)?;
+        item.set_item("software", a.software())?;
+        item.set_item("driver", &a.driver)?;
+        item.set_item("shader_float32", true)?;
+        item.set_item("shader_float64", a.shader_float64)?;
+        item.set_item("memory_budget_bytes", py.None())?;
+        let limits = a.limits;
+        macro_rules! limits {
+            ($($key:ident),*)=>{$(item.set_item(stringify!($key),limits.$key)?;)*}
+        }
+        limits!(
+            max_buffer_bytes,
+            max_binding_bytes,
+            storage_bindings,
+            max_invocations,
+            workgroup_size,
+            workgroup_storage_bytes,
+            max_groups_per_axis,
+            subgroup_sizes,
+            float32_atomic,
+            subgroup,
+            subgroup_barrier,
+            indirect_dispatch
+        );
+        devices.push(item.unbind());
+    }
+    Ok(devices)
+}
+#[pyfunction]
+fn get_devices() -> Vec<DeviceInfo> {
+    #[allow(unused_mut)]
+    let mut devices = vec![DeviceInfo {
+        alias: "cpu".to_owned(),
+    }];
+    #[cfg(feature = "vulkan")]
+    for adapter in gpu_execution::vulkan_adapters() {
+        if !adapter.software() {
+            devices.push(DeviceInfo {
+                alias: adapter.selector,
+            });
+        }
+    }
+    devices
+}
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(list_vulkan, m)?)?;
+    m.add_function(wrap_pyfunction!(get_devices, m)?)?;
     m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
     for name in [
         "int64", "uint64", "int8", "int16", "uint8", "uint16", "nan", "inf",

@@ -6,10 +6,21 @@ pub struct Accelerator {
     pub client: Client,
     pub max_len: usize,
     pub driver: Option<String>,
+    pub supports_f64: bool,
+    pub storage_bindings: usize,
+    fp64_check: std::sync::Arc<std::sync::OnceLock<Result<()>>>,
 }
 
 impl Accelerator {
     pub fn open(target: Target) -> Result<Self> {
+        let device = Self::open_compute(target)?;
+        device.require_f64()?;
+        if !device.client.features().device_memory_scope {
+            return Err("solver requires storage barrier support".into());
+        }
+        Ok(device)
+    }
+    pub(crate) fn open_compute(target: Target) -> Result<Self> {
         let device = match target {
             Target::Cpu => return Err("use the host device for cpu".into()),
             Target::Cuda if !cfg!(feature = "cuda") => {
@@ -20,7 +31,7 @@ impl Accelerator {
             }
             Target::Cuda => cubecl::Device::cuda(0),
             Target::Rocm => cubecl::Device::rocm(0),
-            Target::Arc | Target::Vulkan | Target::VulkanSoftware => {
+            Target::Arc | Target::Vulkan | Target::VulkanSoftware | Target::VulkanIndex(_) => {
                 #[cfg(feature = "vulkan")]
                 return Self::vulkan(target);
                 #[cfg(not(feature = "vulkan"))]
@@ -33,36 +44,44 @@ impl Accelerator {
 
     #[cfg(feature = "vulkan")]
     fn vulkan(target: Target) -> Result<Self> {
-        use std::sync::OnceLock;
-        // CubeCL registers each Vulkan selector once per process.
-        static HARDWARE: OnceLock<Result<Accelerator>> = OnceLock::new();
-        static SOFTWARE: OnceLock<Result<Accelerator>> = OnceLock::new();
-        static ARC: OnceLock<Result<Accelerator>> = OnceLock::new();
-        let entry = match target {
-            Target::VulkanSoftware => &SOFTWARE,
-            Target::Arc => &ARC,
-            _ => &HARDWARE,
+        use std::{
+            collections::HashMap,
+            sync::{Mutex, OnceLock},
         };
-        entry.get_or_init(|| Self::init_vulkan(target)).clone()
+        // Selectors such as arc and vulkan:0 may resolve to the same CubeCL
+        // kind. Registration is per physical selector, not per spelling.
+        static DEVICES: OnceLock<Mutex<HashMap<String, Result<Accelerator>>>> = OnceLock::new();
+        let Ok(mut devices) = DEVICES.get_or_init(Default::default).lock() else {
+            return Err("Vulkan registry unavailable".into());
+        };
+        let adapters = crate::vulkan_adapters();
+        let adapter = crate::vulkan::select(target, &adapters)?;
+        let key = format!("{:?}", adapter.kind);
+        if let Some(device) = devices.get(&key) {
+            return device.clone();
+        }
+        let device = Self::init_vulkan(target, adapter);
+        devices.insert(key, device.clone());
+        device
     }
 
     #[cfg(feature = "vulkan")]
-    fn init_vulkan(target: Target) -> Result<Self> {
-        use cubecl::wgpu::{self, RuntimeOptions, Vulkan, WgpuBackend, WgpuDevice, WgpuDeviceKind};
-        let kind = match target {
-            Target::VulkanSoftware => WgpuDeviceKind::Cpu,
-            Target::Arc => crate::vulkan::select_arc(&crate::vulkan_adapters())?
-                .kind
-                .clone(),
-            _ => WgpuDeviceKind::DefaultDevice,
-        };
-        let dev = WgpuDevice::new(kind).on(WgpuBackend::Vulkan);
+    fn init_vulkan(target: Target, adapter: &crate::VulkanAdapter) -> Result<Self> {
+        use cubecl::wgpu::{self, RuntimeOptions, Vulkan, WgpuBackend, WgpuDevice};
+        let dev = WgpuDevice::new(adapter.kind.clone()).on(WgpuBackend::Vulkan);
         let opts = RuntimeOptions::try_default().map_err(|e| format!("Vulkan options: {e}"))?;
         let setup = wgpu::try_init_setup::<Vulkan>(&dev, opts)
             .map_err(|e| format!("cannot initialise Vulkan: {e}"))?;
         let info = setup.adapter.get_info();
         // Enumeration and registration use separate Vulkan instances. Verify
         // the actual adapter before dispatching even the precision probe.
+        if adapter.name != info.name
+            || adapter.device_id != info.device
+            || adapter.vendor_id != info.vendor
+            || adapter.pci_bus_id != info.device_pci_bus_id
+        {
+            return Err("Vulkan adapter identity changed after enumeration".into());
+        }
         if target == Target::Arc && !crate::vulkan::matches_arc(&info) {
             return Err(format!("expected an Intel Arc GPU, got {}", info.name));
         }
@@ -79,7 +98,15 @@ impl Accelerator {
         let driver = format!("{} {}", info.driver, info.driver_info)
             .trim()
             .to_owned();
-        Self::checked(client, Some(driver))
+        let mut selected = Self::checked(client, Some(driver))?;
+        let limits = setup.device.limits();
+        let bound = limits
+            .max_buffer_size
+            .min(limits.max_storage_buffer_binding_size);
+        selected.max_len = selected.max_len.min((bound / 8) as usize);
+        selected.storage_bindings = limits.max_storage_buffers_per_shader_stage as usize;
+        selected.supports_f64 &= adapter.shader_float64;
+        Ok(selected)
     }
 
     fn checked(client: Client, driver: Option<String>) -> Result<Self> {
@@ -88,25 +115,42 @@ impl Accelerator {
             .type_usage(ElemType::Float(FloatKind::F64));
         let props = client.properties();
         let name = &props.identity.name;
-        if !usage.contains(TypeUsage::Arithmetic) || !usage.contains(TypeUsage::Buffer) {
-            return Err(format!("{name} lacks required FP64 support"));
+        let supports_f64 =
+            usage.contains(TypeUsage::Arithmetic) && usage.contains(TypeUsage::Buffer);
+        let fp32 = client
+            .features()
+            .type_usage(ElemType::Float(FloatKind::F32));
+        if !fp32.contains(TypeUsage::Arithmetic) || !fp32.contains(TypeUsage::Buffer) {
+            return Err(format!("{name} lacks required FP32 support"));
         }
         let hw = &props.hardware;
-        if hw.max_units_per_cube < LANES
-            || hw.max_cube_dim.0 < LANES
-            || !client.features().device_memory_scope
-        {
-            return Err(format!(
-                "{name} lacks required workgroup or storage barrier support"
-            ));
+        if hw.max_units_per_cube < LANES || hw.max_cube_dim.0 < LANES {
+            return Err(format!("{name} lacks required workgroup support"));
         }
-        verify_fp64(&client)?;
+
         let max_len = props.memory.max_page_size.min(u32::MAX as u64) as usize / size_of::<f64>();
         Ok(Self {
             client,
             max_len,
             driver,
+            supports_f64,
+            storage_bindings: usize::MAX,
+            fp64_check: Default::default(),
         })
+    }
+    pub fn require_f64(&self) -> Result<()> {
+        if !self.supports_f64 {
+            return Err(format!(
+                "{} lacks required FP64 support",
+                self.client.properties().identity.name
+            ));
+        }
+        if let Some(status) = self.fp64_check.get() {
+            return status.clone();
+        }
+        let result = verify_fp64(&self.client);
+        let _ = self.fp64_check.set(result.clone());
+        result
     }
 }
 

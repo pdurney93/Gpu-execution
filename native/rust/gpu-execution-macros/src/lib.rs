@@ -30,7 +30,20 @@ pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
+fn uses_f64(tokens: Tokens) -> bool {
+    for token in tokens {
+        match token {
+            proc_macro2::TokenTree::Ident(i) if i == "f64" => return true,
+            proc_macro2::TokenTree::Literal(l) if l.to_string().ends_with("f64") => return true,
+            proc_macro2::TokenTree::Group(g) if uses_f64(g.stream()) => return true,
+            _ => {}
+        }
+    }
+    false
+}
 fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
+    let double = uses_f64(quote!(#f));
+    let mut bindings = 0usize;
     let ItemFn {
         attrs,
         vis,
@@ -81,6 +94,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 return Err(Error::new_spanned(ty, "expected a slice"));
             };
             let scalar = &slice.elem;
+            bindings += 1;
             let mutability = reference.mutability;
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
@@ -222,6 +236,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let __gpu_shape = #shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
+            __gpu_device.require(#double,#bindings)?;
             #(#checks)*
             #(#invalidate)*
             #accel

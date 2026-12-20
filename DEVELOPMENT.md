@@ -102,3 +102,28 @@ Use `warp-import build FILE OUT_DIR vulkan --also FILE2 --also DIR3`
 to make one registry from disjoint projects. Importing native declarations
 never runs CUDA snippets. The optional linear module can construct an operator.
 Calling its external BiCGSTAB solver raises an unsupported-operation error.
+
+## Cross-project differential check
+
+`f0ee09c` built an isolated extension from five source modules. The
+same synthetic input sequence ran ten original dev kernels from four
+projects in each interpreter. Four surface kernels supplied scaled rain,
+predicted depths, a scalar maximum and per-cell peaks. The coupling kernel
+shared the surface source buffers. Two subsurface kernels mixed concentrations
+and advanced a time increment. Three groundwater kernels gathered, scattered
+and masked the packed values. Five repeated source intervals on a 7 by 11
+grid and a 31-row packed map gave zero maximum difference in all 12 checked
+arrays on both CPU and software Vulkan versus Warp CPU. This is a selected
+kernel sequence. It does not establish full solver support in the other
+three packages.
+
+## Adapter selection
+
+`vulkan:N` selects the Nth non-CPU Vulkan adapter. Software requires
+`vulkan-software`. The generic device checks FP32, storage bindings and
+workgroup size at setup. The first FP64 binding or kernel requires FP64
+capabilities and a successful arithmetic probe. The native hydrology backend
+requires FP64 and storage barriers when opened. An advertised type can still
+be emulated by the driver. Free VRAM is unavailable through the current
+adapter API and reported as null. Device limits, available memory and the
+32-bit per-buffer byte range all constrain large grids.

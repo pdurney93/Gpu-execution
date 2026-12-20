@@ -111,6 +111,18 @@ impl DeviceInfo {
         self.alias == "cpu"
     }
     #[getter]
+    fn is_vulkan(&self) -> bool {
+        self.alias.starts_with("vulkan") || self.alias == "arc"
+    }
+    #[getter]
+    fn is_software(&self) -> bool {
+        self.alias == "vulkan-software"
+    }
+    #[getter]
+    fn supports_fp64(&self) -> PyResult<bool> {
+        Ok(open(&self.alias)?.supports_f64())
+    }
+    #[getter]
     fn name(&self) -> PyResult<String> {
         Ok(open(&self.alias)?.adapter().into())
     }

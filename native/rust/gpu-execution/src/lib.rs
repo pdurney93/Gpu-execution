@@ -77,7 +77,7 @@ impl Device {
             launches: AtomicUsize::new(0),
             metrics: Default::default(),
             pool: Default::default(),
-            gpu: Some(accelerator::Accelerator::open(target)?),
+            gpu: Some(accelerator::Accelerator::open_compute(target)?),
         })));
         #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
         Err(format!(
@@ -124,7 +124,35 @@ impl Device {
         self.0.gpu.as_ref()
     }
 
+    pub fn supports_f64(&self) -> bool {
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            return a.supports_f64;
+        }
+        true
+    }
+    #[doc(hidden)]
+    pub fn require(&self, double: bool, bindings: usize) -> Result<()> {
+        let _ = (double, bindings);
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        if let Some(a) = self.accelerator() {
+            if double {
+                a.require_f64()?;
+            }
+            if bindings > a.storage_bindings {
+                return Err(format!(
+                    "kernel needs {bindings} storage bindings, limit is {}",
+                    a.storage_bindings
+                ));
+            }
+        }
+        Ok(())
+    }
     fn validate_len<T: Element>(&self, len: usize) -> Result<()> {
+        self.require(
+            std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>(),
+            1,
+        )?;
         let bytes = len
             .checked_mul(size_of::<T>())
             .ok_or("buffer size overflow")?;
