@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Optional, self-contained integrated hydrology on CPU in double precision."""
+"""Integrated hydrology with optional native FP64 groundwater solves."""
 
 from ._vendor.irrigation_demand.controller import IrrigationSystem
 from ._vendor.irrigation_demand.crops import (

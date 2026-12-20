@@ -5,7 +5,6 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .. import WarpDarcySolver3D
 from ..physics.sfr import SFRPackage
 from .balance import BalanceError, Residual, check, paired
 from .mapping import Grid
@@ -201,6 +200,8 @@ class Aquifer:
         entries = [(cell, -v / dt) for cell, v in zip(wells, pumping, strict=True)]
         packages = () if self.sfr is None else (replace(self.sfr, lateral=lateral / dt),)
         dx, dy = np.diff(self.grid.x), np.diff(self.grid.y)
+        from .. import WarpDarcySolver3D
+
         with WarpDarcySolver3D(
             nx=nx,
             ny=ny,

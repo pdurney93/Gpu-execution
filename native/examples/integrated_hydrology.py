@@ -45,6 +45,7 @@ def experiment(
     kc=0.9,
     backend="warp",
     threads=None,
+    device="cpu",
 ):
     """1 ha soil cells, two groundwater columns, a two-hour storm crossing midnight."""
     z = np.tile([21.0, 20.5, 20.0, 19.5], (2, 1))
@@ -115,6 +116,7 @@ def experiment(
     ]
     return Session(
         backend=backend,
+        device=device,
         threads=threads,
         land=land,
         aquifer=aquifer,

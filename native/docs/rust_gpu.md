@@ -157,7 +157,7 @@ each batch, with the `CycleBackend` trait in scope. The caller owns
 convergence and validation. See the [manufactured Poisson test](../rust/dw-gpu/tests/compute.rs)
 for direct use, or pass `Some(&mut gpu)` to `Model::solve_on` for native
 groundwater acceptance checks. The [native Python solver and hydraulic coupling](native_coupling.md) use
-the same backend. Layered 3D flow, routing and adjoints remain separate.
+the same backend. For layered flow see the sparse path below.
 
 ### General sparse equations
 
@@ -178,6 +178,39 @@ triangular system and checks the true residual at every restart. These
 synchronisations can be expensive. No speedup has been established.
 An exact initial guess needs no dispatch. A failed solve returns an error
 without publishing a candidate solution.
+
+### Layered 3D DarcyWarp
+
+Use `create_solver(dim=3, backend="rust-native", device="arc", ...)` with
+the existing [layered NPF API](rust_cpu.md). The general sparse backend
+solves the packed groundwater Jacobian and its transpose. The host retains
+the flow laws, river and drain switches, sources, channel routing, Newton
+line search, preconditioner scaling and convergence checks. An auxiliary
+unknown per reach carries upstream discharge through the linear solve.
+The host independently reapplies the original Jacobian with these variables
+eliminated. A failed check rejects the update. Replay workspaces share
+the selected device and keep separate physical states.
+
+`backend="rust-native", device="cpu"` selects the same sparse algorithm
+for host testing. The previous `backend="rust", device="cpu"` path retains
+its PCG and multigrid-preconditioned FGMRES algorithms. Diagonal scaling
+can require many iterations on difficult layered problems. Device memory
+depends on both nonzero count and restart size. Inspect `info["compute"]`
+for the actual target and Krylov iterations. A converged initial state can
+require zero linear solves.
+
+The integrated model accepts `Session(..., backend="rust-native", device="arc")`.
+It uses the new backend for groundwater linear solves and their adjoints.
+Land, soil and irrigation work stays on the Rust CPU backend. For a synthetic
+example, run this from the checkout after [building the Python extension](native_coupling.md).
+
+```python
+from examples.integrated_hydrology import experiment
+
+simulation = experiment(backend="rust-native", device="cpu")
+for step in simulation.run():
+    print(step.seconds, step.budget.residual)
+```
 
 ## Verification
 

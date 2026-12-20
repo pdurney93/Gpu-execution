@@ -46,6 +46,15 @@ pub trait SparseBackend {
     fn solve_sparse(&mut self, system: System<'_>, controls: Controls) -> Result<Report>;
 }
 
+/// Host execution of the same sparse algorithm for comparison and testing.
+pub struct Cpu;
+
+impl SparseBackend for Cpu {
+    fn solve_sparse(&mut self, system: System<'_>, controls: Controls) -> Result<Report> {
+        system.solve(controls)
+    }
+}
+
 /// Only these operations depend on the vector storage. The device can
 /// keep A, its diagonal inverse, x and the Arnoldi basis resident.
 pub trait Workspace {
@@ -77,7 +86,7 @@ impl<'a> System<'a> {
             "invalid CSR dimensions, offsets or columns"
         );
         ensure!(
-            c.restart >= 2
+            c.restart > 0
                 && c.maximum_iterations > 0
                 && c.absolute_tolerance.is_finite()
                 && c.absolute_tolerance >= 0.

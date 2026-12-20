@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Numerical qualification of the optional wheel. Run with python -m pytest rust/tests."""
 
+import os
 from dataclasses import replace
 
 import numpy as np
@@ -13,12 +14,12 @@ from examples.integrated_hydrology import experiment
 pytest.importorskip("darcywarp_rust")
 
 
-def model(shape=(1, 2, 5), threads=1):
+def model(shape=(1, 2, 5), threads=1, *, backend="rust"):
     nz, ny, nx = shape
     return create_solver(
         dim=3,
-        backend="rust",
-        device="cpu",
+        backend=backend,
+        device=os.environ.get("DW_TEST_DEVICE", "cpu") if backend == "rust-native" else "cpu",
         threads=threads,
         nz=nz,
         ny=ny,
@@ -48,7 +49,8 @@ def setup(shape):
     }
 
 
-def test_anisotropic_transient_gradients():
+@pytest.mark.parametrize("backend", ["rust", "rust-native"])
+def test_anisotropic_transient_gradients(backend):
     shape = (2, 3, 6)
     base = setup(shape)
     rng = np.random.default_rng(344)
@@ -82,7 +84,7 @@ def test_anisotropic_transient_gradients():
         p = {k: x + t * d[k] for k, x in controls.items()}
         b = p["stress"]
         c = (0, 1, 3)
-        s = model(shape)
+        s = model(shape, backend=backend)
         args = base | {
             "kx_field": p["conductivity"][..., 0],
             "ky_field": p["conductivity"][..., 1],
@@ -173,7 +175,8 @@ def test_isolated_linearization_and_retries():
         op.restore(snap)
 
 
-def test_channel_jvp_vjp():
+@pytest.mark.parametrize("backend", ["rust", "rust-native"])
+def test_channel_jvp_vjp(backend):
     # Deliberately put the downstream reach first. Two reaches share a cell.
     cells = [(0, 0, 3), (0, 0, 2), (0, 0, 2)]
     reaches = [Reach(40.0, 2.0, 8.1, 0.5, 0.01, 0.003, 0.03, cell) for cell in cells]
@@ -194,7 +197,7 @@ def test_channel_jvp_vjp():
             depth_tolerance=1.0e-11,
             use_graph=False,
         )
-        s = model()
+        s = model(backend=backend)
         s.build_from_layers(**setup(s.shape), sfr_packages=(pkg,))
         h, i = s.solve()
         return s, h, i["streams"][:, :4]
@@ -221,8 +224,9 @@ def test_channel_jvp_vjp():
         )
 
 
-def test_transient_schedule_and_pass_through():
-    s = model((3, 1, 1))
+@pytest.mark.parametrize("backend", ["rust", "rust-native"])
+def test_transient_schedule_and_pass_through(backend):
+    s = model((3, 1, 1), backend=backend)
     active = np.array([1, 0, 1]).astype(bool).reshape(s.shape)
     s.build_from_layers(
         **(
@@ -817,7 +821,8 @@ def test_fixed_stage_stream_supply_and_line_cycle():
             s.solve(**controls)
 
 
-def test_fixed_stage_stream_tangent_and_adjoint():
+@pytest.mark.parametrize("backend", ["rust", "rust-native"])
+def test_fixed_stage_stream_tangent_and_adjoint(backend):
     # Downstream reach comes first in public order. The upstream reach is
     # supply-limited. Its discharge and its discharge derivative are zero.
     network = SFRNetwork(
@@ -840,7 +845,7 @@ def test_fixed_stage_stream_tangent_and_adjoint():
             reach_status=[-1, -1],
             constant_stage=[8.0, 11.0],
         )
-        s = model((2, 2, 5))
+        s = model((2, 2, 5), backend=backend)
         s.build_from_layers(**setup(s.shape), sfr_packages=(pkg,))
         h, info = s.solve()
         return s, h, info["streams"][:, :4]
@@ -882,7 +887,50 @@ def test_native_checks_by_default_for_layered_rust(monkeypatch):
         assert info["independent_acceptance"] is None
         times = [0.1, 0.2]
         for schedules in ({}, {"sfr_forcing": [(), ()]}):
-            a, trace = m.solve_transient_npf(dt=times, head_prev=h, ss=0.01, **schedules)
+            a, trace = m.solve_transient_npf(
+                dt=times, head_prev=h, ss=0.01, **schedules
+            )
             assert trace["accepted_steps"] == len(times)
             assert all(step["acceptance_mode"] == "native" for step in trace["periods"])
             assert np.isfinite(a).all()
+
+
+@pytest.mark.parametrize("backend", ["rust-native"])
+def test_sparse_layered_against_host_and_integrated_replay(backend, tmp_path):
+    device = os.environ.get("DW_TEST_DEVICE", "cpu")
+    shape = (2, 3, 6)
+    cases = []
+    for mode in ("rust", backend):
+        flow = model(shape, backend=mode)
+        flow.build_from_layers(**setup(shape), wel_entries=[((0, 1, 2), -0.07)])
+        h, info = flow.solve(acceptance_mode="independent")
+        assert info["independent_acceptance"]["independent_accepted"]
+        if mode == backend:
+            assert info["compute"]["device"] == device
+            assert info["compute"]["iterations"] > 0
+            assert info["krylov_method"] == "GMRES"
+        cases.append((h, flow.budget()))
+    np.testing.assert_allclose(cases[0][0], cases[1][0], atol=1e-9, rtol=0.0)
+    for name in ("flux", "storage", "chd", "source", "ghb", "wel"):
+        np.testing.assert_allclose(cases[0][1][name], cases[1][1][name], atol=1e-9)
+
+    host = experiment(backend="rust")
+    native = experiment(backend=backend, device=device)
+    for _ in range(3):
+        expected, actual = host.advance(), native.advance()
+        assert actual.seconds == expected.seconds
+        assert abs(actual.budget.residual) < 1e-8
+        for name in ("head", "outlet", "stream_gain", "pumping", "stage"):
+            np.testing.assert_allclose(
+                getattr(expected.groundwater, name),
+                getattr(actual.groundwater, name),
+                atol=2e-8,
+                rtol=1e-9,
+            )
+    native.save(tmp_path / "state.bin")
+    full = native.advance()
+    restored = experiment(backend=backend, device=device)
+    restored.load(tmp_path / "state.bin")
+    replay = restored.advance()
+    np.testing.assert_array_equal(replay.groundwater.head, full.groundwater.head)
+    assert replay.budget == full.budget

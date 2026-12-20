@@ -53,8 +53,8 @@ def create_solver(
         Warp device string, e.g. ``'cuda:0'``, or a native device
         (``cpu``, ``arc``, ``vulkan``, ``vulkan-software``, ``cuda``, ``rocm``).
     backend
-        Use ``'rust-native'`` with an explicit device to run the native 2D
-        FP64 solver without Warp. ``'rust'`` also selects this route for
+        Use ``'rust-native'`` with an explicit device for 2D multigrid or
+        the layered 3D NPF sparse solver without Warp. ``'rust'`` also selects this route for
         native GPU device names and retains its existing CPU behaviour.
         Use ``'rust'`` for the standalone layered FP64 solver or a 2D or
         legacy CPU solve. Use ``'rust-dev'`` to retain the full dev API
@@ -75,8 +75,13 @@ def create_solver(
     if backend == "rust-native" or (
         backend == "rust" and str(device) in {"arc", "vulkan", "vulkan-software", "cuda", "rocm"}
     ):
+        if dim == 3:
+            from .solvers.rust_cpu import RustDarcySolver3D
+
+            return RustDarcySolver3D(nx=nx, ny=ny, dx=dx, dy=dy, device=device, solver=solver,
+                                     threads=threads, sparse=True, **kwargs)
         if dim != 2:
-            raise ValueError("the native GPU flow solver requires dim=2")
+            raise ValueError("dim must be 2 or 3")
         if dy is not None and float(dy) != float(dx):
             raise ValueError("the native 2D solver requires square cells")
         from .solvers.native_2d import NativeDarcySolver2D

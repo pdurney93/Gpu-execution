@@ -24,14 +24,19 @@ class Session:
     """Own one realisation. All integrations begin at midnight and use fixed model days."""
 
     def __init__(self, *, land, aquifer, irrigation, weather, controls=Controls(), seed=0,
-                 backend="warp", threads=None):
-        if backend not in ("warp", "rust"):
+                 backend="warp", threads=None, device="cpu"):
+        if backend not in ("warp", "rust", "rust-native"):
             raise ValueError("Unknown integrated backend")
+        if backend != "rust-native" and device != "cpu":
+            raise ValueError("choose backend='rust-native' for a native device")
         self.backend = backend
+        self.device = device
         self._terrain = self._native_flow = None
-        if backend == "rust":
+        if backend in ("rust", "rust-native"):
             from .rust_backend import Groundwater, NativeRechargeMap, terrain
-            self._native_flow = Groundwater(aquifer, threads)
+            self._native_flow = Groundwater(
+                aquifer, threads, sparse=backend == "rust-native", device=device
+            )
             self._terrain = terrain(land.surface, self._native_flow.model._native)
         self.land = land
         self.aquifer = aquifer
@@ -53,7 +58,7 @@ class Session:
                 self.stage_ceiling[outlet.reach] = min(
                     self.stage_ceiling[outlet.reach], land.outlet_elevation(outlet)
                 )
-        if backend == "rust":
+        if backend in ("rust", "rust-native"):
             self.mapping = NativeRechargeMap(
                 land.grid, aquifer.grid, land.active, self._native_flow.receivers
             )
@@ -104,7 +109,7 @@ class Session:
             not np.isfinite(stage).all() or np.any(stage >= self.stage_ceiling)
         ):
             raise DomainError("stream stage submerges a one-way land outlet")
-        if self.backend == "rust":
+        if self._native_flow is not None:
             if not self.mapping.clear(self, head):
                 raise DomainError("water table enters the excluded near-surface zone")
             return
@@ -260,7 +265,7 @@ class Session:
         day, clock = divmod(self.elapsed, 86400)
         config = self.schedule.config
         if clock == 0:
-            if self.backend == "rust":
+            if self._native_flow is not None:
                 from .rust_backend import decide
                 self.request, self.allocated = decide(
                     self.schedule, day, self.land.soil, self.days_since,
@@ -361,8 +366,8 @@ class Session:
 
         Observations contain (remaining step, flat aquifer cell, target, inverse SD).
         """
-        if self.backend != "rust":
-            raise ValueError("Delay sensitivities require backend='rust'")
+        if self._native_flow is None:
+            raise ValueError("Delay sensitivities require a Rust backend")
         from .rust_backend import delay_gradient
         return delay_gradient(self, observations)
 

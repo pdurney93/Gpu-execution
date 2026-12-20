@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod sparse_layered;
 use crate::{
     linear::{fgmres, Hierarchy, Solution},
     routing::{Network, Route},
@@ -194,6 +195,7 @@ pub struct Model {
     pub(crate) k: Arc<Field>,
     pub(crate) reference_k: Arc<Field>,
     pub(crate) pool: Arc<crate::ThreadPool>,
+    sparse: Option<sparse_layered::Backend>,
     revision: u64,
 }
 // FGMRES repeatedly needs only packed row indices and the two face
@@ -256,6 +258,42 @@ pub struct State {
     pub(crate) dstorage: Vec<[f64; 3]>,
 }
 impl State {
+    fn apply_serial(
+        &self,
+        ids: &[usize],
+        slots: &[usize],
+        x: &[f64],
+        y: &mut [f64],
+        transpose: bool,
+    ) {
+        for (p, &i) in ids.iter().enumerate() {
+            y[p] = self.diag[i] * x[p];
+        }
+        for face in &self.linear_faces {
+            let [i, j] = face.rows.map(|x| x as usize);
+            let sl = face.slope;
+            let xi = x.get(i).copied().unwrap_or_default();
+            let xj = x.get(j).copied().unwrap_or_default();
+            if transpose {
+                if i < y.len() {
+                    y[i] += sl[0] * (xi - xj);
+                }
+                if j < y.len() {
+                    y[j] += sl[1] * (xi - xj);
+                }
+            } else {
+                let q = sl[0] * xi + sl[1] * xj;
+                if i < y.len() {
+                    y[i] += q;
+                }
+                if j < y.len() {
+                    y[j] -= q;
+                }
+            }
+        }
+        self.route.action(slots, x, y, transpose);
+    }
+
     #[inline]
     pub(crate) fn face_slope(&self, e: usize, full: f64) -> [f64; 2] {
         if self.linear_faces.is_empty() {
@@ -422,6 +460,7 @@ impl Model {
             k: Arc::default(),
             reference_k: Arc::default(),
             pool: Arc::new(pool),
+            sparse: None,
             revision: 0,
         };
         model.update_k(k)?;
@@ -864,6 +903,11 @@ impl Model {
         tol: f64,
     ) -> Result<Solution> {
         let opts = self.opts;
+        if let Some(backend) = &self.sparse {
+            return self
+                .pool
+                .install(|| self.solve_sparse_layered(backend, a, b, transpose, tol));
+        }
         if self.symmetric {
             return self.pool.install(|| self.mg.pcg(b, tol, opts.max_linear));
         }
@@ -913,32 +957,7 @@ impl Model {
                     a.route.action(slots, x, y, transpose);
                     return;
                 }
-                for (p, &i) in ids.iter().enumerate() {
-                    y[p] = a.diag[i] * x[p];
-                }
-                for face in &a.linear_faces {
-                    let [i, j] = face.rows.map(|x| x as usize);
-                    let sl = face.slope;
-                    let xi = x.get(i).copied().unwrap_or_default();
-                    let xj = x.get(j).copied().unwrap_or_default();
-                    if transpose {
-                        if i < y.len() {
-                            y[i] += sl[0] * (xi - xj);
-                        }
-                        if j < y.len() {
-                            y[j] += sl[1] * (xi - xj);
-                        }
-                    } else {
-                        let q = sl[0] * xi + sl[1] * xj;
-                        if i < y.len() {
-                            y[i] += q;
-                        }
-                        if j < y.len() {
-                            y[j] -= q;
-                        }
-                    }
-                }
-                a.route.action(slots, x, y, transpose);
+                a.apply_serial(ids, slots, x, y, transpose);
             })
         })
     }
@@ -1038,7 +1057,8 @@ impl Model {
         self.validate(&s, opts)?;
         let old = (self.opts, self.symmetric);
         self.opts = opts;
-        self.symmetric = !opts.force_gmres
+        self.symmetric = self.sparse.is_none()
+            && !opts.force_gmres
             && !s.convertible.contains(&1)
             && !self.has_long
             && s.streams.reaches.is_empty()
@@ -1182,6 +1202,7 @@ impl Model {
             k: Arc::clone(&self.k),
             reference_k: Arc::clone(&self.k),
             pool: Arc::clone(&self.pool),
+            sparse: self.sparse.clone(),
             revision: 1,
         })
     }

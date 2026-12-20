@@ -254,3 +254,39 @@ fn parallel_jacobian_and_transpose_match_serial_scatter() {
     assert!(serial.2 == threaded.2);
     assert!(serial.3 == threaded.3);
 }
+
+#[test]
+fn sparse_backend_solves_forward_and_adjoint_and_rejects_bad_answers() {
+    let (mut model, mut step) = system(vec![2, 1, 1, 1, 2], 2);
+    model.set_sparse_backend(sparse::Cpu).unwrap();
+    step.fixed[0] = 1.;
+    model.solve(step.clone(), Controls::default()).unwrap();
+    let (cost, gradient) = model.log_k_gradient(&[(2, 0., 1.), (2, 0., 2.)]).unwrap();
+    assert!((cost - 0.625).abs() < 1e-12);
+    assert!((gradient[0] - 5. / 32.).abs() < 1e-12);
+    let mut replay = model.workspace().unwrap();
+    replay.restore(&model.checkpoint().unwrap()).unwrap();
+    assert!(replay.set_sparse_backend(sparse::Cpu).is_err());
+    assert_eq!(replay.state().unwrap().head, model.state().unwrap().head);
+
+    struct BadDevice;
+    impl sparse::SparseBackend for BadDevice {
+        fn solve_sparse(
+            &mut self,
+            a: sparse::System<'_>,
+            _: sparse::Controls,
+        ) -> Result<sparse::Report> {
+            Ok(sparse::Report {
+                x: vec![0.; a.rhs.len()],
+                iterations: 0,
+                initial_residual: 0.,
+                residual: 0.,
+            })
+        }
+    }
+    let (mut other, _) = system(vec![2, 1, 1, 1, 2], 1);
+    other.set_sparse_backend(BadDevice).unwrap();
+    let error = other.solve(step, Controls::default()).unwrap_err();
+    assert!(error.contains("true scaled residual"));
+    assert!(other.state().is_err());
+}

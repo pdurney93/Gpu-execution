@@ -607,7 +607,10 @@ impl Hierarchy {
             Ops::Volume(rows) => both(x, out, first.red, rows),
         }
     }
-    fn scaled(&self, r: &[f64]) -> f64 {
+    pub(crate) fn row_scale(&self) -> &[f64] {
+        &self.levels[0].inverse
+    }
+    pub(crate) fn scaled(&self, r: &[f64]) -> f64 {
         r.iter()
             .zip(&self.levels[0].inverse)
             .map(|(v, k)| (v * k).powi(2))

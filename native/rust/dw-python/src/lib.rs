@@ -328,6 +328,37 @@ impl Engine {
             .map_err(value)?;
         Ok((r.into_pyarray(py), q.into_pyarray(py)))
     }
+    /// Select the general CSR path for the layered physical Jacobian.
+    fn enable_sparse<'py>(
+        &mut self,
+        py: Python<'py>,
+        device: &str,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let meta = PyDict::new(py);
+        meta.set_item("device", device)?;
+        meta.set_item("precision", "fp64")?;
+        meta.set_item("algorithm", "csr-gmres")?;
+        if device == "cpu" {
+            self.model
+                .set_sparse_backend(sparse::Cpu)
+                .map_err(runtime)?;
+            return Ok(meta);
+        }
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+        {
+            let target = device.parse().map_err(value)?;
+            let gpu = py.detach(|| dw_gpu::Gpu::new(target)).map_err(runtime)?;
+            meta.set_item("adapter", gpu.adapter())?;
+            meta.set_item("driver", gpu.driver())?;
+            meta.set_item("runtime", gpu.runtime())?;
+            self.model.set_sparse_backend(gpu).map_err(runtime)?;
+            Ok(meta)
+        }
+        #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+        Err(runtime(
+            "rebuild darcywarp-rust with the vulkan, cuda or rocm feature".into(),
+        ))
+    }
     #[getter]
     fn revision(&self) -> u64 {
         self.model.revision()

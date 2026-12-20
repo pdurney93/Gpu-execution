@@ -18,7 +18,7 @@ python -m pip install 'maturin>=1.8,<2' numpy scipy pandas nvtx 'pytest>=9'
 maturin develop --locked -m rust/dw-python/Cargo.toml --features vulkan
 python -m examples.native_coupling --device cpu
 python -m examples.native_coupling --device arc --output accepted.npz
-DW_TEST_DEVICE=arc python -m pytest -q tests/test_native_rust_2d.py tests/test_native_hydraulic_coupling.py
+bash rust/check-native.sh arc
 ```
 
 Omit `--features vulkan` for a CPU-only build. See the [device guide](rust_gpu.md)
@@ -68,7 +68,11 @@ accepted water receipt retains the physical storage change and separate
 gross sources. An imposed contact is accounted as a reaction with storage,
 separately from genuine constant-head cells.
 
-The native solver uses V-FCG by default. Select `v`, `v-fcg`, `k` or
+For [layered 3D flow, channel coupling and adjoints](rust_gpu.md#layered-3d-darcywarp),
+use the existing `build_from_layers` API with `dim=3`. The hydraulic packet
+session in this guide currently couples to a 2D water table.
+
+The native 2D solver uses V-FCG by default. Select `v`, `v-fcg`, `k` or
 `k-fcg` explicitly if needed. The historical unconfined solver names select
 the native Picard implementation. Check `solver_backend`, `requested_solver`
 and `profile` in the returned information. Legacy scheduler defaults read

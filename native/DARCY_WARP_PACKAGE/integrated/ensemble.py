@@ -140,12 +140,14 @@ def score(predictions, observations, weights, *, threshold=None):
 
 
 def replay(aquifer, wells, steps, *, recharge_multiplier=1.0, pumping_multiplier=1.0,
-           backend="warp", threads=None):
+           backend="warp", threads=None, device="cpu"):
     """Groundwater-only counterfactual with fixed land fluxes and well schedule."""
     head, state = aquifer.initial_head, None
-    if backend == "rust":
+    if backend != "rust-native" and device != "cpu":
+        raise ValueError("choose backend='rust-native' for a native device")
+    if backend in ("rust", "rust-native"):
         from .rust_backend import Groundwater
-        aquifer = Groundwater(aquifer, threads)
+        aquifer = Groundwater(aquifer, threads, sparse=backend == "rust-native", device=device)
     elif backend != "warp":
         raise ValueError("Unknown replay backend")
     for step in steps:

@@ -181,7 +181,7 @@ def interval(native, land, supply, pet, dt):
 class Groundwater:
     """Reuse native topology while restarting every trial from the caller's state."""
 
-    def __init__(self, aq, threads):
+    def __init__(self, aq, threads, *, sparse=False, device="cpu"):
         self.aq = aq
         nz, ny, nx = aq.active.shape
         model = RustDarcySolver3D(
@@ -190,7 +190,7 @@ class Groundwater:
             nz=nz,
             dx=np.diff(aq.grid.x),
             dy=np.diff(aq.grid.y),
-            threads=threads,
+            threads=threads, sparse=sparse, device=device,
         )
         model.build_from_layers(
             z_interfaces=aq.interfaces,
@@ -339,7 +339,9 @@ def delay_gradient(session, observations):
         obs.setdefault(step, []).append((j, i, float(y), float(w)))
     live = session._state()
     original = session._native_flow, session._terrain
-    scratch = Groundwater(aq, original[0].model.threads)
+    scratch = Groundwater(
+        aq, original[0].model.threads, sparse=session.backend == "rust-native", device=session.device
+    )
     surface = terrain(session.land.surface, scratch.model._native)
     surface.track_delay()
     m = scratch.model

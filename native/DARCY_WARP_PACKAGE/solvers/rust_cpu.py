@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Explicit FP64 CPU backend. Rust owns all numerical solver workspaces.
+"""Explicit FP64 layered backend. Rust owns all numerical solver workspaces.
 
 The public layered array order is (layer, row, column). The independent
 acceptance path deliberately uses the existing NumPy / SciPy implementation.
@@ -188,7 +188,7 @@ def _channels(packages, history, dt, independent):
 
 
 class RustDarcySolver3D:
-    """Layered CPU solver with native convergence checks and optional independent verification."""
+    """Layered solver with native convergence checks and optional independent verification."""
 
     backend = "rust"
     device = "cpu"
@@ -207,14 +207,19 @@ class RustDarcySolver3D:
         formulation="mf6_6_6_2_npf",
         implementation="fast",
         solver="kcycle",
+        sparse=False,
     ):
         if (
-            str(device) != "cpu"
+            (not sparse and str(device) != "cpu")
+            or str(device) not in ("cpu", "vulkan", "arc", "vulkan-software", "cuda", "rocm")
             or formulation != "mf6_6_6_2_npf"
             or implementation != "fast"
             or solver != "kcycle"
         ):
-            raise ValueError("Rust supports CPU fast layered mf6_6_6_2_npf only")
+            raise ValueError("Rust requires fast layered mf6_6_6_2_npf and a supported device")
+        self._sparse = bool(sparse)
+        self.backend = "rust-native" if sparse else "rust"
+        self.device = str(device)
         threads = model_width(threads, nx * ny * nz)
         if min(nx, ny, nz) < 1 or any(int(n) != n for n in (nx, ny, nz)):
             raise ValueError("Positive integral dimensions required")
@@ -340,6 +345,7 @@ class RustDarcySolver3D:
         recharge = _array(0.0 if R_field is None else R_field, (ny, nx))
         native.check_field("recharge", recharge.ravel())
         groups = _prepare_stresses(native, case)
+        self._compute = native.enable_sparse(self.device) if self._sparse else None
         self._prepared_groups = groups
         self._native, self._case = native, case
         self._wells, self._recharge = wells, recharge
@@ -617,8 +623,12 @@ class RustDarcySolver3D:
                 public[:] = streams
             else:
                 public[order] = period.pop("streams").reshape(-1, 6)
+            if self._sparse:
+                period["compute"] = dict(self._compute, threads=self.threads,
+                                         iterations=period["krylov_iterations"])
+                period["krylov_method"] = "GMRES"
             period.update(
-                backend="rust",
+                backend=self.backend,
                 acceptance_mode=acceptance_mode,
                 independent_audit_performed=independent,
                 npf_layout="packed",
@@ -646,7 +656,7 @@ class RustDarcySolver3D:
                 "converged": True,
                 "accepted_steps": len(periods),
                 "periods": periods,
-                "backend": "rust",
+                "backend": self.backend,
             }
         return (head, result) if return_info else head
 
