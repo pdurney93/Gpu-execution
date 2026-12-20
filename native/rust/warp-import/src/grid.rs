@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Axis {
     Worker(usize),
+    Shifted(usize),
+    Small(usize),
     Remainder(String),
     Quotient(String),
     Fixed(usize),
@@ -21,6 +23,8 @@ impl Axis {
             Self::Quotient(divisor) => {
                 format!("__gpu_shape[0].div_ceil((v_{divisor} as usize).max(1usize))")
             }
+            Self::Shifted(start) => format!("__gpu_shape[0]+{start}usize"),
+            Self::Small(n) => format!("{n}usize"),
             Self::Worker(i) => format!("__gpu_shape[{i}]"),
             Self::Fixed(n) => format!("{n}usize"),
             Self::Input(id) => format!("v_{id} as usize"),
@@ -147,6 +151,9 @@ impl Compiler<'_> {
         if self.indices.len() == 1 && is_tid(e) {
             return Some(Axis::Worker(0));
         }
+        if let Some(bound) = self.summary_column(e) {
+            return Some(bound);
+        }
         Some(Axis::Fixed(self.constant_index(e)?.checked_add(1)?))
     }
     pub(super) fn grid_offset(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
@@ -204,6 +211,9 @@ impl Compiler<'_> {
                     }
                 }
                 match bound {
+                    Axis::Small(_) => {
+                        checks.push_str(&format!("#[worker_limit({})] ", finite::DOMAIN))
+                    }
                     Axis::Remainder(_) if remainder.is_some() => {
                         return Err("repeated remainder axis".into())
                     }

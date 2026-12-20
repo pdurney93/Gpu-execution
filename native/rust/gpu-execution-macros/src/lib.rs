@@ -454,6 +454,17 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 if attr.path().is_ident("leader") {
                     leader = Some(attr.parse_args::<syn::Expr>()?);
                 }
+                if attr.path().is_ident("worker_limit") {
+                    let limit = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    checks.push(quote!{if __gpu_n>#limit {return Err("launch exceeds proven worker domain".into());}});
+                }
+                if attr.path().is_ident("offset_span") {
+                    let base = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    checks.push(quote!{{
+                        let end=__gpu_n.checked_add(#base).ok_or("output span overflow")?;
+                        if end>i32::MAX as usize || end>#ident.len() {return Err("output span exceeds storage or 32-bit addressing".into());}
+                    }});
+                }
                 if attr.path().is_ident("minimum") {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));

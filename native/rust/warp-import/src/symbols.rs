@@ -558,6 +558,19 @@ impl<'a> Compiler<'a> {
             }
             return intrinsics::lower(f, d, &scalars, self.alias, &scope.types);
         }
+        if self.depth == 0
+            && !procedure
+            && projection.is_none()
+            && outputs.is_empty()
+            && call.keywords.is_empty()
+            && call.args.len() == 1
+            && self.indices.len() == 1
+            && ident(&call.args[0]) == Some(self.indices[0].as_str())
+            && self.effects.stable(&self.indices[0])
+            && matches!(inputs.as_slice(), [Operand::Scalar(_, "i32", _)])
+        {
+            self.finite.observe(call, f);
+        }
         let mut inner = Compiler {
             effects: flow::Effects::of(&f.body),
             depth: self.depth + 1,

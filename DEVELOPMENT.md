@@ -1310,3 +1310,20 @@ Warp CPU on all 35 values. Both backends rejected five invalid selections
 or changed links before mutation. All 42 importer tests, CPU and Mesa
 memory tests and strict Clippy checks passed. The ten-module build now
 contains 72 of 102 definitions, including 40 of the 46 traced kernels.
+
+### Bounded auxiliary reductions
+
+An ordinary shifted output is checked against the offset plus the launch
+length. For extra results derived from a small integer helper, a new
+analysis evaluates the resolved helper's integer assignments and branches
+over up to 64 worker IDs. It requires immutable bindings, a nonnegative
+guard, a disjoint output prefix and unique owners. The resulting wrapper
+enforces the proven domain and every required extent. The original
+numerical code remains parallel. Seven invalid launch layouts and nine
+source mutations were rejected. All 43 importer tests passed.
+
+The original two convergence modules built 10 of 10 definitions together.
+First-launch replays of both finalizers from all three nonlinear reference
+cases matched exactly on CPU and Mesa. Standard translation covers 42 of
+the 46 traced kernels. The four remaining kernels are the seed calculation,
+boundary search, flux from the selection and boundary Jacobian action.

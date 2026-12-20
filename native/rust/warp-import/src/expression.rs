@@ -183,6 +183,9 @@ impl Compiler<'_> {
             }
         }
         if stable {
+            if self.depth == 0 && !self.locals.contains_key(key) {
+                self.finite.define(key, value, ty);
+            }
             self.track_half(key, value);
             self.track_linear_index(key, value)?;
         }
@@ -358,6 +361,15 @@ impl Compiler<'_> {
             }
         }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if write && self.auxiliary_write(name, &s.slice)? {
+                let (address, index_type) = self.expr(&s.slice)?;
+                if index_type != "i32" {
+                    return Err("expected 32-bit output offset".into());
+                }
+                self.indexed.insert(name.into());
+                self.writes.insert(name.into());
+                return Ok((format!("v_{name}[({address}) as usize]"), ty));
+            }
             if let Some(access) = self.partition_access(name, &s.slice, write)? {
                 return Ok((access, ty));
             }
@@ -448,7 +460,8 @@ impl Compiler<'_> {
         if axes.len() != self.ranks[name] {
             return Err("wrong number of indices".into());
         }
-        if axes.len() > 1 && self.uses_record_coordinates(axes) {
+        let summary = matches!(axes,[row,column] if !write && matches!(ident(row),Some(name) if matches!(self.grid_ranges.get(name),Some(grid::Axis::Input(_)))) && self.summary_column(column).is_some());
+        if summary || axes.len() > 1 && self.uses_record_coordinates(axes) {
             let offset = self.grid_offset(name, &s.slice, write)?;
             return Ok((format!("v_{name}[({offset}) as usize]"), ty));
         }

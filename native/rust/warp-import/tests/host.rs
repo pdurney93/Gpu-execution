@@ -27,6 +27,36 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
+@wp.func
+def selected_result(id:int)->int:
+    slot=int(-1)
+    if id==1:
+        slot=0
+    elif id>=3 and id<=4:
+        slot=id-2
+    return slot
+@wp.kernel
+def summary(values:wp.array2d(dtype=int),n:int,result:wp.array(dtype=int)):
+    i=wp.tid()
+    slot=selected_result(i)
+    active=slot>=0
+    x=int(0)
+    y=int(0)
+    for row in range(n):
+        x+=values[row,i]
+        if active:
+            y+=values[row,5+slot]
+    result[i]=x
+    if active:
+        result[5+2*slot]=y
+        result[6+2*slot]=x+y
+@wp.kernel
+def shifted_summary(values:wp.array2d(dtype=int),n:int,result:wp.array(dtype=int)):
+    i=wp.tid()
+    x=int(0)
+    for row in range(n):
+        x+=values[row,5+i]
+    result[11+i]=x
 @wp.struct
 class BlockView:
     links:wp.array2d(dtype=int)
@@ -1174,6 +1204,27 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+grid_values=np.arange(24,dtype=np.int32).reshape((3,8))
+table_input=wp.array(grid_values,dtype=wp.int32)
+table_output=wp.zeros(14,dtype=wp.int32)
+wp.launch(summary,5,inputs=[table_input,3,table_output])
+wp.launch(shifted_summary,3,inputs=[table_input,3,table_output])
+np.testing.assert_array_equal(table_output.numpy(),[24,27,30,33,36,39,66,42,75,45,81,39,42,45])
+for step,count,dims,limit,rows in [
+    (summary,6,(3,8),14,3),(summary,5,(3,7),14,3),
+    (summary,5,(3,8),10,3),(summary,5,(3,8),14,4),
+    (shifted_summary,4,(3,9),14,3),(shifted_summary,4,(3,8),15,3),
+    (shifted_summary,3,(3,8),14,-3),
+]:
+    totals_bad=wp.zeros(limit,dtype=wp.int32)
+    totals_bad.fill_(-33)
+    try:
+        wp.launch(step,count,inputs=[wp.zeros(dims,dtype=wp.int32),rows,totals_bad])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unverified summary indexing")
+    np.testing.assert_array_equal(totals_bad.numpy(),[-33]*limit)
 blockview=BlockView()
 blockview.width=7
 blockview.height=5

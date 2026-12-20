@@ -458,3 +458,60 @@ def selected_columns(cols:wp.array(dtype=int),block:BlockView):
         assert!(translate(&bad, "selected_columns").is_err(), "{bad}");
     }
 }
+
+#[test]
+fn auxiliary_slots_need_a_unique_owner_within_the_launch_domain() {
+    let src = r#"import warp as wp
+@wp.func
+def selected_result(id:int)->int:
+    slot=int(-1)
+    if id==1:
+        slot=0
+    elif id>=3 and id<=4:
+        slot=id-2
+    return slot
+@wp.kernel
+def summary(values:wp.array2d(dtype=int),n:int,result:wp.array(dtype=int)):
+    i=wp.tid()
+    slot=selected_result(i)
+    active=slot>=0
+    x=int(0)
+    y=int(0)
+    for row in range(n):
+        x+=values[row,i]
+        if active:
+            y+=values[row,5+slot]
+    result[i]=x
+    if active:
+        result[5+2*slot]=y
+        result[6+2*slot]=x+y
+@wp.kernel
+def shifted_summary(values:wp.array2d(dtype=int),n:int,result:wp.array(dtype=int)):
+    i=wp.tid()
+    x=int(0)
+    for row in range(n):
+        x+=values[row,5+i]
+    result[11+i]=x
+"#;
+    let result = translate(src, "summary").unwrap();
+    assert!(result.rust.contains("#[worker_limit(5)]"));
+    assert!(result.rust.contains("#[minimum(11)]"));
+    assert!(translate(src, "shifted_summary")
+        .unwrap()
+        .rust
+        .contains("#[offset_span(11)]"));
+    for bad in [
+        src.replace("slot=id-2", "slot=id-3"),
+        src.replace("slot=id-2", "slot=1"),
+        src.replace("active=slot>=0", "active=slot>=-1"),
+        src.replace("    x=int(0)", "    slot+=1\n    x=int(0)"),
+        src.replace("    x=int(0)", "    active=True\n    x=int(0)"),
+        src.replace("6+2*slot", "7+2*slot"),
+        src.replace("slot=id-2", "slot=2147483647"),
+        src.replace("result[i]=x", "result[i]=result[i+1]"),
+    ] {
+        assert!(translate(&bad, "summary").is_err(), "{bad}");
+    }
+    let mixed = format!("{src}    result[i]=x\n");
+    assert!(translate(&mixed, "shifted_summary").is_err());
+}

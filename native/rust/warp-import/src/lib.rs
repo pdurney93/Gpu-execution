@@ -12,6 +12,7 @@ mod bins;
 mod compaction;
 pub mod discovery;
 mod expression;
+mod finite;
 mod flow;
 mod fold;
 mod gathers;
@@ -499,6 +500,7 @@ struct Compiler<'a> {
     lookup_reads: HashSet<usize>,
     width_guard: Option<gathers::WidthGuard>,
     sweeps: sweeps::Lines,
+    finite: finite::Analysis,
     orientation: orientation::Reads,
     band_accesses: HashMap<String, bands::Access>,
     regions: HashMap<usize, partition::Region>,
@@ -1107,6 +1109,7 @@ impl Compiler<'_> {
             if !reduction && self.lengths.contains(&arg.name) {
                 self.indexed.insert(arg.name.clone());
             }
+            let output_policy = self.output_check(&arg.name)?;
             let slots = self.slots.get(&arg.name);
             let required = slots
                 .and_then(std::collections::BTreeSet::last)
@@ -1175,7 +1178,10 @@ impl Compiler<'_> {
             {
                 return Err("cannot mix split record axes and other storage mappings".into());
             }
-            let uniform = if !sweep.is_empty() {
+            let uniform = if let Some(check) = output_policy {
+                arg.layout = Layout::Shaped { rank: 1 };
+                check
+            } else if !sweep.is_empty() {
                 arg.layout = Layout::Shaped {
                     rank: self.ranks[&arg.name],
                 };
@@ -1461,6 +1467,9 @@ impl Compiler<'_> {
             }
             arg.uniform |= reduction;
         }
+        if self.finite.pending() {
+            return Err("unvalidated shifted write".into());
+        }
         if !self.sweeps.selections.is_empty() {
             return Err("line selection cannot be validated on this mapping".into());
         }
@@ -1722,6 +1731,7 @@ impl Compiler<'_> {
                         self.assume_length(&test.test);
                         let valid = self.bands.nonnegative.clone();
                         self.bands.assume(&test.test);
+                        self.finite.assume(&test.test, &mut self.bands.nonnegative);
                         let width = self.width_guard.clone();
                         if let Some(guard) = self.width_guard(&test.test) {
                             self.width_guard = Some(guard);
