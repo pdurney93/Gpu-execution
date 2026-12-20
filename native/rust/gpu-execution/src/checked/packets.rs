@@ -9,9 +9,9 @@ impl Job<'_> {
         let regs = self.registers.host();
         let staged = self.staged.host_mut();
         for slot in 0..regs[self.packet + lane] as usize {
-            let base = self.packet + lane + (1 + 2 * slot) * self.n;
+            let base = self.packet + lane + (1 + 2 * slot) * self.active;
             let dest = regs[base] as usize;
-            let v = regs[base + self.n];
+            let v = regs[base + self.active];
             let acc = &mut staged[dest];
             *acc = match tags[3 * dest].load() {
                 execution_ir::MINIMUM => acc.min(v),
@@ -164,10 +164,10 @@ mod gpu {
             if width > execution_ir::PACKET {
                 return Err("invalid atomic packet width".into());
             }
-            let size = width * self.n;
+            let size = width * self.active;
             let lanes = CubeDim::new_1d(LANES);
             let base = self.packet as u32;
-            let n = self.n as u32;
+            let n = self.active as u32;
             let width = width as u32;
             if size <= 32 {
                 small::launch(

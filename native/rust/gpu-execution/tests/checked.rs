@@ -135,7 +135,13 @@ fn errors(d: &Device) -> Result<()> {
         assert_eq!(table.read()?, [9; 6]);
     }
     let before = d.launches();
-    for n in [0, usize::MAX, i32::MAX as usize] {
+    for n in [
+        0,
+        usize::MAX,
+        execution_ir::MAXIMUM as usize,
+        execution_ir::MINIMUM as usize,
+        execution_ir::SUM as usize,
+    ] {
         assert!(execute(
             d,
             n,
@@ -313,7 +319,58 @@ fn allocation(d: &Device) -> Result<()> {
     assert!(execution_ir::allocate(&source, 18, constants.len(), &layouts).is_err());
     Ok(())
 }
+fn bounded_bank(d: &Device) -> Result<()> {
+    // 64 workers fit in a 32 MiB bank including the atomic packet.
+    // A whole-launch bank would exceed a 128 MiB buffer binding.
+    let count = 273usize;
+    let mut indices: Vec<i32> = (0..count as i32).collect();
+    let mut rows = d.upload(&indices)?;
+    let mut output = d.upload(&vec![-7.; count])?;
+    let mut total = d.upload(&[3.0])?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [LITERAL, 2, 0, 0],
+        [I_ADD, 65517, 0, 2],
+        [STORE, 65517, 1, 1],
+        [F_ATOMIC_ADD, 0, 2, 2],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    for (last, error) in [(256, ""), (0, "more than one"), (273, "index")] {
+        indices[256] = last;
+        rows.write(&indices)?;
+        output.fill(-7.)?;
+        total.fill(3.)?;
+        let result = execute(
+            d,
+            count,
+            65518,
+            &code,
+            &[0.],
+            &mut [
+                Binding::Input(&rows, 1, 1),
+                Binding::Update(&mut output, 1, 1),
+                Binding::Update(&mut total, 1, 1),
+            ],
+        );
+        if error.is_empty() {
+            result?;
+            assert_eq!(total.read()?, [3. + 272. * 273. / 2.]);
+            for (i, v) in output.read()?.into_iter().enumerate() {
+                assert_eq!(v, i as f64);
+            }
+        } else {
+            let reason = result.unwrap_err();
+            assert!(reason.contains(error), "{reason}");
+            assert_eq!(output.read()?, vec![-7.; count]);
+            assert_eq!(total.read()?, [3.]);
+        }
+    }
+    Ok(())
+}
 fn exercise(d: &Device) -> Result<()> {
+    bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;
     floating(d)?;

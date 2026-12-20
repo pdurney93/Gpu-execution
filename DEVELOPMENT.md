@@ -1550,3 +1550,19 @@ a GPU-only FloodWarp readback helper missed by the CPU-derived module
 list. The test now includes that module explicitly. The registers example
 compares original and compact allocation with identical arithmetic and
 reports measured buffer peaks and transfers separately.
+
+### Bounded register storage for checked programs
+
+The CPU reuses one private register bank. Vulkan executes windows of
+workers sized for 32 MiB of program counters, registers and pending
+reduction packets. All windows share source snapshots, staged results
+and global worker IDs. A regression uses 65,518 registers per worker and
+273 workers. The five Vulkan dispatch windows include a partial last
+window. The test verified the exact FP64 sum and all destinations on
+Rust CPU and Mesa. An out-of-range access and an overlap with worker zero
+in the last window each left both caller outputs intact.
+
+The first run exposed a lost preflight check for extremely large launches.
+The three high reduction tags are now reserved explicitly before dispatch.
+The checked test and Vulkan Clippy pass. The release comparison before
+windowing is recorded in native/docs/benchmark.md.

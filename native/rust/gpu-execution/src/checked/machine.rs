@@ -10,6 +10,7 @@ macro_rules! evaluator {
         $(#[$attr])*
         pub(in crate::checked) fn run(
             lane: usize,
+            first: usize,
             count: usize,
             packet: usize,
             code: &[u32],
@@ -19,7 +20,7 @@ macro_rules! evaluator {
             regs: &mut [f64],
             tags: &mut [Atomic<i32>],
         ) -> i32 {
-            let owner = lane as i32 + 1i32;
+            let owner = (first + lane) as i32 + 1i32;
             let mut pc = regs[lane] as i32;
             let mut error = 0i32;
             let mut work = 0u32;
@@ -201,7 +202,7 @@ macro_rules! evaluator {
                         pc = d as i32;
                     }
                 } else if inst == op::TID {
-                    regs[target] = lane as f64;
+                    regs[target] = (first + lane) as f64;
                 } else if inst == op::LITERAL {
                     regs[target] = input[a];
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
@@ -385,12 +386,14 @@ mod gpu {
         tags: &mut [Atomic<i32>],
         report: &mut [Atomic<i32>],
         n: u32,
+        first: u32,
         packet: u32,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
             let status = run(
                 lane,
+                first as usize,
                 n as usize,
                 packet as usize,
                 code,

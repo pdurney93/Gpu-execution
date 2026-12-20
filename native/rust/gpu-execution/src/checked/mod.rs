@@ -9,6 +9,10 @@ mod storage;
 pub use execution_ir::op;
 pub use storage::Binding;
 
+// Keep one register bank on the serial host. On a GPU, dispatch a
+// bounded set of workers at a time. Tags, reductions and staged output
+// remain live across these dispatches until the entire launch validates.
+const BANK_SLOTS: usize = 32 * 1024 * 1024 / size_of::<f64>();
 const MAX_TICKS: usize = 1024;
 fn size(total: &mut usize, extra: usize) -> Result<u32> {
     let start = *total;
@@ -42,6 +46,11 @@ pub fn execute_with_aliases(
     aliases: &[(usize, usize)],
 ) -> Result<()> {
     crate::launch_size(&[n])?;
+    // One-based worker IDs share the tag array with reduction kinds.
+    // A window bounds register offsets, but owners span the entire launch.
+    if n >= execution_ir::MAXIMUM as usize {
+        return Err("checked launch exceeds the ownership tag range".into());
+    }
     let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
     execution_ir::verify(code, registers, constants.len(), &layouts)?;
     device.require(true, 7)?;
@@ -51,15 +60,26 @@ pub fn execute_with_aliases(
             folds.insert(instruction[2] as usize);
         }
     }
-    let mut register_count = n
+    let extra = if folds.is_empty() {
+        0
+    } else {
+        1 + 2 * execution_ir::PACKET
+    };
+    let per_worker = registers as usize + 1 + extra;
+    let active = if device.target() == crate::Target::Cpu {
+        1
+    } else {
+        n.min((BANK_SLOTS / per_worker).max(1))
+    };
+    let mut register_count = active
         .checked_mul(registers as usize + 1)
         .ok_or("register size overflow")?;
     let packet = if folds.is_empty() {
         0
     } else {
         let base = register_count;
-        let extra = n
-            .checked_mul(1 + 2 * execution_ir::PACKET)
+        let extra = active
+            .checked_mul(extra)
             .ok_or("atomic packet size overflow")?;
         size(&mut register_count, extra)?;
         base
@@ -152,7 +172,8 @@ pub fn execute_with_aliases(
     }
     let mut job = Job {
         device,
-        n,
+        total: n,
+        active,
         code,
         table: &table,
         input: &inputs,
@@ -178,7 +199,8 @@ pub fn execute_with_aliases(
 }
 struct Job<'a> {
     device: &'a Device,
-    n: usize,
+    total: usize,
+    active: usize,
     code: &'a [u32],
     table: &'a [u32],
     input: &'a Buffer<f64>,
@@ -210,12 +232,16 @@ impl Job<'_> {
         for &v in self.tags.host() {
             tags.push(machine::cpu::Atomic(std::cell::Cell::new(v)));
         }
-        for lane in 0..self.n {
+        for worker in 0..self.total {
+            if worker != 0 {
+                self.registers.host_mut().fill(0.0);
+            }
             let mut status = 1;
             for _ in 0..MAX_TICKS {
                 status = machine::run(
-                    lane,
-                    self.n,
+                    0,
+                    worker,
+                    self.active,
                     self.packet,
                     self.code,
                     self.table,
@@ -225,7 +251,7 @@ impl Job<'_> {
                     &mut tags,
                 );
                 if self.packet != 0 && status <= 1 {
-                    self.flush_lane(lane, &tags);
+                    self.flush_lane(0, &tags);
                 }
                 if status != 1 {
                     break;
@@ -255,40 +281,48 @@ impl Job<'_> {
         let table = device.upload(self.table)?;
         let code = device.upload(self.code)?;
         let mut report = device.scratch(if self.packet == 0 { 2 } else { 3 }, 0i32)?;
-        let mut status = 1;
-        for tick in 0..MAX_TICKS {
-            if tick != 0 {
-                report.fill(0)?;
+        let capacity = self.active;
+        for first in (0..self.total).step_by(capacity) {
+            self.active = capacity.min(self.total - first);
+            if first != 0 {
+                self.registers.fill(0.)?;
             }
-            machine::tick::launch(
-                &gpu.client,
-                count(self.n),
-                CubeDim::new_1d(LANES),
-                code.arg(),
-                table.arg(),
-                self.input.arg(),
-                self.staged.arg(),
-                self.registers.arg(),
-                self.tags.arg(),
-                report.arg(),
-                self.n as u32,
-                self.packet as u32,
-            );
-            device.submitted();
-            let result = report.read()?;
-            if result[1] as usize != self.n {
-                return Err("incomplete checked dispatch".into());
+            let mut status = 1;
+            for tick in 0..MAX_TICKS {
+                if tick != 0 || first != 0 {
+                    report.fill(0)?;
+                }
+                machine::tick::launch(
+                    &gpu.client,
+                    count(self.active),
+                    CubeDim::new_1d(LANES),
+                    code.arg(),
+                    table.arg(),
+                    self.input.arg(),
+                    self.staged.arg(),
+                    self.registers.arg(),
+                    self.tags.arg(),
+                    report.arg(),
+                    self.active as u32,
+                    first as u32,
+                    self.packet as u32,
+                );
+                device.submitted();
+                let result = report.read()?;
+                if result[1] as usize != self.active {
+                    return Err("incomplete checked dispatch".into());
+                }
+                status = result[0];
+                if status <= 1 && self.packet > 0 && result[2] != 0 {
+                    self.flush_device(result[2] as usize)?;
+                }
+                if status != 1 {
+                    break;
+                }
             }
-            status = result[0];
-            if status <= 1 && self.packet > 0 && result[2] != 0 {
-                self.flush_device(result[2] as usize)?;
+            if status != 0 {
+                return Err(failed(status));
             }
-            if status != 1 {
-                break;
-            }
-        }
-        if status != 0 {
-            return Err(failed(status));
         }
         if self.staged_len > 0 {
             machine::validate::launch(

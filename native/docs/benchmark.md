@@ -84,3 +84,28 @@ row indices on Mesa. All measured batches used one final synchronization,
 zero new runtime buffer allocations and zero host array transfers.
 Peak tracked storage was 241,290,360 bytes for FP32, 282,580,700 bytes
 for mixed and 442,580,716 bytes for FP64. All affine outputs were exact.
+
+## Checked program register lifetimes
+
+At `e511a34`, a detached release build took 474.74 s with cached dependencies
+on the shared host. Run `cargo run --release --locked -p gpu-execution
+--features vulkan,warp --example registers -- vulkan-software compact` in a
+fresh process for each combination of `cpu` or `vulkan-software` and
+`original` or `compact`. The example builds bytecode directly. It adds 0.125
+256 times per element and checks all 50,003 FP64 outputs exactly. Preparation
+includes validation and, when selected, register allocation (259 to 4).
+This measurement precedes splitting the register bank into smaller windows.
+
+| Backend and allocator | Prepare ms | Construct ms | Upload ms | First ms | Next three total ms | Download ms | Peak tracked bytes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Rust CPU original | 0.019 | 0.267 | 2.051 | 462.768 | 971.062 | 0.024 | 106,606,412 |
+| Rust CPU compact | 0.087 | 2.206 | 3.314 | 196.963 | 503.267 | 0.024 | 4,600,292 |
+| Mesa Vulkan original | 0.030 | 294.871 | 114.870 | 1766.381 | 1136.599 | 1.287 | 106,610,652 |
+| Mesa Vulkan compact | 0.809 | 334.098 | 45.478 | 361.482 | 625.741 | 1.713 | 4,604,532 |
+
+Both three-call CPU batches took 3 dispatches, 1 synchronization, 3 new
+allocations and 12 scratch hits with no device transfers. Each Mesa batch
+took 30 dispatches, 7 synchronizations, 9 new allocations and 15 hits.
+Transfers were 12,744 bytes to the device, 1,200,096 between buffers and
+48 to the host. Timings include contention. The shader cache can also
+affect first-call times. These measurements apply to software Vulkan.
