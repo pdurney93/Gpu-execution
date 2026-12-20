@@ -153,6 +153,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut packed = None;
             let mut segments = None;
             let mut ordered_target = None;
+            let mut serial_array = None;
             let mut optional = false;
             let mut condition = None;
             let mut vector = None;
@@ -173,6 +174,21 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 if attr.path().is_ident("minimum") {
                     let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
                     checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
+                }
+                if attr.path().is_ident("serial_array") {
+                    let values = attr.parse_args_with(syn::punctuated::Punctuated::<syn::LitInt,syn::Token![,]>::parse_terminated)?;
+                    if !single || values.len() != 2 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected rank and width in a single-invocation kernel",
+                        ));
+                    }
+                    let rank = values[0].base10_parse::<usize>()?;
+                    let width = values[1].base10_parse::<usize>()?;
+                    if !(1..=3).contains(&rank) || !(1..=4).contains(&width) {
+                        return Err(Error::new_spanned(attr, "invalid serial array layout"));
+                    }
+                    serial_array = Some((rank, width));
                 }
                 if attr.path().is_ident("ordered_target") {
                     let rank = if matches!(attr.meta, syn::Meta::Path(_)) {
@@ -241,6 +257,12 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 });
             } else if p.attrs.iter().any(is_empty_argument) {
                 checks.push(quote! {#ident.check(__gpu_device,0,true,stringify!(#ident))?;});
+            } else if let Some((rank, width)) = serial_array {
+                checks.push(quote! {
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    #ident.dimensions(#rank,&__gpu_shape)?;
+                    if !#ident.len().is_multiple_of(#width) {return Err("invalid control vector length".into());}
+                });
             } else if let Some(rank) = ordered_target {
                 if !ordered || mutability.is_none() {
                     return Err(Error::new_spanned(

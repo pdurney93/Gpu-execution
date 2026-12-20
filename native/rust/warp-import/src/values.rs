@@ -620,6 +620,9 @@ impl Compiler<'_> {
     }
 
     fn vector_index(&mut self, name: &str, slice: &Expr, write: bool) -> Result<String> {
+        if self.checked_single {
+            return self.serial_offset(name, slice, write);
+        }
         let (index, t) = self.expr(slice)?;
         if t != "i32" {
             return Err("expected integer vector index".into());

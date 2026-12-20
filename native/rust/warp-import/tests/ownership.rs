@@ -162,3 +162,28 @@ fn helpers_cannot_smuggle_batch_state_through_the_prelude() {
         .replace("acc[0]+=1", "touch(acc)");
     assert!(translate(&helper, "evaluate_intervals").is_err());
 }
+
+#[test]
+fn sequential_control_requires_absence_of_thread_identity() {
+    let src = r#"
+import numpy as np
+import warp as wp
+_TINY=wp.constant(wp.float64(np.finfo(np.float64).tiny))
+@wp.kernel
+def solve(a:wp.array2d(dtype=wp.float64),b:wp.array(dtype=wp.float64),n:int):
+    for k in range(n):
+        j=n-k-1
+        if wp.abs(a[j,j]) > _TINY:
+            b[j] = b[j] / a[j,j]
+"#;
+    let t = translate(src, "solve").unwrap();
+    assert!(t.single && !t.ordered);
+    assert!(t.rust.contains("stage_b") && t.rust.contains("coord_1"));
+    for invalid in [
+        src.replace("j=n-k-1", "j=wp.tid()+n-k-1"),
+        src.replace("import numpy", "import unknown"),
+        src.replace("import warp", "np=other\nimport warp"),
+    ] {
+        assert!(translate(&invalid, "solve").is_err());
+    }
+}

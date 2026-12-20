@@ -869,3 +869,22 @@ and lavapipe host tests passed, including two precision specializations
 of a generic function. The 12 selected device tests on lavapipe passed
 with SPIR-V validation enabled for the offline shaders. This machine
 exposes no physical adapter.
+
+### Checked scalar programs after 2b94545
+
+The original FGMRES module on DarcyWarp dev started at 9/16 translations.
+13 now build, including the rotations, back substitution, restart
+finalization and column norm. A control program with no thread identity
+may use checked sequential indexing. A one-item launcher enforces the
+contract. Dynamic coordinates are checked per axis and updates are staged
+until the device reports success. This conservative path copies writable
+buffers and reads a four-byte status, so use it for small control arrays.
+No ordered atomic fallback is involved.
+
+Compared six original kernels in sequence against Warp 1.17 CPU. Two
+rotations, reverse solve, happy and singular breakdowns, nonfinite values,
+restart and stagnation all matched exactly on Rust CPU and lavapipe.
+An oversized launch, a negative column and a late invalid matrix index
+were rejected with all control arrays unchanged. The opt-in differential
+test is warp-import --test fgmres with DARCYWARP_ROOT, WARP_RESULTS,
+WARP_REFERENCE_PYTHON, WARP_TEST_PYTHON and DW_TEST_DEVICE.

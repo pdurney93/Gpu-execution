@@ -20,6 +20,7 @@ mod ordered;
 mod reduction;
 #[path = "../revision.rs"]
 pub mod revision;
+mod serial;
 pub const ENGINE_REVISION: &str = env!("WARP_ENGINE_REVISION");
 mod registrations;
 mod rows;
@@ -484,6 +485,7 @@ struct Compiler<'a> {
     ordered: bool,
     ordered_targets: HashSet<String>,
     ordered_checked: bool,
+    checked_single: bool,
     extra_rows: HashMap<String, String>,
     extended: HashMap<String, String>,
     literal_args: HashMap<String, usize>,
@@ -561,6 +563,26 @@ impl Compiler<'_> {
     }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let primary = self.precisions(f);
+        if primary.is_err() && serial::candidate(f) {
+            let mut control = Compiler {
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                line: self.line,
+                checked_single: true,
+                single: true,
+                ..Default::default()
+            };
+            match control.precisions(f) {
+                Ok(t) => return Ok(t),
+                Err(error) if !self.allow_ordered => {
+                    self.line = control.line;
+                    return Err(error);
+                }
+                Err(_) => {}
+            }
+        }
         if primary.is_ok() || !self.allow_ordered {
             return primary;
         }
@@ -598,6 +620,8 @@ impl Compiler<'_> {
                 alias: self.alias,
                 constants: self.constants.clone(),
                 single_precision: true,
+                checked_single: self.checked_single,
+                single: self.checked_single,
                 ordered: self.ordered,
                 ..Default::default()
             };
@@ -860,6 +884,14 @@ impl Compiler<'_> {
         {
             return Err("ordered execution requires a one-dimensional kernel with atomics".into());
         }
+        if self.checked_single
+            && (self.tile_width.is_some()
+                || !self.reductions.is_empty()
+                || self.expanded
+                || rank != 1)
+        {
+            return Err("sequential controls cannot also use parallel mappings".into());
+        }
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
         }
@@ -878,6 +910,19 @@ impl Compiler<'_> {
                 }
                 arg.layout = Layout::Optional;
                 signature.push(format!("#[empty] v_{}: &[i32]", arg.name));
+                continue;
+            }
+            if self.checked_single && arg.array {
+                let rank = self.ranks[&arg.name];
+                let required = self.required_lengths.get(&arg.name).copied().unwrap_or(0);
+                let access = if arg.writable { "mut " } else { "" };
+                arg.layout = Layout::Shaped { rank };
+                arg.uniform = false;
+                let width = arg.width;
+                signature.push(format!(
+                    "#[serial_array({rank},{width})] #[minimum({required})] v_{}: &{access}[{}]",
+                    arg.name, arg.ty
+                ));
                 continue;
             }
             if self.ordered_targets.contains(&arg.name) {
@@ -1177,7 +1222,10 @@ impl Compiler<'_> {
             name = format!("__batched_{name}");
         }
         let ordered_name = name.clone();
-        if self.ordered_checked {
+        if self.checked_single {
+            signature.push("#[serial_array(1,1)] #[minimum(1)] v___gpu_error:&mut [i32]".into());
+            name = format!("__checked_{name}");
+        } else if self.ordered_checked {
             signature.push("#[ordered_target] #[minimum(1)] v___gpu_error:&mut [i32]".into());
             name = format!("__checked_{name}");
         }
@@ -1218,7 +1266,10 @@ impl Compiler<'_> {
             }
             rust.push_str(&self.reduction_wrapper(&name, rank, &arguments, &shortcut));
         }
-        if self.ordered_checked {
+        if self.checked_single {
+            rust.push_str(&self.serial_wrapper(&ordered_name, &name, &arguments));
+            name = ordered_name;
+        } else if self.ordered_checked {
             rust.push_str(&self.ordered_wrapper(&ordered_name, &name, &arguments));
             name = ordered_name;
         }

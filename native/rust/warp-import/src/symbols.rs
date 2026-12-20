@@ -59,6 +59,37 @@ pub(super) fn decimal(e: &Expr) -> Option<f64> {
         _ => None,
     }
 }
+// Resolve only a direct, imported NumPy dtype. No arbitrary Python calls.
+fn finfo(e: &Expr, aliases: &HashSet<String>) -> Option<f64> {
+    let Expr::Attribute(attr) = e else {
+        return None;
+    };
+    let Expr::Call(call) = &*attr.value else {
+        return None;
+    };
+    let Expr::Attribute(func) = &*call.func else {
+        return None;
+    };
+    let module = ident(&func.value)?;
+    if !aliases.contains(module) || func.attr.as_str() != "finfo" || !call.keywords.is_empty() {
+        return None;
+    }
+    let [Expr::Attribute(ty)] = call.args.as_slice() else {
+        return None;
+    };
+    if ident(&ty.value) != Some(module) {
+        return None;
+    }
+    match (ty.attr.as_str(), attr.attr.as_str()) {
+        ("float64", "tiny" | "smallest_normal") => Some(f64::MIN_POSITIVE),
+        ("float32", "tiny" | "smallest_normal") => Some(f32::MIN_POSITIVE as f64),
+        ("float64", "eps") => Some(f64::EPSILON),
+        ("float32", "eps") => Some(f32::EPSILON as f64),
+        ("float64", "max") => Some(f64::MAX),
+        ("float32", "max") => Some(f32::MAX as f64),
+        _ => None,
+    }
+}
 impl<'a> Symbols<'a> {
     pub fn collect(
         body: &'a [Stmt],
@@ -66,8 +97,18 @@ impl<'a> Symbols<'a> {
         integers: &mut HashMap<String, i32>,
     ) -> Self {
         let mut table = Self::default();
+        let mut numpy = HashSet::new();
         for stmt in body {
             match stmt {
+                Stmt::Import(i) => {
+                    for item in &i.names {
+                        let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        numpy.remove(&alias);
+                        if item.name.as_str() == "numpy" {
+                            numpy.insert(alias);
+                        }
+                    }
+                }
                 Stmt::FunctionDef(f)
                     if f.decorator_list.len() == 1
                         && (warp(&f.decorator_list[0]) == Some("func")
@@ -90,6 +131,7 @@ impl<'a> Symbols<'a> {
                     let Some(id) = ident(&a.targets[0]) else {
                         continue;
                     };
+                    numpy.remove(id);
                     table.types.remove(id);
                     table.constants.remove(id);
                     integers.remove(id);
@@ -111,7 +153,7 @@ impl<'a> Symbols<'a> {
                             continue;
                         }
                         if let Ok(t) = dtype(&c.func, alias, &table.types) {
-                            if let Some(x) = decimal(&c.args[0]) {
+                            if let Some(x) = decimal(&c.args[0]).or(finfo(&c.args[0], &numpy)) {
                                 if x.is_finite()
                                     && (t == "f64" || t == "f32" && (x as f32).is_finite())
                                 {
@@ -426,6 +468,7 @@ impl<'a> Compiler<'a> {
             effects: flow::Effects::of(&f.body),
             depth: self.depth + 1,
             ordered: self.ordered,
+            checked_single: self.checked_single,
             pure: self.pure || (!procedure && outputs.is_empty()),
             local_return: procedure && (self.ordered || !self.tail_call),
             exclude: self.exclude.clone(),

@@ -231,6 +231,11 @@ impl Compiler<'_> {
         if self.vectors.contains_key(name) {
             return Err("expected a vector component".into());
         }
+        if self.checked_single && (self.ranks[name] != 1 || self.constant_index(&s.slice).is_none())
+        {
+            let index = self.serial_offset(name, &s.slice, write)?;
+            return Ok((format!("v_{name}[({index}) as usize]"), ty));
+        }
         if self.ranks[name] == 1 && self.indices.len() == 2 {
             if let Some(grid) = self.linear_key(&s.slice) {
                 let (index, t) = self.expr(&s.slice)?;

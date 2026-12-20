@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Compare original FGMRES kernels using an independent Warp CPU process.
+use std::{env, fs, process::Command};
+
+const MODEL: &str = r#"
+import sys,json
+import numpy as np
+import warp as wp
+from DARCY_WARP_PACKAGE.solvers import npf662_fgmres as gm
+
+device,tag=sys.argv[1:]
+converted=tag!="reference"
+assert hasattr(wp,"device_stats")==converted
+
+def load(data,dtype=wp.float64):
+    return wp.array(data,dtype=dtype,device=device)
+
+def zeros(size,dtype=wp.float64):
+    return wp.zeros(shape=size,dtype=dtype,device=device)
+
+def run(kernel,*args,dim=1,block_dim=256):
+    wp.launch(kernel,dim=dim,inputs=list(args),device=device,block_dim=block_dim)
+
+def begin():
+    if converted:
+        wp.start_kernel_trace(device)
+
+def compare(fields,name,scope,level="sequence"):
+    if not converted:
+        np.savez(name+".npz",**fields)
+        return
+    trace=wp.stop_kernel_trace()
+    metrics={}
+    report=dict(device=device,scenario=name,level=level,scope=scope,trace=trace,validated=False,metrics=metrics)
+    try:
+        with np.load(name+".npz") as oracle:
+            assert set(fields)==set(oracle.files)
+            for key,actual in fields.items():
+                expected=oracle[key]
+                assert actual.shape==expected.shape and expected.dtype==actual.dtype
+                diff=np.abs(np.where(np.isfinite(expected),actual-expected,0.))
+                metrics[key]=float(diff.max(initial=0.))
+                if expected.dtype!=np.float64:
+                    np.testing.assert_array_equal(actual,expected,err_msg=key)
+                else:
+                    np.testing.assert_allclose(actual,expected,rtol=1.e-14,atol=1.e-15,equal_nan=True,err_msg=key)
+        report["validated"]=True
+    finally:
+        with open(name+"-"+tag+".json","w") as stream:
+            json.dump(report,stream,allow_nan=False)
+    print(name,device,len(trace),"kernels, max absolute error",max(metrics.values()))
+
+def state_for(k):
+    state=gm.RestartState()
+    state.columns=zeros(1,wp.int32)
+    state.restart_pending=zeros(1,wp.int32)
+    state.column_pending=zeros(1,wp.int32)
+    state.report=zeros(19)
+    state.settings=load([1.e-10,7.,2.,.1])
+    state.rotations=zeros(k,wp.vec2d)
+    state.hessenberg=zeros((k+1,k))
+    state.residual=zeros(k+1)
+    state.weights=zeros(k)
+    state.length=zeros(1)
+    return state
+
+def snapshot(out,s,prefix):
+    for name in ("columns","restart_pending","column_pending","report","rotations","hessenberg","residual","weights","length"):
+        out[prefix+"_"+name]=getattr(s,name).numpy().copy()
+
+def controls():
+    fields={}
+    begin()
+    for name,column in (("regular",[.5,4.,1.5]),("happy",[.5,4.,0.]),("breakdown",[0.,0.,0.]),
+                        ("nonfinite",[.5,np.nan,1.5]),("infinite",[.5,4.,np.inf])):
+        s=state_for(3)
+        run(gm.start_flexible_solve,load([25.]),s)
+        run(gm.start_restart,s)
+        run(gm.rotate_column,s,load([3.,4.]),0)
+        run(gm.rotate_column,s,load(column),1)
+        run(gm.back_substitute,s)
+        run(gm.finish_restart,load([9.]),s)
+        snapshot(fields,s,name)
+        if name=="regular":
+            run(gm.finish_restart,load([25.]),s)
+            snapshot(fields,s,"stagnation")
+            assert s.report.numpy()[2]==6
+            s.hessenberg.zero_()
+            run(gm.back_substitute,s)
+            snapshot(fields,s,"singular")
+            assert s.report.numpy()[2]==5
+    for j,v in enumerate((9.,-1.,np.inf,np.nan)):
+        dst=zeros(5)
+        run(gm.record_column_norm,load([v]),dst,j)
+        fields[f"norm_{j}"]=dst.numpy().copy()
+    compare(fields,"krylov_control","two Givens rotations, singular factors, restart, nonfinite and stagnation state")
+    if converted:
+        original={}
+        snapshot(original,s,"control")
+        for dim,values,k in ((2,[1.,2.],0),(1,[1.,2.],-1),(1,[1.,2.,3.,4.,5.],3)):
+            try:
+                run(gm.rotate_column,s,load(values),k,dim=dim)
+            except (RuntimeError,ValueError) as err:
+                assert "single" in str(err) or "bounds" in str(err),str(err)
+            else:
+                raise AssertionError("unchecked control dimension or coordinate")
+            latest={}
+            snapshot(latest,s,"control")
+            for key in latest:
+                np.testing.assert_array_equal(latest[key],original[key])
+controls()
+
+"#;
+
+#[test]
+#[ignore = "requires a trusted DarcyWarp checkout and a separate Warp CPU interpreter"]
+fn fgmres_solutions() {
+    let root = fs::canonicalize(env::var_os("DARCYWARP_ROOT").unwrap()).unwrap();
+    let dir = env::var_os("WARP_RESULTS").unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let output = fs::canonicalize(dir).unwrap();
+    let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
+    let backend = warp_import::build_backend(&device).unwrap();
+    let extension = output.join("fgmres-extension");
+    let package = root.join("DARCY_WARP_PACKAGE/solvers");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+    build
+        .arg("build")
+        .arg(package.join("npf662_fgmres.py"))
+        .arg(&extension)
+        .arg(backend)
+        .env("WARP_FLOAT", "f64");
+    if !cfg!(debug_assertions) {
+        build.arg("--release");
+    }
+    assert!(build.status().unwrap().success());
+    let mut labels = vec!["reference", "cpu"];
+    if device != "cpu" {
+        labels.push(device.as_str());
+    }
+    for label in labels {
+        let (interpreter, selected, paths) = if label == "reference" {
+            ("WARP_REFERENCE_PYTHON", "cpu", vec![&root])
+        } else {
+            ("WARP_TEST_PYTHON", label, vec![&extension, &root])
+        };
+        let status = Command::new(env::var_os(interpreter).unwrap())
+            .args(["-B", "-c", MODEL, selected, label])
+            .env("GPU_EXECUTION_DEVICE", selected)
+            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .current_dir(&output)
+            .status()
+            .unwrap();
+        assert!(status.success(), "fgmres scenarios failed for {label}");
+    }
+}
