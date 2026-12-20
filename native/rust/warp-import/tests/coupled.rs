@@ -15,6 +15,30 @@ spec=importlib.util.spec_from_file_location("external_suite",os.environ["SHANZ_S
 suite=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
 factory=suite.coupled_column
+warmup=[]
+
+def prepare_driver():
+    # A first Vulkan pipeline build can exhaust a physical interval's
+    # deadline. Warm a separate model, leaving every test budget unchanged.
+    for attempt in range(3):
+        trial=factory(device=dev,interval_s=.01,surface_depth_m=.2,subsurface_head_m=.1,
+                      time_scheme="bdf2",temporal_control=True)
+        start=time.perf_counter()
+        try:
+            trial.advance_interval(duration_s=.01)
+            wp.synchronize_device(dev)
+        except Exception as exc:
+            if "wall_budget:" not in str(exc) or attempt==2:
+                raise
+            wp.synchronize_device(dev)
+            warmup.append(dict(elapsed=time.perf_counter()-start,failure=str(exc)))
+        else:
+            warmup.append(dict(elapsed=time.perf_counter()-start))
+            break
+    print("separate BDF2 warm-up",warmup,flush=True)
+
+if dev!="cpu" and os.environ.get("WARP_COUPLED_WARMUP")=="1":
+    prepare_driver()
 
 def observe_model(**kwargs):
     global model
@@ -77,6 +101,9 @@ def run_case(name,test,*args):
         budget=float(data["cumulative_mass_defect_m3"]),pressure=float(data["pressure"].item()),
         depth=float(data["surface"][0,0,0]),infiltration=float(data["infiltration_m3"].item()),
         exfiltration=float(data["exfiltration_m3"].item()),records=len(model.records),validated=False)
+    report["warmup"]=warmup
+    report["accepted_end_s"]=[float(row["end_s"]) for row in model.records]
+    report["rejections"]=[dict(failure=row["failure"],deadline=bool(row["execution_deadline"])) for row in model.rejections]
     try:
         errors=compare(data,scenario)
         report["max_errors"]=errors

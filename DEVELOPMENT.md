@@ -1637,3 +1637,24 @@ from 3 × 5 × 11 to 2 × 3 × 7 and rollback on each invalid axis. The
 same tests verified the new axis sums, inner products and three graph
 replays in both precisions on both devices. Direct and checked programs
 remain separate modes in the trace.
+
+### Coupled replay with an unchanged deadline
+
+The clean e511a34 build exercised three original coupled cases. On Mesa
+the first cold rain trial failed the Newton deadline. On retry, rain and
+finite withdrawal each matched 23 Warp CPU fields exactly. BDF2 passed
+the original rollback and replay assertions but accepted five intervals
+instead of four. Its cumulative infiltration differed by 1.49387768e-6
+m³. This cross-backend comparison failed. The original run did not log
+rejection causes, so a deadline is a possible explanation.
+
+A separate BDF2 warm-up hit the original 120 s limit twice, then completed
+one interval in 63.44 s. With a fresh test model the four accepted intervals
+ended at 0.01, 0.02, 0.03 and 0.04 s. The maximum difference from Warp
+CPU over 30 fields was 5.4211e-20, with a cumulative mass defect of
+−1.63095622e-12 m³. Mesa executed 68,141 standard and 8,360 checked
+launches for this case in 338.82 s. No ordered fallback was used.
+The optional WARP_COUPLED_WARMUP=1 test mode exercises a separate model
+before the measured cases. The harness records its time and any failed
+attempts, accepted times and rejection reasons. No numerical or wall-clock
+limits are changed.
