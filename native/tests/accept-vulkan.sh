@@ -67,6 +67,7 @@ if $calibrate; then
     jq -e --arg id "$device" '.hardware.selector == $id and
       (.result.comparisons | length > 0) and all(.result.comparisons[]; .max_abs_error == 0)' \
         "$out/benchmark.json" >/dev/null
+    jq -r -f native/tests/benchmark-table.jq "$out/benchmark.json" > "$out/kernel-times.tsv"
     jq '.result | {elapsed_s, budget_exhausted, reused, skipped_memory, rejected, calibrated:(.trials|length)}' \
         "$out/calibration.json"
 fi

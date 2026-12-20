@@ -157,12 +157,19 @@ sufficient host and device memory for all arrays and driver overhead.
 Binding limits alone do not ensure the allocations fit. `--debug` is for
 diagnosis. Use the release default for performance.
 
+`--calibrate` includes a `kernel-times.tsv` table from the CLI benchmark.
+Each row measures one synchronized batch, with the repeat count listed.
+Transfer and allocation counts are differences within that batch. The
+peak values are high-water marks. Throughput uses observed wall time.
+Setup and uploads, first dispatch, final readback and validation are
+timed separately. The CPU rows here are the portable Rust reference.
+
 `--models` executes trusted original model and test code. Set absolute paths
 for `DARCYWARP_ROOT`, `RICHARDSWARP_ROOT`, `FLOODWARP_ROOT`, `SHANZ_ROOT`,
 `WARP_REFERENCE_PYTHON` and `WARP_TEST_PYTHON`. This adds original application
 comparisons, including RichardsWarp direct steady, backward Euler and
-BDF2 columns and a 400 × 250
-DarcyWarp confined solve (1,000 × 1,000 with `--large` in addition).
+BDF2 columns, root-zone withdrawals and a 400 × 250 DarcyWarp confined
+solve (1,000 × 1,000 with `--large` in addition).
 The latter uses the original MF6 truth geometry, 100 m cells, T = 50 m²/d,
 recharge 0.00025 m/d, zero initial heads and a device diagonal preconditioner.
 The head limit for these scale cases is a maximum absolute 1e-7 m.
@@ -178,6 +185,15 @@ near-cancelling water-budget differences. The latter exceeds the
 residual-history limit. Both preserve JSON evidence for failed comparisons.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
+
+`solve-times.tsv` and `solve-times.json` list each measured interval.
+Match case, layout, layers, run and subcase before comparing methods.
+An interval marked workflow includes the surrounding test work and can
+include model construction, readbacks and checks. An interval marked
+solve covers the numerical call through synchronization. First use may
+include compilation. The 35 additional routing controls have separate
+rows. The deliberate FGMRES versus PCG comparison reuses measurements
+and is excluded from this table.
 
 ### Matching dispatch evidence to inventory
 
@@ -200,6 +216,12 @@ Sequence and model count participating definitions at those scopes.
 These counts overlap. Failed comparisons remain in the totals and
 preclude success at the same scope. Deliberate cross-solver controls,
 host-only runs and generated fixtures are listed separately.
+
+`devices.tsv` splits the same evidence by adapter with exact engine
+and package revisions. The last two counts refer to distinct scenarios
+at model scope. `devices.jsonl` lists those scenarios. A successful
+scenario can cover only part of an application. Definitions shared by
+several models or devices must be counted once when reporting a union.
 
 ### CPU availability during a timed interval
 

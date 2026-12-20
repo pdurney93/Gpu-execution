@@ -51,7 +51,14 @@ for name in DARCY_WARP_PACKAGE richardswarp floodwarp shanz; do
     ' "$input" >/dev/null || { echo "Incomplete production inventory for $name" >&2; exit 1; }
     "$tool" evidence "$input" "$work/$name.json" "${reports[@]}" >/dev/null
     jq -c '{package,engine_commit,source_commit,summary}' "$work/$name.json" >> "$work/summary.jsonl"
+    jq -c -f native/tests/device-evidence.jq "$work/$name.json" >> "$work/devices.jsonl"
 done
+jq -sr '["package","device","adapter","driver","software","dispatched","shader","parallel",
+        "single","checked","ordered","isolated","sequence","model","failed","model_cases_passed",
+        "model_cases_failed","source_commit","engine_commit"] as $fields |
+    ($fields, (.[] | .model_cases_passed = ([.scenarios[] | select(.passed)] | length) |
+        .model_cases_failed = ((.scenarios | length) - .model_cases_passed) |
+        . as $row | $fields | map($row[.]))) | @tsv' "$work/devices.jsonl" > "$work/devices.tsv"
 jq -sr '(["package","found","parsed","translated","parallel","single","checked","cpu","vulkan_check","shader","dispatched","isolated","sequence","model","failed"],
   (.[] | [.package, (.summary | (.counts | .discovered,.parsed,.translated,.standard_parallel,
   (.single_invocation // 0),.checked_parallel), .cpu_compiled,.vulkan_type_checked,.shader_created,

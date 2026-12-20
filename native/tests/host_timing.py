@@ -122,14 +122,23 @@ def report(directory):
                 row = dict(case=data["scenario"], method=mode, validated=data["validated"],
                            interval="solve" if key == "solve_timing" else "workflow",
                            iterations=item.get("iterations", item.get("steps")), **item[key])
+                if "scope" in data:
+                    row["scope"] = data["scope"]
+                if "settings" in data:
+                    row["settings"] = data["settings"]
                 if "runs" in data or "cases" in data:
                     row["run"] = index
                 if "cases" in data:
                     row.update(subcase=item["name"], validated=item["passed"], settings=item["options"])
                 if "layout" in item:
                     row["layout"] = item["layout"]
+                # Keep counters and error metrics at the scope that produced
+                # them. A workflow total cannot be attributed to each step.
                 for field in ("duration_s", "layers", "tuning", "execution", "receipts", "calls",
-                              "balance_m3", "be_steps", "bdf2_steps"):
+                              "balance_m3", "be_steps", "bdf2_steps", "restarts", "graph_solves",
+                              "compilation_s", "graph_capture_s", "counters", "stats", "seconds",
+                              "process_maxrss", "signed_imbalance", "maximum_residual", "residual",
+                              "metrics", "max_errors", "max_error", "budget", "rejected"):
                     if field in item:
                         row[field] = item[field]
                 yield row

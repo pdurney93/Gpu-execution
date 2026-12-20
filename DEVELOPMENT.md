@@ -2446,3 +2446,61 @@ terrain, routing, exchange and history drivers. Keep distinct timing
 rows for all 35 routing cases. Exclude duplicate cross-solver control
 measurements. Local importer tests and all 15 Warp CPU reference timing
 records for Krylov and packed cycles passed.
+
+### Release checks at 9559c21
+
+Started at c73eb0fe. The four dev tips at the top of this log still
+match upstream. With FP64 aliases, checked enabled and ordered disabled,
+all 1,220 translations built on CPU and type-checked on Vulkan. Use
+model-evidence.sh for actual dispatches and comparisons per device.
+
+| Package | Parsed / discovered | Standard parallel | Single | Checked | Translated |
+|---|---:|---:|---:|---:|---:|
+| DarcyWarp | 463 / 463 | 334 | 28 | 66 | 428 |
+| RichardsWarp | 365 / 365 | 237 | 19 | 91 | 347 |
+| FloodWarp | 529 / 529 | 251 | 66 | 102 | 419 |
+| SHANZ | 31 / 31 | 22 | 0 | 4 | 26 |
+
+The separate ordered scan used 18, 2, 26 and 0 ordered definitions.
+Some replace checked variants. FloodWarp local FV1 now translates
+`_update` and promotes `_accept` to standard parallel. Local time stepping
+still needs independent verification.
+
+Isolated solver seconds after contention adjustment, same settings
+as the previous scale table. Warp CPU controls use the same saved
+inputs and histories. All converted runs used 9559c21. See benchmark.md
+for the estimator, CPU service, timing scopes and hardware command.
+
+| Case | Warp CPU | Rust CPU | llvmpipe generic | llvmpipe profile |
+|---|---:|---:|---:|---:|
+| 100k PCG | 3.400 | 2.619 | 2.025 | 2.006 |
+| Canterbury K-cycle | 9.664 | 10.024 | 8.192 | 7.471 |
+| 1M PCG | 106.884 | 109.034 | 56.230 | 57.104 |
+
+Only 100k passed every limit. The two previous strict misses and
+iteration counts were unchanged. The profile changed 5,996, 57,024 and
+18,099 launches respectively. Only 100k reduced dispatches, from
+11,257 to 10,506. Calibration took 48.98 s for 111 workload classes.
+All 55 independent batches matched CPU. Eighteen changed strategy,
+including one slower FP64 stencil at 999,991 elements. No general speedup
+or physical GPU measurement follows from this run.
+
+The release suite passed 37 native tests, 14 application test groups
+and the standalone columns, operators and scale checks. There were
+472 measured intervals over 95 cases. The two method-specific CPU
+controls have no Vulkan row. No ordered execution was accepted.
+
+| Package | Rust CPU dispatched | Software Vulkan dispatched | Vulkan isolated / sequence / model | Vulkan model scenarios passed |
+|---|---:|---:|---:|---:|
+| DarcyWarp | 151 | 148 | 5 / 22 / 144 | 25 |
+| RichardsWarp | 130 | 130 | 0 / 47 / 96 | 25 |
+| FloodWarp | 43 | 44 | 0 / 1 / 44 | 16 |
+| SHANZ | 9 | 9 | 0 / 5 / 9 | 5 |
+
+Counts overlap. Vulkan counts definitions reaching a shader, including
+shared checked programs. Sequences and models show participation.
+Adding Canterbury and million-cell PCG raised the DarcyWarp Vulkan
+count to 149. The two failures involve 24 definitions and reduce its
+model-validated count to 121. The separate FGMRES versus PCG control
+is excluded. Matched FGMRES history differed by at most 1.78e-15.
+No physical GPU or complete catchment workflow was verified.
