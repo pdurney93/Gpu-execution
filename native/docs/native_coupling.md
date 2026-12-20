@@ -17,6 +17,7 @@ source .venv/bin/activate
 python -m pip install 'maturin>=1.8,<2' numpy scipy pandas nvtx 'pytest>=9'
 maturin develop --locked -m rust/dw-python/Cargo.toml --features vulkan
 python -m examples.native_coupling --device cpu
+python -m examples.native_catchment --device cpu --steps 3
 python -m examples.native_coupling --device arc --output accepted.npz
 bash rust/check-native.sh arc
 ```
@@ -32,7 +33,7 @@ is absent, so check the example as well.
 | Consumer or producer | Working interface | Limits |
 | --- | --- | --- |
 | DarcyWarp | `create_solver(dim=2, backend="rust-native", device=...)`, `build_from_fields`, `solve`, update methods, WEL, GHB, fixed-conductance DRN/RIV and accepted water receipts | Square uniform cells. No SFR routing on this path. |
-| RichardsWarp | `richardswarp_interval` and the v1 grid and flow payloads. Native top-down arrays and integrated face volumes. | Orthogonal grids aligned to integer subdivisions of each groundwater cell. The theta-based conversion requires zero specific storage. |
+| RichardsWarp | `richardswarp_interval` and the v1 grid and flow payloads. Native top-down arrays and integrated face volumes. An independent native Richards solver can produce the same packet. | Orthogonal grids aligned to integer subdivisions of each groundwater cell. The theta-based conversion requires zero specific storage. |
 | FloodWarp | `floodwarp_interval`, explicit or cumulative face volumes, finite-volume surface reservoir, live checkpoint replay and returned depth | One co-located coarse layer. No SGS or structures. A predictor excludes the new groundwater exchange. |
 | SHANZ | [Published DarcyWarp contact contract](https://github.com/pdurney93/DarcyWarp/blob/3fe45a5a70655c2936896448fbb075e9f2c324b7/DARCY_WARP_PACKAGE/solvers/SHANZ_COUPLING.md), production secant settings, bounded contact, accepted DRN/RIV rates and replay from previous heads | Picard intervals and semismooth Newton with an active set. The private scheduler and coastal hot start remain unverified. |
 
@@ -211,6 +212,54 @@ The public CPU producer was exercised with `fv1_hancock`, `fv1`, `li` and
 `fv2`. The native consumer ran on Mesa software Vulkan. In all four tests
 the absolute closed water error was below 6 × 10⁻¹⁵ m³. The tests use
 synthetic Richards fields and the published DarcyWarp contact contract.
+
+## Run a complete native catchment without Warp
+
+[The closed catchment](../examples/native_catchment.py) advances a 7 × 9
+surface, three unequal soil layers, a 2D unconfined aquifer and a dissolved
+tracer. It exercises all four compute paths in one Python process. Run
+
+```bash
+python -m examples.native_catchment --device arc --steps 100
+```
+
+On both Rust CPU and software Vulkan, 100 steps of 0.05 s gave a maximum
+absolute water error of 8.53 × 10⁻¹⁴ m³ and maximum stepwise relative solute
+error of 1.96 × 10⁻¹². The short test checks transfers and inventories.
+These numbers measure numerical conservation on synthetic inputs. They
+do not qualify a catchment calibration or GPU performance.
+
+The example prescribes infiltration, uses the last accepted water table
+to set the pressure at the bottom of the soil and transfers both upward
+and downward leakage to the aquifer. These are sequential updates with
+one-step lag at the lower soil boundary. A new soil pressure becomes
+the next input only after the surface, groundwater and tracer commit.
+
+### Native soil producer
+
+`DARCY_WARP_PACKAGE.solvers.native_richards.RichardsSoil` implements an
+independent mixed-form Richards equation with van Genuchten retention,
+Mualem relative permeability (pore connectivity 0.5), harmonic face
+conductance and modified Picard iterations. It uses backward Euler with
+no compressible storage. Surface and lateral integration units are metres
+and seconds. The grid is fully active and orthogonal with no-flow sides.
+The lower boundary accepts unit-gradient drainage, a pressure head or
+a specified flux. Flux is positive downwards and pressure head is relative
+to the boundary face.
+
+Construct the solver with `grid`, `theta_r`, `theta_s`, `alpha` (1/m),
+`n`, `ks` (m/s) and `device`. Coefficients are scalars or complete top-down
+3D fields. Call `step(pressure_head, start_time=..., end_time=..., top_flux=...)`.
+The pressure input is top-down. Specify physical `zmax` and `zmin`
+concentrations for boundary inflows. The returned `step.packet` can be
+passed as `richards` to a hydraulic trial. Its public interval uses upward
+z. Reversing the layer order and the vertical sign occurs once at that
+boundary. The nonlinear solve, water-balance check and packet validation
+must all succeed. A failed trial leaves the supplied pressure intact.
+
+The public interchange can also receive accepted external volumes from
+other schemes, including BDF2. This implementation does not assert
+numerical equivalence to private RichardsWarp or use private source code.
 
 ## Run surface flow without Warp
 

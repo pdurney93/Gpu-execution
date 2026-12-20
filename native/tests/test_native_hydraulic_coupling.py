@@ -444,3 +444,63 @@ def test_warp_free_surface_caps_donor_and_infiltration():
         live.set_source_rates(infil=0.0)
         live.step(fixed_dt=100.0)
     assert live.simulation_time == 0.05
+
+
+def test_richards_unequal_layers_and_boundary_volume_orientation():
+    from DARCY_WARP_PACKAGE.solvers.native_richards import RichardsSoil
+
+    g = StructuredGrid3D(
+        NX, NY, 3, x_faces=np.arange(NX + 1), y_faces=np.arange(NY + 1), z_faces=[0.0, 0.1, 0.3, 0.6]
+    )
+    k, j, i = np.indices(g.shape)
+    pressure = -0.9 + 0.02 * j - 0.01 * i + 0.1 * k
+    fields = {"theta_r": 0.05, "theta_s": 0.45, "alpha": 1.25, "n": 1.8, "ks": 1e-5 * (1 + 0.05 * i)}
+    device = os.environ.get("DW_TEST_DEVICE", "cpu")
+    model = RichardsSoil(g, **fields, device=device)
+    options = {
+        "start_time": 0.0,
+        "end_time": 360.0,
+        "top_flux": 3e-7,
+        "bottom_pressure": -0.6,
+        "inflow_concentrations": {"zmin": 0.0, "zmax": 0.0},
+    }
+    saved = pressure.copy()
+    with pytest.raises(RuntimeError, match="iteration limit"):
+        model.step(pressure, **options, maximum_iterations=1)
+    np.testing.assert_array_equal(saved, pressure)
+    result = model.step(pressure, **options)
+    assert result.krylov_iterations > 0
+    assert result.max_defect_m3 <= 1.0e-13
+    if device != "cpu":
+        assert result.compute["batches"] > 0
+    flow = result.interval
+    assert np.any(flow.qz_volume[0] > 0) and np.any(flow.qz_volume[0] < 0)
+    np.testing.assert_allclose(flow.qz_volume[-1], -360.0 * 3.0e-7)
+    assert np.any(flow.qx_volume) and np.any(flow.qy_volume)
+    residual = (
+        flow.water_volume_end
+        - flow.water_volume_start
+        + np.diff(flow.qx_volume, axis=2)
+        + np.diff(flow.qy_volume, axis=1)
+        + np.diff(flow.qz_volume, axis=0)
+    )
+    np.testing.assert_allclose(residual, 0.0, rtol=0.0, atol=1e-13)
+    expected = RichardsSoil(g, **fields).step(saved, **options)
+    np.testing.assert_allclose(result.pressure_head, expected.pressure_head, rtol=0.0, atol=1e-11)
+    np.testing.assert_array_equal(pressure, saved)
+    with pytest.raises(ValueError, match="bottom"):
+        model.step(saved, **options, bottom_flux=0.0)
+    with pytest.raises(RuntimeError, match="van Genuchten"):
+        RichardsSoil(g, **dict(fields, n=1.0)).step(saved, **options)
+
+
+def test_native_catchment_uses_all_four_compute_paths():
+    from examples.native_catchment import run
+
+    device = os.environ.get("DW_TEST_DEVICE", "cpu")
+    reports = run(device=device, steps=3)
+    assert set(reports) == {"soil", "groundwater", "surface", "tracer"}
+    for report in reports.values():
+        assert report["device"] == device and report["precision"] == "fp64"
+        if device != "cpu":
+            assert report["batches"] > 0

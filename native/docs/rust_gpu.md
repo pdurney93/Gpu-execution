@@ -167,6 +167,14 @@ Manning n and two planes of normal discharge to `dw_core::surface::LocalInertia`
 Its `advance(Some(&mut gpu))` method runs three checked passes followed by
 independent host cell balances. `advance(None)` uses the CPU reference.
 
+### Richards flow
+
+The [native soil producer](native_coupling.md#native-soil-producer) accepts
+dense top-down fields in `dw_core::richards::Soil`. It uses the sparse
+backend below for every modified Picard pressure correction. Constitutive
+updates, matrix assembly, line search and checks on the actual retention
+change and integrated face volumes remain in host Rust.
+
 ### General sparse equations
 
 [System](../rust/dw-core/src/sparse.rs) in `dw_core::sparse` accepts

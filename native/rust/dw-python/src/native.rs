@@ -170,6 +170,76 @@ impl NativeCompute {
         })
     }
 
+    /// One mass-conservative backward Euler Richards step, with native top-down faces.
+    #[allow(clippy::too_many_arguments)]
+    fn richards_step<'py>(
+        &mut self,
+        py: Python<'py>,
+        widths: [Array<'_>; 3],
+        fields: [Array<'_>; 6],
+        top_flux: Array<'_>,
+        bottom_kind: &str,
+        bottom_data: Array<'_>,
+        dt: f64,
+        tolerance: f64,
+        max_iterations: usize,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        use dw_core::richards::{Bottom, Soil};
+        use dw_core::sparse::SparseBackend;
+        let [x, y, z] = widths;
+        let (x, y, z) = (data(x)?, data(y)?, data(z)?);
+        let [old, r, s, a, n, k] = fields;
+        let (old, r, s, a, n, k) = (data(old)?, data(r)?, data(s)?, data(a)?, data(n)?, data(k)?);
+        let top = data(top_flux)?;
+        let bottom = data(bottom_data)?;
+        let bed = match bottom_kind {
+            "free" if bottom.is_empty() => Bottom::FreeDrainage,
+            "pressure" => Bottom::Pressure(&bottom),
+            "flux" => Bottom::Flux(&bottom),
+            _ => return Err(value("invalid soil bottom boundary".into())),
+        };
+        let soil = Soil {
+            widths: [&x, &y, &z],
+            theta_r: &r,
+            theta_s: &s,
+            alpha: &a,
+            n: &n,
+            ks: &k,
+            top_flux: &top,
+            bottom: bed,
+        };
+        let result = py
+            .detach(|| {
+                self.workers.install(|| {
+                    let mut cpu = sparse::Cpu;
+                    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                    let backend = self
+                        .gpu
+                        .as_mut()
+                        .map(|g| g as &mut dyn SparseBackend)
+                        .unwrap_or(&mut cpu);
+                    #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+                    let backend: &mut dyn SparseBackend = &mut cpu;
+                    soil.advance(&old, dt, tolerance, max_iterations, backend)
+                })
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let d = PyDict::new(py);
+        d.set_item("pressure_head", result.pressure.into_pyarray(py))?;
+        d.set_item("theta_start", result.theta_start.into_pyarray(py))?;
+        d.set_item("theta_end", result.theta_end.into_pyarray(py))?;
+        for (key, v) in ["qx_volume", "qy_volume", "qz_volume"]
+            .into_iter()
+            .zip(result.volumes)
+        {
+            d.set_item(key, v.into_pyarray(py))?;
+        }
+        d.set_item("iterations", result.iterations)?;
+        d.set_item("krylov_iterations", result.krylov_iterations)?;
+        d.set_item("max_defect_m3", result.max_defect)?;
+        Ok(d)
+    }
+
     /// One closed, coarse local-inertial surface step after source application.
     fn surface_li<'py>(
         &mut self,
