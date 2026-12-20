@@ -23,11 +23,11 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
         Op::Mult => Ok("*"),
         Op::Div => Ok("/"),
         // Warp native integer floordiv uses C truncation, including for negatives.
-        Op::FloorDiv if matches!(ty, "i32" | "i64" | "u32" | "u16" | "u8") => Ok("/"),
-        Op::Mod if matches!(ty, "i32" | "i64" | "u32" | "u16" | "u8") => Ok("%"),
-        Op::BitAnd if matches!(ty, "i32" | "i64" | "u32" | "u16" | "u8") => Ok("&"),
-        Op::BitOr if matches!(ty, "i32" | "i64" | "u32" | "u16" | "u8") => Ok("|"),
-        Op::BitXor if matches!(ty, "i32" | "i64" | "u32" | "u16" | "u8") => Ok("^"),
+        Op::FloorDiv if matches!(ty, "i32" | "i64" | "u32" | "u16" | "i16" | "u8") => Ok("/"),
+        Op::Mod if matches!(ty, "i32" | "i64" | "u32" | "u16" | "i16" | "u8") => Ok("%"),
+        Op::BitAnd if matches!(ty, "i32" | "i64" | "u32" | "u16" | "i16" | "u8") => Ok("&"),
+        Op::BitOr if matches!(ty, "i32" | "i64" | "u32" | "u16" | "i16" | "u8") => Ok("|"),
+        Op::BitXor if matches!(ty, "i32" | "i64" | "u32" | "u16" | "i16" | "u8") => Ok("^"),
         Op::LShift if matches!(ty, "i32" | "u32" | "i64") => Ok("<<"),
         Op::RShift if matches!(ty, "i32" | "u32" | "i64") => Ok(">>"),
         _ => Err("unsupported arithmetic operator".into()),
@@ -621,13 +621,13 @@ impl Compiler<'_> {
                     right = format!("({right} as f64)");
                 } else if u == "f64" && t == "f32" {
                     left = format!("({left} as f64)");
-                } else if matches!(t, "u8" | "u16")
+                } else if matches!(t, "u8" | "u16" | "i16")
                     && u == "i32"
                     && symbols::integer(&c.comparators[0]).is_some()
                 {
                     left = format!("({left} as i32)");
                 } else if t == "i32"
-                    && matches!(u, "u8" | "u16")
+                    && matches!(u, "u8" | "u16" | "i16")
                     && symbols::integer(&c.left).is_some()
                 {
                     right = format!("({right} as i32)");

@@ -41,7 +41,7 @@ impl Compiler<'_> {
             }
         }
         let (x, ty) = self.expr(input)?;
-        if ty != self.arrays[&dst] || matches!(ty, "u8" | "u16") {
+        if ty != self.arrays[&dst] || matches!(ty, "u8" | "u16" | "i16") {
             return Err("invalid ordered atomic operands".into());
         }
         let update = match warp(&c.func) {

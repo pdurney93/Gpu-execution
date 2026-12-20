@@ -10,6 +10,7 @@ pub fn vector(name: &str) -> Option<(usize, Ty)> {
         b'd' => "f64",
         b'f' => "f32",
         b'i' => "i32",
+        b's' => "i16",
         _ => return None,
     };
     let width = suffix.get(..1)?.parse().ok()?;

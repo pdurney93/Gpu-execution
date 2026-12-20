@@ -97,6 +97,7 @@ fn dtype_name(py: Python<'_>, dtype: Option<&Bound<'_, PyAny>>) -> PyResult<Stri
         if let [n] = components.as_slice() {
             let suffix = match name.as_str() {
                 "float64" => "d",
+                "int16" => "s",
                 "int32" => "i",
                 "float32" => "f",
                 _ => "?",
@@ -111,6 +112,7 @@ fn base(name: &str) -> &str {
     match warp_import::vector(name) {
         Some((_, "f64")) => "float64",
         Some((_, "f32")) => "float32",
+        Some((_, "i16")) => "int16",
         Some((_, "i32")) => "int32",
         _ => name,
     }
@@ -150,6 +152,10 @@ impl DeviceInfo {
     #[getter]
     fn is_software(&self) -> bool {
         self.alias == "vulkan-software"
+    }
+    #[getter]
+    fn supports_int16(&self) -> PyResult<bool> {
+        Ok(open(&self.alias)?.supports_i16())
     }
     #[getter]
     fn supports_uint16(&self) -> PyResult<bool> {
@@ -197,6 +203,7 @@ enum Storage {
     I32(Buffer<i32>),
     I64(Buffer<i64>),
     U32(Buffer<u32>),
+    I16(Buffer<i16>),
     U16(Buffer<u16>),
     U8(Buffer<u8>),
 }
@@ -205,7 +212,7 @@ fn element_bytes(ty: &str) -> PyResult<usize> {
     let bytes = match base(ty) {
         "float64" | "int64" => 8,
         "float32" | "int32" | "uint32" => 4,
-        "uint16" => 2,
+        "uint16" | "int16" => 2,
         "uint8" => 1,
         _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
     };
@@ -223,6 +230,7 @@ impl Storage {
             Self::I32(_) => "int32",
             Self::I64(_) => "int64",
             Self::U32(_) => "uint32",
+            Self::I16(_) => "int16",
             Self::U16(_) => "uint16",
             Self::U8(_) => "uint8",
         };
@@ -249,6 +257,7 @@ impl Storage {
                     "int32" => change!($value, $old, I32),
                     "int64" => change!($value, $old, I64),
                     "uint32" => change!($value, $old, U32),
+                    "int16" => change!($value, $old, I16),
                     "uint16" => change!($value, $old, U16),
                     "uint8" => change!($value, $old, U8),
                     _ => unreachable!("validated view type"),
@@ -261,6 +270,7 @@ impl Storage {
             Self::I32(b) => bind!(b, I32),
             Self::I64(b) => bind!(b, I64),
             Self::U32(b) => bind!(b, U32),
+            Self::I16(b) => bind!(b, I16),
             Self::U16(b) => bind!(b, U16),
             Self::U8(b) => bind!(b, U8),
             Self::Annotation => unreachable!(),
@@ -320,6 +330,7 @@ impl Array {
             Storage::I32(b) => b.reshape_records(&self.dims, lanes),
             Storage::I64(b) => b.reshape_records(&self.dims, lanes),
             Storage::U32(b) => b.reshape_records(&self.dims, lanes),
+            Storage::I16(b) => b.reshape_records(&self.dims, lanes),
             Storage::U16(b) => b.reshape_records(&self.dims, lanes),
             Storage::U8(b) => b.reshape_records(&self.dims, lanes),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
@@ -361,6 +372,7 @@ impl Array {
             Storage::I32(b) => b.write(&typed::<i32>(data)?),
             Storage::I64(b) => b.write(&typed::<i64>(data)?),
             Storage::U32(b) => b.write(&typed::<u32>(data)?),
+            Storage::I16(b) => b.write(&typed::<i16>(data)?),
             Storage::U16(b) => b.write(&typed::<u16>(data)?),
             Storage::U8(b) => b.write(&typed::<u8>(data)?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
@@ -402,6 +414,7 @@ impl Array {
             Storage::I32(b) => read!(b),
             Storage::I64(b) => read!(b),
             Storage::U32(b) => read!(b),
+            Storage::I16(b) => read!(b),
             Storage::U16(b) => read!(b),
             Storage::U8(b) => read!(b),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
@@ -479,6 +492,7 @@ impl Array {
             "int32" => allocate!(i32, I32),
             "int64" => allocate!(i64, I64),
             "uint32" => allocate!(u32, U32),
+            "int16" => allocate!(i16, I16),
             "uint16" => allocate!(u16, U16),
             "uint8" => allocate!(u8, U8),
             _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
@@ -680,6 +694,7 @@ impl Array {
             Storage::I32(b) => b.fill(0),
             Storage::I64(b) => b.fill(0),
             Storage::U32(b) => b.fill(0),
+            Storage::I16(b) => b.fill(0),
             Storage::U16(b) => b.fill(0),
             Storage::U8(b) => b.fill(0),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
@@ -694,6 +709,7 @@ impl Array {
             Storage::I32(b) => b.fill(value.extract()?),
             Storage::I64(b) => b.fill(value.extract()?),
             Storage::U32(b) => b.fill(value.extract()?),
+            Storage::I16(b) => b.fill(value.extract()?),
             Storage::U16(b) => b.fill(value.extract()?),
             Storage::U8(b) => b.fill(value.extract()?),
             Storage::Annotation => return Err(value_error("annotation has no array data")),
@@ -836,6 +852,7 @@ fn copy(
         (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I64(d), Storage::I64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U32(d), Storage::U32(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::I16(d), Storage::I16(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U16(d), Storage::U16(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U8(d), Storage::U8(s)) => transfer(d, s, dest_offset, src_offset, n),
         _ => Err(value_error("copy dtype mismatch")),

@@ -91,6 +91,7 @@ impl syn::parse::Parse for Axis {
 fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<Tokens> {
     let double = uses_type(quote!(#f), "f64");
     let wide_integer = uses_type(quote!(#f), "i64");
+    let signed_short = uses_type(quote!(#f), "i16");
     let short = uses_type(quote!(#f), "u16");
     let byte = uses_type(quote!(#f), "u8");
     let mut bindings = 0usize;
@@ -930,11 +931,11 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             }
             &ty
         };
-        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32","u16","u8"].iter().any(|s|t.path.is_ident(s)))
+        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32","u16","i16","u8"].iter().any(|s|t.path.is_ident(s)))
         {
             return Err(Error::new_spanned(
                 scalar,
-                "supported kernel types are f32, f64, i32, i64, u32, u16, u8",
+                "supported kernel types are f32, f64, i32, i64, u32, u16, i16, u8",
             ));
         }
     }
@@ -1127,6 +1128,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let __gpu_logical_shape=__gpu_shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             __gpu_device.require(#double,#bindings)?;
+            if #signed_short && !__gpu_device.supports_i16(){return Err("kernel requires 16-bit signed storage and arithmetic".into());}
             if #short && !__gpu_device.supports_u16(){return Err("kernel requires 16-bit unsigned storage and arithmetic".into());}
             if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}

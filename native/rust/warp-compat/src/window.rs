@@ -223,6 +223,7 @@ impl Window {
                 (Storage::I32(r), Storage::I32(s)) => copy!(r, s),
                 (Storage::I64(r), Storage::I64(s)) => copy!(r, s),
                 (Storage::U32(r), Storage::U32(s)) => copy!(r, s),
+                (Storage::I16(r), Storage::I16(s)) => copy!(r, s),
                 (Storage::U16(r), Storage::U16(s)) => copy!(r, s),
                 (Storage::U8(r), Storage::U8(s)) => copy!(r, s),
                 _ => return Err(value_error("window storage type mismatch")),

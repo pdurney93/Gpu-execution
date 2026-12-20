@@ -15,6 +15,7 @@ pub struct Accelerator {
     pub supports_f64: bool,
     pub supports_i64: bool,
     pub supports_u16: bool,
+    pub supports_i16: bool,
     pub supports_u8: bool,
     pub storage_bindings: usize,
     fp64_check: std::sync::Arc<std::sync::OnceLock<Result<()>>>,
@@ -133,6 +134,9 @@ impl Accelerator {
         let short = client.features().type_usage(ElemType::UInt(UIntKind::U16));
         let supports_u16 =
             short.contains(TypeUsage::Arithmetic) && short.contains(TypeUsage::Buffer);
+        let short = client.features().type_usage(ElemType::Int(IntKind::I16));
+        let supports_i16 =
+            short.contains(TypeUsage::Arithmetic) && short.contains(TypeUsage::Buffer);
         let byte = client.features().type_usage(ElemType::UInt(UIntKind::U8));
         let supports_u8 = byte.contains(TypeUsage::Arithmetic) && byte.contains(TypeUsage::Buffer);
         let fp32 = client
@@ -154,6 +158,7 @@ impl Accelerator {
             supports_f64,
             supports_i64,
             supports_u16,
+            supports_i16,
             supports_u8,
             storage_bindings: usize::MAX,
             fp64_check: Default::default(),

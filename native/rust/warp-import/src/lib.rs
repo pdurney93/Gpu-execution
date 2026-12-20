@@ -384,6 +384,9 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("vec2f"), _) => Ok("vec2f"),
         (Some("vec3f"), _) => Ok("vec3f"),
         (Some("vec4f"), _) => Ok("vec4f"),
+        (Some("vec2s"), _) => Ok("vec2s"),
+        (Some("vec3s"), _) => Ok("vec3s"),
+        (Some("vec4s"), _) => Ok("vec4s"),
         (Some("vec2i"), _) => Ok("vec2i"),
         (Some("vec3i"), _) => Ok("vec3i"),
         (Some("vec4i"), _) => Ok("vec4i"),
@@ -393,10 +396,11 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("int64"), _) => Ok("i64"),
         (Some("bool"), _) | (_, Some("bool")) => Ok("bool"),
         (Some("uint32"), _) => Ok("u32"),
+        (Some("int16"),_)=>Ok("i16"),
         (Some("uint16"),_)=>Ok("u16"),
         (Some("uint8"), _) => Ok("u8"),
         _ => Err(
-            "use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16 or wp.uint32".into(),
+            "use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32".into(),
         ),
     }
 }

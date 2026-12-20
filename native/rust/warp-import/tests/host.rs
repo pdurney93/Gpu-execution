@@ -27,6 +27,16 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
+@wp.kernel
+def short_vectors(left:wp.array(dtype=wp.int16),right:wp.array(dtype=wp.int32),out:wp.array2d(dtype=wp.vec2s)):
+    i=wp.tid()
+    out[i,0]=wp.vec2s(left[i],wp.int16(right[i]))
+    out[i,1]=wp.vec2s(wp.int16(i-5),wp.int16(i+12))
+@wp.kernel
+def expand_shorts(source:wp.array2d(dtype=wp.vec2s),out:wp.array(dtype=wp.int32)):
+    i=wp.tid()
+    row=source[i,0]
+    out[i]=int(row[0])-int(row[1])
 @wp.func
 def component_for(record:wp.vec3d,axis:int):
     return record[axis]
@@ -1132,6 +1142,25 @@ np.testing.assert_array_equal(values_for_return.numpy(),[41,39,83,79,91,95,79,79
 tuple_answers=wp.zeros(9,dtype=wp.float64)
 wp.launch(read_pair,9,inputs=[keys_for_return,tuple_answers])
 np.testing.assert_array_equal(tuple_answers.numpy(),[11,13,15,-3,-3,-3,-3,-3,-3])
+if wp.get_device().supports_int16:
+    negatives=np.array([-32768,-199,-1,0,1,256,32767],np.int16)
+    first_short=wp.array(negatives,dtype=wp.int16)
+    rhs_short=wp.array(negatives[::-1].astype(np.int32),dtype=wp.int32)
+    lanes_short=wp.zeros((7,2),dtype=wp.vec2s)
+    expanded_short=wp.zeros(7,dtype=wp.int32)
+    wp.launch(short_vectors,7,inputs=[first_short,rhs_short,lanes_short])
+    wp.launch(expand_shorts,7,inputs=[lanes_short,expanded_short])
+    np.testing.assert_array_equal(lanes_short.numpy()[:,0],np.column_stack((negatives,negatives[::-1])))
+    np.testing.assert_array_equal(lanes_short.numpy()[:,1],np.column_stack((np.arange(7)-5,np.arange(7)+12)))
+    np.testing.assert_array_equal(expanded_short.numpy(),negatives.astype(np.int32)-negatives[::-1])
+    assert lanes_short.strides==(8,4) and lanes_short.numpy().dtype==np.int16
+else:
+    try:
+        wp.zeros((2,3),dtype=wp.vec2s)
+    except ValueError as failed:
+        assert "16-bit" in str(failed)
+    else:
+        raise AssertionError("unsupported signed 16-bit storage accepted")
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

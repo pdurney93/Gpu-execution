@@ -1262,3 +1262,20 @@ Of the 46 kernels in the nonlinear column traces, 38 now translate in
 standard mode. Ten related modules build 70 out of 102 definitions
 together for Rust CPU and software Vulkan. The full solve still stops
 at boundary selection. These build counts exclude numerical validation.
+
+### Signed short records and isolated nonlinear stages
+
+The extension now handles int16 arrays and vec2s, vec3s and vec4s
+records, including strided copies and typed views. The backend checks
+signed 16-bit buffer and arithmetic support independently. Seven pairs
+from −32768 to 32767 matched Warp CPU exactly on both backends after
+packing, widening and subtracting. Both Rust CPU preconditioner freeze
+replays now import successfully and match every captured array.
+
+Eight other isolated first launches from the original column tests
+compared every buffer before and after a converted call. CPU matched
+exactly. On Mesa the five residual and Jacobian-vector outputs matched
+exactly and the largest absolute material-stage difference was
+5.684342e−14, within rtol 1e−13 and atol 1e−14. These were isolated
+replays of original inputs, with no replacement of an intermediate
+calculation inside a converted solve.

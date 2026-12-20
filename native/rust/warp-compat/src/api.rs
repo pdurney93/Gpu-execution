@@ -117,7 +117,8 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
                 }
             }
             for label in [
-                "float32", "float64", "int32", "int64", "uint8", "uint16", "uint32", "bool",
+                "float32", "float64", "int32", "int64", "uint8", "uint16", "int16", "uint32",
+                "bool",
             ] {
                 if kind.is(&warp.getattr(label)?) {
                     factory = Some(kind.clone());
@@ -528,7 +529,12 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add(name, np.getattr(name)?)?;
     }
     // Register a canonical descriptor for each supported vector type.
-    for (suffix, dtype) in [("f", "float32"), ("d", "float64"), ("i", "int32")] {
+    for (suffix, dtype) in [
+        ("f", "float32"),
+        ("d", "float64"),
+        ("i", "int32"),
+        ("s", "int16"),
+    ] {
         for width in 2..=4 {
             let name = format!("vec{width}{suffix}");
             m.add(
