@@ -60,6 +60,18 @@ fn exercise(d: &Device) -> Result<()> {
         assert_eq!(stats.h2d_bytes, 72);
         assert_eq!(stats.d2h_bytes, (1033 + 5) * 8 + 4);
     }
+    if d.supports_i64() {
+        let mut wide = d.empty::<i64>(33)?;
+        let initial = 1_i64 << 35;
+        wide.fill(initial)?;
+        let mut mirror = d.zeros(33)?;
+        mirror.copy_from(&wide, 0, 0, 33)?;
+        let mut total = d.upload(&[-1_i64])?;
+        mirror.reduce_into(&mut total, Reduce::Sum)?;
+        assert_eq!(total.read()?, [33 * initial - 1]);
+    } else {
+        assert!(d.empty::<i64>(1).is_err());
+    }
     d.synchronize()?;
     Ok(())
 }

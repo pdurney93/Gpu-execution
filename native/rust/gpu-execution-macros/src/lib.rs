@@ -30,12 +30,12 @@ pub fn kernel(attr: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-fn uses_f64(tokens: Tokens) -> bool {
+fn uses_type(tokens: Tokens, scalar: &str) -> bool {
     for token in tokens {
         match token {
-            proc_macro2::TokenTree::Ident(i) if i == "f64" => return true,
-            proc_macro2::TokenTree::Literal(l) if l.to_string().ends_with("f64") => return true,
-            proc_macro2::TokenTree::Group(g) if uses_f64(g.stream()) => return true,
+            proc_macro2::TokenTree::Ident(i) if i == scalar => return true,
+            proc_macro2::TokenTree::Literal(l) if l.to_string().ends_with(scalar) => return true,
+            proc_macro2::TokenTree::Group(g) if uses_type(g.stream(), scalar) => return true,
             _ => {}
         }
     }
@@ -67,7 +67,8 @@ impl syn::parse::Parse for Axis {
     }
 }
 fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
-    let double = uses_f64(quote!(#f));
+    let double = uses_type(quote!(#f), "f64");
+    let wide_integer = uses_type(quote!(#f), "i64");
     let mut bindings = 0usize;
     let ItemFn {
         attrs,
@@ -298,11 +299,11 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             gpu.push(value);
             &ty
         };
-        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","u32"].iter().any(|s|t.path.is_ident(s)))
+        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32"].iter().any(|s|t.path.is_ident(s)))
         {
             return Err(Error::new_spanned(
                 scalar,
-                "supported kernel types are f32, f64, i32, u32",
+                "supported kernel types are f32, f64, i32, i64, u32",
             ));
         }
     }
@@ -365,6 +366,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             __gpu_device.require(#double,#bindings)?;
+            if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
             #(#checks)*
             #(#invalidate)*
             #accel

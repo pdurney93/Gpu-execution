@@ -14,6 +14,15 @@ pub(super) fn declaration(f: &ast::StmtFunctionDef) -> Option<&ast::ExprCall> {
     Some(d)
 }
 
+fn cuda_guard(line: &str) -> bool {
+    if matches!(line, "#ifdef __CUDA_ARCH__" | "#if defined(__CUDA_ARCH__)") {
+        return true;
+    }
+    if let Some(version) = line.strip_prefix("#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= ") {
+        return version.parse::<u32>().is_ok();
+    }
+    false
+}
 fn host_return(text: &str) -> Option<&str> {
     if text.contains(['\\', '\r']) || text.contains("/*") || text.contains("*/") {
         return None;
@@ -26,7 +35,7 @@ fn host_return(text: &str) -> Option<&str> {
     for line in text.lines().map(str::trim) {
         match line {
             "" => continue,
-            "#ifdef __CUDA_ARCH__" if !seen && result.is_none() => {
+            guard if cuda_guard(guard) && !seen && result.is_none() => {
                 seen = true;
                 cuda = true;
             }
@@ -82,9 +91,13 @@ pub(super) fn lower(
             }
         }
     }
-    if let [(arg, t)] = inputs {
-        if value == f.args.args[0].def.arg.as_str() && ty == *t && vector(ty).is_none() {
-            return Ok((arg.clone(), ty));
+    for (i, (_, t)) in inputs.iter().enumerate() {
+        if value == f.args.args[i].def.arg.as_str() && ty == *t && vector(ty).is_none() {
+            let mut code = String::new();
+            for (index, (arg, _)) in inputs.iter().enumerate() {
+                code.push_str(&format!("let intrinsic_{index}={arg};"));
+            }
+            return Ok((format!("{{{code}intrinsic_{i}}}"), ty));
         }
     }
     Err(unsupported)

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{Result, Target, LANES};
-use cubecl::{bytes::Bytes, features::TypeUsage, ir::FloatKind, prelude::*, server::Handle};
+use cubecl::{
+    bytes::Bytes,
+    features::TypeUsage,
+    ir::{FloatKind, IntKind},
+    prelude::*,
+    server::Handle,
+};
 #[derive(Clone)]
 pub struct Accelerator {
     pub client: Client,
     pub max_len: usize,
     pub driver: Option<String>,
     pub supports_f64: bool,
+    pub supports_i64: bool,
     pub storage_bindings: usize,
     fp64_check: std::sync::Arc<std::sync::OnceLock<Result<()>>>,
 }
@@ -106,6 +113,7 @@ impl Accelerator {
         selected.max_len = selected.max_len.min((bound / 8) as usize);
         selected.storage_bindings = limits.max_storage_buffers_per_shader_stage as usize;
         selected.supports_f64 &= adapter.shader_float64;
+        selected.supports_i64 &= adapter.shader_int64;
         Ok(selected)
     }
 
@@ -117,6 +125,9 @@ impl Accelerator {
         let name = &props.identity.name;
         let supports_f64 =
             usage.contains(TypeUsage::Arithmetic) && usage.contains(TypeUsage::Buffer);
+        let integer = client.features().type_usage(ElemType::Int(IntKind::I64));
+        let supports_i64 =
+            integer.contains(TypeUsage::Arithmetic) && integer.contains(TypeUsage::Buffer);
         let fp32 = client
             .features()
             .type_usage(ElemType::Float(FloatKind::F32));
@@ -134,6 +145,7 @@ impl Accelerator {
             max_len,
             driver,
             supports_f64,
+            supports_i64,
             storage_bindings: usize::MAX,
             fp64_check: Default::default(),
         })

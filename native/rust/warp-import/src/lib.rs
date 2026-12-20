@@ -245,8 +245,10 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("float64"), _) => Ok("f64"),
         (Some("float32"), _) | (_, Some("float")) => Ok("f32"),
         (Some("int32"), _) | (_, Some("int")) => Ok("i32"),
+        (Some("int64"), _) => Ok("i64"),
+        (Some("bool"), _) | (_, Some("bool")) => Ok("bool"),
         (Some("uint32"), _) => Ok("u32"),
-        _ => Err("use explicit wp.float64, wp.float32, wp.int32 or wp.uint32".into()),
+        _ => Err("use explicit wp.float64, wp.float32, wp.int32, wp.int64 or wp.uint32".into()),
     }
 }
 
@@ -319,6 +321,7 @@ struct Compiler<'a> {
     tile_width: Option<String>,
     tile_outputs: HashSet<String>,
     positive: HashSet<String>,
+    clamped: HashMap<String, usize>,
     ones: HashSet<String>,
     tables: HashMap<String, rows::Table>,
     fixed: HashMap<String, usize>,
@@ -482,6 +485,15 @@ impl Compiler<'_> {
         for (i, id) in self.indices.iter().enumerate() {
             signature.push(format!("#[extent({i})] len_{i}: i32"));
             body.push_str(&format!("let v_{id} = tid_{i} as i32;\n"));
+        }
+        for arg in &mut arguments {
+            if arg.ty == "bool" {
+                if arg.array {
+                    return Err("packed bool array storage is unsupported".into());
+                }
+                body.push_str(&format!("let v_{0}=v_{0}!=0i32;\n", arg.name));
+                arg.ty = "i32";
+            }
         }
         if let Some(alias) = self.optional_rows(stmts) {
             body.push_str(&alias);
@@ -787,6 +799,8 @@ impl Compiler<'_> {
                         }
                         statement.push_str(&format!(" else {{\n{no}}}"));
                     }
+                    // Branch-local range proofs do not apply at a join.
+                    self.clamped.clear();
                     statement
                 }
                 Stmt::For(f) => self.range(f)?,

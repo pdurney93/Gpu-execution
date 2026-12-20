@@ -34,6 +34,7 @@ pub struct VulkanAdapter {
     pub device_id: u32,
     pub kind: WgpuDeviceKind,
     pub shader_float64: bool,
+    pub shader_int64: bool,
 }
 
 impl VulkanAdapter {
@@ -134,6 +135,7 @@ pub fn vulkan_adapters() -> Vec<VulkanAdapter> {
             vendor_id: info.vendor,
             device_id: info.device,
             kind,
+            shader_int64: adapter.features().contains(Features::SHADER_INT64),
             shader_float64: adapter.features().contains(Features::SHADER_F64),
         });
     }

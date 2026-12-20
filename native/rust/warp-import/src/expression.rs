@@ -2,6 +2,17 @@
 use super::*;
 use ast::{BoolOp, CmpOp, Operator as Op, UnaryOp};
 
+// A compile-time selector can mix an immediate with an expanded device
+// value. Assign through one typed register so CubeCL need not unify them.
+fn conditional(cond: &str, yes: &str, no: &str, ty: Ty) -> String {
+    let initial = if ty == "bool" {
+        "false".to_string()
+    } else {
+        format!("0{ty}")
+    };
+    format!("{{let mut selected={initial};if {cond} {{selected={yes};}} else {{selected={no};}} selected}}")
+}
+
 fn operator(op: Op, ty: Ty) -> Result<&'static str> {
     if ty == "bool" {
         return Err("boolean arithmetic is unsupported".into());
@@ -12,11 +23,11 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
         Op::Mult => Ok("*"),
         Op::Div => Ok("/"),
         // Warp native integer floordiv uses C truncation, including for negatives.
-        Op::FloorDiv if matches!(ty, "i32" | "u32") => Ok("/"),
-        Op::Mod if matches!(ty, "i32" | "u32") => Ok("%"),
-        Op::BitAnd if matches!(ty, "i32" | "u32") => Ok("&"),
-        Op::BitOr if matches!(ty, "i32" | "u32") => Ok("|"),
-        Op::BitXor if matches!(ty, "i32" | "u32") => Ok("^"),
+        Op::FloorDiv if matches!(ty, "i32" | "i64" | "u32") => Ok("/"),
+        Op::Mod if matches!(ty, "i32" | "i64" | "u32") => Ok("%"),
+        Op::BitAnd if matches!(ty, "i32" | "i64" | "u32") => Ok("&"),
+        Op::BitOr if matches!(ty, "i32" | "i64" | "u32") => Ok("|"),
+        Op::BitXor if matches!(ty, "i32" | "i64" | "u32") => Ok("^"),
         _ => Err("unsupported arithmetic operator or integer division".into()),
     }
 }
@@ -57,6 +68,20 @@ impl Compiler<'_> {
             && !self.declarations.contains_key(key)
         {
             self.ones.insert(key.to_owned());
+        }
+        self.clamped.remove(key);
+        if op.is_none() && ty == "i32" && !self.locals.contains_key(key) {
+            if let Expr::Call(clamp) = value {
+                if warp(&clamp.func) == Some("clamp") {
+                    if let [_, low, high] = clamp.args.as_slice() {
+                        if let (Some(0), Some(max)) =
+                            (self.constant_index(low), self.constant_index(high))
+                        {
+                            self.clamped.insert(key.into(), max);
+                        }
+                    }
+                }
+            }
         }
         self.track_linear_index(key, value)?;
         self.upper_bounds.remove(key);
@@ -105,6 +130,22 @@ impl Compiler<'_> {
             }
             Ok(format!("v_{key} = {rhs};"))
         }
+    }
+
+    pub(super) fn constant_index(&self, e: &Expr) -> Option<usize> {
+        let k = match e {
+            Expr::Constant(lit) => {
+                let Constant::Int(i) = &lit.value else {
+                    return None;
+                };
+                i.to_string().parse::<i32>().ok()?
+            }
+            Expr::Name(n) if !self.locals.contains_key(n.id.as_str()) => {
+                *self.constants.get(n.id.as_str())?
+            }
+            _ => return None,
+        };
+        usize::try_from(k).ok()
     }
 
     fn subscript(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
@@ -202,27 +243,25 @@ impl Compiler<'_> {
             }
         }
         if self.ranks[name] == 1 {
-            if let Expr::Constant(v) = s.slice.as_ref() {
-                if let Constant::Int(lit) = &v.value {
-                    let slot = lit
-                        .to_string()
-                        .parse::<i32>()
-                        .map_err(|_| "invalid constant index")?;
-                    if slot < 0 {
-                        return Err("negative array index".into());
-                    }
-                    self.slots
-                        .entry(name.into())
-                        .or_default()
-                        .insert(slot as usize);
-                    if write {
-                        self.single = true;
+            if let Some(slot) = self.constant_index(&s.slice) {
+                self.slots.entry(name.into()).or_default().insert(slot);
+                if write {
+                    self.single = true;
+                    self.constant_writes.insert(name.into());
+                    self.writes.insert(name.into());
+                } else if slot == 0 {
+                    self.uniform.insert(name.into());
+                }
+                return Ok((format!("v_{name}[{slot}usize]"), ty));
+            }
+            if write && self.single {
+                if let Some(var) = ident(&s.slice) {
+                    if let Some(max) = self.clamped.get(var) {
+                        self.slots.entry(name.into()).or_default().insert(*max);
                         self.constant_writes.insert(name.into());
                         self.writes.insert(name.into());
-                    } else if slot == 0 {
-                        self.uniform.insert(name.into());
+                        return Ok((format!("v_{name}[v_{var} as usize]"), ty));
                     }
-                    return Ok((format!("v_{name}[{slot}usize]"), ty));
                 }
             }
         }
@@ -347,7 +386,7 @@ impl Compiler<'_> {
             Expr::UnaryOp(u) => {
                 let (arg, t) = self.expr(&u.operand)?;
                 match u.op {
-                    UnaryOp::USub if matches!(t, "f32" | "f64" | "i32") => {
+                    UnaryOp::USub if matches!(t, "f32" | "f64" | "i32" | "i64") => {
                         Ok((format!("(-{arg})"), t))
                     }
                     UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), t)),
@@ -422,7 +461,7 @@ impl Compiler<'_> {
                 if t != "bool" || a != b {
                     return Err("conditional expression has incompatible types".into());
                 }
-                Ok((format!("(if {cond} {{{left}}} else {{{right}}})"), a))
+                Ok((conditional(&cond, &left, &right, a), a))
             }
             Expr::Call(c) if c.keywords.is_empty() => {
                 if let Expr::Call(type_call) = c.func.as_ref() {
@@ -462,8 +501,11 @@ impl Compiler<'_> {
                         }
                     }
                     let (arg, ty) = self.expr(value)?;
-                    if ty == "bool" {
-                        return Err("boolean casts are unsupported".into());
+                    if t == "bool" && ty != "bool" {
+                        return Ok((format!("({arg} != 0{ty})"), t));
+                    }
+                    if ty == "bool" && t != "bool" {
+                        return Ok((format!("(if {arg} {{1{t}}} else {{0{t}}})"), t));
                     }
                     return Ok((
                         if t == ty {
@@ -490,7 +532,7 @@ impl Compiler<'_> {
                         if selector == "select" {
                             std::mem::swap(&mut x, &mut y);
                         }
-                        Ok((format!("(if {cond} {{{x}}} else {{{y}}})"), t))
+                        Ok((conditional(&cond, &x, &y, t), t))
                     }
                     (Some("clamp"), [x, lo, hi]) => {
                         let (v, t) = self.expr(x)?;

@@ -384,6 +384,13 @@ launch(swe.begin_step,1,ctrl,hydrograph,rates,4)
 depths=wp.zeros(ns,dtype=wp.vec2d,device=dev)
 src=[q,live,rain,mult,infil,first,decay,conductivity,soil]
 launch(bounds.source_depth_intervals,ns,*src,ctrl,depths)
+other_ctrl=data(control.copy())
+launch(swe.begin_step,1,other_ctrl,hydrograph,rates,4)
+launch(bounds.reduce_trace_cfl,ns,q,live,depths,zeros(ns),data(types_x,wp.int32),data(types_y,wp.int32),
+       data(np.full(bx,.3)),data(np.full(by,.5)),sx,sy,other_ctrl,wp.float64(1.),wp.float64(1.5),wp.float64(9.81),
+       wp.float64(1.e-8),wp.float64(.4),0,2,wp.empty(0,dtype=wp.vec3d,device=dev))
+assert 0.<other_ctrl.numpy()[2]<.375
+output["trace_control"]=other_ctrl.numpy().copy()
 launch(swe.cfl_reduce,ns,q,live,rain,mult,zeros(ns),data(types_x,wp.int32),data(types_y,wp.int32),
        data(np.full(bx,.3)),data(np.full(by,.5)),sx,ctrl,wp.float64(1.),wp.float64(1.5),wp.float64(9.81),
        wp.float64(1.e-8),wp.float64(.4),0,0,wp.empty(0,dtype=wp.vec3d,device=dev))
@@ -400,6 +407,31 @@ for label,field in [("source_depths",depths),("source_soil",soil),("source_water
     output[label]=field.numpy().copy()
 net_change=q.numpy()[:,0]-water[:,0]+soil.numpy()-original_soil-added.numpy()
 assert max(abs(net_change))<1.e-14 and min(q.numpy()[:,0])>=0.
+# Keep a 64-bit counter above the range of either 32-bit integer type.
+initial_hist=np.full(64,2**34,dtype=np.int64)
+hist=data(initial_hist.copy(),wp.int64)
+condition=wp.zeros(1,dtype=wp.int32,device=dev)
+launch(swe.finish_step,1,ctrl,condition,hist,wp.float64(1.e-8))
+assert int((hist.numpy()-initial_hist).sum())==1
+output["first_step"]=ctrl.numpy().copy()
+output["first_hist"]=hist.numpy().copy()
+output["first_condition"]=condition.numpy().copy()
+for name,step_size in [("accept",.125),("reject",.375)]:
+    trial=control.copy()
+    trial[2]=step_size
+    trial[17]=.25
+    forecast=data([step_size])
+    proposed=data(trial.copy())
+    launch(second.predictor,1,proposed,forecast)
+    output["prediction"+name]=proposed.numpy().copy()
+    proposed=data(trial.copy())
+    launch(second.finish,1,proposed,forecast,condition,hist,1)
+    output["trial"+name]=proposed.numpy().copy()
+    output["next"+name]=forecast.numpy().copy()
+    output["cond"+name]=condition.numpy().copy()
+    output["hist"+name]=hist.numpy().copy()
+    assert int((hist.numpy()-initial_hist).sum())==2
+    assert proposed.numpy()[0]==trial[0]+(step_size if name=="accept" else 0.)
 # Recession after the last forcing node must not keep adding rain.
 control[0]=2.125
 late=data(control)

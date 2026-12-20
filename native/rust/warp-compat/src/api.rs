@@ -287,6 +287,7 @@ fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
         item.set_item("driver", &a.driver)?;
         item.set_item("shader_float32", true)?;
         item.set_item("shader_float64", a.shader_float64)?;
+        item.set_item("shader_int64", a.shader_int64)?;
         item.set_item("memory_budget_bytes", py.None())?;
         let limits = a.limits;
         macro_rules! limits {

@@ -287,6 +287,7 @@ mod accelerated {
     }
     device_ops!(f64, fill_f64, copy_f64);
     device_ops!(f32, fill_f32, copy_f32);
+    device_ops!(i64, fill_i64, copy_i64);
     device_ops!(i32, fill_i32, copy_i32);
     device_ops!(u32, fill_u32, copy_u32);
 }

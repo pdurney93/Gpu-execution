@@ -73,6 +73,7 @@ macro_rules! impl_reduce {
 // The fourth mode is unreachable for floats, rejected before dispatch.
 impl_reduce!(f64,blocks_f64,false,+=);
 impl_reduce!(f32,blocks_f32,false,+=);
+impl_reduce!(i64,blocks_i64,true,|=);
 impl_reduce!(i32,blocks_i32,true,|=);
 impl_reduce!(u32,blocks_u32,true,|=);
 

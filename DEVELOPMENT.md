@@ -395,3 +395,20 @@ the original FloodWarp forcing clock, FV1 source intervals, CFL, combined
 rainfall and infiltration, draining factor, FV2 directional bound and
 trial validation matched exactly on both backends. The input includes
 dry and inactive cells, stage boundaries and a post-storm recession step.
+
+## Finishing flood timesteps
+
+After `96bd97f`, signed 64-bit buffers, scalar arguments, reductions,
+strides and NumPy transfers gained independent capability checks.
+Single-invocation kernels can update an integer bin whose bounds follow
+from a literal clamp. The launcher checks the full bin span. Boolean casts
+and mixed literal/device conditional operands now use explicit types.
+A version-gated CUDA intrinsic may return one explicitly named scalar
+argument on the host, including in a multi-argument declaration.
+
+FP64 trace-based CFL, both timestep finalizers, and the FV2 predictor
+ran against Warp 1.17 CPU. Both converted targets passed 21 field
+comparisons, including counters above 2^34, a rejected trial with no
+time advance and an accepted trial. The standalone memory test validates
+a two-level signed 64-bit reduction after a fill and device copy. This
+does not remove the current 32-bit limit on addressable buffer bytes.

@@ -86,7 +86,7 @@ impl Compiler<'_> {
             }
             rhs = format!("(-{rhs})");
         }
-        if op == "BitOr" && !matches!(ty, "i32" | "u32") {
+        if op == "BitOr" && !matches!(ty, "i32" | "i64" | "u32") {
             return Err("atomic_or requires an integer array".into());
         }
         if self.arrays[id] != ty {
