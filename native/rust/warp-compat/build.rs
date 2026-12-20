@@ -10,6 +10,7 @@ fn main() {
     use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
     println!("cargo:rerun-if-env-changed=WARP_SOURCES");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
+    println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
     if let Some(path) = env::var_os("WARP_SOURCES") {
@@ -21,9 +22,13 @@ fn main() {
                 if !(text.contains("wp.kernel") || text.contains("warp.kernel")) {
                     continue;
                 }
-                let entries =
-                    warp_import::audit_path(&path, &text, env::var("WARP_FLOAT").ok().as_deref())
-                        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                let entries = warp_import::audit_path_with_roots(
+                    &path,
+                    &text,
+                    env::var("WARP_FLOAT").ok().as_deref(),
+                    env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
+                )
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 for dep in entries.dependencies {
                     println!("cargo:rerun-if-changed={}", dep.path.display());
                 }

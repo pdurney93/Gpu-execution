@@ -167,6 +167,12 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                         return Err("invalid vector array length".into());
                     }
                 });
+                if let Some(rows) = packed {
+                    let unique = mutability.is_some();
+                    checks.push(quote! {
+                        #rows.validate_indices(__gpu_device,__gpu_n,#ident.len()/#width,#unique)?;
+                    });
+                }
             } else if let Some(Axis {
                 buffer,
                 rank,

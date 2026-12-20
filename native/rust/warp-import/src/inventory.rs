@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Static inventory. Absence of execution evidence is unknown, never a pass.
+use super::audit_path;
 use rustpython_parser::{
     ast::{self, Expr, Ranged, Stmt, Visitor},
     Parse,
@@ -11,7 +12,7 @@ use std::{
     path::Path,
     process::Command,
 };
-use warp_import::{audit_path, sources, Result};
+use warp_import::{sources, Result};
 
 type Counts = BTreeMap<String, usize>;
 fn add(map: &mut Counts, key: &str) {
@@ -437,7 +438,15 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
     let summary = json!({"counts":inv.counts,"compiled":compiled,"executed":null,"validated":null,"file_or_build_errors":inv.issues.len()});
     let package = root.canonicalize().map_err(err)?;
     let package = package.file_name().and_then(std::ffi::OsStr::to_str);
-    let data = json!({"schema":2,"package":package,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
+    let mut packages = Vec::new();
+    if let Some(roots) = env::var_os("WARP_IMPORT_ROOTS") {
+        for root in env::split_paths(&roots) {
+            if let Some(name) = root.file_name() {
+                packages.push(name.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let data = json!({"schema":2,"package":package,"import_roots":packages,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

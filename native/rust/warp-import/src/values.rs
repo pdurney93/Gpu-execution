@@ -515,6 +515,8 @@ impl Compiler<'_> {
             && (ident(slice) == Some(&self.indices[0]) || is_tid(slice))
         {
             self.direct.insert(name.into());
+        } else if (write || self.packed.contains_key(name)) && self.use_rows(name, slice)? {
+            self.indexed.insert(name.into());
         } else if write && expression::zero(slice) {
             self.single = true;
             self.direct.insert(name.into());

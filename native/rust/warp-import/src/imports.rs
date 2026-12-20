@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Resolve direct, static imports in the containing source package. Never
+//! Resolve direct imports in the source package or explicitly named packages. Never
 //! follow sys.path, import hooks, wildcard imports or symlinks out of it.
 use super::*;
 use std::{
@@ -68,8 +68,51 @@ fn path_from(root: &Path, dir: &Path, module: &str, level: usize) -> Option<Path
     Some(file)
 }
 
+fn package_roots(roots: Option<&str>) -> Result<BTreeMap<String, PathBuf>> {
+    let mut packages = BTreeMap::new();
+    if let Some(paths) = roots {
+        for supplied in std::env::split_paths(paths) {
+            if !supplied.is_absolute() || !supplied.join("__init__.py").is_file() {
+                return Err(
+                    "WARP_IMPORT_ROOTS expects absolute package directories with __init__.py"
+                        .into(),
+                );
+            }
+            let path = supplied.canonicalize().map_err(io_error)?;
+            let name = path
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .ok_or("invalid package name")?;
+            if packages.insert(name.to_string(), path).is_some() {
+                return Err("ambiguous package name in WARP_IMPORT_ROOTS".into());
+            }
+        }
+    }
+    Ok(packages)
+}
+
+fn package_for<'a>(
+    packages: &'a BTreeMap<String, PathBuf>,
+    here: &'a Path,
+    module: &str,
+    level: usize,
+) -> Result<&'a Path> {
+    if level == 0 {
+        if let Some(package) = module.split('.').next() {
+            if let Some(selected) = packages.get(package) {
+                if here.file_name() == selected.file_name() && here != selected {
+                    return Err(format!("cannot shadow the current package {package}"));
+                }
+                return Ok(selected);
+            }
+        }
+    }
+    Ok(here)
+}
+
 impl Imports {
-    pub fn read(path: &Path, body: &[Stmt]) -> Result<Self> {
+    pub fn read(path: &Path, body: &[Stmt], roots: Option<&str>) -> Result<Self> {
+        let packages = package_roots(roots)?;
         let file = path.canonicalize().map_err(io_error)?;
         let dir = file.parent().ok_or("source has no directory")?;
         let mut root = dir;
@@ -94,6 +137,7 @@ impl Imports {
                         Some(m) => m.as_str(),
                         None => "",
                     };
+                    let root = package_for(&packages, root, module, level)?;
                     let Some(base) = path_from(root, dir, module, level) else {
                         continue;
                     };
@@ -120,6 +164,7 @@ impl Imports {
                             continue;
                         }
                         let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        let root = package_for(&packages, root, key, 0)?;
                         if let Some(base) = path_from(root, dir, key, 0) {
                             if let Some(p) = local(root, base) {
                                 pending.entry(p).or_default().push((None, alias));

@@ -41,6 +41,11 @@ impl Compiler<'_> {
         } else if let Some(key) = ident(target) {
             self.products_from.remove(key);
         }
+        for item in items(target) {
+            if let Some(name) = ident(item) {
+                self.row_aliases.remove(name);
+            }
+        }
         let component = matches!(target,Expr::Subscript(s) if matches!(ident(&s.value),Some(id) if self.products.contains_key(id)));
         if self.pure && !component && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
             return Err("returning helpers cannot write arrays".into());
@@ -76,6 +81,16 @@ impl Compiler<'_> {
             && !self.declarations.contains_key(key)
         {
             self.ones.insert(key.to_owned());
+        }
+        if ty == "i32"
+            && op.is_none()
+            && self.loop_depth == 0
+            && !self.declarations.contains_key(key)
+            && !self.locals.contains_key(key)
+        {
+            if let Some(rows) = self.row_source(value) {
+                self.row_aliases.insert(key.into(), rows);
+            }
         }
         self.clamped.remove(key);
         if op.is_none() && ty == "i32" && !self.locals.contains_key(key) {
@@ -211,6 +226,17 @@ impl Compiler<'_> {
             }
         }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
+            if (write || self.packed.contains_key(name))
+                && ident(&s.slice).is_some()
+                && self.use_rows(name, &s.slice)?
+            {
+                let (index, _) = self.expr(&s.slice)?;
+                self.indexed.insert(name.into());
+                if write {
+                    self.writes.insert(name.into());
+                }
+                return Ok((format!("v_{name}[({index}) as usize]"), ty));
+            }
             if let Expr::Subscript(map) = s.slice.as_ref() {
                 let row_key = self.reference(&map.value).unwrap_or_default();
                 let rows = row_key.as_str();
@@ -340,6 +366,11 @@ impl Compiler<'_> {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }
             Expr::Attribute(_) => {
+                match warp(e) {
+                    Some("inf") => return Ok(("f32::INFINITY".into(), "f32")),
+                    Some("nan") => return Ok(("f32::NAN".into(), "f32")),
+                    _ => {}
+                }
                 if let Some(name) = qualified(e) {
                     if let Some(k) = self.constants.get(&name) {
                         return Ok((format!("{k}i32"), "i32"));

@@ -797,10 +797,11 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
     };
     if !current {
         let mut registry = Registry::new();
-        let linked = warp_import::audit_path(
+        let linked = warp_import::audit_path_with_roots(
             std::path::Path::new(&path),
             &source,
             option_env!("WARP_FLOAT"),
+            option_env!("WARP_IMPORT_ROOTS"),
         )?;
         for f in linked.findings {
             let status = match f.result {

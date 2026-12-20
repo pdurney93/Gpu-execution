@@ -35,6 +35,41 @@ fn condition(e: &Expr) -> Option<&str> {
 }
 
 impl Compiler<'_> {
+    // A local bound once to rows[tid] preserves the same injectivity
+    // requirement as the inline expression. Never infer this from a name.
+    pub(super) fn row_source(&self, expr: &Expr) -> Option<String> {
+        let [index] = self.indices.as_slice() else {
+            return None;
+        };
+        if let Some(key) = ident(expr) {
+            if self.locals.get(key) == Some(&"i32") {
+                return self.row_aliases.get(key).cloned();
+            }
+        }
+        let Expr::Subscript(s) = expr else {
+            return None;
+        };
+        let rows = self.reference(&s.value)?;
+        if self.ranks.get(&rows) == Some(&1)
+            && self.arrays.get(&rows) == Some(&"i32")
+            && !self.vectors.contains_key(&rows)
+            && (ident(&s.slice) == Some(index) || is_tid(&s.slice))
+        {
+            return Some(rows);
+        }
+        None
+    }
+    pub(super) fn use_rows(&mut self, name: &str, index: &Expr) -> Result<bool> {
+        let Some(rows) = self.row_source(index) else {
+            return Ok(false);
+        };
+        if let Some(previous) = self.packed.insert(name.into(), rows.clone()) {
+            if previous != rows {
+                return Err("multiple row maps for one array".into());
+            }
+        }
+        Ok(true)
+    }
     pub(super) fn optional_rows(&mut self, stmts: &[Stmt]) -> Option<String> {
         let [Stmt::Assign(index), Stmt::If(guard), ..] = stmts else {
             return None;

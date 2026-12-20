@@ -381,6 +381,9 @@ impl<'a> Compiler<'a> {
                     } else {
                         &call.keywords[i - call.args.len()].value
                     };
+                    if let Some(rows) = self.row_source(actual) {
+                        inner.row_aliases.insert(key.into(), rows);
+                    }
                     if let Some(id) = ident(actual) {
                         if let Some(bound) = self.fixed.get(id) {
                             inner.fixed.insert(key.into(), *bound);

@@ -3,7 +3,15 @@
 mod evidence;
 mod inventory;
 use std::{env, fs, path::Path, process::Command};
-use warp_import::{audit_path, select, sources, Result};
+use warp_import::{select, sources, Result};
+fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp_import::Audit> {
+    warp_import::audit_path_with_roots(
+        path,
+        source,
+        precision,
+        env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
+    )
+}
 
 const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
 

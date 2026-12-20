@@ -512,3 +512,20 @@ lavapipe was at most 2.78e-17 across these four runs. The largest
 absolute water residual was 7.11e-15 m³ or less. The comparisons include
 timestep counts, histograms and summary statistics, cumulative face
 volumes, peak depths, soil and the full final conservative state.
+
+## Cross-package wells and row maps
+
+At `9a5ad24`, the CPU inventory compiled 274 DarcyWarp, 165 RichardsWarp,
+217 FloodWarp and 12 SHANZ kernels (668 of 1,388). The new optional
+`WARP_IMPORT_ROOTS` search list takes absolute package directories.
+Build and decoration resolve the same explicit roots. A regression
+checks that changing a foreign helper changes generated code.
+A local assigned once from a row map can forward the map to helpers.
+Vector scatters check uniqueness and bounds in logical vectors.
+
+With the additional roots, 15 of 31 SHANZ kernels translated in an
+audit. Tested well screen capacity, pressure tracking, sink addition
+and routed supply initialization against Warp CPU. Six arrays matched
+exactly on CPU and lavapipe. Duplicate screen rows failed before
+mutation. The synthetic extension tests rejected repeated and out-of-
+range vector rows on both devices. This is partial coupling coverage.

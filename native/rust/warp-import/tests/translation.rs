@@ -343,3 +343,40 @@ def update(a:wp.array(dtype=wp.vec3d),y:wp.array(dtype=wp.vec2d)):
         assert!(translate(&invalid, "update").is_err());
     }
 }
+
+#[test]
+fn foreign_packages_require_explicit_roots_and_track_source_edits() {
+    let root = std::env::temp_dir().join(format!("warp-roots-{}", std::process::id()));
+    let client = root.join("client");
+    let foreign = root.join("external");
+    for package in [&client, &foreign] {
+        fs::create_dir_all(package).unwrap();
+        fs::write(package.join("__init__.py"), "").unwrap();
+    }
+    let code = r#"
+from external import operators as op
+@wp.kernel
+def apply(a:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    a[i]=op.twice(a[i])
+"#;
+    let path = client.join("apply.py");
+    fs::write(&path, code).unwrap();
+    let other = foreign.join("operators.py");
+    let helper = "raise RuntimeError()\n@wp.func\ndef twice(x:wp.float64):\n    return x+x\n";
+    fs::write(&other, helper).unwrap();
+    assert!(
+        warp_import::audit_path(&path, code, None).unwrap().findings[0]
+            .result
+            .is_err()
+    );
+    let first = warp_import::audit_path_with_roots(&path, code, None, foreign.to_str()).unwrap();
+    assert_eq!(first.dependencies.len(), 1);
+    let a = &first.findings[0].result.as_ref().unwrap().rust;
+    fs::write(&other, helper.replace("x+x", "x-x")).unwrap();
+    let second = warp_import::audit_path_with_roots(&path, code, None, foreign.to_str()).unwrap();
+    assert_ne!(a, &second.findings[0].result.as_ref().unwrap().rust);
+    let repeated = std::env::join_paths([&foreign, &foreign]).unwrap();
+    assert!(warp_import::audit_path_with_roots(&path, code, None, repeated.to_str()).is_err());
+    fs::remove_dir_all(root).unwrap();
+}

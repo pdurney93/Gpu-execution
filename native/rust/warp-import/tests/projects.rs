@@ -527,6 +527,54 @@ for step in range(3):
 for label,field in [("highest",highest),("inflow",arrival),("outflow",leaving),("step_clock",run),("step_hist",dt_hist)]:
     output["fv1_"+label]=field.numpy().copy()
 assert int(dt_hist.numpy().sum())==3
+from shanz.coupling import well_sources as wells
+from shanz.coupling.multiresolution import device_supply as routing
+from richardswarp.fv3d import nmpfa_kernels as geom
+grid=geom.NmpfaGeometry()
+grid.columns=5
+grid.layers=3
+grid.dx=wp.float64(2.)
+grid.dy=wp.float64(3.)
+grid.widths=wp.empty(0,dtype=wp.vec2d,device=dev)
+grid.depths=data([0.,.75,1.5,3.])
+grid.column_fraction=data([.5,1.,.25,.75,1.])
+materials=np.zeros((2,7))
+materials[:,6]=[.001,.0002]
+grid.law=data(materials)
+grid.material=data(np.arange(15)%2,wp.int32)
+p=data(np.arange(15)/2.)
+select=data([13,1,7,3],wp.int32)
+levels=data([1.,1.,1.,1.])
+capacity=zeros(4)
+initial=zeros(4)
+launch(wells._screen_supply,4,grid,p,select,levels,capacity,initial)
+assert capacity.numpy()[1]==0. and capacity.numpy()[0]>0.
+sink=data(np.full(15,-.0002))
+launch(wells._add_sinks,4,grid,select,capacity,sink)
+minimum=data(np.full(4,4.))
+launch(wells._track_pressure,4,p,select,minimum)
+output["screen_capacity"]=capacity.numpy().copy()
+output["screen_pressure"]=initial.numpy().copy()
+output["minimum_pressure"]=minimum.numpy().copy()
+output["well_sinks"]=sink.numpy().copy()
+if report:
+    snapshot=sink.numpy().copy()
+    try:
+        launch(wells._add_sinks,4,grid,data([13,1,7,1],wp.int32),capacity,sink)
+    except ValueError as error:
+        assert "conflicting" in str(error)
+    else:
+        raise AssertionError("duplicate screens must not race")
+    np.testing.assert_array_equal(snapshot,sink.numpy())
+routed=routing.RoutedSupply()
+routed.previous_stage=zeros(5)
+old_q=data(np.arange(15).reshape(5,3)/8.,wp.vec3d)
+ceiling=zeros(5)
+exchange=zeros(5)
+launch(routing.begin_supply,5,old_q,routed,ceiling,data(np.arange(5)/8.),wp.float64(.125),exchange)
+assert np.all(np.isposinf(ceiling.numpy()))
+output["entry_depth"]=routed.previous_stage.numpy().copy()
+output["supply_start"]=exchange.numpy().copy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -571,6 +619,7 @@ fn cross_project_sequence() {
         fw.join("floodwarp/static_fv1_kernels.py"),
         fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),
+        sh.join("shanz/coupling/well_sources.py"),
         rw.join("richardswarp/parflow/kernels.py"),
         rw.join("richardswarp/local_exchange.py"),
         dw.join("DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
@@ -599,7 +648,11 @@ fn cross_project_sequence() {
         .arg(&files[0])
         .arg(&module)
         .arg(backend)
-        .env("WARP_FLOAT", "f64");
+        .env("WARP_FLOAT", "f64")
+        .env(
+            "WARP_IMPORT_ROOTS",
+            env::join_paths([rw.join("richardswarp"), fw.join("floodwarp")]).unwrap(),
+        );
     for file in &files[1..] {
         build.arg("--also").arg(file);
     }

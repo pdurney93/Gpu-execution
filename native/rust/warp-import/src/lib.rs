@@ -141,17 +141,28 @@ pub fn audit_with_globals(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
 ) -> Result<Vec<Finding>> {
-    Ok(audit_module(None, source, wp_float, globals)?.findings)
+    Ok(audit_module(None, source, wp_float, globals, None)?.findings)
 }
 
 pub fn audit_path(path: &std::path::Path, source: &str, wp_float: Option<&str>) -> Result<Audit> {
-    audit_module(Some(path), source, wp_float, &HashMap::new())
+    audit_path_with_roots(path, source, wp_float, None)
+}
+/// Extra roots are explicit absolute Python package directories, joined
+/// with the platform path separator. Python import hooks are never run.
+pub fn audit_path_with_roots(
+    path: &std::path::Path,
+    source: &str,
+    wp_float: Option<&str>,
+    roots: Option<&str>,
+) -> Result<Audit> {
+    audit_module(Some(path), source, wp_float, &HashMap::new(), roots)
 }
 fn audit_module(
     path: Option<&std::path::Path>,
     source: &str,
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
+    roots: Option<&str>,
 ) -> Result<Audit> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
@@ -171,7 +182,7 @@ fn audit_module(
     })?;
     let mut constants = globals.clone();
     let imports = match path {
-        Some(p) => Imports::read(p, &ast)?,
+        Some(p) => Imports::read(p, &ast, roots)?,
         None => Imports::default(),
     };
     let mut symbols = Symbols::collect(&ast, alias, &mut constants);
@@ -301,6 +312,7 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
 struct Compiler<'a> {
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
+    row_aliases: HashMap<String, String>,
     bypass: Option<String>,
     exclude: Option<String>,
     single_precision: bool,
@@ -608,12 +620,22 @@ impl Compiler<'_> {
                     return Err("expected ordinary vector array access".into());
                 }
                 arg.layout = Layout::Shaped { rank: 1 };
+                let mut policy = String::new();
+                if let Some(rows) = self.packed.get(&arg.name) {
+                    if self.writes.contains(rows)
+                        || self.direct.contains(&arg.name)
+                        || self.neighbours.contains(&arg.name)
+                    {
+                        return Err("cannot mix mapped vector writes with other indexing".into());
+                    }
+                    policy = format!("#[scatter(v_{rows})] ");
+                }
                 let marker = if arg.writable || self.direct.contains(&arg.name) {
                     "vectors"
                 } else {
                     "vector_input"
                 };
-                format!("#[{marker}({})] ", arg.width)
+                format!("{policy}#[{marker}({})] ", arg.width)
             } else if self.linear.contains(&arg.name) {
                 if self.packed.contains_key(&arg.name)
                     || self.tables.contains_key(&arg.name)

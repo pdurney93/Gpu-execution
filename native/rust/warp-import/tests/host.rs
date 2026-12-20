@@ -71,6 +71,12 @@ def rotate(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     y[i]=wp.vec2f(-p[1],p[0])
 
 @wp.kernel
+def move_vectors(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f),rows:wp.array(dtype=int)):
+    i=wp.tid()
+    out=rows[i]
+    y[out]=x[i]
+
+@wp.kernel
 def combine(x:wp.array(dtype=wp.vec2f), y:wp.array(dtype=wp.vec2f)):
     i=wp.tid()
     total=x[i] + wp.float32(2.) * (-y[i] / wp.float32(2.))
@@ -160,6 +166,17 @@ rotated=wp.empty_like(pairs)
 wp.launch(rotate,2,inputs=[pairs,rotated])
 assert pairs.strides==(8,) and pairs.shape==(2,)
 np.testing.assert_array_equal(rotated.numpy(),[[-2.,1.],[-4.,3.]])
+scattered=wp.zeros_like(rotated)
+wp.launch(move_vectors,2,inputs=[pairs,scattered,wp.array([1,0],dtype=wp.int32)])
+np.testing.assert_array_equal(scattered.numpy(),[[3.,4.],[1.,2.]])
+for bad_map in [[1,1],[0,2]]:
+    try:
+        wp.launch(move_vectors,2,inputs=[pairs,scattered,wp.array(bad_map,dtype=wp.int32)])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("bad vector scatter map accepted")
+    np.testing.assert_array_equal(scattered.numpy(),[[3.,4.],[1.,2.]])
 scratch=wp.clone(rotated)
 wp.launch(combine,2,inputs=[pairs,scratch])
 np.testing.assert_array_equal(scratch.numpy(),[[-4.,-3.],[-10.,-5.]])
