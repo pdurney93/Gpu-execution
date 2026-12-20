@@ -107,6 +107,7 @@ struct Inventory<'a> {
     variants: BTreeMap<usize, Value>,
     single: BTreeSet<usize>,
     ordered: std::collections::BTreeSet<usize>,
+    checked: std::collections::BTreeSet<usize>,
     empty: BTreeMap<usize, String>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
@@ -212,10 +213,12 @@ impl Visitor for Inventory<'_> {
                     self.items[id]["single_invocation"] = json!(self.single.contains(&line));
                     if self.single.contains(&line) {
                         add(&mut self.counts, "single_invocation");
-                    } else if !self.ordered.contains(&line) {
+                    } else if !self.ordered.contains(&line) && !self.checked.contains(&line) {
                         add(&mut self.counts, "standard_parallel");
                     }
-                    let mode = if self.ordered.contains(&line) {
+                    let mode = if self.checked.contains(&line) {
+                        "checked_parallel"
+                    } else if self.ordered.contains(&line) {
                         "ordered"
                     } else {
                         "standard"
@@ -376,6 +379,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                 inv.single.clear();
                 inv.variants.clear();
                 inv.ordered.clear();
+                inv.checked.clear();
                 inv.empty.clear();
                 if source.contains("kernel") {
                     let report = audit_path(file, source, alias.as_deref())?;
@@ -401,6 +405,9 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                             }
                             if let Some(key) = &t.requires_empty {
                                 inv.empty.insert(f.line, key.clone());
+                            }
+                            if t.checked {
+                                inv.checked.insert(f.line);
                             }
                             if t.ordered {
                                 inv.ordered.insert(f.line);
@@ -502,7 +509,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             }
         }
     }
-    let data = json!({"schema":3,"source_commit":source_commit,"engine_commit":warp_import::ENGINE_REVISION,"package":package,"import_roots":packages,"precision_alias":alias,"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
+    let data = json!({"schema":3,"source_commit":source_commit,"engine_commit":warp_import::ENGINE_REVISION,"package":package,"import_roots":packages,"precision_alias":alias,"allow_checked":env::var("WARP_CHECKED").as_deref()==Ok("1"),"allow_ordered":env::var("WARP_ORDERED").as_deref()==Ok("1"),"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

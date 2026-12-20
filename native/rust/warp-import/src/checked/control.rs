@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Source-order control flow, explicit back edges and per-function exits.
+//! A storage location can outlive a branch but a definition can only be
+//! used after the join if it dominates all remaining paths.
+use super::*;
+impl Frame<'_> {
+    fn forget(&mut self, body: &[Stmt]) {
+        let effects = flow::Effects::of(body);
+        for (key, v) in &mut self.locals {
+            if effects.modifies(key) {
+                if let Value::Number(n) = v {
+                    n.known = None;
+                }
+            }
+        }
+    }
+}
+impl Builder {
+    pub(super) fn jump(&mut self, op: Code, cond: u32) -> usize {
+        let patch = self.instructions.len();
+        self.emit(op, 0, cond, 0);
+        patch
+    }
+    pub(super) fn patch(&mut self, label: usize) {
+        self.instructions[label].dest = self.instructions.len() as u32;
+    }
+    fn join(&mut self, labels: Vec<usize>) {
+        for label in labels {
+            self.patch(label);
+        }
+    }
+    pub(super) fn body<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<Value<'a>> {
+        let falls = self.block(s, symbols::without_doc(stmts))?;
+        self.join(std::mem::take(&mut s.exits));
+        let value = s.result.take().unwrap_or(Value::Void);
+        if falls && !matches!(value, Value::Void) {
+            return Err("a helper can exit without a value".into());
+        }
+        Ok(value)
+    }
+    fn save<'a>(&mut self, s: &mut Frame<'a>, target: &Expr, v: &Value<'a>) -> Result<()> {
+        if matches!(v, Value::Void | Value::Array(_)) {
+            return Err("array aliases and void assignments are unsupported".into());
+        }
+        if let Expr::Tuple(t) = target {
+            let Value::Tuple(parts) = v else {
+                return Err("expected a tuple to unpack".into());
+            };
+            if t.elts.len() != parts.len() {
+                return Err("tuple arity mismatch".into());
+            }
+            // Evaluate all components before changing any destination.
+            let mut rhs = vec![];
+            for part in parts {
+                rhs.push(self.duplicate(part, false)?);
+            }
+            for (dst, val) in t.elts.iter().zip(&rhs) {
+                self.save(s, dst, val)?;
+            }
+            return Ok(());
+        }
+        if let Some(key) = ident(target) {
+            let key = checked_name(key)?;
+            if let Some(dest) = s.locals.get_mut(key) {
+                self.assign(dest, v)?;
+                if let (Value::Number(dst), Value::Number(src)) = (dest, v) {
+                    dst.known = src.known;
+                }
+                s.defined.insert(key.into());
+            } else {
+                s.local(key, self.duplicate(v, true)?);
+            }
+            return Ok(());
+        }
+        let dst = self.place(s, target)?;
+        self.write(&dst, v)
+    }
+    fn branch(&mut self, s: &mut Frame<'_>, test: &ast::StmtIf) -> Result<bool> {
+        let cond = self.condition(s, &test.test)?;
+        if let Some(x) = cond.known {
+            return self.block(s, if x != 0 { &test.body } else { &test.orelse });
+        }
+        let no = self.jump(Code::BRANCH_ZERO, cond.base);
+        let before = s.defined.clone();
+        let yes_falls = self.block(s, &test.body)?;
+        let yes = std::mem::replace(&mut s.defined, before);
+        s.forget(&test.body);
+        let exit = self.jump(Code::JUMP, 0);
+        self.patch(no);
+        let no_falls = self.block(s, &test.orelse)?;
+        self.patch(exit);
+        s.forget(&test.orelse);
+        if yes_falls {
+            if no_falls {
+                s.defined = yes.intersection(&s.defined).cloned().collect();
+            } else {
+                s.defined = yes;
+            }
+        }
+        Ok(yes_falls || no_falls)
+    }
+    fn for_loop(&mut self, s: &mut Frame<'_>, f: &ast::StmtFor) -> Result<()> {
+        let Expr::Call(c) = &*f.iter else {
+            return Err("expected range()".into());
+        };
+        if ident(&c.func) != Some("range")
+            || !c.keywords.is_empty()
+            || !f.orelse.is_empty()
+            || ident(&f.target).is_none()
+        {
+            return Err("expected a plain range loop".into());
+        }
+        let mut bounds = vec![];
+        for arg in &c.args {
+            let v = self.expr(s, arg)?;
+            bounds.push(self.duplicate(&v, false)?.number()?.index()?);
+        }
+        let zero = self.int(0);
+        let one = self.int(1);
+        let (start, end, step) = match bounds.as_slice() {
+            [end] => (zero, *end, one),
+            [start, end] => (*start, *end, one),
+            [start, end, step] => {
+                // The checked divider rejects zero even if the loop is empty.
+                self.calc(Code::I_DIV, zero, *step)?;
+                (*start, *end, *step)
+            }
+            _ => return Err("expected one to three range arguments".into()),
+        };
+        let induction = self.scalar("i32");
+        self.copy(induction, start)?;
+        let positive = self.calc(Code::GT, step, zero)?;
+        let head = self.instructions.len() as u32;
+        let cmp = self.scalar("bool");
+        let negative = self.jump(Code::BRANCH_ZERO, positive.base);
+        self.emit(Code::LT, cmp.base, induction.base, end.base);
+        let done = self.jump(Code::JUMP, 0);
+        self.patch(negative);
+        self.emit(Code::GT, cmp.base, induction.base, end.base);
+        self.patch(done);
+        let exit = self.jump(Code::BRANCH_ZERO, cmp.base);
+        let before = s.defined.clone();
+        self.save(s, &f.target, &Value::Number(induction))?;
+        s.forget(&f.body);
+        s.loops.push(Loop::default());
+        self.block(s, &f.body)?;
+        let labels = s.loops.pop().unwrap();
+        self.join(labels.continues);
+        self.emit(Code::I_ADD, induction.base, induction.base, step.base);
+        self.emit(Code::JUMP, head, 0, 0);
+        self.patch(exit);
+        self.join(labels.exits);
+        s.defined = before;
+        s.forget(&f.body);
+        Ok(())
+    }
+    fn while_loop(&mut self, s: &mut Frame<'_>, w: &ast::StmtWhile) -> Result<()> {
+        if !w.orelse.is_empty() {
+            return Err("while with else is unsupported".into());
+        }
+        s.forget(&w.body);
+        let before = s.defined.clone();
+        let head = self.instructions.len() as u32;
+        let test = self.condition(s, &w.test)?;
+        let exit = self.jump(Code::BRANCH_ZERO, test.base);
+        s.loops.push(Loop::default());
+        self.block(s, &w.body)?;
+        let labels = s.loops.pop().unwrap();
+        self.join(labels.continues);
+        self.emit(Code::JUMP, head, 0, 0);
+        self.patch(exit);
+        self.join(labels.exits);
+        s.defined = before;
+        s.forget(&w.body);
+        Ok(())
+    }
+    fn block<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
+        for stmt in stmts {
+            self.limit()?;
+            match stmt {
+                Stmt::Assign(a) if a.targets.len() == 1 => {
+                    let value = self.expr(s, &a.value)?;
+                    self.save(s, &a.targets[0], &value)?;
+                }
+                Stmt::AugAssign(a) => {
+                    let dst = self.place(s, &a.target)?;
+                    let old = self.read(&dst)?.number()?;
+                    let rhs = self.expr(s, &a.value)?.number()?;
+                    let value = Value::Number(self.binary(a.op, old, rhs)?);
+                    if ident(&a.target).is_some() {
+                        self.save(s, &a.target, &value)?;
+                    } else {
+                        self.write(&dst, &value)?;
+                    }
+                }
+                Stmt::If(test) => {
+                    if !self.branch(s, test)? {
+                        return Ok(false);
+                    }
+                }
+                Stmt::For(f) => self.for_loop(s, f)?,
+                Stmt::While(w) => self.while_loop(s, w)?,
+                Stmt::Continue(_) | Stmt::Break(_) => {
+                    let labels = s.loops.last_mut().ok_or("loop control outside a loop")?;
+                    let pc = self.jump(Code::JUMP, 0);
+                    if matches!(stmt, Stmt::Continue(_)) {
+                        labels.continues.push(pc);
+                    } else {
+                        labels.exits.push(pc);
+                    }
+                    return Ok(false);
+                }
+                Stmt::Return(r) => {
+                    let value = match &r.value {
+                        Some(e) => self.expr(s, e)?,
+                        None => Value::Void,
+                    };
+                    if let Some(dst) = &s.result {
+                        self.assign(dst, &value)?;
+                    } else {
+                        s.result = Some(self.duplicate(&value, false)?);
+                    }
+                    s.exits.push(self.jump(Code::JUMP, 0));
+                    return Ok(false);
+                }
+                Stmt::Expr(e) if matches!(&*e.value, Expr::Call(_)) => {
+                    self.expr(s, &e.value)?;
+                }
+                Stmt::Pass(_) => {}
+                _ => return Err("unsupported checked statement".into()),
+            }
+        }
+        Ok(true)
+    }
+}

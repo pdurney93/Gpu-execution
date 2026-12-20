@@ -329,7 +329,7 @@ impl Imports {
                         table.types.entry(bound.clone()).or_insert(*v);
                     }
                     if let Some(v) = foreign.constants.get(&original) {
-                        table.constants.entry(bound.clone()).or_insert(v.clone());
+                        table.constants.entry(bound.clone()).or_insert(*v);
                     }
                     if foreign.structs.contains_key(original.as_str())
                         || foreign.helpers.contains_key(original.as_str())

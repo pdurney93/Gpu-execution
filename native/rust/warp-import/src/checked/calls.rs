@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Statically bind calls to the defining module and exact parameter types.
+//! Value parameters are copied, while array and struct-array references
+//! keep the original storage identity.
+use super::*;
+fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Option<Ty>) -> bool {
+    match input {
+        Value::Number(n) => {
+            if warp(annotation) == Some("mat33d") {
+                return n.shape
+                    == Shape {
+                        ty: "f64",
+                        rows: 3,
+                        cols: 3,
+                    };
+            }
+            let Ok(ty) = dtype(annotation, alias, &module.types) else {
+                return false;
+            };
+            if let Some((count, kind)) = vector(ty) {
+                n.shape == Shape::vector(kind, count as u32)
+            } else {
+                n.shape == Shape::scalar(ty)
+            }
+        }
+        Value::Array(a) => {
+            let Ok((ty, rank)) = parameter(annotation, alias, &module.types) else {
+                return false;
+            };
+            rank == a.rank as usize
+                && if a.width > 1 {
+                    vector(ty) == Some((a.width as usize, a.ty))
+                } else {
+                    a.ty == ty
+                }
+        }
+        Value::Object(class, _) => {
+            let Some(key) = qualified(annotation) else {
+                return false;
+            };
+            matches!(module.structure(&key),Some((expected,_)) if std::ptr::eq(*class,expected))
+        }
+        _ => false,
+    }
+}
+fn signature(f: &ast::StmtFunctionDef, call: &ast::ExprCall) -> Option<Vec<Option<usize>>> {
+    if !f.args.posonlyargs.is_empty()
+        || !f.args.kwonlyargs.is_empty()
+        || f.args.kwarg.is_some()
+        || f.args.vararg.is_some()
+        || call.args.len() + call.keywords.len() > f.args.args.len()
+    {
+        return None;
+    }
+    let mut positions = vec![None; f.args.args.len()];
+    for (i, v) in positions.iter_mut().take(call.args.len()).enumerate() {
+        *v = Some(i);
+    }
+    for (i, key) in call.keywords.iter().enumerate() {
+        let name = key.arg.as_ref()?;
+        let mut found = false;
+        for (index, formal) in f.args.args.iter().enumerate() {
+            if &formal.def.arg == name {
+                if positions[index].replace(call.args.len() + i).is_some() {
+                    return None;
+                }
+                found = true;
+            }
+        }
+        if !found {
+            return None;
+        }
+    }
+    Some(positions)
+}
+impl Builder {
+    fn helper<'a>(
+        &mut self,
+        s: &mut Frame<'a>,
+        name: &str,
+        call: &ast::ExprCall,
+    ) -> Result<Value<'a>> {
+        if self.depth >= 16 {
+            return Err("recursive or excessive checked call depth".into());
+        }
+        let (module, integers, id) = if let Some((i, key)) = s.module.imported.get(name) {
+            let (m, constants) = s.module.dependencies[*i].as_ref();
+            (m, constants.clone(), key.as_str())
+        } else {
+            (s.module, s.integers.clone(), name)
+        };
+        let candidates = module.helpers.get(id).ok_or("unresolved helper")?;
+        let mut inputs = vec![];
+        for arg in &call.args {
+            inputs.push(self.expr(s, arg)?);
+        }
+        for key in &call.keywords {
+            inputs.push(self.expr(s, &key.value)?);
+        }
+        let mut found = None;
+        'candidates: for &f in candidates {
+            if !matches!(f.decorator_list.as_slice(),[x] if warp(x)==Some("func")) {
+                continue;
+            }
+            let Some(positions) = signature(f, call) else {
+                continue;
+            };
+            let mut child = Frame::new(module, integers.clone(), &f.body);
+            let mut values = vec![];
+            for (arg, position) in f.args.args.iter().zip(positions) {
+                let Some(annotation) = arg.def.annotation.as_deref() else {
+                    continue 'candidates;
+                };
+                let value = match position {
+                    Some(i) => inputs[i].clone(),
+                    None => {
+                        let Some(default) = arg.default.as_deref() else {
+                            continue 'candidates;
+                        };
+                        if !symbols::literal_default(default) {
+                            continue 'candidates;
+                        }
+                        self.expr(&mut child, default)?
+                    }
+                };
+                if !accepts(&value, annotation, module, self.alias) {
+                    continue 'candidates;
+                }
+                values.push(value);
+            }
+            if found.is_some() {
+                return Err(format!("ambiguous checked overload {name}"));
+            }
+            found = Some((f, child, values));
+        }
+        let Some((f, mut child, values)) = found else {
+            return Err(format!("no typed checked overload of {name}"));
+        };
+        for (arg, v) in f.args.args.iter().zip(values) {
+            let key = arg.def.arg.as_str();
+            // Read-only values can share registers. Caller mutations are
+            // sequenced after the return and never affect the callee.
+            let v = if child.effects.modifies(key) {
+                self.duplicate(&v, false)?
+            } else {
+                v
+            };
+            child.local(key, v);
+        }
+        self.depth += 1;
+        let result = self.body(&mut child, &f.body);
+        self.depth -= 1;
+        match result {
+            Err(e) => Err(format!("{name} -> {e}")),
+            Ok(v) => Ok(v),
+        }
+    }
+    fn zero(&mut self, shape: Shape) -> Number {
+        let out = self.alloc(shape);
+        let zero = self.literal(shape.ty, 0.);
+        for i in 0..shape.len() {
+            self.emit(Code::MOV, out.base + i, zero.base, 0);
+        }
+        out
+    }
+    fn object<'a>(
+        &mut self,
+        class: &'a ast::StmtClassDef,
+        module: &'a Symbols<'a>,
+    ) -> Result<Value<'a>> {
+        let mut fields = BTreeMap::new();
+        for stmt in symbols::without_doc(&class.body) {
+            let Stmt::AnnAssign(field) = stmt else {
+                return Err("unsupported local record definition".into());
+            };
+            if field.value.is_some() {
+                return Err("unsupported record default".into());
+            }
+            let key = ident(&field.target).ok_or("invalid record member")?;
+            let ty = dtype(&field.annotation, self.alias, &module.types)?;
+            let shape = match vector(ty) {
+                Some((n, t)) => Shape::vector(t, n as u32),
+                None if ty != "i64" => Shape::scalar(ty),
+                _ => return Err("unsupported local record field".into()),
+            };
+            fields.insert(key.into(), Value::Number(self.zero(shape)));
+        }
+        Ok(Value::Object(class, fields))
+    }
+    fn constructor(&mut self, s: &mut Frame<'_>, shape: Shape, args: &[Expr]) -> Result<Number> {
+        if args.is_empty() {
+            return Ok(self.zero(shape));
+        }
+        if args.len() != 1 && args.len() != shape.len() as usize {
+            return Err("constructor arity mismatch".into());
+        }
+        let mut values = vec![];
+        for e in args {
+            let arg = if let ("f64", Some(x)) = (shape.ty, symbols::decimal(e)) {
+                self.literal("f64", x)
+            } else {
+                self.expr(s, e)?.number()?
+            };
+            values.push(self.cast(shape.ty, arg)?);
+        }
+        if shape.len() == 1 {
+            return Ok(values[0]);
+        }
+        let out = self.alloc(shape);
+        for i in 0..shape.len() {
+            self.copy(out.component(i), values[i as usize % values.len()])?;
+        }
+        Ok(out)
+    }
+    fn identity(&mut self, s: &Frame<'_>, call: &ast::ExprCall) -> Result<Number> {
+        let mut n = None;
+        let mut ty = None;
+        for k in &call.keywords {
+            match k.arg.as_deref() {
+                Some("n") => n = symbols::integer(&k.value),
+                Some("dtype") => ty = Some(dtype(&k.value, self.alias, &s.module.types)?),
+                _ => return Err("unsupported identity option".into()),
+            }
+        }
+        if !call.args.is_empty() || call.keywords.len() != 2 || n != Some(3) || ty != Some("f64") {
+            return Err("expected a double 3x3 identity".into());
+        }
+        let v = self.zero(Shape {
+            ty: "f64",
+            rows: 3,
+            cols: 3,
+        });
+        let one = self.literal("f64", 1.);
+        for i in [0, 4, 8] {
+            self.copy(v.component(i), one)?;
+        }
+        Ok(v)
+    }
+    pub(super) fn call<'a>(&mut self, s: &mut Frame<'a>, c: &ast::ExprCall) -> Result<Value<'a>> {
+        let name = qualified(&c.func).ok_or("dynamic callee")?;
+        let root = name.split('.').next().ok_or("empty callee")?;
+        if s.defined.contains(root) || s.effects.rebinds(root) {
+            return Err(format!("shadowed callee {name}"));
+        }
+        if s.module.has_helper(&name) {
+            return self.helper(s, &name, c);
+        }
+        if warp(&c.func) == Some("identity") {
+            return Ok(Value::Number(self.identity(s, c)?));
+        }
+        if !c.keywords.is_empty() {
+            return Err(format!("unsupported keyword argument to {name}"));
+        }
+        if let Some((class, m)) = s.module.structure(&name) {
+            if !c.args.is_empty() {
+                return Err("expected an empty record constructor".into());
+            }
+            return self.object(class, m);
+        }
+        let shape = if let Some(&(n, ty)) = s.module.constructors.get(&name) {
+            Some(Shape::vector(ty, n as u32))
+        } else if warp(&c.func) == Some("mat33d") {
+            Some(Shape {
+                ty: "f64",
+                rows: 3,
+                cols: 3,
+            })
+        } else if let Ok(t) = dtype(&c.func, self.alias, &s.module.types) {
+            if let Some((n, ty)) = vector(t) {
+                Some(Shape::vector(ty, n as u32))
+            } else {
+                Some(Shape::scalar(t))
+            }
+        } else {
+            None
+        };
+        if let Some(shape) = shape {
+            if shape.ty == "i64" {
+                return Err("unsupported int64 conversion".into());
+            }
+            return Ok(Value::Number(self.constructor(s, shape, &c.args)?));
+        }
+        let Some(op) = warp(&c.func) else {
+            return Err(format!("unresolved call {name}"));
+        };
+        let mut args = vec![];
+        for arg in &c.args {
+            args.push(self.expr(s, arg)?);
+        }
+        if matches!(op, "atomic_add" | "atomic_max") && args.len() >= 3 {
+            let output = args[0].array()?;
+            let mut indices = vec![];
+            for v in &args[1..args.len() - 1] {
+                indices.push(v.number()?.index()?);
+            }
+            let code = if op == "atomic_add" {
+                Code::I_ATOMIC_ADD
+            } else {
+                Code::I_ATOMIC_MAX
+            };
+            self.atomic(code, output, &indices, args.last().unwrap().number()?)?;
+            return Ok(Value::Void);
+        }
+        let mut values = vec![];
+        for v in args {
+            values.push(v.number()?);
+        }
+        let result = self.builtin(op, &values)?;
+        Ok(Value::Number(result))
+    }
+    fn builtin(&mut self, op: &str, args: &[Number]) -> Result<Number> {
+        match (op, args) {
+            ("dot" | "outer" | "cross", [x, y]) => self.vector_op(op, *x, *y),
+            ("cw_mul" | "cw_div", [x, y])
+                if x.shape == y.shape && matches!(x.shape.ty, "f64" | "f32") =>
+            {
+                let dst = self.alloc(x.shape);
+                let code = if op == "cw_mul" { Code::MUL } else { Code::DIV };
+                for i in 0..x.shape.len() {
+                    let v = self.calc(code, x.component(i), y.component(i))?;
+                    self.copy(dst.component(i), v)?;
+                }
+                Ok(dst)
+            }
+            ("where", [cond, yes, no]) if cond.shape == Shape::scalar("bool") => {
+                let result = self.alloc(yes.shape);
+                let skip = self.jump(Code::BRANCH_ZERO, cond.base);
+                self.copy(result, *yes)?;
+                let exit = self.jump(Code::JUMP, 0);
+                self.patch(skip);
+                self.copy(result, *no)?;
+                self.patch(exit);
+                Ok(result)
+            }
+            ("max", [x, y]) => self.calc(Code::MAX, *x, *y),
+            ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
+            ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),
+            ("isfinite", [x]) => Ok(self.unary(Code::FINITE, x.scalar()?, "bool")),
+            ("isnan", [x]) => Ok(self.unary(Code::IS_NAN, x.scalar()?, "bool")),
+            ("sign", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                let zero = self.literal(x.shape.ty, 0.);
+                let neg = self.calc(Code::LT, *x, zero)?;
+                let one = self.literal(x.shape.ty, 1.);
+                let minus = self.literal(x.shape.ty, -1.);
+                self.builtin("where", &[neg, minus, one])
+            }
+            (_, [x]) if matches!(x.shape.ty, "f64" | "f32") => {
+                let code = match op {
+                    "abs" => Code::ABS,
+                    "sqrt" => Code::SQRT,
+                    "floor" => Code::FLOOR,
+                    "log" if x.shape.ty == "f64" => Code::LOG,
+                    "exp" if x.shape.ty == "f64" => Code::EXP,
+                    _ => return Err(format!("unsupported checked operation wp.{op}")),
+                };
+                Ok(self.unary(code, x.scalar()?, x.shape.ty))
+            }
+            _ => Err(format!("unsupported checked operation wp.{op}")),
+        }
+    }
+}

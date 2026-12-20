@@ -129,6 +129,26 @@ Use trusted projects for differential tests.
   a CUDA or parallel reduction order. Dynamic atomic index and append
   checks read one error flag back. Discard partial outputs on failure.
   Ordinary conflicting scatter writes remain unsupported.
+* Set `WARP_CHECKED=1` for an additional opt-in `checked_parallel`
+  implementation after the other enabled modes fail translation. Use
+  `WARP_ORDERED=0` to exclude serial references. This path compiles
+  fixed-type 1D launch bodies and helper calls to verified instructions.
+  A Vulkan worker interprets one invocation, with explicit branches,
+  private registers, 1D–3D array addressing, fixed vectors, 3×3 matrix
+  arithmetic and local value records. Integer atomic add and max support
+  discarded return values. Dynamic bounds, overlapping input and
+  output arguments, integer overflow, duplicate writers and conflicting
+  reads fail before staged writes are published. Repeated writes to a
+  scalar by the same worker are legal.
+
+  The interpreter needs FP64, uses separate input and output storage
+  and costs eight register bytes per worker per scalar temporary.
+  It rejects live int64 bindings, generic parameters, unsupported
+  operations and programs exceeding the instruction or memory limits.
+  Each 4,096-instruction quantum reads an eight-byte status, up to
+  1,024 quanta. Directly lowered kernels are preferable for large
+  launches. Checked dispatches have their own inventory and trace
+  counts and are excluded from standard parallel performance results.
 * Command edits validate the selected specialization, target, rank and
   tile dimensions. Failed edits preserve the previous arguments. A
   mutable command reads the structure's fields at launch. Capture keeps
@@ -212,7 +232,7 @@ discovery. Add `--strict` to audit, convert or build to fail on any
 unsupported definition. Run the following from a clean, committed
 engine checkout with a clean source tree. Keep generated files outside
 the source package. Match the build's `WARP_FLOAT`, import roots and
-`WARP_ORDERED` setting when collecting evidence.
+`WARP_ORDERED` and `WARP_CHECKED` settings when collecting evidence.
 
 ```sh
 target/release/warp-import inventory "$DARCYWARP_ROOT/DARCY_WARP_PACKAGE" \

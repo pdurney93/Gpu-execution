@@ -13,6 +13,7 @@ fn main() {
     let strict = env::var("WARP_STRICT").as_deref() == Ok("1");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
     println!("cargo:rerun-if-env-changed=WARP_ORDERED");
+    println!("cargo:rerun-if-env-changed=WARP_CHECKED");
     println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
@@ -25,12 +26,13 @@ fn main() {
                 if !text.contains("kernel") {
                     continue;
                 }
-                let entries = warp_import::audit_configured(
+                let entries = warp_import::audit_modes(
                     &path,
                     &text,
                     env::var("WARP_FLOAT").ok().as_deref(),
                     env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
                     env::var("WARP_ORDERED").ok().as_deref(),
+                    env::var("WARP_CHECKED").ok().as_deref(),
                 )
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
                 for dep in entries.dependencies {
@@ -87,6 +89,9 @@ fn main() {
             warp_import::translation_id(code)
         )
         .unwrap();
+        if kernel.checked {
+            writeln!(ordered, "{id}=>\"checked_parallel\",").unwrap();
+        }
         if kernel.ordered {
             writeln!(ordered, "{id}=>\"ordered\",").unwrap();
         }

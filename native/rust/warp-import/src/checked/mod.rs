@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Opt-in lowering for kernels with data-dependent addressing. No textual
+//! analysis of generated Rust. The same verified instruction sequence is
+//! submitted to CPU or GPU, with the execution mode visible in traces.
+use super::*;
+use execution_ir::{Access, Code, Instruction, Layout as Storage};
+use std::collections::BTreeMap;
+use std::fmt::Write;
+mod calls;
+mod control;
+mod expression;
+mod memory;
+mod numeric;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shape {
+    ty: Ty,
+    rows: u32,
+    cols: u32,
+}
+impl Shape {
+    fn scalar(ty: Ty) -> Self {
+        Self {
+            ty,
+            rows: 1,
+            cols: 1,
+        }
+    }
+    fn vector(ty: Ty, count: u32) -> Self {
+        Self {
+            ty,
+            rows: count,
+            cols: 1,
+        }
+    }
+    fn len(self) -> u32 {
+        self.rows * self.cols
+    }
+}
+#[derive(Debug, Clone, Copy)]
+struct Number {
+    shape: Shape,
+    base: u32,
+    // Only literal integers, booleans and expressions over immutable
+    // constants. Never infer through a conditional definition or a loop.
+    known: Option<i32>,
+}
+impl Number {
+    fn component(self, i: u32) -> Self {
+        debug_assert!(i < self.shape.len());
+        if self.shape.len() == 1 {
+            return self;
+        }
+        Self {
+            shape: Shape::scalar(self.shape.ty),
+            base: self.base + i,
+            known: None,
+        }
+    }
+    fn scalar(self) -> Result<Self> {
+        if self.shape.len() != 1 {
+            return Err("expected a scalar".into());
+        }
+        Ok(self)
+    }
+    fn index(self) -> Result<Self> {
+        if self.shape.ty != "i32" {
+            return Err("expected an int32 index".into());
+        }
+        self.scalar()
+    }
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Array {
+    slot: u32,
+    ty: Ty,
+    rank: u32,
+    width: u32,
+}
+#[derive(Clone)]
+enum Value<'a> {
+    Number(Number),
+    Array(Array),
+    Object(&'a ast::StmtClassDef, BTreeMap<String, Self>),
+    Tuple(Vec<Self>),
+    Void,
+}
+impl<'a> Value<'a> {
+    fn number(&self) -> Result<Number> {
+        if let Self::Number(n) = self {
+            Ok(*n)
+        } else {
+            Err("expected numeric value".into())
+        }
+    }
+    fn array(&self) -> Result<Array> {
+        if let Self::Array(a) = self {
+            Ok(*a)
+        } else {
+            Err("expected bound array".into())
+        }
+    }
+    fn field(&self, key: &str) -> Result<Self> {
+        if let Self::Object(_, fields) = self {
+            if let Some(v) = fields.get(key) {
+                return Ok(v.clone());
+            }
+        }
+        Err(format!("unbound field {key}"))
+    }
+    fn bind(
+        &mut self,
+        path: &str,
+        v: Self,
+        classes: &HashMap<String, &'a ast::StmtClassDef>,
+        root: &str,
+    ) -> Result<()> {
+        let Self::Object(_, fields) = self else {
+            return Err("invalid field path".into());
+        };
+        if let Some((key, rest)) = path.split_once('.') {
+            let child = format!("{root}.{key}");
+            let class = classes.get(&child).ok_or("missing nested record")?;
+            fields
+                .entry(key.into())
+                .or_insert(Self::Object(class, BTreeMap::new()))
+                .bind(rest, v, classes, &child)
+        } else if fields.insert(path.into(), v).is_some() {
+            Err("duplicate field binding".into())
+        } else {
+            Ok(())
+        }
+    }
+}
+struct Frame<'a> {
+    module: &'a Symbols<'a>,
+    integers: HashMap<String, i32>,
+    effects: flow::Effects,
+    locals: BTreeMap<String, Value<'a>>,
+    defined: HashSet<String>,
+    result: Option<Value<'a>>,
+    exits: Vec<usize>,
+    loops: Vec<Loop>,
+}
+#[derive(Default)]
+struct Loop {
+    exits: Vec<usize>,
+    continues: Vec<usize>,
+}
+impl<'a> Frame<'a> {
+    fn new(module: &'a Symbols<'a>, integers: HashMap<String, i32>, body: &[Stmt]) -> Self {
+        Self {
+            module,
+            integers,
+            effects: flow::Effects::of(body),
+            locals: BTreeMap::new(),
+            defined: HashSet::new(),
+            result: None,
+            exits: vec![],
+            loops: vec![],
+        }
+    }
+    fn local(&mut self, name: &str, v: Value<'a>) {
+        self.defined.insert(name.into());
+        self.locals.insert(name.into(), v);
+    }
+}
+#[derive(Default)]
+struct Builder {
+    instructions: Vec<Instruction>,
+    constants: Vec<f64>,
+    pool: BTreeMap<u64, u32>,
+    storage: Vec<Storage>,
+    loaded: HashSet<u32>,
+    next: u32,
+    depth: u32,
+    alias: Option<Ty>,
+}
+fn storage_op(op: Code) -> bool {
+    matches!(
+        op,
+        Code::LOAD
+            | Code::STORE
+            | Code::I_ATOMIC_ADD
+            | Code::I_ATOMIC_MAX
+            | Code::SIZE
+            | Code::BOUNDS
+    )
+}
+impl Builder {
+    fn limit(&self) -> Result<()> {
+        if self.instructions.len() > 131072 || self.next > 131072 {
+            return Err("checked program exceeds lowering budget".into());
+        }
+        Ok(())
+    }
+    fn emit(&mut self, code: Code, dest: u32, left: u32, right: u32) {
+        self.instructions.push(Instruction {
+            code,
+            dest,
+            left,
+            right,
+        });
+    }
+    fn alloc(&mut self, shape: Shape) -> Number {
+        let base = self.next;
+        self.next += shape.len();
+        Number {
+            base,
+            shape,
+            known: None,
+        }
+    }
+    fn scalar(&mut self, ty: Ty) -> Number {
+        self.alloc(Shape::scalar(ty))
+    }
+    fn literal(&mut self, ty: Ty, x: f64) -> Number {
+        let bits = x.to_bits();
+        let key = if let Some(&k) = self.pool.get(&bits) {
+            k
+        } else {
+            let k = self.constants.len() as u32;
+            self.constants.push(x);
+            self.pool.insert(bits, k);
+            k
+        };
+        let mut v = self.scalar(ty);
+        if matches!(ty, "i32" | "bool") && (x as i32) as f64 == x {
+            v.known = Some(x as i32);
+        }
+        self.emit(Code::LITERAL, v.base, key, 0);
+        v
+    }
+    fn int(&mut self, x: i32) -> Number {
+        self.literal("i32", f64::from(x))
+    }
+    fn copy(&mut self, out: Number, input: Number) -> Result<()> {
+        if out.shape != input.shape {
+            return Err(format!(
+                "assignment type mismatch {:?} vs {:?}",
+                out.shape, input.shape
+            ));
+        }
+        for i in 0..out.shape.len() {
+            self.emit(Code::MOV, out.base + i, input.base + i, 0);
+        }
+        Ok(())
+    }
+    fn duplicate<'a>(&mut self, v: &Value<'a>, constant: bool) -> Result<Value<'a>> {
+        Ok(match v {
+            Value::Number(x) => {
+                let mut out = self.alloc(x.shape);
+                if constant {
+                    out.known = x.known;
+                }
+                self.copy(out, *x)?;
+                Value::Number(out)
+            }
+            Value::Object(class, fields) => {
+                let mut result = BTreeMap::new();
+                for (key, field) in fields {
+                    result.insert(key.clone(), self.duplicate(field, false)?);
+                }
+                Value::Object(class, result)
+            }
+            Value::Tuple(items) => {
+                let mut result = vec![];
+                for item in items {
+                    result.push(self.duplicate(item, false)?);
+                }
+                Value::Tuple(result)
+            }
+            Value::Array(a) => Value::Array(*a),
+            Value::Void => Value::Void,
+        })
+    }
+    fn assign(&mut self, dst: &Value<'_>, src: &Value<'_>) -> Result<()> {
+        match (dst, src) {
+            (Value::Number(x), Value::Number(y)) => self.copy(*x, *y)?,
+            (Value::Object(a, fields), Value::Object(b, other))
+                if std::ptr::eq(*a, *b) && fields.len() == other.len() =>
+            {
+                for (key, v) in fields {
+                    self.assign(v, other.get(key).ok_or("missing structure field")?)?;
+                }
+            }
+            (Value::Tuple(lhs), Value::Tuple(rhs)) if lhs.len() == rhs.len() => {
+                for (x, y) in lhs.iter().zip(rhs) {
+                    self.assign(x, y)?;
+                }
+            }
+            (Value::Void, Value::Void) => {}
+            _ => return Err("incompatible value or storage rebinding".into()),
+        }
+        Ok(())
+    }
+    fn parameter<'a>(&mut self, arg: &mut Argument) -> Result<Value<'a>> {
+        if !matches!(
+            arg.ty,
+            "f32" | "f64" | "i32" | "u8" | "u16" | "i16" | "u32" | "bool" | "i64"
+        ) || arg.array && arg.ty == "bool"
+            || !arg.array && arg.ty == "i64"
+        {
+            return Err(format!("unsupported checked parameter {}", arg.ty));
+        }
+        let slot = self.storage.len() as u32;
+        let rank = arg.rank as u32;
+        let width = arg.width as u32;
+        self.storage.push(Storage {
+            rank,
+            width,
+            access: Access::Input,
+        });
+        if arg.array {
+            arg.layout = Layout::Shaped { rank: arg.rank };
+            return Ok(Value::Array(Array {
+                slot,
+                ty: arg.ty,
+                rank,
+                width,
+            }));
+        }
+        let zero = self.int(0);
+        let x = self.scalar(arg.ty);
+        self.emit(Code::LOAD, x.base, slot, zero.base);
+        Ok(Value::Number(x))
+    }
+    fn prune(&mut self, args: &mut Vec<Argument>) -> Result<()> {
+        let mut live = HashSet::new();
+        for inst in &self.instructions {
+            if storage_op(inst.code) {
+                live.insert(inst.left);
+            }
+        }
+        let mut remap = vec![0; args.len()];
+        for (i, (arg, spec)) in std::mem::take(args)
+            .into_iter()
+            .zip(std::mem::take(&mut self.storage))
+            .enumerate()
+        {
+            if arg.field.is_some() && !live.contains(&(i as u32)) {
+                continue;
+            }
+            if arg.ty == "i64" {
+                return Err("live int64 array requires exact int64 registers".into());
+            }
+            remap[i] = args.len() as u32;
+            args.push(arg);
+            self.storage.push(spec);
+        }
+        for inst in &mut self.instructions {
+            if storage_op(inst.code) {
+                inst.left = remap[inst.left as usize];
+            }
+        }
+        Ok(())
+    }
+    fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
+        self.limit()?;
+        let mut code = vec![];
+        for inst in &self.instructions {
+            code.extend(inst.words());
+        }
+        let registers = self.next.max(1);
+        execution_ir::verify(&code, registers, self.constants.len(), &self.storage)?;
+        let mut bindings = String::new();
+        for (a, layout) in args.iter_mut().zip(&self.storage) {
+            let id = &a.name;
+            a.writable = layout.access != Access::Input;
+            let binding = match layout.access {
+                Access::Input if !a.array && a.ty == "bool" => {
+                    format!("Scalar(v_{id} as u8 as f64)")
+                }
+                Access::Input if !a.array => format!("Scalar(v_{id} as f64)"),
+                Access::Input => format!("Input(v_{id},{},{})", a.rank, a.width),
+                Access::Update => format!("Update(v_{id},{},{})", a.rank, a.width),
+                Access::AtomicI32 => format!("Atomic(v_{id},{})", a.rank),
+            };
+            write!(bindings, "gpu_execution::checked::Binding::{binding},").unwrap();
+        }
+        let mut constants = String::new();
+        for x in &self.constants {
+            write!(constants, "f64::from_bits({}),", x.to_bits()).unwrap();
+        }
+        let (params, _) = wrapper_args(args);
+        Ok(format!("#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\ngpu_execution::checked::execute(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}])\n}}\n"))
+    }
+}
+pub(super) fn compile<'a>(
+    compiler: &Compiler<'a>,
+    f: &ast::StmtFunctionDef,
+    name: String,
+    mut args: Vec<Argument>,
+) -> Result<Translation> {
+    if compiler.indices.len() != 1 {
+        return Err("only one-dimensional checked launches are supported".into());
+    }
+    if compiler.generic.is_some() {
+        return Err("checked programs require fixed parameter types".into());
+    }
+    let mut b = Builder {
+        alias: compiler.alias,
+        ..Default::default()
+    };
+    let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
+    let mut parameters = vec![];
+    for formal in &f.args.args {
+        let key = formal.def.arg.to_string();
+        if let Some(class) = compiler.structures.get(&key) {
+            scope.local(&key, Value::Object(class, BTreeMap::new()));
+        }
+        parameters.push(key);
+    }
+    for a in &mut args {
+        let key = &parameters[a.position];
+        let v = b.parameter(a)?;
+        if let Some(path) = &a.field {
+            scope
+                .locals
+                .get_mut(key)
+                .ok_or("missing record argument")?
+                .bind(path, v, &compiler.structures, key)?;
+        } else {
+            scope.local(key, v);
+        }
+    }
+    if !matches!(b.body(&mut scope, &f.body)?, Value::Void) {
+        return Err("kernel cannot return a value".into());
+    }
+    b.emit(Code::END, 0, 0, 0);
+    b.prune(&mut args)?;
+    let rust = b.render(&name, &mut args)?;
+    Ok(Translation {
+        parameters,
+        single: false,
+        ordered: false,
+        checked: true,
+        indirect: false,
+        requires_empty: None,
+        float32: None,
+        generic: None,
+        arity: f.args.args.len(),
+        tile_width: None,
+        partial_tile: false,
+        fixed_tile: None,
+        name,
+        rank: 1,
+        arguments: args,
+        rust,
+    })
+}

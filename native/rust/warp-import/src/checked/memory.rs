@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Resolve each storage slot once, then check every logical axis before
+//! converting a record index to its contiguous scalar offset.
+use super::*;
+
+pub(super) enum Place<'a> {
+    Local(Value<'a>),
+    Lane(Number, Number),
+    Cell(Array, Number),
+}
+impl Builder {
+    fn size(&mut self, a: Array, axis: u32) -> Result<Number> {
+        if axis >= a.rank {
+            return Err("axis outside array shape".into());
+        }
+        let x = self.scalar("i32");
+        self.emit(Code::SIZE, x.base, a.slot, axis);
+        Ok(x)
+    }
+    pub(super) fn indices(&mut self, s: &mut Frame<'_>, e: &Expr) -> Result<Vec<Number>> {
+        let mut result = vec![];
+        for item in items(e) {
+            result.push(self.expr(s, item)?.number()?.index()?);
+        }
+        Ok(result)
+    }
+    pub(super) fn offset(&mut self, a: Array, indices: &[Number]) -> Result<Number> {
+        if indices.len() != a.rank as usize || indices.is_empty() {
+            return Err("wrong array index arity".into());
+        }
+        let mut linear = indices[0];
+        for (j, &ix) in indices.iter().enumerate() {
+            let axis = j as u32;
+            ix.index()?;
+            self.emit(Code::BOUNDS, ix.base, a.slot, axis);
+            if axis > 0 {
+                let size = self.size(a, axis)?;
+                linear = self.calc(Code::I_MUL, linear, size)?;
+                linear = self.calc(Code::I_ADD, linear, ix)?;
+            }
+        }
+        if a.width > 1 {
+            let width = self.int(a.width as i32);
+            linear = self.calc(Code::I_MUL, linear, width)?;
+        }
+        Ok(linear)
+    }
+    fn component_offset(&mut self, base: Number, i: u32) -> Result<Number> {
+        if i == 0 {
+            return Ok(base);
+        }
+        let offset = self.int(i as i32);
+        self.calc(Code::I_ADD, base, offset)
+    }
+    fn load(&mut self, a: Array, index: Number) -> Result<Number> {
+        if self.storage[a.slot as usize].access == Access::AtomicI32 {
+            return Err("atomic target also read".into());
+        }
+        self.loaded.insert(a.slot);
+        let x = self.alloc(Shape::vector(a.ty, a.width));
+        for i in 0..a.width {
+            let at = self.component_offset(index, i)?;
+            self.emit(Code::LOAD, x.base + i, a.slot, at.base);
+        }
+        Ok(x)
+    }
+    fn store(&mut self, a: Array, index: Number, x: Number) -> Result<()> {
+        if x.shape != Shape::vector(a.ty, a.width) {
+            return Err(format!(
+                "invalid store to {}[{}] of {:?}",
+                a.ty, a.width, x.shape
+            ));
+        }
+        let spec = &mut self.storage[a.slot as usize];
+        if spec.access == Access::AtomicI32 {
+            return Err("atomic target also assigned".into());
+        }
+        spec.access = Access::Update;
+        for i in 0..a.width {
+            let at = self.component_offset(index, i)?;
+            self.emit(Code::STORE, x.base + i, a.slot, at.base);
+        }
+        Ok(())
+    }
+    pub(super) fn atomic(
+        &mut self,
+        op: Code,
+        a: Array,
+        indices: &[Number],
+        x: Number,
+    ) -> Result<()> {
+        let at = self.offset(a, indices)?;
+        let spec = &mut self.storage[a.slot as usize];
+        if a.ty != "i32"
+            || a.width != 1
+            || x.shape != Shape::scalar("i32")
+            || self.loaded.contains(&a.slot)
+            || spec.access == Access::Update
+        {
+            return Err("expected an isolated int32 atomic target".into());
+        }
+        spec.access = Access::AtomicI32;
+        self.emit(op, x.base, a.slot, at.base);
+        Ok(())
+    }
+    fn lane(&mut self, v: Number, indices: &[Number]) -> Result<Number> {
+        let shape = v.shape;
+        match indices {
+            [i] if shape.cols == 1 && shape.rows > 1 => Ok(*i),
+            [row, col] if shape.cols > 1 => {
+                // Each axis needs its own check, even for [1,-1] which
+                // would otherwise flatten to a valid component.
+                for (i, n) in [(*row, shape.rows), (*col, shape.cols)] {
+                    let scratch = self.scalar(shape.ty);
+                    self.emit(
+                        Code::LANE_GET,
+                        scratch.base,
+                        execution_ir::lanes(v.base, n)?,
+                        i.base,
+                    );
+                }
+                let stride = self.int(shape.cols as i32);
+                let first = self.calc(Code::I_MUL, *row, stride)?;
+                self.calc(Code::I_ADD, first, *col)
+            }
+            _ => Err("invalid local component index".into()),
+        }
+    }
+    pub(super) fn read<'a>(&mut self, p: &Place<'a>) -> Result<Value<'a>> {
+        Ok(match p {
+            Place::Local(v) => v.clone(),
+            Place::Cell(a, i) => Value::Number(self.load(*a, *i)?),
+            Place::Lane(v, i) => {
+                let number = self.scalar(v.shape.ty);
+                self.emit(
+                    Code::LANE_GET,
+                    number.base,
+                    execution_ir::lanes(v.base, v.shape.len())?,
+                    i.base,
+                );
+                Value::Number(number)
+            }
+        })
+    }
+    pub(super) fn write(&mut self, p: &Place<'_>, v: &Value<'_>) -> Result<()> {
+        match p {
+            Place::Local(dst) => self.assign(dst, v),
+            Place::Cell(a, i) => self.store(*a, *i, v.number()?),
+            Place::Lane(dst, i) => {
+                let n = v.number()?;
+                if n.shape != Shape::scalar(dst.shape.ty) {
+                    return Err("invalid component type".into());
+                }
+                self.emit(
+                    Code::LANE_SET,
+                    n.base,
+                    execution_ir::lanes(dst.base, dst.shape.len())?,
+                    i.base,
+                );
+                Ok(())
+            }
+        }
+    }
+    fn subscript<'a>(
+        &mut self,
+        s: &mut Frame<'a>,
+        sub: &ast::ExprSubscript,
+        write: bool,
+    ) -> Result<Place<'a>> {
+        let parent = self.expr(s, &sub.value)?;
+        let indices = self.indices(s, &sub.slice)?;
+        match parent {
+            Value::Array(a) => Ok(Place::Cell(a, self.offset(a, &indices)?)),
+            Value::Number(v) => {
+                if write && qualified(&sub.value).is_none() {
+                    return Err("cannot mutate a temporary component".into());
+                }
+                Ok(Place::Lane(v, self.lane(v, &indices)?))
+            }
+            _ => Err("invalid subscript".into()),
+        }
+    }
+    pub(super) fn access<'a>(
+        &mut self,
+        s: &mut Frame<'a>,
+        sub: &ast::ExprSubscript,
+    ) -> Result<Value<'a>> {
+        if let Expr::Attribute(attr) = &*sub.value {
+            if attr.attr.as_str() == "shape" {
+                let a = self.expr(s, &attr.value)?.array()?;
+                let index = symbols::integer(&sub.slice).ok_or("expected literal shape axis")?;
+                return Ok(Value::Number(self.size(a, index as u32)?));
+            }
+        }
+        let place = self.subscript(s, sub, false)?;
+        self.read(&place)
+    }
+    pub(super) fn place<'a>(&mut self, s: &mut Frame<'a>, target: &Expr) -> Result<Place<'a>> {
+        if let Expr::Subscript(sub) = target {
+            return self.subscript(s, sub, true);
+        }
+        let key = qualified(target).ok_or("expected addressable location")?;
+        let root = key.split('.').next().ok_or("missing target")?;
+        if !s.defined.contains(root) {
+            return Err(format!("undefined target {key}"));
+        }
+        Ok(Place::Local(self.expr(s, target)?))
+    }
+}

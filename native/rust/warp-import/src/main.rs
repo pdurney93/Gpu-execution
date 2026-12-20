@@ -5,12 +5,13 @@ mod inventory;
 use std::{env, fs, path::Path, process::Command};
 use warp_import::{select, sources, Result};
 fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp_import::Audit> {
-    warp_import::audit_configured(
+    warp_import::audit_modes(
         path,
         source,
         precision,
         env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
         env::var("WARP_ORDERED").ok().as_deref(),
+        env::var("WARP_CHECKED").ok().as_deref(),
     )
 }
 
@@ -46,7 +47,13 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
                     let module = format!("kernel_{ok:04}");
                     generated.push_str(&format!("pub mod {module} {{\n{}}}\n", t.rust));
                     ok += 1;
-                    let label = if t.ordered { "ordered" } else { "translated" };
+                    let label = if t.checked {
+                        "checked_parallel"
+                    } else if t.ordered {
+                        "ordered"
+                    } else {
+                        "translated"
+                    };
                     rows.push(format!(
                         "{label}\t{relative}:{}\t{}\t{module}::{}",
                         v.line, v.name, v.name

@@ -13,7 +13,7 @@ pub(super) struct Symbols<'a> {
     pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
     pub structs: HashMap<&'a str, &'a ast::StmtClassDef>,
-    pub constants: HashMap<String, (String, Ty)>,
+    pub constants: HashMap<String, (f64, Ty)>,
 }
 
 fn value(e: &Expr) -> &Expr {
@@ -230,9 +230,7 @@ impl<'a> Symbols<'a> {
                                     .or(decimal(&c.args[0]))
                                 {
                                     if x.is_finite() {
-                                        table
-                                            .constants
-                                            .insert(id.into(), (format!("({x:?}f64)"), "f64"));
+                                        table.constants.insert(id.into(), (x, "f64"));
                                     }
                                 }
                             }
@@ -243,9 +241,7 @@ impl<'a> Symbols<'a> {
                                 if x.is_finite()
                                     && (t == "f64" || t == "f32" && (x as f32).is_finite())
                                 {
-                                    table
-                                        .constants
-                                        .insert(id.into(), (format!("({x:?}{t})"), t));
+                                    table.constants.insert(id.into(), (x, t));
                                 }
                             }
                         }
@@ -274,7 +270,7 @@ enum Operand<'a> {
     Structure(String, &'a ast::StmtClassDef),
 }
 
-fn literal_default(value: &Expr) -> bool {
+pub(super) fn literal_default(value: &Expr) -> bool {
     match value {
         Expr::Constant(c) => matches!(
             c.value,

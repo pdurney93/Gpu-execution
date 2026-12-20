@@ -1368,3 +1368,24 @@ five rollback tests, 3,179-iteration resumed loop, NaN and infinity,
 axis and conversion checks. The verifier rejected twelve malformed
 instruction streams. This is a runtime prerequisite only and adds no
 entries to standard or ordered compatibility counts.
+
+### Opt-in checked translation
+
+`WARP_CHECKED=1` tries typed instruction lowering after direct modes and
+any explicitly requested ordered fallback. Keep `WARP_ORDERED=0` to run
+only standard and checked programs. Audit, conversion, build, registration,
+inventory and traces distinguish `checked_parallel`. Verified CPU and
+Mesa on 137 vector records distributed over 17 workers. The tests cover
+tuple swaps, dynamic loops, value records, a default argument, matrix
+multiplication, same-worker repeated writes, invalid indices, duplicate
+writers, zero stride, input/output aliases and rollback. Eight invalid
+program variants failed translation.
+
+All 46 kernels from the three RichardsWarp Newton tests now translate,
+43 standard and 3 checked. Eight first-launch replays of boundary search,
+boundary flux and directional derivatives matched Warp 1.17 CPU exactly
+on Rust CPU and Mesa, comparing 354 array snapshots per backend. Several
+snapshots have no changed outputs. These are isolated comparisons only.
+The initial full-suite run failed all three tests at a later convergence
+helper because the host rejected an unset nested array behind a disabled
+flag. No complete solve is credited at this checkpoint.

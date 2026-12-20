@@ -556,8 +556,8 @@ impl Compiler<'_> {
                     if let Some(k) = self.constants.get(&name) {
                         return Ok((format!("{k}i32"), "i32"));
                     }
-                    if let Some(literal) = self.module().constants.get(&name) {
-                        return Ok(literal.clone());
+                    if let Some(&(v, t)) = self.module().constants.get(&name) {
+                        return Ok((format!("({v:?}{t})"), t));
                     }
                 }
                 let key = self.reference(e).ok_or("unresolved attribute")?;
@@ -566,8 +566,8 @@ impl Compiler<'_> {
             }
             Expr::Name(n) => {
                 if !self.locals.contains_key(n.id.as_str()) {
-                    if let Some(literal) = self.module().constants.get(n.id.as_str()) {
-                        return Ok(literal.clone());
+                    if let Some(&(v, t)) = self.module().constants.get(n.id.as_str()) {
+                        return Ok((format!("({v:?}{t})"), t));
                     }
                     if let Some(k) = self.constants.get(n.id.as_str()) {
                         return Ok((format!("{k}i32"), "i32"));

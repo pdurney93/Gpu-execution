@@ -9,6 +9,7 @@ use rustpython_parser::{
 use std::collections::{HashMap, HashSet};
 mod bands;
 mod bins;
+mod checked;
 mod compaction;
 pub mod discovery;
 mod expression;
@@ -126,6 +127,8 @@ pub struct Translation {
     pub single: bool,
     /// Logical invocations execute in increasing order to preserve atomic results.
     pub ordered: bool,
+    /// Parallel worker interpreter with dynamic bounds and ownership checks.
+    pub checked: bool,
     /// One direct dispatch with all array extents checked at binding time.
     pub indirect: bool,
     pub requires_empty: Option<String>,
@@ -231,7 +234,7 @@ pub fn audit_with_globals(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
 ) -> Result<Vec<Finding>> {
-    Ok(audit_module(None, source, wp_float, globals, None, false)?.findings)
+    Ok(audit_module(None, source, wp_float, globals, None, Modes::default())?.findings)
 }
 
 pub fn audit_path(path: &std::path::Path, source: &str, wp_float: Option<&str>) -> Result<Audit> {
@@ -254,6 +257,26 @@ pub fn audit_configured(
     roots: Option<&str>,
     ordered: Option<&str>,
 ) -> Result<Audit> {
+    audit_modes(path, source, wp_float, roots, ordered, None)
+}
+#[derive(Clone, Copy, Default)]
+struct Modes {
+    ordered: bool,
+    checked: bool,
+}
+pub fn audit_modes(
+    path: &std::path::Path,
+    source: &str,
+    wp_float: Option<&str>,
+    roots: Option<&str>,
+    ordered: Option<&str>,
+    checked: Option<&str>,
+) -> Result<Audit> {
+    let checked = match checked {
+        None | Some("0") => false,
+        Some("1") => true,
+        _ => return Err("WARP_CHECKED must be 0 or 1".into()),
+    };
     let enabled = match ordered {
         None | Some("0") => false,
         Some("1") => true,
@@ -265,7 +288,10 @@ pub fn audit_configured(
         wp_float,
         &HashMap::new(),
         roots,
-        enabled,
+        Modes {
+            ordered: enabled,
+            checked,
+        },
     )
 }
 fn audit_module(
@@ -274,7 +300,7 @@ fn audit_module(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
     roots: Option<&str>,
-    allow_ordered: bool,
+    modes: Modes,
 ) -> Result<Audit> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
@@ -322,7 +348,8 @@ fn audit_module(
             alias,
             constants: constants.clone(),
             line: start,
-            allow_ordered,
+            allow_ordered: modes.ordered,
+            allow_checked: modes.checked,
             ..Default::default()
         };
         let translated = if let Some(registration) = custom {
@@ -524,6 +551,8 @@ struct Compiler<'a> {
     fixed: HashMap<String, usize>,
     expanded: bool,
     allow_ordered: bool,
+    allow_checked: bool,
+    checked: bool,
     ordered: bool,
     ordered_targets: HashSet<String>,
     ordered_checked: bool,
@@ -608,6 +637,28 @@ impl Compiler<'_> {
         code
     }
     fn specialize(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        let direct = self.direct(f);
+        if !self.allow_checked || direct.is_ok() {
+            return direct;
+        }
+        let mut checked = Compiler {
+            symbols: self.symbols,
+            lines: self.lines,
+            alias: self.alias,
+            constants: self.constants.clone(),
+            line: self.line,
+            checked: true,
+            ..Default::default()
+        };
+        match checked.precisions(f) {
+            Ok(t) => Ok(t),
+            Err(e) => Err(format!(
+                "{} (checked parallel translation failed with {e})",
+                direct.unwrap_err()
+            )),
+        }
+    }
+    fn direct(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let primary = self.precisions(f);
         if primary.is_err() {
             let mut grouped = Compiler {
@@ -683,6 +734,7 @@ impl Compiler<'_> {
                 checked_single: self.checked_single,
                 single: self.checked_single,
                 ordered: self.ordered,
+                checked: self.checked,
                 scatter: self.scatter.as_ref().map(scatter::Plan::fresh),
                 ..Default::default()
             };
@@ -801,6 +853,9 @@ impl Compiler<'_> {
                 self.scalar_names.insert(id.clone(), id);
             }
             arguments.push(input);
+        }
+        if self.checked {
+            return checked::compile(self, f, name, arguments);
         }
         let mut requires_empty = None;
         let selected = self.empty_schedule(stmts);
@@ -1615,6 +1670,7 @@ impl Compiler<'_> {
             parameters,
             single: self.single,
             ordered: self.ordered,
+            checked: false,
             requires_empty,
             tile_width,
             partial_tile: self.partial_tile,

@@ -53,6 +53,11 @@ fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>
         };
     }
     Ok(match ty {
+        "bool" => arg
+            .extract::<bool>()?
+            .into_pyobject(py)?
+            .to_owned()
+            .into_any(),
         "i32" => cast!(i32),
         "u32" => cast!(u32),
         "i64" => cast!(i64),
@@ -250,7 +255,7 @@ impl Contract {
         }
         // Reject duplicate writers before a replay can snapshot or mutate an input.
         let mut writers = Vec::new();
-        for (field, value) in self.schema.fields.iter().zip(flat) {
+        for (field, value) in self.schema.fields.iter().zip(flat.iter()) {
             if field.output {
                 let array = value.extract::<PyRef<'_, Array>>()?;
                 let area = array.interval();
@@ -260,6 +265,18 @@ impl Contract {
                     }
                 }
                 writers.push(area);
+            }
+        }
+        if execution_mode(self.id) == "checked_parallel" {
+            for (field, value) in self.schema.fields.iter().zip(flat) {
+                if field.ndim > 0 && !field.output {
+                    let array = value.extract::<PyRef<'_, Array>>()?;
+                    for writer in &writers {
+                        if writer.overlaps(&array.interval()) {
+                            return Err(value_error("checked input overlaps writable storage"));
+                        }
+                    }
+                }
             }
         }
         Ok(())
