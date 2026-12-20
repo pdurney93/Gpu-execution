@@ -136,8 +136,16 @@ per-phase measurements and the native test log.
 ```sh
 WARP_RESULTS="$HOME/gpu-results" bash native/tests/accept-vulkan.sh vulkan:0
 # Optional, after configuring the interpreters and checkouts in warp_compatibility.md
-bash native/tests/accept-vulkan.sh vulkan:0 --models --large
+bash native/tests/accept-vulkan.sh vulkan:0 --calibrate --models
 ```
+
+The optional [calibration](tuning.md) runs before the native and model
+checks. Set `GPU_EXECUTION_TUNE_SECONDS` to budget the initial search.
+The model suite checks that converted solves load the same compatible
+profile. `solve-times.json` includes raw elapsed, aggregate process CPU,
+runnable delay, estimated loss and adjusted time in seconds. A workflow
+interval includes original test setup. Solve intervals cover individual
+synchronized calls. Dense and sparse Hancock runs have distinct entries.
 
 Choose the selector shown by `dw --list-vulkan` for each NVIDIA, AMD or
 Intel adapter. Physical selection rejects CPU, virtual and unknown devices.
@@ -162,6 +170,11 @@ require rtol 1e-12 and atol 1e-10, with exact iteration counts. Timings
 include a synchronized solve separately from construction and assembly.
 Initial pipeline preparation can still fall inside the first solver call.
 Linux process peak RSS is in KiB. Engine peak bytes exclude driver overhead.
+With `--models`, add `--canterbury` to run the original sea-precedence
+stage-two inputs, or `--large` for million-cell PCG. These strict controls
+can return nonzero even when heads agree. The former has two outstanding
+near-cancelling water-budget differences. The latter exceeds the
+residual-history limit. Both preserve JSON evidence for failed comparisons.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
 

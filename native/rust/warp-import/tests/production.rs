@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Optional differential test. The application and its kernels stay outside
 //! this repository. The reference interpreter is only used for the oracle.
+mod common;
 use std::{env, fs, path::Path, process::Command, time::Instant};
 
 const PCG: &str = r#"
+from host_timing import Measurement
 import time, sys, json, os, resource
 start = time.perf_counter()
 import numpy as np
@@ -32,6 +34,7 @@ else:
     model.build_from_truth_inputs(T_truth=50.,R_truth=0.00025)
 wp.synchronize_device(dev)
 built = time.perf_counter()
+timer = Measurement()
 if picard:
     head, info = model.solve(solver=solver,formulation="unconfined",max_cycles=60,check_every_no=2,
         min_coarse_cells=500,fallback_to_pcg=False,K_field=np.full_like(base,2.),
@@ -51,14 +54,15 @@ else:
     iterations, history_key = info["n_iter_used"], "rms_res_phys"
 wp.synchronize_device(dev)
 end = time.perf_counter()
+timing = timer.finish(dev)
 records=info["outer_history"] if picard else info["history"]
 history = np.array([x[history_key] for x in records])
 assert info["converged"] and residual <= tolerance
 assert np.isfinite(head).all() and np.isfinite(history).all()
-result = dict(solver=solver, device=dev, iterations=iterations,
+result = dict(solver=solver, scenario=solver, solve_timing=timing, validated=True, device=dev, iterations=iterations,
     residual=residual, tolerance=tolerance,
     seconds=dict(imports=ready-start,construction=setup-ready,assembly_and_upload=built-setup,
-        solve_and_sync=end-built,end_to_end=end-start),
+        solve_and_sync=timing['wall_s'],end_to_end=end-start),
     process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 result["history_key"]=history_key
 if picard:
@@ -162,7 +166,7 @@ fn verify(receipts: bool) {
                 ])
                 .arg(&output)
                 .env("DARCYWARP_ROOT", &repo)
-                .env("PYTHONPATH", env::join_paths(imports).unwrap())
+                .env("PYTHONPATH", common::python_path(imports))
                 .env(
                     "GPU_EXECUTION_DEVICE",
                     if label == "reference" { "cpu" } else { label },
@@ -214,7 +218,7 @@ fn verify(receipts: bool) {
                 .arg(location)
                 .arg(expected)
                 .arg(solver)
-                .env("PYTHONPATH", env::join_paths(imports).unwrap())
+                .env("PYTHONPATH", common::python_path(imports))
                 .current_dir(&output)
                 .status()
                 .unwrap();

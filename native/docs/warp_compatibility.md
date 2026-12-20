@@ -185,8 +185,10 @@ Use trusted projects for differential tests.
   dispatch uses the current trailing extents to derive coordinates from
   a global row-major worker number.
   A Vulkan worker interprets one invocation, with explicit branches,
-  private registers, 1D–3D array addressing, fixed vectors, 3×3 matrix
-  arithmetic and local value records. Integer atomic add, max and OR
+  private registers, 1D–3D array addressing and local value records.
+  Fixed vectors and matrices can have up to 255 scalar components.
+  Packed uint32 masks support bitwise operations, shifts and atomic OR.
+  Explicit FP32 round trips retain the intermediate rounding. Integer atomic add, max and OR
   and FP64 add, min and max support discarded return values. FP64
   updates use bounded packets and a segmented reduction. The order
   of floating sums can differ from sequential execution.
@@ -195,8 +197,7 @@ Use trusted projects for differential tests.
   Reads through either name see the worker's own writes. Different
   overlapping windows, multiple output handles, cross-worker conflicts,
   out-of-bounds indices and invalid integer arithmetic fail before
-  publishing staged changes. Unset record fields representing
-  one-dimensional scalar arrays bind as zero-length buffers. Any read
+  publishing staged changes. Unset array fields in checked records bind as zero-length buffers. Any read
   or write through one of these missing fields triggers the same failure
   as an invalid index.
 
@@ -217,11 +218,14 @@ Use trusted projects for differential tests.
   Per-worker storage is reused serially on CPU. GPU register banks
   are bounded to 32 MiB including program counters and pending FP64
   reductions. Ownership checks cover the full launch across banks.
-  It rejects live int64 bindings, unsupported
-  operations and programs exceeding the instruction or memory limits.
+  A guarded int64 counter can be bound only when empty. Nonempty
+  counters, unsupported operations and programs exceeding instruction
+  or memory limits fail before publishing staged writes.
   Each quantum runs up to 4,096 instructions or eight FP64 updates.
-  It reads an eight-byte status, or 12 bytes plus grouping metadata
-  with FP64 reductions. At most 1,024 quanta are allowed. Directly lowered kernels are preferable for large
+  Workers without FP64 packets keep faults across dispatches and
+  probe an eight-byte status after batches of 1, 1, 2, 4, 8 and then
+  16 quanta. FP64 reductions use 12 bytes plus grouping metadata.
+  At most 1,024 quanta are allowed. Prefer directly lowered kernels for large
   launches. Checked dispatches have their own inventory and trace
   counts and are excluded from standard parallel performance results.
 * Command edits validate the selected specialization, target, rank and
@@ -233,7 +237,9 @@ Use trusted projects for differential tests.
   retains its arrays and avoids rerunning Python capture callbacks.
   In a captured Vulkan plan, eligible direct 1D kernels can use
   device-written indirect workgroup counts. A conditional snapshots
-  its choice for the entire body. A loop submits groups of eight bodies
+  its choice for the entire body. One predicate dispatch refreshes
+  packed counts for all retained body sizes on each iteration. Set
+  `GPU_EXECUTION_INDIRECT=off` for host decisions. A loop submits groups of eight bodies
   and checks termination on the host once per group. The predicate can
   disable any of those iterations. A short loop can cost extra submissions.
   `predicate_dispatches` counts grid preparation. `indirect_submissions`

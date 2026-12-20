@@ -2,9 +2,11 @@
 //! Run the reference project's own column tests against both runtimes.
 //! Only device selection and independent observation of final state are
 //! added. No numerical code or fixture data from the checkout is embedded.
+mod common;
 use std::{env, fs, process::Command};
 
 const DRIVER: &str = r#"
+from host_timing import Measurement
 import collections,json,sys,time
 import numpy as np
 import warp as wp
@@ -39,7 +41,7 @@ def snapshot():
 
 def run_case(name,test):
     print("start",mode,name,flush=True)
-    start=time.perf_counter()
+    timer=Measurement()
     if converted:
         wp.start_kernel_trace(dev)
     try:
@@ -47,7 +49,8 @@ def run_case(name,test):
         wp.synchronize_device(dev)
     finally:
         trace=wp.stop_kernel_trace() if converted else []
-    elapsed=time.perf_counter()-start
+    timing=timer.finish(dev)
+    elapsed=timing['wall_s']
     state=snapshot()
     scenario="nmpfa-"+name
     if not converted:
@@ -68,7 +71,7 @@ def run_case(name,test):
     for item in trace:
         counts[item["execution_mode"]]+=int(item["launches"])
     stats=solver.statistics
-    report=dict(scenario=scenario,scope="original one-cell Newton scenario with device selection and post-solve state comparison",
+    report=dict(scenario=scenario,workflow_timing=timing,scope="original one-cell Newton scenario with device selection and post-solve state comparison",
              level="model",validated=True,device=dev,trace=trace,launch_modes=counts,fields=len(state),
              max_errors=errors,elapsed=elapsed,pressure=float(state["pressure"][0]),
              iterations=stats.get("iterations"),water_budget=stats.get("independent_water_budget_m3"),
@@ -76,8 +79,8 @@ def run_case(name,test):
     print(mode,name,counts,len(state),max(errors.values()),report["pressure"],report["iterations"],elapsed,flush=True)
     if converted:
         assert trace and all(row["launches"]>0 and row["execution_mode"] in ("standard","checked_parallel") for row in trace)
-        with open(scenario+"-"+mode+".json","w") as output:
-            json.dump(report,output,allow_nan=False,indent=2,sort_keys=True)
+    with open(scenario+"-"+mode+".json","x") as output:
+        json.dump(report,output,allow_nan=False,indent=2,sort_keys=True)
 run_case("saturated",suite.test_native_backward_euler_matches_analytical_boundary_and_storage)
 run_case("rollback",suite.test_native_failure_restores_entry_pressure_old_pressure_active_and_storage)
 run_case("unsaturated",suite.test_unsaturated_nonlinear_storage_and_adaptive_forcing_match_independent_root)
@@ -141,7 +144,7 @@ fn original_newton_columns() {
         let status = Command::new(env::var_os(interpreter).unwrap())
             .args(["-B", "-c", DRIVER, selected, label])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();

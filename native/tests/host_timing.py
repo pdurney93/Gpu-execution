@@ -89,24 +89,36 @@ def launch_policy(wp, device):
 
 
 def report(directory):
-    """Keep failed numerical controls visible alongside valid comparisons."""
+    """Keep separate intervals, including failed comparisons and partial runs."""
     import json
-    for pattern in ("confined-pcg-*.json", "canterbury-100m-*.json", "nmpfa-steady-*.json"):
+    patterns = ("confined-pcg-*.json", "canterbury-100m-*.json", "nmpfa-*.json",
+                "confined_pcg-*.json", "confined_kcycle-*.json", "unconfined_picard_kcycle-*.json",
+                "npf_fgmres_*.json", "solute_*.json", "fv1_*.json", "fv2-restart-*.json",
+                "fv1-native-*.json")
+    for pattern in patterns:
         for path in sorted(directory.glob(pattern)):
             data = json.loads(path.read_text())
+            if not isinstance(data, dict) or "device" not in data:
+                continue
             mode = data["device"]
             if path.name.endswith("-reference.json"):
                 mode = "Warp CPU"
             elif mode == "cpu":
                 mode = "Rust CPU"
-            for item in data.get("columns", [data]):
-                timing = item["solve_timing"]
+            items = data.get("columns", data.get("runs", [data]))
+            for index, item in enumerate(items):
+                key = next((k for k in ("solve_timing", "workflow_timing", "end_to_end_timing")
+                            if k in item), None)
+                if key is None:
+                    continue
                 row = dict(case=data["scenario"], method=mode, validated=data["validated"],
-                           iterations=item["iterations"], **timing)
-                if "layers" in item:
-                    row["layers"] = item["layers"]
-                if "tuning" in item:
-                    row["tuning"] = item["tuning"]
+                           interval="solve" if key == "solve_timing" else "workflow",
+                           iterations=item.get("iterations", item.get("steps")), **item[key])
+                if "layout" in item:
+                    row.update(layout=item["layout"], run=index, duration_s=item["duration_s"])
+                for field in ("layers", "tuning"):
+                    if field in item:
+                        row[field] = item[field]
                 yield row
 
 

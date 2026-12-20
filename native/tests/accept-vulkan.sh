@@ -160,10 +160,11 @@ if $models; then
         verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
-    jq -r '.[] | [.case,.method,.validated,.wall_s,.estimated_uncontended_s,.process_cpu_s] | @tsv' "$out/solve-times.json"
+    jq -r '(["case","method","interval","layout","run","layers","validated","wall_s","estimated_uncontended_s","process_cpu_s"],
+        (.[] | [.case,.method,.interval,.layout,.run,.layers,.validated,.wall_s,.estimated_uncontended_s,.process_cpu_s])) | @tsv' "$out/solve-times.json"
     if $calibrate; then
         jq -e --arg id "$device" --slurpfile profile "$out/profile.json" '
-            [.[] | select(.method == $id)] | length > 0 and all(.[];
+            [.[] | select(.method == $id and (.case | test("^(confined-pcg-|canterbury-|nmpfa-steady-)")))] | length > 0 and all(.[];
                 .tuning.enabled and .tuning.cache == "loaded" and
                 .tuning.runtime == $profile[0].profile.hardware.runtime and
                 .tuning.choices == ($profile[0].profile.choices | length))

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Execute intact external coupled scenarios. Observe the model returned
 //! by the original case factory to compare paired state after each test.
+mod common;
 use std::{env, fs, process::Command};
 const DRIVER: &str = r#"
+from host_timing import Measurement
 import collections,importlib.util,json,os,sys,time
 from pathlib import Path
 import numpy as np
@@ -103,18 +105,19 @@ def run_case(name,test,*args):
     print("starting",label,scenario,flush=True)
     if converted:
         wp.start_kernel_trace(dev)
-    start=time.perf_counter()
+    timer=Measurement()
     try:
         test(dev,*args)
         wp.synchronize_device(dev)
     finally:
         trace=wp.stop_kernel_trace() if converted else []
-    elapsed=time.perf_counter()-start
+    timing=timer.finish(dev)
+    elapsed=timing['wall_s']
     data=snapshot()
     counts=collections.Counter()
     for item in trace:
         counts[item["execution_mode"]]+=int(item["launches"])
-    report=dict(scenario=scenario,scope="Original coupled surface and subsurface tests and separate checkpoint comparison",
+    report=dict(scenario=scenario,workflow_timing=timing,scope="Original coupled surface and subsurface tests and separate checkpoint comparison",
         level="model",device=dev,trace=trace,launch_modes=counts,fields=len(data),elapsed=elapsed,
         budget=float(data["cumulative_mass_defect_m3"]),pressure=data["pressure"].squeeze().tolist(),
         depth=float(data["surface"][0,0,0]),infiltration=float(data["infiltration_m3"].item()),
@@ -132,9 +135,8 @@ def run_case(name,test,*args):
         report["failure"]=str(exc)
         raise
     finally:
-        if converted:
-            with open(scenario+"-"+label+".json","w") as output:
-                json.dump(report,output,allow_nan=False,sort_keys=True,indent=2)
+        with open(scenario+"-"+label+".json","x") as output:
+            json.dump(report,output,allow_nan=False,sort_keys=True,indent=2)
     print("passed",label,scenario,counts,len(data),max(errors.values()),report["budget"],elapsed,flush=True)
 
 def mixed_restart(device,supply):
@@ -265,7 +267,7 @@ fn verify(group: &str) {
         let status = Command::new(env::var_os(python).unwrap())
             .args(["-B", "-c", DRIVER, selected, label, group])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .env("SHANZ_SUITE", sh.join("tests/coupling/test_fv1_native.py"))
             .current_dir(&output)
             .status()

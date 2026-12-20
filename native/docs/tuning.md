@@ -1,0 +1,96 @@
+# Vulkan calibration
+
+Use the same checkout, Rust compiler, build profile and flags for the CLI
+and application. No Python, CUDA, network service or model data is needed
+by the installed tuner. Run from the repository root with a working Vulkan
+driver. Commands write JSON to standard output.
+
+```sh
+cargo build --locked --release -p gpu-execution --features vulkan --bin gpu-execution
+export PATH="$PWD/target/release:$PATH"
+gpu-execution devices
+gpu-execution tune --device vulkan:0
+gpu-execution profile --device vulkan:0
+gpu-execution benchmark --device vulkan:0
+```
+
+Choose the selector reported for your adapter. Check the probe results
+and driver before interpreting timings. Heap capacity and the usable
+single-buffer limit do not measure free VRAM. Unknown capabilities can
+be absent. Only use `vulkan-software` for CPU-based Vulkan testing.
+Its results have their own namespace.
+
+A first calibration budgets 60 seconds. Repeating it fills missing
+entries. The budget is checked between trials, so a running shader,
+compilation or readback can take it over the deadline. Exhaustive search
+budgets 240 seconds and revisits standard entries. To limit the search
+or clear only the selected hardware and runtime profile, use e.g.
+
+```sh
+gpu-execution tune --device vulkan:0 --exhaustive --seconds 180
+gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size large
+gpu-execution tune --device vulkan:0 --reset
+```
+
+The benchmark compares Rust CPU, forced generic Vulkan and the active
+Vulkan policy on disposable resident inputs. It samples a subset of
+families by default. Use `--exhaustive` or a family filter for others.
+Typical inputs have about 10k, 100k, 1M and 10M elements, including odd
+extents. The size filter selects input size. The cache uses launch worker
+count, which can be smaller for reductions and grouped writes. Buckets
+end at 16,384, 262,144 and 2,097,152 workers. The final bucket is unbounded
+within the runtime's allocation and index limits.
+
+## What changes at execution
+
+The importer and Rust kernel macro classify an eligible launch by
+operation family, types, rank and available indexing information.
+The generic plan uses 128 lanes with one logical item each. The search
+tests permitted power-of-two workgroups, 2D and 3D geometries and up to
+four items per lane. It excludes unsafe combinations such as batching
+across early exits. A separate candidate for scalar and paired sums
+combines the final two passes when 33 to 128 inputs remain, preserving
+the 32-way addition order. Indirect launches keep their prepared grids.
+Checked programs keep their validation and instruction schedules.
+
+Candidate runs include synchronization. The Rust reference and generic
+path must agree. A candidate must reproduce all observed finite results
+bit for bit. The search confirms substantial improvements in reverse
+order and keeps the generic plan on close calls. A family win is a
+heuristic. Check `adjusted_launches` and measure the actual solver.
+The tuner does not change accuracy, convergence, boundary conditions
+or precision. Shared-memory caching, subgroup arithmetic, occupancy
+optimization and graph batch length are outside the current search.
+
+## Reuse and overrides
+
+Normal execution loads data once per session without benchmarking.
+The default `GPU_EXECUTION_TUNING=auto` falls back to the generic plan
+when no compatible choice exists. Set `GPU_EXECUTION_TUNING=off` to
+disable automatic selection. To force a supported linear workgroup,
+set `GPU_EXECUTION_WORKGROUP=64` before opening a device. Clear overrides
+before calibration. Set `GPU_EXECUTION_TUNING_DIR` to an absolute directory
+for a separate cache. Otherwise the runtime uses `gpu-execution/tuning`
+under XDG_CACHE_HOME, LOCALAPPDATA or HOME/.cache.
+
+Versioned JSON includes device and driver identity, limits, backend,
+compiler and a digest of engine sources, target and build inputs.
+Application paths are excluded. Choices can be specific to a typed
+kernel. Cache reads validate the identity, measurements and geometry.
+Writers merge under a lock and publish adjacent temporary files.
+Invalid files are ignored for execution and protected against overwrite.
+
+Rust users can call `tuning::devices()`, `Device::tune(&options)`,
+`tuning_profile()`, `benchmark(&options)` and `reset_tuning()`.
+Use `set_strategy(Some(Strategy::linear(128, 2)))` for a session override
+and `set_strategy(None)` to clear it. For an individual kernel, pass
+a named factory and options to `Device::tune_kernel`. Implement
+`tuning::Trial` with independent scratch data on the supplied device,
+a reset, one direct generated dispatch, and a finite-checked bit vector
+for all results. See [scheduling.rs](../rust/gpu-execution/tests/scheduling.rs).
+
+The optional compatibility module exposes `wp.tuning_devices()`,
+`wp.tune("vulkan:0", seconds=60)`, `wp.tuning_profile("vulkan:0")`,
+`wp.benchmark("vulkan:0")` and `wp.reset_tuning("vulkan:0")`.
+Run calibration outside graph capture. See the
+[hardware checks](benchmark.md) for the full acceptance command.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Compare original stationary and transient solute solvers across
 //! storage precisions. Keep inputs, budgets and execution evidence separate.
+mod common;
 use std::{env, fs, process::Command};
 
 const MODEL: &str = r#"
+from host_timing import Measurement
 import dataclasses,json,sys,resource,time
 start=time.perf_counter()
 import numpy as np
@@ -68,9 +70,11 @@ def tracer(transient,precision,method,advection):
         solver=TransportSolver(problem,**settings)
     wp.synchronize_device(dev)
     uploaded=time.perf_counter()
+    timer=Measurement()
     result=solver.run(initial,**source)
     wp.synchronize_device(dev)
     end=time.perf_counter()
+    timing=timer.finish(dev)
     assert result.backend=="warp" and result.accepted_steps==8 and not result.rejected_steps
     assert (result.linear_iterations>0)==(method=="backward_euler")
     fields=dict(states=np.stack(result.states),times=result.times,mass=result.mass_history,
@@ -81,10 +85,10 @@ def tracer(transient,precision,method,advection):
         fields.update(water=np.stack(result.water_volumes),inventory=np.stack(result.solute_masses),
                       retained=np.stack(result.retained_masses))
         assert np.all(fields["water"][-1]==.375)
-    report=dict(scenario=scenario,device=dev,iterations=result.accepted_steps,
+    report=dict(scenario=scenario,device=dev,solve_timing=timing,validated=True,iterations=result.accepted_steps,
         linear_iterations=result.linear_iterations,mass_error=float(result.budget.mass_error),
         seconds=dict(session_imports=ready-start,construction=built-began,assembly_and_upload=uploaded-built,
-                     solve_and_sync=end-uploaded,end_to_end=end-began),
+                     solve_and_sync=timing['wall_s'],end_to_end=end-began),
         process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     name=scenario+"-reference.npz"
     if converted:
@@ -154,7 +158,7 @@ fn transport_solutions() {
         };
         let status = Command::new(env::var_os(interpreter).unwrap())
             .args(["-B", "-c", MODEL, selected, label])
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();

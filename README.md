@@ -38,6 +38,8 @@ FP32 kernels can run without double precision. The `arc` selector and
 the native groundwater examples require FP64. The generic runtime
 rejects an unsupported precision. See the [benchmark](native/docs/benchmark.md)
 for an FP32, FP64 and mixed-precision workload with transfer counters.
+See [Vulkan calibration](native/docs/tuning.md) for automatic scheduling,
+profile reuse and synchronized comparisons.
 
 ## Bring an existing project
 

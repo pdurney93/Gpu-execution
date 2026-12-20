@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Original packed flexible GMRES with independent physical acceptance.
 //! Use separate interpreters for the Warp CPU oracle and Rust module.
+mod common;
 use std::{env, fs, process::Command};
 const MODEL: &str = r#"
+from host_timing import Measurement
 import json,sys,time,resource
 import numpy as np
 import warp as wp
@@ -42,10 +44,13 @@ def solve(name):
             options.update(krylov_restart=3)
         if name.startswith("dry"):
             options.update(npf_final_relative_tolerance=1.e-11)
+        wp.synchronize_device(dev)
         built=time.perf_counter()
+        timer=Measurement()
         h,info=model.solve(**options)
         wp.synchronize_device(dev)
         ended=time.perf_counter()
+        timing=timer.finish(dev)
         independent=info["independent_acceptance"]
         history=info["linear_history"]
         assert info["converged"] and independent["independent_accepted"] and independent["local_balance_valid"]
@@ -70,15 +75,15 @@ def solve(name):
                     "chd_inflow","chd_outflow","relative_cell_imbalance"):
             fields[key]=np.array([independent[key]],np.float64)
         scenario="npf_fgmres_"+name
-        report=dict(scenario=scenario,device=dev,level="model",
+        report=dict(scenario=scenario,device=dev,level="model",validated=True,solve_timing=timing,
             scope="packed FGMRES head, linear convergence history, physical residuals, independent budgets and dry-source check where applicable",
             iterations=iterations,restarts=restarts,graph_solves=info["fgmres_graph_solves"],
             maximum_residual=float(np.max(fields["residual"])),signed_imbalance=float(fields["signed_imbalance"][0]),
-            seconds=dict(construction=built-t,solve_readback_sync=ended-built,end_to_end=ended-t),
+            seconds=dict(construction=built-t,solve_readback_sync=timing['wall_s'],end_to_end=ended-t),
             process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
         if converted:
             report["trace"]=wp.stop_kernel_trace()
-            assert report["trace"] and all(row["execution_mode"]=="standard" for row in report["trace"])
+            assert report["trace"] and all(row["launches"]>0 and row["execution_mode"]=="standard" for row in report["trace"])
             stats=wp.device_stats(dev)
             for key in stats:
                 if key not in ("live_bytes","allocated_bytes","peak_bytes"):
@@ -159,7 +164,7 @@ fn packed_npf_models() {
         let status = Command::new(env::var_os(interpreter).unwrap())
             .args(["-B", "-c", MODEL, selected, label])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();

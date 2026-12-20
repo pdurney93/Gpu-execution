@@ -2285,3 +2285,22 @@ the generic path. Boundary and cancellation tests on Mesa gave identical
 bits with four dispatches reduced to two for the two operations together.
 The first FP64 paired calibration selected fusion at 90 vs 116 microseconds
 including resets. The scalar calibration retained its generic plan.
+
+### Profiled model execution and timing coverage
+
+Release 818bc77 calibrated 98 classes in 44.05 s on three-worker
+llvmpipe. Forty-five changed strategy and 23 of 44 benchmark comparisons
+applied alternative launches. All compared outputs matched Rust CPU.
+The 100k PCG solve used 10,506 vs 11,257 Vulkan dispatches but elapsed
+time rose from 1.919 to 1.986 s. Canterbury changed 57,461 launches,
+8.429 to 8.025 s elapsed and 7.907 to 7.577 s estimated. At 1M the
+profile changed 23,271 launches and took 58.294 s elapsed, estimated
+56.925 s. No consistent whole-solver speedup. The Canterbury net-budget
+and 1M history differences remained unchanged.
+
+Share Linux timing diagnostics across the original confined and convertible
+solvers, packed FGMRES, transport, FV1 and dense/sparse restart calls.
+Newton, terrain operators and coupled tests report whole workflow timing.
+Keep raw time, aggregate process CPU and contention estimates distinct.
+The new calibration guide covers device identity, overrides, cache reuse,
+application integration and search limits.

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! End-to-end external FloodWarp check. All time integration, array
 //! construction and kernels come from the original solver.
+mod common;
 use std::{env, fs, path::Path, process::Command};
 
 const MODEL: &str = r#"
+from host_timing import Measurement
 import json, sys, time, resource
 start=time.perf_counter()
 import numpy as np, warp as wp
@@ -37,10 +39,12 @@ if scenario=="fv1_stage":
     model.set_boundary_stage_qx(stage=np.full_like(boundary,.75,dtype=np.float64))
 wp.synchronize_device(dev)
 uploaded=time.perf_counter()
+timer=Measurement()
 cpu_graph=scenario=="fv1_cpu_graph"
 info=model.run_device_loop(duration=.5,max_steps=128,use_cpu_graph=cpu_graph,track_flux=mode=="hllc")
 wp.synchronize_device(dev)
 end=time.perf_counter()
+timing=timer.finish(dev)
 budget=model.cumulative_accounting()
 fields=dict(state=model.get_conservative_state(),peak=model.get_max_water_depth(),
     histogram=np.asarray(model.get_timestep_histogram()["counts"]),soil=model.cumulative_infiltration_m(),
@@ -57,10 +61,10 @@ assert fields["state"][:,:,0].min()>=0.
 if lake:
     np.testing.assert_allclose(fields["state"][:,:,0],np.where(active,initial,0.),rtol=0.,atol=1.e-14)
     np.testing.assert_allclose(fields["state"][:,:,1:],0.,rtol=0.,atol=1.e-14)
-result=dict(scenario=scenario,device=dev,iterations=info["steps"],cpu_graph=cpu_graph,
+result=dict(scenario=scenario,device=dev,solve_timing=timing,validated=True,iterations=info["steps"],cpu_graph=cpu_graph,
     residual=budget["residual"],water=budget,time_s=info["time_s"],
     seconds=dict(imports=ready-start,construction=constructed-ready,assembly_and_upload=uploaded-constructed,
-        solve_and_sync=end-uploaded,end_to_end=end-start),process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        solve_and_sync=timing['wall_s'],end_to_end=end-start),process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
 if not oracle:
     np.savez(out+".npz",**fields)
 else:
@@ -157,7 +161,7 @@ fn flood_solutions() {
                 .arg(location)
                 .arg(oracle)
                 .arg(scenario)
-                .env("PYTHONPATH", env::join_paths(paths).unwrap())
+                .env("PYTHONPATH", common::python_path(paths))
                 .current_dir(&output)
                 .status()
                 .unwrap();
@@ -167,6 +171,7 @@ fn flood_solutions() {
 }
 
 const RESTART: &str = r#"
+from host_timing import Measurement
 import collections,json,resource,sys,time
 from pathlib import Path
 import numpy as np
@@ -202,11 +207,12 @@ def observe(**options):
         if "initialization_s" not in setup[layout]:
             setup[layout].update(initialization_s=time.perf_counter()-built,initialization_counters=delta(initialized))
         before=counters()
-        start=time.perf_counter()
+        timer=Measurement()
         result=original(**kwargs)
         wp.synchronize_device(device)
-        runs.append(dict(layout=layout,duration_s=kwargs["duration"],steps=result["steps"],
-                         solve_and_sync_s=time.perf_counter()-start,counters=delta(before),
+        timing=timer.finish(device)
+        runs.append(dict(solve_timing=timing,layout=layout,duration_s=kwargs["duration"],steps=result["steps"],
+                         solve_and_sync_s=timing['wall_s'],counters=delta(before),
                          compilation_s=result.get("compilation_seconds"),graph_capture_s=result.get("graph_capture_seconds")))
         return result
     solver.run_device_loop=measure
@@ -327,7 +333,7 @@ fn adaptive_restart() {
         let status = Command::new(env::var_os(python).unwrap())
             .args(["-B", "-c", RESTART, selected, target])
             .env("GPU_EXECUTION_DEVICE", selected)
-            .env("PYTHONPATH", env::join_paths(paths).unwrap())
+            .env("PYTHONPATH", common::python_path(paths))
             .current_dir(&output)
             .status()
             .unwrap();
