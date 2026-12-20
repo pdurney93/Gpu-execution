@@ -215,3 +215,13 @@ checks unchanged allocation and transfer counters, C-order byte strides,
 sliced NumPy input, write propagation and alias protection. CPU and Mesa
 passed. Arbitrary strided device slices are still unsupported.
 `--test projects` reproduces the external 32-array differential check.
+
+## Package dependencies
+
+After `0b1b4cd`, the importer resolves direct package-local imports of
+constants, array aliases, helpers and structures. Static translation and
+runtime matching both use the resolver. The macro and build script track
+the dependency paths. Tests changed an imported value alone and verified
+stale-code rejection on Rust CPU and Mesa. Wildcards, dynamic imports,
+Python search path hooks and transitive dependencies are outside this
+resolver. The inventory records direct source dependencies.

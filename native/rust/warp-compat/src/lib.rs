@@ -658,7 +658,26 @@ struct Kernel {
 // includes resolved constants, helper bodies, argument types and layouts.
 // Do not key by function name, line number or modification time alone.
 type Registry = HashMap<String, Result<usize, String>>;
-static MODULES: OnceLock<Mutex<HashMap<String, Registry>>> = OnceLock::new();
+struct CompiledModule {
+    source: String,
+    dependencies: Vec<warp_import::Dependency>,
+    registry: Registry,
+}
+impl CompiledModule {
+    fn current(&self, source: &str) -> bool {
+        if self.source != source {
+            return false;
+        }
+        for dep in &self.dependencies {
+            match std::fs::read_to_string(&dep.path) {
+                Ok(contents) if contents == dep.source => {}
+                _ => return false,
+            }
+        }
+        true
+    }
+}
+static MODULES: OnceLock<Mutex<HashMap<String, CompiledModule>>> = OnceLock::new();
 
 fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, String> {
     let code = function.getattr("__code__").map_err(py_error)?;
@@ -685,9 +704,18 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
     let Ok(mut cache) = MODULES.get_or_init(Default::default).lock() else {
         return Err("module cache unavailable".into());
     };
-    if !cache.contains_key(&source) {
+    let current = match cache.get(&path) {
+        Some(entry) => entry.current(&source),
+        None => false,
+    };
+    if !current {
         let mut registry = Registry::new();
-        for f in warp_import::audit_with(&source, option_env!("WARP_FLOAT"))? {
+        let linked = warp_import::audit_path(
+            std::path::Path::new(&path),
+            &source,
+            option_env!("WARP_FLOAT"),
+        )?;
+        for f in linked.findings {
             let status = match f.result {
                 Ok(t) => compiled_id(&t.rust)
                     .ok_or("source is new or changed, rebuild this project's extension".into()),
@@ -705,9 +733,16 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
         if cache.len() >= 256 {
             cache.clear();
         }
-        cache.insert(source.clone(), registry);
+        cache.insert(
+            path.clone(),
+            CompiledModule {
+                source,
+                dependencies: linked.dependencies,
+                registry,
+            },
+        );
     }
-    match cache[&source].get(key) {
+    match cache[&path].registry.get(key) {
         Some(result) => result.clone(),
         None => Err("expected a module-level @wp.kernel".into()),
     }

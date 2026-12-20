@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 mod inventory;
 use std::{env, fs, path::Path, process::Command};
-use warp_import::{audit_with, sources, translate, Result};
+use warp_import::{audit_path, select, sources, Result};
 
 const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan]\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--also PATH ...]";
 
@@ -21,8 +21,8 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
         if !(file.contains("wp.kernel") || file.contains("warp.kernel")) {
             continue;
         }
-        let findings = match audit_with(&file, env::var("WARP_FLOAT").ok().as_deref()) {
-            Ok(f) => f,
+        let findings = match audit_path(&path, &file, env::var("WARP_FLOAT").ok().as_deref()) {
+            Ok(f) => f.findings,
             Err(e) => {
                 rows.push(format!("parse-error\t{relative}\t-\t{e}"));
                 failed_files += 1;
@@ -209,7 +209,16 @@ fn main() -> Result<()> {
         ("emit", [path, name]) => {
             print!(
                 "{}",
-                translate(&fs::read_to_string(path).map_err(|e| e.to_string())?, name)?.rust
+                select(
+                    audit_path(
+                        Path::new(path),
+                        &fs::read_to_string(path).map_err(|e| e.to_string())?,
+                        env::var("WARP_FLOAT").ok().as_deref()
+                    )?
+                    .findings,
+                    name
+                )?
+                .rust
             );
             Ok(())
         }

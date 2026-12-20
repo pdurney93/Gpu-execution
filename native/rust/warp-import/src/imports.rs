@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Resolve direct, static imports in the containing source package. Never
+//! follow sys.path, import hooks, wildcard imports or symlinks out of it.
+use super::*;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug)]
+pub struct Dependency {
+    pub path: PathBuf,
+    pub source: String,
+}
+
+#[derive(Default)]
+pub struct Audit {
+    pub findings: Vec<Finding>,
+    pub dependencies: Vec<Dependency>,
+}
+
+struct File {
+    bindings: Vec<(Option<String>, String)>,
+    ast: Vec<Stmt>,
+}
+
+#[derive(Default)]
+pub(super) struct Imports {
+    files: Vec<File>,
+    pub dependencies: Vec<Dependency>,
+}
+
+pub(super) fn qualified(expr: &Expr) -> Option<String> {
+    if let Expr::Attribute(a) = expr {
+        return Some(format!("{}.{}", ident(&a.value)?, a.attr));
+    }
+    Some(ident(expr)?.to_owned())
+}
+
+fn local(root: &Path, path: PathBuf) -> Option<PathBuf> {
+    let file = path.with_extension("py").canonicalize().ok()?;
+    if !file.starts_with(root) || !file.is_file() {
+        return None;
+    }
+    Some(file)
+}
+
+fn path_from(root: &Path, dir: &Path, module: &str, level: usize) -> Option<PathBuf> {
+    let mut file = dir.to_path_buf();
+    if level == 0 {
+        let package = root.file_name()?.to_str()?;
+        if module == package {
+            return Some(root.to_path_buf());
+        }
+        if let Some(relative) = module.strip_prefix(&format!("{package}.")) {
+            return Some(root.join(relative.replace('.', "/")));
+        }
+        if root != dir || root.join("__init__.py").exists() {
+            return None;
+        }
+    } else {
+        for _ in 1..level {
+            file.pop();
+        }
+    }
+    file.push(module.replace('.', "/"));
+    Some(file)
+}
+
+impl Imports {
+    pub fn read(path: &Path, body: &[Stmt]) -> Result<Self> {
+        let file = path.canonicalize().map_err(io_error)?;
+        let dir = file.parent().ok_or("source has no directory")?;
+        let mut root = dir;
+        while root.join("__init__.py").is_file() {
+            let Some(parent) = root.parent() else {
+                break;
+            };
+            if !parent.join("__init__.py").is_file() {
+                break;
+            }
+            root = parent;
+        }
+        let mut pending = BTreeMap::<PathBuf, Vec<(Option<String>, String)>>::new();
+        for stmt in body {
+            match stmt {
+                Stmt::ImportFrom(import) => {
+                    let level = match &import.level {
+                        Some(n) => n.to_usize(),
+                        None => 0,
+                    };
+                    let module = match &import.module {
+                        Some(m) => m.as_str(),
+                        None => "",
+                    };
+                    let Some(base) = path_from(root, dir, module, level) else {
+                        continue;
+                    };
+                    for item in &import.names {
+                        let key = item.name.as_str();
+                        if key == "*" {
+                            continue;
+                        }
+                        let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        if let Some(p) = local(root, base.join(key)) {
+                            pending.entry(p).or_default().push((None, alias));
+                        } else if let Some(p) = local(root, base.clone()) {
+                            pending
+                                .entry(p)
+                                .or_default()
+                                .push((Some(key.to_owned()), alias));
+                        }
+                    }
+                }
+                Stmt::Import(import) => {
+                    for item in &import.names {
+                        let key = item.name.as_str();
+                        if item.asname.is_none() && key.contains('.') {
+                            continue;
+                        }
+                        let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        if let Some(base) = path_from(root, dir, key, 0) {
+                            if let Some(p) = local(root, base) {
+                                pending.entry(p).or_default().push((None, alias));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut links = Self::default();
+        for (path, bindings) in pending {
+            if path == file {
+                continue;
+            }
+            let source = fs::read_to_string(&path).map_err(io_error)?;
+            if let Ok(ast) = ast::Suite::parse(&source, "<import>") {
+                links.files.push(File { bindings, ast });
+            }
+            links.dependencies.push(Dependency { path, source });
+        }
+        Ok(links)
+    }
+
+    pub fn attach<'a>(
+        &'a self,
+        table: &mut Symbols<'a>,
+        alias: Option<Ty>,
+        constants: &mut HashMap<String, i32>,
+    ) {
+        for unit in &self.files {
+            let mut integers = HashMap::new();
+            let foreign = Symbols::collect(&unit.ast, alias, &mut integers);
+            let index = table.dependencies.len();
+            for (name, asname) in &unit.bindings {
+                let mut keys = Vec::new();
+                if let Some(key) = name {
+                    keys.push((key.clone(), asname.clone()));
+                } else {
+                    for key in foreign.structs.keys().chain(foreign.helpers.keys()) {
+                        keys.push((key.to_string(), format!("{asname}.{key}")));
+                    }
+                    for key in foreign
+                        .types
+                        .keys()
+                        .chain(foreign.constants.keys())
+                        .chain(integers.keys())
+                    {
+                        keys.push((key.clone(), format!("{asname}.{key}")));
+                    }
+                }
+                for (original, bound) in keys {
+                    if let Some(v) = integers.get(&original) {
+                        constants.entry(bound.clone()).or_insert(*v);
+                    }
+                    if let Some(v) = foreign.types.get(&original) {
+                        table.types.entry(bound.clone()).or_insert(*v);
+                    }
+                    if let Some(v) = foreign.constants.get(&original) {
+                        table.constants.entry(bound.clone()).or_insert(v.clone());
+                    }
+                    if foreign.structs.contains_key(original.as_str())
+                        || foreign.helpers.contains_key(original.as_str())
+                    {
+                        table.imported.insert(bound, (index, original));
+                    }
+                }
+            }
+            table.dependencies.push((foreign, integers));
+        }
+    }
+}
+fn io_error(err: std::io::Error) -> String {
+    err.to_string()
+}
+
+impl<'a> Symbols<'a> {
+    pub fn has_helper(&self, name: &str) -> bool {
+        if let Some((unit, key)) = self.imported.get(name) {
+            self.dependencies[*unit]
+                .0
+                .helpers
+                .contains_key(key.as_str())
+        } else {
+            self.helpers.contains_key(name)
+        }
+    }
+    pub fn structure(&self, name: &str) -> Option<(&'a ast::StmtClassDef, &Aliases)> {
+        if let Some((unit, key)) = self.imported.get(name) {
+            let external = &self.dependencies[*unit].0;
+            Some((*external.structs.get(key.as_str())?, &external.types))
+        } else {
+            Some((*self.structs.get(name)?, &self.types))
+        }
+    }
+}

@@ -3,7 +3,20 @@
 //! below is test input only. Building and running the library is Rust-only.
 use std::{fs, process::Command};
 
+const DEPENDENCY: &str = r#"
+import warp as wp
+SHIFT=wp.constant(3)
+@wp.struct
+class Box:
+    data:wp.array(dtype=wp.float64)
+@wp.func
+def shift(x:wp.float64):
+    return x+wp.float64(SHIFT)
+"#;
 const APPLICATION: &str = r#"
+import external as ext
+from external import shift as adjust
+from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 wp.init()
@@ -48,6 +61,10 @@ def project(x:wp.array(ndim=2), n:wp.array(dtype=int), y:wp.array(dtype=wp.float
     y[i] = v
 
 @wp.kernel
+def offset(box:ext.Box):
+    i=wp.tid()
+    box.data[i]=adjust(box.data[i])+wp.float64(OFFSET)+wp.float64(ext.SHIFT)
+@wp.kernel
 def scatter(a: wp.array(dtype=wp.int32), positions: wp.array(dtype=wp.int32)):
     i = wp.tid()
     a[positions[i]+1] = i
@@ -61,6 +78,10 @@ wp.copy(s,out,src_offset=2,count=1)
 wp.launch(norm, dim=1, inputs=[s], outputs=[s])
 np.testing.assert_array_equal(s.numpy(),[3.])
 assert wp.launch_count()==2
+box=ext.Box()
+box.data=wp.zeros(4,dtype=wp.float64)
+wp.launch(offset,4,inputs=[box])
+np.testing.assert_array_equal(box.data.numpy(),np.full(4,9.))
 columns=wp.array([2],dtype=wp.int32)
 for precision in (wp.float32,wp.float64):
     matrix=wp.array([[1.,3.,2.],[6.,4.,1.]],dtype=precision)
@@ -185,6 +206,8 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     fs::create_dir(&root).unwrap();
     let script = root.join("main.py");
     let module = root.join("ext");
+    let other = root.join("external.py");
+    fs::write(&other, DEPENDENCY).unwrap();
     fs::write(&script, APPLICATION).unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or_else(|_| "cpu".into());
     let feature = match device.as_str() {
@@ -201,6 +224,7 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     assert!(build.success());
     let run = || {
         Command::new(std::env::var_os("WARP_TEST_PYTHON").unwrap_or_else(|| "python3".into()))
+            .arg("-B")
             .arg(&script)
             .env("PYTHONPATH", &module)
             .env("GPU_EXECUTION_DEVICE", &device)
@@ -220,6 +244,15 @@ fn isolated_extension_recognizes_only_the_compiled_program() {
     fs::write(
         &script,
         APPLICATION.replace("return wp.sqrt(x)", "return wp.abs(x)"),
+    )
+    .unwrap();
+    let changed = run();
+    assert!(!changed.status.success());
+    assert!(String::from_utf8_lossy(&changed.stderr).contains("source is new or changed"));
+    fs::write(&script, APPLICATION).unwrap();
+    fs::write(
+        other,
+        DEPENDENCY.replace("wp.constant(3)", "wp.constant(5)"),
     )
     .unwrap();
     let changed = run();

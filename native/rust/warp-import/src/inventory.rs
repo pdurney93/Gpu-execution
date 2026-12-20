@@ -11,7 +11,7 @@ use std::{
     path::Path,
     process::Command,
 };
-use warp_import::{audit_with, sources, Result};
+use warp_import::{audit_path, sources, Result};
 
 type Counts = BTreeMap<String, usize>;
 fn add(map: &mut Counts, key: &str) {
@@ -110,6 +110,7 @@ struct Inventory<'a> {
     status: BTreeMap<usize, Option<String>>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
+    imports: BTreeMap<String, Vec<String>>,
 }
 impl Inventory<'_> {
     fn line(&self, node: &impl Ranged) -> usize {
@@ -369,7 +370,16 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             Ok(body) => {
                 inv.status.clear();
                 if source.contains("kernel") {
-                    for f in audit_with(source, alias.as_deref())? {
+                    let report = audit_path(file, source, alias.as_deref())?;
+                    for dep in &report.dependencies {
+                        if let Ok(relative) = dep.path.strip_prefix(root) {
+                            inv.imports
+                                .entry(inv.file.clone())
+                                .or_default()
+                                .push(relative.display().to_string());
+                        }
+                    }
+                    for f in report.findings {
                         inv.status.insert(f.line, f.result.err());
                     }
                 }
@@ -418,7 +428,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         }
     }
     let summary = json!({"counts":inv.counts,"compiled":compiled,"executed":null,"validated":null,"file_or_build_errors":inv.issues.len()});
-    let data = json!({"schema":1,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"issues":inv.issues});
+    let data = json!({"schema":1,"precision_alias":alias,"build":build,"summary":summary,"definitions":inv.items,"operations":inv.operations,"registrations":inv.registrations,"package_imports":inv.imports,"issues":inv.issues});
     fs::write(out, serde_json::to_vec_pretty(&data).map_err(err)?).map_err(err)?;
     println!("{summary}");
     if !inv.issues.is_empty() {

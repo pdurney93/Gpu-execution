@@ -215,6 +215,14 @@ impl Compiler<'_> {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }
             Expr::Attribute(_) => {
+                if let Some(name) = qualified(e) {
+                    if let Some(k) = self.constants.get(&name) {
+                        return Ok((format!("{k}i32"), "i32"));
+                    }
+                    if let Some(literal) = self.module().constants.get(&name) {
+                        return Ok(literal.clone());
+                    }
+                }
                 let key = self.reference(e).ok_or("unresolved attribute")?;
                 let ty = *self.locals.get(&key).ok_or("expected a scalar field")?;
                 Ok((format!("v_{key}"), ty))
@@ -357,9 +365,9 @@ impl Compiler<'_> {
                         t,
                     ));
                 }
-                if let Some(name) = ident(&c.func) {
-                    if self.module().helpers.contains_key(name) {
-                        return self.inline(name, c);
+                if let Some(name) = qualified(&c.func) {
+                    if self.module().has_helper(&name) {
+                        return self.inline(&name, c);
                     }
                 }
                 match (warp(&c.func), c.args.as_slice()) {

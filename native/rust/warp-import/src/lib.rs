@@ -8,6 +8,9 @@ use rustpython_parser::{
 };
 use std::collections::{HashMap, HashSet};
 mod expression;
+mod imports;
+use imports::{qualified, Imports};
+pub use imports::{Audit, Dependency};
 mod reduction;
 mod symbols;
 use symbols::{Aliases, Symbols};
@@ -118,6 +121,18 @@ pub fn audit_with_globals(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
 ) -> Result<Vec<Finding>> {
+    Ok(audit_module(None, source, wp_float, globals)?.findings)
+}
+
+pub fn audit_path(path: &std::path::Path, source: &str, wp_float: Option<&str>) -> Result<Audit> {
+    audit_module(Some(path), source, wp_float, &HashMap::new())
+}
+fn audit_module(
+    path: Option<&std::path::Path>,
+    source: &str,
+    wp_float: Option<&str>,
+    globals: &HashMap<String, i32>,
+) -> Result<Audit> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
         Some("f64") => Some("f64"),
@@ -135,36 +150,52 @@ pub fn audit_with_globals(
         )
     })?;
     let mut constants = globals.clone();
-    let symbols = Symbols::collect(&ast, alias, &mut constants);
+    let imports = match path {
+        Some(p) => Imports::read(p, &ast)?,
+        None => Imports::default(),
+    };
+    let mut symbols = Symbols::collect(&ast, alias, &mut constants);
+    imports.attach(&mut symbols, alias, &mut constants);
     let lines = SourceLines::new(source);
-    Ok(ast
-        .iter()
-        .filter_map(|s| {
-            let Stmt::FunctionDef(f) = s else { return None };
-            if !f.decorator_list.iter().any(decorator) {
-                return None;
-            }
-            let start = lines.line(f);
-            let mut c = Compiler {
-                symbols: Some(&symbols),
-                lines: Some(&lines),
-                alias,
-                constants: constants.clone(),
-                line: start,
-                ..Default::default()
-            };
-            let result = c.specialize(f).map_err(|e| format!("line {}: {e}", c.line));
-            Some(Finding {
-                name: f.name.to_string(),
-                line: start,
-                result,
-            })
-        })
-        .collect())
+    let mut findings = Vec::new();
+    for s in &ast {
+        let Stmt::FunctionDef(f) = s else {
+            continue;
+        };
+        if !f.decorator_list.iter().any(decorator) {
+            continue;
+        }
+        let start = lines.line(f);
+        let mut c = Compiler {
+            symbols: Some(&symbols),
+            lines: Some(&lines),
+            alias,
+            constants: constants.clone(),
+            line: start,
+            ..Default::default()
+        };
+        let result = match c.specialize(f) {
+            Ok(t) => Ok(t),
+            Err(e) => Err(format!("line {}: {e}", c.line)),
+        };
+        findings.push(Finding {
+            name: f.name.to_string(),
+            line: start,
+            result,
+        });
+    }
+    Ok(Audit {
+        findings,
+        dependencies: imports.dependencies,
+    })
 }
 
 pub fn translate(source: &str, name: &str) -> Result<Translation> {
-    let mut matches = audit(source)?.into_iter().filter(|v| v.name == name);
+    select(audit(source)?, name)
+}
+
+pub fn select(findings: Vec<Finding>, name: &str) -> Result<Translation> {
+    let mut matches = findings.into_iter().filter(|v| v.name == name);
     let result = matches
         .next()
         .ok_or_else(|| format!("no module-level @wp.kernel named {name}"))?;
@@ -175,8 +206,8 @@ pub fn translate(source: &str, name: &str) -> Result<Translation> {
 }
 
 fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
-    if let Some(name) = ident(expr) {
-        if let Some(&(ty, 0)) = aliases.get(name) {
+    if let Some(name) = qualified(expr) {
+        if let Some(&(ty, 0)) = aliases.get(&name) {
             return Ok(ty);
         }
     }
@@ -193,8 +224,8 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
 }
 
 fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, usize)> {
-    if let Some(name) = ident(expr) {
-        if let Some(&item) = aliases.get(name) {
+    if let Some(name) = qualified(expr) {
+        if let Some(&item) = aliases.get(&name) {
             return Ok(item);
         }
     }
@@ -376,13 +407,13 @@ impl Compiler<'_> {
                 .annotation
                 .as_deref()
                 .ok_or("expected a typed argument")?;
-            if let Some(key) = ident(annotation) {
-                if let Some(class) = self.module().structs.get(key) {
-                    arguments.extend(self.flatten(position, &id, class, stmts)?);
+            if let Some(key) = qualified(annotation) {
+                if let Some((class, types)) = self.module().structure(&key) {
+                    arguments.extend(self.flatten(position, &id, class, types, stmts)?);
                     continue;
                 }
             }
-            arguments.push(self.argument(position, None, id, annotation)?);
+            arguments.push(self.argument(position, None, id, annotation, &self.module().types)?);
         }
         let mut signature = (0..rank)
             .map(|i| format!("tid_{i}: usize"))

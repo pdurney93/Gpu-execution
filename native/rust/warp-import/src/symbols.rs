@@ -6,6 +6,8 @@ pub(super) type Aliases = HashMap<String, (Ty, usize)>;
 #[derive(Default)]
 pub(super) struct Symbols<'a> {
     pub types: Aliases,
+    pub imported: HashMap<String, (usize, String)>,
+    pub dependencies: Vec<(Symbols<'a>, HashMap<String, i32>)>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
     pub structs: HashMap<&'a str, &'a ast::StmtClassDef>,
     pub constants: HashMap<String, (String, Ty)>,
@@ -124,7 +126,14 @@ impl<'a> Compiler<'a> {
         self.symbols.expect("compiler has module symbols")
     }
     pub(super) fn inline(&mut self, name: &str, call: &ast::ExprCall) -> Result<(String, Ty)> {
-        let candidates = self.module().helpers.get(name).ok_or("unknown helper")?;
+        let module = self.module();
+        let (scope, integers, original) = if let Some((unit, key)) = module.imported.get(name) {
+            let (scope, constants) = &module.dependencies[*unit];
+            (scope, constants.clone(), key.as_str())
+        } else {
+            (module, self.constants.clone(), name)
+        };
+        let candidates = scope.helpers.get(original).ok_or("unknown helper")?;
         if self.depth >= 12 {
             return Err("recursive or excessively nested helper call".into());
         }
@@ -146,7 +155,7 @@ impl<'a> Compiler<'a> {
                 let Some(a) = &arg.def.annotation else {
                     continue 'overloads;
                 };
-                if dtype(a, self.alias, &self.module().types).ok() != Some(*ty) {
+                if dtype(a, self.alias, &scope.types).ok() != Some(*ty) {
                     continue 'overloads;
                 }
             }
@@ -160,10 +169,10 @@ impl<'a> Compiler<'a> {
         };
         let mut inner = Compiler {
             depth: self.depth + 1,
-            symbols: self.symbols,
+            symbols: Some(scope),
             alias: self.alias,
             lines: self.lines,
-            constants: self.constants.clone(),
+            constants: integers,
             ..Default::default()
         };
         // Evaluate arguments exactly once, before binding any formal names.
@@ -179,7 +188,7 @@ impl<'a> Compiler<'a> {
         }
         let (body, ty) = inner.return_body(without_doc(&f.body))?;
         if let Some(r) = &f.returns {
-            if dtype(r, self.alias, &self.module().types)? != ty {
+            if dtype(r, self.alias, &scope.types)? != ty {
                 return Err(format!("incorrect return type for helper {name}"));
             }
         }
@@ -267,8 +276,9 @@ impl Compiler<'_> {
         field: Option<String>,
         id: String,
         annotation: &Expr,
+        types: &Aliases,
     ) -> Result<Argument> {
-        let (mut ty, ndim) = parameter(annotation, self.alias, &self.module().types)?;
+        let (mut ty, ndim) = parameter(annotation, self.alias, types)?;
         if ty == "generic" {
             if field.is_some() {
                 return Err("struct array fields require explicit dtypes".into());
@@ -304,6 +314,7 @@ impl Compiler<'_> {
         position: usize,
         owner: &str,
         class: &ast::StmtClassDef,
+        types: &Aliases,
         stmts: &[Stmt],
     ) -> Result<Vec<Argument>> {
         use ast::Visitor;
@@ -325,7 +336,13 @@ impl Compiler<'_> {
                     let id = format!("__gpu_field_{position}_{key}");
                     self.members.insert((owner.into(), key.into()), id.clone());
                     self.params.insert(id.clone());
-                    args.push(self.argument(position, Some(key.into()), id, &field.annotation)?);
+                    args.push(self.argument(
+                        position,
+                        Some(key.into()),
+                        id,
+                        &field.annotation,
+                        types,
+                    )?);
                 }
             }
         }

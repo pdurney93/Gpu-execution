@@ -328,24 +328,32 @@ mod warp {
     pub fn compile(input: TokenStream, file: bool) -> TokenStream {
         let Input { name, source } = parse_macro_input!(input as Input);
         let fail = |e: String| TokenStream::from(Error::new(source.span(), e).into_compile_error());
-        let (code, include) = if file {
+        let (translated, include) = if file {
             let path = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap())
                 .join(source.value());
             let content = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(e) => return fail(format!("{}: {e}", path.display())),
             };
-            let path = path.to_string_lossy().into_owned();
+            let linked = match warp_import::audit_path(&path, &content, None) {
+                Ok(t) => t,
+                Err(e) => return fail(e),
+            };
+            let mut paths = vec![path.to_string_lossy().into_owned()];
+            for dep in linked.dependencies {
+                paths.push(dep.path.to_string_lossy().into_owned());
+            }
             (
-                content,
-                quote!(
-                    const _: &str = include_str!(#path);
-                ),
+                warp_import::select(linked.findings, &name.to_string()),
+                quote!(#(const _: &str=include_str!(#paths);)*),
             )
         } else {
-            (source.value(), quote!())
+            (
+                warp_import::translate(&source.value(), &name.to_string()),
+                quote!(),
+            )
         };
-        match warp_import::translate(&code, &name.to_string()) {
+        match translated {
             Ok(t) => {
                 let f = syn::parse_file(&t.rust).expect("validated translation");
                 quote!(#include #f).into()

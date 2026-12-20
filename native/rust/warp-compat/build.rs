@@ -22,9 +22,12 @@ fn main() {
                     continue;
                 }
                 let entries =
-                    warp_import::audit_with(&text, env::var("WARP_FLOAT").ok().as_deref())
+                    warp_import::audit_path(&path, &text, env::var("WARP_FLOAT").ok().as_deref())
                         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                for finding in entries {
+                for dep in entries.dependencies {
+                    println!("cargo:rerun-if-changed={}", dep.path.display());
+                }
+                for finding in entries.findings {
                     match finding.result {
                         Ok(t) => {
                             kernels.insert(t.rust.clone(), t);
