@@ -1,0 +1,369 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Ordered replay of Rust dispatches. Callbacks are used only to record a
+//! branch. A condition is one explicit scalar read at replay, never a
+//! speculative execution of both sides.
+use super::*;
+use pyo3::types::PyDict;
+use std::{cell::RefCell, rc::Rc};
+
+type Plan = Rc<[Op]>;
+enum Op {
+    Launch(Rc<Invocation>),
+    Copy(Py<Array>, Py<Array>, usize, usize, Option<usize>),
+    Fill(Py<Array>, Option<Py<PyAny>>),
+    Replay(Plan),
+    Conditional(Py<Array>, Plan, Plan),
+}
+struct Capture {
+    target: String,
+    operations: Vec<Op>,
+}
+thread_local! {
+    static RECORD: RefCell<Option<Capture>>=const {RefCell::new(None)};
+}
+pub fn active() -> bool {
+    let current = RECORD.take();
+    let yes = current.is_some();
+    RECORD.set(current);
+    yes
+}
+pub fn outside(label: &str) -> PyResult<()> {
+    if active() {
+        return Err(unsupported(format!(
+            "{label} cannot run during graph capture"
+        )));
+    }
+    Ok(())
+}
+fn append(device: &str, op: Op) -> PyResult<()> {
+    let mut recording = RECORD.take().ok_or_else(no_capture)?;
+    if device != recording.target {
+        RECORD.set(Some(recording));
+        return Err(value_error(
+            "operation belongs to a different capture device",
+        ));
+    }
+    recording.operations.push(op);
+    RECORD.set(Some(recording));
+    Ok(())
+}
+fn no_capture() -> PyErr {
+    value_error("no active graph capture")
+}
+fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
+    let mut array = condition.bind(py).try_borrow_mut()?;
+    array.import_view(py)?;
+    match &array.storage {
+        Storage::I32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
+        Storage::U32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
+        _ => Err(value_error("expected one int32 condition")),
+    }
+}
+
+fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
+    for op in plan {
+        match op {
+            Op::Launch(invocation) => invocation.run(py)?,
+            Op::Copy(dest, src, d, s, n) => {
+                let mut dest = dest.bind(py).try_borrow_mut()?;
+                let mut src = src.bind(py).try_borrow_mut()?;
+                copy(py, &mut dest, &mut src, *d, *s, *n)?;
+            }
+            Op::Fill(dest, value) => {
+                let mut array = dest.bind(py).try_borrow_mut()?;
+                match value {
+                    Some(x) => array.fill_(x.bind(py))?,
+                    None => array.zero_(py)?,
+                }
+            }
+            Op::Replay(sub) => replay(py, sub)?,
+            Op::Conditional(test, yes, no) => {
+                let branch = if check_condition(py, test)? { yes } else { no };
+                replay(py, branch)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[pyclass(unsendable)]
+struct Graph {
+    target: String,
+    commands: Plan,
+}
+#[pyclass(unsendable)]
+struct ScopedCapture {
+    target: String,
+    entered: bool,
+    graph: Option<Py<Graph>>,
+}
+#[pymethods]
+impl ScopedCapture {
+    #[new]
+    #[pyo3(signature=(device=None,*,force_module_load=false))]
+    fn new(device: Option<&Bound<'_, PyAny>>, force_module_load: bool) -> PyResult<Self> {
+        // Modules have already been statically registered by the extension.
+        let _ = force_module_load;
+        let target = device_name(device)?;
+        open(&target)?;
+        Ok(Self {
+            target,
+            entered: false,
+            graph: None,
+        })
+    }
+    fn __enter__(mut slf: PyRefMut<'_, Self>) -> PyResult<PyRefMut<'_, Self>> {
+        outside("nested ScopedCapture")?;
+        slf.graph = None;
+        slf.entered = true;
+        RECORD.set(Some(Capture {
+            target: slf.target.clone(),
+            operations: Vec::new(),
+        }));
+        Ok(slf)
+    }
+    fn __exit__(
+        &mut self,
+        py: Python<'_>,
+        ty: &Bound<'_, PyAny>,
+        _value: &Bound<'_, PyAny>,
+        _trace: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        if !self.entered {
+            return Err(no_capture());
+        }
+        self.entered = false;
+        let finished = RECORD.take().ok_or_else(no_capture)?;
+        if ty.is_none() {
+            self.graph = Some(Py::new(
+                py,
+                Graph {
+                    target: finished.target,
+                    commands: finished.operations.into(),
+                },
+            )?);
+        }
+        Ok(false)
+    }
+    #[getter]
+    fn graph(&self, py: Python<'_>) -> PyResult<Py<Graph>> {
+        Ok(self.graph.as_ref().ok_or_else(no_capture)?.clone_ref(py))
+    }
+}
+#[pyfunction]
+fn capture_launch(py: Python<'_>, graph: &Graph) -> PyResult<()> {
+    if active() {
+        return append(&graph.target, Op::Replay(graph.commands.clone()));
+    }
+    replay(py, &graph.commands)
+}
+fn record_branch(
+    target: &str,
+    callback: Option<&Bound<'_, PyAny>>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Plan> {
+    let Some(f) = callback else {
+        return Ok(Rc::default());
+    };
+    let previous = RECORD.replace(Some(Capture {
+        target: target.to_owned(),
+        operations: Vec::new(),
+    }));
+    let result = f.call(args, kwargs);
+    let complete = RECORD.replace(previous).ok_or_else(no_capture)?;
+    result?;
+    Ok(complete.operations.into())
+}
+
+#[pyfunction(signature=(condition,on_true=None,on_false=None,*args,**kwargs))]
+fn capture_if(
+    py: Python<'_>,
+    condition: Py<Array>,
+    on_true: Option<&Bound<'_, PyAny>>,
+    on_false: Option<&Bound<'_, PyAny>>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    let target = {
+        let test = condition.bind(py).try_borrow()?;
+        if !matches!(test.storage, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
+            return Err(value_error(
+                "capture_if requires a one-element integer array",
+            ));
+        }
+        test.target.clone()
+    };
+    if active() {
+        let yes = record_branch(&target, on_true, args, kwargs)?;
+        let no = record_branch(&target, on_false, args, kwargs)?;
+        append(&target, Op::Conditional(condition, yes, no))
+    } else {
+        let branch = if check_condition(py, &condition)? {
+            on_true
+        } else {
+            on_false
+        };
+        if let Some(f) = branch {
+            f.call(args, kwargs)?;
+        }
+        Ok(())
+    }
+}
+
+#[pyfunction(name="copy",signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
+pub fn copy_bound(
+    dest: &Bound<'_, Array>,
+    src: &Bound<'_, Array>,
+    dest_offset: usize,
+    src_offset: usize,
+    count: Option<usize>,
+) -> PyResult<()> {
+    if active() {
+        let target = dest.try_borrow()?.target.clone();
+        if src.try_borrow()?.target != target {
+            return Err(unsupported("cross-device graph copies"));
+        }
+        return append(
+            &target,
+            Op::Copy(
+                dest.clone().unbind(),
+                src.clone().unbind(),
+                dest_offset,
+                src_offset,
+                count,
+            ),
+        );
+    }
+    let mut d = dest.try_borrow_mut()?;
+    let mut s = src.try_borrow_mut()?;
+    copy(dest.py(), &mut d, &mut s, dest_offset, src_offset, count)
+}
+pub fn fill(dest: &Bound<'_, Array>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    if active() {
+        let target = dest.try_borrow()?.target.clone();
+        let stored = value.cloned().map(Bound::unbind);
+        return append(&target, Op::Fill(dest.clone().unbind(), stored));
+    }
+    let mut a = dest.try_borrow_mut()?;
+    match value {
+        Some(x) => a.fill_(x),
+        None => a.zero_(dest.py()),
+    }
+}
+
+struct Invocation {
+    id: usize,
+    target: String,
+    dims: Vec<usize>,
+    args: Vec<Py<PyAny>>,
+    device: Device,
+}
+impl Invocation {
+    fn run(&self, py: Python<'_>) -> PyResult<()> {
+        let mut args = Vec::with_capacity(self.args.len());
+        for a in &self.args {
+            args.push(a.bind(py).clone());
+        }
+        execute(py, self.id, &self.device, &self.dims, &args)
+    }
+    fn duplicate(&self, py: Python<'_>) -> Self {
+        let mut args = Vec::with_capacity(self.args.len());
+        for a in &self.args {
+            args.push(a.clone_ref(py));
+        }
+        Self {
+            id: self.id,
+            target: self.target.clone(),
+            dims: self.dims.clone(),
+            args,
+            device: self.device.clone(),
+        }
+    }
+}
+#[pyclass(unsendable)]
+pub struct Launch {
+    call: Rc<Invocation>,
+}
+impl Launch {
+    pub fn new(
+        id: usize,
+        target: String,
+        device: Device,
+        dims: Vec<usize>,
+        args: Vec<Bound<'_, PyAny>>,
+    ) -> Self {
+        Self {
+            call: Rc::new(Invocation {
+                id,
+                target,
+                dims,
+                device,
+                args: args.into_iter().map(Bound::unbind).collect(),
+            }),
+        }
+    }
+    fn edit(&mut self, py: Python<'_>) -> &mut Invocation {
+        if Rc::strong_count(&self.call) != 1 {
+            self.call = Rc::new(self.call.duplicate(py));
+        }
+        Rc::get_mut(&mut self.call).expect("exclusive command after copying")
+    }
+}
+#[pymethods]
+impl Launch {
+    pub fn launch(&self, py: Python<'_>) -> PyResult<()> {
+        if active() {
+            return append(&self.call.target, Op::Launch(self.call.clone()));
+        }
+        self.call.run(py)
+    }
+    fn set_param_at_index(
+        &mut self,
+        py: Python<'_>,
+        index: usize,
+        value: Py<PyAny>,
+    ) -> PyResult<()> {
+        *self.edit(py).args.get_mut(index).ok_or_else(bad_index)? = value;
+        Ok(())
+    }
+    fn set_param_by_name(&mut self, py: Python<'_>, name: &str, value: Py<PyAny>) -> PyResult<()> {
+        let index = parameter_index(self.call.id, name).ok_or_else(bad_index)?;
+        self.set_param_at_index(py, index, value)
+    }
+    fn set_params(&mut self, py: Python<'_>, args: Vec<Py<PyAny>>) -> PyResult<()> {
+        if args.len() != self.call.args.len() {
+            return Err(bad_index());
+        }
+        self.edit(py).args = args;
+        Ok(())
+    }
+    fn set_dim(&mut self, dim: &Bound<'_, PyAny>) -> PyResult<()> {
+        self.edit(dim.py()).dims = shape(dim)?;
+        Ok(())
+    }
+}
+fn bad_index() -> PyErr {
+    value_error("invalid command parameter")
+}
+
+#[pyfunction(signature=(module=None,device=None))]
+fn load_module(
+    module: Option<&Bound<'_, PyAny>>,
+    device: Option<&Bound<'_, PyAny>>,
+) -> PyResult<()> {
+    // Builds register source modules ahead of time. This cannot load new code.
+    let _ = module;
+    open(&device_name(device)?)?;
+    Ok(())
+}
+pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<ScopedCapture>()?;
+    m.add_class::<Graph>()?;
+    m.add_class::<Launch>()?;
+    m.add_function(wrap_pyfunction!(capture_launch, m)?)?;
+    m.add_function(wrap_pyfunction!(capture_if, m)?)?;
+    m.add_function(wrap_pyfunction!(copy_bound, m)?)?;
+    m.add_function(wrap_pyfunction!(load_module, m)?)?;
+    Ok(())
+}

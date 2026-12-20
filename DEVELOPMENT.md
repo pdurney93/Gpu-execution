@@ -169,3 +169,20 @@ Head RMS error was 4.354e-14 and relative L2 error was 2.715e-16. The largest
 residual history difference was 1.104e-12. Mesa recorded 9,615 dispatches,
 2,050 scratch hits and 76 readbacks, including the model's convergence
 checks. The external production regression exercises both confined solvers.
+
+## Portable execution plans
+
+`f8387ac` brought CPU builds to 177 + 86 + 95 + 4 = 362. All four
+generated projects separately passed Vulkan cargo check. A shared Cargo
+target directory had initially reused metadata between conversions. The
+checks were repeated after touching each generated root and confirming
+all four source paths in Cargo output. Generated package names now include
+a source fingerprint while the library name stays stable.
+
+`ScopedCapture`, `capture_launch`, `capture_if`, recorded launch commands,
+copy, assignment, fill and zero operations passed isolated CPU and software
+Vulkan tests. Replay submits the saved commands in order without running
+the Python branch callbacks again. Conditions require a host decision and
+one integer readback (4 bytes measured). This is a Rust submission plan.
+It does not provide device-controlled indirect dispatch. Allocate buffers
+before capture. Host reads and explicit sync inside capture are rejected.

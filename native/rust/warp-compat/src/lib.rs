@@ -3,6 +3,7 @@
 #![cfg(feature = "python")]
 #![forbid(unsafe_code)]
 mod api;
+mod graph;
 use gpu_execution::{Buffer, Device, Target};
 use pyo3::{
     exceptions::{PyNotImplementedError, PyValueError},
@@ -231,6 +232,7 @@ impl Array {
         data: Option<&Bound<'_, PyAny>>,
         initialize: bool,
     ) -> PyResult<Self> {
+        graph::outside("array allocation")?;
         let device = open(&target)?;
         let len = array_size(&dims)?;
         let values = if let Some(data) = data {
@@ -350,6 +352,7 @@ impl Array {
         self.dims[0]
     }
     fn numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        graph::outside("numpy")?;
         if self.target != "cpu" {
             return self.snapshot(py);
         }
@@ -360,6 +363,24 @@ impl Array {
         self.host_view.set(v.clone().unbind()).map_err(view_error)?;
         Ok(v)
     }
+    #[pyo3(name = "zero_")]
+    fn py_zero(slf: &Bound<'_, Self>) -> PyResult<()> {
+        graph::fill(slf, None)
+    }
+    #[pyo3(name = "fill_")]
+    fn py_fill(slf: &Bound<'_, Self>, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        graph::fill(slf, Some(value))
+    }
+    #[pyo3(name = "assign")]
+    fn py_assign(slf: &Bound<'_, Self>, src: &Bound<'_, PyAny>) -> PyResult<()> {
+        if let Ok(other) = src.downcast::<Array>() {
+            return graph::copy_bound(slf, other, 0, 0, None);
+        }
+        graph::outside("host assignment")?;
+        slf.try_borrow_mut()?.assign(slf.py(), src)
+    }
+}
+impl Array {
     fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
         match &mut self.storage {
             Storage::F64(b) => b.fill(0.),
@@ -383,9 +404,6 @@ impl Array {
         self.export_view(value.py())
     }
     fn assign(&mut self, py: Python<'_>, src: &Bound<'_, PyAny>) -> PyResult<()> {
-        if let Ok(mut src) = src.extract::<PyRefMut<'_, Array>>() {
-            return copy(py, self, &mut src, 0, 0, None);
-        }
         let data = py
             .import("numpy")?
             .getattr("asarray")?
@@ -456,7 +474,6 @@ fn empty_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
         false,
     )
 }
-#[pyfunction(signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
 fn copy(
     py: Python<'_>,
     dest: &mut Array,
@@ -650,7 +667,8 @@ fn validate_call(
     Ok(())
 }
 
-#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false))]
+#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false,record_cmd=false))]
+#[allow(clippy::too_many_arguments)]
 fn launch(
     kernel: &Kernel,
     dim: &Bound<'_, PyAny>,
@@ -659,7 +677,8 @@ fn launch(
     device: Option<&Bound<'_, PyAny>>,
     block_dim: Option<usize>,
     record_tape: bool,
-) -> PyResult<()> {
+    record_cmd: bool,
+) -> PyResult<Option<graph::Launch>> {
     // Imported elementwise kernels have no block-dependent semantics.
     if block_dim == Some(0) {
         return Err(value_error("invalid block size"));
@@ -687,15 +706,34 @@ fn launch(
         device_name(device)?
     };
     let selected = open(&target)?;
-    for arg in &args {
+    if record_cmd || graph::active() {
+        let command = graph::Launch::new(*id, target, selected, dims, args);
+        if record_cmd {
+            return Ok(Some(command));
+        }
+        command.launch(dim.py())?;
+        return Ok(None);
+    }
+    execute(dim.py(), *id, &selected, &dims, &args)?;
+    Ok(None)
+}
+
+fn execute(
+    py: Python<'_>,
+    id: usize,
+    selected: &Device,
+    dims: &[usize],
+    args: &[Bound<'_, PyAny>],
+) -> PyResult<()> {
+    for arg in args {
         if let Ok(mut array) = arg.extract::<PyRefMut<'_, Array>>() {
-            array.import_view(dim.py())?;
+            array.import_view(py)?;
         }
     }
-    dispatch(*id, &selected, &dims, &args)?;
-    for arg in &args {
+    dispatch(id, selected, dims, args)?;
+    for arg in args {
         if let Ok(array) = arg.extract::<PyRef<'_, Array>>() {
-            array.export_view(dim.py())?;
+            array.export_view(py)?;
         }
     }
     Ok(())
@@ -723,7 +761,7 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(launch_count, m)?)?;
     m.add_function(wrap_pyfunction!(zeros, m)?)?;
     m.add_function(wrap_pyfunction!(zeros_like, m)?)?;
-    m.add_function(wrap_pyfunction!(copy, m)?)?;
+    graph::register(m)?;
     m.add_function(wrap_pyfunction!(empty, m)?)?;
     m.add_function(wrap_pyfunction!(empty_like, m)?)?;
     for (alias, name) in [

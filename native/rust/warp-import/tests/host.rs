@@ -87,6 +87,46 @@ if not wp.get_device().is_cpu:
     assert after["d2d_bytes"]-before["d2d_bytes"]==4*(7+11+11)
 np.testing.assert_array_equal(buf.numpy(),[0.]+[-1.]*7+[0.]*3)
 assert wp.zeros((0,7),dtype=wp.int32).numpy().shape==(0,7)
+flag=wp.zeros(1,dtype=wp.int32)
+item=wp.zeros(3,dtype=wp.float64)
+final=wp.zeros_like(item)
+wp.load_module(module=__name__)
+command=wp.launch(evaluate,3,inputs=[state,1.],record_cmd=True)
+command.set_param_by_name("bias",4.)
+def take(dest):
+    command.launch()
+    wp.copy(dest, state.result)
+def skip(dest):
+    dest.fill_(-3.)
+with wp.ScopedCapture(force_module_load=True) as capture:
+    item.zero_()
+    wp.capture_if(condition=flag, on_true=take, on_false=skip, dest=item)
+    final.assign(item)
+command.set_param_at_index(1,7.)
+np.testing.assert_array_equal(final.numpy(),[0.]*3)
+wp.capture_launch(graph=capture.graph)
+np.testing.assert_array_equal(final.numpy(),[-3.]*3)
+flag.fill_(1)
+before=wp.device_stats()
+wp.capture_launch(capture.graph)
+after=wp.device_stats()
+if not wp.get_device().is_cpu:
+    assert after["d2h_bytes"]-before["d2h_bytes"]==4
+np.testing.assert_array_equal(final.numpy(),[24.,56.,22.])
+command.launch()
+np.testing.assert_array_equal(state.result.numpy(),[27.,59.,25.])
+try:
+    with wp.ScopedCapture():
+        item.numpy()
+except NotImplementedError:
+    pass
+else:
+    raise AssertionError("host read ran inside capture")
+with wp.ScopedCapture() as outer:
+    wp.capture_launch(capture.graph)
+    wp.copy(item,final)
+wp.capture_launch(outer.graph)
+np.testing.assert_array_equal(item.numpy(),[24.,56.,22.])
 try:
     wp.launch(scatter,dim=1,inputs=[])
 except NotImplementedError as err:

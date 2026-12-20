@@ -42,6 +42,7 @@ fn main() {
     let mut functions = String::new();
     let mut registry = String::new();
     let mut dispatch = String::new();
+    let mut parameters = String::new();
     for (id, (code, kernel)) in kernels.iter().enumerate() {
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
         writeln!(registry, "{code:?} => Some({id}),").unwrap();
@@ -58,6 +59,11 @@ fn main() {
             "{id} => {{ validate_call(args, dims, {rank}, {count})?;"
         )
         .unwrap();
+        for a in &kernel.arguments {
+            if a.field.is_none() {
+                writeln!(parameters, "({id},{:?})=>Some({}),", a.name, a.position).unwrap();
+            }
+        }
         let mut fields = String::new();
         let mut structured = false;
         for a in &kernel.arguments {
@@ -126,6 +132,10 @@ fn main() {
     }
     let generated = format!(
         r#"{functions}
+        #[allow(clippy::match_single_binding)]
+        fn parameter_index(id:usize,name:&str)->Option<usize>{{
+            match (id,name) {{ {parameters} _=>None }}
+        }}
         #[allow(clippy::match_single_binding)]
         fn compiled_id(rust:&str)->Option<usize> {{match rust {{ {registry} _=>None }} }}
         #[allow(unused_variables,clippy::match_single_binding)]

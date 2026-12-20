@@ -5,6 +5,7 @@ use super::*;
 
 #[pyfunction(signature=(device=None))]
 fn synchronize_device(device: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+    graph::outside("synchronization")?;
     open(&device_name(device)?)?
         .synchronize()
         .map_err(value_error)
@@ -12,6 +13,7 @@ fn synchronize_device(device: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
 
 #[pyfunction]
 fn synchronize() -> PyResult<()> {
+    graph::outside("synchronization")?;
     if let Some(devices) = DEVICES.get() {
         let all = devices
             .lock()

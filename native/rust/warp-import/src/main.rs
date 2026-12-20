@@ -55,12 +55,21 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
             .map_err(|e| e.to_string())?;
         let path = serde_json::to_string(runtime.to_str().ok_or("runtime path must be UTF-8")?)
             .map_err(|e| e.to_string())?;
+        // Cargo can otherwise reuse a different path package with the same
+        // package id when callers share CARGO_TARGET_DIR between conversions.
+        use std::hash::{Hash, Hasher};
+        let mut artifact = std::collections::hash_map::DefaultHasher::new();
+        generated.hash(&mut artifact);
+        let id = artifact.finish();
         let manifest = format!(
             r#"[package]
-name = "converted-kernels"
+name = "converted-kernels-{id:016x}"
 version = "0.1.0"
 edition = "2021"
 publish = false
+
+[lib]
+name = "converted_kernels"
 
 [workspace]
 
