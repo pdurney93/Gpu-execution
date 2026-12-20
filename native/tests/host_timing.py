@@ -94,7 +94,8 @@ def report(directory):
     patterns = ("confined-pcg-*.json", "canterbury-100m-*.json", "nmpfa-*.json",
                 "confined_pcg-*.json", "confined_kcycle-*.json", "unconfined_picard_kcycle-*.json",
                 "npf_fgmres_*.json", "solute_*.json", "fv1_*.json", "fv2-restart-*.json",
-                "fv1-native-*.json", "hancock-structures-*.json")
+                "fv1-native-*.json", "hancock-structures-*.json",
+                "receipts-*.json", "sfr2-waves-*.json")
     for pattern in patterns:
         for path in sorted(directory.glob(pattern)):
             data = json.loads(path.read_text())
@@ -114,9 +115,12 @@ def report(directory):
                 row = dict(case=data["scenario"], method=mode, validated=data["validated"],
                            interval="solve" if key == "solve_timing" else "workflow",
                            iterations=item.get("iterations", item.get("steps")), **item[key])
+                if "runs" in data:
+                    row["run"] = index
                 if "layout" in item:
-                    row.update(layout=item["layout"], run=index, duration_s=item["duration_s"])
-                for field in ("layers", "tuning"):
+                    row["layout"] = item["layout"]
+                for field in ("duration_s", "layers", "tuning", "execution", "receipts", "calls",
+                              "balance_m3", "be_steps", "bdf2_steps"):
                     if field in item:
                         row[field] = item[field]
                 yield row

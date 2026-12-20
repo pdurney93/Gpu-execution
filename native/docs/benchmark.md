@@ -160,7 +160,8 @@ diagnosis. Use the release default for performance.
 `--models` executes trusted original model and test code. Set absolute paths
 for `DARCYWARP_ROOT`, `RICHARDSWARP_ROOT`, `FLOODWARP_ROOT`, `SHANZ_ROOT`,
 `WARP_REFERENCE_PYTHON` and `WARP_TEST_PYTHON`. This adds original application
-comparisons, including RichardsWarp direct steady columns and a 400 × 250
+comparisons, including RichardsWarp direct steady, backward Euler and
+BDF2 columns and a 400 × 250
 DarcyWarp confined solve (1,000 × 1,000 with `--large` in addition).
 The latter uses the original MF6 truth geometry, 100 m cells, T = 50 m²/d,
 recharge 0.00025 m/d, zero initial heads and a device diagonal preconditioner.
@@ -177,6 +178,28 @@ near-cancelling water-budget differences. The latter exceeds the
 residual-history limit. Both preserve JSON evidence for failed comparisons.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
+
+### Matching dispatch evidence to inventory
+
+After `--models`, pass the reported run's `models` directory to the
+following command. Keep the same checkouts, compiler and clean engine
+revision. The optional second argument can point to a directory of
+prebuilt, fresh schema 3 inventories named for each package.
+
+```sh
+bash native/tests/model-evidence.sh "$run/models"
+```
+
+The script builds CPU and type-checks Vulkan by default. Each result
+directory contains per-definition JSON with target and specialization,
+a list of included and excluded reports and a TSV summary. The shader
+column counts definitions with a completed Vulkan dispatch. Multiple
+checked programs can use one interpreter shader. Dispatched includes
+CPU-only results. Isolated counts individually verified definitions.
+Sequence and model count participating definitions at those scopes.
+These counts overlap. Failed comparisons remain in the totals and
+preclude success at the same scope. Deliberate cross-solver controls,
+host-only runs and generated fixtures are listed separately.
 
 ### CPU availability during a timed interval
 

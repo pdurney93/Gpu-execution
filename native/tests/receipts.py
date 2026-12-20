@@ -8,7 +8,8 @@ import os
 from pathlib import Path
 import resource
 import sys
-import time
+
+from host_timing import Measurement
 
 import numpy as np
 import warp as wp
@@ -55,16 +56,17 @@ class Checks:
         scenario = f"receipts-{self.index:02d}"
         if self.converted:
             wp.start_kernel_trace(self.device)
-        start = time.perf_counter()
+        timer = Measurement()
         try:
             yield
             wp.synchronize_device(self.device)
+            timing = timer.finish(self.device)
         finally:
             trace = wp.stop_kernel_trace() if self.converted else []
-        elapsed = time.perf_counter() - start
         errors = {}
         report = dict(scenario=scenario, scope=name, settings=settings, level="model",
-                      device=self.device, trace=trace, elapsed=elapsed, receipts=self.count,
+                      device=self.device, trace=trace, elapsed=timing["wall_s"],
+                      workflow_timing=timing, receipts=self.count,
                       fields=len(self.fields), max_errors=errors, validated=False,
                       process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
         data = self.output / (scenario + ".npz")

@@ -2414,3 +2414,19 @@ metadata in the engine directory. Tests check lock contention, separate
 targets, symlinks and preservation of the prior module. This coordinates
 warp-import processes. Direct builds of warp-compat require a separate
 target while importing.
+
+### RichardsWarp transient acceptance and dispatch evidence
+
+At 176cb52 the nine original backward Euler and BDF2 cases passed
+770 fields per backend. Rust CPU matched Warp CPU exactly. The maximum
+software Vulkan error in nonlinear storage fell from 8.97e-14 to
+6.94e-18. Drainage was exact. Check schedules, weights and work counts
+exactly, other floats at the existing 1e-13 relative and 1e-14 absolute
+limits, and all states for finiteness. The tests include rejected loads,
+forcing, precision promotion, contact history, rollback and replay.
+
+Include those cases in --models. Time each successful advance separately,
+including synchronization. Preserve independent comparisons after a
+failure and emit process CPU, wait and contention estimates in TSV and
+JSON. Add a revision-matched inventory join with an explicit exclusion
+list for fixtures and cross-algorithm controls.

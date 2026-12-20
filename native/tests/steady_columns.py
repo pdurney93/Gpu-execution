@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Observe the original RichardsWarp steady initializer at both refinements."""
-import json
 import resource
 import sys
 import time
 from pathlib import Path
 
+from column_fields import verify_columns
 from host_timing import Measurement, launch_policy
 
 import numpy as np
@@ -80,37 +80,11 @@ def main(label, output):
     finally:
         trace = wp.stop_kernel_trace() if converted else []
     elapsed = time.perf_counter() - start
-    data = output / (name + ".npz")
-    assert all(np.isfinite(values).all() for values in fields.values())
-    errors = {}
     report = dict(scenario=name, level="model", device=device, trace=trace, elapsed=elapsed,
                   scope="Original direct steady recharge, refinement, flux and storage checks",
                   process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-                  columns=timings, max_errors=errors, validated=False)
-    try:
-        if not converted:
-            with data.open("xb") as stream:
-                np.savez(stream, **fields)
-        else:
-            assert trace and all(row["launches"] > 0 and row["execution_mode"] in
-                                 ("standard", "checked_parallel") for row in trace)
-            with np.load(data) as oracle:
-                assert set(fields) == set(oracle.files)
-                for key, actual in fields.items():
-                    expected = oracle[key]
-                    assert np.isfinite(expected).all() and actual.shape == expected.shape, key
-                    assert actual.dtype == expected.dtype, key
-                    if actual.dtype.kind == "f":
-                        errors[key] = float(np.max(np.abs(actual - expected), initial=0.))
-                        np.testing.assert_allclose(actual, expected, rtol=1.e-13, atol=1.e-14,
-                                                   equal_nan=False, err_msg=key)
-                    else:
-                        np.testing.assert_array_equal(actual, expected, err_msg=key)
-        report["validated"] = True
-    finally:
-        with (output / f"{name}-{label}.json").open("x") as stream:
-            json.dump(report, stream, allow_nan=False, indent=2, sort_keys=True)
-    print(name, label, len(fields), "fields, maximum absolute errors", errors)
+                  columns=timings)
+    verify_columns(output, label, fields, report)
 
 
 if __name__ == "__main__":

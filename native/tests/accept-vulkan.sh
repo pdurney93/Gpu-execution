@@ -146,11 +146,14 @@ if $models; then
         return "$failed"
     }
     cd "$WARP_RESULTS"
-    verify_model steady_columns.py newton-extension "$RICHARDSWARP_ROOT"
-    verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT"
-    verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" --faces
-    verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 400 250
+    # Keep every independent control and timing report, even after a
+    # failed field comparison. Failure is sticky across all workflows.
     failed=0
+    verify_model steady_columns.py newton-extension "$RICHARDSWARP_ROOT" || failed=1
+    verify_model temporal_columns.py coupled-extension "$RICHARDSWARP_ROOT" || failed=1
+    verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" || failed=1
+    verify_model multilevel.py newton-extension "$RICHARDSWARP_ROOT" --faces || failed=1
+    verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 400 250 || failed=1
     if $canterbury; then
         for selection in reference cpu "$device"; do
             python="$WARP_TEST_PYTHON"
@@ -167,8 +170,11 @@ if $models; then
         verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
-    jq -r '(["case","method","interval","layout","run","layers","validated","wall_s","estimated_uncontended_s","process_cpu_s"],
-        (.[] | [.case,.method,.interval,.layout,.run,.layers,.validated,.wall_s,.estimated_uncontended_s,.process_cpu_s])) | @tsv' "$out/solve-times.json"
+    jq -r '["case","method","interval","layout","run","layers","validated","wall_s",
+        "estimated_uncontended_s","process_cpu_s","estimated_lost_s","scheduler_wait_s",
+        "vm_steal_fraction","cgroup_throttled_s"] as $fields |
+        ($fields, (.[] as $run | $fields | map($run[.]))) | @tsv' "$out/solve-times.json" \
+        | tee "$out/solve-times.tsv"
     if $calibrate; then
         jq -e --arg id "$device" --slurpfile profile "$out/profile.json" '
             [.[] | select(.method == $id and (.case | test("^(confined-pcg-|canterbury-|nmpfa-steady-)")))] | length > 0 and all(.[];
