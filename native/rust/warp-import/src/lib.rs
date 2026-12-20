@@ -82,9 +82,18 @@ pub fn translation_id(code: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Layout {
     Direct,
-    Shaped { rank: usize },
+    Shaped {
+        rank: usize,
+    },
+    /// A two-dimensional table used only with nonnegative row selectors.
+    GuardedColumns {
+        selectors: Vec<String>,
+    },
     Optional,
-    Packed { rows: String, unique: bool },
+    Packed {
+        rows: String,
+        unique: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +103,8 @@ pub struct Argument {
     pub width: usize,
     pub position: usize,
     pub field: Option<String>,
+    /// Zero-based lane and number of lanes of a by-value vector.
+    pub component: Option<(usize, usize)>,
     pub name: String,
     pub layout: Layout,
     pub ty: Ty,
@@ -566,7 +577,9 @@ struct Compiler<'a> {
     extra_rows: HashMap<String, String>,
     extended: HashMap<String, String>,
     literal_args: HashMap<String, usize>,
+    row_guards: HashSet<String>,
     guarded_lengths: HashMap<String, usize>,
+    all_reads_guarded: HashMap<String, bool>,
     required_lengths: HashMap<String, usize>,
     row: Option<(String, String)>,
     vectors: HashMap<String, usize>,
@@ -857,6 +870,32 @@ impl Compiler<'_> {
             if let Some(key) = qualified(annotation) {
                 if let Some((class, scope)) = self.module().structure(&key) {
                     arguments.extend(self.flatten(position, &id, class, scope, &f.body)?);
+                    continue;
+                }
+            }
+            if let (ty, 0) = parameter(annotation, self.alias, &self.module().types)? {
+                if let Some((width, scalar)) = vector(ty) {
+                    if !self.checked && self.effects.modifies(&id) {
+                        return Err("mutating a vector argument requires checked execution".into());
+                    }
+                    self.products.insert(id.clone(), width);
+                    for index in 0..width {
+                        let name = values::lane_name(&id, index);
+                        self.locals.insert(name.clone(), scalar);
+                        arguments.push(Argument {
+                            rank: 0,
+                            width: 1,
+                            position,
+                            field: None,
+                            component: Some((index, width)),
+                            name,
+                            layout: Layout::Direct,
+                            ty: scalar,
+                            array: false,
+                            writable: false,
+                            uniform: false,
+                        });
+                    }
                     continue;
                 }
             }
@@ -1248,6 +1287,15 @@ impl Compiler<'_> {
             {
                 return Err("cannot mix split record axes and other storage mappings".into());
             }
+            let optional_direct = !arg.writable
+                && arg.rank == 1
+                && rank == 1
+                && self.direct.contains(&arg.name)
+                && !self.neighbours.contains(&arg.name)
+                && slots.is_none()
+                && !self.spans.contains_key(&arg.name)
+                && !self.packed.contains_key(&arg.name)
+                && self.all_reads_guarded.get(&arg.name) == Some(&true);
             let uniform = if let Some(check) = output_policy {
                 arg.layout = Layout::Shaped { rank: 1 };
                 check
@@ -1321,6 +1369,9 @@ impl Compiler<'_> {
                     let lanes = self.vectors.get(reference).copied().unwrap_or(1);
                     policy.push_str(&format!("#[second_block(v_{reference},{lanes},2)] "));
                 }
+                if optional_direct {
+                    policy.push_str("#[optional] ");
+                }
                 let marker = if self.direct.contains(&arg.name)
                     || arg.writable && !self.packed.contains_key(&arg.name)
                 {
@@ -1375,7 +1426,16 @@ impl Compiler<'_> {
                 {
                     return Err("mixed writing through rows and columns".into());
                 }
-                arg.layout = Layout::Shaped { rank: 2 };
+                arg.layout = if columns.height == 0
+                    && !columns.selectors.is_empty()
+                    && !columns.selectors.values().any(std::ops::Not::not)
+                {
+                    Layout::GuardedColumns {
+                        selectors: columns.selectors.keys().cloned().collect(),
+                    }
+                } else {
+                    Layout::Shaped { rank: 2 }
+                };
                 let mut policy = format!("#[columns({})] ", columns.height);
                 for (selector, optional) in &columns.selectors {
                     let attr = if *optional {
@@ -1434,9 +1494,10 @@ impl Compiler<'_> {
                 };
                 let policy = if arg.writable { "scatter" } else { "gather" };
                 format!("#[{policy}(v_{rows})] ")
-            } else if self.optional.contains(&arg.name)
-                && !self.direct.contains(&arg.name)
-                && !arg.writable
+            } else if optional_direct
+                || (self.optional.contains(&arg.name)
+                    && !self.direct.contains(&arg.name)
+                    && !arg.writable)
             {
                 arg.layout = Layout::Optional;
                 "#[optional] ".into()
@@ -1810,6 +1871,8 @@ impl Compiler<'_> {
                         };
                         let blocks = self.extra_rows.clone();
                         self.assume_second_block(&test.test);
+                        let row_guards = self.row_guards.clone();
+                        self.assume_rows(&test.test);
                         let previous = self.guarded_lengths.clone();
                         self.assume_length(&test.test);
                         let valid = self.bands.nonnegative.clone();
@@ -1831,6 +1894,7 @@ impl Compiler<'_> {
                         self.width_guard = width;
                         self.bands.nonnegative = valid;
                         self.guarded_lengths = previous;
+                        self.row_guards = row_guards;
                         self.extra_rows = blocks;
                         self.branch = outer.clone();
                         if let Some(slot) = inserted {

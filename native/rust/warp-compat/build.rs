@@ -124,12 +124,26 @@ fn main() {
                 None => a.ty,
             };
             let covering = matches!(a.layout, warp_import::Layout::Direct) && !a.uniform;
-            let nullable = matches!(a.layout, warp_import::Layout::Optional)
-                && !a.writable
-                && a.rank == 1
-                && a.width == 1
-                && kernel.generic != Some(a.position);
-            write!(signatures,"binding::Field{{nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
+            let mut selectors = Vec::new();
+            if let warp_import::Layout::GuardedColumns { selectors: names } = &a.layout {
+                for name in names {
+                    let mut slot = None;
+                    for (i, item) in kernel.arguments.iter().enumerate() {
+                        if item.name == *name && item.rank == 0 && item.ty == "i32" {
+                            slot = Some(i);
+                        }
+                    }
+                    selectors.push(slot.expect("missing immutable row selector"));
+                }
+            }
+            let nullable = !selectors.is_empty()
+                || ((matches!(a.layout, warp_import::Layout::Optional) && !a.writable)
+                    || (kernel.checked && a.field.is_some()))
+                    && a.rank == 1
+                    && a.width == 1
+                    && kernel.generic != Some(a.position);
+            let component = a.component;
+            write!(signatures,"binding::Field{{selectors:&{selectors:?},component:{component:?},nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
         }
         writeln!(signatures, "]}}),").unwrap();
         let outputs: Vec<_> = kernel
@@ -187,7 +201,11 @@ fn main() {
                     let variant = ty.to_ascii_uppercase();
                     let expected = if a.uniform {
                         "&[1]"
-                    } else if matches!(a.layout, warp_import::Layout::Shaped { .. }) {
+                    } else if matches!(
+                        a.layout,
+                        warp_import::Layout::Shaped { .. }
+                            | warp_import::Layout::GuardedColumns { .. }
+                    ) {
                         "&[]"
                     } else if a.layout != warp_import::Layout::Direct {
                         "&[0]"

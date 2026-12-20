@@ -1494,3 +1494,39 @@ and rejection when source and destination workers differ. The compiler
 suite also checks the case where a packed loop reads before its first
 write. A safe in-place version must check that read against the same
 injective map as the store.
+
+### Coupled rainfall rejection, withdrawal and BDF2 replay on Rust CPU
+
+The first surface trial reached an unsupported sparse face helper at
+launch 21. Reusing definite-assignment facts under an unchanged scalar
+inequality fixed that rejection. The checked and standard paths now
+share this proof, with explicit invalidation for rebinding either
+operand. All nine sparse FV1 definitions translate with checked mode.
+One further kernel among 70 exercised by the Warp CPU run needed a
+by-value vector. It now takes typed scalar components on the Rust side.
+Warp CPU accepted vectors, NumPy arrays, tuples and lists of the correct
+length, including FP32 inputs to a three-component FP64 parameter.
+Recorded command edits and capture have separate tests.
+
+Subsequent trials exposed empty scalar and vector geometry inputs, an
+unset temporal history field and a missing chronology table. A direct
+load under a length guard can accept an empty array, but any nonempty
+input must still cover the requested extent. The checked interpreter
+represents an unset scalar-array field as an empty array with ordinary
+bounds checks. A guarded column table can be absent only when no row
+is selected. The compiler derives this from the actual condition and
+immutable scalar binding, and validates edits and table widths.
+The 62-kernel host harness and five-kernel checked harness passed on
+Rust CPU and lavapipe. The importer suite passed 50 tests.
+
+The new external `coupled` test builds one extension from 18 modules
+across the three read-only projects. The case factory is observed to
+compare paired state after the original tests. On Rust CPU, rainfall
+rejection and retry and finite supply with complete momentum withdrawal
+each matched 23 fields exactly. The original BDF2 failure, restoration
+and two subsequent replays matched 30 fields, including temporal and
+forcing arrays. The respective cumulative mass defects were 6.74e-14,
+-1.91e-19 and -1.63e-12 cubic metres. In total 69,002 standard and
+8,583 checked launches ran, with no ordered execution. These are
+single-column tests. Building the selected modules produced 123
+translations and 18 unused unsupported definitions.

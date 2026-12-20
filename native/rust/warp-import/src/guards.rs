@@ -6,7 +6,7 @@ use super::*;
 type Pair = (String, String);
 
 #[derive(Default)]
-pub(super) struct Facts(HashMap<Pair, HashMap<String, Ty>>);
+pub(super) struct Facts<T = Ty>(HashMap<Pair, HashMap<String, T>>);
 
 fn unequal(test: &Expr) -> Option<Pair> {
     let Expr::Compare(compare) = test else {
@@ -20,50 +20,55 @@ fn unequal(test: &Expr) -> Option<Pair> {
         ident(compare.comparators.first()?)?.into(),
     ))
 }
-fn changed(pair: &Pair, stmt: &Stmt) -> bool {
-    match stmt {
-        Stmt::If(branch) => {
-            for inner in branch.body.iter().chain(&branch.orelse) {
-                if changed(pair, inner) {
-                    return true;
-                }
-            }
-            false
+impl<T> Facts<T> {
+    fn established(&self, test: &Expr) -> Option<&HashMap<String, T>> {
+        let predicate = match test {
+            Expr::BoolOp(and) if and.op == ast::BoolOp::And => and.values.first()?,
+            other => other,
+        };
+        self.0.get(&unequal(predicate)?)
+    }
+    pub fn invalidate(&mut self, stmt: &Stmt) {
+        if self.0.is_empty() {
+            return;
         }
-        Stmt::Assign(a) => {
-            for target in &a.targets {
-                if assigned(pair, target) {
-                    return true;
-                }
+        let effects = flow::Effects::of(std::slice::from_ref(stmt));
+        let mut removed = Vec::new();
+        for key in self.0.keys() {
+            if effects.modifies(&key.0) || effects.modifies(&key.1) {
+                removed.push(key.clone());
             }
-            false
         }
-        Stmt::AugAssign(a) => assigned(pair, &a.target),
-        Stmt::For(_) | Stmt::While(_) => true,
-        _ => false,
+        for key in removed {
+            self.0.remove(&key);
+        }
     }
 }
-fn assigned(pair: &Pair, target: &Expr) -> bool {
-    for e in items(target) {
-        if let Some(name) = ident(e) {
-            if name == pair.0 || name == pair.1 {
-                return true;
+impl Facts<()> {
+    pub fn restore_names(&self, test: &Expr, defined: &mut HashSet<String>) {
+        if let Some(fields) = self.established(test) {
+            defined.extend(fields.keys().cloned());
+        }
+    }
+    pub fn remember_names(
+        &mut self,
+        test: &Expr,
+        before: &HashSet<String>,
+        defined: &HashSet<String>,
+    ) {
+        if let Some(key) = unequal(test) {
+            let entry = self.0.entry(key).or_default();
+            for k in defined.difference(before) {
+                entry.insert(k.clone(), ());
             }
         }
     }
-    false
 }
 impl Facts {
     pub fn restore(&self, test: &Expr, locals: &mut HashMap<String, Ty>) {
-        let predicate = match test {
-            Expr::BoolOp(and) if and.op == ast::BoolOp::And => &and.values[0],
-            other => other,
-        };
-        if let Some(key) = unequal(predicate) {
-            if let Some(fields) = self.0.get(&key) {
-                for (k, ty) in fields {
-                    locals.insert(k.clone(), *ty);
-                }
+        if let Some(fields) = self.established(test) {
+            for (k, ty) in fields {
+                locals.insert(k.clone(), *ty);
             }
         }
     }
@@ -80,17 +85,6 @@ impl Facts {
                     entry.insert(k.clone(), *t);
                 }
             }
-        }
-    }
-    pub fn invalidate(&mut self, stmt: &Stmt) {
-        let mut removed = Vec::new();
-        for key in self.0.keys() {
-            if changed(key, stmt) {
-                removed.push(key.clone());
-            }
-        }
-        for key in removed {
-            self.0.remove(&key);
         }
     }
 }

@@ -1036,6 +1036,89 @@ edited.launch()
 np.testing.assert_array_equal(packed.numpy(),[4.,4.,3.])
 
 @wp.kernel
+def store_row(table:wp.array2d(dtype=wp.float64),row:int,out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    out[i]+=wp.float64(1.)
+    if row>=0:
+        table[row,i]=out[i]
+
+counter_row=wp.zeros(3,dtype=wp.float64)
+saver=wp.launch(store_row,3,inputs=[None,-1,counter_row],record_cmd=True)
+with wp.ScopedCapture() as no_table:
+    saver.launch()
+wp.capture_launch(no_table.graph)
+np.testing.assert_array_equal(counter_row.numpy(),[1.,1.,1.])
+rejected_edit(saver.set_param_by_name,"row",0)
+rejected_edit(saver.set_params,[wp.zeros((1,2),dtype=wp.float64),0])
+table_row=wp.zeros((2,3),dtype=wp.float64)
+saver.set_params([table_row,1])
+rejected_edit(saver.set_param_at_index,0,None)
+rejected_edit(saver.set_param_by_name,"row",2)
+saver.launch()
+np.testing.assert_array_equal(table_row.numpy(),[[0.,0.,0.],[2.,2.,2.]])
+np.testing.assert_array_equal(counter_row.numpy(),[2.,2.,2.])
+
+@wp.struct
+class Geometry:
+    offset:wp.array(dtype=wp.float64)
+    spans:wp.array(dtype=wp.vec2d)
+
+@wp.func
+def read_span(g:Geometry,i:int):
+    if g.spans.shape[0]!=0:
+        return g.spans[i]
+    return wp.vec2d(wp.float64(1.),wp.float64(2.))
+
+@wp.kernel
+def measure(g:Geometry,output:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    length=read_span(g,i)
+    area=length[0]*length[1]
+    if g.offset.shape[0]!=0:
+        area+=g.offset[i]
+    output[i]=area
+
+partial=Geometry()
+partial.offset=wp.zeros(0,dtype=wp.float64)
+partial.spans=wp.zeros(0,dtype=wp.vec2d)
+area=wp.zeros(3,dtype=wp.float64)
+measuring=wp.launch(measure,3,inputs=[partial,area],record_cmd=True)
+measuring.launch()
+np.testing.assert_array_equal(area.numpy(),[2.,2.,2.])
+partial.offset=wp.array([1.,2.],dtype=wp.float64)
+rejected_edit(measuring.launch)
+partial.offset=wp.array([1.,2.,3.],dtype=wp.float64)
+partial.spans=wp.zeros(2,dtype=wp.vec2d)
+rejected_edit(measuring.launch)
+np.testing.assert_array_equal(area.numpy(),[2.,2.,2.])
+partial.spans=wp.array([[2.,3.],[4.,5.],[6.,7.]],dtype=wp.vec2d)
+measuring.launch()
+np.testing.assert_array_equal(area.numpy(),[7.,22.,45.])
+
+@wp.kernel
+def weighted(v:wp.vec3d, out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    out[i]=v[0]+wp.float64(i)*v[1]-v[2]
+weighted_output=wp.zeros(3,dtype=wp.float64)
+for weights in [wp.vec3d(1.,2.,3.),wp.vec3f(1.,2.,3.),(1.,2.,3.),[1.,2.,3.],np.array([1.,2.,3.])]:
+    wp.launch(weighted,3,inputs=[weights,weighted_output])
+    np.testing.assert_array_equal(weighted_output.numpy(),[-2.,0.,2.])
+weights=wp.vec3d(3.,4.,1.)
+weighted_cmd=wp.launch(weighted,3,inputs=[weights,weighted_output],record_cmd=True)
+with wp.ScopedCapture() as frozen_vector:
+    weighted_cmd.launch()
+weights[0]=5.
+weighted_cmd.launch()
+np.testing.assert_array_equal(weighted_output.numpy(),[4.,8.,12.])
+wp.capture_launch(frozen_vector.graph)
+np.testing.assert_array_equal(weighted_output.numpy(),[2.,6.,10.])
+weighted_cmd.set_param_at_index(0,wp.vec3d(0.,4.,5.))
+rejected_edit(weighted_cmd.set_param_at_index,0,(1.,2.))
+rejected_edit(weighted_cmd.set_param_by_name,"v",np.zeros((3,1)))
+weighted_cmd.launch()
+np.testing.assert_array_equal(weighted_output.numpy(),[-5.,-1.,3.])
+
+@wp.kernel
 def alias_values(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:wp.array(dtype=int)):
     i=wp.tid()
     j=rows[i]

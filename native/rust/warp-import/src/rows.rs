@@ -306,6 +306,32 @@ impl Compiler<'_> {
         ))
     }
 
+    // A missing table is legal only if all of its row accesses are
+    // dominated by a nonnegative test on the same immutable parameter.
+    pub(super) fn assume_rows(&mut self, test: &Expr) {
+        if let Expr::BoolOp(b) = test {
+            if b.op == ast::BoolOp::And {
+                for term in &b.values {
+                    self.assume_rows(term);
+                }
+            }
+        }
+        let Expr::Compare(c) = test else { return };
+        let [rhs] = c.comparators.as_slice() else {
+            return;
+        };
+        let selector = match c.ops.as_slice() {
+            [ast::CmpOp::GtE] if self.constant_index(rhs) == Some(0) => ident(&c.left),
+            [ast::CmpOp::LtE] if self.constant_index(&c.left) == Some(0) => ident(rhs),
+            _ => None,
+        };
+        if let Some(key) = selector {
+            if let Some(source) = self.scalar_names.get(key) {
+                self.row_guards.insert(source.clone());
+            }
+        }
+    }
+
     // Each thread owns one column even if the same column is updated
     // several times in a loop. Verify all rows in the host launcher.
     pub(super) fn column_access(
@@ -331,7 +357,7 @@ impl Compiler<'_> {
             if let Some(&bound) = self.fixed.get(id) {
                 height = bound;
             } else if let Some(original) = self.scalar_names.get(id) {
-                let guarded = self.branch == Some(format!("v_{original}>=0i32"));
+                let guarded = self.row_guards.contains(original);
                 control = Some((original.clone(), guarded));
             } else {
                 return Ok(None);

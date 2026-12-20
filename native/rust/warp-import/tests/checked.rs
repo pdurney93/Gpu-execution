@@ -82,6 +82,31 @@ def alias_values(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),rows:
     else:
         b[j]+=a[j]
 
+@wp.struct
+class History:
+    enabled:int
+    last:wp.array(dtype=wp.float64)
+
+@wp.kernel
+def save_history(h:History,data:wp.array(dtype=wp.vec3d),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    r=transform(data[i],1)
+    out[i]=r.value[1]
+    if h.enabled!=0:
+        h.last[i]=out[i]
+
+@wp.kernel
+def indexed_lane(v:wp.vec3d,layout:wp.array(dtype=int),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    j=layout[i]
+    left=i%2==0
+    right=i>67
+    if left!=right:
+        saved=v[i%3]
+    out[j]=wp.float64(-1.)
+    if left!=right and j>=0:
+        out[j]=saved
+
 @wp.kernel
 def signal(data:wp.array(dtype=wp.vec3d),flags:wp.array(dtype=int)):
     i=wp.tid()
@@ -136,6 +161,25 @@ s.rows=wp.array(rows,dtype=wp.int32)
 wp.launch(process,work,inputs=[s,x,work])
 np.testing.assert_array_equal(s.table.numpy(),expected)
 np.testing.assert_array_equal(s.visits.numpy(),[2*total-9])
+assert save_history.execution_mode=="checked_parallel"
+h=History()
+h.enabled=0
+history_output=wp.zeros(n,dtype=wp.float64)
+with wp.ScopedCapture() as no_history:
+    wp.launch(save_history,n,inputs=[h,x,history_output])
+h.enabled=1
+wp.capture_launch(no_history.graph)
+np.testing.assert_array_equal(history_output.numpy(),data[:,1])
+history_output.fill_(-2.)
+try:
+    wp.launch(save_history,n,inputs=[h,x,history_output])
+    raise AssertionError("wrote to missing history")
+except (ValueError,RuntimeError) as exc:
+    assert "index" in str(exc),exc
+np.testing.assert_array_equal(history_output.numpy(),-2.)
+h.last=wp.zeros_like(history_output)
+wp.launch(save_history,n,inputs=[h,x,history_output])
+np.testing.assert_array_equal(h.last.numpy(),data[:,1])
 flags=wp.array([1024,2048,4096],dtype=wp.int32)
 data[4,1]=np.nan
 data[9,2]=np.inf
@@ -145,6 +189,10 @@ np.testing.assert_array_equal(flags.numpy(),[1024+512+127,2048+256+127,4096+127]
 assert alias_values.execution_mode=="checked_parallel"
 array=wp.zeros(n,dtype=wp.float64)
 rev=wp.array(np.arange(n,dtype=np.int32)[::-1].copy(),dtype=wp.int32)
+assert indexed_lane.execution_mode=="checked_parallel"
+wp.launch(indexed_lane,n,inputs=[wp.vec3d(1.,2.,3.),rev,array])
+ix=np.arange(n)
+np.testing.assert_array_equal(array.numpy(),np.where((ix%2==0)!=(ix>67),1.+ix%3,-1.)[::-1])
 wp.launch(alias_values,n,inputs=[array,array,rev,0])
 np.testing.assert_array_equal(array.numpy(),2*np.arange(n,0,-1))
 try:
@@ -195,6 +243,25 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
         assert_ne!(changed, SOURCE);
         assert!(translate(&changed, Some("1")).is_err(), "{changed}");
     }
+}
+#[test]
+fn conditional_locals_require_the_same_unchanged_predicate() {
+    let src = SOURCE.replace(
+        "q=v.value",
+        "left=i>1\n        right=i<10\n        if left!=right:\n            saved=v.value\n        q=v.value\n        if left!=right and at>=0:\n            q=saved",
+    );
+    assert!(translate(&src, Some("1")).unwrap().checked);
+    for change in [
+        "left=not left",
+        "left,right=right,left",
+        "if i>0:\n            right=False",
+        "for j in range(2):\n            left=right",
+    ] {
+        let invalid = src.replace("q=v.value", &format!("{change}\n        q=v.value"));
+        assert!(translate(&invalid, Some("1")).is_err(), "{change}");
+    }
+    let invalid = src.replace("left!=right and", "left!=right or");
+    assert!(translate(&invalid, Some("1")).is_err());
 }
 #[test]
 #[ignore = "requires Python with NumPy and an explicit test device"]

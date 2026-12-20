@@ -338,7 +338,9 @@ impl<'a> Compiler<'a> {
             lookups,
             partitions,
             uniform,
+            row_guards,
             guarded_lengths,
+            all_reads_guarded,
             index_limits,
             lane_limits,
             positive,
@@ -921,7 +923,10 @@ impl<'a> Compiler<'a> {
                         next.push(&stmts[pos + 1..]);
                     }
                     let saved = self.locals.clone();
+                    let widths = self.guarded_lengths.clone();
+                    self.assume_length(&branch.test);
                     let (yes, left) = self.return_path(&branch.body, &next, budget)?;
+                    self.guarded_lengths = widths;
                     self.locals = saved;
                     let (no, right) = self.return_path(&branch.orelse, &next, budget)?;
                     if left != right {
@@ -1126,6 +1131,7 @@ impl<'a> Compiler<'a> {
             width,
             position,
             field,
+            component: None,
             name: id,
             layout: Layout::Direct,
             ty,

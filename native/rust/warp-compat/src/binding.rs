@@ -5,6 +5,8 @@ use super::*;
 
 pub(crate) struct Field {
     pub position: usize,
+    pub selectors: &'static [usize],
+    pub component: Option<(usize, usize)>,
     pub path: &'static [&'static str],
     pub types: [&'static str; 2],
     pub ndim: usize,
@@ -102,6 +104,23 @@ impl Signature {
             let mut value = args[field.position].clone();
             for &key in field.path {
                 value = value.getattr(key)?;
+            }
+            if let Some((index, width)) = field.component {
+                // Warp 1.17 accepts vector objects, arrays and scalar
+                // sequences. Convert each lane to the declared type during
+                // binding so capture retains numbers even if the source
+                // vector changes before replay.
+                if index == 0
+                    && (value.len()? != width
+                        || (value.hasattr("shape")?
+                            && value.getattr("shape")?.extract::<Vec<usize>>()? != [width]))
+                {
+                    return Err(value_error(format!(
+                        "argument {} requires a vector with {width} components",
+                        field.position
+                    )));
+                }
+                value = value.get_item(index)?;
             }
             flat.push(value);
         }
@@ -227,16 +246,9 @@ impl Contract {
                 _ => return Err(value_error("unknown array type")),
             };
             if value.is_none() && field.nullable {
-                // No pointer is exposed. The Rust launcher enforces the
-                // mask or scalar predicate before dispatching a zero view.
-                let missing = Array::allocate(
-                    value.py(),
-                    vec![0],
-                    expected.into(),
-                    self.target.clone(),
-                    None,
-                    false,
-                )?;
+                // Direct programs require an inactive guard. Checked
+                // programs abort transactionally on any access to it.
+                let missing = Array::empty_binding(value.py(), field.ndim, expected, &self.target)?;
                 *value = Bound::new(value.py(), missing)?.into_any();
             }
             let array = value.extract::<PyRef<'_, Array>>()?;
@@ -274,6 +286,20 @@ impl Contract {
         }
         if self.schema.single && groups != 1 {
             return Err(value_error("scalar kernel requires a single invocation"));
+        }
+        for (field, value) in self.schema.fields.iter().zip(flat.iter()) {
+            for &selector in field.selectors {
+                let row = flat[selector].extract::<i32>()?;
+                if row >= 0 {
+                    let table = value.extract::<PyRef<'_, Array>>()?;
+                    if row as usize >= table.dims[0] || logical > table.dims[1] {
+                        return Err(value_error(format!(
+                            "argument {} does not cover row {row} and {logical} columns",
+                            field.position
+                        )));
+                    }
+                }
+            }
         }
         // Reject duplicate writers before a replay can snapshot or mutate an input.
         let mut writers = Vec::new();

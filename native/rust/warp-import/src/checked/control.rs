@@ -75,15 +75,24 @@ impl Builder {
         let dst = self.place(s, target)?;
         self.write(&dst, v)
     }
-    fn branch(&mut self, s: &mut Frame<'_>, test: &ast::StmtIf) -> Result<bool> {
+    fn branch(
+        &mut self,
+        s: &mut Frame<'_>,
+        test: &ast::StmtIf,
+        facts: &mut guards::Facts<()>,
+    ) -> Result<bool> {
         let cond = self.condition(s, &test.test)?;
         if let Some(x) = cond.known {
             return self.block(s, if x != 0 { &test.body } else { &test.orelse });
         }
         let no = self.jump(Code::BRANCH_ZERO, cond.base);
         let before = s.defined.clone();
+        facts.restore_names(&test.test, &mut s.defined);
         let yes_falls = self.block(s, &test.body)?;
         let yes = std::mem::replace(&mut s.defined, before);
+        if yes_falls {
+            facts.remember_names(&test.test, &s.defined, &yes);
+        }
         s.forget(&test.body);
         let exit = self.jump(Code::JUMP, 0);
         self.patch(no);
@@ -175,6 +184,7 @@ impl Builder {
         Ok(())
     }
     fn block<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
+        let mut facts = guards::Facts::<()>::default();
         for stmt in stmts {
             self.limit()?;
             match stmt {
@@ -194,7 +204,7 @@ impl Builder {
                     }
                 }
                 Stmt::If(test) => {
-                    if !self.branch(s, test)? {
+                    if !self.branch(s, test, &mut facts)? {
                         return Ok(false);
                     }
                 }
@@ -229,6 +239,7 @@ impl Builder {
                 Stmt::Pass(_) => {}
                 _ => return Err("unsupported checked statement".into()),
             }
+            facts.invalidate(stmt);
         }
         Ok(true)
     }

@@ -418,7 +418,14 @@ pub(super) fn compile<'a>(
     for a in &mut args {
         let key = &parameters[a.position];
         let v = b.parameter(a)?;
-        if let Some(path) = &a.field {
+        if let Some((index, width)) = a.component {
+            if index == 0 {
+                let shape = Shape::vector(a.ty, width as u32);
+                scope.local(key, Value::Number(b.alloc(shape)));
+            }
+            let vector = scope.locals[key].number()?;
+            b.emit(Code::MOV, vector.base + index as u32, v.number()?.base, 0);
+        } else if let Some(path) = &a.field {
             scope
                 .locals
                 .get_mut(key)

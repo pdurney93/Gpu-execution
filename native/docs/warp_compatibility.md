@@ -78,6 +78,18 @@ Use trusted projects for differential tests.
   can register a kernel and return a named typed array overload. Other
   overloads, dynamic Python decorators and reverse-mode differentiation
   can require additional support.
+* A top-level vector argument is passed by value. The Python binding
+  accepts a vector or a flat scalar sequence of the declared width.
+  Command edits validate each component. Capture freezes all components.
+  The standalone Rust entry point receives the components in lane order.
+* An empty one-dimensional input is valid for a direct scalar or vector
+  read if every access is guarded by a test that proves a nonzero length.
+  A nonempty buffer must still cover the launch. An unguarded access in
+  a helper or on a different branch restores the usual requirements.
+  A two-dimensional table can be absent if every use is guarded by a
+  nonnegative test on its own immutable row selector, and the selectors
+  are all negative. Launch and command editing check the selected rows
+  and column count before any worker runs.
 * Native snippets are never compiled. The intrinsic recognizer accepts a
   typed scalar identity, a no-argument integer or boolean literal and
   matching host branches of restricted CUDA preprocessor guards.
@@ -144,7 +156,10 @@ Use trusted projects for differential tests.
   Reads through either name see the worker's own writes. Different
   overlapping windows, multiple output handles, cross-worker conflicts,
   out-of-bounds indices and invalid integer arithmetic fail before
-  publishing staged changes.
+  publishing staged changes. Unset record fields representing
+  one-dimensional scalar arrays bind as zero-length buffers. Any read
+  or write through one of these missing fields triggers the same failure
+  as an invalid index.
 
   The interpreter needs FP64, uses separate input and output storage
   and costs eight register bytes per worker per scalar temporary.

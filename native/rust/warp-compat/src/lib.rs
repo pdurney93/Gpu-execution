@@ -453,6 +453,31 @@ impl Array {
         initialize: bool,
     ) -> PyResult<Self> {
         graph::outside("array allocation")?;
+        Self::allocate_storage(py, dims, ty, target, data, initialize)
+    }
+
+    // Internal binding of an unset pointer in an otherwise valid record.
+    // No user-visible allocation or copy is recorded. The launch keeps
+    // this empty handle alive and validates any actual accesses.
+    fn empty_binding(py: Python<'_>, rank: usize, ty: &str, target: &str) -> PyResult<Self> {
+        Self::allocate_storage(
+            py,
+            vec![0; rank],
+            ty.to_owned(),
+            target.to_owned(),
+            None,
+            false,
+        )
+    }
+
+    fn allocate_storage(
+        py: Python<'_>,
+        dims: Vec<usize>,
+        ty: String,
+        target: String,
+        data: Option<&Bound<'_, PyAny>>,
+        initialize: bool,
+    ) -> PyResult<Self> {
         let device = open(&target)?;
         let components = width(&ty);
         let len = array_size(&dims)?

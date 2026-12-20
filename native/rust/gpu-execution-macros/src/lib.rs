@@ -707,9 +707,13 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     }
                 });
             } else if let Some((width, direct)) = vector {
+                if optional && mutability.is_some() {
+                    return Err(Error::new_spanned(ty, "optional vectors must be read-only"));
+                }
                 checks.push(quote!{
                     #ident.check(__gpu_device,0,false,stringify!(#ident))?;
-                    if !#ident.len().is_multiple_of(#width) || (#direct && #ident.len()/#width<__gpu_n){
+                    let required = #direct && !(#optional && #ident.is_empty());
+                    if !#ident.len().is_multiple_of(#width) || (required && #ident.len()/#width<__gpu_n){
                         return Err("invalid vector array length".into());
                     }
                 });
