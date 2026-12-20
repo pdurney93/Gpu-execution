@@ -100,7 +100,7 @@ fn main() {
             Some(other) => other.precision(),
             None => default,
         };
-        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.generic,kernel.single).unwrap();
+        write!(signatures,"{id}=>Some(&binding::Signature{{precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }
@@ -114,7 +114,12 @@ fn main() {
                 None => a.ty,
             };
             let covering = matches!(a.layout, warp_import::Layout::Direct) && !a.uniform;
-            write!(signatures,"binding::Field{{position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
+            let nullable = matches!(a.layout, warp_import::Layout::Optional)
+                && !a.writable
+                && a.rank == 1
+                && a.width == 1
+                && kernel.generic != Some(a.position);
+            write!(signatures,"binding::Field{{nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
         }
         writeln!(signatures, "]}}),").unwrap();
         let outputs: Vec<_> = kernel

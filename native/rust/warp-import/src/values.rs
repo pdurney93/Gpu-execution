@@ -57,6 +57,9 @@ fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
     } else {
         (scope, key.as_str())
     };
+    if let Some(&(n, _)) = unit.constructors.get(original) {
+        return Some(n);
+    }
     let mut count = None;
     for f in unit.helpers.get(original)? {
         let Some(Stmt::Return(ret)) = f.body.last() else {
@@ -151,7 +154,7 @@ impl Compiler<'_> {
     }
 
     pub fn project(&mut self, e: &Expr, part: usize, count: usize) -> Result<(String, Ty)> {
-        if part >= count || !(2..=8).contains(&count) {
+        if part >= count || !(2..=16).contains(&count) {
             return Err("invalid component".into());
         }
         if let Some(name) = ident(e) {
@@ -211,11 +214,14 @@ impl Compiler<'_> {
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) => {
-                if let Some(name) = warp(&c.func) {
+                let registered = match qualified(&c.func) {
+                    Some(k) => self.module().constructors.get(&k).copied(),
+                    None => None,
+                };
+                if let Some((width, ty)) = warp(&c.func).and_then(vector).or(registered) {
                     if !c.keywords.is_empty() {
                         return Err("unexpected vector keyword".into());
                     }
-                    let (width, ty) = vector(name).ok_or("expected vector constructor")?;
                     if width != count
                         || c.args.len() != width && c.args.len() != 1 && !c.args.is_empty()
                     {
@@ -361,7 +367,7 @@ impl Compiler<'_> {
     // in separate scalar registers because CubeCL branch result types do
     // not include arbitrary tuples. No source-level body is duplicated.
     pub(super) fn bind_product(&mut self, value: &Expr, count: usize) -> Result<(String, Vec<Ty>)> {
-        if !(2..=8).contains(&count) {
+        if !(2..=16).contains(&count) {
             return Err("unsupported product size".into());
         }
         let mut code = String::new();
@@ -502,7 +508,7 @@ impl Compiler<'_> {
         } else {
             return Ok(None);
         }
-        if !(2..=8).contains(&keys.len()) {
+        if !(2..=16).contains(&keys.len()) {
             return Err("unsupported product size".into());
         }
         let (bindings, values) = self.bind_product(value, keys.len())?;
@@ -626,6 +632,10 @@ impl Compiler<'_> {
         let (index, t) = self.expr(slice)?;
         if t != "i32" {
             return Err("expected integer vector index".into());
+        }
+        if !write && self.lookup_reads.contains(&slice.start().to_usize()) {
+            self.indexed.insert(name.into());
+            return Ok(index);
         }
         // An optional second block is safe only at a full extent offset
         // with the very same row mapping as the first block.

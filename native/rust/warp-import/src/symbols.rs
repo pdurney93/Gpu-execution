@@ -8,6 +8,7 @@ pub(super) type Scope<'a> = std::rc::Rc<(Symbols<'a>, HashMap<String, i32>)>;
 pub(super) struct Symbols<'a> {
     pub registrations: HashMap<String, registrations::Registration<'a>>,
     pub types: Aliases,
+    pub constructors: HashMap<String, (usize, Ty)>,
     pub imported: HashMap<String, (usize, String)>,
     pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
@@ -90,6 +91,43 @@ fn finfo(e: &Expr, aliases: &HashSet<String>) -> Option<f64> {
         _ => None,
     }
 }
+fn vector_type(
+    expr: &Expr,
+    integers: &HashMap<String, i32>,
+    alias: Option<Ty>,
+    scope: &Aliases,
+) -> Option<(usize, Ty)> {
+    let Expr::Call(c) = expr else { return None };
+    if !matches!(
+        qualified(&c.func).as_deref(),
+        Some("wp.types.vector" | "warp.types.vector")
+    ) || !c.args.is_empty()
+        || c.keywords.len() != 2
+    {
+        return None;
+    }
+    let mut n = None;
+    let mut ty = None;
+    for kw in &c.keywords {
+        let value = &kw.value;
+        match kw.arg.as_deref()? {
+            "length" => {
+                n = match ident(value) {
+                    Some(k) => integers.get(k).copied(),
+                    None => integer(value),
+                }
+            }
+            "dtype" => ty = dtype(value, alias, scope).ok(),
+            _ => return None,
+        }
+    }
+    let count = usize::try_from(n?).ok()?;
+    let t = ty?;
+    if !(2..=16).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
+        return None;
+    }
+    Some((count, t))
+}
 impl<'a> Symbols<'a> {
     pub fn collect(
         body: &'a [Stmt],
@@ -136,6 +174,11 @@ impl<'a> Symbols<'a> {
                     table.constants.remove(id);
                     integers.remove(id);
                     let expr = value(&a.value);
+                    table.constructors.remove(id);
+                    if let Some(spec) = vector_type(expr, integers, alias, &table.types) {
+                        table.constructors.insert(id.to_owned(), spec);
+                        continue;
+                    }
                     if let Ok(annotation) = parameter(expr, alias, &table.types) {
                         table.types.insert(id.into(), annotation);
                         continue;
@@ -250,6 +293,8 @@ impl<'a> Compiler<'a> {
             ranks,
             vectors,
             gathers,
+            lookups,
+            partitions,
             uniform,
             guarded_lengths,
             index_limits,
@@ -470,6 +515,7 @@ impl<'a> Compiler<'a> {
             depth: self.depth + 1,
             ordered: self.ordered,
             checked_single: self.checked_single,
+            branch: self.branch.clone(),
             pure: self.pure || (!procedure && outputs.is_empty()),
             local_return: procedure && (self.ordered || !self.tail_call),
             exclude: self.exclude.clone(),
@@ -509,6 +555,7 @@ impl<'a> Compiler<'a> {
                         continue;
                     }
                     let actual = actuals[i];
+                    self.forward_partition(&mut inner, key, actual)?;
                     if let Some(rows) = self.row_source(actual) {
                         inner.row_aliases.insert(key.into(), rows);
                     }
@@ -575,6 +622,7 @@ impl<'a> Compiler<'a> {
         }
         self.swap_access(&mut inner);
         let statements = without_doc(&f.body);
+        inner.lookup_pattern(statements);
         let (body, ty) = if procedure {
             let mut code = if let Some((Stmt::Return(last), prefix)) = statements.split_last() {
                 let mut code = inner.statements(prefix)?;

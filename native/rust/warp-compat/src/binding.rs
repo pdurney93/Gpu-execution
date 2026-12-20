@@ -10,6 +10,7 @@ pub(crate) struct Field {
     pub ndim: usize,
     pub lanes: usize,
     pub direct: bool,
+    pub nullable: bool,
     pub output: bool,
 }
 pub(crate) struct Signature {
@@ -19,6 +20,7 @@ pub(crate) struct Signature {
     pub fields: &'static [Field],
     pub tile: Option<usize>,
     pub partial_tile: bool,
+    pub fixed_tile: Option<usize>,
     pub generic: Option<usize>,
     pub single: bool,
 }
@@ -93,7 +95,7 @@ impl Contract {
         let mut selected = None;
         let mut fp32 = false;
         for (field, arg) in schema.fields.iter().zip(&flat) {
-            if field.ndim == 0 {
+            if field.ndim == 0 || (field.nullable && arg.is_none()) {
                 continue;
             }
             let array = arg.extract::<PyRef<'_, Array>>()?;
@@ -155,6 +157,14 @@ impl Contract {
             return Err(value_error("invalid block size"));
         }
         let mut groups = logical;
+        if let Some(width) = self.schema.fixed_tile {
+            if !logical.is_multiple_of(width)
+                || (self.block_dim.is_some() && self.block_dim != Some(width))
+            {
+                return Err(value_error("invalid fixed tile dimensions"));
+            }
+            groups = logical / width;
+        }
         for (field, value) in self.schema.fields.iter().zip(flat.iter_mut()) {
             let ty = field.types[usize::from(self.fp32)];
             let position = field.position;
@@ -174,15 +184,6 @@ impl Contract {
                 }
                 continue;
             }
-            let array = value.extract::<PyRef<'_, Array>>()?;
-            if array.target != self.target {
-                return Err(value_error(format!(
-                    "argument {position} belongs to a different device"
-                )));
-            }
-            if matches!(&*array.data()?, Storage::Annotation) {
-                return Err(value_error("expected an allocated array"));
-            }
             let expected = match ty {
                 "i32" => "int32",
                 "i64" => "int64",
@@ -192,6 +193,28 @@ impl Contract {
                 "f64" => "float64",
                 _ => return Err(value_error("unknown array type")),
             };
+            if value.is_none() && field.nullable {
+                // No pointer is exposed. The Rust launcher enforces the
+                // mask or scalar predicate before dispatching a zero view.
+                let missing = Array::allocate(
+                    value.py(),
+                    vec![0],
+                    expected.into(),
+                    self.target.clone(),
+                    None,
+                    false,
+                )?;
+                *value = Bound::new(value.py(), missing)?.into_any();
+            }
+            let array = value.extract::<PyRef<'_, Array>>()?;
+            if array.target != self.target {
+                return Err(value_error(format!(
+                    "argument {position} belongs to a different device"
+                )));
+            }
+            if matches!(&*array.data()?, Storage::Annotation) {
+                return Err(value_error("expected an allocated array"));
+            }
             if base(&array.dtype_name) != expected
                 || width(&array.dtype_name) != field.lanes
                 || array.dims.len() != field.ndim

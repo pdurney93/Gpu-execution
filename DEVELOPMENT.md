@@ -963,3 +963,25 @@ exactly, with maximum absolute error 2.22e-16 on lavapipe. The optimizer
 guard and array hints now support CUDA availability checks, target-specific
 empty_like and default stream synchronization. Host copies are synchronous,
 so pinned=True on CPU is an allocation hint with no page-lock guarantee.
+
+### Original packed convertible groundwater solves after 857cc8b
+
+The importer now handles fixed local vectors, helper-returned values with
+a single evaluation, disjoint folded metric groups with validated spans,
+strided partial finalizers, mixed Boolean guards and guarded empty optional
+index buffers. CPU and lavapipe host regressions passed. The opt-in
+warp-import packed integration test builds an extension from four original
+modules and runs the original Python model with no Warp installation in
+the converted interpreter. Numerical control stays in the original model.
+
+Five cases passed against Warp 1.17 CPU on each backend, including two
+459-cell confined solves (one with five restarts), two analytically checked
+dry starts and a 273-cell layered convertible solve. Linear iteration counts
+were 26, 26, 6, 5 and 54. Every true residual met its original target and
+all five independent balance checks passed. Signed imbalances and iteration
+counts agreed exactly. Largest head difference was 0 on Rust CPU and
+1.78e-15 m on lavapipe. Maximum true residual difference was 6.56e-16.
+A separate captured lavapipe run completed five graph solves with five
+restarts and matching heads. The test includes that sixth scenario.
+Captured predicates still use host decisions. Four scatter kernels still
+ran through the serial reference implementation in these comparisons.

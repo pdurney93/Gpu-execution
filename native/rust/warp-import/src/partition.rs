@@ -122,6 +122,29 @@ impl Compiler<'_> {
             }
         }
     }
+    pub(super) fn forward_partition(
+        &self,
+        inner: &mut Compiler<'_>,
+        key: &str,
+        actual: &Expr,
+    ) -> Result<()> {
+        let Some(region) = &self.active_region else {
+            return Ok(());
+        };
+        if ident(actual) != Some(&region.iterator) || region.lanes != self.tile_width {
+            return Ok(());
+        }
+        if let Some(known) = &inner.active_region {
+            if known.iterator != key {
+                return Err("duplicate aliases of a partition iterator".into());
+            }
+        }
+        let mut nested = region.clone();
+        nested.iterator = key.into();
+        inner.active_region = Some(nested);
+        inner.tile_width = self.tile_width.clone();
+        Ok(())
+    }
     pub(super) fn partition_access(
         &mut self,
         name: &str,
@@ -131,7 +154,7 @@ impl Compiler<'_> {
         let Some(region) = &self.active_region else {
             return Ok(None);
         };
-        if self.depth != 0 || ident(slice) != Some(&region.iterator) {
+        if ident(slice) != Some(&region.iterator) {
             return Ok(None);
         }
         if region.lanes != self.tile_width {
@@ -142,7 +165,7 @@ impl Compiler<'_> {
             region: region.clone(),
             optional,
         });
-        if record.region != *region {
+        if record.region.start != region.start {
             return Err("incompatible loop partitions for one array".into());
         }
         record.optional &= optional;
@@ -151,6 +174,14 @@ impl Compiler<'_> {
             self.writes.insert(name.into());
         }
         Ok(Some(format!("v_{name}[v_{} as usize]", region.iterator)))
+    }
+    pub(super) fn has_partition_span(&self, span: &str) -> bool {
+        for access in self.partitions.values() {
+            if access.region.span == span && access.region.lanes.is_none() {
+                return true;
+            }
+        }
+        false
     }
     pub(super) fn partition_attribute(&self, name: &str) -> Result<String> {
         let access = &self.partitions[name];

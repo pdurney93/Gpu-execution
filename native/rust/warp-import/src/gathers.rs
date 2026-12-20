@@ -128,3 +128,87 @@ impl Compiler<'_> {
         Ok(checks)
     }
 }
+
+// Bind only the three exact AST accesses justified by an early dense
+// return and a subsequent signed map guard. Other uses retain their
+// normal checks and can invalidate this policy.
+#[derive(Default)]
+pub(super) struct OptionalLookup {
+    pub map: String,
+    pub guarded: bool,
+}
+fn returned(body: &[Stmt]) -> Option<&ast::ExprSubscript> {
+    let [Stmt::Return(r)] = body else { return None };
+    let Expr::Subscript(s) = r.value.as_deref()? else {
+        return None;
+    };
+    Some(s)
+}
+impl Compiler<'_> {
+    pub fn lookup_pattern(&mut self, stmts: &[Stmt]) -> Option<()> {
+        let [Stmt::If(dense), Stmt::Assign(mapped), Stmt::If(valid), Stmt::Return(_)] = stmts
+        else {
+            return None;
+        };
+        let [thread] = self.indices.as_slice() else {
+            return None;
+        };
+        let Expr::Compare(empty) = &*dense.test else {
+            return None;
+        };
+        let Expr::Compare(sign) = &*valid.test else {
+            return None;
+        };
+        if !dense.orelse.is_empty()
+            || !valid.orelse.is_empty()
+            || empty.ops.as_slice() != [ast::CmpOp::Eq]
+            || !expression::zero(&empty.comparators[0])
+            || sign.ops.as_slice() != [ast::CmpOp::GtE]
+            || !expression::zero(&sign.comparators[0])
+        {
+            return None;
+        }
+        let (before, after) = (returned(&dense.body)?, returned(&valid.body)?);
+        let ([target], Expr::Subscript(read)) = (mapped.targets.as_slice(), mapped.value.as_ref())
+        else {
+            return None;
+        };
+        let slot = ident(target)?;
+        let field = self.reference(&before.value)?;
+        let map = self.reference(&read.value)?;
+        if !self.effects.stable(slot)
+            || self.params.contains(slot)
+            || ident(&before.slice) != Some(thread)
+            || ident(&read.slice) != Some(thread)
+            || ident(&sign.left) != Some(slot)
+            || ident(&after.slice) != Some(slot)
+            || spans::dim(&empty.left)? != ident(&read.value)?
+            || self.reference(&after.value)? != field
+            || self.ranks.get(&map) != Some(&1)
+            || self.arrays.get(&map) != Some(&"i32")
+            || self.vectors.contains_key(&map)
+            || !self.vectors.contains_key(&field)
+            || self.ranks.get(&field) != Some(&1)
+        {
+            return None;
+        }
+        let guarded = self
+            .guarded_lengths
+            .get(&field)
+            .copied()
+            .unwrap_or_default()
+            > 0;
+        let entry = self.lookups.entry(field.clone()).or_insert(OptionalLookup {
+            map: map.clone(),
+            guarded,
+        });
+        if entry.map != map {
+            return None;
+        }
+        entry.guarded &= guarded;
+        self.lookup_reads.insert(read.start().to_usize());
+        self.lookup_reads.insert(before.slice.start().to_usize());
+        self.lookup_reads.insert(after.slice.start().to_usize());
+        Some(())
+    }
+}

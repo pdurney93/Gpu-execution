@@ -12,6 +12,7 @@ mod bins;
 pub mod discovery;
 mod expression;
 mod flow;
+mod fold;
 mod gathers;
 mod guards;
 mod imports;
@@ -125,6 +126,7 @@ pub struct Translation {
     pub arity: usize,
     pub tile_width: Option<usize>,
     pub partial_tile: bool,
+    pub fixed_tile: Option<usize>,
     pub name: String,
     pub rank: usize,
     pub arguments: Vec<Argument>,
@@ -479,9 +481,13 @@ struct Compiler<'a> {
     tile_outputs: HashSet<String>,
     bands: bands::Scope,
     gathers: HashMap<String, gathers::Reads>,
+    lookups: HashMap<String, gathers::OptionalLookup>,
+    lookup_reads: HashSet<usize>,
     width_guard: Option<gathers::WidthGuard>,
     band_accesses: HashMap<String, bands::Access>,
     regions: HashMap<usize, partition::Region>,
+    grouped: Option<fold::Fold>,
+    combine: Option<tiles::Combine>,
     active_region: Option<partition::Region>,
     partitions: HashMap<String, partition::Access>,
     leaders: HashMap<String, String>,
@@ -845,14 +851,17 @@ impl Compiler<'_> {
         }
         self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
         self.plan_partitions(stmts);
-        let code = match self.tiled(stmts)? {
-            Some(tiled) => tiled,
-            None => self.statements(stmts)?,
+        let code = if let Some(grouped) = self.fold_groups(stmts)? {
+            grouped
+        } else if let Some(tiled) = self.tiled(stmts)? {
+            tiled
+        } else {
+            self.statements(stmts)?
         };
         if !setup_reads.is_disjoint(&self.writes) {
             return Err("batch setup reads an array changed by the loop".into());
         }
-        if prelude_exit && self.tile_width.is_some() {
+        if prelude_exit && (self.tile_width.is_some() || self.combine.is_some()) {
             return Err("early exits must not bypass a tile collective".into());
         }
         body.push_str(&self.initialize_channels(&arguments));
@@ -909,6 +918,15 @@ impl Compiler<'_> {
         if self.writes.is_empty() {
             return Err("kernel has no array output".into());
         }
+        let fixed_tile = if let Some(plan) = &self.combine {
+            signature.push(format!(
+                "#[tile_width] #[literal({})] combine_width:i32",
+                plan.width
+            ));
+            Some(plan.width)
+        } else {
+            None
+        };
         for name in &self.lengths {
             signature.push(format!("#[length(v_{name})] length_{name}: i32"));
         }
@@ -925,6 +943,26 @@ impl Compiler<'_> {
                 arg.layout = Layout::Optional;
                 signature.push(format!("#[empty] v_{}: &[i32]", arg.name));
                 continue;
+            }
+            if let Some(combine) = &self.combine {
+                if combine.input == arg.name {
+                    arg.layout = Layout::Shaped { rank: combine.rank };
+                    signature.push(format!(
+                        "#[partials(v_{},{},{})] v_{}:&[{}]",
+                        combine.count, combine.rank, combine.width, arg.name, arg.ty
+                    ));
+                    continue;
+                }
+            }
+            if let Some(fold) = &self.grouped {
+                if fold.destination == arg.name {
+                    arg.layout = Layout::Shaped { rank: 2 };
+                    signature.push(format!(
+                        "#[table({})] v_{}:&mut [f64]",
+                        fold.columns, arg.name
+                    ));
+                    continue;
+                }
             }
             if let Some(selector) = self.leaders.get(&arg.name) {
                 if self.indexed.contains(&arg.name)
@@ -1049,6 +1087,23 @@ impl Compiler<'_> {
                 }
                 arg.layout = Layout::Shaped { rank: 1 };
                 String::new()
+            } else if let Some(lookup) = self.lookups.get(&arg.name) {
+                if self.writes.contains(&lookup.map)
+                    || arg.writable
+                    || self.direct.contains(&arg.name)
+                    || self.neighbours.contains(&arg.name)
+                    || self.packed.contains_key(&arg.name)
+                    || self.tile_width.is_some()
+                {
+                    return Err(
+                        "optional lookup requires dedicated read-only vector storage".into(),
+                    );
+                }
+                arg.layout = Layout::Shaped { rank: 1 };
+                format!(
+                    "#[optional_lookup(v_{},{},{})] ",
+                    lookup.map, arg.width, lookup.guarded
+                )
             } else if arg.width > 1 {
                 if arg.uniform || reduction {
                     return Err("expected ordinary vector array access".into());
@@ -1245,6 +1300,11 @@ impl Compiler<'_> {
                 };
                 let mut checks = prefix;
                 checks.push_str(&self.gather_checks(&arg.name)?);
+                if let Some(fold) = &self.grouped {
+                    if fold.width == arg.name {
+                        checks.push_str(&format!("#[fold_span(v_{})] ", fold.span));
+                    }
+                }
                 if self.tile_width.as_ref() == Some(&arg.name) {
                     checks.push_str(if self.partial_tile {
                         "#[tile_tail] "
@@ -1365,6 +1425,7 @@ impl Compiler<'_> {
             requires_empty,
             tile_width,
             partial_tile: self.partial_tile,
+            fixed_tile,
             generic: self.generic,
             float32: None,
             arity: a.args.len(),

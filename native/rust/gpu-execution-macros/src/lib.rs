@@ -109,11 +109,13 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     let name = sig.ident;
     let mut indices = vec![];
     let mut params = vec![];
+    let mut args_init = vec![];
     let mut args = vec![];
     let mut host = vec![];
     let mut cpu_batch = None;
     let mut tile_width = None;
     let mut partial_tile = false;
+    let mut fold = None;
     let mut gpu = vec![];
     let mut checks = vec![];
     let mut output_checks = vec![];
@@ -157,6 +159,8 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             let mut leader = None;
             let mut partition = None;
             let mut bands = None;
+            let mut partials = None;
+            let mut lookup = None;
             let mut serial_array = None;
             let mut optional = false;
             let mut condition = None;
@@ -213,6 +217,25 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                             return Err("mapped table has too few columns".into());
                         }
                     });
+                }
+                if attr.path().is_ident("optional_lookup") {
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if parts.len() != 3 || mutability.is_some() || indices.len() != 1 {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected an optional signed lookup, width and guard",
+                        ));
+                    }
+                    lookup = Some(parts);
+                }
+                if attr.path().is_ident("partials") {
+                    let plan = attr.parse_args::<Axis>()?;
+                    if mutability.is_some() || !(1..=2).contains(&plan.rank) || plan.index == 0 {
+                        return Err(Error::new_spanned(attr, "invalid partial table"));
+                    }
+                    partials = Some(plan);
                 }
                 if attr.path().is_ident("bands") {
                     let parts = attr.parse_args_with(
@@ -344,6 +367,36 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                 });
             } else if p.attrs.iter().any(is_empty_argument) {
                 checks.push(quote! {#ident.check(__gpu_device,0,true,stringify!(#ident))?;});
+            } else if let Some(parts) = lookup {
+                let (map, width, guarded) = (&parts[0], &parts[1], &parts[2]);
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    if !#ident.len().is_multiple_of(#width) {return Err("invalid lookup vector length".into());}
+                    if !#guarded || !#ident.is_empty(){
+                        let count=#ident.len()/#width;
+                        if #map.is_empty(){
+                            if count<__gpu_n{return Err("short dense lookup".into());}
+                        }else{
+                            #map.check(__gpu_device,__gpu_n,false,stringify!(#map))?;
+                            #map.validate_links(__gpu_device,count,true)?;
+                        }
+                    }
+                });
+            } else if let Some(Axis {
+                buffer: count,
+                rank,
+                index: width,
+            }) = partials
+            {
+                checks.push(quote!{
+                    #ident.check(__gpu_device,0,false,stringify!(#ident))?;
+                    {
+                        let dims=#ident.dimensions(#rank,&__gpu_shape)?;
+                        if #count<0 || dims[0]<#count as usize || (#rank==2 && dims[1]<__gpu_n/#width){
+                            return Err("invalid partial table extent".into());
+                        }
+                    }
+                });
             } else if let Some(parts) = bands {
                 let (reference, upper, direct) = (&parts[0], &parts[1], &parts[2]);
                 checks.push(quote! {
@@ -581,9 +634,26 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
             scalar
         } else {
             let mut length = None;
+            let mut literal = None;
             let mut dimension = None;
             let mut batch = None;
             for attr in &p.attrs {
+                if attr.path().is_ident("literal") {
+                    literal = Some(attr.parse_args::<syn::LitInt>()?.base10_parse::<i32>()?);
+                }
+                if attr.path().is_ident("fold_span") {
+                    let span = attr.parse_args::<syn::Ident>()?;
+                    if indices.len() != 1
+                        || ordered
+                        || single
+                        || fold.replace((ident.clone(), span)).is_some()
+                    {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected a grouped one-dimensional launch",
+                        ));
+                    }
+                }
                 partial_tile |= attr.path().is_ident("tile_tail");
                 if (attr.path().is_ident("tile_width") || attr.path().is_ident("tile_tail"))
                     && (ordered
@@ -632,7 +702,10 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
                     length = Some(attr.parse_args::<syn::Ident>()?);
                 }
             }
-            let value = if let Some(width) = batch {
+            let value = if let Some(number) = literal {
+                args_init.push(quote!(let #ident=#number;));
+                quote!(#ident)
+            } else if let Some(width) = batch {
                 quote!(#width as i32)
             } else if let Some(Axis {
                 buffer,
@@ -764,7 +837,23 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
     // Tile launches receive the full logical extent. All read-only inputs
     // (including gather tables) are checked against it before shadowing
     // the shape with the number of complete, non-overlapping groups.
-    let validation = if let Some(width) = tile_width {
+    let validation = if let Some((width, span)) = fold {
+        if tile_width.is_some() {
+            return Err(Error::new_spanned(
+                name,
+                "cannot combine two folding geometries",
+            ));
+        }
+        quote! {
+            if #width<=0 || #span<=0 || #width % #span!=0 {
+                return Err("partial span must positively divide group width".into());
+            }
+            #(#checks)*
+            let __gpu_n=__gpu_n.div_ceil((#width/#span) as usize);
+            let __gpu_shape=[__gpu_n];
+            #(#output_checks)*
+        }
+    } else if let Some(width) = tile_width {
         quote! {
             if #width<=0 || (!#partial_tile && !__gpu_n.is_multiple_of(#width as usize)){
                 return Err("launch must contain complete logical tiles".into());
@@ -781,6 +870,7 @@ fn expand(f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Result<To
         #(#attrs)*
         #[allow(clippy::too_many_arguments)]
         #vis fn #name(__gpu_device: &::gpu_execution::Device, __gpu_dim: #dim_type, #(#args),*) -> ::gpu_execution::Result<()> {
+            #(#args_init)*
             let __gpu_shape = #shape;
             let __gpu_logical_shape=__gpu_shape;
             let __gpu_n = ::gpu_execution::launch_size(&__gpu_shape)?;

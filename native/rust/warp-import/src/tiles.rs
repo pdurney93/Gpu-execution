@@ -101,6 +101,9 @@ impl Compiler<'_> {
             return Ok(None);
         };
         let tid = tid.clone();
+        if let Some(plan) = self.combine_plan(stmts, &tid) {
+            return self.combine_partials(plan).map(Some);
+        }
         let mut leader = None;
         let stmts = match stmts {
             [prefix @ .., Stmt::If(fold), Stmt::If(tail)]
@@ -309,5 +312,192 @@ impl Compiler<'_> {
             format!("v_{lanes}")
         };
         Ok(Some(format!("{setup}for tile_lane in 0i32..{width} {{\nlet v_{tid}=(tid_0 as i32)*v_{lanes}+tile_lane;\n{per_lane}{combine}}}\n{results}")))
+    }
+}
+
+// A fixed tile combines a column of partials in lane-strided order.
+// A scalar result has exactly one group, while a table has one per
+// column. Warp CPU normally launches the equivalent serial column sum.
+pub(super) struct Combine {
+    pub input: String,
+    pub count: String,
+    pub output: String,
+    pub width: usize,
+    pub rank: usize,
+}
+
+fn quotient(stmt: &Stmt, thread: &str, width: usize, remainder: bool) -> Option<String> {
+    let Stmt::Assign(assign) = stmt else {
+        return None;
+    };
+    let [target] = assign.targets.as_slice() else {
+        return None;
+    };
+    let Expr::BinOp(b) = assign.value.as_ref() else {
+        return None;
+    };
+    if ident(&b.left) != Some(thread) || symbols::integer(&b.right)? != width as i32 {
+        return None;
+    }
+    match (remainder, b.op) {
+        (true, ast::Operator::Mod) | (false, ast::Operator::Div | ast::Operator::FloorDiv) => {
+            Some(ident(target)?.into())
+        }
+        _ => None,
+    }
+}
+impl Compiler<'_> {
+    fn combine_plan(&self, stmts: &[Stmt], thread: &str) -> Option<Combine> {
+        let [prefix @ .., Stmt::Assign(init), Stmt::For(f), tail] = stmts else {
+            return None;
+        };
+        let store = tiled_store(tail)?;
+        let [dest, fold] = store.args.as_slice() else {
+            return None;
+        };
+        let [kw] = store.keywords.as_slice() else {
+            return None;
+        };
+        if kw.arg.as_deref() != Some("offset") || !f.orelse.is_empty() {
+            return None;
+        }
+        let (Op::Sum, acc) = reduction(fold)? else {
+            return None;
+        };
+        let [initial] = init.targets.as_slice() else {
+            return None;
+        };
+        let name = ident(initial)?;
+        if ident(acc) != Some(name) {
+            return None;
+        }
+        let Expr::Call(zero) = init.value.as_ref() else {
+            return None;
+        };
+        let [value] = zero.args.as_slice() else {
+            return None;
+        };
+        if symbols::decimal(value) != Some(0.) || !zero.keywords.is_empty() {
+            return None;
+        }
+        let Expr::Call(range) = f.iter.as_ref() else {
+            return None;
+        };
+        let [start, limit, step] = range.args.as_slice() else {
+            return None;
+        };
+        let count = ident(limit)?;
+        let width = usize::try_from(symbols::integer(step)?).ok()?;
+        if ident(&range.func) != Some("range")
+            || !range.keywords.is_empty()
+            || !(1..=1024).contains(&width)
+            || !self.params.contains(count)
+            || self.locals.get(count) != Some(&"i32")
+        {
+            return None;
+        }
+        let [Stmt::AugAssign(add)] = f.body.as_slice() else {
+            return None;
+        };
+        if add.op != ast::Operator::Add || ident(&add.target) != Some(name) {
+            return None;
+        }
+        let Expr::Subscript(load) = add.value.as_ref() else {
+            return None;
+        };
+        let row = ident(&f.target)?;
+        let input = self.reference(&load.value)?;
+        let output = self.reference(dest)?;
+        let rank = *self.ranks.get(&input)?;
+        let ty = *self.arrays.get(&input)?;
+        if self.arrays.get(&output) != Some(&ty)
+            || self.ranks.get(&output) != Some(&1)
+            || input == output
+            || !matches!(
+                (warp(&zero.func), ty),
+                (Some("float64"), "f64") | (Some("float32"), "f32")
+            )
+            || self.vectors.contains_key(&input)
+            || self.vectors.contains_key(&output)
+        {
+            return None;
+        }
+        let mut names = HashSet::new();
+        for id in [name, thread, row] {
+            if self.params.contains(id) || !names.insert(id.to_owned()) {
+                return None;
+            }
+        }
+        match (rank, prefix, items(&load.slice)) {
+            (1, [], [index])
+                if ident(index) == Some(row)
+                    && ident(start) == Some(thread)
+                    && literal(&kw.value, "0") => {}
+            (2, [group, lane], [index, col]) if ident(index) == Some(row) => {
+                let group = quotient(group, thread, width, false)?;
+                let lane = quotient(lane, thread, width, true)?;
+                if ident(col) != Some(&group)
+                    || ident(&kw.value) != Some(&group)
+                    || ident(start) != Some(&lane)
+                    || self.params.contains(&group)
+                    || self.params.contains(&lane)
+                    || !names.insert(group)
+                    || !names.insert(lane)
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        Some(Combine {
+            input: input.clone(),
+            count: count.into(),
+            output,
+            width,
+            rank,
+        })
+    }
+    fn combine_partials(&mut self, plan: Combine) -> Result<String> {
+        if self.single
+            || self.ordered
+            || self.expanded
+            || self.checked_single
+            || !self.writes.is_empty()
+        {
+            return Err("incompatible partial reduction geometry".into());
+        }
+        let Combine {
+            input,
+            output,
+            count,
+            width,
+            rank,
+        } = &plan;
+        self.single = *rank == 1;
+        self.writes.insert(output.clone());
+        self.tile_outputs.insert(output.clone());
+        let ty = self.arrays[input];
+        let offset = if *rank == 1 {
+            "block".into()
+        } else {
+            self.axes.insert((input.clone(), 1));
+            format!("(block*size_{input}_1+tid_0 as i32)")
+        };
+        let code = format!(
+            "let mut result=0{ty};
+            for lane in 0i32..{width}i32 {{
+                let mut partial=0{ty};
+                let mut block=lane;
+                while block<v_{count}{{
+                    partial+=v_{input}[{offset} as usize];
+                    if v_{count}-block<={width}i32{{break;}}
+                    block+={width}i32;
+                }}
+                result+=partial;
+            }}
+            v_{output}[tid_0]=result;"
+        );
+        self.combine = Some(plan);
+        Ok(code)
     }
 }

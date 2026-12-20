@@ -316,6 +316,9 @@ v=wp.array(np.arange(6,dtype=np.int32))
 missing=wp.empty(0,dtype=wp.int32)
 dst=wp.zeros(6,dtype=wp.int32)
 for mode in (1,0):
+    supplied=[v,None] if mode else [None,v]
+    wp.launch(switched,dim=6,inputs=supplied+[mode,dst])
+    np.testing.assert_array_equal(dst.numpy(),np.arange(6))
     supplied=[v,missing] if mode else [missing,v]
     dst.zero_()
     wp.launch(switched,dim=6,inputs=supplied+[mode,dst])
@@ -326,6 +329,129 @@ for mode in (1,0):
         pass
     else:
         raise AssertionError("missing active input")
+
+@wp.func
+def optional_weight(i:int,x:wp.array(dtype=wp.vec2d),indices:wp.array(dtype=int)):
+    if indices.shape[0]==0:
+        return x[i]
+    loc=indices[i]
+    if loc>=0:
+        return x[loc]
+    return wp.vec2d(wp.float64(0.))
+
+@wp.kernel
+def consume_weight(x:wp.array(dtype=wp.vec2d),ids:wp.array(dtype=int),y:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    y[i]=wp.float64(-1.)
+    if x.shape[0]>0:
+        y[i]=optional_weight(i,x,ids)[1]
+
+nothing=wp.zeros(0,dtype=wp.int32)
+pairs=wp.array(np.asarray([[3.,4.],[5.,6.]]),dtype=wp.vec2d)
+readout=wp.zeros(3,dtype=wp.float64)
+wp.launch(consume_weight,3,[wp.zeros(0,dtype=wp.vec2d),nothing,readout])
+np.testing.assert_array_equal(readout.numpy(),[-1.]*3)
+wp.launch(consume_weight,2,[pairs,nothing,readout])
+np.testing.assert_array_equal(readout.numpy(),[4.,6.,-1.])
+wp.launch(consume_weight,3,[pairs,wp.array([-1,1,0],dtype=wp.int32),readout])
+np.testing.assert_array_equal(readout.numpy(),[0.,6.,4.])
+for bad in ([],[1,0],[1,2,0]):
+    try:
+        wp.launch(consume_weight,3,[pairs,wp.array(bad,dtype=wp.int32),readout])
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("unchecked lookup")
+    np.testing.assert_array_equal(readout.numpy(),[0.,6.,4.])
+
+@wp.kernel
+def fixed_partials(a:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64),count:int):
+    lane=wp.tid()
+    total=wp.float64(0.)
+    for j in range(lane,count,32):
+        total+=a[j]
+    wp.tile_store(out,wp.tile_sum(wp.tile(total)),offset=0)
+
+@wp.kernel
+def fixed_columns(a:wp.array2d(dtype=wp.float64),out:wp.array(dtype=wp.float64),count:int):
+    i=wp.tid()
+    col=i//32
+    lane=i%32
+    total=wp.float64(0.)
+    for j in range(lane,count,32):
+        total+=a[j,col]
+    wp.tile_store(out,wp.tile_sum(wp.tile(total)),offset=col)
+
+short=wp.array(np.arange(5,dtype=np.float64))
+answer=wp.zeros(1,dtype=wp.float64)
+wp.launch(fixed_partials,32,[short,answer,5],block_dim=32)
+np.testing.assert_array_equal(answer.numpy(),[10.])
+for size,n,block in ((32,6,32),(32,-1,32),(64,5,32),(31,5,32),(32,5,16)):
+    try:
+        wp.launch(fixed_partials,size,[short,answer,n],block_dim=block)
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("accepted invalid scalar fold")
+    np.testing.assert_array_equal(answer.numpy(),[10.])
+mat=np.arange(71*3,dtype=np.float64).reshape(71,3)
+matrix=wp.array(mat)
+sums=wp.zeros(3,dtype=wp.float64)
+wp.launch(fixed_columns,96,[matrix,sums,71],block_dim=32)
+np.testing.assert_array_equal(sums.numpy(),mat.sum(axis=0))
+
+_CHANNELS=10
+Statistics=wp.types.vector(length=_CHANNELS,dtype=wp.float64)
+@wp.func
+def collect(k:int,a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64)):
+    sums=Statistics(wp.float64(0.))
+    if a[k]<wp.float64(0.):
+        b[k]=wp.float64(1.)
+        return sums
+    b[k]=a[k]*wp.float64(2.)
+    sums[0]=b[k]
+    sums[9]=a[k]
+    return sums
+
+@wp.kernel
+def record(a:wp.array(dtype=wp.float64),b:wp.array(dtype=wp.float64),
+           dest:wp.array2d(dtype=wp.float64),span:int,width:int):
+    t=wp.tid()
+    start=t*span
+    total=Statistics(wp.float64(0.))
+    for i in range(start,wp.min(start+span,a.shape[0])):
+        vals=collect(i,a,b)
+        total+=vals
+    for slot in range(_CHANNELS):
+        if span==width:
+            dest[t,slot]=total[slot]
+        elif total[slot]!=wp.float64(0.):
+            wp.atomic_add(dest,start//width,slot,total[slot])
+
+samples=np.arange(-3.,38.)
+src=wp.array(samples)
+results=wp.zeros_like(src)
+for span in (1,3,9):
+    data=wp.array(np.full((5,10),2.))
+    wp.launch(record,dim=(41+span-1)//span,inputs=[src,results,data,span,9])
+    positive=np.maximum(samples,0.)
+    sums=np.add.reduceat(positive,np.arange(0,41,9))
+    expected=np.full((5,10),2. if span!=9 else 0.)
+    expected[:,0]+=2.*sums
+    expected[:,9]+=sums
+    np.testing.assert_array_equal(data.numpy(),expected)
+    np.testing.assert_array_equal(results.numpy(),np.where(samples>=0,samples*2,1.))
+    results.fill_(-1.)
+for span,rows in ((0,5),(2,5),(3,4)):
+    data=wp.array(np.full((rows,10),2.))
+    try:
+        wp.launch(record,dim=14,inputs=[src,results,data,span,9])
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("accepted invalid group")
+    np.testing.assert_array_equal(data.numpy(),np.full((rows,10),2.))
+    np.testing.assert_array_equal(results.numpy(),np.full(41,-1.))
 
 from typing import Any
 

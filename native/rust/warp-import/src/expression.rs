@@ -298,6 +298,15 @@ impl Compiler<'_> {
             let index = self.serial_offset(name, &s.slice, write)?;
             return Ok((format!("v_{name}[({index}) as usize]"), ty));
         }
+        if !write && self.lookup_reads.contains(&s.start().to_usize()) {
+            self.indexed.insert(name.into());
+            self.neighbours.insert(name.into());
+            let (offset, t) = self.expr(&s.slice)?;
+            if t != "i32" {
+                return Err("expected an integer mapping".into());
+            }
+            return Ok((format!("v_{name}[{offset} as usize]"), ty));
+        }
         let linked = !write && self.note_gather(name, s);
         if self.ranks[name] == 1 && self.indices.len() == 2 {
             if let Some(grid) = self.linear_key(&s.slice) {
@@ -637,15 +646,20 @@ impl Compiler<'_> {
                 self.bands.nonnegative = valid;
                 // A CubeCL logical operator can eagerly evaluate both operands.
                 // Use real control flow for a bounds guard or an empty mask.
-                let mut code = parts.pop().ok_or("empty boolean expression")?;
-                while let Some(test) = parts.pop() {
-                    code = if conjunction {
-                        format!("(if {test} {{{code}}} else {{false}})")
-                    } else {
-                        format!("(if {test} {{true}} else {{{code}}})")
-                    };
+                // Assign through an expanded register so helper arguments
+                // known at compile time can short-circuit a device value.
+                let mut iter = parts.into_iter();
+                let first = iter.next().ok_or("empty boolean expression")?;
+                let mut code = format!("{{let mut __gpu_test=false;__gpu_test={first};");
+                let predicate = if conjunction {
+                    "__gpu_test"
+                } else {
+                    "!__gpu_test"
+                };
+                for item in iter {
+                    code.push_str(&format!("if {predicate} {{__gpu_test={item};}}"));
                 }
-                Ok((code, "bool"))
+                Ok((format!("{code}__gpu_test}}"), "bool"))
             }
             Expr::IfExp(test) => {
                 let (cond, t) = self.expr(&test.test)?;
