@@ -1656,9 +1656,11 @@ impl Compiler<'_> {
                             }
                         }
                         let outer = self.branch.clone();
-                        if outer.is_none() {
-                            self.branch = self.scalar_test(&test.test);
-                        }
+                        let predicate = self.scalar_test(&test.test);
+                        self.branch = match (&outer, &predicate) {
+                            (Some(a), Some(b)) => Some(format!("({a}) && ({b})")),
+                            _ => outer.clone().or(predicate.clone()),
+                        };
                         let blocks = self.extra_rows.clone();
                         self.assume_second_block(&test.test);
                         let previous = self.guarded_lengths.clone();
@@ -1682,7 +1684,7 @@ impl Compiler<'_> {
                         self.bands.nonnegative = valid;
                         self.guarded_lengths = previous;
                         self.extra_rows = blocks;
-                        let branch = std::mem::replace(&mut self.branch, outer.clone());
+                        self.branch = outer.clone();
                         if let Some(slot) = inserted {
                             self.nonnegative.remove(&slot);
                         }
@@ -1691,10 +1693,12 @@ impl Compiler<'_> {
                         let mut statement = format!("if {cond} {{\n{yes}}}");
                         if !test.orelse.is_empty() {
                             let first = self.reductions.is_empty();
-                            if outer.is_none() {
-                                if let Some(condition) = branch {
-                                    self.branch = Some(format!("!({condition})"));
-                                }
+                            if let Some(condition) = predicate {
+                                self.branch = Some(if let Some(prefix) = &outer {
+                                    format!("({prefix}) && !({condition})")
+                                } else {
+                                    format!("!({condition})")
+                                });
                             }
                             let no = self.statements(&test.orelse)?;
                             self.branch = outer;

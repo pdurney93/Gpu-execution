@@ -92,6 +92,56 @@ fn constant(value: Py<PyAny>) -> Py<PyAny> {
 }
 
 // The static compiler decides whether a call inside a kernel can be translated.
+/// Keep ordinary Python classes as the host representation. Factories
+/// give each instance fresh nested structures and vector defaults.
+#[pyfunction(name = "struct")]
+fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
+    use pyo3::types::PyDict;
+    let py = class.py();
+    let module = py.import("dataclasses")?;
+    let warp = py.import("warp")?;
+    let builtins = py.import("builtins")?;
+    let annotations = class.getattr("__annotations__")?;
+    let fields = annotations.downcast::<PyDict>()?;
+    for (name, kind) in fields.iter() {
+        let attribute = name.extract::<String>()?;
+        let settings = PyDict::new(py);
+        let mut factory = None;
+        if kind.is_instance_of::<VectorType>() || kind.hasattr("__warp_record__")? {
+            factory = Some(kind.clone());
+        } else if !kind.is_instance_of::<Array>() {
+            for (label, alias) in [("int32", "int"), ("float32", "float"), ("bool", "bool")] {
+                if kind.is(&builtins.getattr(alias)?) {
+                    factory = Some(warp.getattr(label)?);
+                    break;
+                }
+            }
+            for label in [
+                "float32", "float64", "int32", "int64", "uint8", "uint16", "uint32", "bool",
+            ] {
+                if kind.is(&warp.getattr(label)?) {
+                    factory = Some(kind.clone());
+                    break;
+                }
+            }
+        }
+        if let Some(value) = factory {
+            settings.set_item("default_factory", value)?;
+        } else {
+            settings.set_item("default", py.None())?;
+        }
+        class.setattr(
+            attribute.as_str(),
+            module.getattr("field")?.call((), Some(&settings))?,
+        )?;
+    }
+    let config = PyDict::new(py);
+    config.set_item("eq", false)?;
+    config.set_item("repr", false)?;
+    class.setattr("__warp_record__", true)?;
+    module.getattr("dataclass")?.call((class,), Some(&config))
+}
+
 #[pyfunction]
 fn func(function: Py<PyAny>) -> Py<PyAny> {
     function
@@ -463,6 +513,7 @@ fn get_devices() -> Vec<DeviceInfo> {
 }
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
+    m.add("bool", np.getattr("bool_")?)?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
     m.add_function(wrap_pyfunction!(configure_scratch, m)?)?;
     m.add_function(wrap_pyfunction!(scratch_stats, m)?)?;
@@ -538,6 +589,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(func, m)?)?;
     m.add_function(wrap_pyfunction!(func_native, m)?)?;
     m.add_function(wrap_pyfunction!(overload, m)?)?;
-    m.add("struct", m.getattr("func")?)?;
+    m.add_function(wrap_pyfunction!(structure, m)?)?;
     Ok(())
 }

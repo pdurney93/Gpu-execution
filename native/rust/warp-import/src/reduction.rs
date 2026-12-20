@@ -234,7 +234,21 @@ impl Compiler<'_> {
     // allocate unused maps, require absent slots, or dispatch empty folds.
     pub(super) fn scalar_test(&self, test: &Expr) -> Option<String> {
         let Expr::Compare(c) = test else { return None };
-        let name = self.scalar_names.get(ident(&c.left)?)?;
+        let field;
+        let name = if let Some(id) = ident(&c.left) {
+            if self.effects.modifies(id) {
+                return None;
+            }
+            self.scalar_names.get(id)?
+        } else {
+            field = self.reference(&c.left)?;
+            if self.locals.get(&field) != Some(&"i32")
+                || !matches!(c.left.as_ref(), Expr::Attribute(_))
+            {
+                return None;
+            }
+            &field
+        };
         let op = match c.ops.as_slice() {
             [ast::CmpOp::Lt] => "<",
             [ast::CmpOp::GtE] => ">=",

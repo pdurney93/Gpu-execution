@@ -158,6 +158,26 @@ def extract_grid(x:wp.array2d(dtype=wp.vec2d),y:wp.array3d(dtype=wp.vec2d),level
         for side in range(3):
             y[k,i,side]=x[side,i]*wp.float64(k+1)
 
+@wp.struct
+class History:
+    enabled:int
+    rounding:wp.float64
+    previous:wp.array(dtype=wp.float64)
+    marker:wp.vec3d
+@wp.struct
+class Update:
+    history:History
+    partial:wp.uint16
+    active:bool
+@wp.func
+def apply_history(options:Update,current:int,j:int,a:wp.array(dtype=wp.float64)):
+    if current==0:
+        if options.history.enabled!=0:
+            a[j]=options.history.previous[j]+options.history.rounding
+@wp.kernel
+def with_optional_history(flags:Update,mode:int,out:wp.array(dtype=wp.float64)):
+    apply_history(flags,mode,wp.tid(),out)
+
 @wp.kernel
 def paths16(paths:wp.array(dtype=wp.uint16),codes:wp.array(dtype=wp.uint16),out:wp.array(dtype=int)):
     i=wp.tid()
@@ -975,6 +995,30 @@ if wp.get_device().is_cpu:
     np.testing.assert_array_equal(parent.numpy()[0,2],[77.,98.])
     transposed[0].zero_()
     np.testing.assert_array_equal(parent.numpy()[:,0],np.zeros((7,2)))
+first_config,second_config=Update(),Update()
+assert first_config.partial==0 and not first_config.active
+assert first_config.history is not second_config.history
+assert first_config.history.previous is None and first_config.history.rounding==0.
+first_config.history.marker[1]=1.
+assert second_config.history.marker[1]==0.
+history_out=wp.zeros(3,dtype=wp.float64)
+wp.launch(with_optional_history,3,inputs=[first_config,0,history_out])
+first_config.history.enabled=1
+wp.launch(with_optional_history,3,inputs=[first_config,1,history_out])
+assert second_config.history.enabled==0
+for missing in [None,wp.zeros(2,dtype=wp.float64)]:
+    first_config.history.previous=missing
+    try:
+        wp.launch(with_optional_history,3,inputs=[first_config,0,history_out])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("required history was missing")
+    np.testing.assert_array_equal(history_out.numpy(),[0.,0.,0.])
+first_config.history.previous=wp.array([1.,2.,3.],dtype=wp.float64)
+first_config.history.rounding=.5
+wp.launch(with_optional_history,3,inputs=[first_config,0,history_out])
+np.testing.assert_array_equal(history_out.numpy(),[1.5,2.5,3.5])
 if wp.get_device().supports_uint16:
     raw=np.array([0,1,255,256,32767,32768,65535],dtype=np.uint16)
     paths=wp.array(raw,dtype=wp.uint16)

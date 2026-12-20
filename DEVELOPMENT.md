@@ -1204,3 +1204,15 @@ CPU and Mesa passed a 3D vector permutation, zero through a nested
 slice, inverse permutation and two graph replays through a transposed
 destination with no H2D or D2H traffic during replay. Native tests also
 check padded strided writes, empty extents, overflow and overlap.
+
+### Nested record defaults and optional history
+
+The Python struct decorator gives each record its own zero-initialized
+numeric fields, vectors and nested instances. Array fields default to
+None. The original column model now reaches the first boundary search
+after constructing its workspace and evaluating material storage on CPU.
+Nested launch-scalar predicates retain both conditions on optional input
+arrays. Tests on Rust CPU and Mesa accepted missing disabled history,
+rejected both missing and truncated enabled history before any output
+change and verified independent mutable defaults. The same defaults were
+checked against Warp 1.17 CPU.
