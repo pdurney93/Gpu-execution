@@ -91,6 +91,10 @@ def first(a:wp.array(dtype=wp.vec2f),i:int):
     a[i]=pair(a[i][0])
 
 @wp.kernel
+def tick(remaining:wp.array(dtype=wp.int32)):
+    remaining[0]-=1
+
+@wp.kernel
 def nested(a:wp.array(dtype=wp.vec2f)):
     i=wp.tid()
     first(a,i)
@@ -199,7 +203,32 @@ assert wp.zeros((0,7),dtype=wp.int32).numpy().shape==(0,7)
 flag=wp.zeros(1,dtype=wp.int32)
 item=wp.zeros(3,dtype=wp.float64)
 final=wp.zeros_like(item)
-wp.load_module(module=__name__)
+wp.load_module(module=__name__,block_dim=1)
+flag.fill_(3)
+recorded=[]
+def countdown(counter):
+    recorded.append(1)
+    wp.launch(tick,1,inputs=[counter])
+wp.start_kernel_trace()
+with wp.ScopedCapture() as loop:
+    wp.capture_while(flag,while_body=countdown,counter=flag)
+assert len(recorded)==1 and int(flag.numpy()[0])==3 and not wp.stop_kernel_trace()
+wp.start_kernel_trace()
+wp.capture_launch(loop.graph)
+wp.capture_launch(loop.graph)
+trace=wp.stop_kernel_trace()
+assert len(recorded)==1 and int(flag.numpy()[0])==0
+assert len(trace)==1 and trace[0]["name"]=="tick" and trace[0]["launches"]==3
+with wp.ScopedCapture() as body:
+    wp.launch(tick,1,inputs=[flag])
+with wp.ScopedCapture() as from_graph:
+    wp.capture_while(flag,body.graph)
+flag.fill_(4)
+wp.capture_launch(from_graph.graph)
+assert int(flag.numpy()[0])==0
+flag.fill_(2)
+wp.capture_while(flag,while_body=countdown,counter=flag)
+assert len(recorded)==3 and int(flag.numpy()[0])==0
 command=wp.launch(evaluate,3,inputs=[state,1.],record_cmd=True)
 command.set_param_by_name("bias",4.)
 def take(dest):

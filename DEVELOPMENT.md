@@ -473,3 +473,26 @@ rain, infiltration and friction. Absolute mass imbalance was below
 and 6.51e-19 or less on software Vulkan. The last state matched
 exactly. This exercises the production numerical sequence under test
 orchestration. Application-level flood model loading remains separate.
+
+## Complete dense flood simulations and loop replay
+
+Starting at `035622a`, the full unmodified FloodWarp FullSWESolver
+exposed an optional diagnostic buffer. Integer launch options can now
+select an automatically compiled path with no histogram dispatches,
+temporary maps or padding. The general entry retains the full checks.
+The preload API accepts a block-size hint. Recorded while loops accept
+callbacks or recorded bodies and can be interrupted. Condition reads
+still cost a four-byte transfer per decision on Vulkan.
+
+The unmodified solver ran 8 steps to 0.5 s on 7 × 11 cells with a dry
+front, an inactive obstruction, rainfall and infiltration. State and
+timestep statistics were identical to Warp CPU on Rust CPU. Maximum
+state difference on lavapipe was 2.78e-17 or less. Water residual was
+zero. A second case, a still lake with a dry shoreline, matched exactly
+on both backends. CPU conditional graph execution of the first case
+also matched Warp's CPU graph. These cases use dense FV1 contact HLL.
+
+A Rust opt-in trace now records successful nonempty invocations on
+the selected device, including each actual replay. Empty launches,
+captured commands that never run and skipped branches are excluded.
+The tests synchronize and compare outputs before claiming validation.

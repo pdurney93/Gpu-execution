@@ -13,6 +13,7 @@ enum Op {
     Fill(Py<Array>, Option<Py<PyAny>>),
     Replay(Plan),
     Conditional(Py<Array>, Plan, Plan),
+    While(Py<Array>, Plan),
 }
 struct Capture {
     target: String,
@@ -78,6 +79,12 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
                 }
             }
             Op::Replay(sub) => replay(py, sub)?,
+            Op::While(test, body) => {
+                while check_condition(py, test)? {
+                    py.check_signals()?;
+                    replay(py, body)?;
+                }
+            }
             Op::Conditional(test, yes, no) => {
                 let branch = if check_condition(py, test)? { yes } else { no };
                 replay(py, branch)?;
@@ -158,6 +165,27 @@ fn capture_launch(py: Python<'_>, graph: &Graph) -> PyResult<()> {
     }
     replay(py, &graph.commands)
 }
+fn graph_body(
+    target: &str,
+    callback: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Option<Plan>> {
+    if let Ok(graph) = callback.extract::<PyRef<'_, Graph>>() {
+        if graph.target != target {
+            return Err(value_error("graph and condition are on different devices"));
+        }
+        if !args.is_empty() || kwargs.is_some_and(nonempty_dict) {
+            return Err(value_error("a recorded graph does not take arguments"));
+        }
+        return Ok(Some(graph.commands.clone()));
+    }
+    Ok(None)
+}
+fn nonempty_dict(d: &Bound<'_, PyDict>) -> bool {
+    !d.is_empty()
+}
+
 fn record_branch(
     target: &str,
     callback: Option<&Bound<'_, PyAny>>,
@@ -167,6 +195,9 @@ fn record_branch(
     let Some(f) = callback else {
         return Ok(Rc::default());
     };
+    if let Some(graph) = graph_body(target, f, args, kwargs)? {
+        return Ok(graph);
+    }
     let previous = RECORD.replace(Some(Capture {
         target: target.to_owned(),
         operations: Vec::new(),
@@ -206,10 +237,52 @@ fn capture_if(
             on_false
         };
         if let Some(f) = branch {
+            if let Some(graph) = graph_body(&target, f, args, kwargs)? {
+                return replay(py, &graph);
+            }
             f.call(args, kwargs)?;
         }
         Ok(())
     }
+}
+
+#[pyfunction(signature=(condition,while_body,stream=None,**kwargs))]
+fn capture_while(
+    py: Python<'_>,
+    condition: Py<Array>,
+    while_body: &Bound<'_, PyAny>,
+    stream: Option<&Bound<'_, PyAny>>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    if stream.is_some() {
+        return Err(unsupported("explicit CUDA streams are unavailable"));
+    }
+    let target = {
+        let test = condition.bind(py).try_borrow()?;
+        if !matches!(*test.data()?, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
+            return Err(value_error(
+                "capture_while requires a one-element integer array",
+            ));
+        }
+        test.target.clone()
+    };
+    let args = PyTuple::empty(py);
+    if active() {
+        let body = record_branch(&target, Some(while_body), &args, kwargs)?;
+        return append(&target, Op::While(condition, body));
+    }
+    // Outside capture, callbacks can perform arbitrary host work on each
+    // iteration. Only a recorded graph is replayed without Python callbacks.
+    let plan = graph_body(&target, while_body, &args, kwargs)?;
+    while check_condition(py, &condition)? {
+        py.check_signals()?;
+        if let Some(body) = &plan {
+            replay(py, body)?;
+        } else {
+            while_body.call(&args, kwargs)?;
+        }
+    }
+    Ok(())
 }
 
 #[pyfunction(name="copy",signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
@@ -255,6 +328,8 @@ pub fn fill(dest: &Bound<'_, Array>, value: Option<&Bound<'_, PyAny>>) -> PyResu
 
 struct Invocation {
     id: usize,
+    module: String,
+    key: String,
     target: String,
     dims: Vec<usize>,
     args: Vec<Py<PyAny>>,
@@ -266,7 +341,9 @@ impl Invocation {
         for a in &self.args {
             args.push(a.bind(py).clone());
         }
-        execute(py, self.id, &self.device, &self.dims, &args)
+        execute(py, self.id, &self.device, &self.dims, &args)?;
+        trace::record(&self.target, self.id, &self.module, &self.key, &self.dims);
+        Ok(())
     }
     fn duplicate(&self, py: Python<'_>) -> Self {
         let mut args = Vec::with_capacity(self.args.len());
@@ -275,6 +352,8 @@ impl Invocation {
         }
         Self {
             id: self.id,
+            module: self.module.clone(),
+            key: self.key.clone(),
             target: self.target.clone(),
             dims: self.dims.clone(),
             args,
@@ -287,8 +366,9 @@ pub struct Launch {
     call: Rc<Invocation>,
 }
 impl Launch {
-    pub fn new(
+    pub(super) fn new(
         id: usize,
+        kernel: &Kernel,
         target: String,
         device: Device,
         dims: Vec<usize>,
@@ -297,6 +377,8 @@ impl Launch {
         Self {
             call: Rc::new(Invocation {
                 id,
+                module: kernel.source_module.clone(),
+                key: kernel.key.clone(),
                 target,
                 dims,
                 device,
@@ -348,11 +430,16 @@ fn bad_index() -> PyErr {
     value_error("invalid command parameter")
 }
 
-#[pyfunction(signature=(module=None,device=None))]
+#[pyfunction(signature=(module=None,device=None,block_dim=None))]
 fn load_module(
     module: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
+    block_dim: Option<usize>,
 ) -> PyResult<()> {
+    // A preload hint has no effect on the launch geometry of a compiled entry.
+    if block_dim == Some(0) {
+        return Err(value_error("block_dim must be positive"));
+    }
     // Builds register source modules ahead of time. This cannot load new code.
     let _ = module;
     open(&device_name(device)?)?;
@@ -364,6 +451,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Launch>()?;
     m.add_function(wrap_pyfunction!(capture_launch, m)?)?;
     m.add_function(wrap_pyfunction!(capture_if, m)?)?;
+    m.add_function(wrap_pyfunction!(capture_while, m)?)?;
     m.add_function(wrap_pyfunction!(copy_bound, m)?)?;
     m.add_function(wrap_pyfunction!(load_module, m)?)?;
     Ok(())

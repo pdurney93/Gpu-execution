@@ -300,6 +300,9 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
 #[derive(Default)]
 struct Compiler<'a> {
     generic: Option<usize>,
+    scalar_names: HashMap<String, String>,
+    bypass: Option<String>,
+    exclude: Option<String>,
     single_precision: bool,
     loop_depth: usize,
     symbols: Option<&'a Symbols<'a>>,
@@ -414,6 +417,9 @@ impl Compiler<'_> {
     }
     fn translate(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let mut name = checked_name(f.name.as_str())?.to_string();
+        if self.exclude.is_some() {
+            name = format!("__without_reduction_{name}");
+        }
         if self.single_precision {
             name.push_str("__f32");
         }
@@ -484,7 +490,12 @@ impl Compiler<'_> {
                     continue;
                 }
             }
-            arguments.push(self.argument(position, None, id, annotation, &self.module().types)?);
+            let input =
+                self.argument(position, None, id.clone(), annotation, &self.module().types)?;
+            if !input.array && input.ty == "i32" {
+                self.scalar_names.insert(id.clone(), id);
+            }
+            arguments.push(input);
         }
         let mut signature = (0..rank)
             .map(|i| format!("tid_{i}: usize"))
@@ -727,8 +738,26 @@ impl Compiler<'_> {
             "(exact)"
         };
         let mut rust=format!("#[gpu_execution::kernel{mode}]\n#[allow(non_snake_case,unused_variables,unused_mut,unused_parens,unused_assignments)]\npub fn {kernel_name}({}) {{\n{body}}}\n",signature.join(", "));
-        if wrapper {
-            rust.push_str(&self.reduction_wrapper(&name, rank, &arguments));
+        if self.exclude.is_some() {
+            if wrapper {
+                return Err("specialization still requires a reduction".into());
+            }
+            rust = rust.replacen("pub fn ", "fn ", 1);
+        } else if wrapper {
+            let fast = self.without_reduction(f, &arguments);
+            let mut shortcut = String::new();
+            if let Some((predicate, entry)) = fast {
+                rust.push_str(&entry.rust);
+                let mut args = String::new();
+                for a in &arguments {
+                    args.push_str(&format!(",v_{}", a.name));
+                }
+                shortcut = format!(
+                    "if {predicate} {{return {}(device,dim{args});}}\n",
+                    entry.name
+                );
+            }
+            rust.push_str(&self.reduction_wrapper(&name, rank, &arguments, &shortcut));
         }
         // The host ABI is part of the registry key even when two functions
         // differ only in their field order or unused arguments.
@@ -800,6 +829,11 @@ impl Compiler<'_> {
                     self.assign(&a.targets[0], &a.value, None)?
                 }
                 Stmt::AugAssign(a) => self.assign(&a.target, &a.value, Some(a.op))?,
+                Stmt::If(test)
+                    if self.exclude.is_some() && self.scalar_test(&test.test) == self.exclude =>
+                {
+                    self.statements(&test.body)?
+                }
                 Stmt::If(test) => {
                     let guard = self.nonnegative_guard(&test.test);
                     if let Some((node, _)) = &guard {
@@ -826,7 +860,13 @@ impl Compiler<'_> {
                     facts.remember(&test.test, &before, &defined);
                     let mut statement = format!("if {cond} {{\n{yes}}}");
                     if !test.orelse.is_empty() {
+                        let first = self.reductions.is_empty();
                         let no = self.statements(&test.orelse)?;
+                        if first && !self.reductions.is_empty() {
+                            if let Some(predicate) = self.scalar_test(&test.test) {
+                                self.bypass = Some(predicate);
+                            }
+                        }
                         let other = std::mem::replace(&mut self.locals, before);
                         for (id, ty) in defined {
                             if other.get(&id) == Some(&ty) {

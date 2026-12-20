@@ -146,11 +146,60 @@ impl Compiler<'_> {
         Ok(code)
     }
 
+    // A uniform integer switch can disable an entire group of optional
+    // reductions. Compile that path separately so the caller does not
+    // allocate unused maps, require absent slots, or dispatch empty folds.
+    pub(super) fn scalar_test(&self, test: &Expr) -> Option<String> {
+        let Expr::Compare(c) = test else { return None };
+        let name = self.scalar_names.get(ident(&c.left)?)?;
+        let op = match c.ops.as_slice() {
+            [ast::CmpOp::Lt] => "<",
+            [ast::CmpOp::Eq] => "==",
+            [ast::CmpOp::NotEq] => "!=",
+            _ => return None,
+        };
+        let k = symbols::integer(&c.comparators[0])?;
+        Some(format!("v_{name}{op}{k}i32"))
+    }
+    pub(super) fn without_reduction(
+        &self,
+        f: &ast::StmtFunctionDef,
+        args: &[Argument],
+    ) -> Option<(String, Translation)> {
+        let predicate = self.bypass.as_ref()?;
+        if self.tile_width.is_some() || self.single {
+            return None;
+        }
+        let mut fast = Compiler {
+            symbols: self.symbols,
+            lines: self.lines,
+            alias: self.alias,
+            constants: self.constants.clone(),
+            single_precision: self.single_precision,
+            exclude: Some(predicate.clone()),
+            ..Default::default()
+        };
+        let variant = fast.translate(f).ok()?;
+        if variant.arguments.len() != args.len()
+            || variant.rank != self.indices.len()
+            || fast.single
+        {
+            return None;
+        }
+        for (a, b) in args.iter().zip(&variant.arguments) {
+            if a.name != b.name || a.ty != b.ty || a.array != b.array || (!a.writable && b.writable)
+            {
+                return None;
+            }
+        }
+        Some((predicate.clone(), variant))
+    }
     pub(super) fn reduction_wrapper(
         &self,
         name: &str,
         rank: usize,
         arguments: &[Argument],
+        shortcut: &str,
     ) -> String {
         let (shape, size) = if rank == 1 {
             ("usize".to_owned(), "&[dim]")
@@ -193,6 +242,6 @@ impl Compiler<'_> {
         if let Some(lanes) = &self.tile_width {
             check.push_str(&format!("if v_{lanes}<=0 || !n.is_multiple_of(v_{lanes} as usize){{return Err(\"launch must contain complete logical tiles\".into());}}\nlet dim=n/(v_{lanes} as usize);\n"));
         }
-        format!("#[allow(non_snake_case,clippy::too_many_arguments)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{parameters})->gpu_execution::Result<()> {{\nlet n=gpu_execution::launch_size({size})?;\n{check}{setup}__map_{name}(device,dim{args})?;\n{finish}Ok(())\n}}\n")
+        format!("#[allow(non_snake_case,clippy::too_many_arguments)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{parameters})->gpu_execution::Result<()> {{\nlet n=gpu_execution::launch_size({size})?;\n{shortcut}{check}{setup}__map_{name}(device,dim{args})?;\n{finish}Ok(())\n}}\n")
     }
 }

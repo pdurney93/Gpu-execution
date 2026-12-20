@@ -13,19 +13,8 @@ from floodwarp.local_inertial_kernels import set_scaled_rainfall_kernel, predict
 from DARCY_WARP_PACKAGE.solvers.npf662_fgmres import gather_vector, scatter_vector, masked_copy
 dev, oracle, report = sys.argv[1:]
 assert hasattr(wp, 'device_stats') == bool(report)
-seen = {}
-observed = {}
-launch_kernel = wp.launch
-def trace(kernel,*args,**kwargs):
-    answer = launch_kernel(kernel,*args,**kwargs)
-    seen[kernel.key] = seen.get(kernel.key,0) + 1
-    if hasattr(wp,"launch_count"):
-        identity=(kernel.source_module,kernel.key,kernel.translation_id)
-        if identity not in observed:
-            observed[identity]=dict(module=identity[0],name=identity[1],translation_id=identity[2],launches=0)
-        observed[identity]["launches"]+=1
-    return answer
-wp.launch = trace
+if report:
+    wp.start_kernel_trace(dev)
 shape=(7,11)
 n=77
 rng=np.random.default_rng(923)
@@ -219,13 +208,8 @@ for storage,accum in [(np.float32,np.float32),(np.float32,np.float64),(np.float6
     output[label+"dot"]=ops.dot_device(c,y,weights,mask).numpy().copy()
     output[label+"norm"]=ops.norm_device(x,weights,mask).numpy().copy()
     if report:
-        # Only actual direct launches count as individual launch evidence.
-        wp.launch=launch_kernel
-        try:
-            with wp.ScopedCapture(device=dev) as replay:
-                scalar=ops.dot_device(c,y,weights,mask)
-        finally:
-            wp.launch=trace
+        with wp.ScopedCapture(device=dev) as replay:
+            scalar=ops.dot_device(c,y,weights,mask)
         before=wp.device_stats(dev)
         for iteration in range(5):
             wp.capture_launch(replay.graph)
@@ -557,9 +541,10 @@ else:
             rms=float(np.mean(diff**2)**.5),
             relative_l2=float(np.linalg.norm(diff))/norm if norm else None)
         np.testing.assert_allclose(y,ref[key],rtol=1e-14,atol=1e-15)
-    result = dict(device=dev,launches=seen,metrics=metrics,counters=wp.device_stats(dev))
-    assert wp.launch_count(dev) >= sum(seen.values())
-    result.update(scenario="cross_project",scope="field comparison after kernel sequences",validated=True,trace=list(observed.values()))
+    observed=wp.stop_kernel_trace()
+    result = dict(device=dev,metrics=metrics,counters=wp.device_stats(dev))
+    assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
+    result.update(scenario="cross_project",scope="field comparison after kernel sequences",validated=True,trace=observed)
     with open(report,"w") as f:
         json.dump(result,f,indent=2,sort_keys=True)
     print(json.dumps(result,sort_keys=True))

@@ -15,19 +15,8 @@ if reference:
     assert hasattr(wp, "launch_count"), wp.__file__
 else:
     assert not hasattr(wp, "launch_count"), "reference must use NVIDIA Warp"
-seen = {}
-observed = {}
-launch_kernel = wp.launch
-def trace(kernel,*args,**kwargs):
-    answer = launch_kernel(kernel,*args,**kwargs)
-    seen[kernel.key] = seen.get(kernel.key,0) + 1
-    if hasattr(wp,"launch_count"):
-        identity=(kernel.source_module,kernel.key,kernel.translation_id)
-        if identity not in observed:
-            observed[identity]=dict(module=identity[0],name=identity[1],translation_id=identity[2],launches=0)
-        observed[identity]["launches"]+=1
-    return answer
-wp.launch = trace
+if reference:
+    wp.start_kernel_trace(dev)
 ready = time.perf_counter()
 picard = solver == "unconfined_picard_kcycle"
 nx, ny = (9,7) if picard else (17,13)
@@ -66,7 +55,7 @@ records=info["outer_history"] if picard else info["history"]
 history = np.array([x[history_key] for x in records])
 assert info["converged"] and residual <= tolerance
 assert np.isfinite(head).all() and np.isfinite(history).all()
-result = dict(solver=solver, device=dev, launches=seen, iterations=iterations,
+result = dict(solver=solver, device=dev, iterations=iterations,
     residual=residual, tolerance=tolerance,
     seconds=dict(imports=ready-start,construction=setup-ready,assembly_and_upload=built-setup,
         solve_and_sync=end-built,end_to_end=end-start),
@@ -86,8 +75,9 @@ else:
         result[key]=dict(max_abs=float(np.abs(delta).max()),rms=float(np.mean(delta**2)**.5),
             relative_l2=float(np.linalg.norm(delta)/np.linalg.norm(data[key])))
         np.testing.assert_allclose(value,data[key],rtol=1.e-12,atol=1.e-10)
-    assert wp.launch_count(dev) >= sum(seen.values())
-    result.update(scenario=solver,scope="solver heads, residual history and iteration count",validated=True,trace=list(observed.values()))
+    observed=wp.stop_kernel_trace()
+    assert observed and wp.launch_count(dev)>=sum(row["launches"] for row in observed)
+    result.update(scenario=solver,scope="solver heads, residual history and iteration count",validated=True,trace=observed)
 with open(out+".json","w") as f:
     json.dump(result,f,indent=2,sort_keys=True)
 print(json.dumps(result,sort_keys=True))

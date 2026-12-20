@@ -174,6 +174,7 @@ impl<'a> Compiler<'a> {
             constant_writes,
             unstable,
             nonnegative,
+            bypass,
             reductions,
             indexed,
             tables,
@@ -344,6 +345,7 @@ impl<'a> Compiler<'a> {
             depth: self.depth + 1,
             pure: self.pure || (!procedure && outputs.is_empty()),
             local_return: procedure && !self.tail_call,
+            exclude: self.exclude.clone(),
             results: vec![""; outputs.len()],
             projection,
             symbols: Some(scope),
@@ -374,6 +376,16 @@ impl<'a> Compiler<'a> {
             match input {
                 Operand::Scalar(_, ty, axis) => {
                     inner.locals.insert(key.into(), *ty);
+                    let actual = if i < call.args.len() {
+                        &call.args[i]
+                    } else {
+                        &call.keywords[i - call.args.len()].value
+                    };
+                    if let Some(id) = ident(actual) {
+                        if let Some(origin) = self.scalar_names.get(id) {
+                            inner.scalar_names.insert(key.into(), origin.clone());
+                        }
+                    }
                     if let Some(n) = axis {
                         inner.indices[*n] = key.into();
                     }

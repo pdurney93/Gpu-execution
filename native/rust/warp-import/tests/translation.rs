@@ -290,3 +290,30 @@ def read(y:wp.array(dtype=wp.float64)):
     .is_err());
     assert!(translate(&src.replace(" and ", " or "), "read").is_err());
 }
+
+#[test]
+fn uniformly_disabled_histogram_needs_no_scratch_or_padding() {
+    let src = r#"
+@wp.func
+def choose(i:int, tag:int, x:wp.array(dtype=wp.float64), ctrl:wp.array(dtype=wp.float64)):
+    if tag < 4:
+        x[i] = ctrl[0]
+    else:
+        wp.atomic_add(ctrl,6,x[i])
+
+@wp.kernel
+def update(x:wp.array(dtype=wp.float64), mode:int, ctrl:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    choose(i,mode,x,ctrl)
+"#;
+    let code = translate(src, "update").unwrap().rust;
+    let branch = code
+        .find("if v_mode<4i32 {return __without_reduction_update")
+        .unwrap();
+    assert!(branch < code.find(".scratch_empty").unwrap());
+    let local = src.replace("choose(i,mode,x", "choose(i,i+mode,x");
+    assert!(!translate(&local, "update")
+        .unwrap()
+        .rust
+        .contains("__without_reduction"));
+}

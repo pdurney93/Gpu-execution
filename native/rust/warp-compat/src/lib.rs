@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod api;
 mod graph;
+mod trace;
 use gpu_execution::{Buffer, Device, Target};
 use pyo3::types::{PyByteArray, PyBytes};
 use pyo3::{
@@ -950,7 +951,7 @@ fn launch(
     };
     let selected = open(&target)?;
     if record_cmd || graph::active() {
-        let command = graph::Launch::new(*id, target, selected, dims, args);
+        let command = graph::Launch::new(*id, kernel, target, selected, dims, args);
         if record_cmd {
             return Ok(Some(command));
         }
@@ -958,6 +959,7 @@ fn launch(
         return Ok(None);
     }
     execute(dim.py(), *id, &selected, &dims, &args)?;
+    trace::record(&target, *id, &kernel.source_module, &kernel.key, &dims);
     Ok(None)
 }
 
@@ -985,6 +987,7 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
+    trace::register(m)?;
     let np = m.py().import("numpy")?;
     for name in ["float64", "float32", "int32", "uint32"] {
         m.add(name, np.getattr(name)?)?;
