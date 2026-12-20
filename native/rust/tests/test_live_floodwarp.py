@@ -99,3 +99,46 @@ def test_live_surface_replay(method):
         assert abs(surface_water.sum() + inventory(water.head).sum() - mass) < 1e-10
         assert water.current_time == pytest.approx(transport.current_time)
     assert np.any(transport.snapshot()["groundwater"]["concentration"] > 0.0)
+
+
+def test_native_local_inertia_matches_floodwarp_on_rough_bed():
+    from DARCY_WARP_PACKAGE.solvers.native_surface import LocalInertialSurface
+
+    ny, nx = 11, 17
+    rows, cols = np.indices((ny, nx))
+    active = np.ones((ny, nx), dtype=np.int32)
+    active[4:7, 3] = 0
+    bed = 2 + 0.02 * np.sin(rows * 0.4) - 0.007 * cols
+    fields = {
+        "ny": ny,
+        "nx": nx,
+        "dx": 0.8,
+        "dy": 1.3,
+        "bed_elevation": bed,
+        "manning_n": 0.025 + 0.002 * rows + 0.003 * (cols % 5),
+        "active_mask": active,
+    }
+    reference = fw.create_overland_solver(
+        solver_method="li",
+        device="cpu",
+        track_cumulative_face_volumes=True,
+        track_absolute_face_volumes=True,
+        **fields,
+    )
+    native_li = LocalInertialSurface(
+        device=os.environ.get("DW_TEST_DEVICE", "cpu"), floodwarp_exponent=True, **fields
+    )
+    for s in (reference, native_li):
+        s.set_water_depth(depth=0.15 + 0.02 * np.sin(cols - 0.3 * rows))
+        s.set_source_rates(rain=1.0e-5 * (rows % 3), infil=1e-6 * (cols % 4))
+    for _ in range(25):
+        reference.step(fixed_dt=0.05)
+        native_li.step(fixed_dt=0.05)
+        np.testing.assert_allclose(
+            native_li.get_water_depth(), reference.get_water_depth(), rtol=0, atol=1e-12
+        )
+        np.testing.assert_allclose(native_li.get_qx(), reference.get_qx(), rtol=0, atol=1e-12)
+        np.testing.assert_allclose(native_li.get_qy(), reference.get_qy(), rtol=0, atol=1e-12)
+    expected = reference.get_cumulative_face_volumes()
+    for key, array in native_li.get_cumulative_face_volumes().items():
+        np.testing.assert_allclose(array, expected[key], rtol=0, atol=1e-12)

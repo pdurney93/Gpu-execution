@@ -2,6 +2,7 @@
 //! Compile every hot-path specialization without a driver. Building the
 //! host executable alone never lowers a #[cube] kernel to device code.
 use super::kernels::*;
+use super::surface::{li_limit, li_momentum, li_update};
 use cubecl::{
     ir::{HardwareProperties, MemoryDeviceProperties},
     prelude::*,
@@ -58,6 +59,34 @@ fn kernels(wave: u32, mut check: impl FnMut(KernelDefinition)) {
         buf(),
         buf(),
         buf()
+    );
+    for rounded in [true, false] {
+        emit!(
+            li_momentum::LiMomentum,
+            buf(),
+            buf(),
+            buf(),
+            buf(),
+            buf(),
+            (),
+            (),
+            (),
+            (),
+            rounded
+        );
+    }
+    emit!(li_limit::LiLimit, buf(), buf(), buf(), (), (), (), ());
+    emit!(
+        li_update::LiUpdate,
+        buf(),
+        buf(),
+        buf(),
+        buf(),
+        buf(),
+        (),
+        (),
+        (),
+        ()
     );
     emit!(dot_blocks::DotBlocks, buf(), buf(), buf(), buf());
     emit!(normalize::Normalize, buf(), ());

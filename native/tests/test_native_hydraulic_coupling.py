@@ -361,3 +361,86 @@ def test_rebuilding_model_invalidates_pending_hydraulic_commit():
     np.testing.assert_array_equal(s.head, 2.0)
     with pytest.raises(RuntimeError, match="rebuilt"):
         s.trial(**args)
+
+
+def test_warp_free_surface_rollback_and_exchange():
+    from DARCY_WARP_PACKAGE.floodwarp_coupling import advance_floodwarp
+    from DARCY_WARP_PACKAGE.solvers.native_surface import LocalInertialSurface
+
+    s = session()
+    live = LocalInertialSurface(
+        ny=NY,
+        nx=NX,
+        dx=1.0,
+        dy=1.0,
+        active_mask=np.ones(SHAPE),
+        bed_elevation=1.71,
+        manning_n=0.04,
+        device=s.model.device,
+    )
+    depth = np.full(SHAPE, 0.3)
+    depth[3, 4] = 0.32
+    live.set_water_depth(depth)
+    checkpoint = live.capture_state()
+    options = {
+        "session": s,
+        "surface": live,
+        "grid": grid(),
+        "surface_bed": 1.71,
+        "solve_arguments": ARGS,
+        "remaining_time": 0.05,
+    }
+    with pytest.raises(RuntimeError, match="failed to agree"):
+        advance_floodwarp(**options, maximum_iterations=1)
+    np.testing.assert_array_equal(live.get_water_depth(), depth)
+    assert s.current_time == live.simulation_time == 0.0
+    mass = depth.sum() + 0.25 * s.head.sum()
+    initial = s.checkpoint()
+    for run in range(2):
+        live.restore_state(checkpoint)
+        s.restore(initial)
+        for _ in range(3):
+            result = advance_floodwarp(**options)
+            assert s.current_time == live.simulation_time
+            assert abs(live.get_water_depth().sum() + 0.25 * s.head.sum() - mass) < 1e-10
+            np.testing.assert_allclose(
+                result.trial.surface_volume_end_m3, live.get_water_depth(), atol=1e-12
+            )
+        if not run:
+            saved = live.get_water_depth(), live.get_qx(), s.head
+        else:
+            for a, b in zip(saved, (live.get_water_depth(), live.get_qx(), s.head), strict=True):
+                np.testing.assert_array_equal(a, b)
+    if s.model.device != "cpu":
+        assert live.compute["batches"] >= 6
+
+
+def test_warp_free_surface_caps_donor_and_infiltration():
+    from DARCY_WARP_PACKAGE.solvers.native_surface import LocalInertialSurface
+
+    a = np.ones((1, 3))
+    a[:, -1] = 0
+    live = LocalInertialSurface(
+        ny=1,
+        nx=3,
+        dx=1.0,
+        dy=2.0,
+        active_mask=a,
+        bed_elevation=0.0,
+        manning_n=0.0,
+        device=os.environ.get("DW_TEST_DEVICE", "cpu"),
+    )
+    live.set_water_depth(np.array([[0.01, 0.1, 0.0]]))
+    live.set_source_rates(infil=np.array([[0.0, 4.0, 0.0]]))
+    with pytest.raises(ValueError, match="closed"):
+        live.set_face_fluxes(np.ones((1, 4)), np.zeros((2, 3)))
+    live.set_face_fluxes(np.array([[0.0, 3.0, 0.0, 0.0]]), np.zeros((2, 3)))
+    live.step(fixed_dt=0.05)
+    np.testing.assert_allclose(live.get_water_depth(), [[0.0, 0.01, 0.0]], atol=1e-12)
+    np.testing.assert_allclose(live.applied_source_depths()[1], [[0.0, 0.1, 0.0]])
+    faces = live.get_cumulative_face_volumes()
+    np.testing.assert_allclose(faces["cumulative_net_qx_volume_m3"], [[0.0, 0.02, 0.0, 0.0]], atol=1e-12)
+    with pytest.raises(RuntimeError, match="CFL"):
+        live.set_source_rates(infil=0.0)
+        live.step(fixed_dt=100.0)
+    assert live.simulation_time == 0.05

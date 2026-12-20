@@ -37,8 +37,8 @@ is absent, so check the example as well.
 | SHANZ | [Published DarcyWarp contact contract](https://github.com/pdurney93/DarcyWarp/blob/3fe45a5a70655c2936896448fbb075e9f2c324b7/DARCY_WARP_PACKAGE/solvers/SHANZ_COUPLING.md), production secant settings, bounded contact, accepted DRN/RIV rates and replay from previous heads | Picard intervals and semismooth Newton with an active set. The private scheduler and coastal hot start remain unverified. |
 
 Only personal and public sources were used. The interfaces do not establish
-end-to-end execution of private applications. Richards flow and surface
-hydrodynamics remain producer responsibilities. Supplying integrated
+end-to-end execution of private applications. An external producer can supply its own
+Richards or surface flow solution. Supplying integrated
 volumes avoids reconstructing fluxes from endpoint rates.
 
 ## Direct groundwater calls
@@ -211,6 +211,50 @@ The public CPU producer was exercised with `fv1_hancock`, `fv1`, `li` and
 `fv2`. The native consumer ran on Mesa software Vulkan. In all four tests
 the absolute closed water error was below 6 × 10⁻¹⁵ m³. The tests use
 synthetic Richards fields and the published DarcyWarp contact contract.
+
+## Run surface flow without Warp
+
+For a coarse masked grid with closed edges use the Rust local-inertia solver
+with the same public source, depth, face-volume, stepping and checkpoint
+methods used by the live adapter. The example below continues from the
+groundwater model built in the direct example above.
+
+```python
+from DARCY_WARP_PACKAGE.solvers.native_surface import LocalInertialSurface
+from DARCY_WARP_PACKAGE.floodwarp_coupling import advance_floodwarp
+from DARCY_WARP_PACKAGE.hydraulic_coupling import HydraulicSession
+
+surface = LocalInertialSurface(
+    ny=m.ny, nx=m.nx, dx=m.dx, dy=m.dx, active_mask=m.active_host,
+    bed_elevation=1.71, manning_n=.035, device=m.device,
+)
+surface.set_water_depth(depth=.30)
+water = HydraulicSession(m, initial_head=2.)
+step = advance_floodwarp(
+    session=water, surface=surface, grid=water.groundwater_grid,
+    surface_bed=1.71, remaining_time=.05,
+    solve_arguments=dict(K_field=1., zbot_field=0., ztop_field=5., sy=.25),
+)
+print(surface.compute, step.trial.head.mean())
+```
+
+The single-step solver accepts rectangular cells. Direct coupling requires
+the same square grid as the groundwater solver. The host applies prescribed
+rain, other input and capped infiltration in m/s. The device handles
+staggered momentum, vector Manning friction, donor limiting and continuity.
+Each step returns actual integrated net and absolute volume diagnostics via
+`get_cumulative_face_volumes()`. The native solver enforces a gravity-wave
+CFL bound even on explicit fixed steps. It has no local timestepping, open
+edges, structures, Green-Ampt law or subgrid mode. The public FV solvers
+remain available through the external adapter.
+
+Native FP64 friction uses the exponent 7/3. To reproduce the observed
+FloodWarp 0.3.0 and Warp 1.17 reference coefficient, specify
+`floodwarp_exponent=True` (2.3333332538604736, evaluated in FP64).
+In that mode, 25 fixed steps on an 11 × 17 uneven bed with variable
+roughness, rainfall, infiltration and inactive cells matched public CPU
+FloodWarp to within 1e-12 for depths, discharges and cumulative volumes.
+Both the Rust CPU and Mesa software Vulkan versions were checked.
 
 ## Advance a running public FloodWarp solver
 

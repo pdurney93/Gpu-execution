@@ -170,6 +170,48 @@ impl NativeCompute {
         })
     }
 
+    /// One closed, coarse local-inertial surface step after source application.
+    fn surface_li<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: usize,
+        spacing: [f64; 2],
+        dt: f64,
+        fields: [Array<'_>; 4],
+        floodwarp_exponent: bool,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        use dw_core::surface::{LocalInertia, SurfaceBackend};
+
+        let [h, z, n2, q] = fields;
+        let (depth, bed, resistance, previous) = (data(h)?, data(z)?, data(n2)?, data(q)?);
+        let step = LocalInertia {
+            floodwarp_exponent,
+            width,
+            dx: spacing[0],
+            dy: spacing[1],
+            dt,
+            depth: &depth,
+            bed: &bed,
+            resistance: &resistance,
+            previous: &previous,
+        };
+        let result = py
+            .detach(|| {
+                self.workers.install(|| {
+                    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                    let backend = self.gpu.as_mut().map(|g| g as &mut dyn SurfaceBackend);
+                    #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+                    let backend: Option<&mut dyn SurfaceBackend> = None;
+                    step.advance(backend)
+                })
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        let d = PyDict::new(py);
+        d.set_item("depth", result.depth.into_pyarray(py))?;
+        d.set_item("discharge", result.discharge.into_pyarray(py))?;
+        Ok(d)
+    }
+
     /// Solve a square nonsymmetric system in zero-based CSR format.
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature=(offsets, columns, values, rhs, initial, *, relative_tolerance=1e-10,

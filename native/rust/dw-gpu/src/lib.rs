@@ -8,6 +8,7 @@ mod multigrid;
 #[cfg(test)]
 mod offline;
 mod sparse;
+mod surface;
 #[cfg(feature = "vulkan")]
 mod vulkan;
 #[cfg(feature = "vulkan")]

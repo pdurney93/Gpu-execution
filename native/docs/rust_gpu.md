@@ -159,6 +159,14 @@ for direct use, or pass `Some(&mut gpu)` to `Model::solve_on` for native
 groundwater acceptance checks. The [native Python solver and hydraulic coupling](native_coupling.md) use
 the same backend. For layered flow see the sparse path below.
 
+### Surface flow
+
+The [native local-inertia solver](native_coupling.md#run-surface-flow-without-warp)
+also uses `dw-gpu`. Rust callers supply post-source depth, bed, squared
+Manning n and two planes of normal discharge to `dw_core::surface::LocalInertia`.
+Its `advance(Some(&mut gpu))` method runs three checked passes followed by
+independent host cell balances. `advance(None)` uses the CPU reference.
+
 ### General sparse equations
 
 [System](../rust/dw-core/src/sparse.rs) in `dw_core::sparse` accepts
@@ -217,7 +225,7 @@ for step in simulation.run():
 ### Compile kernels without a GPU
 
 Building the CLI compiles the host code. These tests also compile all
-20 device kernel variants with representative device properties. They
+24 device kernel variants with representative device properties. They
 run without a driver. From the repository root run
 
 ```bash

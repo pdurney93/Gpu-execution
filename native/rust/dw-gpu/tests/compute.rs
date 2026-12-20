@@ -271,3 +271,53 @@ fn sparse_nonsymmetric_restarts_and_transfer_balance() {
     assert_eq!(retry.iterations, 0);
     assert_eq!(gpu.batches(), 1);
 }
+
+#[test]
+#[ignore = "requires an FP64 compute device"]
+fn local_inertia_rough_bed_and_volume_closure() {
+    use dw_core::surface::LocalInertia;
+    let mut gpu = gpu();
+    let width = 19;
+    let n = 17 * width;
+    let mut depth: Vec<_> = (0..n).map(|i| 0.2 + (i % 7) as f64 * 0.03).collect();
+    let bed: Vec<_> = (0..n)
+        .map(|i| 0.03 * (i % width) as f64 + 0.04 * (i / width) as f64)
+        .collect();
+    let mut resistance: Vec<_> = (0..n)
+        .map(|i| (0.03 + 0.001 * (i % 13) as f64).powi(2))
+        .collect();
+    depth[27] = 0.;
+    resistance[27] = -1.;
+    let original = depth.iter().sum::<f64>();
+    let mut flux = vec![0.; 2 * n];
+    flux[0] = 100.;
+    for floodwarp_exponent in [false, true] {
+        for _ in 0..8 {
+            let s = LocalInertia {
+                width,
+                dx: 0.8,
+                dy: 1.2,
+                dt: 0.03,
+                depth: &depth,
+                bed: &bed,
+                resistance: &resistance,
+                previous: &flux,
+                floodwarp_exponent,
+            };
+            let reference = s.advance(None).unwrap();
+            let actual = s.advance(Some(&mut gpu)).unwrap();
+            for (a, b) in actual
+                .depth
+                .iter()
+                .chain(&actual.discharge)
+                .zip(reference.depth.iter().chain(&reference.discharge))
+            {
+                assert!((a - b).abs() < 1e-12, "{a} != {b}");
+            }
+            assert!((actual.depth.iter().sum::<f64>() - original).abs() < 1e-11);
+            depth = actual.depth;
+            flux = actual.discharge;
+        }
+    }
+    assert_eq!(gpu.batches(), 16);
+}
