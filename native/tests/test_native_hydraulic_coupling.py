@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Interchange tests using only native DarcyWarp and public producer schemas."""
 
+import json
 import os
 
 import numpy as np
@@ -494,11 +495,29 @@ def test_richards_unequal_layers_and_boundary_volume_orientation():
         RichardsSoil(g, **dict(fields, n=1.0)).step(saved, **options)
 
 
-def test_native_catchment_uses_all_four_compute_paths():
+def test_native_catchment_uses_all_four_compute_paths(tmp_path):
     from examples.native_catchment import run
 
     device = os.environ.get("DW_TEST_DEVICE", "cpu")
-    reports = run(device=device, steps=3)
+    path = tmp_path / "report.json"
+    reports = run(device=device, steps=3, compare_cpu=True, report=path)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["compute"] == reports
+    assert saved["agrees_with_cpu"]
+    assert saved["accepted_time_s"] == pytest.approx(0.15)
+    assert saved["max_water_error_m3"] <= 1e-10
+    assert saved["max_relative_solute_error"] <= 1e-9
+    assert set(saved["max_abs_difference_from_cpu"]) == {
+        "surface_depth_m",
+        "surface_qx_m2_s",
+        "surface_qy_m2_s",
+        "soil_pressure_head_m",
+        "groundwater_head_m",
+        "flood_concentration",
+        "richards_concentration",
+        "groundwater_concentration",
+    }
+    assert max(saved["max_abs_difference_from_cpu"].values()) <= 1e-8
     assert set(reports) == {"soil", "groundwater", "surface", "tracer"}
     for report in reports.values():
         assert report["device"] == device and report["precision"] == "fp64"

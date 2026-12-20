@@ -247,8 +247,18 @@ surface, three unequal soil layers, a 2D unconfined aquifer and a dissolved
 tracer. It exercises all four compute paths in one Python process. Run
 
 ```bash
-python -m examples.native_catchment --device arc --steps 100
+python -m examples.native_catchment --device arc --steps 100 --compare-cpu --report arc.json
 ```
+
+For a quick test use three steps first. The example checks for FP64 and
+device work in all four components. With `--compare-cpu` it repeats the
+same run on the host and checks every final depth, face discharge, soil
+pressure head, groundwater head and concentration in the three domains.
+The comparison fails for a maximum absolute difference greater than 1e-8
+in any field, in that field's units. The JSON file records the device,
+adapter and driver when available, conservation errors and the differences
+from CPU. It is written after both runs finish, including on a tolerance
+failure. Use a new report path for each card.
 
 On both Rust CPU and software Vulkan, 100 steps of 0.05 s gave a maximum
 absolute water error of 8.53 × 10⁻¹⁴ m³ and maximum stepwise relative solute
