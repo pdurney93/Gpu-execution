@@ -93,8 +93,14 @@ fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
         GE => format!("f64::from({x}>={y})"),
         _ => {
             match op {
-                LOAD => writeln!(body,
-                    "if let Some(v)=w.read({},{y}){{{dst}=v;}}else{{let status=w.step(r,{pc}); if status!=1{{return status;}}}}",
+                LOAD => writeln!(
+                    body,
+                    "{dst}=match w.read({},{y}){{Ok(v)=>v,Err(e)=>return e}};",
+                    a as usize * HEADER
+                ),
+                STORE => writeln!(
+                    body,
+                    "let error=w.write({},{y},{dst}); if error!=0{{return error;}}",
                     a as usize * HEADER
                 ),
                 BOUNDS => writeln!(

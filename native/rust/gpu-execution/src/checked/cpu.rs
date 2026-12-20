@@ -30,19 +30,43 @@ impl CpuWorker<'_> {
     pub fn extent(&self, offset: usize) -> f64 {
         self.table[offset] as f64
     }
-    // A nominal input may alias a writable binding on this launch.
-    // Only take the direct path for immutable snapshots and valid indices.
     #[inline]
-    pub fn read(&self, base: usize, index: f64) -> Option<f64> {
-        if self.table[base + 3] == 0
-            && index >= 0.
-            && index < f64::from(self.table[base + 1])
-            && index == index.floor()
-        {
-            Some(self.input[self.table[base] as usize + index as usize])
+    fn local(&self, base: usize, index: f64) -> Result<usize, i32> {
+        if index >= 0. && index < f64::from(self.table[base + 1]) && index == index.floor() {
+            Ok(index as usize)
         } else {
-            None
+            Err(2)
         }
+    }
+    // Resolve aliasing on every read. A staged read must acquire its
+    // ownership tag before accessing the same element as any writer.
+    #[inline]
+    pub fn read(&mut self, base: usize, index: f64) -> Result<f64, i32> {
+        let local = self.local(base, index)?;
+        if self.table[base + 3] == 0 {
+            return Ok(self.input[self.table[base] as usize + local]);
+        }
+        let offset = self.table[base + 2] as usize + local;
+        let error = machine::cpu::claim_read(self.tags, offset, self.worker as i32 + 1);
+        if error != 0 {
+            return Err(error);
+        }
+        Ok(self.staged[offset])
+    }
+    #[inline]
+    pub fn write(&mut self, base: usize, index: f64, value: f64) -> i32 {
+        let Ok(local) = self.local(base, index) else {
+            return 2;
+        };
+        let offset = self.table[base + 2] as usize + local;
+        machine::cpu::checked_store(
+            self.tags,
+            offset,
+            self.worker as i32 + 1,
+            self.table[base + 7],
+            value,
+            self.staged,
+        )
     }
     // Stay within one tick. At a packet boundary the interpreter
     // suspends immediately after the last contribution, even mid-block.
@@ -70,8 +94,7 @@ impl CpuWorker<'_> {
             self.queued,
         )
     }
-    // Use the same checked instruction for all arbitrary memory accesses,
-    // atomics, unusual casts and less common mathematical operations.
+    // Keep the generic evaluator for atomics, unusual casts and uncommon math.
     pub fn step(&mut self, regs: &mut [f64], at: u32) -> i32 {
         regs[0] = at as f64;
         let status = self.run(regs, 1);

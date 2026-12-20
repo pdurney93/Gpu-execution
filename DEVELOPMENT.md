@@ -2775,3 +2775,13 @@ bitwise per backend. No tolerance changed.
 A separate grouped FP64 staging trial saved 240 device dispatches at
 100,000 cells but raised estimated elapsed time from 1.81 to 1.90 s.
 The paired sparse control also failed to show a benefit. Dropped the trial.
+
+### Share memory checks across compiled and interpreted execution
+
+Extract the read claim and checked store into the evaluator shared with
+CubeCL. Host blocks can now access aliases and commit to staging through
+these helpers without re-entering the instruction decoder. The mixed
+10,240-cell interval fell from 67.60 to 51.05 ms and FP64 from 61.03 to
+52.90 ms. Instrumented Euler, contact and acceptance calls fell to
+17.2/13.8/9.1 ms. Checked engine and importer tests passed on both
+backends and the restart controls remained bitwise unchanged.

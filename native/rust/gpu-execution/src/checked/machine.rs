@@ -14,6 +14,63 @@ pub(super) const UNTOUCHED: i32 = -2147483647;
 macro_rules! evaluator {
     ($(#[$attr:meta])*) => {
         $(#[$attr])*
+        #[inline]
+        pub(in crate::checked) fn claim_read(tags: &mut [Atomic<i32>], offset: usize, owner: i32) -> i32 {
+            let mut error = 0i32;
+            let prior = tags[offset].fetch_max(-owner);
+            if prior < 0i32 && prior != crate::checked::machine::UNTOUCHED && prior != -owner {
+                // A second reader must promote to shared *before*
+                // reading or proceeding to any subsequent store.
+                // If the original reader became a writer in the
+                // meantime, the promotion detects it here.
+                if tags[offset].fetch_max(0i32) > 0i32 {
+                    error = 4i32;
+                }
+            } else if prior > 0i32 && prior != owner {
+                error = 4i32;
+            }
+            error
+        }
+
+        $(#[$attr])*
+        #[inline]
+        pub(in crate::checked) fn checked_store(
+            tags: &mut [Atomic<i32>], offset: usize, owner: i32,
+            kind: u32, src: f64, staged: &mut [f64]
+        ) -> i32 {
+            let mut error = 0i32;
+            let prior = tags[offset].fetch_max(owner);
+            // Only the sole reader can upgrade its own tag. A
+            // failed claimant exits without touching the value.
+            if prior == crate::checked::machine::UNTOUCHED || prior == -owner || prior == owner {
+                let mut value = src;
+                if kind == 1u32 {
+                    let mut narrowed = value as f32;
+                    if narrowed.is_nan() { narrowed = f32::NAN; }
+                    value = narrowed as f64;
+                }
+                if kind >= 2u32 {
+                    let valid = (kind == 2u32
+                        && value >= -2147483648.0f64
+                        && value < 2147483648.0f64)
+                        || (kind == 3u32 && value >= 0.0f64 && value < 256.0f64)
+                        || (kind == 4u32 && value >= 0.0f64 && value < 65536.0f64)
+                        || (kind == 5u32 && value >= -32768.0f64 && value < 32768.0f64)
+                        || (kind == 6u32 && value >= 0.0f64 && value < 4294967296.0f64);
+                    if !(valid && value == value.floor()) {
+                        error = 6i32;
+                    }
+                }
+                staged[offset] = value;
+            } else if prior <= 0i32 {
+                error = 4i32;
+            } else {
+                error = 3i32;
+            }
+            error
+        }
+
+        $(#[$attr])*
         pub(in crate::checked) fn run(
             lane: usize,
             first: usize,
@@ -288,18 +345,7 @@ macro_rules! evaluator {
                             let offset = bind[base + 2usize] as usize + local;
                             if inst == op::LOAD {
                                 if bind[base + 3usize] == 1u32 {
-                                    let prior = tags[offset].fetch_max(-owner);
-                                    if prior < 0i32 && prior != crate::checked::machine::UNTOUCHED && prior != -owner {
-                                        // A second reader must promote to shared *before*
-                                        // reading or proceeding to any subsequent store.
-                                        // If the original reader became a writer in the
-                                        // meantime, the promotion detects it here.
-                                        if tags[offset].fetch_max(0i32) > 0i32 {
-                                            error = 4i32;
-                                        }
-                                    } else if prior > 0i32 && prior != owner {
-                                        error = 4i32;
-                                    }
+                                    error = claim_read(tags,offset,owner);
                                     if error == 0i32 {
                                         regs[target] = staged[offset];
                                     }
@@ -307,35 +353,7 @@ macro_rules! evaluator {
                                     regs[target] = input[bind[base] as usize + local];
                                 }
                             } else if inst == op::STORE {
-                                let prior = tags[offset].fetch_max(owner);
-                                // Only the sole reader can upgrade its own tag. A
-                                // failed claimant exits without touching the value.
-                                if prior == crate::checked::machine::UNTOUCHED || prior == -owner || prior == owner {
-                                    let kind = bind[base + 7usize];
-                                    let mut value = regs[target];
-                                    if kind == 1u32 {
-                                        let mut narrowed = value as f32;
-                                        if narrowed.is_nan() { narrowed = f32::NAN; }
-                                        value = narrowed as f64;
-                                    }
-                                    if kind >= 2u32 {
-                                        let valid = (kind == 2u32
-                                            && value >= -2147483648.0f64
-                                            && value < 2147483648.0f64)
-                                            || (kind == 3u32 && value >= 0.0f64 && value < 256.0f64)
-                                            || (kind == 4u32 && value >= 0.0f64 && value < 65536.0f64)
-                                            || (kind == 5u32 && value >= -32768.0f64 && value < 32768.0f64)
-                                            || (kind == 6u32 && value >= 0.0f64 && value < 4294967296.0f64);
-                                        if !(valid && value == value.floor()) {
-                                            error = 6i32;
-                                        }
-                                    }
-                                    staged[offset] = value;
-                                } else if prior <= 0i32 {
-                                    error = 4i32;
-                                } else {
-                                    error = 3i32;
-                                }
+                                error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);
                             } else if inst == op::F_ATOMIC_ADD
                                 || inst == op::F_ATOMIC_MIN
                                 || inst == op::F_ATOMIC_MAX
