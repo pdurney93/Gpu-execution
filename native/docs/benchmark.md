@@ -109,3 +109,19 @@ took 30 dispatches, 7 synchronizations, 9 new allocations and 15 hits.
 Transfers were 12,744 bytes to the device, 1,200,096 between buffers and
 48 to the host. Timings include contention. The shader cache can also
 affect first-call times. These measurements apply to software Vulkan.
+
+## Captured launch and alias probe
+
+Build the Python bridge from the fixture in an empty directory. Run with
+the isolated test interpreter from the compatibility guide. The probe
+checks all outputs after timing. The CPU-only launch loop isolates host
+overhead. The scatter case measures exact aliases on either device.
+
+```sh
+ext="$(mktemp -d)"
+WARP_CHECKED=1 WARP_ORDERED=0 cargo run --locked -p warp-import -- build native/tests/fixtures/replay.py "$ext" vulkan
+for target in cpu vulkan-software
+do
+  GPU_EXECUTION_DEVICE="$target" PYTHONPATH="$ext" "$WARP_TEST_PYTHON" -B native/tests/fixtures/replay.py "$target"
+done
+```

@@ -649,6 +649,21 @@ fn reader_validation(d: &Device) -> Result<()> {
     // are legal out of place and conflict in place. Identity reads of an
     // updated element by its own worker are legal in both cases.
     let p = Program::new(3, &code, &[]);
+    for aliases in [&[][..], &[(0, 2), (0, 2)], &[(0, 1)], &[(0, 0)]] {
+        assert!(p
+            .execute_with_aliases(
+                d,
+                n,
+                &mut [
+                    Binding::Alias(1, 1),
+                    Binding::Input(&offsets, 1, 1),
+                    Binding::Update(&mut dst, 1, 1),
+                ],
+                aliases
+            )
+            .is_err());
+        assert_eq!(dst.read()?, [-7.; 139]);
+    }
     for (reverse, alias) in [(true, false), (true, true), (false, true), (false, false)] {
         if !reverse {
             offsets.write(&(0..139i32).collect::<Vec<_>>())?;
@@ -660,7 +675,11 @@ fn reader_validation(d: &Device) -> Result<()> {
             d,
             n,
             &mut [
-                Binding::Input(&src, 1, 1),
+                if alias {
+                    Binding::Alias(1, 1)
+                } else {
+                    Binding::Input(&src, 1, 1)
+                },
                 Binding::Input(&offsets, 1, 1),
                 Binding::Update(&mut dst, 1, 1),
             ],

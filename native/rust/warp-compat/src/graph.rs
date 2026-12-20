@@ -349,6 +349,7 @@ struct Invocation {
     contract: Rc<binding::Contract>,
     dims: Vec<usize>,
     flat: Vec<Py<PyAny>>,
+    storage: binding::StoragePlan,
 }
 fn bound_args<'py>(py: Python<'py>, args: &[Py<PyAny>]) -> Vec<Bound<'py, PyAny>> {
     let mut bound = Vec::with_capacity(args.len());
@@ -360,19 +361,20 @@ fn bound_args<'py>(py: Python<'py>, args: &[Py<PyAny>]) -> Vec<Bound<'py, PyAny>
 impl Invocation {
     fn run(&self, py: Python<'_>) -> PyResult<()> {
         self.contract
-            .run(py, &self.dims, &bound_args(py, &self.flat))
+            .run(&self.dims, &bound_args(py, &self.flat), &self.storage)
     }
 }
 pub(super) fn record(
     contract: Rc<binding::Contract>,
     dims: Vec<usize>,
-    args: Vec<Bound<'_, PyAny>>,
+    args: binding::Call<'_>,
 ) -> PyResult<()> {
-    let flat = args.into_iter().map(Bound::unbind).collect();
+    let flat = args.flat.into_iter().map(Bound::unbind).collect();
     let call = Rc::new(Invocation {
         contract: contract.clone(),
         dims,
         flat,
+        storage: args.plan,
     });
     append(&contract.target, Op::Launch(call))
 }
@@ -412,13 +414,13 @@ impl Launch {
 #[pymethods]
 impl Launch {
     pub fn launch(&self, py: Python<'_>) -> PyResult<()> {
-        let flat = self
+        let call = self
             .contract
             .bind(&self.dims, &bound_args(py, &self.args))?;
         if active() {
-            return record(self.contract.clone(), self.dims.clone(), flat);
+            return record(self.contract.clone(), self.dims.clone(), call);
         }
-        self.contract.run(py, &self.dims, &flat)
+        self.contract.run(&self.dims, &call.flat, &call.plan)
     }
     fn set_param_at_index(
         &mut self,

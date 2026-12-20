@@ -138,6 +138,9 @@ mod gpu {
 pub enum Binding<'a> {
     Scalar(f64),
     Input(&'a dyn Array, u32, u32),
+    /// An input with no separate storage. Its sole owner must be specified
+    /// in execute_with_aliases. The owner determines dtype and dimensions.
+    Alias(u32, u32),
     Update(&'a mut dyn Array, u32, u32),
     Atomic(&'a mut Buffer<i32>, u32),
 }
@@ -149,7 +152,7 @@ impl Binding<'_> {
                 width: 1,
                 access: Access::Input,
             },
-            Self::Input(_, rank, width) => Layout {
+            Self::Input(_, rank, width) | Self::Alias(rank, width) => Layout {
                 rank: *rank,
                 width: *width,
                 access: Access::Input,

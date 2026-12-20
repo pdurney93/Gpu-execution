@@ -155,28 +155,7 @@ fn main() {
             write!(signatures,"binding::Field{{selectors:&{selectors:?},component:{component:?},nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
         }
         writeln!(signatures, "]}}),").unwrap();
-        let outputs: Vec<_> = kernel
-            .arguments
-            .iter()
-            .enumerate()
-            .filter_map(|(i, a)| a.writable.then_some(i))
-            .collect();
         writeln!(dispatch, "{id} => {{").unwrap();
-        if !kernel.aliases.is_empty() && kernel.generic.is_none() {
-            writeln!(
-                dispatch,
-                "let in_place=signature({id}).unwrap().in_place(args)?;"
-            )
-            .unwrap();
-        }
-        if kernel.checked {
-            writeln!(
-                dispatch,
-                "let aliases=binding::checked_aliases(args,&{outputs:?})?;"
-            )
-            .unwrap();
-        }
-        writeln!(dispatch, "let args=snapshot_aliases(args,&{outputs:?})?;").unwrap();
         if let Some(index) = kernel.generic {
             let mut flat = None;
             for (i, a) in kernel.arguments.iter().enumerate() {
@@ -226,9 +205,20 @@ fn main() {
                     let mutable = if a.writable { "mut" } else { "" };
                     writeln!(dispatch,"let a{i}: PyRef<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;
-                    if width(&a{i}.dtype_name)!={lanes} || a{i}.dims.len()!={ndim} {{return Err(value_error(\"invalid vector layout for argument {i}\"));}}
-                    let {mutable} storage{i}=a{i}.{borrow}()?;
+                    if width(&a{i}.dtype_name)!={lanes} || a{i}.dims.len()!={ndim} {{return Err(value_error(\"invalid vector layout for argument {i}\"));}}").unwrap();
+                    if kernel.checked && !a.writable {
+                        // An exact alias shares the writer's checked header.
+                        // Never borrow the underlying storage twice.
+                        writeln!(dispatch,"let storage{i}=if plan.aliases.iter().any(|(reader,_)| *reader=={i}) {{None}} else {{Some(a{i}.data()?)}};
+                        let arg{i}=match storage{i}.as_deref() {{
+                           None=>None,
+                           Some(Storage::{variant}(x))=>Some(x),
+                           _=>return Err(value_error(\"argument {i} must be a {ty} array\")),
+                        }};").unwrap();
+                    } else {
+                        writeln!(dispatch,"let {mutable} storage{i}=a{i}.{borrow}()?;
                     let Storage::{variant}(arg{i})={reference} *storage{i} else {{return Err(value_error(\"argument {i} must be a {ty} array\"))}};").unwrap();
+                    }
                 } else {
                     writeln!(dispatch, "let arg{i}: {ty} = args[{i}].extract()?;").unwrap();
                 }
@@ -240,13 +230,13 @@ fn main() {
                 format!("<[usize;{rank}]>::try_from(dims).unwrap()")
             };
             let entry = if kernel.checked {
-                args.push_str(",&aliases");
+                args.push_str(",&plan.aliases");
                 format!("__gpu_checked_aliases_{}", kernel.name)
             } else {
                 kernel.name.clone()
             };
             if !kernel.aliases.is_empty() && kernel.generic.is_none() {
-                dispatch.push_str("match in_place {");
+                dispatch.push_str("match plan.in_place {");
                 for (i, (_, _, variant)) in kernel.aliases.iter().enumerate() {
                     if let Some(name) = variant {
                         writeln!(dispatch, "{}=>k{id}::{name}(device,{shape}{args}),", i + 1)
@@ -283,7 +273,7 @@ fn main() {
         #[allow(clippy::match_single_binding)]
         fn compiled_id(rust:&str)->Option<usize> {{match rust {{ {registry} _=>None }} }}
         #[allow(unused_variables,clippy::match_single_binding)]
-        fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>])->PyResult<()> {{
+        fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan)->PyResult<()> {{
             match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}
         }}
     "#

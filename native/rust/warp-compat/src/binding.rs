@@ -135,7 +135,7 @@ impl Contract {
         block_dim: Option<usize>,
         dims: &[usize],
         args: &[Bound<'py, PyAny>],
-    ) -> PyResult<(Self, Vec<Bound<'py, PyAny>>)> {
+    ) -> PyResult<(Self, Call<'py>)> {
         let id = match &kernel.compiled {
             Ok(id) => *id,
             Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
@@ -183,19 +183,15 @@ impl Contract {
             fp32,
             block_dim,
         };
-        contract.check(dims, &mut flat)?;
-        Ok((contract, flat))
+        let plan = contract.check(dims, &mut flat)?;
+        Ok((contract, Call { flat, plan }))
     }
-    pub fn bind<'py>(
-        &self,
-        dims: &[usize],
-        args: &[Bound<'py, PyAny>],
-    ) -> PyResult<Vec<Bound<'py, PyAny>>> {
+    pub fn bind<'py>(&self, dims: &[usize], args: &[Bound<'py, PyAny>]) -> PyResult<Call<'py>> {
         let mut flat = self.schema.flatten(args)?;
-        self.check(dims, &mut flat)?;
-        Ok(flat)
+        let plan = self.check(dims, &mut flat)?;
+        Ok(Call { flat, plan })
     }
-    fn check(&self, dims: &[usize], flat: &mut [Bound<'_, PyAny>]) -> PyResult<()> {
+    fn check(&self, dims: &[usize], flat: &mut [Bound<'_, PyAny>]) -> PyResult<StoragePlan> {
         if self.schema.rank != dims.len() {
             return Err(value_error(format!(
                 "expected {} launch dimensions",
@@ -312,39 +308,24 @@ impl Contract {
                 }
             }
         }
-        // Reject duplicate writers before a replay can snapshot or mutate an input.
-        let mut writers = Vec::new();
-        for (field, value) in self.schema.fields.iter().zip(flat.iter()) {
-            if field.output {
-                let array = value.extract::<PyRef<'_, Array>>()?;
-                let area = array.interval();
-                for prior in &writers {
-                    if area.overlaps(prior) {
-                        return Err(value_error("two writable arguments alias"));
-                    }
-                }
-                writers.push(area);
-            }
-        }
-        self.schema.in_place(flat)?;
-        if execution_mode(self.id) == "checked_parallel" {
-            let mut indices = vec![];
-            for (i, field) in self.schema.fields.iter().enumerate() {
-                if field.output {
-                    indices.push(i);
-                }
-            }
-            checked_aliases(flat, &indices)?;
-        }
-        Ok(())
+        StoragePlan::new(
+            self.schema,
+            flat,
+            execution_mode(self.id) == "checked_parallel",
+        )
     }
     #[cfg(feature = "vulkan")]
     pub fn supports_indirect(&self) -> bool {
         self.schema.indirect
     }
 
-    pub fn run(&self, py: Python<'_>, dims: &[usize], flat: &[Bound<'_, PyAny>]) -> PyResult<()> {
-        execute(py, self.id, &self.device, dims, flat)?;
+    pub fn run(
+        &self,
+        dims: &[usize],
+        flat: &[Bound<'_, PyAny>],
+        plan: &StoragePlan,
+    ) -> PyResult<()> {
+        execute(self.id, &self.device, dims, flat, plan)?;
         let specialization = if self.schema.generic.is_none() {
             "fixed"
         } else if self.fp32 {
@@ -365,32 +346,103 @@ fn missing_schema() -> PyErr {
     value_error("unknown compiled kernel")
 }
 
-pub(crate) fn checked_aliases(
-    args: &[Bound<'_, PyAny>],
-    outputs: &[usize],
-) -> PyResult<Vec<(usize, usize)>> {
-    let mut aliases = vec![];
-    for &output in outputs {
-        let writer = args[output].extract::<PyRef<'_, Array>>()?;
-        for (index, arg) in args.iter().enumerate() {
-            if outputs.contains(&index) {
+/// A plan belongs to one flat argument list. Captures retain the array
+/// objects, whose dimensions, dtype, window and storage identity never
+/// change. An edited command (including its source structs) binds afresh.
+pub(crate) struct Call<'py> {
+    pub flat: Vec<Bound<'py, PyAny>>,
+    pub plan: StoragePlan,
+}
+
+#[derive(Default)]
+pub(crate) struct StoragePlan {
+    arrays: Vec<usize>,
+    snapshots: Vec<usize>,
+    pub in_place: usize,
+    pub aliases: Vec<(usize, usize)>,
+}
+
+impl StoragePlan {
+    fn new(schema: &Signature, args: &[Bound<'_, PyAny>], checked: bool) -> PyResult<Self> {
+        let mut plan = Self::default();
+        let mut writers = vec![];
+        for (i, field) in schema.fields.iter().enumerate() {
+            if field.ndim == 0 {
                 continue;
             }
-            let Ok(input) = arg.extract::<PyRef<'_, Array>>() else {
+            plan.arrays.push(i);
+            if !field.output {
                 continue;
-            };
-            if writer.interval().overlaps(&input.interval()) {
-                if !Rc::ptr_eq(&writer.storage, &input.storage)
-                    || writer.dims != input.dims
-                    || writer.dtype_name != input.dtype_name
-                {
-                    return Err(value_error(
-                        "checked input overlaps writable storage without an identical layout",
+            }
+            let writer = args[i].extract::<PyRef<'_, Array>>()?;
+            let area = writer.interval();
+            for (_, prior) in &writers {
+                if area.overlaps(prior) {
+                    return Err(value_error("two writable arguments alias"));
+                }
+            }
+            writers.push((i, area));
+        }
+        plan.in_place = schema.in_place(args)?;
+        let mut views = HashMap::new();
+        for &i in &plan.arrays {
+            let input = args[i].extract::<PyRef<'_, Array>>()?;
+            if !schema.fields[i].output {
+                let area = input.interval();
+                for &(output, ref range) in &writers {
+                    let writer = args[output].extract::<PyRef<'_, Array>>()?;
+                    let same = Rc::ptr_eq(&writer.storage, &input.storage);
+                    if checked && area.overlaps(range) {
+                        if !same
+                            || writer.dims != input.dims
+                            || writer.dtype_name != input.dtype_name
+                        {
+                            return Err(value_error("checked input overlaps writable storage without an identical layout"));
+                        }
+                        plan.aliases.push((i, output));
+                        break;
+                    }
+                    if same {
+                        plan.snapshots.push(i);
+                        break;
+                    }
+                }
+            }
+            if plan.snapshots.last() == Some(&i) {
+                continue;
+            }
+            if let Some(previous) = views.insert(Rc::as_ptr(&input.storage), i) {
+                let other = args[previous].extract::<PyRef<'_, Array>>()?;
+                if other.dims != input.dims || other.dtype_name != input.dtype_name {
+                    return Err(unsupported(
+                        "different input layouts on a shared allocation",
                     ));
                 }
-                aliases.push((index, output));
             }
         }
+        Ok(plan)
     }
-    Ok(aliases)
+
+    /// Refresh host views and stage windows on every replay. Only the
+    /// storage relationships and argument positions are immutable.
+    pub fn prepare<'py>(
+        &self,
+        args: &[Bound<'py, PyAny>],
+    ) -> PyResult<Option<Vec<Bound<'py, PyAny>>>> {
+        let mut copies = None;
+        for &i in &self.snapshots {
+            let arg = &args[i];
+            let mut src = arg.extract::<PyRefMut<'_, Array>>()?;
+            let mut temp = empty_like(arg.py(), &src, None, false)?;
+            copy(arg.py(), &mut temp, &mut src, 0, 0, None)?;
+            copies.get_or_insert_with(|| args.to_vec())[i] = Bound::new(arg.py(), temp)?.into_any();
+        }
+        let bound = copies.as_deref().unwrap_or(args);
+        for &i in &self.arrays {
+            bound[i]
+                .extract::<PyRef<'_, Array>>()?
+                .prepare(bound[i].py())?;
+        }
+        Ok(copies)
+    }
 }

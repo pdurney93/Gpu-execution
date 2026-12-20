@@ -110,6 +110,12 @@ fn dispatch(
                 table.extend([offset, 1, 0, 0, 0, 0, 0, 0]);
                 continue;
             }
+            Binding::Alias(..) => {
+                // No reader storage is needed. Resolve only to a validated
+                // Update header below, before allocating or running anything.
+                table.extend([0u32; HEADER]);
+                continue;
+            }
             Binding::Input(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
             Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
@@ -136,8 +142,8 @@ fn dispatch(
             || layouts[output].access != Access::Update
             || layouts[input].rank != layouts[output].rank
             || layouts[input].width != layouts[output].width
-            || reader[1] != writer[1]
-            || reader[4..] != writer[4..]
+            || (!matches!(bindings[input], Binding::Alias(..))
+                && (reader[1] != writer[1] || reader[4..] != writer[4..]))
         {
             return Err("checked input overlaps incompatible or atomic output".into());
         }
@@ -149,6 +155,9 @@ fn dispatch(
     let mut tag_len = staged_len;
     for (arg, header) in bindings.iter().zip(headers) {
         match arg {
+            Binding::Alias(..) if header[3] != 1 => {
+                return Err("checked alias has no writable owner".into());
+            }
             Binding::Input(..) if header[3] == 0 => {
                 header[0] = size(&mut source_len, header[1] as usize)?;
             }
@@ -176,7 +185,7 @@ fn dispatch(
     for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
-            Binding::Scalar(_) => {}
+            Binding::Scalar(_) | Binding::Alias(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out),

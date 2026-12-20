@@ -56,11 +56,11 @@ fn execute_plan(py: Python<'_>, plan: &[Op], device: &Device) -> PyResult<()> {
     for op in plan {
         match op {
             Op::Launch(call) => execute(
-                py,
                 call.contract.id,
                 device,
                 &call.dims,
                 &bound_args(py, &call.flat),
+                &call.storage,
             )?,
             Op::Replay(child) => execute_plan(py, child, device)?,
             _ => return Err(value_error("unexpected indirect operation")),

@@ -1965,3 +1965,21 @@ grew from 745,852 to 1,012,296 bytes. Dense solver time was 0.555 vs
 and transfer counts motivated the new default. Both limits remain
 configurable and zero disables retention. Device uploads now also avoid
 an intermediate host vector copy when given a borrowed slice.
+
+### Captured binding reuse and aliases
+
+Frozen invocations retain a storage plan for the captured array objects.
+Changing a command or rebinding its struct makes a new plan. Replays
+refresh host views, activate typed storage and recheck launch constraints.
+Checked inputs with exactly the same storage, shape and dtype as a writer
+can use its staged data directly. The low-level Binding enum adds Alias
+for an input without storage. A missing, duplicate or non-writable owner
+is an error. Normal generated Rust kernel signatures are unchanged.
+
+In the debug replay probe, 30,000 one-element CPU graph launches took
+0.142 s vs 0.276 s. Three warm checked replays on 100,003 elements on
+llvmpipe removed three allocations, reduced device copies from 2,400,144
+to 72 bytes and dispatches from 27 to 24. Peak logical bytes fell from
+8,800,944 to 8,000,920. No elapsed-time improvement was established for
+the checked workload. CPU and Mesa passed native checked, host and
+checked extension tests, including command edits, conflicts and rollback.

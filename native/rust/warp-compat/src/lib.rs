@@ -922,54 +922,6 @@ fn copy(
     dest.export_view(py)
 }
 
-// One Warp array may bind both a read-only parameter and the output of
-// a scalar operation. Preserve the input before taking mutable borrows.
-#[allow(dead_code)]
-fn snapshot_aliases<'py>(
-    args: &[Bound<'py, PyAny>],
-    outputs: &[usize],
-) -> PyResult<Vec<Bound<'py, PyAny>>> {
-    let mut bound = args.to_vec();
-    for &out in outputs {
-        for (i, value) in args.iter().enumerate() {
-            if i == out {
-                continue;
-            }
-            let Ok(input) = value.extract::<PyRef<'_, Array>>() else {
-                continue;
-            };
-            let output = args[out].extract::<PyRef<'_, Array>>()?;
-            if !Rc::ptr_eq(&input.storage, &output.storage) {
-                continue;
-            }
-            drop(input);
-            drop(output);
-            if outputs.contains(&i) {
-                return Err(value_error("two writable arguments alias"));
-            }
-            let mut src = value.extract::<PyRefMut<'_, Array>>()?;
-            let mut temp = empty_like(value.py(), &src, None, false)?;
-            copy(value.py(), &mut temp, &mut src, 0, 0, None)?;
-            bound[i] = Bound::new(value.py(), temp)?.into_any();
-        }
-    }
-    let mut views = HashMap::new();
-    for item in &bound {
-        if let Ok(a) = item.extract::<PyRef<'_, Array>>() {
-            let layout = (a.dims.clone(), a.dtype_name.clone());
-            if let Some(previous) = views.insert(Rc::as_ptr(&a.storage), layout.clone()) {
-                if previous != layout {
-                    return Err(unsupported(
-                        "different input layouts on a shared allocation",
-                    ));
-                }
-            }
-            a.prepare(item.py())?;
-        }
-    }
-    Ok(bound)
-}
-
 #[pyclass(dict)]
 struct Kernel {
     #[pyo3(get)]
@@ -1174,27 +1126,27 @@ fn launch(
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
     args.extend(outputs.unwrap_or_default());
-    let (contract, flat) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
+    let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
     if record_cmd {
         return Ok(Some(graph::Launch::new(contract, dims, args)));
     }
     if graph::active() {
-        graph::record(Rc::new(contract), dims, flat)?;
+        graph::record(Rc::new(contract), dims, call)?;
     } else {
-        contract.run(dim.py(), &dims, &flat)?;
+        contract.run(&dims, &call.flat, &call.plan)?;
     }
     Ok(None)
 }
 
 fn execute(
-    py: Python<'_>,
     id: usize,
     selected: &Device,
     dims: &[usize],
     args: &[Bound<'_, PyAny>],
+    plan: &binding::StoragePlan,
 ) -> PyResult<()> {
-    let _ = py;
-    dispatch(id, selected, dims, args)
+    let staged = plan.prepare(args)?;
+    dispatch(id, selected, dims, staged.as_deref().unwrap_or(args), plan)
 }
 
 #[pyfunction(signature=(device=None))]

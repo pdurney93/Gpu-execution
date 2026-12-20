@@ -1105,7 +1105,21 @@ assert indexed_lane.execution_mode=="checked_parallel"
 wp.launch(indexed_lane,n,inputs=[wp.vec3d(1.,2.,3.),rev,array])
 ix=np.arange(n)
 np.testing.assert_array_equal(array.numpy(),np.where((ix%2==0)!=(ix>67),1.+ix%3,-1.)[::-1])
-wp.launch(alias_values,n,inputs=[array,array,rev,0])
+command=wp.launch(alias_values,n,inputs=[array,array,rev,0],record_cmd=True)
+with wp.ScopedCapture() as exact_alias:
+    command.launch()
+wp.capture_launch(exact_alias.graph)
+np.testing.assert_array_equal(array.numpy(),2*np.arange(n,0,-1))
+detached=wp.zeros_like(array)
+command.set_param_at_index(0,detached)
+command.launch()
+np.testing.assert_array_equal(array.numpy(),np.arange(n,0,-1))
+wp.capture_launch(exact_alias.graph)
+before=wp.device_stats()
+wp.capture_launch(exact_alias.graph)
+after=wp.device_stats()
+assert before["allocations"]==after["allocations"]
+assert after["d2d_bytes"]-before["d2d_bytes"]<n*8
 np.testing.assert_array_equal(array.numpy(),2*np.arange(n,0,-1))
 try:
     wp.launch(alias_values,n,inputs=[array,array,rev,1])

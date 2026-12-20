@@ -430,7 +430,11 @@ impl Builder {
                     format!("Scalar(v_{id} as u8 as f64)")
                 }
                 Access::Input if !a.array => format!("Scalar(v_{id} as f64)"),
-                Access::Input => format!("Input(v_{id},{},{})", a.rank, a.width),
+                Access::Input => {
+                    let (rank, width) = (a.rank, a.width);
+                    write!(bindings,"match v_{id} {{Some(input)=>gpu_execution::checked::Binding::Input(input,{rank},{width}),None=>gpu_execution::checked::Binding::Alias({rank},{width})}},").unwrap();
+                    continue;
+                }
                 Access::Update => format!("Update(v_{id},{},{})", a.rank, a.width),
                 Access::AtomicI32 => format!("Atomic(v_{id},{})", a.rank),
             };
@@ -455,9 +459,26 @@ impl Builder {
         for x in &self.constants {
             write!(constants, "f64::from_bits({}),", x.to_bits()).unwrap();
         }
-        let (params, inputs) = wrapper_args(args);
+        let mut params = String::new();
+        let mut inputs = String::new();
+        let mut alias_params = String::new();
+        for a in args {
+            params.push_str(&a.parameter());
+            if a.array && !a.writable {
+                write!(
+                    alias_params,
+                    ",v_{}:Option<&gpu_execution::Buffer<{}>>",
+                    a.name, a.ty
+                )
+                .unwrap();
+                write!(inputs, ",Some(v_{})", a.name).unwrap();
+            } else {
+                alias_params.push_str(&a.parameter());
+                write!(inputs, ",v_{}", a.name).unwrap();
+            }
+        }
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\nstatic PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\nstatic PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]);\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
