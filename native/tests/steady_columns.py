@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from host_timing import Measurement
+from host_timing import Measurement, launch_policy
 
 import numpy as np
 import warp as wp
@@ -28,10 +28,14 @@ def observe(device):
 
         def measured(**kwargs):
             before = wp.device_stats(device) if hasattr(wp, "device_stats") else {}
+            policy = launch_policy(wp, device)
             timer = Measurement()
             report = solve(**kwargs)
             wp.synchronize_device(device)
             timing = timer.finish(device)
+            if policy:
+                adjusted = launch_policy(wp, device)["adjusted_launches"]
+                policy["adjusted_launches"] = adjusted - policy["adjusted_launches"]
             elapsed = timing["wall_s"]
             counters = {}
             if before:
@@ -44,7 +48,7 @@ def observe(device):
             for key in ("iterations", "krylov_iterations", "storage_change_m3", "steady_balance_m3_day"):
                 fields[f"{n}_{key}"] = np.asarray(report[key])
             timings.append(dict(layers=n, construction_and_upload_s=setup,
-                                solve_and_sync_s=elapsed, solve_timing=timing, counters=counters,
+                                solve_and_sync_s=elapsed, solve_timing=timing, tuning=policy, counters=counters,
                                 iterations=int(report["iterations"]),
                                 krylov_iterations=int(report["krylov_iterations"]),
                                 balance_m3_day=float(report["steady_balance_m3_day"])))

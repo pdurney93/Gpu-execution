@@ -5,7 +5,7 @@
 set -euo pipefail
 umask 077
 usage() {
-    echo "Usage: $0 vulkan:N|vulkan-software [--models] [--large] [--debug]" >&2
+    echo "Usage: $0 vulkan:N|vulkan-software [--calibrate] [--models] [--canterbury] [--large] [--debug]" >&2
     exit 2
 }
 [[ $# -gt 0 ]] || usage
@@ -13,12 +13,16 @@ device=$1
 shift
 [[ $device =~ ^vulkan:[0-9]+$ || $device == vulkan-software ]] || usage
 models=false
+calibrate=false
+canterbury=false
 large=false
 profile=release
 flags=(--release)
 for option in "$@"; do
     case $option in
         --models) models=true ;;
+        --calibrate) calibrate=true ;;
+        --canterbury) canterbury=true; models=true ;;
         --large) large=true ;;
         --debug) profile=debug; flags=() ;;
         *) usage ;;
@@ -53,6 +57,19 @@ jq -e --arg id "$device" '
     exit 1
 }
 cat "$out/selected.json"
+if $calibrate; then
+    cargo build --locked "${flags[@]}" -p gpu-execution --features vulkan --bin gpu-execution
+    tuner="$bin/gpu-execution"
+    "$tuner" devices > "$out/probes.json"
+    "$tuner" tune --device "$device" --seconds "${GPU_EXECUTION_TUNE_SECONDS:-60}" > "$out/calibration.json"
+    "$tuner" profile --device "$device" > "$out/profile.json"
+    "$tuner" benchmark --device "$device" > "$out/benchmark.json"
+    jq -e --arg id "$device" '.hardware.selector == $id and
+      (.result.comparisons | length > 0) and all(.result.comparisons[]; .max_abs_error == 0)' \
+        "$out/benchmark.json" >/dev/null
+    jq '.result | {elapsed_s, budget_exhausted, reused, skipped_memory, rejected, calibrated:(.trials|length)}' \
+        "$out/calibration.json"
+fi
 cargo build --locked "${flags[@]}" -p gpu-execution --features vulkan --example benchmark --example registers
 run_case() {
     local target=$1 precision=$2 rows=$3
@@ -114,7 +131,7 @@ if $models; then
         local script=$1 extension=$2 package=$3
         shift 3
         local failed=0
-        PYTHONPATH="$package" "$WARP_REFERENCE_PYTHON" -B "$root/native/tests/$script" reference "$@" "$WARP_RESULTS"
+        PYTHONPATH="$package" "$WARP_REFERENCE_PYTHON" -B "$root/native/tests/$script" reference "$@" "$WARP_RESULTS" || return 1
         for selection in cpu "$device"; do
             GPU_EXECUTION_DEVICE="$selection" PYTHONPATH="$WARP_RESULTS/$extension:$package" \
                 "$WARP_TEST_PYTHON" -B "$root/native/tests/$script" "$selection" "$@" "$WARP_RESULTS" || failed=1
@@ -124,8 +141,32 @@ if $models; then
     cd "$WARP_RESULTS"
     verify_model steady_columns.py newton-extension "$RICHARDSWARP_ROOT"
     verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 400 250
-    if $large; then
-        verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000
+    failed=0
+    if $canterbury; then
+        for selection in reference cpu "$device"; do
+            python="$WARP_TEST_PYTHON"
+            module="$WARP_RESULTS/extension:$DARCYWARP_ROOT"
+            if [[ $selection == reference ]]; then
+                python="$WARP_REFERENCE_PYTHON"
+                module="$DARCYWARP_ROOT"
+            fi
+            GPU_EXECUTION_DEVICE="$selection" PYTHONPATH="$module" "$python" -B \
+                "$root/native/tests/canterbury.py" "$selection" "$WARP_RESULTS" sea_precedence || failed=1
+        done
     fi
+    if $large; then
+        verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
+    fi
+    "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
+    jq -r '.[] | [.case,.method,.validated,.wall_s,.estimated_uncontended_s,.process_cpu_s] | @tsv' "$out/solve-times.json"
+    if $calibrate; then
+        jq -e --arg id "$device" --slurpfile profile "$out/profile.json" '
+            [.[] | select(.method == $id)] | length > 0 and all(.[];
+                .tuning.enabled and .tuning.cache == "loaded" and
+                .tuning.runtime == $profile[0].profile.hardware.runtime and
+                .tuning.choices == ($profile[0].profile.choices | length))
+        ' "$out/solve-times.json" >/dev/null || { echo "Model did not load the calibrated profile" >&2; exit 1; }
+    fi
+    (( failed == 0 )) || exit 1
 fi
 echo "Selected checks passed on $device. See $out"

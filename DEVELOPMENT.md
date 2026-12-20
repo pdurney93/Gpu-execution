@@ -2104,3 +2104,20 @@ classes in 4.61 s with exact agreement. A fresh process reused all 24 in
 0.004 s and applied three alternate strategies. Separate tests covered
 an imported increment, per-kernel persistence, reset and live inputs.
 This measures dispatch selection on a software adapter only.
+
+### Model timing and optional host controls
+
+The Python bridge exposes the Rust device probe, profile, incremental tune,
+reset and benchmark. Tested the FP64 reduction path, cache reuse and
+invalid filters on Mesa. `accept-vulkan.sh --calibrate` adds the portable
+comparison. Model reports include solve-only wall and CPU time, estimated
+contention, validation status and measured launch overrides.
+
+Release `926c18b`, 3 llvmpipe threads, FP64 PCG from zero heads, 100k
+cells and 749 iterations. Warp CPU, Rust CPU and Mesa wall times were
+3.204/2.354/2.094 s. Service-bounded estimates were 3.190/2.335/2.028 s.
+Both conversions matched heads within 3.43e-11 m. The original Canterbury
+stage-two 100 m case with sea precedence reached 70 cycles on all three
+paths, active heads within 7.96e-13 m and discrepancy about -5.48e-6%.
+Keep this optional control failed. Two net budget fields differed by
+4.85e-8 m³/day on flows near 1.38e7 m³/day. No budget tolerance changed.

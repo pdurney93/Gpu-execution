@@ -523,6 +523,9 @@ fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
             max_groups_per_axis,
             subgroup_sizes,
             float32_atomic,
+            int64_atomic_min_max,
+            int64_atomic_all,
+            timestamp_query,
             subgroup,
             subgroup_barrier,
             indirect_dispatch
@@ -559,6 +562,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add("bool", np.getattr("bool_")?)?;
     super::scalars::register(m)?;
+    #[cfg(feature = "vulkan")]
+    super::tuning::register(m)?;
     m.add_function(wrap_pyfunction!(device_stats, m)?)?;
     m.add_function(wrap_pyfunction!(configure_scratch, m)?)?;
     m.add_function(wrap_pyfunction!(scratch_stats, m)?)?;

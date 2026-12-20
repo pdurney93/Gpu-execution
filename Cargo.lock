@@ -5112,6 +5112,7 @@ dependencies = [
  "bytemuck",
  "gpu-execution",
  "pyo3",
+ "serde_json",
  "warp-import",
 ]
 

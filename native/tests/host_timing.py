@@ -76,3 +76,41 @@ class Measurement:
                     observed_threads=observed, vm_steal_fraction=share,
                     cgroup_throttled_s=throttled, estimated_lost_s=lost,
                     estimated_uncontended_s=adjusted)
+
+
+def launch_policy(wp, device):
+    if not hasattr(wp, "tuning_profile") or not device.startswith("vulkan"):
+        return {}
+    status = wp.tuning_profile(device)
+    profile = status["profile"]
+    return dict(cache=status["cache"], enabled=status["enabled"], fixed=status["fixed"],
+                runtime=profile["hardware"]["runtime"], choices=len(profile["choices"]),
+                adjusted_launches=status["adjusted_launches"])
+
+
+def report(directory):
+    """Keep failed numerical controls visible alongside valid comparisons."""
+    import json
+    for pattern in ("confined-pcg-*.json", "canterbury-100m-*.json", "nmpfa-steady-*.json"):
+        for path in sorted(directory.glob(pattern)):
+            data = json.loads(path.read_text())
+            mode = data["device"]
+            if path.name.endswith("-reference.json"):
+                mode = "Warp CPU"
+            elif mode == "cpu":
+                mode = "Rust CPU"
+            for item in data.get("columns", [data]):
+                timing = item["solve_timing"]
+                row = dict(case=data["scenario"], method=mode, validated=data["validated"],
+                           iterations=item["iterations"], **timing)
+                if "layers" in item:
+                    row["layers"] = item["layers"]
+                if "tuning" in item:
+                    row["tuning"] = item["tuning"]
+                yield row
+
+
+if __name__ == "__main__":
+    import json
+    import sys
+    print(json.dumps(list(report(Path(sys.argv[1]))), indent=2, allow_nan=False))

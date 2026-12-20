@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from host_timing import Measurement
+from host_timing import Measurement, launch_policy
 
 
 # This particular MF6 truth setup uses metres and days (model_builder
@@ -36,12 +36,16 @@ def main(label, nx, ny, output):
     wp.synchronize_device(device)
     built = time.perf_counter()
     before = wp.device_stats(device) if converted else {}
+    policy = launch_policy(wp, device)
     timer = Measurement()
     head, info = model.solve(solver="confined_pcg", initial_head=initial.copy(),
                              max_iter=5*max(nx, ny), history_every=1)
     wp.synchronize_device(device)
     end = time.perf_counter()
     timing = timer.finish(device)
+    if policy:
+        adjusted = launch_policy(wp, device)["adjusted_launches"]
+        policy["adjusted_launches"] = adjusted - policy["adjusted_launches"]
     after = wp.device_stats(device) if converted else {}
     trace = wp.stop_kernel_trace() if converted else []
     history = np.array([row["rms_res_phys"] for row in info["history"]])
@@ -57,7 +61,7 @@ def main(label, nx, ny, output):
     report = dict(scenario=scenario, level="model", validated=False, device=device,
                   scope="WarpDarcySolver confined PCG, zero initial heads, history and iteration count",
                   trace=trace, counters=counts, initial=before, final=after, seconds=seconds,
-                  solve_timing=timing, metrics=metrics, residual=residual, tolerance=tolerance, iterations=iterations,
+                  solve_timing=timing, tuning=policy, metrics=metrics, residual=residual, tolerance=tolerance, iterations=iterations,
                   process_maxrss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     oracle = output / (scenario + ".npz")
     try:

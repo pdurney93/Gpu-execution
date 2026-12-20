@@ -13,11 +13,12 @@ doctest = false
 
 [features]
 python = ["dep:bytemuck", "dep:pyo3", "dep:warp-import", "dep:gpu-execution"]
-vulkan = ["gpu-execution?/vulkan"]
+vulkan = ["gpu-execution?/vulkan", "dep:serde_json"]
 cuda = ["gpu-execution?/cuda"]
 rocm = ["gpu-execution?/rocm"]
 
 [dependencies]
+serde_json = { version = "1", optional = true }
 bytemuck = { version = "1", optional = true }
 gpu-execution = { path = "../gpu-execution", optional = true, features = ["views"] }
 pyo3 = { version = "0.29", features = ["extension-module","abi3-py310"], optional = true }

@@ -7,6 +7,8 @@ mod binding;
 mod graph;
 mod scalars;
 mod trace;
+#[cfg(feature = "vulkan")]
+mod tuning;
 mod utils;
 mod window;
 use gpu_execution::{Buffer, Device, Target};
