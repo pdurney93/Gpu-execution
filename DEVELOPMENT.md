@@ -627,3 +627,16 @@ Closed-grid heat residual and Jacobian sums, and solute increment balance,
 were below 1e-14. The two retention modes also agreed with the analytical
 conductivity. These are operator tests. Full thermal and solute solvers
 remain unverified.
+
+## Reproducibility and coverage
+
+At `4959a93`, all 687 package files parsed. CPU builds included
+285 DarcyWarp, 180 RichardsWarp, 226 FloodWarp and 17 SHANZ kernels
+(708/1,388 total). These are compiled counts. Actual dispatch and
+validation require matching run evidence. See the
+[compatibility guide](native/docs/warp_compatibility.md) for commands.
+
+The release benchmark of `d1584a2` confirmed one cold map readback on
+Mesa at both problem sizes. At 10,000,001 rows this halves initial map
+traffic from 80,000,008 to 40,000,004 bytes. Timings and memory counters
+are in the [benchmark guide](native/docs/benchmark.md).

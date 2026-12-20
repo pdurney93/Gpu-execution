@@ -1,0 +1,178 @@
+# Running Warp source with Rust
+
+The compiler reads Python source as data. It generates a Rust kernel and
+typed buffer layout for both the serial CPU launcher and CubeCL's Vulkan
+backend. The Python bridge handles construction and launch. Numerical
+kernels, reductions, memory operations and replay are Rust code.
+The [development log](../../DEVELOPMENT.md) gives reference revisions,
+measured errors, unsupported cases and the baseline.
+
+## Choose an execution path
+
+Run commands from the repository root. Use a recent stable Rust toolchain,
+Cargo and a system linker. Paths below assume Cargo's default target
+directory. Set `WARP_FLOAT` only when the application uses the project-wide
+`WP_FLOAT` alias. Its value must match the application's precision.
+
+```sh
+export WARP_FLOAT=f64
+cargo build --locked --release -p warp-import
+target/release/warp-import audit /path/to/package
+target/release/warp-import inventory /path/to/package counts.json --build cpu
+```
+
+**Rust only.** The following example includes Warp source in a Rust macro
+and checks its numerical output. No Python interpreter is needed.
+
+```sh
+cargo run --locked -p gpu-execution --features warp --example imported -- cpu
+cargo run --locked -p gpu-execution --features warp,vulkan --example imported -- vulkan:0
+target/release/warp-import convert /path/to/package outputs/kernels
+cargo build --release --manifest-path outputs/kernels/Cargo.toml --features vulkan
+```
+
+`convert` produces a library. Look up each function's module and name in
+`conversion.tsv`. Call it with a device, dimensions and typed arguments
+from Rust, as in [imported.rs](../rust/gpu-execution/examples/imported.rs).
+The crate references this checkout by absolute path. Keep the generated
+code under the original source's access and licence terms. Regenerate
+after moving the checkout. Conversion leaves host orchestration to the
+caller. Use `--strict` with audit or convert to fail on translation gaps.
+
+**Python host.** Use CPython 3.10+ with NumPy and the application's
+ordinary dependencies. Build in a separate directory. Supply all files
+containing kernels you plan to launch. Additional static helper imports
+are resolved within the package. To authorize another package, set
+`WARP_IMPORT_ROOTS` to its absolute package directory containing
+`__init__.py`. Separate directories with the platform path separator.
+
+```sh
+target/release/warp-import build /path/to/kernels.py outputs/compat vulkan \
+    --release --also /path/to/more_kernels.py
+export PYTHONPATH="$PWD/outputs/compat:/path/to/project"
+export GPU_EXECUTION_DEVICE=vulkan:0
+python -c 'import warp as wp; print(wp.__file__, wp.list_vulkan())'
+python /path/to/project/run.py
+```
+
+For CPU-only builds, replace `vulkan` with `cpu` and set
+`GPU_EXECUTION_DEVICE=cpu`. The explicit device passed by an application
+takes precedence. Select `vulkan-software` to test on a software driver.
+An application hard-coded to CUDA may need a device configuration change.
+Check that the printed module path points to the newly built extension.
+Use a fresh process after a rebuild.
+
+Cargo tracks the source paths, dependencies, import roots, precision and
+build features. The extension parses original source at decoration time
+and compares the full generated implementation against its registry. The
+checksum used for reporting is separate. A changed helper, missing
+specialization or unsupported kernel fails at launch. There is no fallback
+to NVIDIA Warp. Python imports still execute the application's host code.
+Use trusted projects for differential tests.
+
+## Supported subset and limits
+
+* Forward kernels, typed helpers, statically resolved imports and constants,
+  fixed-size vectors, selected generic array overloads, accessible struct
+  fields, branches, loops and tuple results are supported. A custom wrapper
+  can register a kernel and return a named typed array overload. Other
+  overloads, dynamic Python decorators and reverse-mode differentiation
+  can require additional support.
+* Native snippets are never compiled. The intrinsic recognizer accepts a
+  typed scalar identity, a no-argument integer or boolean literal and
+  matching host branches of restricted CUDA preprocessor guards.
+  See [intrinsics.rs](../rust/warp-import/src/intrinsics.rs). Add a
+  signature check, a portable lowering and a differential test for any
+  new pattern. A barrier or a CUDA reservation needs its own semantics.
+* Arrays may have independent dimensions. Contiguous reshape and flatten
+  share storage. Strided NumPy inputs are packed. General strided device
+  slicing remains unsupported. An escaped writable CPU NumPy view requires
+  reconciliation at operation boundaries. Reading a device array with
+  `.numpy()` entails a transfer.
+* Direct writes, checked injective scatters, selected segmented layouts
+  and reductions have separate validation. Empty optional maps can mean
+  dense order. Repeated destinations are rejected for scatter. Adjacency
+  lists, stencil shapes and dynamic neighbour indices must be valid for
+  every reachable read. The compiler cannot prove bounds for arbitrary
+  Python expressions.
+* A deterministic 32-way reduction tree handles supported scalar slots
+  and bounded histograms without floating-point atomics. This changes
+  addition order. Returning the old value of an atomic, unconstrained
+  scatter-add and arbitrary tile programs remain limitations. Selected
+  tile reductions use a logical tile loop. Memory and timing details
+  are in the [benchmark guide](benchmark.md).
+* Graph capture records launches, fills and copies. Replaying a graph
+  retains its arrays and avoids rerunning Python capture callbacks.
+  `capture_if` and `capture_while` read a device predicate on the host.
+  They incur a synchronization per decision. This is a Rust replay plan.
+  The backend still submits the dispatches and caches compiled pipelines.
+  There is no native indirect, device-only graph execution.
+* Hardware support depends on the Vulkan driver, binding limits and
+  capabilities of each compiled kernel. Use `wp.get_device("vulkan:0")`,
+  `wp.list_vulkan()`, `wp.device_stats(device)` and
+  `wp.synchronize_device(device)` for inspection. Driver memory budgets
+  can be unavailable. Tracked allocations exclude driver-private memory.
+
+## Reproduce the checks
+
+For a CPU regression run or a Vulkan-capable Linux host, respectively,
+use these commands. An explicit Vulkan target needs a Vulkan loader
+and a compatible driver.
+
+```sh
+cargo test --locked --workspace --features warp,python
+cargo test --locked --workspace --features vulkan,warp,python
+DW_TEST_DEVICE=vulkan-software cargo test --locked --workspace \
+    --features vulkan,warp,python --test native --test compute --test dispatch \
+    --test import --test memory --test math -- --ignored --test-threads=1
+```
+
+The optional application checks load local source trees. Use the revisions
+from [DEVELOPMENT.md](../../DEVELOPMENT.md). Do not copy private sources
+or generated crates into this repository. Provide absolute paths to two
+interpreters. The reference interpreter needs NVIDIA Warp and the model's
+dependencies. The test interpreter needs NumPy and the model's dependencies.
+Keep NVIDIA Warp out of the latter environment.
+
+```sh
+export WARP_REFERENCE_PYTHON=/path/to/reference/bin/python
+export WARP_TEST_PYTHON=/path/to/test/bin/python
+export DARCYWARP_ROOT=/path/to/DarcyWarp
+export RICHARDSWARP_ROOT=/path/to/RichardsWarp
+export FLOODWARP_ROOT=/path/to/floodwarp
+export SHANZ_ROOT=/path/to/SHANZ
+export WARP_FLOAT=f64
+export WARP_IMPORT_ROOTS="$RICHARDSWARP_ROOT/richardswarp:$FLOODWARP_ROOT/src/floodwarp"
+export DW_TEST_DEVICE=vulkan-software
+export WARP_RESULTS="$(mktemp -d)"
+cargo test --locked -p warp-import --test host -- --ignored --nocapture
+cargo test --locked -p warp-import --test production --test flood --test projects \
+    -- --ignored --nocapture --test-threads=1
+```
+
+For timing, add `--release` to `cargo test`. Use a fresh results directory
+for each target. The production test runs three DarcyWarp cases.
+The flood test runs seven FloodWarp FV1 cases, one restricted to CPU graph
+replay. The projects test runs synthetic inputs through original source
+modules from all four applications. It includes individual kernels and
+short sequences. It does not certify all combinations of their parameters.
+
+The inventory counts definitions in the supplied tree, including detected
+custom and nested registrations. Static analysis cannot enumerate
+arbitrary runtime registration. A successful aggregate build establishes
+compilation for included definitions. Shader creation happens on dispatch.
+Use the measured JSON from an actual converted run to attach stronger
+evidence. For example, with the preceding environment set, run
+
+```sh
+target/release/warp-import inventory "$DARCYWARP_ROOT/DARCY_WARP_PACKAGE" \
+    "$WARP_RESULTS/dw.json" --build cpu
+target/release/warp-import evidence "$WARP_RESULTS/dw.json" \
+    "$WARP_RESULTS/dw-measured.json" "$WARP_RESULTS/"*-converted.json
+```
+
+Only positive launch counts for a matching module, kernel and translation
+identifier qualify. A validation result applies to the specific test's
+compared outputs. An intermediate kernel can contribute to a validated
+end-to-end prediction without having an isolated oracle. A null field
+means unmeasured. Record the source and engine revisions with every report.

@@ -1,9 +1,16 @@
 # GPU execution
 
-Write a numerical kernel once in Rust. Run it on the CPU, Intel Arc or
-another FP64 Vulkan device, or opt into CUDA or ROCm. The
-[gpu-execution crate](native/rust/gpu-execution) has no hydrology dependencies.
-GPU support is experimental. Physical adapters have not been tested.
+Run Rust numerical kernels on CPU or Vulkan through CubeCL and SPIR-V.
+The [execution engine](native/rust/gpu-execution) has no hydrology
+dependencies. An optional [Warp importer](native/docs/warp_compatibility.md)
+generates Rust from supported Python kernel definitions. Use the generated
+crate directly or build a Python extension for existing `import warp as wp`
+applications. Both routes run without NVIDIA Warp or CUDA.
+
+The importer is experimental. Original groundwater and shallow water
+solvers have run on Rust CPU and Mesa software Vulkan. See the
+[development log](DEVELOPMENT.md) for the tested cases and remaining gaps.
+Physical NVIDIA, AMD and Intel adapters still need testing.
 
 ## Run the examples
 
@@ -26,8 +33,11 @@ target/release/dw catchment --steps 100 --device arc --compare-cpu
 ```
 
 The explicit `vulkan-software` device can use Mesa lavapipe on a CPU.
-The hardware selector rejects a software adapter. A GPU must pass the
-double-precision arithmetic and readback probe.
+Use `vulkan:0`, `vulkan:1` and so on to select a physical adapter.
+FP32 kernels can run without double precision. The `arc` selector and
+the native groundwater examples require FP64. The generic runtime
+rejects an unsupported precision. See the [benchmark](native/docs/benchmark.md)
+for an FP32, FP64 and mixed-precision workload with transfer counters.
 
 ## Bring an existing project
 
@@ -39,11 +49,12 @@ Replace the paths below with the project and its entry point.
 
 ```bash
 cargo build --locked -p warp-import
+target/debug/warp-import inventory /path/to/model report.json --build cpu
 target/debug/warp-import audit /path/to/model
 target/debug/warp-import convert /path/to/model outputs/kernels
 cargo build --manifest-path outputs/kernels/Cargo.toml --features vulkan
 target/debug/warp-import build /path/to/model outputs/compat vulkan
-GPU_EXECUTION_DEVICE=arc PYTHONPATH="$PWD/outputs/compat" python /path/to/model/run.py
+GPU_EXECUTION_DEVICE=cpu PYTHONPATH="$PWD/outputs/compat" python /path/to/model/run.py
 ```
 
 Read `conversion.tsv` in the generated crate. Unsupported functions are
@@ -54,8 +65,8 @@ For projects that declare a `WP_FLOAT` alias set `WARP_FLOAT=f64` or
 The optional extension needs the application's Python environment and
 NumPy. Neither the Rust solvers nor the static importer need an interpreter
 or NVIDIA Warp. Full application compatibility is a work in progress.
-The original bindings and reference workflows remain on the private
-`feature/rust-gpu` branch.
+The [compatibility guide](native/docs/warp_compatibility.md) covers package
+imports, graph replay, unsupported patterns and reference test commands.
 
 ## Sources and licences
 

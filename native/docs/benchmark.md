@@ -61,3 +61,26 @@ Allow room for five such fields, a row map, reduction scratch, host arrays,
 validation and the backend. The importer uses signed 32-bit indices.
 Models exceeding a single binding or index space require decomposition.
 The engine does not automatically tile these allocations.
+
+## Example measurement on a software driver
+
+These are single release runs at `d1584a2` on a shared Linux host with Mesa
+llvmpipe (LLVM 19.1.7, 256 bits) and three Mesa threads. All reported times
+are milliseconds per steady iteration. There was no physical GPU available.
+These runs measure correctness and resource use. Contention can change
+timings substantially.
+
+| Rows | Repeats | Precision | Rust CPU | Mesa Vulkan | Sum absolute error on both |
+|---:|---:|---|---:|---:|---:|
+| 1,048,583 | 20 | FP32 | 6.38 | 23.84 | 0.03125 |
+| 1,048,583 | 20 | mixed | 7.12 | 48.09 | 0 |
+| 1,048,583 | 20 | FP64 | 31.89 | 26.62 | 0 |
+| 10,000,001 | 3 | FP32 | 92.22 | 374.75 | 0.5625 |
+| 10,000,001 | 3 | mixed | 84.79 | 243.87 | 0 |
+| 10,000,001 | 3 | FP64 | 96.96 | 239.33 | 0 |
+
+At ten million rows the first iteration read back 40,000,004 bytes of
+row indices on Mesa. All measured batches used one final synchronization,
+zero new runtime buffer allocations and zero host array transfers.
+Peak tracked storage was 241,290,360 bytes for FP32, 282,580,700 bytes
+for mixed and 442,580,716 bytes for FP64. All affine outputs were exact.
