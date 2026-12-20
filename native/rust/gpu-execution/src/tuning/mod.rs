@@ -117,20 +117,80 @@ pub struct Launch {
 }
 
 #[cfg(feature = "vulkan")]
+mod profile;
+#[cfg(feature = "vulkan")]
+pub use profile::{Choice, Hardware, Profile, Size, Workload};
+#[cfg(feature = "vulkan")]
+use std::{collections::BTreeMap, path::PathBuf};
+
+#[cfg(feature = "vulkan")]
+#[derive(Serialize, Clone, Debug)]
+pub struct Status {
+    pub enabled: bool,
+    pub fixed: Option<Strategy>,
+    pub cache: String,
+    pub adjusted_launches: usize,
+    pub profile: Profile,
+}
+
+#[cfg(feature = "vulkan")]
+struct State {
+    enabled: bool,
+    fixed: Option<Strategy>,
+    choices: BTreeMap<Workload, Strategy>,
+    cache: String,
+    profile: Profile,
+}
+#[cfg(feature = "vulkan")]
+impl State {
+    fn select(&self, kernel: Kernel, n: usize, rank: usize) -> Strategy {
+        if let Some(strategy) = self.fixed {
+            return strategy;
+        }
+        if !self.enabled || self.choices.is_empty() {
+            return Strategy::default();
+        }
+        let mut key = Workload {
+            family: kernel.family,
+            precision: kernel.precision,
+            rank: rank as u8,
+            size: Size::of(n),
+            kernel: Some(kernel.id),
+        };
+        if let Some(s) = self.choices.get(&key) {
+            return *s;
+        }
+        key.kernel = None;
+        self.choices.get(&key).copied().unwrap_or_default()
+    }
+    fn apply(&mut self, profile: Profile, status: &str) -> Result<()> {
+        self.choices = profile.index(&self.profile.hardware)?;
+        self.cache = status.to_string();
+        self.profile = profile;
+        Ok(())
+    }
+}
+#[cfg(feature = "vulkan")]
 pub(super) struct Policy {
     limits: crate::vulkan::Limits,
-    fixed: RwLock<Option<Strategy>>,
+    state: RwLock<State>,
+    directory: Option<PathBuf>,
     selected: AtomicUsize,
 }
 #[cfg(feature = "vulkan")]
 impl Policy {
     pub(super) fn new(gpu: &crate::accelerator::Accelerator) -> Result<Option<Self>> {
-        let Some(adapter) = gpu.adapter.as_ref() else {
+        let Some(hardware) = Hardware::identify(gpu) else {
             return Ok(None);
         };
-        let limits = adapter.limits.clone();
+        let limits = hardware.limits.clone();
+        let enabled = match std::env::var("GPU_EXECUTION_TUNING").as_deref() {
+            Ok("off") => false,
+            Ok("auto") | Err(std::env::VarError::NotPresent) => true,
+            _ => return Err("GPU_EXECUTION_TUNING must be auto or off".into()),
+        };
         let fixed = match std::env::var("GPU_EXECUTION_WORKGROUP") {
-            Ok(raw) => {
+            Ok(raw) if enabled => {
                 let strategy = Strategy::linear(
                     raw.parse()
                         .map_err(|_| "expected an integer GPU_EXECUTION_WORKGROUP")?,
@@ -139,36 +199,90 @@ impl Policy {
                 strategy.validate(&limits)?;
                 Some(strategy)
             }
-            Err(std::env::VarError::NotPresent) => None,
+            Ok(_) | Err(std::env::VarError::NotPresent) => None,
             Err(_) => return Err("invalid GPU_EXECUTION_WORKGROUP".into()),
         };
+        let mut state = State {
+            enabled,
+            fixed,
+            choices: BTreeMap::new(),
+            cache: "disabled".into(),
+            profile: Profile::empty(hardware),
+        };
+        let directory = profile::directory();
+        if enabled {
+            if let Some(dir) = &directory {
+                match profile::read(dir, &state.profile.hardware) {
+                    Ok(Some(profile)) => state.apply(profile, "loaded")?,
+                    Ok(None) => state.cache = "missing".into(),
+                    Err(reason) => state.cache = format!("ignored: {reason}"),
+                }
+            } else {
+                state.cache = "no absolute cache directory".into();
+            }
+        }
         Ok(Some(Self {
             limits,
-            fixed: RwLock::new(fixed),
+            state: RwLock::new(state),
+            directory,
             selected: AtomicUsize::new(0),
         }))
     }
-    fn choose(&self, _kernel: Kernel, _n: usize) -> Strategy {
-        self.fixed.read().ok().and_then(|v| *v).unwrap_or_default()
+    fn choose(&self, kernel: Kernel, n: usize, rank: usize) -> Strategy {
+        match self.state.read() {
+            Ok(state) => state.select(kernel, n, rank),
+            Err(_) => Strategy::default(),
+        }
+    }
+    fn save(&self, added: Vec<Choice>, reset: bool) -> Result<()> {
+        let dir = self
+            .directory
+            .as_ref()
+            .ok_or("set an absolute GPU_EXECUTION_TUNING_DIR")?;
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| "unavailable launch policy")?;
+        let profile = profile::store(dir, &state.profile.hardware, added, reset)?;
+        state.apply(profile, if reset { "reset" } else { "saved" })
     }
 }
+#[cfg(feature = "vulkan")]
 impl Device {
-    #[cfg(feature = "vulkan")]
-    pub fn set_strategy(&self, strategy: Option<Strategy>) -> Result<()> {
-        let policy = self
-            .0
+    fn policy(&self) -> Result<&Policy> {
+        self.0
             .policy
             .as_ref()
-            .ok_or("strategy overrides require Vulkan")?;
+            .ok_or_else(|| "a Vulkan device is required for tuning".into())
+    }
+    pub fn tuning_profile(&self) -> Result<Status> {
+        let p = self.policy()?;
+        let state = p.state.read().map_err(|_| "unavailable launch policy")?;
+        Ok(Status {
+            enabled: state.enabled,
+            fixed: state.fixed,
+            profile: state.profile.clone(),
+            cache: state.cache.clone(),
+            adjusted_launches: p.selected.load(Ordering::Relaxed),
+        })
+    }
+    pub fn reset_tuning(&self) -> Result<()> {
+        self.policy()?.save(vec![], true)
+    }
+    pub fn set_strategy(&self, strategy: Option<Strategy>) -> Result<()> {
+        let policy = self.policy()?;
         if let Some(value) = strategy {
             value.validate(&policy.limits)?;
         }
-        *policy
-            .fixed
+        policy
+            .state
             .write()
-            .map_err(|_| "unavailable launch policy")? = strategy;
+            .map_err(|_| "unavailable launch policy")?
+            .fixed = strategy;
         Ok(())
     }
+}
+impl Device {
     #[cfg(feature = "vulkan")]
     pub fn adjusted_launches(&self) -> usize {
         match &self.0.policy {
@@ -182,7 +296,7 @@ impl Device {
     pub fn plan_launch(&self, n: usize, shape: &[usize], kernel: Kernel) -> Result<Launch> {
         #[cfg(feature = "vulkan")]
         if let (Some(policy), None) = (&self.0.policy, &self.1) {
-            let s = policy.choose(kernel, n);
+            let s = policy.choose(kernel, n, shape.len());
             if s != Strategy::default() {
                 if let Some(launch) = plan(s, n, shape, kernel, policy.limits.max_groups_per_axis) {
                     policy.selected.fetch_add(1, Ordering::Relaxed);

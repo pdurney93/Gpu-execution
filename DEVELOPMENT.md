@@ -2084,3 +2084,12 @@ delays and bound the correction by measured service. A two-worker test
 covers overlapping waits, missing samples and unadjusted hardware timing.
 The original 100k-cell CPU oracle used 3.190 CPU seconds over 3.204 s
 elapsed with 13.9 ms runnable delay and 1% VM-wide steal.
+
+### Device profiles
+
+Load bounded versioned data by hardware identity, driver, compiler and
+source fingerprint. Direct launches look up a kernel or family by rank,
+size and precision. Missing and incompatible profiles preserve the
+generic launch. Software devices have a separate namespace. Tests cover
+locked incremental updates, invalid choices, stale identity, symlinks,
+foreign files, odd shapes and indirect dispatch.

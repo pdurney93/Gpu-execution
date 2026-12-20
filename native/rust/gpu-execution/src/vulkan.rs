@@ -8,7 +8,8 @@ use cubecl::wgpu::{
 
 /// Driver-reported capabilities. shader_float64 can include emulation.
 /// Opening a device also verifies a dispatch and FP64 readback.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Limits {
     pub max_buffer_bytes: u64,
     pub max_binding_bytes: u64,
@@ -19,6 +20,9 @@ pub struct Limits {
     pub max_groups_per_axis: u32,
     pub subgroup_sizes: [u32; 2],
     pub float32_atomic: bool,
+    pub int64_atomic_min_max: bool,
+    pub int64_atomic_all: bool,
+    pub timestamp_query: bool,
     pub subgroup: bool,
     pub subgroup_barrier: bool,
     pub indirect_dispatch: bool,
@@ -121,6 +125,9 @@ pub fn vulkan_adapters() -> Vec<VulkanAdapter> {
                 max_groups_per_axis: l.max_compute_workgroups_per_dimension,
                 subgroup_sizes: [info.subgroup_min_size, info.subgroup_max_size],
                 float32_atomic: f.contains(Features::SHADER_FLOAT32_ATOMIC),
+                int64_atomic_min_max: f.contains(Features::SHADER_INT64_ATOMIC_MIN_MAX),
+                int64_atomic_all: f.contains(Features::SHADER_INT64_ATOMIC_ALL_OPS),
+                timestamp_query: f.contains(Features::TIMESTAMP_QUERY),
                 subgroup: f.contains(Features::SUBGROUP),
                 subgroup_barrier: f.contains(Features::SUBGROUP_BARRIER),
                 indirect_dispatch: adapter
