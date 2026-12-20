@@ -109,6 +109,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
     let mut host = vec![];
     let mut gpu = vec![];
     let mut checks = vec![];
+    let mut output_checks = vec![];
     let mut invalidate = vec![];
     let mut output = false;
     for param in sig.inputs {
@@ -135,6 +136,13 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             let scalar = &slice.elem;
             bindings += 1;
             let mutability = reference.mutability;
+            // Injectivity implies a valid gather too. Validate writers
+            // before readers so they can share one cold map readback.
+            let checks = if mutability.is_some() {
+                &mut output_checks
+            } else {
+                &mut checks
+            };
             args.push(quote!(#ident: & #mutability ::gpu_execution::Buffer<#scalar>));
             let mut packed = None;
             let mut segments = None;
@@ -193,7 +201,26 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                         return Err("invalid vector array length".into());
                     }
                 });
-                if let Some(rows) = packed {
+                if let Some(Axis {
+                    buffer,
+                    rank: 1,
+                    index: 1,
+                }) = mapped
+                {
+                    let unique = mutability.is_some();
+                    checks.push(quote!{
+                        if #buffer.is_empty(){
+                            if #ident.len()/#width<__gpu_n{return Err("too few vector rows".into());}
+                        }else{
+                            #buffer.validate_indices(__gpu_device,__gpu_n,#ident.len()/#width,#unique)?;
+                        }
+                    });
+                } else if mapped.is_some() {
+                    return Err(Error::new_spanned(
+                        ty,
+                        "expected a one-dimensional vector row map",
+                    ));
+                } else if let Some(rows) = packed {
                     let unique = mutability.is_some();
                     checks.push(quote! {
                         #rows.validate_indices(__gpu_device,__gpu_n,#ident.len()/#width,#unique)?;
@@ -400,6 +427,7 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
             __gpu_device.require(#double,#bindings)?;
             if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
+            #(#output_checks)*
             #(#checks)*
             #(#invalidate)*
             #accel

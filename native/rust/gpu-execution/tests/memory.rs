@@ -19,7 +19,34 @@ fn partition(
         out[rows[slot as usize] as usize] = i as i32;
     }
 }
+#[gpu_execution::kernel]
+fn move_packed(
+    i: usize,
+    rows: &[i32],
+    #[gather(rows)] x: &[i32],
+    #[scatter(rows)] out: &mut [i32],
+) {
+    let j = rows[i] as usize;
+    out[j] = x[j] + 1;
+}
+
 fn check_partition(d: &Device) -> Result<()> {
+    let mut ids = d.upload(&[2, 0, 3])?;
+    let x = d.upload(&[10, 11, 12, 13])?;
+    let mut dest = d.zeros(6)?;
+    let initial = d.stats();
+    move_packed(d, 3, &ids, &x, &mut dest)?;
+    let warm = d.stats();
+    let checks = if d.target() == Target::Cpu { 0 } else { 1 };
+    assert_eq!(warm.d2h_count - initial.d2h_count, checks);
+    move_packed(d, 3, &ids, &x, &mut dest)?;
+    assert_eq!(warm.d2h_count, d.stats().d2h_count);
+    // In bounds for the output but out of bounds for the shorter input.
+    ids.write(&[0, 4, 2])?;
+    assert!(move_packed(d, 3, &ids, &x, &mut dest).is_err());
+    ids.write(&[2, 2, 0])?;
+    assert!(move_packed(d, 3, &ids, &x, &mut dest).is_err());
+    assert_eq!(dest.read()?, [11, 0, 13, 14, 0, 0]);
     let mut offsets = d.upload(&[0, 2, 2, 4])?;
     let mut rows = d.upload(&[2, 0, 1, 3])?;
     let mut y = d.zeros(4)?;

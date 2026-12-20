@@ -375,11 +375,13 @@ impl Buffer<i32> {
         } else {
             Vec::new()
         };
+        let mut bound = 0;
         for &row in &rows[..count] {
             let i = row as usize;
             if i >= limit {
                 return Err(format!("packed row {row} outside [0, {limit})"));
             }
+            bound = bound.max(i + 1);
             if unique {
                 let mask = 1u64 << (i % 64);
                 if bits[i / 64] & mask != 0 {
@@ -388,7 +390,7 @@ impl Buffer<i32> {
                 bits[i / 64] |= mask;
             }
         }
-        cache.rows = Some((count, limit, unique));
+        cache.rows = Some((count, bound, unique));
         Ok(())
     }
 }

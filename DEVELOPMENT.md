@@ -577,3 +577,18 @@ After `39b7d1a`, the importer follows device references through up to
 declaration identity. Cyclic back-edges remain unresolved. Both PyO3
 host runs passed on Rust CPU and lavapipe. Editing a second-level
 helper without a rebuild correctly failed with a stale source error.
+
+## Shared gather and scatter validation
+
+Release measurements of `39b7d1a` on 10,000,001 rows found two
+cold readbacks of the same map. The measured three-iteration batches
+had zero allocations or host transfers, with one final fence.
+Steady milliseconds per iteration on CPU were 73.1 FP32, 81.0 mixed
+and 109.2 FP64. On Mesa they were 172.9, 254.9 and 279.4. Only FP32
+rounded the reference total (absolute difference 0.5625). FP64 used
+442,580,716 tracked bytes. This is a software driver on a shared CPU.
+
+The launcher now validates writes first and caches the actual bound.
+A CPU and Vulkan regression checks one cold map readback on Vulkan,
+zero warm readbacks, shorter inputs and duplicate destinations. Vector
+outputs also support an optional map with dense fallback.
