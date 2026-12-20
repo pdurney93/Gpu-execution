@@ -45,6 +45,16 @@ def small_float(x:wp.array(dtype=wp.float32),out:wp.array(dtype=wp.float32)):
 );
 
 warp_source!(
+    mixed_power,
+    r#"
+@wp.kernel
+def mixed_power(x:wp.array(dtype=wp.float64), y:wp.array(dtype=wp.float32), out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    out[i]=wp.float64(wp.pow(wp.float32(x[i]),y[i]))
+"#
+);
+
+warp_source!(
     angles,
     r#"
 @wp.kernel
@@ -81,6 +91,25 @@ fn exercise(device: &Device) -> Result<()> {
     for (v, value) in angles_out.read()?.into_iter().zip(domain) {
         let relative = compare(v, value.acos(), "acos", value, 0.);
         assert!(relative <= 2e-15, "acos({value}) relative error {relative}");
+    }
+    let bases = [0.45f64, 0.1, 1.25, 0.12345, 1.00000003, -2., -3., -4., 0.];
+    let powers = [7f32 / 3., 0.5, 1.3, -0.8, 7., -3., 2., 0.5, 1.7];
+    let mut widened = device.empty(bases.len())?;
+    mixed_power(
+        device,
+        bases.len(),
+        &device.upload(&bases)?,
+        &device.upload(&powers)?,
+        &mut widened,
+    )?;
+    for ((x, y), value) in bases.into_iter().zip(powers).zip(widened.read()?) {
+        compare(
+            value,
+            f64::from((x as f32).powf(y)),
+            "widened powf",
+            x,
+            f64::from(y),
+        );
     }
     let samples = [0.125f32, 0.5, 1., 1.1, 2.01, 3.5];
     let mut out = device.empty(samples.len())?;

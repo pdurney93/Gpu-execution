@@ -27,6 +27,10 @@ pub fn exp64(x: f64) -> f64 {
     x.exp()
 }
 #[inline]
+pub fn pow32_rounded(x: f32, y: f32) -> f32 {
+    x.powf(y)
+}
+#[inline]
 pub fn pow64(x: f64, y: f64) -> f64 {
     x.powf(y)
 }
@@ -228,6 +232,18 @@ mod expanded {
         }
         result
     }
+
+    // A wider consumer can retain every bit of device powf error.
+    // Inputs and output are still binary32. Use the existing binary64
+    // approximation internally only for an explicit widening context.
+    #[cube]
+    pub fn pow32_rounded(x: f32, y: f32) -> f32 {
+        let mut value = pow64(x as f64, y as f64) as f32;
+        if value.is_nan() {
+            value = f32::NAN;
+        }
+        value
+    }
 }
 
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -245,6 +261,10 @@ pub mod log2_64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod exp64 {
     pub use super::expanded::exp64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod pow32_rounded {
+    pub use super::expanded::pow32_rounded::*;
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod pow64 {

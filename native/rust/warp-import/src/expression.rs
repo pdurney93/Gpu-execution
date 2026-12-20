@@ -596,6 +596,10 @@ impl Compiler<'_> {
     }
 
     pub(super) fn expr(&mut self, e: &Expr) -> Result<(String, Ty)> {
+        self.scalar_expression(e, false)
+    }
+
+    fn scalar_expression(&mut self, e: &Expr, widening: bool) -> Result<(String, Ty)> {
         match e {
             _ if is_tid(e) && self.expanded => {
                 Err("cannot use the original worker ID inside an expanded batch".into())
@@ -866,7 +870,7 @@ impl Compiler<'_> {
                             }
                         }
                     }
-                    let (arg, ty) = self.expr(value)?;
+                    let (arg, ty) = self.scalar_expression(value, t == "f64")?;
                     // Consume the rounded value before a subsequent widening
                     // can erase this cast during shader optimization.
                     if t == "f32" && ty == "f64" {
@@ -966,6 +970,10 @@ impl Compiler<'_> {
                         match t {
                             "f64" => Ok((
                                 format!("::gpu_execution::math::pow64({value},{exponent})"),
+                                t,
+                            )),
+                            "f32" if widening => Ok((
+                                format!("::gpu_execution::math::pow32_rounded({value},{exponent})"),
                                 t,
                             )),
                             "f32" => Ok((format!("({value}).powf({exponent})"), t)),

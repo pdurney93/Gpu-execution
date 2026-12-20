@@ -2760,3 +2760,18 @@ and the largest Mesa difference was 8.88e-16. All three reported
 In the 128 by 80 mixed-power control, the default FP32 power operation
 first differed in the source pass on Mesa. Maximum state difference
 was 6.50e-10 and the strict comparison failed on both old and new builds.
+
+### Mixed precision source pass
+
+The first divergence occurred in the original mixed-power source pass.
+For a direct float64 widening of float32 power, retain binary32 arguments
+and result, using the portable double approximation internally on the
+accelerator before rounding. CPU still uses host powf. Standalone FP32
+shaders keep their existing requirements. CPU and device math tests passed.
+Both channel sizes now pass with maximum state error 2.78e-17 and exact
+x-face volumes on Mesa. Both restart layouts retain the original fields
+bitwise per backend. No tolerance changed.
+
+A separate grouped FP64 staging trial saved 240 device dispatches at
+100,000 cells but raised estimated elapsed time from 1.81 to 1.90 s.
+The paired sparse control also failed to show a benefit. Dropped the trial.
