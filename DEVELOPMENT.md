@@ -1019,3 +1019,17 @@ were rejected by standard compilation. Native tests included 100,003
 two-column FP64 records. FloodWarp donor_budget now translates in
 standard mode. The ordered implementation remains available for other
 cases. These are functional checks, with no physical GPU measurement.
+
+### Stable grouped scatter indices after 9f65216
+
+A device histogram, exclusive scan and atomic reservation tickets build a
+reverse index for direct and projected row IDs. Each 32-entry run ranks
+its invocation IDs. Longer collisions merge adjacent runs using parallel
+binary searches. The index is cached against both input versions. Empty
+bins retain zero length and negative sentinels require explicit opt-in.
+
+The direct and projected grouping tests passed on CPU and lavapipe. One
+case used 100,003 inputs and 1,741 bins, including a bin of over 36,000
+entries. The GPU build read eight bytes after selector validation, then
+zero bytes and zero dispatches on a cache hit. Invalid keys, invalid
+selectors, version changes and repeated indices were checked separately.

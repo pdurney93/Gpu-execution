@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use gpu_execution::{Device, Result, Target};
+use std::sync::Arc;
+
+fn exercise(d: &Device) -> Result<()> {
+    const N: usize = 100003;
+    let mut values = Vec::new();
+    let mut reverse = Vec::new();
+    for i in 0..N {
+        let key = match i % 11 {
+            0 => -1,
+            1..=4 => 0,
+            _ => (i % 1733) as i32,
+        };
+        values.push(key);
+        reverse.push((N - 1 - i) as i32);
+    }
+    let mut keys = d.upload(&values)?;
+    let mut select = d.upload(&reverse)?;
+    let mut expected = vec![Vec::new(); 1741];
+    for (i, &id) in reverse.iter().enumerate() {
+        let key = values[id as usize];
+        if key >= 0 {
+            expected[key as usize].push(i as i32);
+        }
+    }
+    assert!(keys.grouped_rows(Some(&select), N, 1741, false).is_err());
+    assert!(keys.grouped_rows(Some(&select), N, 1732, true).is_err());
+    let before = d.stats();
+    let index = keys.grouped_rows(Some(&select), N, 1741, true)?;
+    let built = d.stats();
+    assert!(Arc::ptr_eq(
+        &index,
+        &keys.grouped_rows(Some(&select), N, 1741, true)?
+    ));
+    assert_eq!(built.dispatches, d.stats().dispatches);
+    assert_eq!(built.d2h_bytes, d.stats().d2h_bytes);
+    if d.target() != Target::Cpu {
+        assert_eq!(built.d2h_bytes - before.d2h_bytes, 8);
+    }
+    let offsets = index.offsets().read()?;
+    let ids = index.members().read()?;
+    assert_eq!(index.widest(), expected[0].len());
+    assert_eq!(index.active(), offsets[1741] as usize);
+    for (row, group) in expected.iter().enumerate() {
+        assert_eq!(
+            &ids[offsets[row] as usize..offsets[row + 1] as usize],
+            group
+        );
+    }
+    select.fill(-2)?;
+    assert!(keys.grouped_rows(Some(&select), N, 1741, true).is_err());
+    select.fill(1)?;
+    let repeated = keys.grouped_rows(Some(&select), 65, 1, false)?;
+    assert_eq!(
+        &repeated.members().read()?[..65],
+        &(0..65).collect::<Vec<_>>()
+    );
+    keys.fill(1)?;
+    assert!(keys.grouped_rows(Some(&select), 65, 1, false).is_err());
+    let plain = d.upload(&[3, 2, 3, 1, 3, 0, 1, 2])?;
+    let index = plain.grouped_rows(None, 8, 4, false)?;
+    assert_eq!(index.offsets().read()?, [0, 1, 3, 5, 8]);
+    assert_eq!(index.members().read()?, [5, 3, 6, 1, 7, 0, 2, 4]);
+    assert!(plain.grouped_rows(None, 9, 4, false).is_err());
+    let none = d.upload(&[-3, -1])?.grouped_rows(None, 2, 1, true)?;
+    assert_eq!(none.offsets().read()?, [0, 0]);
+    assert_eq!(none.active(), 0);
+    let none = plain.grouped_rows(None, 0, 0, false)?;
+    assert_eq!(none.offsets().read()?, [0]);
+    assert_eq!(none.active(), 0);
+    Ok(())
+}
+
+#[test]
+fn reverse_index() -> Result<()> {
+    exercise(&Device::cpu())
+}
+
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn device_reverse_index() -> Result<()> {
+    let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+    assert_ne!(target, Target::Cpu);
+    exercise(&Device::open(target)?)
+}

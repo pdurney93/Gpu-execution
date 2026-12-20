@@ -17,6 +17,8 @@
 //! ```
 
 extern crate self as gpu_execution;
+mod grouping;
+pub use grouping::GroupedRows;
 pub mod math;
 mod memory;
 pub use memory::DeviceStats;

@@ -360,7 +360,8 @@ pub(super) struct IndexValidation {
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
     signed_end: Option<usize>,
-    identity: Option<Arc<()>>,
+    pub(super) identity: Option<Arc<()>>,
+    pub(super) grouped: Option<Arc<crate::GroupedRows>>,
     independent: Option<Independent>,
 }
 
