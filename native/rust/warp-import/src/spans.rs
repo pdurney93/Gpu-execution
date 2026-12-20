@@ -6,6 +6,7 @@ use super::*;
 use ast::Operator;
 
 pub(super) struct Span<'b> {
+    pub call: &'b ast::ExprCall,
     pub prefix: &'b [Stmt],
     pub body: &'b [Stmt],
     pub thread: &'b str,
@@ -239,6 +240,7 @@ impl Compiler<'_> {
             found = Some(prove(candidate, scope, constants)?);
         }
         Some(Span {
+            call: s,
             prefix,
             body: &loop_.body,
             thread,

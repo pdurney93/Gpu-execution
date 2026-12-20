@@ -138,6 +138,10 @@ impl<'a> Value<'a> {
 }
 struct Frame<'a> {
     module: &'a Symbols<'a>,
+    // Only the scheduling helper proven by spans::prove may use its
+    // accelerator branch. Other native declarations stay host-only.
+    span: Option<&'a ast::ExprCall>,
+    span_helper: bool,
     integers: HashMap<String, i32>,
     effects: flow::Effects,
     locals: BTreeMap<String, Value<'a>>,
@@ -157,6 +161,8 @@ impl<'a> Frame<'a> {
     fn new(module: &'a Symbols<'a>, integers: HashMap<String, i32>, body: &[Stmt]) -> Self {
         Self {
             module,
+            span: None,
+            span_helper: false,
             integers,
             effects: flow::Effects::of(body),
             locals: BTreeMap::new(),
@@ -176,6 +182,7 @@ impl<'a> Frame<'a> {
 #[derive(Default)]
 struct Builder {
     share: bool,
+    host_flag: bool,
     rank: usize,
     instructions: Vec<Instruction>,
     constants: Vec<f64>,
@@ -407,7 +414,7 @@ impl Builder {
                 self.storage.push(spec);
             }
         }
-        for _ in 1..self.rank {
+        for _ in 1..self.rank + usize::from(self.host_flag) {
             remap.push(self.storage.len() as u32);
             self.storage.push(Storage {
                 rank: 0,
@@ -496,6 +503,9 @@ impl Builder {
             )
             .unwrap();
         }
+        if self.host_flag {
+            bindings.push_str("gpu_execution::checked::Binding::Scalar(if device.target()==gpu_execution::Target::Cpu{1.0}else{0.0}),");
+        }
         let (shape, launch) = if self.rank == 1 {
             ("usize".to_owned(), "let n=dim;")
         } else {
@@ -560,6 +570,9 @@ fn lower<'a>(
     b.rank = rank;
     b.alias = compiler.alias;
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
+    if let Some(span) = compiler.span(symbols::without_doc(&f.body)) {
+        scope.span = Some(span.call);
+    }
     let mut parameters = vec![];
     for formal in &f.args.args {
         let key = formal.def.arg.to_string();

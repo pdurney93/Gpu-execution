@@ -2683,3 +2683,20 @@ Reprocessed the saved reports without rerunning models. The expanded
 TSV preserved the previous 15 columns and 158 matched rows across 472
 intervals, including 215 solves. 45 short windows lacked estimates.
 Keep layout setup only once and absolute peaks separate from deltas.
+
+### Hancock scheduling profile after cdc09f0
+
+On the original 8 × 15 adaptive restart, the two face sweeps took 14.26
+of 23.81 ms inside instrumented Rust CPU launches. On llvmpipe, faces,
+Euler and acceptance dominated. Vulkan received 120 workers for each
+ranged launch. The checked importer folded the host predicate, leaving
+one worker to process the entire 256-item CPU batch.
+
+Reuse the existing proof of a disjoint span and bind the scheduling
+choice on each checked launch. Preserve CPU batching, ordinary native
+intrinsics, bounds, ownership and rollback. The 20-step dense and sparse
+cases each fell from 3,781 dispatches and 441 waits to 3,101 and 261.
+Estimated software Vulkan times with tuning off were 198.06 and
+177.43 ms. The original restart passed with maximum state difference
+2.22e-16. Seven importer checks passed on CPU and software Vulkan,
+including partial batches, packed indices and an invalid write.

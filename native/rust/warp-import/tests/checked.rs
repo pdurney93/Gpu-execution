@@ -126,6 +126,22 @@ def reconfigured(x:wp.array(dtype=WP_FLOAT)):
 def on_host()->bool:
     pass
 
+@wp.func
+def chunk_bounds(t:int, n:int, selected:wp.array(dtype=wp.int32)):
+    if on_host():
+        count=wp.where(selected.shape[0]>0,selected.shape[0],n)
+        return wp.vec3i(t*3,wp.min((t+1)*3,count),1)
+    return wp.vec3i(t,t+1,1)
+
+@wp.kernel
+def owner_by_chunk(output:wp.array(dtype=wp.int32),selected:wp.array(dtype=wp.int32)):
+    span=chunk_bounds(wp.tid(),output.shape[0],selected)
+    for j in range(span[0],span[1],span[2]):
+        index=j
+        if selected.shape[0]>0:
+            index=selected[j]
+        output[index]=wp.tid()
+
 @wp.func_native("""
 #ifdef __CUDA_ARCH__
     return __dadd_rn(a,b);
@@ -902,6 +918,23 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+# CPU uses batches, device callers supply one worker per item. The
+# unrelated on_host() in transform below must keep its host semantics.
+for indices in ([],[6,1,4,2,0]):
+    owners=wp.array([-1]*7,dtype=wp.int32)
+    selected=wp.array(indices,dtype=wp.int32)
+    count=len(indices) or 7
+    width=3 if wp.get_device().is_cpu else 1
+    wp.launch(owner_by_chunk,(count+width-1)//width,inputs=[owners,selected])
+    expected=np.full(7,-1)
+    expected[indices or list(range(7))]=np.arange(count)//width
+    np.testing.assert_array_equal(owners.numpy(),expected)
+    try:
+        wp.launch(owner_by_chunk,1,inputs=[owners,wp.array([7],dtype=wp.int32)])
+        raise AssertionError("batch accepted an invalid output index")
+    except (ValueError,RuntimeError):
+        pass
+    np.testing.assert_array_equal(owners.numpy(),expected)
 assert switched_count.execution_mode=="standard"
 out = wp.zeros(37,dtype=int)
 counter = wp.array([5],dtype=int)

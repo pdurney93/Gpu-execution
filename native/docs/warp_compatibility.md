@@ -129,6 +129,9 @@ Use trusted projects for differential tests.
 * Native snippets are never compiled. The intrinsic recognizer accepts a
   typed scalar identity, a no-argument integer or boolean literal and
   matching host branches of restricted CUDA preprocessor guards.
+  When a range helper provably partitions CPU batches and assigns one
+  item per accelerator worker, checked execution follows the target's
+  scheduling choice. This does not execute native snippets.
   See [intrinsics.rs](../rust/warp-import/src/intrinsics.rs). Add a
   signature check, a portable lowering and a differential test for any
   new pattern. A barrier or a CUDA reservation needs its own semantics.

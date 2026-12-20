@@ -117,6 +117,17 @@ impl Builder {
             use intrinsics::Forward;
             let (op, _) = intrinsics::classify(f, declaration, self.alias, &module.types)?;
             let number = match op {
+                Forward::Bool(true) if s.span_helper => {
+                    // The final hidden scalar selects the original host batch
+                    // or one item per device worker. Keep the loop, branches,
+                    // bounds checks and per-worker ownership unchanged.
+                    self.host_flag = true;
+                    let slot = (self.storage.len() + self.rank - 1) as u32;
+                    let zero = self.int(0);
+                    let host = self.scalar("bool");
+                    self.emit(Code::LOAD, host.base, slot, zero.base);
+                    host
+                }
                 Forward::Bool(x) => self.literal("bool", f64::from(x)),
                 Forward::Integer(x) => self.int(x),
                 Forward::Copy(i) => values[i].number()?.scalar()?,
@@ -126,7 +137,8 @@ impl Builder {
             };
             return Ok(Value::Number(number));
         }
-        if self.share {
+        child.span_helper = s.span.is_some_and(|span| std::ptr::eq(span, call));
+        if self.share && !child.span_helper {
             return match self.shared_call(s, child, f, values) {
                 Err(e) => Err(format!("{name} -> {e}")),
                 Ok(value) => Ok(value),
