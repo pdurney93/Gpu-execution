@@ -387,7 +387,8 @@ impl Builder {
             write!(constants, "f64::from_bits({}),", x.to_bits()).unwrap();
         }
         let (params, inputs) = wrapper_args(args);
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\n__gpu_checked_aliases(device,n{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn __gpu_checked_aliases(device:&gpu_execution::Device,n:usize{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
+        let alias_entry = format!("__gpu_checked_aliases_{name}");
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,n:usize{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,n{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,n:usize{params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\ngpu_execution::checked::execute_with_aliases(device,n,{registers},&{code:?},&[{constants}],&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
@@ -398,9 +399,6 @@ pub(super) fn compile<'a>(
 ) -> Result<Translation> {
     if compiler.indices.len() != 1 {
         return Err("only one-dimensional checked launches are supported".into());
-    }
-    if compiler.generic.is_some() {
-        return Err("checked programs require fixed parameter types".into());
     }
     let mut b = Builder {
         alias: compiler.alias,
@@ -450,7 +448,7 @@ pub(super) fn compile<'a>(
         indirect: false,
         requires_empty: None,
         float32: None,
-        generic: None,
+        generic: compiler.generic,
         arity: f.args.args.len(),
         tile_width: None,
         partial_tile: false,

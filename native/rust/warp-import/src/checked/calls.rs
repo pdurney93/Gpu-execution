@@ -252,6 +252,23 @@ impl Builder {
         Ok(v)
     }
     pub(super) fn call<'a>(&mut self, s: &mut Frame<'a>, c: &ast::ExprCall) -> Result<Value<'a>> {
+        if let Some(sample) = crate::expression::type_sample(c) {
+            if s.defined.contains("type")
+                || s.effects.rebinds("type")
+                || s.module.has_helper("type")
+            {
+                return Err("shadowed type query".into());
+            }
+            let a = self.expr(s, &sample.value)?.array()?;
+            if a.width != 1 || items(&sample.slice).len() != a.rank as usize {
+                return Err("type query must select one scalar array element".into());
+            }
+            return Ok(Value::Number(self.constructor(
+                s,
+                Shape::scalar(a.ty),
+                &c.args,
+            )?));
+        }
         let name = qualified(&c.func).ok_or("dynamic callee")?;
         let root = name.split('.').next().ok_or("empty callee")?;
         if s.defined.contains(root) || s.effects.rebinds(root) {

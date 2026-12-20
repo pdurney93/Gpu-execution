@@ -1583,3 +1583,15 @@ and positive flags and a permuted destination. The checked path now
 supports scalar clamp. The two selected DarcyWarp adjoint files translate
 8/8 and 2/2 respectively with checked execution enabled. This is static
 coverage, separate from model comparisons.
+
+### Generic array precision in checked kernels
+
+A type query on a named array element at constant zero indices now
+checks rank and element width. Checked programs compile distinct static
+FP32 and FP64 variants and keep overload checks at launch. The nine-kernel
+Python integration test passed on Rust CPU and Mesa, including a 3 × 5 × 7
+generic accumulation, a direct 3D kernel, wrong precisions, an excessive
+worker count and a zero divisor. At this point the 19 original DarcyWarp
+3D kernels all translate with checked mode enabled. The first transient
+run still needed a host dot product on CPU and rejected a guarded empty
+barrier table on Mesa. Neither failed run is counted as model validation.

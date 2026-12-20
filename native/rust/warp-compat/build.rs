@@ -232,9 +232,9 @@ fn main() {
             };
             let entry = if kernel.checked {
                 args.push_str(",&aliases");
-                "__gpu_checked_aliases"
+                format!("__gpu_checked_aliases_{}", kernel.name)
             } else {
-                &kernel.name
+                kernel.name.clone()
             };
             if !kernel.aliases.is_empty() && kernel.generic.is_none() {
                 dispatch.push_str("match in_place {");

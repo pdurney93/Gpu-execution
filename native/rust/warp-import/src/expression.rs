@@ -761,26 +761,31 @@ impl Compiler<'_> {
                 {
                     return self.ordered_atomic(c);
                 }
-                if let Expr::Call(type_call) = c.func.as_ref() {
-                    if ident(&type_call.func) == Some("type") && type_call.keywords.is_empty() {
-                        if let ([Expr::Subscript(sample)], [arg]) =
-                            (type_call.args.as_slice(), c.args.as_slice())
-                        {
-                            let key = self.reference(&sample.value).ok_or("unknown typed array")?;
-                            let t = *self.arrays.get(&key).ok_or("unknown typed array")?;
-                            if !self.vectors.contains_key(&key) && zero(&sample.slice) {
-                                if let Some(x) = symbols::decimal(arg) {
-                                    if t.starts_with('f') && x.is_finite() {
-                                        return Ok((format!("({x:?}{t})"), t));
-                                    }
-                                }
-                                let (x, src) = self.expr(arg)?;
-                                if src != "bool" {
-                                    return Ok((format!("(({x}) as {t})"), t));
-                                }
-                            }
+                if let Some(sample) = type_sample(c) {
+                    if self.effects.rebinds("type")
+                        || self.locals.contains_key("type")
+                        || self.module().has_helper("type")
+                    {
+                        return Err("shadowed type query".into());
+                    }
+                    let key = self.reference(&sample.value).ok_or("unknown typed array")?;
+                    let t = *self.arrays.get(&key).ok_or("unknown typed array")?;
+                    if self.vectors.contains_key(&key)
+                        || self.ranks.get(&key) != Some(&items(&sample.slice).len())
+                    {
+                        return Err("type query must select one scalar array element".into());
+                    }
+                    let arg = &c.args[0];
+                    if let Some(x) = symbols::decimal(arg) {
+                        if t.starts_with('f') && x.is_finite() {
+                            return Ok((format!("({x:?}{t})"), t));
                         }
                     }
+                    let (x, src) = self.expr(arg)?;
+                    if src != "bool" {
+                        return Ok((format!("(({x}) as {t})"), t));
+                    }
+                    return Err("unsupported boolean type query cast".into());
                 }
                 let mut cast = dtype(&c.func, self.alias, &self.module().types);
                 if let Expr::Attribute(attribute) = c.func.as_ref() {
@@ -1095,6 +1100,30 @@ impl Compiler<'_> {
     }
 }
 
+// The sample selects a compile-time dtype. Arbitrary expressions in
+// its indices could hide loads or mutations. Only accept a full set
+// of constant zero indices on a statically named scalar array.
+pub(super) fn type_sample(c: &ast::ExprCall) -> Option<&ast::ExprSubscript> {
+    let Expr::Call(sample) = c.func.as_ref() else {
+        return None;
+    };
+    if ident(&sample.func) != Some("type")
+        || !sample.keywords.is_empty()
+        || !c.keywords.is_empty()
+        || c.args.len() != 1
+    {
+        return None;
+    }
+    let [Expr::Subscript(a)] = sample.args.as_slice() else {
+        return None;
+    };
+    qualified(&a.value)?;
+    if items(&a.slice).iter().all(zero) {
+        Some(a)
+    } else {
+        None
+    }
+}
 pub(super) fn zero(expr: &Expr) -> bool {
     matches!(expr,Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
 }

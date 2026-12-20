@@ -135,8 +135,51 @@ def clipped_indirect(rows:wp.array(dtype=int),x:wp.array(dtype=wp.float64),y:wp.
     if n:
         z=-z
     y[rows[i] % y.shape[0]]=z
+@wp.kernel
+def sweep(x:wp.array(ndim=3),y:wp.array(ndim=3),n:int):
+    i=wp.tid()
+    a=i % n
+    b=i // n
+    acc=wp.float64(0.)
+    for k in range(x.shape[0]):
+        acc+=wp.float64(x[k,b,a])
+        y[k,b,a]=type(x[0,0,0])(acc)
+
+@wp.kernel
+def stencil(x:wp.array(ndim=3),y:wp.array(ndim=3)):
+    k,b,a=wp.tid()
+    v=x[k,b,a]+type(x[0,0,0])(0.25)
+    y[k,b,a]=v
 "#;
 const DRIVER: &str = r#"
+assert sweep.execution_mode=="checked_parallel"
+assert stencil.execution_mode=="standard"
+for precision in (wp.float32,wp.float64):
+    raw=(np.arange(3*5*7).reshape(3,5,7)/7.).astype(precision)
+    source=wp.array(raw,dtype=precision)
+    dest=wp.zeros(raw.shape,dtype=precision)
+    wp.launch(stencil,raw.shape,inputs=[source,dest])
+    np.testing.assert_array_equal(dest.numpy(),raw+0.25)
+    specialized=wp.overload(sweep,{"x":wp.array3d(dtype=precision)})
+    wp.launch(specialized,35,inputs=[source,dest,7])
+    expected=raw.cumsum(axis=0,dtype=np.float64).astype(precision)
+    np.testing.assert_array_equal(dest.numpy(),expected)
+    for dim,width in [(36,7),(35,6),(35,0)]:
+        try:
+            wp.launch(specialized,dim,inputs=[source,dest,width])
+            raise AssertionError("invalid sweep")
+        except (RuntimeError,ValueError):
+            pass
+        np.testing.assert_array_equal(dest.numpy(),expected)
+    other=wp.float32 if precision==wp.float64 else wp.float64
+    wrong=wp.zeros(raw.shape,dtype=other)
+    for first,second in [(source,wrong),(wrong,wrong)]:
+        try:
+            wp.launch(specialized,35,inputs=[first,second,7])
+            raise AssertionError("invalid sweep precision")
+        except (RuntimeError,ValueError):
+            pass
+    np.testing.assert_array_equal(wrong.numpy(),np.zeros_like(raw))
 for dtype, expected in [(int,np.int32),(float,np.float32),(np.float64,np.float64),(np.int64,np.int64)]:
     assert wp.zeros(1,dtype=dtype).numpy().dtype == expected
     assert wp.types.type_size_in_bytes(dtype)==np.dtype(expected).itemsize
