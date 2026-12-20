@@ -134,6 +134,9 @@ impl Compiler<'_> {
             };
             parameters.push_str(&format!(",v_{id}:{parameter}"));
             if let Some(channels) = self.reductions.get(id) {
+                if self.slots.contains_key(id) {
+                    args.push_str(&format!(", v_{id}"));
+                }
                 let required = channels.keys().next_back().unwrap() + 1;
                 check.push_str(&format!(
                     "v_{id}.check(device,{required},false,\"{id}\")?;\n"

@@ -303,6 +303,109 @@ assert count.numpy()[0]==3 and min(trial.numpy())==0.
 output["initial_inlet"]=inlet.numpy()
 output["corrected_inlet"]=trial.numpy()
 output["fallback"]=count.numpy()
+from richardswarp.parflow import kernels as par
+from DARCY_WARP_PACKAGE.physics import sfr_parallel as sfr
+# Closed 4 by 3 by 2 periodic grid with signed incidence and two
+# vertical orientations. Geometry includes a head offset on sloping faces.
+grid=np.arange(24,dtype=np.int32).reshape(2,3,4)
+nc=grid.size
+nq=3*nc
+pressure=np.resize(np.array([-2.,-.25,-.035,-.02,-.01,-.001,0.,.125]),nc)
+old=np.roll(pressure,3)
+mat=np.column_stack((np.full(nc,1.25),np.resize([1.6,2.,2.25],nc),np.full(nc,.05),np.ones(nc)))
+coeff=np.column_stack((np.full(nc,.385),np.full(nc,1.e-5)))
+p=data(pressure)
+material=data(mat,wp.vec4d)
+prop=wp.zeros(nc,dtype=wp.vec4d,device=dev)
+delta,cap=zeros(nc),zeros(nc)
+launch(par.cells,nc,p,data(old),material,data(coeff,wp.vec2d),data(np.full(nc,1.5)),wp.float64(.02),prop,delta,cap)
+for label,field in [("constitutive",prop),("storage_delta",delta),("storage_capacity",cap)]:
+    output[label]=field.numpy().copy()
+assert np.isfinite(output["constitutive"]).all()
+np.testing.assert_array_equal(output["constitutive"][pressure>=0],np.tile([1.,0.,1.,0.],((pressure>=0).sum(),1)))
+own=np.tile(grid.ravel(),3)
+adjacent=np.concatenate([np.roll(grid,-1,axis=axis).ravel() for axis in range(3)])
+inc=np.empty((nc,6),dtype=np.int32)
+for f in range(nq):
+    axis=f//nc
+    inc[own[f],axis]=f+1
+    inc[adjacent[f],axis+3]=-(f+1)
+geom=np.column_stack((np.ones(nq),np.full(nq,.25),np.repeat([.0625,0.,-.03125],nc)))
+indices=data(inc,wp.int32)
+owner,other=data(own,wp.int32),data(adjacent,wp.int32)
+flux=zeros(nq)
+tangent=wp.zeros(nq,dtype=wp.vec3d,device=dev)
+launch(par.transfers,nq,p,prop,material,owner,other,data(np.ones(nq,dtype=np.int32),wp.int32),
+       data(geom,wp.vec3d),zeros(nq),wp.float64(.02),flux,tangent)
+rhs,action=zeros(nc),zeros(nc)
+launch(par.balance,nc,indices,flux,delta,zeros(nc),wp.float64(.125),rhs)
+launch(par.action,nc,indices,owner,other,tangent,cap,data(np.linspace(-1.,1.,nc)),wp.float64(.125),action)
+for label,field in [("par_flux",flux),("par_tangent",tangent),("par_balance",rhs),("par_action",action)]:
+    output[label]=field.numpy().copy()
+assert abs(float((output["par_balance"]-output["storage_delta"]).sum()))<1.e-14
+# Sparse stream path composition and two paths terminating at one reach.
+weights=data([.25,.5,.125,.75])
+updated=zeros(3)
+pairs=data(np.array([[0,2],[1,0],[1,3]],dtype=np.int32),wp.vec2i)
+launch(sfr.compose_weights,3,pairs,weights,updated)
+out=zeros(4)
+launch(sfr.upstream_sum,4,data([0,0,1,1,3],wp.int32),data([0,1,2],wp.int32),updated,weights,out)
+output["path_weights"]=updated.numpy()
+output["path_sum"]=out.numpy()
+from floodwarp import full_swe_kernels as swe,fv2_kernels as second,fv1_cfl as bounds
+sx,sy=7,5
+ns=sx*sy
+water=np.zeros((ns,3))
+water[:,0]=np.resize([.25,0.,.5,.125,0.,1.,.85],ns)
+water[:,1]=water[:,0]*.125
+water[:,2]=water[:,0]*-.25
+q=data(water,wp.vec3d)
+live=data((np.arange(ns)%11!=0).astype(np.int32),wp.int32)
+rain=data(np.full(ns,.0001))
+mult=data(np.linspace(.5,1.5,ns))
+soil=data(np.linspace(0.,.01,ns))
+original_soil=soil.numpy().copy()
+added=zeros(ns)
+infil=data(np.full(ns,.00005))
+first=data(np.full(ns,.0004))
+decay=data(np.full(ns,.1))
+conductivity=data(np.full(ns,.000025))
+hydrograph=data([0.,1.,1.5,2.])
+rates=data([.0002,.0005,.0004,.0006])
+control=np.zeros(20)
+control[[0,1,4,8,13,14,18,19]]=[1.125,3.,1.e6,.5,100.,1.e6,2.,1.]
+ctrl=data(control)
+bx,by=(sx+1)*sy,sx*(sy+1)
+types_x=np.zeros(bx,dtype=np.int32)
+types_x[::sx+1]=3
+types_y=np.zeros(by,dtype=np.int32)
+types_y[:sx]=3
+launch(swe.begin_step,1,ctrl,hydrograph,rates,4)
+depths=wp.zeros(ns,dtype=wp.vec2d,device=dev)
+src=[q,live,rain,mult,infil,first,decay,conductivity,soil]
+launch(bounds.source_depth_intervals,ns,*src,ctrl,depths)
+launch(swe.cfl_reduce,ns,q,live,rain,mult,zeros(ns),data(types_x,wp.int32),data(types_y,wp.int32),
+       data(np.full(bx,.3)),data(np.full(by,.5)),sx,ctrl,wp.float64(1.),wp.float64(1.5),wp.float64(9.81),
+       wp.float64(1.e-8),wp.float64(.4),0,0,wp.empty(0,dtype=wp.vec3d,device=dev))
+assert 0.<ctrl.numpy()[2]<.375
+launch(swe.apply_sources,ns,*src,added,ctrl)
+theta=zeros(ns)
+fx=data(np.full((bx,3),.125),wp.vec3d)
+fy=data(np.full((by,3),-.25),wp.vec3d)
+launch(swe.draining,ns,q,fx,fy,theta,ctrl,sx,wp.float64(1.),wp.float64(1.5))
+launch(second.directional_bound,1,ctrl,wp.float64(.5))
+launch(second.validate_trial,1,ctrl,wp.float64(.00001))
+for label,field in [("source_depths",depths),("source_soil",soil),("source_water",q),("source_rain",added),
+                    ("drain_factor",theta),("time_control",ctrl)]:
+    output[label]=field.numpy().copy()
+net_change=q.numpy()[:,0]-water[:,0]+soil.numpy()-original_soil-added.numpy()
+assert max(abs(net_change))<1.e-14 and min(q.numpy()[:,0])>=0.
+# Recession after the last forcing node must not keep adding rain.
+control[0]=2.125
+late=data(control)
+launch(swe.begin_step,1,late,hydrograph,rates,4)
+assert late.numpy()[9]==0.
+output["recession"]=late.numpy()
 wp.synchronize_device(dev)
 if not report:
     np.savez(oracle, **output)
@@ -340,6 +443,9 @@ fn cross_project_sequence() {
     let mut paths = vec![fw.clone(), sh.clone(), rw.clone(), dw.clone()];
     let files = [
         fw.join("floodwarp/local_inertial_kernels.py"),
+        fw.join("floodwarp/full_swe_kernels.py"),
+        fw.join("floodwarp/fv1_cfl.py"),
+        fw.join("floodwarp/fv2_kernels.py"),
         fw.join("floodwarp/_transport_core/backend/warp_vector.py"),
         sh.join("shanz/coupling/local_inertial_lead_in.py"),
         rw.join("richardswarp/parflow/kernels.py"),

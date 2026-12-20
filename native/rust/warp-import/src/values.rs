@@ -26,7 +26,7 @@ fn arity(e: &Expr) -> Option<usize> {
     }
 }
 
-fn lane_name(base: &str, i: usize) -> String {
+pub(super) fn lane_name(base: &str, i: usize) -> String {
     format!("__gpu_lane_{i}_{base}")
 }
 
@@ -43,8 +43,48 @@ pub fn returns(stmts: &[Stmt]) -> bool {
     false
 }
 
+fn result_width(scope: &Symbols<'_>, expr: &Expr, depth: u8) -> Option<usize> {
+    if let Some(n) = arity(expr) {
+        return Some(n);
+    }
+    if depth >= 12 {
+        return None;
+    }
+    let Expr::Call(c) = expr else { return None };
+    let key = qualified(&c.func)?;
+    let (unit, original) = if let Some((idx, name)) = scope.imported.get(&key) {
+        (&scope.dependencies[*idx].0, name.as_str())
+    } else {
+        (scope, key.as_str())
+    };
+    let mut count = None;
+    for f in unit.helpers.get(original)? {
+        let Some(Stmt::Return(ret)) = f.body.last() else {
+            return None;
+        };
+        let mut value = ret.value.as_deref()?;
+        if let Some(local) = ident(value) {
+            for stmt in f.body.iter().rev() {
+                if let Stmt::Assign(set) = stmt {
+                    if set.targets.len() == 1 && ident(&set.targets[0]) == Some(local) {
+                        value = &set.value;
+                        break;
+                    }
+                }
+            }
+        }
+        let n = result_width(unit, value, depth + 1)?;
+        if let Some(old) = count.replace(n) {
+            if n != old {
+                return None;
+            }
+        }
+    }
+    count
+}
+
 impl Compiler<'_> {
-    fn width(&self, e: &Expr) -> Option<usize> {
+    pub(super) fn width(&self, e: &Expr) -> Option<usize> {
         if let Expr::Subscript(s) = e {
             return self.vectors.get(&self.reference(&s.value)?).copied();
         }
@@ -54,29 +94,7 @@ impl Compiler<'_> {
         if let Some(id) = ident(e) {
             return self.products.get(id).copied();
         }
-        if let Expr::Call(c) = e {
-            let key = qualified(&c.func)?;
-            let scope = self.module();
-            let candidates = if let Some((idx, name)) = scope.imported.get(&key) {
-                scope.dependencies[*idx].0.helpers.get(name.as_str())?
-            } else {
-                scope.helpers.get(key.as_str())?
-            };
-            let mut width = None;
-            for function in candidates {
-                let Some(Stmt::Return(ret)) = function.body.last() else {
-                    return None;
-                };
-                let n = arity(ret.value.as_deref()?)?;
-                if let Some(previous) = width.replace(n) {
-                    if previous != n {
-                        return None;
-                    }
-                }
-            }
-            return width;
-        }
-        None
+        result_width(self.module(), e, 0)
     }
 
     pub fn project(&mut self, e: &Expr, part: usize, count: usize) -> Result<(String, Ty)> {
@@ -107,10 +125,16 @@ impl Compiler<'_> {
             Expr::Call(c) if c.keywords.is_empty() => {
                 if let Some(name) = warp(&c.func) {
                     let (width, ty) = vector(name).ok_or("expected vector constructor")?;
-                    if width != count || c.args.len() != width {
+                    if width != count
+                        || c.args.len() != width && c.args.len() != 1 && !c.args.is_empty()
+                    {
                         return Err("vector arity mismatch".into());
                     }
-                    let (code, actual) = self.expr(&c.args[part])?;
+                    if c.args.is_empty() {
+                        return Ok((format!("0{ty}"), ty));
+                    }
+                    let pos = if c.args.len() == 1 { 0 } else { part };
+                    let (code, actual) = self.expr(&c.args[pos])?;
                     if actual != ty {
                         return Err("vector component type mismatch".into());
                     }
@@ -139,6 +163,13 @@ impl Compiler<'_> {
         };
         if write && ident(&s.value).is_none() {
             return Err("component target must be a local".into());
+        }
+        if write {
+            if let Some(id) = ident(&s.value) {
+                if self.params.contains(id) {
+                    return Err("cannot mutate a helper input vector".into());
+                }
+            }
         }
         let lane = i.to_string().parse().map_err(|_| "invalid component")?;
         Ok(Some(self.project(&s.value, lane, count)?))

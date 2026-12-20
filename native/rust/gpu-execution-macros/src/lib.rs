@@ -132,6 +132,10 @@ fn expand(f: ItemFn, exact: bool, single: bool) -> syn::Result<Tokens> {
                 if attr.path().is_ident("gather") || attr.path().is_ident("scatter") {
                     packed = Some(attr.parse_args::<syn::Ident>()?);
                 }
+                if attr.path().is_ident("minimum") {
+                    let n = attr.parse_args::<syn::LitInt>()?.base10_parse::<usize>()?;
+                    checks.push(quote!(#ident.check(__gpu_device,#n,false,stringify!(#ident))?;));
+                }
                 optional |= attr.path().is_ident("optional");
                 full_grid |= attr.path().is_ident("full_grid");
                 if attr.path().is_ident("vectors") || attr.path().is_ident("vector_input") {

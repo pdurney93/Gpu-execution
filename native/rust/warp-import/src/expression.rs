@@ -23,7 +23,8 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
 
 impl Compiler<'_> {
     pub(super) fn assign(&mut self, target: &Expr, value: &Expr, op: Option<Op>) -> Result<String> {
-        if self.pure && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
+        let component = matches!(target,Expr::Subscript(s) if matches!(ident(&s.value),Some(id) if self.products.contains_key(id)));
+        if self.pure && !component && !matches!(target, Expr::Name(_) | Expr::Tuple(_)) {
             return Err("returning helpers cannot write arrays".into());
         }
         if op.is_none() {
@@ -161,25 +162,29 @@ impl Compiler<'_> {
         }
         if self.ranks[name] == 1 && self.indices.len() == 1 {
             if let Expr::Subscript(map) = s.slice.as_ref() {
-                let row_key = self.reference(&map.value).ok_or("expected row indices")?;
+                let row_key = self.reference(&map.value).unwrap_or_default();
                 let rows = row_key.as_str();
-                if self.ranks.get(rows) != Some(&1)
-                    || self.arrays.get(rows) != Some(&"i32")
-                    || !(ident(&map.slice) == Some(self.indices[0].as_str()) || is_tid(&map.slice))
+                if self.ranks.get(rows) == Some(&1)
+                    && self.arrays.get(rows) == Some(&"i32")
+                    && (ident(&map.slice) == Some(self.indices[0].as_str()) || is_tid(&map.slice))
                 {
-                    return Err("packed indexing requires a one-dimensional int32 row array indexed by thread".into());
-                }
-                if let Some(prev) = self.packed.insert(name.into(), rows.into()) {
-                    if prev != rows {
-                        return Err("multiple packed maps for one array".into());
+                    if let Some(prev) = self.packed.insert(name.into(), rows.into()) {
+                        if prev != rows {
+                            return Err("multiple packed maps for one array".into());
+                        }
                     }
+                    let (index, _) = self.subscript(map, false)?;
+                    self.indexed.insert(name.into());
+                    if write {
+                        self.writes.insert(name.into());
+                    }
+                    return Ok((format!("v_{name}[({index}) as usize]"), ty));
                 }
-                let (index, _) = self.subscript(map, false)?;
-                self.indexed.insert(name.into());
+                // General nested reads use the ordinary checked neighbour
+                // path. A writer always needs a verified injective map.
                 if write {
-                    self.writes.insert(name.into());
+                    return Err("packed writes require an int32 row map indexed by thread".into());
                 }
-                return Ok((format!("v_{name}[({index}) as usize]"), ty));
             }
             if !write {
                 if let Some(count) = ident(&s.slice).and_then(|v| self.iterators.get(v)) {
@@ -194,20 +199,32 @@ impl Compiler<'_> {
                     self.indexed.insert(name.to_owned());
                     return Ok((format!("v_{name}[v_{index} as usize]"), ty));
                 }
-            } else if matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
-            {
-                self.single = true;
-                self.indexed.insert(name.to_owned());
-                self.writes.insert(name.to_owned());
-                return Ok((format!("v_{name}[0]"), ty));
             }
         }
-        if !write
-            && self.ranks[name] == 1
-            && matches!(s.slice.as_ref(),Expr::Constant(c) if matches!(&c.value,Constant::Int(i) if i.to_string()=="0"))
-        {
-            self.uniform.insert(name.to_owned());
-            return Ok((format!("v_{name}[0]"), ty));
+        if self.ranks[name] == 1 {
+            if let Expr::Constant(v) = s.slice.as_ref() {
+                if let Constant::Int(lit) = &v.value {
+                    let slot = lit
+                        .to_string()
+                        .parse::<i32>()
+                        .map_err(|_| "invalid constant index")?;
+                    if slot < 0 {
+                        return Err("negative array index".into());
+                    }
+                    self.slots
+                        .entry(name.into())
+                        .or_default()
+                        .insert(slot as usize);
+                    if write {
+                        self.single = true;
+                        self.constant_writes.insert(name.into());
+                        self.writes.insert(name.into());
+                    } else if slot == 0 {
+                        self.uniform.insert(name.into());
+                    }
+                    return Ok((format!("v_{name}[{slot}usize]"), ty));
+                }
+            }
         }
         self.indexed.insert(name.to_owned());
         let axes = items(&s.slice);

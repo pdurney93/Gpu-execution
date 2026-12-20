@@ -375,3 +375,23 @@ conserved the signed periodic face fluxes exactly. Both NPF relaxation
 kernels and the initial inlet, correction and repair counter from SFR
 passed on both targets. These test their constituent operations, leaving
 full routing and full Richards solves unverified.
+
+## Nonlinear cell and face calculations
+
+`80617f3` introduced FP64 functions. Subsequent vector forwarding and
+nested reads enabled a periodic 4 by 3 by 2 RichardsWarp sequence with
+72 oriented fluxes. It checks constitutive properties, storage, transfers,
+residual and Jacobian action. The CPU matched exactly and the maximum
+absolute difference on Mesa was 8.88e-16. The paired face contributions
+cancelled within 1e-14. The first Mesa process took over 120 seconds
+including compilation. Tuple projections still duplicate helper work.
+SFR composition and sparse upstream accumulation matched exactly.
+
+A control array can now supply read-only literal slots and receive
+reductions into different slots. A minimum length check precedes dispatch.
+Shared read/accumulate addresses and dynamic writes are rejected. Scalar
+updates of several fixed offsets require a single invocation. Tests of
+the original FloodWarp forcing clock, FV1 source intervals, CFL, combined
+rainfall and infiltration, draining factor, FV2 directional bound and
+trial validation matched exactly on both backends. The input includes
+dry and inactive cells, stage boundaries and a post-storm recession step.

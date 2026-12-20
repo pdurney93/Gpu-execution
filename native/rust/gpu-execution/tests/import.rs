@@ -54,7 +54,22 @@ def forward_members(inputs: Pair, out: wp.array(dtype=wp.float64)):
     emit_value(inputs, out, i)
 "#
 );
+warp_source!(
+    control_update,
+    r#"
+@wp.kernel
+def control_update(x:wp.array(dtype=wp.float64),ctrl:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    wp.atomic_min(ctrl,1,x[i]*ctrl[3])
+    wp.atomic_max(ctrl,2,x[i]*ctrl[0])
+"#
+);
 fn run(d: &Device) -> Result<()> {
+    let forcing = d.upload(&[2., 1., -2., -6.])?;
+    let mut control = d.upload(&[0.5, 12., -0.25, 2.])?;
+    control_update(d, 4, &forcing, &mut control)?;
+    assert_eq!(control.read()?, [0.5, -12., 1., 2.]);
+    assert!(control_update(d, 4, &forcing, &mut d.zeros(3)?).is_err());
     let data = d.upload(&[-2., 3., 4.])?;
     let mut adjusted = d.empty::<f64>(3)?;
     forward_members(d, 3, &data, 0.125, &mut adjusted)?;

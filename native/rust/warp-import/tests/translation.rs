@@ -186,3 +186,16 @@ def unknown(output:wp.array(dtype=wp.float64)):
         .rust
         .contains("mystery"));
 }
+
+#[test]
+fn reject_reduction_aliases() {
+    let src = r#"
+@wp.kernel
+def shared(v:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    wp.atomic_min(v,2,v[2])
+"#;
+    assert!(translate(src, "shared").is_err());
+    assert!(translate(&src.replace("v[2]", "v[i]"), "shared").is_err());
+    assert!(translate(&src.replace("v[2]", "v[3]"), "shared").is_ok());
+}

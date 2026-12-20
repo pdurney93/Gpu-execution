@@ -124,7 +124,8 @@ pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
 
 enum Operand<'a> {
     Scalar(String, Ty, Option<usize>),
-    Array(String, Ty, usize),
+    Vector(Vec<String>, Ty),
+    Array(String, Ty, usize, usize),
     Structure(String, &'a ast::StmtClassDef),
 }
 
@@ -132,8 +133,19 @@ impl Operand<'_> {
     fn matches(&self, annotation: &Expr, alias: Option<Ty>, scope: &Symbols<'_>) -> bool {
         match self {
             Self::Scalar(_, t, _) => dtype(annotation, alias, &scope.types).ok() == Some(*t),
-            Self::Array(_, t, n) => match parameter(annotation, alias, &scope.types) {
-                Ok((ty, ndim)) => ndim == *n && (ty == *t || ty == "generic"),
+            Self::Vector(lanes, t) => match dtype(annotation, alias, &scope.types) {
+                Ok(name) => vector(name) == Some((lanes.len(), *t)),
+                _ => false,
+            },
+            Self::Array(_, t, n, width) => match parameter(annotation, alias, &scope.types) {
+                Ok((ty, ndim)) => {
+                    ndim == *n
+                        && (if *width > 1 {
+                            vector(ty) == Some((*width, *t))
+                        } else {
+                            ty == *t || ty == "generic"
+                        })
+                }
                 _ => false,
             },
             Self::Structure(_, class) => {
@@ -154,8 +166,26 @@ impl<'a> Compiler<'a> {
     fn swap_access(&mut self, other: &mut Self) {
         macro_rules! exchange {($($field:ident),+)=>{$(std::mem::swap(&mut self.$field,&mut other.$field);)+};}
         exchange!(
-            arrays, ranks, vectors, uniform, reductions, indexed, tables, full_grid, linear, axes,
-            writes, neighbours, spans, single, packed, lengths, optional, direct
+            arrays,
+            ranks,
+            vectors,
+            uniform,
+            slots,
+            constant_writes,
+            reductions,
+            indexed,
+            tables,
+            full_grid,
+            linear,
+            axes,
+            writes,
+            neighbours,
+            spans,
+            single,
+            packed,
+            lengths,
+            optional,
+            direct
         );
     }
 
@@ -181,12 +211,24 @@ impl<'a> Compiler<'a> {
         }
         if let Some(key) = self.reference(arg) {
             if let Some(ty) = self.arrays.get(&key) {
-                if self.vectors.contains_key(&key) {
-                    return Err("vector array helper arguments are unsupported".into());
-                }
+                let width = self.vectors.get(&key).copied().unwrap_or(1);
                 let rank = self.ranks[&key];
-                return Ok(Operand::Array(key, ty, rank));
+                return Ok(Operand::Array(key, ty, rank, width));
             }
+        }
+        if let Some(n) = self.width(arg) {
+            let mut lanes = Vec::new();
+            let mut scalar = None;
+            for k in 0..n {
+                let (code, t) = self.project(arg, k, n)?;
+                if let Some(prev) = scalar.replace(t) {
+                    if prev != t {
+                        return Err("helper vectors require matching component types".into());
+                    }
+                }
+                lanes.push(code);
+            }
+            return Ok(Operand::Vector(lanes, scalar.ok_or("empty vector")?));
         }
         let (value, ty) = self.expr(arg)?;
         let mut axis = None;
@@ -289,6 +331,11 @@ impl<'a> Compiler<'a> {
         // Evaluate arguments exactly once, before binding any formal names.
         let mut block = String::new();
         for (i, operand) in inputs.iter().enumerate() {
+            if let Operand::Vector(lanes, _) = operand {
+                for (j, code) in lanes.iter().enumerate() {
+                    block.push_str(&format!("let argument_{i}_{j}={code};\n"));
+                }
+            }
             if let Operand::Scalar(code, _, _) = operand {
                 block.push_str(&format!("let argument_{i}={code};\n"));
             }
@@ -306,6 +353,14 @@ impl<'a> Compiler<'a> {
                         inner.indices[*n] = key.into();
                     }
                     block.push_str(&format!("let v_{key}=argument_{i};\n"));
+                }
+                Operand::Vector(lanes, t) => {
+                    inner.products.insert(key.into(), lanes.len());
+                    for j in 0..lanes.len() {
+                        let lane = values::lane_name(key, j);
+                        block.push_str(&format!("let v_{lane}=argument_{i}_{j};\n"));
+                        inner.locals.insert(lane, *t);
+                    }
                 }
                 Operand::Array(id, ..) => {
                     inner.handles.insert(key.into(), id.clone());
@@ -328,8 +383,25 @@ impl<'a> Compiler<'a> {
         self.swap_access(&mut inner);
         let statements = without_doc(&f.body);
         let (body, ty) = if procedure {
-            let code = inner.statements(statements)?;
-            if code.contains("return;") || f.returns.is_some() {
+            let mut code = if let Some((Stmt::Return(last), prefix)) = statements.split_last() {
+                let mut code = inner.statements(prefix)?;
+                if let Some(value) = &last.value {
+                    if let Some(n) = inner.width(value) {
+                        for i in 0..n {
+                            let (value, _) = inner.project(value, i, n)?;
+                            code.push_str(&format!("let unused_{i}={value};"));
+                        }
+                    } else {
+                        let (value, _) = inner.expr(value)?;
+                        code.push_str(&format!("let unused_value={value};"));
+                    }
+                }
+                code
+            } else {
+                inner.statements(statements)?
+            };
+            code.push('\n');
+            if code.contains("return;") && !self.tail_call || f.returns.is_some() {
                 return Err("procedure requires fallthrough without a return value".into());
             }
             (code, "void")
@@ -392,10 +464,7 @@ impl<'a> Compiler<'a> {
                     };
                     return Ok((format!("{code}{result}"), ty));
                 }
-                Stmt::Assign(a)
-                    if a.targets.len() == 1
-                        && matches!(a.targets[0], Expr::Name(_) | Expr::Tuple(_)) =>
-                {
+                Stmt::Assign(a) if a.targets.len() == 1 => {
                     code.push_str(&self.assign(&a.targets[0], &a.value, None)?);
                 }
                 Stmt::AugAssign(a) if ident(&a.target).is_some() => {

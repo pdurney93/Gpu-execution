@@ -301,6 +301,9 @@ struct Compiler<'a> {
     symbols: Option<&'a Symbols<'a>>,
     depth: u8,
     pure: bool,
+    tail_call: bool,
+    slots: HashMap<String, std::collections::BTreeSet<usize>>,
+    constant_writes: HashSet<String>,
     lines: Option<&'a SourceLines>,
     alias: Option<Ty>,
     line: usize,
@@ -484,6 +487,7 @@ impl Compiler<'_> {
             body.push_str(&alias);
             stmts = &stmts[2..];
         }
+        self.tail_call = matches!(stmts, [Stmt::Expr(_)]);
         let code = match self.tiled(stmts)? {
             Some(tiled) => tiled,
             None => self.statements(stmts)?,
@@ -507,10 +511,37 @@ impl Compiler<'_> {
             arg.writable = self.writes.contains(&arg.name);
             let reduction = self.reductions.contains_key(&arg.name);
             arg.uniform = self.uniform.contains(&arg.name);
-            if reduction && (arg.uniform || self.indexed.contains(&arg.name)) {
-                return Err(
-                    "a reduction target cannot be read or indexed in the same kernel".into(),
-                );
+            let slots = self.slots.get(&arg.name);
+            let required = slots
+                .and_then(std::collections::BTreeSet::last)
+                .copied()
+                .unwrap_or(0)
+                + 1;
+            if reduction {
+                if self.constant_writes.contains(&arg.name) || self.indexed.contains(&arg.name) {
+                    return Err(
+                        "reduction targets cannot also have ordinary writes or dynamic indexing"
+                            .into(),
+                    );
+                }
+                if let Some(offsets) = slots {
+                    for n in offsets {
+                        if self.reductions[&arg.name].contains_key(n) {
+                            return Err(
+                                "a reduction target cannot be read at its accumulation index"
+                                    .into(),
+                            );
+                        }
+                    }
+                }
+                arg.uniform = false;
+            } else if slots.is_some()
+                && (required > 1 || arg.writable || self.indexed.contains(&arg.name))
+            {
+                arg.uniform = false;
+                if self.indexed.contains(&arg.name) || required > 1 {
+                    self.neighbours.insert(arg.name.clone());
+                }
             }
             // One invocation can safely update a scalar it has just read.
             if self.single && arg.writable && !reduction {
@@ -523,7 +554,7 @@ impl Compiler<'_> {
             if arg.uniform && (self.indexed.contains(&arg.name) || arg.writable) {
                 return Err("a control array cannot also be indexed by thread".into());
             }
-            if arg.writable && self.neighbours.contains(&arg.name) {
+            if arg.writable && !self.single && self.neighbours.contains(&arg.name) {
                 return Err("in-place neighbour reads are not race-free".into());
             }
             let ty = match (arg.array, arg.writable) {
@@ -641,11 +672,22 @@ impl Compiler<'_> {
                 arg.layout = Layout::Shaped { rank: 1 };
             }
             if let Some(channels) = self.reductions.get(&arg.name) {
+                if slots.is_some() {
+                    signature.push(format!(
+                        "#[minimum({required})] #[independent(1)] v_{}: &[{}]",
+                        arg.name, arg.ty
+                    ));
+                }
                 for slot in channels.keys() {
                     signature.push(format!("v___gpu_acc_{slot}_{}:{ty}", arg.name));
                 }
             } else {
-                signature.push(format!("{uniform}v_{}: {ty}", arg.name));
+                let prefix = if slots.is_some() && required > 1 {
+                    format!("#[minimum({required})] ")
+                } else {
+                    String::new()
+                };
+                signature.push(format!("{prefix}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
         }
