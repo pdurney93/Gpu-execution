@@ -2521,3 +2521,7 @@ option. Preserve it through precision specialization and alias variants.
 Trace every launch from these modules and reject it from production
 evidence. Thirty translation tests, six evidence and publication tests
 and two CPU fusion tests passed. The CLI rejected a Vulkan request.
+
+The first CPU diagnostic wrapper omitted the Canterbury boundary-policy
+argument. Pass the output directory before sea_precedence for this driver.
+The corrected run reproduced all 70 cycles, heads, residual and budget.

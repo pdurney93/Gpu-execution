@@ -43,13 +43,13 @@ run_control() {
     shift 2
     [[ -f "$input/$name.npz" ]] || return 0
     cp -- "$input/$name.npz" "$out/" || return 1
-    "$WARP_TEST_PYTHON" -B "$root/native/tests/$script" cpu "$@" "$out" || return 1
+    "$WARP_TEST_PYTHON" -B "$root/native/tests/$script" cpu "$@" || return 1
     jq -e '.validated and .device=="cpu" and (.trace|length>0) and
         all(.trace[]; .cpu_reference_sums and .execution_mode!="ordered")' "$name-cpu.json" >/dev/null
 }
 failed=0
-run_control confined-pcg-400x250 groundwater_scale.py 400 250 || failed=1
-run_control canterbury-100m-sea_precedence canterbury.py || failed=1
-run_control confined-pcg-1000x1000 groundwater_scale.py 1000 1000 || failed=1
+run_control confined-pcg-400x250 groundwater_scale.py 400 250 "$out" || failed=1
+run_control canterbury-100m-sea_precedence canterbury.py "$out" sea_precedence || failed=1
+run_control confined-pcg-1000x1000 groundwater_scale.py 1000 1000 "$out" || failed=1
 "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$out" > "$out/control-times.json"
 exit "$failed"
