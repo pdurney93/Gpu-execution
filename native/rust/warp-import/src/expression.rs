@@ -1287,6 +1287,18 @@ impl Compiler<'_> {
         self.loop_ranges.remove(index);
         self.grid_ranges.remove(index);
         self.fixed.remove(index);
+        // A positive literal trip count guarantees execution of the first
+        // assignment, even if later statements break or continue.
+        let mut previous = previous;
+        if let ([limit], Some(Stmt::Assign(first))) = (range.args.as_slice(), f.body.first()) {
+            if symbols::integer(limit).is_some_and(|n| n > 0) && first.targets.len() == 1 {
+                if let Some(id) = ident(&first.targets[0]) {
+                    if let Some(&ty @ ("f32" | "f64")) = self.locals.get(id) {
+                        previous.insert(id.to_owned(), ty);
+                    }
+                }
+            }
+        }
         self.locals = previous;
         self.iterators.remove(index);
         if let Some(step) = step {

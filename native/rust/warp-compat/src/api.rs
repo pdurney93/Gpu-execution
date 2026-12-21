@@ -675,6 +675,19 @@ fn get_devices() -> PyResult<Vec<DeviceInfo>> {
     }
     Ok(devices)
 }
+#[pyfunction]
+fn quat_rpy(roll: f32, pitch: f32, yaw: f32) -> (f32, f32, f32, f32) {
+    let (sr, cr) = (roll * 0.5).sin_cos();
+    let (sp, cp) = (pitch * 0.5).sin_cos();
+    let (sy, cy) = (yaw * 0.5).sin_cos();
+    (
+        cy * sr * cp - sy * cr * sp,
+        cy * cr * sp + sy * sr * cp,
+        sy * cr * cp - cy * sr * sp,
+        cy * cr * cp + sy * sr * sp,
+    )
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
     m.add("bool", np.getattr("bool_")?)?;
@@ -713,6 +726,10 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
                 },
             )?;
         }
+    }
+    m.add_function(wrap_pyfunction!(quat_rpy, m)?)?;
+    for alias in ["quat", "quatf"] {
+        m.add(alias, m.getattr("vec4f")?)?;
     }
     let types = PyModule::new(m.py(), "types")?;
     types.add_function(wrap_pyfunction!(type_size_in_bytes, &types)?)?;

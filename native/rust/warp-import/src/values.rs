@@ -179,7 +179,12 @@ fn returned_width(
             }
             returned_width(scope, f, &op.right, depth + 1)
         }
-        Expr::Call(c) if matches!(warp(&c.func), Some("cw_mul" | "cw_div" | "lerp")) => {
+        Expr::Call(c)
+            if matches!(
+                warp(&c.func),
+                Some("cw_mul" | "cw_div" | "lerp" | "normalize")
+            ) =>
+        {
             returned_width(scope, f, c.args.first()?, depth + 1)
         }
         _ => result_width(scope, value, depth),
@@ -295,7 +300,10 @@ impl Compiler<'_> {
             return self.products.get(id).copied();
         }
         if let Expr::Call(c) = e {
-            if matches!(warp(&c.func), Some("cw_mul" | "cw_div" | "lerp")) {
+            if matches!(
+                warp(&c.func),
+                Some("cw_mul" | "cw_div" | "lerp" | "normalize")
+            ) {
                 return self.width(c.args.first()?);
             }
         }
@@ -407,7 +415,7 @@ impl Compiler<'_> {
             Expr::Call(c) => {
                 if matches!(
                     warp(&c.func),
-                    Some("cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
+                    Some("normalize" | "cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
                 ) {
                     let prior = self.pure;
                     self.pure = true;
@@ -668,7 +676,7 @@ impl Compiler<'_> {
         if let Expr::Call(call) = value {
             if matches!(
                 warp(&call.func),
-                Some("cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
+                Some("normalize" | "cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
             ) {
                 let (code, ty) = self.vector_builtin(call, count)?;
                 return Ok((code, vec![Field::scalar(ty); count]));
@@ -741,6 +749,22 @@ impl Compiler<'_> {
             return Err("expected positional vector operands".into());
         }
         match (warp(&call.func), call.args.as_slice(), count) {
+            (Some("normalize"), [v], 2..=4) if self.width(v) == Some(count) => {
+                let (mut code, types) = self.bind_product(v, count)?;
+                let ty = types[0];
+                if !matches!(ty, "f32" | "f64") || types.iter().any(|&t| t != ty) {
+                    return Err("normalize requires a floating point vector".into());
+                }
+                let squares = (0..count)
+                    .map(|i| format!("__gpu_tuple_{i}*__gpu_tuple_{i}"))
+                    .collect::<Vec<_>>()
+                    .join("+");
+                code.push_str(&format!("let norm=({squares}).sqrt();"));
+                for i in 0..count {
+                    code.push_str(&format!("let mut unit_{i}=0{ty};if norm>0{ty}{{unit_{i}=__gpu_tuple_{i}/norm;}}let __gpu_tuple_{i}=unit_{i};"));
+                }
+                Ok((code, ty))
+            }
             (Some("cross"), _, 3) => self.cross_product(call, count),
             (Some("quat_rpy"), [roll, pitch, yaw], 4) => {
                 let mut code = String::new();

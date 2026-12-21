@@ -959,3 +959,23 @@ def update(rows:wp.array(dtype=int), parent:wp.array(dtype=int), src:wp.array(dt
         assert!(translate(&invalid, "update").is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn require_a_nonempty_loop_for_an_escaping_float() {
+    let src = r#"
+@wp.kernel
+def march(x:wp.array[wp.vec3], out:wp.array[float], n:int):
+    i = wp.tid()
+    for j in range(2):
+        d = wp.normalize(x[i]).x
+    out[i] = d
+"#;
+    translate(src, "march").unwrap();
+    for bound in ["0", "-1", "n"] {
+        assert!(translate(
+            &src.replace("range(2)", &format!("range({bound})")),
+            "march"
+        )
+        .is_err());
+    }
+}
