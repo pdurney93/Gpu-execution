@@ -16,7 +16,46 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
+const USAGE:&str="warp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
+
+/// List the files the Python bootstrap must fingerprint. Use the compiler's
+/// resolver rather than executing Python or guessing dependencies by filename.
+fn inputs(roots: &[String]) -> Result<()> {
+    let precision = env::var("WARP_FLOAT").ok();
+    let mut files = std::collections::BTreeSet::new();
+    let mut has_kernels = false;
+    for root in roots {
+        let root = Path::new(root)
+            .canonicalize()
+            .map_err(|e| format!("{root}: {e}"))?;
+        for path in sources(&root)? {
+            let source =
+                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let audit = audit_path(&path, &source, precision.as_deref())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            has_kernels |= !audit.findings.is_empty() || !audit.overloads.is_empty();
+            files.insert(path);
+            for dep in audit.dependencies {
+                files.insert(dep.path);
+            }
+        }
+    }
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .ok_or("cannot locate platform workspace")?;
+    println!(
+        "{}",
+        serde_json::json!({
+            "schema": 1,
+            "workspace": workspace,
+            "engine": warp_import::ENGINE_REVISION,
+            "sources": files,
+            "has_kernels": has_kernels,
+        })
+    );
+    Ok(())
+}
 
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
@@ -163,19 +202,19 @@ fn extension_lock(manifest: &Path) -> Result<fs::File> {
     output::lock_extension(target).map_err(|e| format!("locking extension build directory: {e}"))
 }
 
-fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
+fn build(root: Option<&Path>, out: &Path, args: &[String]) -> Result<()> {
     let mut feature = None;
     let mut release = false;
     let mut reference_sums = false;
     let mut strict = false;
-    let mut paths = vec![root.to_path_buf()];
+    let mut paths: Vec<_> = root.into_iter().map(Path::to_path_buf).collect();
     let mut parts = args.iter();
     while let Some(arg) = parts.next() {
         match arg.as_str() {
             "--release" => release = true,
             "--cpu-reference-sums" => reference_sums = true,
             "--strict" => strict = true,
-            "--also" => paths.push(parts.next().ok_or(USAGE)?.into()),
+            "--also" if root.is_some() => paths.push(parts.next().ok_or(USAGE)?.into()),
             other if feature.is_none() => feature = Some(other),
             _ => return Err(USAGE.into()),
         }
@@ -211,8 +250,12 @@ fn build(root: &Path, out: &Path, args: &[String]) -> Result<()> {
     if release {
         command.arg("--release");
     }
+    if root.is_some() {
+        command.env("WARP_SOURCES", source);
+    } else {
+        command.env_remove("WARP_SOURCES");
+    }
     let output = command
-        .env("WARP_SOURCES", source)
         .env(
             "WARP_CPU_REFERENCE_SUMS",
             if reference_sums { "1" } else { "0" },
@@ -252,6 +295,8 @@ fn main() -> Result<()> {
         return Err(USAGE.into());
     };
     match (cmd.as_str(), tail) {
+        ("inputs", paths) => inputs(paths),
+        ("host", [out, args @ ..]) => build(None, Path::new(out), args),
         ("evidence", [input, out, runs @ ..]) if !runs.is_empty() => {
             evidence::run(Path::new(input), Path::new(out), runs)
         }
@@ -281,7 +326,7 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
-        ("build", [root, out, args @ ..]) => build(Path::new(root), Path::new(out), args),
+        ("build", [root, out, args @ ..]) => build(Some(Path::new(root)), Path::new(out), args),
         ("--help" | "-h", []) => {
             println!("{USAGE}");
             Ok(())

@@ -38,6 +38,24 @@ cargo run --locked -p gpu-execution --features vulkan --example affine -- vulkan
 
 ## Python
 
+For automatic compilation and persistent caching, use the optional
+Python loader described in `platform/python/README.md` from the workspace root.
+
+```sh
+cargo build --locked -p warp-import
+export GPU_EXECUTION_IMPORTER="$PWD/target/debug/warp-import"
+python3 -m venv .venv-gpu
+. .venv-gpu/bin/activate
+python -m pip install ./platform/python
+python platform/affine.py cpu
+```
+
+Set `GPU_EXECUTION_DEVICE` before import to choose a Vulkan backend.
+For multi-file projects set `GPU_EXECUTION_SOURCES` to your kernels directory.
+Keep the Rust workspace available.
+
+### Build the extension explicitly
+
 Use a separate CPython 3.10+ environment with NumPy. Keep NVIDIA Warp
 in its own environment. These POSIX commands enable the compiled extension
 for a single process. The example checks the implementation and all four

@@ -8,6 +8,8 @@ fn main() {}
 #[cfg(feature = "python")]
 fn main() {
     use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
+    // Content changes can retain the same timestamps after a source restore.
+    println!("cargo:rerun-if-env-changed=GPU_EXECUTION_BUILD_KEY");
     println!("cargo:rerun-if-env-changed=WARP_SOURCES");
     println!("cargo:rerun-if-env-changed=WARP_CPU_REFERENCE_SUMS");
     println!("cargo:rustc-check-cfg=cfg(cpu_reference_sums)");

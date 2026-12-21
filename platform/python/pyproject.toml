@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-execution-warp"
+version = "0.1.0"
+description = "Opt-in Python loader for the Rust GPU Execution Warp bridge"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23"]
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+readme = "README.md"
+
+[tool.setuptools]
+py-modules = ["warp"]
