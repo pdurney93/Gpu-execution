@@ -435,25 +435,30 @@ macro_rules! evaluator {
 }
 pub(super) mod cpu {
     use execution_ir::op;
-    use std::cell::Cell;
-    pub(in crate::checked) struct Atomic<T>(pub Cell<T>);
-    impl Atomic<i32> {
-        pub fn load(&self) -> i32 {
-            self.0.get()
-        }
-        fn fetch_max(&self, v: i32) -> i32 {
-            let prior = self.load();
-            self.0.set(prior.max(v));
+    // The CPU evaluates one worker at a time and holds the exclusive
+    // lease on the tag bank for the whole launch. Use that storage
+    // directly, retaining device fetch semantics and the prior value.
+    pub(in crate::checked) type Atomic<T> = T;
+
+    trait Fetch {
+        fn fetch_max(&mut self, value: i32) -> i32;
+        fn fetch_or(&mut self, value: i32) -> i32;
+        fn fetch_add(&mut self, value: i32) -> i32;
+    }
+    impl Fetch for i32 {
+        fn fetch_max(&mut self, value: i32) -> i32 {
+            let prior = *self;
+            *self = prior.max(value);
             prior
         }
-        fn fetch_or(&self, v: i32) -> i32 {
-            let prior = self.load();
-            self.0.set(prior | v);
+        fn fetch_or(&mut self, value: i32) -> i32 {
+            let prior = *self;
+            *self |= value;
             prior
         }
-        fn fetch_add(&self, v: i32) -> i32 {
-            let prior = self.load();
-            self.0.set(prior.wrapping_add(v));
+        fn fetch_add(&mut self, value: i32) -> i32 {
+            let prior = *self;
+            *self = prior.wrapping_add(value);
             prior
         }
     }

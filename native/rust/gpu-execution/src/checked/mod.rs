@@ -308,10 +308,6 @@ impl Job<'_> {
         if self.device.accelerator().is_some() {
             return self.run_device(_extended);
         }
-        let mut tags = Vec::with_capacity(self.tags.len());
-        for &v in self.tags.host() {
-            tags.push(machine::cpu::Atomic(std::cell::Cell::new(v)));
-        }
         for worker in 0..self.total {
             if worker != 0 {
                 self.registers.host_mut().fill(0.0);
@@ -324,7 +320,7 @@ impl Job<'_> {
                     table: self.table,
                     input: self.input.host(),
                     staged: self.staged.host_mut(),
-                    tags: &mut tags,
+                    tags: self.tags.host_mut(),
                     packet: self.packet,
                     queued: 0,
                     remaining: execution_ir::QUANTUM,
@@ -334,7 +330,7 @@ impl Job<'_> {
                     None => state.interpret(self.registers.host_mut()),
                 };
                 if self.packet != 0 && status <= 1 {
-                    self.flush_lane(0, &tags);
+                    self.flush_lane(0);
                 }
                 if status != 1 {
                     break;
@@ -343,9 +339,6 @@ impl Job<'_> {
             if status != 0 {
                 return Err(failed(status));
             }
-        }
-        for (dst, tag) in self.tags.host_mut().iter_mut().zip(&tags) {
-            *dst = tag.load();
         }
         self.device.submitted();
         Ok(())

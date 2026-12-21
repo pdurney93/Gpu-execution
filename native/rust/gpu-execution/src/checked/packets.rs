@@ -3,9 +3,10 @@
 //! Workers record bounded packets. A second dispatch owns each destination
 //! exclusively. Large packets use the stable scatter index and a 32-way
 //! segmented tree, so a hot destination does not serialize the launch.
-use super::{machine::cpu::Atomic, Job};
+use super::Job;
 impl Job<'_> {
-    pub(super) fn flush_lane(&mut self, lane: usize, tags: &[Atomic<i32>]) {
+    pub(super) fn flush_lane(&mut self, lane: usize) {
+        let tags = self.tags.host();
         let regs = self.registers.host();
         let staged = self.staged.host_mut();
         for slot in 0..regs[self.packet + lane] as usize {
@@ -13,7 +14,7 @@ impl Job<'_> {
             let dest = regs[base] as usize;
             let v = regs[base + self.active];
             let acc = &mut staged[dest];
-            *acc = match tags[dest].load() {
+            *acc = match tags[dest] {
                 execution_ir::MINIMUM => acc.min(v),
                 execution_ir::MAXIMUM => acc.max(v),
                 _ => *acc + v,

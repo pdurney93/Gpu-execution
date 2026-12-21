@@ -2831,3 +2831,12 @@ difference was 8.33e-17 and all water residuals were zero. Mesa reported
 2,485 dispatches, 511 waits, 618 allocations and 1,024,838,392 peak
 logical bytes. Each individual array and the total mutable region must
 still fit a binding. Whole arrays are placed in argument order.
+
+### Reuse the CPU tag lease
+
+The serial CPU worker now operates directly on its exclusively borrowed
+tag storage. Fetch operations preserve prior values, overflow and conflict
+semantics. This removes the auxiliary vector and two full traversals.
+At one million cells peak host RSS fell from 1,581,128 to 1,549,244 KiB.
+Estimated Rust CPU time was 7.135 s with exact Warp agreement. Device
+tag operations are unchanged. Both checked execution suites passed.
