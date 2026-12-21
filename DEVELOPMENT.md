@@ -4026,3 +4026,71 @@ Converted before mirror retirement 176.524 / 149.275 / 27.244,
 b5cd19b 105.909 / 100.730 / 5.179, grouped 103.870 / 98.884 /
 4.986. Same 1,171 steps, all five field errors zero and maximum
 absolute interval water residual 4.25e-11 m³ or less.
+
+### Handoff after 255bc1d
+
+Paused by request. Start was 74e849b2e14c390bb867aa56ebafdbaf4e7eb4b7.
+Resume directly on main. The last verified implementation is
+255bc1d721d869f729510beb3a10035f3f4437a7. Read the production qualification
+section above before running more controls. Check upstream dev changes
+against these inputs and keep the original translation corpus.
+
+| Upstream | Tested revision |
+|---|---|
+| pdurney93/DarcyWarp, performance | 56359d689cfb3d30b9c66357e9f8bade69c1c899 |
+| Lincoln-Environmental/DarcyWarp, translation | 10ce6aef75b41f269d7f4dff00efab61d30a47b2 |
+| Lincoln-Environmental/RichardsWarp | c33641ce4f9fc1166476f0b906fe3c7b56762791 |
+| Lincoln-Environmental/floodwarp | 702f1b1e577822534adecbacc3862561b2f753ef |
+| Lincoln-Environmental/SHANZ | 45a41d0f4faad6367f81224555ad6398aaac9c81 |
+
+Latest converted Richards CPU controls used the Vulkan-enabled release
+bridge on CPU, single worker, synchronized profiling. Slope 103,680
+cells 6.541 wall / 6.540 CPU / .001 wait s. Slope 1,024,000 cells
+84.398 / 84.204 / .194 s. All head, table and flux errors zero, same
+iterations as Warp CPU. The 164 interior gathers alone took 21.739 s.
+Packed relax took 9.82 s, evaluate_sides 8.52 s and select_boundary
+3.22 s. The latter used checked Rust blocks.
+
+#### Next session
+
+The separate Production-results archive holds timings, raw JSON and
+three unmerged experiments under experiments/. Use git apply --check
+on one patch at a time. The following commands assume the paths and
+two Python interpreters documented in native/docs/benchmark.md.
+
+1. Start with integer-lanes.patch. Keep the selector in integer registers
+   only when proven. Preserve the floating path for mixed vectors. Four
+   unit checks passed. On the actual fifth sloping tangent, 114 isolated
+   row calls fell from .751 to .331 s with bitwise matching fluxes.
+   The full extension check and solver comparison were interrupted.
+   Run the checked importer suite, then compare complete packed solves
+   with the same build features, initial states, algorithm and affinity.
+2. Separately test nested-queues.patch. It scales the per-pass watchdog
+   by program length and targets long storage-bounded loops. The code
+   generation test passed. Verify select_boundary actually commits the
+   sparse route and exercises rollback. Keep only a measured improvement.
+3. wide-vulkan.patch is experimental. The first discarded design crashed
+   Mesa during dispatch. Its replacement uses sticky errors and checked
+   indexing. Six shader tests passed on llvmpipe. The full production
+   build was interrupted. Test in isolation, then compare wide against
+   large on the same warmed slope. Inspect seed_action and finish_sides,
+   retries, extra fences, compilation time and all physical diagnostics.
+   Keep this off by default. The shipped controls remain 0, 1, large, auto.
+4. The Orton Bradley Warp run stopped after 82,800 simulated seconds.
+   Only 43,500 s has a saved restart. Reuse that checkpoint and verify
+   the saved 44,100 s fields before advancing to 87,300–87,900 s.
+   The peak and full storm remain unverified. Keep the mixed-power
+   Hancock failure separate from the passing FP64 cases.
+
+```sh
+DW_TEST_DEVICE=cpu cargo test --locked -p warp-import --test checked -- --include-ignored
+WARP_PROFILE=1 native/tests/richards-packed.sh cpu slope million flat seasonal pumping
+DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution --features vulkan --lib shader::structured -- --include-ignored
+GPU_EXECUTION_STRUCTURED_SHADER=large WARP_RICHARDS_WARMUP=1 WARP_PROFILE=1 native/tests/richards-packed.sh vulkan-software slope
+```
+
+On physical hardware run native/tests/accept-vulkan.sh vulkan:0
+--calibrate --production --large with the verified adapter index.
+There were no physical GPUs here. No physical vendor or CUDA/ROCm
+performance claim. Solver times exclude setup. Runnable delays
+overlap across threads and machine-wide steal is diagnostic.
