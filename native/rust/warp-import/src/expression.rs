@@ -908,6 +908,52 @@ impl Compiler<'_> {
                     }
                 }
                 match (warp(&c.func), c.args.as_slice()) {
+                    (Some("rand_init"), [seed] | [seed, _]) => {
+                        let (seed, ty) = self.expr(seed)?;
+                        if ty != "i32" {
+                            return Err("rand_init expects an int32 seed".into());
+                        }
+                        if let Some(offset) = c.args.get(1) {
+                            let (offset, ty) = self.expr(offset)?;
+                            if ty != "i32" {
+                                return Err("rand_init expects an int32 offset".into());
+                            }
+                            Ok((
+                                format!(
+                                    "::gpu_execution::noise::rand_init_offset({seed}, {offset})"
+                                ),
+                                "u32",
+                            ))
+                        } else {
+                            Ok((format!("::gpu_execution::noise::rand_init({seed})"), "u32"))
+                        }
+                    }
+                    (Some("noise"), [state, position]) => {
+                        let (state, ty) = self.expr(state)?;
+                        if ty != "u32" {
+                            return Err("noise requires a uint32 state".into());
+                        }
+                        match self.width(position) {
+                            Some(2) => {
+                                let (bindings, types) = self.bind_product(position, 2)?;
+                                if types != ["f32", "f32"] {
+                                    return Err("noise requires FP32 components".into());
+                                }
+                                Ok((format!("{{let __gpu_state={state};{bindings} ::gpu_execution::noise::noise2(__gpu_state, __gpu_tuple_0, __gpu_tuple_1)}}"), "f32"))
+                            }
+                            None => {
+                                let (x, ty) = self.expr(position)?;
+                                if ty != "f32" {
+                                    return Err("noise requires an FP32 coordinate".into());
+                                }
+                                Ok((
+                                    format!("::gpu_execution::noise::noise1({state}, {x})"),
+                                    "f32",
+                                ))
+                            }
+                            _ => Err("noise supports float32 and vec2f coordinates".into()),
+                        }
+                    }
                     (Some(selector @ ("where" | "select")), [test, a, b]) => {
                         let (cond, ct) = self.expr(test)?;
                         let (x, t) = self.expr(a)?;

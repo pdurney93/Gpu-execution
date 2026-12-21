@@ -22,6 +22,7 @@ pub mod checked;
 mod grouping;
 pub use grouping::GroupedRows;
 pub mod math;
+pub mod noise;
 mod memory;
 #[doc(hidden)]
 pub mod point;

@@ -146,3 +146,20 @@ typed resident buffers, inlines clamped stencil reads, updates interleaved
 vertices and emits field snapshots in place of USD output. The original
 Python file and the separately installed reference binaries are test
 inputs and are not included in this distribution.
+
+## NVIDIA Warp seed generation and noise
+
+[noise.rs](rust/gpu-execution/src/noise.rs) adapts the forward PCG
+initializer, floating-point samples, one- and two-dimensional lattice
+gradients and interpolation from NVIDIA Warp 1.17.0
+[warp/native/rand.h](https://github.com/NVIDIA/warp/blob/f4c57f26f1e3936a89afd283e39fcabf6d548dc7/warp/native/rand.h)
+and [warp/native/noise.h](https://github.com/NVIDIA/warp/blob/f4c57f26f1e3936a89afd283e39fcabf6d548dc7/warp/native/noise.h).
+Both files carry the [Apache-2.0](third_party_licenses/NVIDIA-Warp-Apache-2.0.txt)
+licence, Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights
+reserved. The AGPL-3.0-only Rust port uses wrapping integer operations,
+scalar coordinates and a shared Rust/CubeCL implementation. It includes
+no CUDA headers or libraries.
+
+The PCG reference cited upstream is Mark Jarzynski and Marc Olano,
+“Hash Functions for GPU Rendering,” Journal of Computer Graphics
+Techniques, vol. 9, no. 3, 20–38, 2020.
