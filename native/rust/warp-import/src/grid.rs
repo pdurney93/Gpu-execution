@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Axis {
     Worker(usize),
+    Next { axis: usize, excluded: usize },
     Shifted(usize),
     Small(usize),
     Remainder(String),
@@ -25,6 +26,12 @@ impl Axis {
             }
             Self::Shifted(start) => format!("__gpu_shape[0]+{start}usize"),
             Self::Small(n) => format!("{n}usize"),
+            // The guard excludes exactly one coordinate. Only when
+            // it is the last worker does +1 need no additional record.
+            Self::Next { axis, excluded } => {
+                let stop = excluded + 1;
+                format!("(__gpu_shape[{axis}]+usize::from(__gpu_shape[{axis}]!={stop}usize))")
+            }
             Self::Worker(i) => format!("__gpu_shape[{i}]"),
             Self::Fixed(n) => format!("{n}usize"),
             Self::Input(id) => format!("v_{id} as usize"),
@@ -131,6 +138,49 @@ impl Compiler<'_> {
         }
         false
     }
+    // Only accept a dominating kernel-level "if i == K: return".
+    // Distinct launch sizes are checked at binding time. This fact
+    // cannot justify writing a neighbour or aliasing an output.
+    pub(super) fn note_excluded_index(&mut self, test: &Expr) {
+        let Expr::Compare(c) = test else { return };
+        let ([ast::CmpOp::Eq], [rhs]) = (c.ops.as_slice(), c.comparators.as_slice()) else {
+            return;
+        };
+        let Some(name) = ident(&c.left) else { return };
+        let Some(axis) = self.indices.iter().position(|s| s == name) else {
+            return;
+        };
+        let excluded = match rhs {
+            Expr::BinOp(op) if op.op == ast::Operator::Sub => {
+                let Some(end) = self.constant_index(&op.left) else {
+                    return;
+                };
+                let Some(delta) = self.constant_index(&op.right) else {
+                    return;
+                };
+                end.checked_sub(delta)
+            }
+            _ => self.constant_index(rhs),
+        };
+        if let Some(k) = excluded {
+            self.excluded_indices.insert(axis, k);
+        }
+    }
+
+    fn neighbour_axis(&self, e: &Expr) -> Option<Axis> {
+        if self.depth != 0 || self.expanded {
+            return None;
+        }
+        let Expr::BinOp(op) = e else { return None };
+        if op.op != ast::Operator::Add || self.constant_index(&op.right)? != 1 {
+            return None;
+        }
+        let name = ident(&op.left)?;
+        let axis = self.indices.iter().position(|s| s == name)?;
+        let excluded = *self.excluded_indices.get(&axis)?;
+        Some(Axis::Next { axis, excluded })
+    }
+
     fn grid_axis(&self, e: &Expr) -> Option<Axis> {
         if let Some(key) = ident(e) {
             for (axis, name) in self.indices.iter().enumerate() {
@@ -166,6 +216,7 @@ impl Compiler<'_> {
         for (axis, e) in axes.iter().enumerate() {
             let bound = self
                 .grid_axis(e)
+                .or_else(|| self.neighbour_axis(e))
                 .ok_or("expected a launch axis or bounded record coordinate")?;
             let (value, t) = self.expr(e)?;
             if t != "i32" {
@@ -211,6 +262,9 @@ impl Compiler<'_> {
                     }
                 }
                 match bound {
+                    Axis::Next { .. } if self.writes.contains(name) => {
+                        return Err("neighbour reads require immutable grid storage".into());
+                    }
                     Axis::Small(_) => {
                         checks.push_str(&format!("#[worker_limit({})] ", finite::DOMAIN))
                     }

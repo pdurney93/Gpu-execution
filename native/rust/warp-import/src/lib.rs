@@ -755,6 +755,7 @@ struct Compiler<'a> {
     vectors: HashMap<String, usize>,
     grids: HashMap<String, grid::Grid>,
     grid_ranges: HashMap<String, grid::Axis>,
+    excluded_indices: HashMap<usize, usize>,
     full_grid: HashSet<String>,
     linear: HashSet<String>,
     flat: HashMap<String, String>,
@@ -1216,6 +1217,7 @@ impl Compiler<'_> {
             }
             prelude_exit = true;
             prelude.push_str(&self.statements(&stmts[..1])?);
+            self.note_excluded_index(&guard.test);
             stmts = &stmts[1..];
         }
         // A CPU worker can observe mutable controls before the range. Expand
