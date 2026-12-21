@@ -12,6 +12,7 @@ pub(super) struct Ranges {
     guards: HashMap<String, Option<String>>,
     // Reads left without a corresponding guarded addressing proof.
     unproven: HashMap<String, usize>,
+    non_prefix: HashMap<String, usize>,
     links: BTreeSet<(String, String, String)>,
     flat_records: BTreeSet<(String, String, String)>,
 }
@@ -21,12 +22,23 @@ impl Ranges {
         self.guards.contains_key(name)
     }
 
+    pub(super) fn only_prefix(&self, name: &str) -> bool {
+        self.non_prefix.get(name) == Some(&0)
+    }
+
+    pub(super) fn prefix_read(&mut self, name: &str) -> Result<()> {
+        let count = self.non_prefix.get_mut(name).ok_or("missing prefix read")?;
+        *count = count.checked_sub(1).ok_or("duplicate prefix proof")?;
+        Ok(())
+    }
+
     pub(super) fn prove_mapping(&mut self, name: &str) -> Result<()> {
         let count = self.unproven.get_mut(name).ok_or("missing guarded read")?;
         *count = count.checked_sub(1).ok_or("duplicate guarded read proof")?;
         Ok(())
     }
     pub(super) fn read(&mut self, name: &str, guard: &Option<String>) {
+        *self.non_prefix.entry(name.into()).or_default() += 1;
         *self.unproven.entry(name.into()).or_default() += 1;
         let prior = self.guards.entry(name.to_owned()).or_insert(guard.clone());
         if *prior != *guard {

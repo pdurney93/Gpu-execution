@@ -3000,3 +3000,12 @@ Extended bridge evidence with the actual execution path, single-worker
 counts and optional synchronized timings. Checked Rust blocks can still
 resume the interpreter. Seven importer tests and the isolated CPU and
 software Vulkan release bridge checks passed, including rollback.
+
+Packed GMRES exposed a binding error. A shared coefficient vector with
+17 elements was required to cover all 103,680 workers. For read-only
+scalar arrays indexed exclusively by unmodified zero-based range
+iterators, validate the scalar bound independently. Mixed access retains
+launch coverage. All 31 translation checks passed. Both release bridges
+completed a 17-worker projection on two coefficients and rejected a
+negative or oversized span with unchanged output. A separate terrain
+setup failure in the checked donor search remains open.

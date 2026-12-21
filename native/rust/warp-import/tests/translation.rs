@@ -29,6 +29,33 @@ def adjust(buf: wp.array(dtype=wp.float64)):
 "#;
 
 #[test]
+fn shared_range_input_needs_no_per_worker_extent_only_when_proven() {
+    let code = r#"
+@wp.kernel
+def prefix(a: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    total = wp.float64(0.)
+    for j in range(count):
+        total += a[j]
+    out[i] = total
+"#;
+    let kernel = translate(code, "prefix").unwrap();
+    assert!(kernel.rust.contains("#[range_input(v_count)]"));
+    assert_eq!(
+        kernel.arguments[0].layout,
+        warp_import::Layout::Shaped { rank: 1 }
+    );
+    for mixed in [
+        code.replace("wp.float64(0.)", "a[i]"),
+        code.replace("wp.float64(0.)", "a[2]"),
+        code.replace("range(count)", "range(i, count)"),
+    ] {
+        let kernel = translate(&mixed, "prefix").unwrap();
+        assert!(kernel.rust.contains("#[span(v_count)]"), "{}", kernel.rust);
+    }
+}
+
+#[test]
 fn scan_is_independent_and_never_evaluates_host_code() {
     let report = audit(SOURCE).unwrap();
     assert_eq!(report.len(), 3);

@@ -476,15 +476,18 @@ impl Compiler<'_> {
                 }
             }
             if !write {
-                if let Some(count) = ident(&s.slice).and_then(|v| self.iterators.get(v)) {
+                if let Some((count, bounded)) = ident(&s.slice).and_then(|v| self.iterators.get(v))
+                {
                     let index = ident(&s.slice).unwrap();
-                    if self
+                    let span = self
                         .spans
-                        .insert(name.to_owned(), count.clone())
-                        .is_some_and(|n| n != *count)
-                    {
+                        .entry(name.to_owned())
+                        .or_insert((count.clone(), *bounded));
+                    if span.0 != *count {
                         return Err("multiple range bounds for one buffer".into());
                     }
+                    span.1 &= *bounded;
+                    self.ranges.prefix_read(name)?;
                     self.indexed.insert(name.to_owned());
                     return Ok((format!("v_{name}[v_{index} as usize]"), ty));
                 }
@@ -1099,10 +1102,12 @@ impl Compiler<'_> {
         self.locals.insert(index.into(), "i32");
         if let Some(key) = ident(upper) {
             if self.params.contains(key) && self.depth == 0 {
-                self.iterators.insert(index.into(), key.to_owned());
+                let bounded = bounds.len() == 1 && !flow::Effects::of(&f.body).modifies(index);
+                self.iterators
+                    .insert(index.into(), (key.to_owned(), bounded));
             } else if let Some(count) = self.upper_bounds.get(key) {
                 if self.depth == 0 && !count.is_empty() {
-                    self.iterators.insert(index.into(), count.clone());
+                    self.iterators.insert(index.into(), (count.clone(), false));
                 }
             }
         }

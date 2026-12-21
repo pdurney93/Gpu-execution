@@ -684,8 +684,9 @@ struct Compiler<'a> {
     neighbours: HashSet<String>,
     constants: HashMap<String, i32>,
     upper_bounds: HashMap<String, String>,
-    iterators: HashMap<String, String>,
-    spans: HashMap<String, String>,
+    // Scalar upper bound and whether every use has a proven nonnegative start.
+    iterators: HashMap<String, (String, bool)>,
+    spans: HashMap<String, (String, bool)>,
     single: bool,
     packed: HashMap<String, String>,
     lengths: std::collections::BTreeSet<String>,
@@ -1682,11 +1683,24 @@ impl Compiler<'_> {
                 "#[optional] ".into()
             } else if arg.uniform {
                 "#[uniform] ".to_owned()
-            } else if let Some(count) = self.spans.get(&arg.name) {
+            } else if let Some((count, bounded)) = self.spans.get(&arg.name) {
                 if arg.writable {
                     return Err("a range input cannot be written".into());
                 }
-                format!("#[span(v_{count})] ")
+                if *bounded
+                    && arg.rank == 1
+                    && arg.width == 1
+                    && !self.direct.contains(&arg.name)
+                    && !self.neighbours.contains(&arg.name)
+                    && slots.is_none()
+                    && self.ranges.only_prefix(&arg.name)
+                {
+                    // Every worker reads the same prefix, independent of launch length.
+                    arg.layout = Layout::Shaped { rank: 1 };
+                    format!("#[range_input(v_{count})] ")
+                } else {
+                    format!("#[span(v_{count})] ")
+                }
             } else if let (Some(Some(rule)), true) = (
                 self.loop_reads.get(&arg.name),
                 !arg.writable

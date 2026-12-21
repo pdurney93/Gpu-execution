@@ -18,6 +18,15 @@ _DIVIDE = float(_WIDTH_PRODUCT)
 
 
 @wp.kernel
+def project(weights:wp.array(dtype=wp.float64), basis:wp.array2d(dtype=wp.float64),
+            rows:int, out:wp.array(dtype=wp.float64)):
+    node=wp.tid()
+    value=out[node]
+    for row in range(rows):
+        value-=weights[row]*basis[row,node]
+    out[node]=value
+
+@wp.kernel
 def repeated_scatter(ids:wp.array(dtype=int), values:wp.array(dtype=wp.float64),
                      totals:wp.array(dtype=wp.float64), counts:wp.array(dtype=int),
                      limit:int, scale:int):
@@ -630,6 +639,20 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
     source
 }
 const VERIFY_RECORDS: &str = r#"
+assert project.execution_mode=="standard"
+weights=wp.array(np.array([2.,-1.]),dtype=wp.float64)
+basis=wp.array(np.arange(51,dtype=np.float64).reshape(3,17),dtype=wp.float64)
+dst=wp.zeros(17,dtype=wp.float64)
+wp.launch(project,17,inputs=[weights,basis,2,dst])
+np.testing.assert_array_equal(dst.numpy(),17.-np.arange(17))
+for rows in (-1,3):
+    try:
+        wp.launch(project,17,inputs=[weights,basis,rows,dst])
+    except (RuntimeError,ValueError):
+        pass
+    else:
+        raise AssertionError("invalid prefix length accepted")
+    np.testing.assert_array_equal(dst.numpy(),17.-np.arange(17))
 assert bins.execution_mode==volume_sum.execution_mode=="standard"
 n=100003
 indexes=np.arange(n)

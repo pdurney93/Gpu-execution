@@ -1034,14 +1034,23 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 });
             } else if optional {
                 checks.push(quote!(#ident.check(__gpu_device,if #ident.is_empty(){0}else{__gpu_n},false,stringify!(#ident))?;));
-            } else if let Some(span) = p.attrs.iter().find(|a| a.path().is_ident("span")) {
+            } else if let Some(span) = p
+                .attrs
+                .iter()
+                .find(|a| a.path().is_ident("span") || a.path().is_ident("range_input"))
+            {
                 if mutability.is_some() {
                     return Err(Error::new_spanned(ty, "span buffers must be read-only"));
                 }
                 let count = span.parse_args::<syn::Ident>()?;
+                let extent = if span.path().is_ident("range_input") {
+                    quote!(#count as usize)
+                } else {
+                    quote!((#count as usize).max(__gpu_n))
+                };
                 checks.push(quote! {
                     if #count < 0 {return Err("negative span".into());}
-                    #ident.check(__gpu_device, (#count as usize).max(__gpu_n),false,stringify!(#ident))?;
+                    #ident.check(__gpu_device, #extent,false,stringify!(#ident))?;
                 });
             } else if p.attrs.iter().any(|a| a.path().is_ident("uniform")) {
                 if mutability.is_some() {
