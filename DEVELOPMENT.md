@@ -2919,3 +2919,19 @@ plan. A disabled indirect branch left its output unchanged.
 Discarded private expression reuse. It reduced instruction count but
 increased the million-cell solve from 6.96 to 8.09 s on Rust CPU and
 14.91 to 15.61 s on llvmpipe, with six more device waits.
+
+### Checked index lists and dynamic face schedules
+
+FloodWarp's optional dynamic Hancock mode needed a checked loop with
+an inline atomic append. Reuse the standard reservation proof and stable
+scan for one exclusive append of an unchanged 1D worker index. Stage
+the other writes. Reject aliases and extra counter, shape or ticket
+uses. No changes to model sources or the default schedule.
+
+Release ownership and checked tests passed, including CPU and software
+Vulkan rollback on bad capacities, counters, indices and conflicts.
+On the upstream 131 × 79 FP64 channel both sparse and dynamic schedules
+matched their Warp CPU references over five accepted steps. Rust state
+matched exactly and maximum Mesa state error was 8.33e-17. Both water
+residuals were zero. Dynamic scheduling cost 2,035 Mesa dispatches
+versus 1,493 sparse on this case. Keep schedule selection explicit.

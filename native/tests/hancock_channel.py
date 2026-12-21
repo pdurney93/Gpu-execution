@@ -24,7 +24,12 @@ def run(device, label):
     precision = os.getenv("WARP_HANCOCK_MANNING", "fp64")
     if precision not in ("fp32_power", "fp64"):
         raise ValueError("Choose fp32_power or fp64 Manning power")
+    layout = os.getenv("WARP_HANCOCK_LAYOUT", "dense")
+    if layout not in ("dense", "sparse", "dynamic"):
+        raise ValueError("Choose dense, sparse or dynamic face scheduling")
     scenario = f"hancock-channel-{nx}x{ny}-{precision}"
+    if layout != "dense":
+        scenario += f"-{layout}"
     case = scenario + "-" + label
 
     def counters():
@@ -35,7 +40,7 @@ def run(device, label):
         return {k: after[k]-v for k, v in before.items() if k not in ("allocated_bytes", "peak_bytes")}
 
     start = time.perf_counter()
-    solver, river = channel(nx=nx, ny=ny, mode="dense", device=device, manning_precision=precision)
+    solver, river = channel(nx=nx, ny=ny, mode=layout, device=device, manning_precision=precision)
     initial = solver.capture_state()
     wp.synchronize_device(device)
     built = time.perf_counter()
@@ -74,7 +79,7 @@ def run(device, label):
                   time=np.array(solver.time))
     fields.update(solver.get_cumulative_face_volumes())
     errors = {}
-    run_info = dict(layout="dense", solve_timing=timing, duration_s=3., steps=stats["steps"],
+    run_info = dict(layout=layout, solve_timing=timing, duration_s=3., steps=stats["steps"],
                     rejected=int(stats["rejected_cfl_trials"]), counters=counts, tuning=policy,
                     compilation_s=stats["compilation_seconds"],
                     graph_capture_s=stats["graph_capture_seconds"])
@@ -95,6 +100,8 @@ def run(device, label):
         if converted:
             assert trace and all(row["launches"] > 0 and row["execution_mode"] in
                                  ("standard", "checked_parallel") for row in trace)
+            if layout == "dynamic":
+                assert any(row["name"] == "schedule_faces" for row in trace)
             with np.load(oracle) as expected:
                 assert set(fields) == set(expected.files)
                 for key, value in fields.items():

@@ -185,6 +185,11 @@ Use trusted projects for differential tests.
   record store can use parallel stable compaction. It supports scalar
   and vector lists and an inline count header. A nonzero starting count
   preserves the prefix. Counts and capacity are checked before commit.
+  Checked parallel kernels can also append an unmodified 1D worker
+  index to an INT32 list with an inline counter. The pair must occur
+  outside loops. The list, its shape and the ticket must have no other
+  uses. Aliases are rejected. Selection flags feed a stable scan and
+  other writes stay private until capacity and ownership checks pass.
   Separately, the Rust `reserve_add` API implements native integer
   fetch-add for variable-sized disjoint intervals in device scheduling
   order. Both paths avoid locks between workgroups.

@@ -16,6 +16,7 @@ _scale_length = _WIDTH_PRODUCT + 1
 ScaleGroup = wp.types.vector(length=_scale_length,dtype=wp.float64)
 _DIVIDE = float(_WIDTH_PRODUCT)
 
+
 @wp.kernel
 def repeated_scatter(ids:wp.array(dtype=int), values:wp.array(dtype=wp.float64),
                      totals:wp.array(dtype=wp.float64), counts:wp.array(dtype=int),
@@ -939,6 +940,39 @@ for precision,vector in ((wp.float32,wp.vec3f),(wp.float64,wp.vec3d)):
         np.testing.assert_array_equal(view,[(raw**2).sum()])
 "#;
 const DRIVER: &str = r#"
+# The counter can already contain entries. Failed compaction or ownership
+# checks must leave both the list and the indirect writes untouched.
+def collect(keys,initial,valid):
+    source=wp.array(keys,dtype=wp.int32)
+    output=wp.array(initial,dtype=wp.int32)
+    owner=wp.array([-1,-1],dtype=wp.int32)
+    try:
+        wp.launch(collect_indices,len(keys),inputs=[source,output,owner])
+    except ValueError:
+        if valid:
+            raise
+        np.testing.assert_array_equal(output.numpy(),initial)
+        np.testing.assert_array_equal(owner.numpy(),[-1,-1])
+        return
+    assert valid
+    np.testing.assert_array_equal(output.numpy(),[4,77,0,2,4,99])
+    np.testing.assert_array_equal(owner.numpy(),[3,1])
+
+keys=[3,-2,7,-1,6]
+collect(keys,[1,77,99,99,99,99],True)
+for bad in ([1,77,99,99],[-1,77,99,99,99],[2147483647],[]):
+    collect(keys,bad,False)
+collect([3,-1,7,-1,6],[0,99,99,99,99],False)
+collect([3,-3,7,-1,6],[0,99,99,99,99],False)
+shared=wp.array([0,0,0],dtype=wp.int32)
+side=wp.array([5],dtype=wp.int32)
+try:
+    wp.launch(collect_indices,2,inputs=[shared,shared,side])
+    raise AssertionError("aliased append accepted")
+except ValueError:
+    np.testing.assert_array_equal(shared.numpy(),[0,0,0])
+    np.testing.assert_array_equal(side.numpy(),[5])
+
 # Several instruction quanta, packets, a tail, and errors after staging.
 size=513
 index=np.arange(size,dtype=np.int32)%2
@@ -1360,6 +1394,43 @@ fn translate(source: &str, enabled: Option<&str>) -> warp_import::Result<warp_im
     warp_import::select(report.findings, "process")
 }
 
+const INDEX_APPEND: &str = r#"
+import warp as wp
+@wp.kernel
+def collect_indices(keys:wp.array(dtype=int),active:wp.array(dtype=int),owner:wp.array(dtype=int)):
+    i=wp.tid()
+    key=keys[i]
+    if key>=0:
+        slot=wp.atomic_add(active,0,1)
+        active[1+slot]=i
+    else:
+        owner[-1-key]=i
+"#;
+
+#[test]
+fn checked_index_append_requires_exclusive_single_use() {
+    let source = INDEX_APPEND;
+    let kernel = named_record(source, "collect_indices").unwrap();
+    assert!(kernel.checked && !kernel.ordered);
+    assert!(kernel.rust.contains("flags.compact_indices"));
+    for changed in [
+        source.replace("key=keys[i]", "key=keys[i]+active.shape[0]"),
+        source.replace("key=keys[i]", "key=keys[i]+active[0]"),
+        source.replace("key=keys[i]", "key=keys[i]\n    i=0"),
+        source.replace("active,0,1", "active,0,2"),
+        source.replace("[1+slot]=i", "[1+slot]=key"),
+        source.replace("[1+slot]=i", "[1+slot]=i\n        owner[0]=slot"),
+        source
+            .replace("if key>=0:", "for repeat in range(2):")
+            .replace("    else:\n        owner[-1-key]=i", ""),
+    ] {
+        assert!(
+            named_record(&changed, "collect_indices").is_err(),
+            "{changed}"
+        );
+    }
+}
+
 #[test]
 fn fallback_is_explicit_and_checks_helper_and_storage_types() {
     assert!(translate(SOURCE, None).is_err());
@@ -1463,7 +1534,7 @@ fn dynamic_records_and_rollback() {
     fs::write(
         &script,
         format!(
-            "{SOURCE}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}\n{COLUMNS}\n{CHECK_COLUMNS}"
+            "{SOURCE}\n{INDEX_APPEND}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}\n{COLUMNS}\n{CHECK_COLUMNS}"
         ),
     )
     .unwrap();

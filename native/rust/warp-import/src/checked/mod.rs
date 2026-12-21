@@ -467,7 +467,12 @@ impl Builder {
         }
         Ok(format!("static SINGLE_ITEM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window});\nlet program=if device.target()==gpu_execution::Target::Cpu{{&PROGRAM}}else{{&SINGLE_ITEM}};\n"))
     }
-    fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
+    fn render(
+        &self,
+        name: &str,
+        args: &mut [Argument],
+        selection: Option<&compaction::Append>,
+    ) -> Result<String> {
         self.limit()?;
         let (code, registers, window) = execution_ir::specialize(
             &self.instructions,
@@ -477,6 +482,10 @@ impl Builder {
         )?;
         let mut bindings = String::new();
         let mut checks = String::new();
+        let mut staged = String::new();
+        if selection.is_some() {
+            checks.push_str("if !aliases.is_empty(){return Err(\"checked append does not support aliased arrays\".into());}\ngpu_execution::launch_size(&[n])?;\nlet mut flags=device.scratch(n,0i32)?;\n");
+        }
         let mut queried = HashSet::new();
         let mut columns = HashMap::new();
         for inst in &self.instructions {
@@ -518,6 +527,26 @@ impl Builder {
                 bindings.push_str("gpu_execution::checked::Binding::Scalar(0.0),");
                 continue;
             }
+            // An append can still fail the capacity check after evaluation.
+            // Keep all other writes private until the scan has succeeded.
+            let target = if selection.is_some_and(|plan| plan.owns(id)) {
+                if layout.access != Access::Update || a.rank != 1 || a.width != 1 || a.ty != "i32" {
+                    return Err("expected an exclusive index selection".into());
+                }
+                a.layout = Layout::Optional;
+                writeln!(checks, "v_{id}.check(device,0,false,{id:?})?;").unwrap();
+                "&mut flags".into()
+            } else if selection.is_some() && a.writable {
+                writeln!(checks, "let mut pending_{id}=v_{id}.scratch_copy()?;").unwrap();
+                writeln!(
+                    staged,
+                    "v_{id}.copy_from(&pending_{id},0,0,pending_{id}.len())?;"
+                )
+                .unwrap();
+                format!("&mut pending_{id}")
+            } else {
+                format!("v_{id}")
+            };
             let binding = match layout.access {
                 Access::Input if !a.array && a.ty == "bool" => {
                     format!("Scalar(v_{id} as u8 as f64)")
@@ -528,9 +557,9 @@ impl Builder {
                     write!(bindings,"match v_{id} {{Some(input)=>gpu_execution::checked::Binding::Input(input,{rank},{width}),None=>gpu_execution::checked::Binding::Alias({rank},{width})}},").unwrap();
                     continue;
                 }
-                Access::Update => format!("Update(v_{id},{},{})", a.rank, a.width),
-                Access::AtomicBits => format!("AtomicBits(v_{id},{})", a.rank),
-                Access::AtomicI32 => format!("Atomic(v_{id},{})", a.rank),
+                Access::Update => format!("Update({target},{},{})", a.rank, a.width),
+                Access::AtomicBits => format!("AtomicBits({target},{})", a.rank),
+                Access::AtomicI32 => format!("Atomic({target},{})", a.rank),
             };
             write!(bindings, "gpu_execution::checked::Binding::{binding},").unwrap();
         }
@@ -579,8 +608,12 @@ impl Builder {
         if select.is_empty() {
             select.push_str("let program=&PROGRAM;\n");
         }
+        let publish = match selection {
+            Some(plan) => format!("?;\n{}{staged}Ok(())", plan.commit(true)),
+            None => String::new(),
+        };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
@@ -589,8 +622,13 @@ pub(super) fn compile<'a>(
     name: String,
     args: Vec<Argument>,
 ) -> Result<Translation> {
+    let candidate = compiler.index_selection(f);
+    let (f, selection) = match &candidate {
+        Some((selected, plan)) => (selected, Some(plan)),
+        None => (f, None),
+    };
     let mut b = Builder::default();
-    let result = lower(compiler, f, name.clone(), args.clone(), &mut b);
+    let result = lower(compiler, f, name.clone(), args.clone(), &mut b, selection);
     if b.limit().is_err() {
         // Only the largest kernels pay the cost of shared return paths.
         drop(b);
@@ -598,7 +636,7 @@ pub(super) fn compile<'a>(
             share: true,
             ..Default::default()
         };
-        return lower(compiler, f, name, args, &mut shared);
+        return lower(compiler, f, name, args, &mut shared, selection);
     }
     result
 }
@@ -608,6 +646,7 @@ fn lower<'a>(
     name: String,
     mut args: Vec<Argument>,
     b: &mut Builder,
+    selection: Option<&compaction::Append>,
 ) -> Result<Translation> {
     let rank = compiler.indices.len();
     b.rank = rank;
@@ -660,7 +699,7 @@ fn lower<'a>(
     b.emit(Code::END, 0, 0, 0);
     b.link_returns(scope.routines)?;
     b.prune(&mut args)?;
-    let rust = b.render(&name, &mut args)?;
+    let rust = b.render(&name, &mut args, selection)?;
     let mut requires_empty = None;
     for arg in &args {
         if arg.ty == "i64" {

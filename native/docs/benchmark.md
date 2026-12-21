@@ -297,6 +297,13 @@ directory per run. Model construction, warm-up and in-place restoration
 are outside the synchronized solve clock. The original launch schedule
 and adaptive rejections, final fields and water budget are checked.
 
+The channel uses dense scheduling by default. Set
+`WARP_HANCOCK_LAYOUT=sparse` or `WARP_HANCOCK_LAYOUT=dynamic` to
+compare each alternative against Warp CPU running the same schedule.
+Each uses a distinct reference file. Dynamic acceptance requires an
+actual face scheduling launch. These modes do not enable local stepping
+or graph capture.
+
 Set `WARP_HANCOCK_PROFILE=1` for a separate diagnostic replay after
 validation. The `synchronized_launches` section groups call counts, wall
 and process CPU nanoseconds, and available device counters by kernel.
