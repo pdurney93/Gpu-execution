@@ -157,3 +157,19 @@ JSON reports timing, transfers, dispatches and peak logical buffer bytes.
 For performance measurements add `--release` before `--example` and
 record the adapter and build profile. Compilation with Cargo precedes the
 reported end-to-end interval.
+
+## Sparse iteration and synchronization
+
+```sh
+cargo run --locked -p gpu-execution --example csr_iteration -- cpu 100003
+cargo run --locked -p gpu-execution --features vulkan --example csr_iteration -- vulkan-software 100003
+```
+
+Run 16 fixed-point iterations using compressed sparse rows with one,
+two or four columns per row. The matrix has row sum 1/2. The manufactured
+solution after step `k` is the target field plus `2^-k`. One run waits
+after every launch. The second waits once at the end. Both start with
+the same input and check the complete final field exactly. The first
+launch and cold index checks precede the measured runs. Changes in
+synchronization counts are deterministic. Use repeated trials to assess
+elapsed time under comparable load.
