@@ -360,3 +360,21 @@ fn scratch_retains_a_timestep_and_obeys_both_caps() -> Result<()> {
     assert_eq!(d.stats().allocated_bytes, 0);
     Ok(())
 }
+
+#[test]
+fn workspace_turnover_preserves_small_leases() -> Result<()> {
+    let d = Device::cpu();
+    d.configure_scratch(256, 8)?;
+    for n in [1, 2, 48, 52] {
+        drop(d.scratch_empty::<i32>(n)?);
+    }
+    assert_eq!(d.scratch_stats()?.cached_bytes, 220);
+    let before = d.stats();
+    let a = d.scratch(1, 9i32)?;
+    let b = d.scratch(2, 5i32)?;
+    assert_eq!(a.read()?, [9]);
+    assert_eq!(b.read()?, [5, 5]);
+    assert_eq!(d.stats().allocations, before.allocations);
+    assert_eq!(d.stats().scratch_hits - before.scratch_hits, 2);
+    Ok(())
+}

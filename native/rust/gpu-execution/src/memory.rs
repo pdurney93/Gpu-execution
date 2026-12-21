@@ -93,10 +93,30 @@ impl Pool {
         self.evict_to(self.bytes - bytes, self.entries - 1, counters);
         true
     }
+    // Releasing a large lease should not flush every small resident
+    // table before reaching the next workspace. Prefer the oldest
+    // entry that covers the shortfall, or the largest if none can.
+    fn victim(&self, shortfall: usize) -> usize {
+        let mut largest = 0;
+        for (index, entry) in self.cached.iter().enumerate() {
+            if entry.bytes >= shortfall {
+                return index;
+            }
+            if entry.bytes > self.cached[largest].bytes {
+                largest = index;
+            }
+        }
+        largest
+    }
     fn evict_to(&mut self, bytes: usize, entries: usize, counters: &Counters) {
         let before = self.total;
         while self.total > bytes || self.cached.len() > entries {
-            self.total -= self.cached.remove(0).bytes;
+            let index = if self.cached.len() > entries {
+                0
+            } else {
+                self.victim(self.total - bytes)
+            };
+            self.total -= self.cached.remove(index).bytes;
         }
         if self.total < before {
             counters

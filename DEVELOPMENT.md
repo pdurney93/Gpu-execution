@@ -2840,3 +2840,18 @@ semantics. This removes the auxiliary vector and two full traversals.
 At one million cells peak host RSS fell from 1,581,128 to 1,549,244 KiB.
 Estimated Rust CPU time was 7.135 s with exact Warp agreement. Device
 tag operations are unchanged. Both checked execution suites passed.
+
+### Scratch turnover
+
+Under byte pressure evict the oldest entry large enough to cover the
+shortfall, otherwise the largest. Preserve entry limits, oldest-first
+eviction at the entry cap and the existing byte budget. This keeps small
+immutable images and status buffers resident during large allocations.
+Memory, fusion, checked and restart tests passed.
+
+For the million-cell solve, Mesa allocations fell from 618 to 186 and
+uploads from 121 (503,904 bytes) to 1 (144 bytes). Peak logical bytes
+rose from 1,024,838,392 to 1,034,939,552. Rust allocations fell from
+276 to 132 and adjusted time from 7.13 to 6.72 s. Peak host RSS rose
+from 1,549,244 to 1,635,372 KiB. The benefit on Mesa is allocation and
+transfer volume only. Elapsed estimates were 14.41 and 15.51 s.
