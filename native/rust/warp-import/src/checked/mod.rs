@@ -14,6 +14,8 @@ mod memory;
 mod numeric;
 mod outline;
 mod regions;
+mod rows;
+mod structured;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shape {
@@ -590,6 +592,11 @@ impl Builder {
         }
         let mut params = String::new();
         let mut inputs = String::new();
+        let cpu_rows = if self.rank == 1 && selection.is_none() && !self.host_flag {
+            rows::render(&code, registers, &self.constants, args, &self.storage).unwrap_or_default()
+        } else {
+            String::new()
+        };
         let mut alias_params = String::new();
         for a in args {
             params.push_str(&a.parameter());
@@ -621,7 +628,7 @@ impl Builder {
             None => String::new(),
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        let generated = format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        let generated = format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}{cpu_rows}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
         Ok((generated, !cpu.is_empty()))
     }
 }

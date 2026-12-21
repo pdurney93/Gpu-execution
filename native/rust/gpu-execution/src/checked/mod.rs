@@ -13,7 +13,23 @@ mod program;
 pub use program::Program;
 mod storage;
 pub use execution_ir::op;
-pub use storage::Binding;
+pub use storage::{Array, Binding};
+
+// The optional compatibility layer traces the actual launch on this
+// thread. A speculative row run that retries must never be reported as
+// a success. This flag carries no buffers or execution policy.
+thread_local! {
+    static ROWS:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
+}
+#[doc(hidden)]
+pub fn submitted_rows(device: &Device) {
+    ROWS.set(true);
+    device.submitted();
+}
+#[doc(hidden)]
+pub fn take_rows() -> bool {
+    ROWS.replace(false)
+}
 
 // Keep one register bank on the serial host. On a GPU, dispatch a
 // bounded set of workers at a time. Tags, reductions and staged output

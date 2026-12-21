@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Compile compact, nested gather loops to a Rust function with typed
+//! slice arguments. One worker may update only its own output row. The
+//! row test is dynamic so even a bad indirect index cannot affect a peer.
+//! Unsupported traces restart through the full checked implementation
+//! using the original buffers. No result is committed speculatively.
+use super::{cpu, structured::Flow, Argument};
+use execution_ir::{op::*, Access, Layout, HEADER, QUANTUM, WORDS};
+use std::fmt::Write;
+
+fn step(body: &mut String, inst: [u32; WORDS], constants: &[f64]) -> Option<()> {
+    let [op, d, a, b] = inst;
+    let dst = format!("r[{}]", d + 1);
+    let index = format!("r[{}]", b + 1);
+    match op {
+        TID => writeln!(body, "{dst}=worker as f64;"),
+        LITERAL => writeln!(body, "{dst}=f64::from_bits({});", constants.get(a as usize)?.to_bits()),
+        SIZE => writeln!(body, "{dst}=shape{a}[{}] as f64;", 4 + b),
+        BOUNDS => writeln!(body, "if !({dst}>=0. && {dst}<shape{a}[{}] as f64 && {dst}=={dst}.floor()){{return 2;}}", 4 + b),
+        LOAD | STORE => {
+            writeln!(body, "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
+            if op == LOAD {
+                writeln!(body, "{dst}=s{a}[{index} as usize] as f64;")
+            } else {
+                writeln!(body, "{{let pos={index} as usize; if pos<start || pos>=end{{return 3;}} s{a}[pos]={dst};}}")
+            }
+        }
+        LANE_GET => {
+            // A match lets LLVM keep short vectors in scalar registers.
+            let (base, width) = (a / 256 + 1, a % 256);
+            writeln!(body, "if {index}!={index}.floor() || {index}<0. {{return 2;}} {dst}=match {index} as usize {{").unwrap();
+            for lane in 0..width {
+                writeln!(body, "{lane}=>r[{}],", base + lane).unwrap();
+            }
+            writeln!(body, "_=>return 2,}};")
+        }
+        END => writeln!(body, "continue 'workers;"),
+        _ => return cpu::arithmetic(body, inst).then_some(()),
+    }.unwrap();
+    Some(())
+}
+
+pub(super) fn render(
+    code: &[u32],
+    registers: u32,
+    constants: &[f64],
+    args: &[Argument],
+    storage: &[Layout],
+) -> Option<String> {
+    let (ops, _) = code.as_chunks::<WORDS>();
+    if !(64..=512).contains(&ops.len())
+        || registers > 64
+        || args.len() != storage.len()
+        || ops.last()?[0] != END
+    {
+        return None;
+    }
+    let flow = Flow::new(ops)?;
+    execution_ir::verify(code, registers, constants.len(), storage).ok()?;
+    let mut dest = None;
+    let mut guard = String::new();
+    let mut params = String::new();
+    let mut values = String::new();
+    let mut checks = String::new();
+    for (slot, (arg, layout)) in args.iter().zip(storage).enumerate() {
+        let (id, ty, rank, width) = (&arg.name, arg.ty, arg.rank, arg.width);
+        if !arg.array {
+            if ty == "bool" || layout.access != Access::Input {
+                return None;
+            }
+            write!(params, "s{slot}:&[{ty}],").unwrap();
+            write!(values, "&[v_{id}],").unwrap();
+            continue;
+        }
+        if ty == "i64" {
+            return None;
+        }
+        let mutable = match layout.access {
+            Access::Update if ty == "f64" && dest.is_none() => {
+                dest = Some((slot, id));
+                writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
+                write!(values, "pending.host_mut(),shape{slot},").unwrap();
+                "mut "
+            }
+            Access::Input => {
+                write!(guard, " && v_{id}.is_some()").unwrap();
+                writeln!(checks,"let input{slot}=v_{id}.unwrap();let shape{slot}=gpu_execution::checked::Array::describe(input{slot},device,{rank},{width},n)?;").unwrap();
+                write!(values, "input{slot}.host(),shape{slot},").unwrap();
+                ""
+            }
+            _ => return None,
+        };
+        write!(
+            params,
+            "s{slot}:&{mutable}[{ty}],shape{slot}:[u32;{HEADER}],"
+        )
+        .unwrap();
+    }
+    let (slot, id) = dest?;
+    let mut body = String::new();
+    for (pc, &inst) in ops.iter().enumerate() {
+        // A read of any mutable binding would also require tracking
+        // readers, even if this worker never writes the same element.
+        if inst[0] == LOAD && inst[2] as usize == slot {
+            return None;
+        }
+        if !flow.at(&mut body, pc, inst) {
+            step(&mut body, inst, constants)?;
+        }
+    }
+    let slots = registers + 1;
+    let fuel = QUANTUM as usize / ops.len() - 1;
+    let max = execution_ir::MAXIMUM;
+    Some(format!("
+    if device.target()==gpu_execution::Target::Cpu && aliases.is_empty() && n>0 && n<{max} {guard} {{
+        #[allow(unreachable_code,unused_variables,unused_assignments,clippy::all)]
+        fn compiled_rows(n:usize,{params})->i32 {{
+            let rows=shape{slot}[4] as usize;
+            if rows<n || s{slot}.len()%rows!=0 {{return 2;}}
+            let width=s{slot}.len()/rows;
+            'workers: for worker in 0..n {{
+                let start=worker*width;
+                let end=start+width;
+                let mut r=[0f64;{slots}];
+                let mut fuel={fuel}usize;
+                {body}
+            }}
+            0
+        }}
+        {checks}
+        let mut pending=v_{id}.scratch_copy()?;
+        if compiled_rows(n,{values})==0 {{
+            v_{id}.copy_from(&pending,0,0,pending.len())?;
+            gpu_execution::checked::submitted_rows(device);
+            return Ok(());
+        }}
+    }}\n"))
+}

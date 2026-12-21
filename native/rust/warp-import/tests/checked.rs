@@ -67,6 +67,21 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
         while stall==index:
             dst[order[index]+1-1]=0
 
+@wp.kernel
+def matrix_gather(x:wp.array(dtype=wp.float64), row:wp.array(dtype=int),
+                  nodes:wp.array2d(dtype=wp.vec3i), weights:wp.array2d(dtype=wp.vec3d),
+                  y:wp.array2d(dtype=wp.float64)):
+    i=wp.tid()
+    for axis in range(3):
+        j=nodes[i,axis]
+        w=weights[i,axis]
+        v=wp.float64(0.)
+        if j[0]>=0:
+            for k in range(3):
+                if k!=1 or w[k]!=wp.float64(0.):
+                    v+=w[k]*x[j[k]]
+        y[row[i],axis]=v
+
 @wp.struct
 class MappedPlane:
     rows:wp.array(dtype=int)
@@ -736,6 +751,47 @@ fn large_checked_program_uses_compiled_control_flow() {
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
 const VERIFY_RECORDS: &str = r#"
+# Owned rows take the structured Rust loop. A permutation must retry
+# through full ownership tracking. A collision or a late invalid gather
+# must not publish even the earlier valid rows.
+def verify_matrix_gather():
+    size=23
+    rows=np.arange(size,dtype=np.int32)
+    nodes=np.arange(size*9,dtype=np.int32).reshape(size,3,3)%size
+    weights=np.arange(size*9,dtype=np.float64).reshape(size,3,3)-109.
+    x=rows.astype(np.float64)+2.
+    expected=(weights*x[nodes]).sum(axis=2)
+    target=wp.zeros((size,3),dtype=wp.float64)
+    inputs=[wp.array(x),wp.array(rows),wp.array(nodes,dtype=wp.vec3i),
+            wp.array(weights,dtype=wp.vec3d),target]
+    wp.start_kernel_trace()
+    wp.launch(matrix_gather,size,inputs=inputs)
+    first,=wp.stop_kernel_trace()
+    if first["backend"]=="cpu":
+        assert first["execution_path"]=="compiled_cpu_rows",first
+    np.testing.assert_array_equal(target.numpy(),expected)
+    inputs[1].assign(rows[::-1])
+    wp.start_kernel_trace()
+    wp.launch(matrix_gather,size,inputs=inputs)
+    second,=wp.stop_kernel_trace()
+    assert second["execution_path"]!="compiled_cpu_rows"
+    np.testing.assert_array_equal(target.numpy(),expected[::-1])
+    bad=rows.copy()
+    bad[-1]=0
+    for collision in (True,False):
+        inputs[1].assign(bad if collision else rows)
+        if not collision:
+            nodes[-1,-1,-1]=size
+            inputs[2].assign(nodes)
+        try:
+            wp.launch(matrix_gather,size,inputs=inputs)
+            raise AssertionError("invalid matrix gather succeeded")
+        except ValueError as exc:
+            assert ("worker" if collision else "index") in str(exc),exc
+        np.testing.assert_array_equal(target.numpy(),expected[::-1])
+
+verify_matrix_gather()
+
 assert mapped_update.execution_mode=="standard"
 output=MappedPlane()
 output.columns=5

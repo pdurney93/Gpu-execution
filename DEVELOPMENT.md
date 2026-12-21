@@ -3168,3 +3168,21 @@ Each final crest balance residual was below 8e-7 m³. Switching ended
 0.001347 m from explicit in maximum depth with a 1.20e-7 m³ residual.
 These differences reflect distinct algorithms and schedules. Backend
 comparisons must keep the same method.
+
+**Compiled nested gathers.** Verified compact loops can use typed,
+immutable Rust input slices, scalarised vector selection and a private
+FP64 output copy. Each worker must own its output row. Re-enter the
+full checked program with unmodified inputs on non-row mappings,
+aliases, excessive work or failed validation. The trace records
+`compiled_cpu_rows` only after a successful commit. Test permutation,
+collision and late bad gather on CPU and software Vulkan. Both passed.
+
+In the sloping 103,680-cell profile all 114 interior actions took the
+new route. Their aggregate wall time fell from 13.80 to 3.17 s.
+The full packed solve with direct prolongation and these loops measured
+23.30 s wall, 22.65 CPU and 0.64 run-queue wait, compared with the
+previous 43.58 / 36.85 / 6.73 s. Setup took 16.39 s separately.
+Zero head, water-table and boundary-flux differences, eight Newton
+and 90 Krylov iterations. Remaining costs include evaluate_sides
+(5.16 s, compiled checked blocks) and boundary_action (2.90 s,
+instruction execution). No physical GPU measurement.

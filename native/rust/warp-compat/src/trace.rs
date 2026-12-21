@@ -16,6 +16,7 @@ struct Record {
     launches: usize,
     single_worker_launches: usize,
     cpu_blocks: bool,
+    rows: bool,
     elapsed: Duration,
 }
 struct Trace {
@@ -38,6 +39,7 @@ pub(super) fn active() -> bool {
 // Timing is deliberately opt-in. Waiting after each submission perturbs
 // pipelining, so these samples belong in a separate diagnostic run.
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
+    gpu_execution::checked::take_rows();
     TRACE.with_borrow(|saved| {
         let trace = saved.as_ref()?;
         if trace.timing && trace.target == contract.target && !dims.contains(&0) {
@@ -61,11 +63,13 @@ pub(super) fn record(
         return;
     };
     if trace.target == contract.target && !dims.contains(&0) {
+        let rows = gpu_execution::checked::take_rows();
         let single = usize::from(dims.iter().all(|&n| n == 1));
         let mut found = false;
         for item in &mut trace.records {
             if item.id == id
                 && item.module == module
+                && item.rows == rows
                 && item.name == key
                 && item.specialization == specialization
                 && item.source == contract.source_path
@@ -85,6 +89,7 @@ pub(super) fn record(
                 launches: 1,
                 single_worker_launches: single,
                 cpu_blocks,
+                rows,
                 elapsed: elapsed.unwrap_or_default(),
                 source: contract.source_path.clone(),
                 precision,
@@ -175,6 +180,7 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         let mode = super::execution_mode(item.id);
         let path = match (mode, device.target()) {
             ("ordered", _) => "ordered",
+            ("checked_parallel", Target::Cpu) if item.rows => "compiled_cpu_rows",
             ("checked_parallel", Target::Cpu) if item.cpu_blocks => "checked_cpu_blocks",
             ("checked_parallel", Target::Cpu) => "checked_cpu_interpreter",
             ("checked_parallel", _) => "checked_device_interpreter",

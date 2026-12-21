@@ -157,7 +157,7 @@ pub(super) fn record(body: &mut String, ops: &[[u32; WORDS]]) {
     }
 }
 
-pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
+pub(super) fn arithmetic(body: &mut String, [op, d, a, b]: [u32; WORDS]) -> bool {
     let dst = format!("r[{}]", u64::from(d) + 1);
     let x = format!("r[{}]", u64::from(a) + 1);
     let y = format!("r[{}]", u64::from(b) + 1);
@@ -199,7 +199,7 @@ pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WOR
             } else {
                 writeln!(body, "r[{base}+lane as usize]={dst};}}").unwrap();
             }
-            return;
+            return true;
         }
         FLOOR => format!("{x}.floor()"),
         FINITE => format!("f64::from({x}.is_finite())"),
@@ -218,34 +218,7 @@ pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WOR
         LE => format!("f64::from({x}<={y})"),
         GT => format!("f64::from({x}>{y})"),
         GE => format!("f64::from({x}>={y})"),
-        _ => {
-            match op {
-                LOAD => writeln!(
-                    body,
-                    "{dst}=match w.read({},{y}){{Ok(v)=>v,Err(e)=>return e}};",
-                    a as usize * HEADER
-                ),
-                STORE => writeln!(
-                    body,
-                    "let error=w.write({},{y},{dst}); if error!=0{{return error;}}",
-                    a as usize * HEADER
-                ),
-                BOUNDS => writeln!(
-                    body,
-                    "if !({dst}>=0. && {dst}<w.extent({}) && {dst}=={dst}.floor()){{return 2;}}",
-                    a as usize * HEADER + 4 + b as usize
-                ),
-                END => writeln!(body, "return w.finish(r);"),
-                JUMP => writeln!(body, "pc={d};"),
-                BRANCH_ZERO => writeln!(body, "pc=if {x}==0.{{{d}}}else{{{}}};", pc + 1),
-                _ => writeln!(
-                    body,
-                    "let status=w.step(r,{pc}); if status!=1{{return status;}}"
-                ),
-            }
-            .unwrap();
-            return;
-        }
+        _ => return false,
     };
     writeln!(body, "{dst}={expr};").unwrap();
     if matches!(op, I_ADD | I_SUB | I_MUL) {
@@ -255,6 +228,42 @@ pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WOR
         )
         .unwrap();
     }
+    true
+}
+
+pub(super) fn instruction(body: &mut String, pc: usize, inst: [u32; WORDS]) {
+    if arithmetic(body, inst) {
+        return;
+    }
+    let [op, d, a, b] = inst;
+    let dst = format!("r[{}]", u64::from(d) + 1);
+    let x = format!("r[{}]", u64::from(a) + 1);
+    let y = format!("r[{}]", u64::from(b) + 1);
+    match op {
+        LOAD => writeln!(
+            body,
+            "{dst}=match w.read({},{y}){{Ok(v)=>v,Err(e)=>return e}};",
+            a as usize * HEADER
+        ),
+        STORE => writeln!(
+            body,
+            "let error=w.write({},{y},{dst}); if error!=0{{return error;}}",
+            a as usize * HEADER
+        ),
+        BOUNDS => writeln!(
+            body,
+            "if !({dst}>=0. && {dst}<w.extent({}) && {dst}=={dst}.floor()){{return 2;}}",
+            a as usize * HEADER + 4 + b as usize
+        ),
+        END => writeln!(body, "return w.finish(r);"),
+        JUMP => writeln!(body, "pc={d};"),
+        BRANCH_ZERO => writeln!(body, "pc=if {x}==0.{{{d}}}else{{{}}};", pc + 1),
+        _ => writeln!(
+            body,
+            "let status=w.step(r,{pc}); if status!=1{{return status;}}"
+        ),
+    }
+    .unwrap();
 }
 
 #[cfg(test)]
