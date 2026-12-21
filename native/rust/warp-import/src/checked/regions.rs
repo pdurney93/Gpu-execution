@@ -4,7 +4,7 @@
 //! region are ordinary labelled breaks. Only loops, region boundaries and
 //! a suspended worker need to select an entry at runtime.
 use super::cpu::{instruction, record, record_len};
-use execution_ir::{op::*, WORDS};
+use execution_ir::{floating_atomic, op::*, WORDS};
 use std::fmt::Write;
 
 const WIDTH: usize = 384;
@@ -66,9 +66,16 @@ pub(super) fn render(
             if pc != start {
                 out.push_str("}\n");
             }
+            // A packet can fill before the next instruction boundary.
+            // As for small blocks, defer the entire block to resume in
+            // that case. Preserve the exact packet and tick ordering.
+            let mut packets = 0;
+            for inst in &ops[pc..end] {
+                packets += usize::from(floating_atomic(inst[0]));
+            }
             writeln!(
                 out,
-                "if !w.reserve({},0){{return w.resume(r,{pc});}}",
+                "if !w.reserve({},{packets}){{return w.resume(r,{pc});}}",
                 end - pc
             )
             .unwrap();

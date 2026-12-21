@@ -34,11 +34,6 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
         packets += usize::from(floating_atomic(op));
     }
     if ops.len() > QUANTUM as usize {
-        // Reduction packet boundaries are observable. Keep their original
-        // evaluator for multi-quantum programs until separately qualified.
-        if packets > 0 {
-            return (String::new(), "");
-        }
         return super::regions::render(ops, registers, constants, &leaders);
     }
     bounded &= packets < PACKET;

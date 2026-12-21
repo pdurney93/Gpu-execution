@@ -3285,3 +3285,15 @@ indices, late failure and zero stride on CPU and software Vulkan. The
 1M channel (3 s simulated) matched Warp exactly. Full-copy staging gave
 mixed tile / hybrid loop wall times of 3.68 / 3.64 vs 3.28 / 4.88 s
 before. Investigate sparse rollback before drawing conclusions.
+
+### Compiled reduction regions and sparse rollback
+
+Large CPU regions now reserve both instruction and reduction capacity
+per basic block. If a tick or packet can end within the block, resume at
+the original instruction. A regression crosses both boundaries and
+checks accumulated sums plus rollback after a late error on CPU and
+software Vulkan. With profiling, local pulse faces moved from the
+interpreter (4.081 s) to compiled CPU blocks (0.972 s, 150 calls).
+Full pulse loop wall / CPU / scheduler wait went from 10.548 / 10.127 /
+0.420 to 7.229 / 7.002 / 0.227 s. Fields and switch counts matched.
+The new binary also used block-level undo for eligible range kernels.

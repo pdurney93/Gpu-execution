@@ -755,7 +755,7 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
     source.push_str(
         r#"
 @wp.kernel
-def long_path(index:wp.array(dtype=int), out:wp.array(dtype=wp.float64), repetitions:int):
+def long_path(index:wp.array(dtype=int), out:wp.array(dtype=wp.float64), repetitions:int, sums:wp.array(dtype=wp.float64)):
     i=wp.tid()
     if i==0:
         return
@@ -764,6 +764,9 @@ def long_path(index:wp.array(dtype=int), out:wp.array(dtype=wp.float64), repetit
 "#,
     );
     for divisor in 1..=340 {
+        if divisor % 27 == 0 {
+            source.push_str("        wp.atomic_add(sums,i,value)\n");
+        }
         writeln!(source,"        if (i+k)%{divisor}==0:\n            value+=wp.float64({divisor})\n        else:\n            value-=wp.float64(1.)").unwrap();
     }
     source.push_str("    out[index[i]+1-1]=value\n");
@@ -1058,24 +1061,30 @@ else:
 np.testing.assert_array_equal(slots.numpy(),np.arange(13)+7)
 
 expected=np.zeros(9)
+contributions=np.zeros(9)
 for i in range(1,9):
     expected[i]=i
     for k in range(3):
         for divisor in range(1,341):
+            if divisor%27==0:
+                contributions[i]+=expected[i]
             expected[i]+=divisor if (i+k)%divisor==0 else -1
 dst=wp.zeros(9,dtype=wp.float64)
+sums=wp.zeros(9,dtype=wp.float64)
 ids=np.arange(9,dtype=np.int32)
-wp.launch(long_path,9,inputs=[wp.array(ids),dst,3])
+wp.launch(long_path,9,inputs=[wp.array(ids),dst,3,sums])
+np.testing.assert_array_equal(sums.numpy(),contributions)
 np.testing.assert_array_equal(dst.numpy(),expected)
 for invalid in (1,9):
     ids[-1]=invalid
     try:
-        wp.launch(long_path,9,inputs=[wp.array(ids),dst,2])
+        wp.launch(long_path,9,inputs=[wp.array(ids),dst,2,sums])
     except (ValueError,RuntimeError):
         pass
     else:
         raise AssertionError("accepted invalid destination")
     np.testing.assert_array_equal(dst.numpy(),expected)
+    np.testing.assert_array_equal(sums.numpy(),contributions)
 assert project.execution_mode=="standard"
 weights=wp.array(np.array([2.,-1.]),dtype=wp.float64)
 basis=wp.array(np.arange(51,dtype=np.float64).reshape(3,17),dtype=wp.float64)
