@@ -546,6 +546,23 @@ def run(a:Grid,y:wp.array(dtype=int)):
     fs::write(&leaf, source.replace("constant(4)", "constant(7)")).unwrap();
     let after = warp_import::audit_path(&file, code, None).unwrap();
     assert_ne!(*before, after.findings[0].result.as_ref().unwrap().rust);
+    // The module only re-exports this alias. Nothing in that module
+    // references it directly, and unrelated host imports remain unused.
+    fs::write(
+        root.join("intermediate.py"),
+        "from .leaf import value as renamed\nfrom . import host\n",
+    )
+    .unwrap();
+    let forwarded = code
+        .replace(
+            "from .intermediate import shifted",
+            "from . import intermediate as api",
+        )
+        .replace("shifted(a,i)", "api.renamed(a,i)");
+    fs::write(&file, &forwarded).unwrap();
+    let report = warp_import::audit_path(&file, &forwarded, None).unwrap();
+    assert_eq!(report.dependencies.len(), 2);
+    assert!(report.findings[0].result.is_ok());
     fs::remove_dir_all(root).unwrap();
 }
 

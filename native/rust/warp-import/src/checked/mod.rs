@@ -192,6 +192,7 @@ struct Builder {
     share: bool,
     host_flag: bool,
     restricted_pointers: bool,
+    scalar_tiles: std::collections::BTreeSet<String>,
     span_latch: Option<(usize, usize)>,
     rank: usize,
     instructions: Vec<Instruction>,
@@ -199,6 +200,10 @@ struct Builder {
     pool: BTreeMap<u64, u32>,
     storage: Vec<Storage>,
     loaded: HashSet<u32>,
+    // Read-only control slots may share allocation with a counter.
+    // A dynamic slot rules out this disjointness proof.
+    read_slots: BTreeMap<u32, HashSet<Option<i32>>>,
+    snapshots: BTreeMap<u32, u32>,
     empty: Option<u32>,
     next: u32,
     depth: u32,
@@ -433,9 +438,28 @@ impl Builder {
                 access: Access::Input,
             });
         }
+        // Append the immutable counter snapshots after hidden extents.
+        // Only LOAD needs rewriting. BOUNDS and SIZE retain the real shape.
+        let mut snapshots = BTreeMap::new();
+        for (&original, slot) in &mut self.snapshots {
+            let key = remap[original as usize];
+            *slot = self.storage.len() as u32;
+            snapshots.insert(key, *slot);
+            self.storage.push(Storage {
+                rank: 1,
+                width: 1,
+                access: Access::Input,
+            });
+        }
+        self.snapshots = snapshots;
         for inst in &mut self.instructions {
             if storage_op(inst.code) {
                 inst.left = remap[inst.left as usize];
+                if inst.code == Code::LOAD {
+                    if let Some(&snapshot) = self.snapshots.get(&inst.left) {
+                        inst.left = snapshot;
+                    }
+                }
             }
         }
         Ok(())
@@ -491,6 +515,16 @@ impl Builder {
         let mut bindings = String::new();
         let mut checks = String::new();
         let mut staged = String::new();
+        for width in &self.scalar_tiles {
+            let mut found = false;
+            for arg in args.iter() {
+                found |= arg.name == *width && arg.field.is_none() && !arg.array && arg.ty == "i32";
+            }
+            if !found {
+                return Err("guarded tile requires an immutable int32 parameter".into());
+            }
+            writeln!(checks,r#"if !(0..=1).contains(&v_{width}){{return Err("guarded tile reduction supports only disabled or one-lane execution".into());}}"#).unwrap();
+        }
         if self.restricted_pointers {
             checks.push_str(r#"if !aliases.is_empty(){return Err("native restrict bindings must be disjoint".into());}"#);
         }
@@ -583,6 +617,15 @@ impl Builder {
         }
         if self.host_flag {
             bindings.push_str("gpu_execution::checked::Binding::Scalar(if device.target()==gpu_execution::Target::Cpu{1.0}else{0.0}),");
+        }
+        for &key in self.snapshots.keys() {
+            let id = &args[key as usize].name;
+            writeln!(checks, "let snapshot_{key}=v_{id}.scratch_copy()?;").unwrap();
+            write!(
+                bindings,
+                "gpu_execution::checked::Binding::Input(&snapshot_{key},1,1),"
+            )
+            .unwrap();
         }
         let (shape, launch) = if self.rank == 1 {
             ("usize".to_owned(), "let n=dim;")

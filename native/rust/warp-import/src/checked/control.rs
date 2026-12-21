@@ -120,6 +120,12 @@ impl Builder {
         test: &ast::StmtIf,
         facts: &mut guards::Facts<()>,
     ) -> Result<bool> {
+        if self.depth == 0 {
+            if let Some(width) = inactive_collectives(s, test) {
+                self.scalar_tiles.insert(width.to_owned());
+                return Ok(true);
+            }
+        }
         let cond = self.condition(s, &test.test)?;
         if let Some(x) = cond.known {
             return self.block(s, if x != 0 { &test.body } else { &test.orelse });
@@ -332,4 +338,61 @@ impl Builder {
         }
         Ok(true)
     }
+}
+
+// A one-lane dispatch never enters this collective. Keep the original
+// per-lane computation and the following scalar reduction unchanged.
+// The dispatcher checks the immutable width again at every launch.
+fn inactive_collectives<'a>(s: &Frame<'_>, test: &'a ast::StmtIf) -> Option<&'a str> {
+    let Expr::Compare(c) = &*test.test else {
+        return None;
+    };
+    let width = ident(&c.left)?;
+    let [one] = c.comparators.as_slice() else {
+        return None;
+    };
+    if c.ops.as_slice() != [ast::CmpOp::Gt]
+        || symbols::integer(one) != Some(1)
+        || !test.orelse.is_empty()
+        || s.effects.rebinds(width)
+        || s.effects.rebinds("wp")
+        || s.defined.contains("wp")
+        || s.locals.get(width)?.number().ok()?.shape != Shape::scalar("i32")
+    {
+        return None;
+    }
+    if test.body.is_empty() {
+        return None;
+    }
+    for stmt in &test.body {
+        let Stmt::Assign(a) = stmt else {
+            return None;
+        };
+        let [dst] = a.targets.as_slice() else {
+            return None;
+        };
+        let Expr::Subscript(item) = &*a.value else {
+            return None;
+        };
+        let Expr::Call(fold) = &*item.value else {
+            return None;
+        };
+        let [Expr::Call(tile)] = fold.args.as_slice() else {
+            return None;
+        };
+        let [value] = tile.args.as_slice() else {
+            return None;
+        };
+        if symbols::integer(&item.slice) != Some(0)
+            || !matches!(warp(&fold.func), Some("tile_min" | "tile_max" | "tile_sum"))
+            || warp(&tile.func) != Some("tile")
+            || !tile.keywords.is_empty()
+            || !fold.keywords.is_empty()
+            || ident(dst)? != ident(value)?
+            || !s.defined.contains(ident(value)?)
+        {
+            return None;
+        }
+    }
+    Some(width)
 }

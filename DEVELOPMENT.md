@@ -3362,3 +3362,25 @@ wait 0.040 / 0.002 / 0.001 / 0.096 s. All three final fields matched
 Warp exactly. Global basin rain took 6.752 s for 170 pressure steps
 with two rejected trials. Default, local and global pulse also passed
 through the packaged runner. No physical adapter tested.
+
+### Compact quadtree dispatch
+
+Forward requested names through package-local re-exports. Recognise
+guarded tile folds only with an immutable, launch-checked zero or one
+width. Wider folds fail explicitly. Permit a reservation counter and
+immutable control words in a shared int32 buffer only at statically
+disjoint offsets, preserving an immutable snapshot for those reads.
+CPU and software Vulkan tests check rejection of a live multi-lane
+collective, ambiguous counter reads and rollback on capacity exhaustion.
+The local FV1, FV2, pressure and active modules now translate 27/27.
+The separate surface readback module translates 3/3.
+
+The full upstream 304,552-cell baseflow explicit Hancock control ran
+900 s simulated with the original compact schedule, 14,180 active
+cells, 30,508 faces and 1,437 steps. It restored the initial state
+exactly after warm-up. All final h, hu and hv values matched the saved
+Warp explicit checkpoint. Balance residual 1.16e-9 m³. The profiled
+converted CPU loop took 88.170 s wall, 87.163 CPU and 1.007 wait vs
+6.71 process CPU on Warp. Of 10,067 engine dispatches, 1,437 each
+were advance (35.08 s) and Riemann (33.77 s), both compiled checked
+blocks. This timing includes diagnostic per-launch synchronization.

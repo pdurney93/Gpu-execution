@@ -60,6 +60,12 @@ impl Builder {
             return Err("atomic target also read".into());
         }
         self.loaded.insert(a.slot);
+        if a.ty == "i32" && a.width == 1 && a.rank == 1 {
+            self.read_slots
+                .entry(a.slot)
+                .or_default()
+                .insert(index.known);
+        }
         let x = self.alloc(Shape::vector(a.ty, a.width));
         for i in 0..a.width {
             let at = self.component_offset(index, i)?;
@@ -88,12 +94,17 @@ impl Builder {
     pub(super) fn reserve_one(&mut self, a: Array, indices: &[Number]) -> Result<Number> {
         let at = self.offset(a, indices)?;
         let spec = &mut self.storage[a.slot as usize];
-        if a.ty != "i32"
-            || a.width != 1
-            || self.loaded.contains(&a.slot)
-            || spec.access == Access::Update
-        {
+        if a.ty != "i32" || a.width != 1 || spec.access == Access::Update {
             return Err("a reservation needs an isolated int32 counter".into());
+        }
+        if self.loaded.contains(&a.slot) {
+            let Some(reads) = self.read_slots.get(&a.slot) else {
+                return Err("a reservation needs an isolated int32 counter".into());
+            };
+            if at.known.is_none() || reads.contains(&None) || reads.contains(&at.known) {
+                return Err("reservation counter overlaps a read or has an unproven index".into());
+            }
+            self.snapshots.insert(a.slot, 0);
         }
         spec.access = Access::AtomicI32;
         let old = self.scalar("i32");

@@ -54,16 +54,23 @@ impl ast::Visitor for Uses {
     fn visit_keyword(&mut self, k: ast::Keyword) {
         self.visit_expr(k.value);
     }
+    fn visit_expr_attribute(&mut self, e: ast::ExprAttribute) {
+        if let Some(prefix) = qualified(&e.value) {
+            self.0.insert(format!("{prefix}.{}", e.attr));
+        }
+        self.visit_expr(*e.value);
+    }
     fn visit_expr_name(&mut self, e: ast::ExprName) {
         self.0.insert(e.id.to_string());
     }
 }
 impl Uses {
-    fn device_names(body: &[Stmt]) -> Self {
+    fn device_names(body: &[Stmt], root: bool) -> Self {
         use ast::Visitor;
         let mut uses = Self::default();
         for stmt in body {
             match stmt {
+                Stmt::FunctionDef(f) if root && f.decorator_list.iter().any(decorator) => {}
                 Stmt::FunctionDef(f)
                     if f.decorator_list.len() == 1
                         && warp(&f.decorator_list[0]) == Some("func") => {}
@@ -172,7 +179,7 @@ impl Imports {
         let mut graph = Self::default();
         let mut visited = BTreeMap::new();
         visited.insert(file.clone(), None);
-        graph.roots = graph.discover(&file, body, &packages, &mut visited, 0)?;
+        graph.roots = graph.discover(&file, body, &packages, &mut visited, 0, HashSet::new())?;
         Ok(graph)
     }
 
@@ -183,6 +190,7 @@ impl Imports {
         packages: &BTreeMap<String, PathBuf>,
         visited: &mut BTreeMap<PathBuf, Option<usize>>,
         depth: usize,
+        required: HashSet<String>,
     ) -> Result<Vec<(usize, Bindings)>> {
         let dir = file.parent().ok_or("source has no directory")?;
         let mut root = dir;
@@ -195,11 +203,8 @@ impl Imports {
             }
             root = parent;
         }
-        let uses = if depth == 0 {
-            Uses::default()
-        } else {
-            Uses::device_names(body)
-        };
+        let mut uses = Uses::device_names(body, depth == 0);
+        uses.0.extend(required);
         let mut pending = BTreeMap::<PathBuf, Bindings>::new();
         for stmt in body {
             match stmt {
@@ -272,7 +277,25 @@ impl Imports {
             visited.insert(path.clone(), None);
             let source = fs::read_to_string(&path).map_err(io_error)?;
             if let Ok(ast) = ast::Suite::parse(&source, "<import>") {
-                let nested = self.discover(&path, &ast, packages, visited, depth + 1)?;
+                // An explicitly used re-export need not occur in any of the
+                // intermediate module's own device functions. Forward the
+                // requested spelling, including aliases, into that scope.
+                let mut needed = HashSet::new();
+                for (name, alias) in &bindings {
+                    if let Some(name) = name {
+                        if uses.0.contains(alias) {
+                            needed.insert(name.clone());
+                        }
+                    } else {
+                        let prefix = format!("{alias}.");
+                        for key in &uses.0 {
+                            if let Some(field) = key.strip_prefix(&prefix) {
+                                needed.insert(field.to_owned());
+                            }
+                        }
+                    }
+                }
+                let nested = self.discover(&path, &ast, packages, visited, depth + 1, needed)?;
                 let index = self.files.len();
                 self.files.push(File {
                     origin: path.clone(),

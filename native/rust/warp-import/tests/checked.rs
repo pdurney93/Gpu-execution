@@ -68,6 +68,27 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
             dst[order[index]+1-1]=0
 
 @wp.kernel
+def atomic_queue(flags:wp.array(dtype=int), ids:wp.array(dtype=int), which:int):
+    if flags[0]==0 or flags[2]>which:
+        return
+    i=wp.tid()
+    ids[wp.atomic_add(flags,1,1)]=i
+
+@wp.kernel
+def segmented_cap(x:wp.array(dtype=wp.float64), rows:wp.array(dtype=int),
+                   budget:wp.array(dtype=wp.float64), lanes:int):
+    i=wp.tid()
+    k=rows[i]
+    limit=x[k]
+    debit=x[k]*wp.float64(2.)
+    if lanes>1:
+        limit=wp.tile_min(wp.tile(limit))[0]
+        debit=wp.tile_sum(wp.tile(debit))[0]
+    if i%lanes==0:
+        wp.atomic_min(budget,0,limit)
+        wp.atomic_add(budget,1,debit)
+
+@wp.kernel
 def process_list(order:wp.array(dtype=int), totals:wp.array(dtype=wp.float64),
                  visits:wp.array(dtype=int), stop:int, stride:int):
     worker=wp.tid()
@@ -989,6 +1010,34 @@ for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.in
     np.testing.assert_array_equal(ids.numpy(),prior)
     np.testing.assert_array_equal(bad.numpy(),initial)
 
+def verify_compact_controls():
+    flags=wp.array(np.array([1,0,4],dtype=np.int32))
+    ids=wp.zeros(19,dtype=int)
+    wp.launch(atomic_queue,19,inputs=[flags,ids,3])
+    np.testing.assert_array_equal(flags.numpy(),[1,0,4])
+    wp.launch(atomic_queue,19,inputs=[flags,ids,4])
+    np.testing.assert_array_equal(flags.numpy(),[1,19,4])
+    order=ids.numpy().copy()
+    np.testing.assert_array_equal(np.sort(order),np.arange(19))
+    try:
+        wp.launch(atomic_queue,19,inputs=[flags,ids,4])
+        raise AssertionError("out-of-space queue accepted")
+    except ValueError:
+        pass
+    np.testing.assert_array_equal(flags.numpy(),[1,19,4])
+    np.testing.assert_array_equal(ids.numpy(),order)
+    budget=wp.array(np.array([100.,0.]))
+    values=wp.array(np.arange(19,dtype=np.float64))
+    wp.launch(segmented_cap,19,inputs=[values,ids,budget,1],block_dim=1)
+    np.testing.assert_array_equal(budget.numpy(),[0.,342.])
+    try:
+        wp.launch(segmented_cap,16,inputs=[values,ids,budget,4],block_dim=4)
+        raise AssertionError("unguarded scalar fold")
+    except ValueError as err:
+        assert "one-lane" in str(err),err
+    np.testing.assert_array_equal(budget.numpy(),[0.,342.])
+
+verify_compact_controls()
 flags=wp.zeros(2,dtype=int)
 by_worker=wp.zeros(9,dtype=int)
 wp.launch(leader_and_grid,9,inputs=[flags,by_worker])
@@ -2146,4 +2195,18 @@ fn numerical_record_columns_require_immutable_cells_and_fixed_scalar_types() {
         assert_ne!(changed, COLUMNS);
         assert!(named_record(&changed, "read_coefficients").is_err(), "{b}");
     }
+}
+
+#[test]
+fn control_snapshots_require_static_disjoint_indices() {
+    let kernel = named_record(SOURCE, "atomic_queue").unwrap();
+    assert!(kernel.rust.contains("snapshot_"));
+    for change in ["flags[1]", "flags[which]"] {
+        let source = SOURCE.replace("flags[2]>which", &format!("{change}>which"));
+        assert!(named_record(&source, "atomic_queue").is_err());
+    }
+    let dynamic = SOURCE.replace("wp.atomic_add(flags,1,1)", "wp.atomic_add(flags,which,1)");
+    assert!(named_record(&dynamic, "atomic_queue").is_err());
+    let edited = SOURCE.replace("    if lanes>1:", "    lanes=2\n    if lanes>1:");
+    assert!(named_record(&edited, "segmented_cap").is_err());
 }
