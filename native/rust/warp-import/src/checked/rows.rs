@@ -228,7 +228,11 @@ pub(super) fn render(
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
     let hidden = rank.checked_sub(1)? + usize::from(host_batch);
-    if ops.len() > QUANTUM as usize
+    // Bound the amount of code handed to LLVM. Large structured
+    // programs are eligible only for independent multidimensional
+    // workers with no grid-stride or packet suspension.
+    let large = ops.len() > QUANTUM as usize;
+    if ops.len() > 4 * QUANTUM as usize
         || registers > 192
         || args.len() + hidden != storage.len()
         || ops.last()?[0] != END
@@ -257,12 +261,15 @@ pub(super) fn render(
     } else {
         None
     };
-    if registers > 96 && nested.is_none() {
+    if large && (rank == 1 || grid_stride || reductions != 0 || !flow.has_loops()) {
         return None;
     }
-    // Limit compile cost to multi-output structured programs. Do not
-    // replace the lower-overhead verifier for a single owned row.
-    let sparse = output_count >= 2
+    if registers > 96 && nested.is_none() && !large {
+        return None;
+    }
+    // Flattened multidimensional workers can share a row. Keep a tag
+    // per element even with a single output in multidimensional stencils.
+    let sparse = (output_count >= 2 || rank > 1 && output_count == 1 && ops.len() >= 256)
         // Unsigned masks would otherwise require instruction dispatch
         // even in small programs.
         && (ops.len() >= 64 || masks)
@@ -526,9 +533,11 @@ pub(super) fn render(
     let fuel = if nested.is_some() {
         nested_fuel
     } else if sparse {
-        execution_ir::MAX_TICKS / (1 + reductions.div_ceil(execution_ir::PACKET)) - 1
+        let ticks =
+            ops.len().div_ceil(QUANTUM as usize) + reductions.div_ceil(execution_ir::PACKET);
+        (execution_ir::MAX_TICKS / ticks).checked_sub(1)?
     } else {
-        QUANTUM as usize / ops.len() - 1
+        (QUANTUM as usize / ops.len()).checked_sub(1)?
     };
     let max = execution_ir::MAXIMUM;
     Some(format!(

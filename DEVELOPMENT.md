@@ -3693,3 +3693,28 @@ Concurrent wait overlaps. These runs show fewer dispatches and transfers,
 with no demonstrated whole-solve wall time gain. Keep large compilation
 explicit (`GPU_EXECUTION_QUEUE_SHADER=large`). Retain the compact budget
 for `1`. Physical Vulkan remains untested.
+
+### Multidimensional stencil control flow
+
+Use the verified structured CPU route for nested multidimensional
+programs up to four instruction quanta, excluding grid-stride loops and
+floating reduction packets on the longer route. Budget every traversal
+by its worst-case ticks. Use per-element journals for substantial
+single-output multidimensional stencils. The multi-quantum test checks
+both the compiled route and packet exclusion. The 128-kernel Richards
+extension build took 8m53s versus 4m57s previously under different load.
+
+Matched 103,680-cell packed Richards CPU profiles, seconds. Each entry
+is wall / process CPU / runnable wait. Earlier builds and competing
+load differ. All three kept exactly the Warp fields and iteration counts.
+
+| Case | Prior | Structured |
+|---|---:|---:|
+| Slope setup | 9.331 / 8.486 / .836 | 4.976 / 4.406 / .566 |
+| Slope solve | 16.047 / 14.172 / 1.876 | 10.924 / 10.689 / .236 |
+| Seasonal solve | 32.143 / 31.684 / .458 | 28.464 / 27.336 / 1.129 |
+| Pumping solve | 126.906 / 124.194 / 2.713 | 106.592 / 91.412 / 15.179 |
+
+The sloping solve changed seed_action from 3.152 to .157 s, finish_sides
+from 2.428 to .423 s and face_coefficients from 1.141 to .142 s.
+Boundary actions still used checked blocks (2.122 s).

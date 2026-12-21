@@ -850,6 +850,21 @@ fn large_checked_program_uses_compiled_control_flow() {
     let kernel = named_record(&shared_source(), "long_path").unwrap();
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
+#[test]
+fn large_multidimensional_workers_use_bounded_structured_control_flow() {
+    let original = shared_source();
+    let start = original.rfind("@wp.kernel").unwrap();
+    let source = original[start..]
+        .replace("i=wp.tid()", "i,j=wp.tid()")
+        .replace("out[index[i]+1-1]", "out[index[i]+j]");
+    let packets = named_record(&source, "long_path").unwrap();
+    assert!(packets.checked && !packets.rust.contains("fn compiled_rows("));
+    let independent = source.replace("wp.atomic_add(sums,i,value)", "value+=wp.float64(k)");
+    let kernel = named_record(&independent, "long_path").unwrap();
+    assert!(kernel.checked && kernel.rust.contains("fn compiled_rows("));
+    assert!(kernel.rust.contains("submitted_sparse"));
+}
+
 const LOOP_FIXTURE: &str = r#"
 _SCALE=wp.constant(wp.float64(2.0 / 3.0))
 _RING=3
