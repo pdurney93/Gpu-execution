@@ -338,6 +338,10 @@ impl Compiler<'_> {
             self.direct.insert(name.to_owned());
             return Ok((format!("v_{name}[tid_0]"), ty));
         }
+        if self.layer_map.is_some() {
+            let offset = self.layer_offset(name, s, write)?;
+            return Ok((format!("v_{name}[({offset}) as usize]"), ty));
+        }
         if let Some(plan) = &mut self.column_grid {
             plan.check(name, s, write)?;
             self.indexed.insert(name.to_owned());

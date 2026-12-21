@@ -3119,3 +3119,16 @@ zero stride, overflow and short counter rollback.
   Setup took 17.63 s. The profile measured 43.58 s wall, 36.85 s CPU
   and 6.73 s run-queue wait under load. The largest launch times were
   13.80 s in interior_action_cpu and 8.01 s in evaluate_sides.
+
+**Direct repeated row maps.** Recognise a linear launch split into
+layers and an injective row map, optionally followed by a read-only
+parent lookup. Check every map, signed address space, strides and slice
+lengths before launch. Reject mutable selectors and mixed mappings.
+Translation tests and both CPU and software Vulkan rebind, tail and
+rollback controls passed. In the full 103,680-cell flat steady packed
+solve all 786 prolongation calls became direct Rust. Their synchronised
+time fell from 1.343 to 0.029 s. The profiled solve took 7.035 s wall
+and 6.906 s process CPU (previously 7.967 and 7.923). All 113 Krylov
+iterations, heads, water table and boundary fluxes matched Warp CPU.
+A first run measured 0.036 s for prolongation but had no comparison
+because flat Warp reports omit the terrain range.

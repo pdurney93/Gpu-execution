@@ -916,3 +916,29 @@ def sums(x:wp.array(dtype=wp.float64),a:wp.array(dtype=wp.float64),b:wp.array(dt
     assert!(usual.rust.contains("sum_pair("));
     assert!(usual.rust.contains("n.div_ceil(32)"));
 }
+
+#[test]
+fn layered_scatter_requires_a_stable_partition_and_validated_gathers() {
+    let code = r#"
+@wp.kernel
+def update(rows:wp.array(dtype=int), parent:wp.array(dtype=int), src:wp.array(dtype=wp.float64),
+           out:wp.array(dtype=wp.float64), width:int, stride:int):
+    i=wp.tid()
+    layer=i//rows.shape[0]
+    col=rows[i%rows.shape[0]]
+    peer=parent[col]
+    out[layer*width+col]+=src[layer*stride+peer]
+"#;
+    let kernel = translate(code, "update").unwrap();
+    assert!(!kernel.checked && !kernel.ordered && kernel.rust.contains("mapped_layers"));
+    for invalid in [
+        code.replace("stride+peer", "stride+col"),
+        code.replace("width+col", "width+peer"),
+        code.replace("i%rows", "i%parent"),
+        code.replace("    peer=", "    col=0\n    peer="),
+        code.replace("    peer=", "    width=1\n    peer="),
+        code.replace("    peer=", "    layer=0\n    peer="),
+    ] {
+        assert!(translate(&invalid, "update").is_err(), "{invalid}");
+    }
+}

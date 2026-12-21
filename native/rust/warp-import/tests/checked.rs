@@ -67,6 +67,20 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
         while stall==index:
             dst[order[index]+1-1]=0
 
+@wp.struct
+class MappedPlane:
+    rows:wp.array(dtype=int)
+    columns:int
+    data:wp.array(dtype=wp.float64)
+
+@wp.kernel
+def mapped_update(dst:MappedPlane, source:MappedPlane, weight:wp.float64):
+    worker=wp.tid()
+    layer=worker//dst.rows.shape[0]
+    col=dst.rows[worker%dst.rows.shape[0]]
+    parent=source.rows[col]
+    dst.data[layer*dst.columns+col]+=weight*source.data[layer*source.columns+parent]
+
 def configured(bits):
     return wp.float64 if bits==64 else wp.float32
 WP_FLOAT=configured(32)
@@ -722,6 +736,35 @@ fn large_checked_program_uses_compiled_control_flow() {
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
 const VERIFY_RECORDS: &str = r#"
+assert mapped_update.execution_mode=="standard"
+output=MappedPlane()
+output.columns=5
+output.rows=wp.array(np.array([4,1,3],dtype=np.int32))
+output.data=wp.zeros(20,dtype=wp.float64)
+input_plane=MappedPlane()
+input_plane.columns=2
+input_plane.rows=wp.array(np.array([0,0,1,0,1],dtype=np.int32))
+input_plane.data=wp.array(np.arange(8,dtype=np.float64))
+wp.launch(mapped_update,11,inputs=[output,input_plane,2.])
+expected=np.zeros(20)
+for worker in range(11):
+    row=[4,1,3][worker%3]
+    expected[worker//3*5+row]=2*(worker//3*2+int(row==4))
+np.testing.assert_array_equal(output.data.numpy(),expected)
+for rows,lookup,columns in (([4,4,3],[0,0,1,0,1],5),([4,1,3],[0,0,1,0,2],5),
+                            ([4,1,3],[0,0,1,0],5),([4,1,3],[0,0,1,0,1],6),
+                            ([4,1,3],[0,0,1,0,1],2147483647)):
+    output.rows.assign(np.asarray(rows,dtype=np.int32))
+    input_plane.rows=wp.array(np.asarray(lookup,dtype=np.int32))
+    output.columns=columns
+    try:
+        wp.launch(mapped_update,11,inputs=[output,input_plane,2.])
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("accepted invalid layered mapping")
+    np.testing.assert_array_equal(output.data.numpy(),expected)
+
 counts=wp.zeros(2,dtype=wp.int32)
 ids=wp.zeros(19,dtype=wp.int32)
 norms=wp.zeros(19,dtype=wp.float64)

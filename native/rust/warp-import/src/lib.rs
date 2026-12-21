@@ -24,6 +24,7 @@ mod guards;
 mod imports;
 mod interval;
 mod intrinsics;
+mod layer_map;
 mod loop_extents;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency, RecordOverload};
@@ -647,6 +648,7 @@ fn record_parameter(
 struct Compiler<'a> {
     effects: flow::Effects,
     column_grid: Option<column_grid::Plan>,
+    layer_map: Option<layer_map::Plan>,
     segments: Option<segments::Plan>,
     generic: Option<usize>,
     scalar_names: HashMap<String, String>,
@@ -1155,6 +1157,7 @@ impl Compiler<'_> {
             self.scatter = Some(scatter::Plan::with_guard(stmts));
         }
         if guards.is_empty() && requires_empty.is_none() {
+            self.layer_map = layer_map::Plan::detect(self, stmts);
             self.column_grid = column_grid::Plan::detect(self, stmts);
             self.segments = segments::Plan::detect(self, stmts);
             self.local_return |= self.segments.is_some();
@@ -1322,6 +1325,9 @@ impl Compiler<'_> {
             self.order.back_edge(0, &self.writes.all);
             body = plan.kernel(&body);
         }
+        if let Some(plan) = &self.layer_map {
+            plan.validate()?;
+        }
         let fixed_tile = if let Some(plan) = &self.combine {
             signature.push(format!(
                 "#[tile_width] #[literal({})] combine_width:i32",
@@ -1339,6 +1345,21 @@ impl Compiler<'_> {
             if let Some(plan) = &self.segments {
                 if let Some(decl) = plan.declaration(arg) {
                     signature.push(decl);
+                    continue;
+                }
+            }
+            if let Some(plan) = &self.layer_map {
+                if arg.array {
+                    if !self.reductions.is_empty()
+                        || self.single
+                        || self.ordered
+                        || self.tile_width.is_some()
+                        || arg.rank != 1
+                        || arg.width != 1
+                    {
+                        return Err("incompatible layered mapping".into());
+                    }
+                    signature.push(plan.declaration(arg)?);
                     continue;
                 }
             }

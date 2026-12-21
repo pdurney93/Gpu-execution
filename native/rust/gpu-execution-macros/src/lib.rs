@@ -501,6 +501,41 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                         }
                     }});
                 }
+                if attr.path().is_ident("mapped_layers") {
+                    checked_volume = true;
+                    let parts = attr.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                    )?;
+                    if indices.len() != 1
+                        || !(2..=3).contains(&parts.len())
+                        || (parts.len() == 3 && mutability.is_some())
+                    {
+                        return Err(Error::new_spanned(
+                            attr,
+                            "expected a primary map, stride and optional read-only second map",
+                        ));
+                    }
+                    let (ids, stride) = (&parts[0], &parts[1]);
+                    let proof = if parts.len() == 3 {
+                        let gather = &parts[2];
+                        quote! {
+                            #ids.validate_indices(__gpu_device,count,#gather.len(),false)?;
+                            #gather.validate_indices(__gpu_device,#gather.len(),width,false)?;
+                        }
+                    } else {
+                        let unique = mutability.is_some();
+                        quote!(#ids.validate_indices(__gpu_device,count,width,#unique)?;)
+                    };
+                    checks.push(quote!{{
+                        let count=#ids.len();
+                        if count==0 || count>i32::MAX as usize || #stride<=0 {return Err("expected nonempty row map and positive layer stride".into());}
+                        let width=#stride as usize;
+                        let total=__gpu_n.div_ceil(count).checked_mul(width).ok_or("layer size overflow")?;
+                        if total>i32::MAX as usize || total>#ident.len(){return Err("mapped layers exceed 32-bit addressing or storage".into());}
+                        #ident.dimensions(1,&__gpu_shape)?;
+                        #proof
+                    }});
+                }
                 if attr.path().is_ident("column_grid") {
                     checked_volume = true;
                     let parts = attr.parse_args_with(
