@@ -377,7 +377,11 @@ macro_rules! evaluator {
                             }
                         }
                     } else {
-                        let index = regs[lane + (b + 1usize) * count];
+                        let index = if inst == op::I_ATOMIC_CAS || inst == op::I_ATOMIC_EXCH {
+                            0.0f64
+                        } else {
+                            regs[lane + (b + 1usize) * count]
+                        };
                         if index >= 0.0f64 && index < (bind[base + 1usize] as f64) && index == index.floor()
                         {
                             let local = index as usize;

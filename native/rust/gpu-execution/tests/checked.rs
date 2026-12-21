@@ -1012,8 +1012,43 @@ fn sine_and_exponential(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn integer_atomic_exchange(d: &Device) -> Result<()> {
+    let mut state = d.upload(&[0i32])?;
+    let mut result = d.upload(&[-1i32; 2])?;
+    let code = [
+        [LITERAL, 0, 0, 0], // index 0
+        [LITERAL, 1, 0, 0], // expected 0
+        [LITERAL, 2, 1, 0], // replacement 1
+        [LITERAL, 3, 2, 0], // replacement 2
+        [I_ATOMIC_CAS, 1, 0, 2],
+        [STORE, 1, 1, 0],
+        [I_ATOMIC_EXCH, 3, 0, 3],
+        [LITERAL, 4, 1, 0], // result index 1
+        [STORE, 3, 1, 4],
+        [I_ATOMIC_LOAD, 5, 0, 0],
+        [STORE, 5, 1, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    execute(
+        d,
+        1,
+        6,
+        &code,
+        &[0., 1., 2.],
+        &mut [
+            Binding::Atomic(&mut state, 1),
+            Binding::Update(&mut result, 1, 1),
+        ],
+    )?;
+    assert_eq!(result.read()?, [2, 1]);
+    assert_eq!(state.read()?, [2]);
+    Ok(())
+}
+
 #[test]
 fn cpu() -> Result<()> {
+    integer_atomic_exchange(&Device::cpu())?;
     exercise(&Device::cpu())
 }
 #[test]

@@ -419,7 +419,10 @@ fn block(
                 || op == I_ATOMIC_OR
                 || op == I_ATOMIC_MAX
         ) {
-            let index = r[b];
+            let mut index = r[b];
+            if comptime!(op == I_ATOMIC_CAS || op == I_ATOMIC_EXCH) {
+                index = 0.0f64;
+            }
             let base = comptime!(a * 8);
             // A failed ownership claim may have changed a tag. This worker
             // must never touch another staged value after that failure.
