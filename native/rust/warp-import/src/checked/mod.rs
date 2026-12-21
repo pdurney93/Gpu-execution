@@ -210,6 +210,7 @@ struct Builder {
     pool: BTreeMap<u64, u32>,
     storage: Vec<Storage>,
     loaded: HashSet<u32>,
+    atomic_mutable: HashSet<u32>,
     // Read-only control slots may share allocation with a counter.
     // A dynamic slot rules out this disjointness proof.
     read_slots: BTreeMap<u32, HashSet<Option<i32>>>,

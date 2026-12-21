@@ -53,6 +53,11 @@ impl Builder {
         self.calc(Code::I_ADD, base, offset)
     }
     pub(super) fn load(&mut self, a: Array, index: Number) -> Result<Number> {
+        if self.storage[a.slot as usize].access == Access::AtomicI32
+            && !self.atomic_mutable.contains(&a.slot)
+        {
+            return Err("atomic target also read".into());
+        }
         self.loaded.insert(a.slot);
         if a.ty == "i32" && a.width == 1 && a.rank == 1 {
             self.read_slots
@@ -85,7 +90,9 @@ impl Builder {
         }
         let spec = &mut self.storage[a.slot as usize];
         if spec.access == Access::AtomicI32 {
-            if a.ty != "i32" || a.width != 1 || a.rank != 1 {
+            if a.ty != "i32" || a.width != 1 || a.rank != 1
+                || !self.atomic_mutable.contains(&a.slot)
+            {
                 return Err(
                     "ordinary writes to atomic storage require a scalar int32 array".into(),
                 );
@@ -172,6 +179,7 @@ impl Builder {
             );
         }
         self.storage[a.slot as usize].access = Access::AtomicI32;
+        self.atomic_mutable.insert(a.slot);
         let prior = self.scalar("i32");
         self.copy(prior, value)?;
         self.emit(Code::I_ATOMIC_EXCH, prior.base, a.slot, value.base);

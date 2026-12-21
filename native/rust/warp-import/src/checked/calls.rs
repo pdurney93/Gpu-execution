@@ -463,11 +463,14 @@ impl Builder {
                     .or_else(|| qualified(expr).and_then(|key| s.integers.get(&key).copied()))
             };
             let rows = integer(rows)
-                .filter(|n| (1..=32).contains(n))
+                .filter(|n| (1..=512).contains(n))
                 .ok_or("unsupported checked tile shape")? as u32;
             let cols = integer(cols)
-                .filter(|n| (1..=32).contains(n))
+                .filter(|n| (1..=512).contains(n))
                 .ok_or("unsupported checked tile shape")? as u32;
+            if rows * cols > 512 {
+                return Err("checked tile exceeds the static element limit".into());
+            }
             let array = self.expr(s, array)?.array()?;
             if array.rank != 2 {
                 return Err("checked tile_load requires a rank-two array".into());
@@ -507,6 +510,73 @@ impl Builder {
                 cols: tile.rows,
                 values,
             }));
+        }
+        if matches!(op, "tile_fft" | "tile_ifft") {
+            let [expr] = c.args.as_slice() else {
+                return Err("checked tile FFT expects one tile".into());
+            };
+            let key = ident(expr).ok_or("checked tile FFT requires a named tile")?;
+            let Value::Tile(tile) = self.expr(s, expr)? else {
+                return Err("checked tile FFT expects a tile".into());
+            };
+            let n = tile.values.len();
+            if !n.is_power_of_two()
+                || tile
+                    .values
+                    .iter()
+                    .any(|v| v.shape != Shape::vector("f32", 2))
+            {
+                return Err("checked tile FFT requires a power-of-two vec2f tile".into());
+            }
+            let bits = n.trailing_zeros();
+            let mut values = vec![tile.values[0]; n];
+            for i in 0..n {
+                values[i.reverse_bits() >> (usize::BITS - bits)] = tile.values[i];
+            }
+            let direction = if op == "tile_ifft" { 1.0 } else { -1.0 };
+            let mut length = 2;
+            while length <= n {
+                let half = length / 2;
+                let mut next = vec![values[0]; n];
+                for start in (0..n).step_by(length) {
+                    for j in 0..half {
+                        let even = values[start + j];
+                        let odd = values[start + j + half];
+                        let angle = direction * std::f64::consts::TAU * j as f64 / length as f64;
+                        let real = self.literal("f32", angle.cos());
+                        let imag = self.literal("f32", angle.sin());
+                        let rr = self.calc(Code::MUL, odd.component(0), real)?;
+                        let ii = self.calc(Code::MUL, odd.component(1), imag)?;
+                        let ri = self.calc(Code::MUL, odd.component(0), imag)?;
+                        let ir = self.calc(Code::MUL, odd.component(1), real)?;
+                        let tr = self.calc(Code::SUB, rr, ii)?;
+                        let ti = self.calc(Code::ADD, ri, ir)?;
+                        let ur = self.calc(Code::ADD, even.component(0), tr)?;
+                        let ui = self.calc(Code::ADD, even.component(1), ti)?;
+                        let lr = self.calc(Code::SUB, even.component(0), tr)?;
+                        let li = self.calc(Code::SUB, even.component(1), ti)?;
+                        let upper = self.alloc(Shape::vector("f32", 2));
+                        let lower = self.alloc(Shape::vector("f32", 2));
+                        self.copy(upper.component(0), ur)?;
+                        self.copy(upper.component(1), ui)?;
+                        self.copy(lower.component(0), lr)?;
+                        self.copy(lower.component(1), li)?;
+                        next[start + j] = upper;
+                        next[start + j + half] = lower;
+                    }
+                }
+                values = next;
+                length *= 2;
+            }
+            s.locals.insert(
+                key.to_owned(),
+                Value::Tile(Tile {
+                    rows: tile.rows,
+                    cols: tile.cols,
+                    values,
+                }),
+            );
+            return Ok(Value::Void);
         }
         if op == "tile_store" {
             let [array, tile] = c.args.as_slice() else {
