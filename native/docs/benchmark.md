@@ -292,22 +292,39 @@ The ignored FloodWarp `adaptive_restart` test also runs the upstream
 `validation.hancock_channel.channel` reservoir and dry floodplain on
 Warp CPU and the converted devices. The default is a 128 by 80 dense
 grid with 10 m cells, FP64 Manning power and three simulated seconds.
-Set `WARP_HANCOCK_GRID=400x250` for 100,000 cells. Use a fresh results
+Set `WARP_HANCOCK_GRID=400x250` for 100,000 cells or `1250x800` for
+one million. Use a fresh results
 directory per run. Model construction, warm-up and in-place restoration
 are outside the synchronized solve clock. The original launch schedule
 and adaptive rejections, final fields and water budget are checked.
 
-The channel uses dense scheduling by default. Set
-`WARP_HANCOCK_LAYOUT=sparse` or `WARP_HANCOCK_LAYOUT=dynamic` to
-compare each alternative against Warp CPU running the same schedule.
-Each uses a distinct reference file. Dynamic acceptance requires an
-actual face scheduling launch. These modes do not enable local stepping
-or graph capture.
+The channel uses dense scheduling by default. `WARP_HANCOCK_LAYOUT`
+also accepts `sparse`, `dynamic`, `tiles` and `hybrid`. Each has a distinct
+Warp CPU reference. The report includes the scheduler's actual work list
+and any dense fallback after each interval. Dynamic acceptance requires a
+face scheduling launch. Tile and hybrid schedules need additional typed
+kernel overloads on the converted backend. An unsupported launch fails.
+No local time stepping or graph capture is enabled here.
+
+Set `WARP_HANCOCK_STORMS=1` for the upstream seven reporting intervals
+covering 480 simulated seconds. First run the dense reference in the
+same results directory. The other original schedules must reproduce
+its state fingerprints at every interval. The harness checks integrated
+rainfall and the upstream volume and boundary gates. For example, with
+the checkout and its `src` on `PYTHONPATH`, from a fresh output directory
+
+```sh
+export WARP_HANCOCK_GRID=400x250 WARP_HANCOCK_STORMS=1
+for mode in dense tiles hybrid; do
+    WARP_HANCOCK_LAYOUT=$mode "$WARP_REFERENCE_PYTHON" -B \
+        "$ENGINE/native/tests/hancock_channel.py" cpu reference
+done
+```
 
 Set `WARP_HANCOCK_PROFILE=1` for a separate diagnostic replay after
 validation. The `synchronized_launches` section groups call counts, wall
 and process CPU nanoseconds, and available device counters by kernel.
-Its extra waits affect scheduling. Use `runs[0].solve_timing` for
+Its extra waits affect scheduling. Sum `runs[].solve_timing.wall_s` for
 whole-solver comparisons. `WARP_HANCOCK_MANNING=fp32_power` exercises
 the upstream mixed mode with the same strict field comparisons.
 

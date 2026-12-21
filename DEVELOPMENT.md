@@ -3035,3 +3035,22 @@ fell from 14.65 to 12.14 s after moving CPU slice binding, length
 resolution and output cache invalidation out of the element loop.
 The converted CPU loop is still serial. VM steal across all vCPUs
 is diagnostic only and cannot be subtracted from an individual solve.
+
+### Original Hancock controls
+
+The channel runner now restores previous tile occupancy after warm-up,
+records actual scheduling, counts rejected trials and supports the upstream
+three-storm intervals. FP64 Warp CPU, 10 m cells, graph off. Times in
+seconds exclude warm-up. Short controls stop before rain begins.
+
+| Cells | Simulated s | Steps / rejects | Dense | Sparse | Dynamic | Tiles | Hybrid |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100000 | 3 | 5 / 0 | 0.0237 | 0.0378 | 0.0308 | 0.0115 | 0.0125 |
+| 1000000 | 3 | 5 / 0 | 0.245 | 0.245 | 0.294 | 0.094 | 0.103 |
+| 100000 | 480 | 662 / 1 | 6.818 | — | — | 4.824 | 4.214 |
+
+All seven storm fingerprints matched across dense, tiles and hybrid.
+Process CPU times were 6.794, 4.809 and 4.193 s. Run queue waits were
+0.024, 0.015 and 0.020 s. Hybrid selected dense in the second storm.
+Each ended with a 1.02e-10 m³ residual and 12916.67 m³ rain. These
+controls qualify the original schedules only.
