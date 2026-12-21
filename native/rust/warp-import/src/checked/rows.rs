@@ -216,6 +216,48 @@ fn step(
     Some(())
 }
 
+// Combine adjacent vector lanes in a single-worker range. Retain
+// every observable register in source order, including temporaries
+// reused as lane destinations. A successful whole-record length check
+// also proves the offsets fit i32 (the checked binding limit).
+fn record(body: &mut String, ops: &[[u32; WORDS]], writable: bool) {
+    let [op, _, array, index] = ops[0];
+    let width = ops.len() / 3 + 1;
+    let source = index + 1;
+    writeln!(body, "{{let base=ix[{source}] as usize;").unwrap();
+    if op == LOAD {
+        if writable {
+            writeln!(
+                body,
+                "let Some(record)=s{array}.read_record::<{width}>(base) else {{return 2}};"
+            )
+            .unwrap();
+        } else {
+            writeln!(body,"let Some(row)=s{array}.get(base..) else {{return 2}};let Some(record)=row.first_chunk::<{width}>() else {{return 2}};").unwrap();
+        }
+    } else {
+        writeln!(body,"if base>s{array}.len() || s{array}.len()-base<{width} {{return 2;}} let mut record=[0.;{width}];").unwrap();
+    }
+    for lane in 0..width {
+        let at = lane * 3;
+        if lane > 0 {
+            let literal = ops[at - 2][1] + 1;
+            let offset = ops[at - 1][1] + 1;
+            writeln!(body,"ix[{literal}]={lane}; r[{literal}]={lane}.; ix[{offset}]=(base+{lane}) as i32; r[{offset}]=ix[{offset}] as f64;").unwrap();
+        }
+        let reg = ops[at][1] + 1;
+        if op == LOAD {
+            writeln!(body, "r[{reg}]=record[{lane}];").unwrap();
+        } else {
+            writeln!(body, "record[{lane}]=r[{reg}];").unwrap();
+        }
+    }
+    if op == STORE {
+        writeln!(body, "if !s{array}.write_record(base,record){{return 2;}}").unwrap();
+    }
+    body.push_str("}\n");
+}
+
 pub(super) fn render(
     code: &[u32],
     registers: u32,
@@ -520,7 +562,11 @@ pub(super) fn render(
         prelude.push_str("let mut passes_left=0usize;");
     }
 
+    let mut next = 0;
     for (pc, &inst) in ops.iter().enumerate() {
+        if pc < next {
+            continue;
+        }
         // A read of any mutable binding would also require tracking
         // readers, even if this worker never writes the same element.
         if let Some((head, grid)) = range {
@@ -554,6 +600,21 @@ pub(super) fn render(
             }
         }
         if !flow.at(&mut body, pc, inst) && !signed[pc].lower(&mut body, inst, constants) {
+            if range.is_some()
+                && !sparse
+                && matches!(inst[0], LOAD | STORE)
+                && signed[pc].has(inst[3])
+            {
+                let count = cpu::record_len(&ops[pc..], constants);
+                if count > 1 && flow.linear(pc + 1..pc + count) {
+                    let arg = args.get(inst[2] as usize)?;
+                    if arg.array && arg.ty == "f64" && (inst[0] == LOAD || arg.writable) {
+                        next = pc + count;
+                        record(&mut body, &ops[pc..next], arg.writable);
+                        continue;
+                    }
+                }
+            }
             step(
                 &mut body,
                 inst,

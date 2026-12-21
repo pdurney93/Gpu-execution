@@ -4001,3 +4001,28 @@ and table max 1.78e-15 m, boundary flux 7.11e-17. No overall elapsed
 speedup established. seed_action and finish_sides still took 21.26
 and 16.06 s. Expanding a 7,812-instruction program through the same
 CubeCL path exceeded a 480 s debug trial. Keep the original ceilings.
+
+### FP64 records in single-worker Rust ranges
+
+Combine contiguous vector lanes only when a signed base is proven,
+no block starts inside the sequence, bindings are disjoint and one
+worker owns the full journal. Preserve address temporaries and save
+both blocks before a straddling write. Two journal tests, two flow
+tests and 13 importer checks passed, including a repeated record and
+late failure in the 64-kernel CPU extension.
+
+Million-cell FP64 Hancock, five accepted steps, all fields identical.
+The original control predates mirror retirement and overstates the
+vector gain. Against b5cd19b, paired hybrid process CPU .520 → .386
+and .517 → .374 s. Second pair wall .622 → .407, runnable wait
+.105 → .033. Dynamic CPU 2.041 → 1.884 then 1.315 → 1.414, sparse
+1.176 → 1.258 then 1.310 → 1.335. No general speedup established.
+Extending the grouping to tagged sparse outputs raised tile CPU from
+.534 to .865 s and dynamic from 1.315 to 1.446. Discarded that variant.
+
+Orton Bradley 43,500–44,100 s, including checkpoint reload at 43,800.
+Warp CPU 73.729 / 70.578 / 3.151 s wall / CPU / runnable wait.
+Converted before mirror retirement 176.524 / 149.275 / 27.244,
+b5cd19b 105.909 / 100.730 / 5.179, grouped 103.870 / 98.884 /
+4.986. Same 1,171 steps, all five field errors zero and maximum
+absolute interval water residual 4.25e-11 m³ or less.

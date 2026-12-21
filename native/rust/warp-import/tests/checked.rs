@@ -131,6 +131,14 @@ def segmented_cap(x:wp.array(dtype=wp.float64), rows:wp.array(dtype=int),
         wp.atomic_add(budget,1,debit)
 
 @wp.kernel
+def process_vectors(order:wp.array(dtype=int), source:wp.array(dtype=wp.vec3d),
+                    out:wp.array(dtype=wp.vec3d), stride:int):
+    worker=wp.tid()
+    for index in range(worker,order.shape[0],stride):
+        key=order[index]
+        out[key]=out[key]+source[key]
+
+@wp.kernel
 def process_list(order:wp.array(dtype=int), totals:wp.array(dtype=wp.float64),
                  visits:wp.array(dtype=int), stop:int, stride:int):
     worker=wp.tid()
@@ -1250,6 +1258,27 @@ wp.launch(optional_tables,1,inputs=[flags,by_worker,answer])
 np.testing.assert_array_equal(flags.numpy(),[2,3])
 assert by_worker.numpy()[1]==7
 
+# The record at 42 straddles two rollback blocks. Repeat it before a
+# late failing access, and make sure both original blocks survive.
+values=np.arange(45*3,dtype=np.float64).reshape(45,3)
+vectors=wp.array(values,dtype=wp.vec3d)
+updated=wp.zeros(45,dtype=wp.vec3d)
+wp.start_kernel_trace()
+wp.launch(process_vectors,1,inputs=[wp.array(np.array([42,43,44,42],np.int32)),vectors,updated,1])
+sample,=wp.stop_kernel_trace()
+if sample["backend"]=="cpu":
+    assert sample["execution_path"]=="compiled_cpu_range",sample
+expected=np.zeros_like(values)
+expected[42:]=values[42:]
+expected[42]+=values[42]
+np.testing.assert_array_equal(updated.numpy(),expected)
+try:
+    wp.launch(process_vectors,1,inputs=[wp.array(np.array([42,43,44,45],np.int32)),vectors,updated,1])
+    raise AssertionError("invalid vector index")
+except (RuntimeError,ValueError):
+    pass
+np.testing.assert_array_equal(updated.numpy(),expected)
+
 # One logical worker must make progress through a real allocation.
 assert strided_queue.execution_mode=="checked_parallel"
 nwork=300007
@@ -2242,6 +2271,13 @@ fn fallback_is_explicit_and_checks_helper_and_storage_types() {
         assert!(translate(&changed, Some("1")).is_err(), "{changed}");
     }
 }
+#[test]
+fn range_vector_access_uses_whole_records() {
+    let kernel = named_record(SOURCE, "process_vectors").unwrap();
+    assert!(kernel.rust.contains(".write_record(base,record)"));
+    assert!(kernel.rust.contains(".read_record::<3>(base)"));
+}
+
 fn named_record(source: &str, kernel: &str) -> warp_import::Result<warp_import::Translation> {
     let report = warp_import::audit_modes(
         Path::new("tests/checked.rs"),

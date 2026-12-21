@@ -79,6 +79,29 @@ impl<T: Copy> Journal<'_, T> {
     }
 
     #[inline]
+    pub fn read_record<const N: usize>(&self, start: usize) -> Option<[T; N]> {
+        self.data.get(start..)?.first_chunk().copied()
+    }
+
+    // A record can straddle a journal boundary. Save every affected
+    // block before writing any lane, including on a partial last block.
+    #[inline]
+    pub fn write_record<const N: usize>(&mut self, start: usize, record: [T; N]) -> bool {
+        let Some(end) = start.checked_add(N) else {
+            return false;
+        };
+        if N == 0 || N > BLOCK || end > self.len() {
+            return false;
+        }
+        self.save(start);
+        if start / BLOCK != (end - 1) / BLOCK {
+            self.save(end - 1);
+        }
+        self.data[start..end].copy_from_slice(&record);
+        true
+    }
+
+    #[inline]
     fn save(&mut self, i: usize) -> Option<std::ops::Range<usize>> {
         let block = i / BLOCK;
         if self.touched[block] != 0 {
@@ -208,6 +231,30 @@ impl SparseOutput<'_, f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn record_crosses_partial_block_and_rolls_back() {
+        let mut data = [3; BLOCK + 2];
+        let mut old = [-1; BLOCK + 2];
+        let mut flags = [0; 2];
+        {
+            let mut log = Journal {
+                data: &mut data,
+                original: &mut old,
+                touched: &mut flags,
+                committed: false,
+            };
+            assert!(!log.write_record(usize::MAX, [1, 2, 3]));
+            assert!(!log.write_record(0, [0; BLOCK + 1]));
+            assert!(!log.write_record(BLOCK, [1, 2, 3]));
+            assert_eq!(log.read_record::<3>(BLOCK), None);
+            assert_eq!(log.read_record::<3>(BLOCK - 1), Some([3; 3]));
+            assert!(log.write_record(BLOCK - 1, [7, 8, 9]));
+            assert_eq!(log.read_record::<3>(BLOCK - 1), Some([7, 8, 9]));
+        }
+        assert_eq!(flags, [1, 1]);
+        assert_eq!(data, [3; BLOCK + 2]);
+    }
+
     #[test]
     fn partial_block_repeated_writes_and_reuse() {
         let mut data = [3; BLOCK * 3 + 1];

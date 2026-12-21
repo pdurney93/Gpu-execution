@@ -90,6 +90,17 @@ impl Flow {
         })
     }
 
+    // A fused run of loads/stores must never swallow a block
+    // boundary. Its instruction sequence contains no jumps itself.
+    pub(super) fn linear(&self, span: std::ops::Range<usize>) -> bool {
+        for &(head, _) in &self.loops {
+            if span.contains(&head) {
+                return false;
+            }
+        }
+        self.labels.range(span.clone()).next().is_none() && self.starts.range(span).next().is_none()
+    }
+
     pub(super) fn has_loops(&self) -> bool {
         !self.loops.is_empty()
     }
@@ -246,6 +257,9 @@ mod tests {
         // enclose an unrelated conditional in a previous statement.
         assert_eq!(plan.starts.len(), 144);
         assert_eq!(plan.starts[&4], vec![7, 8]);
+        assert!(plan.linear(1..3));
+        assert!(!plan.linear(1..4));
+        assert!(!plan.linear(4..6));
         let mut loop_ops = [
             [BRANCH_ZERO, 4, 0, 0],
             [BRANCH_ZERO, 4, 0, 0],
@@ -253,7 +267,9 @@ mod tests {
             [JUMP, 1, 0, 0],
             [END, 0, 0, 0],
         ];
-        assert_eq!(Flow::new(&loop_ops).unwrap().starts[&0], vec![4]);
+        let nested = Flow::new(&loop_ops).unwrap();
+        assert_eq!(nested.starts[&0], vec![4]);
+        assert!(!nested.linear(1..2));
         loop_ops[0][1] = 2;
         assert!(Flow::new(&loop_ops).is_none());
     }
