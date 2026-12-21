@@ -45,9 +45,21 @@ pub struct DeviceRetry {
 }
 
 thread_local! {
+    static SKIP:std::cell::Cell<Option<&'static str>>=const {std::cell::Cell::new(None)};
     static RETRY:std::cell::Cell<Option<DeviceRetry>>=const {std::cell::Cell::new(None)};
     static COMPILED:std::cell::Cell<Option<CompiledPath>>=const {std::cell::Cell::new(None)};
 }
+// Auxiliary dispatches such as inverse-map construction can precede
+// a skipped user kernel. Report the decision at the dispatch site.
+#[doc(hidden)]
+pub fn skipped_launch(reason: &'static str) {
+    SKIP.set(Some(reason));
+}
+#[doc(hidden)]
+pub fn take_skip_reason() -> Option<&'static str> {
+    SKIP.take()
+}
+
 /// Consume the retry, if any, for this thread's latest checked launch.
 pub fn take_device_retry() -> Option<DeviceRetry> {
     RETRY.take()

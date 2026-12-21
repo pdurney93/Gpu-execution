@@ -277,7 +277,10 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                     });
                     grouping = Some(quote! {
                         let __gpu_rows=#keys.grouped_rows(#selector,__gpu_n,#ident.len(),#signed)?;
-                        if __gpu_rows.active()==0{return Ok(());}
+                        if __gpu_rows.active()==0 {
+                            ::gpu_execution::checked::skipped_launch("all_rows_masked");
+                            return Ok(());
+                        }
                         #check
                     });
                     group_output = true;

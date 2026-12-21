@@ -15,6 +15,8 @@ struct Record {
     precision: &'static str,
     specialization: &'static str,
     launches: usize,
+    skipped_launches: usize,
+    skip_reason: Option<&'static str>,
     single_worker_launches: usize,
     cpu_blocks: bool,
     compiled: Option<CompiledPath>,
@@ -43,6 +45,7 @@ pub(super) fn active() -> bool {
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
     gpu_execution::checked::take_compiled_path();
     gpu_execution::checked::take_device_retry();
+    gpu_execution::checked::take_skip_reason();
     TRACE.with_borrow(|saved| {
         let trace = saved.as_ref()?;
         if trace.timing && trace.target == contract.target && !dims.contains(&0) {
@@ -68,8 +71,12 @@ pub(super) fn record(
     if trace.target == contract.target && !dims.contains(&0) {
         let compiled = gpu_execution::checked::take_compiled_path();
         let retry = gpu_execution::checked::take_device_retry();
+        let skip_reason = gpu_execution::checked::take_skip_reason();
+        let launches = usize::from(skip_reason.is_none());
+        let skipped_launches = usize::from(skip_reason.is_some());
         let single = usize::from(
-            dims.iter().all(|&n| n == 1)
+            skip_reason.is_none()
+                && dims.iter().all(|&n| n == 1)
                 && !matches!(
                     compiled,
                     Some(CompiledPath::Queue(_) | CompiledPath::DirectQueue(_))
@@ -79,13 +86,15 @@ pub(super) fn record(
         for item in &mut trace.records {
             if item.id == id
                 && item.module == module
+                && item.skip_reason == skip_reason
                 && item.compiled == compiled
                 && item.retry == retry
                 && item.name == key
                 && item.specialization == specialization
                 && item.source == contract.source_path
             {
-                item.launches += 1;
+                item.launches += launches;
+                item.skipped_launches += skipped_launches;
                 item.single_worker_launches += single;
                 item.elapsed += elapsed.unwrap_or_default();
                 found = true;
@@ -97,7 +106,9 @@ pub(super) fn record(
                 module: module.into(),
                 name: key.into(),
                 id,
-                launches: 1,
+                launches,
+                skipped_launches,
+                skip_reason,
                 single_worker_launches: single,
                 cpu_blocks,
                 compiled,
@@ -182,7 +193,14 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         if cfg!(cpu_reference_sums) {
             row.set_item("cpu_reference_sums", true)?;
         }
-        row.set_item("completed", true)?;
+        row.set_item("completed", item.skip_reason.is_none())?;
+        row.set_item("skipped_launches", item.skipped_launches)?;
+        if let Some(reason) = item.skip_reason {
+            row.set_item("outcome", "skipped")?;
+            row.set_item("skip_reason", reason)?;
+        } else {
+            row.set_item("outcome", "completed")?;
+        }
         row.set_item("module", item.module)?;
         row.set_item("name", item.name)?;
         row.set_item("translation_id", translation_stamp(item.id))?;
@@ -233,6 +251,11 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
             _ => "compiled_device",
         };
         row.set_item("execution_mode", mode)?;
+        let path = if item.skip_reason.is_some() {
+            "skipped"
+        } else {
+            path
+        };
         row.set_item("execution_path", path)?;
         row.set_item("single_worker_launches", item.single_worker_launches)?;
         if trace.timing {

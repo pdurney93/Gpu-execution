@@ -440,6 +440,15 @@ adapter, driver and execution mode. The engine and source commits,
 module, kernel, translation and variant must match the inventory.
 Unversioned or stale traces cannot certify a run.
 
+For a grouped launch with all rows masked, the runtime records a separate
+row with `outcome="skipped"`, `skip_reason="all_rows_masked"`,
+`completed=false`, zero `launches` and a positive `skipped_launches`.
+Building the initial row map may dispatch auxiliary work. A cached empty
+map needs no dispatch. The skip decision comes directly from the grouped
+executor, so auxiliary submissions cannot certify user shader execution.
+The evidence join ignores skips in mixed traces and rejects a report
+containing only skips.
+
 The comparison harness supplies `device`, `scenario`, `scope`, `level`,
 `validated` and the recorded `trace`. Use `kernel` only for an isolated
 comparison with a single kernel. Use `sequence` for multiple operators
