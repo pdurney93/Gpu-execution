@@ -210,6 +210,9 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
                 "checked_device_queue_interpreter"
             }
             ("ordered", _) => "ordered",
+            ("standard", Target::Cpu) if item.compiled == Some(CompiledPath::StripedDots) => {
+                "compiled_cpu_striped_dots"
+            }
             (_, Target::Cpu) if item.compiled == Some(CompiledPath::Sparse) => {
                 "compiled_cpu_sparse"
             }

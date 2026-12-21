@@ -3942,3 +3942,28 @@ took 83.401 / 136.468 / 78.067 s, 33,400 dispatches and 8,734 syncs.
 Setup 130.13 s and disposable warm-up 255.57 s. Compared with compact,
 evaluate_sides 45.64 → 6.35 s and sample 16.47 → 2.29 s. Same fields,
 fluxes and counts within the preceding limits. Contention differed.
+
+### Contiguous CPU access for partial dot products
+
+Recognize rank-two FP64 row dot products in the typed Rust syntax
+tree. Check progress, signed increments and reachable addresses on
+both backends. Interleave independent lanes on CPU when launch width
+equals stride. Each sum visits the original columns in order and
+uses the original multiplication and addition. Other legal strides
+keep the scalar loop. Vulkan keeps the compiled shader. Test coverage
+includes changed expressions, cancellation, odd tails, padded rows,
+an incomplete lane group, invalid inputs and untouched spare storage.
+
+Packed Richards CPU profile. 103,680-cell slope 180 partial dots in
+.065 s vs .293. Million case 244 calls in 2.155 vs 10.394 s. Heads,
+boundary fluxes, water table and iteration counts matched exactly.
+Million wall / CPU / runnable wait 113.461 / 97.661 / 15.798 s vs
+104.773 / 103.224 / 1.549 s. CPU service fell, elapsed time rose.
+These production timings preceded the additional pre-launch guards.
+CPU and llvmpipe passed the final imported partial-dot tests.
+
+The saved medium gather profile requested 114 compiled interior actions
+in the warmed software Vulkan slope, no ordered execution. Solve
+165.51 s, 232.12 process CPU, 181.47 summed runnable wait across 11
+threads, same numerical checks. Compare the committed route separately
+from elapsed time under this load.

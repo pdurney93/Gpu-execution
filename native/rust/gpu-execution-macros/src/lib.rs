@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Generate a serial reference loop and an equivalent checked CubeCL launch.
 #![forbid(unsafe_code)]
+mod striped;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
@@ -157,6 +158,11 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             "kernels must be plain functions returning ()",
         ));
     }
+    let dots = if exact {
+        striped::Plan::recognize(&sig, &block)
+    } else {
+        None
+    };
     let name = sig.ident;
     let mut indices = vec![];
     let mut params = vec![];
@@ -1326,6 +1332,19 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 __gpu_element(__gpu_pos, #(#inputs),*);
             });
         };
+    }
+    if let Some(plan) = dots {
+        if rank == 2
+            && cpu_batch.is_none()
+            && grouping.is_none()
+            && !map_reduce
+            && tile_width.is_none()
+            && fold.is_none()
+            && invalidate.len() == 1
+        {
+            checks.push(plan.validate(&gpu));
+            cpu_loop = plan.render(&host, &cpu_loop);
+        }
     }
     let adjustable = !ordered && !single && grouping.is_none();
     let tiled = adjustable && rank > 1 && !map_reduce && tile_width.is_none() && fold.is_none();

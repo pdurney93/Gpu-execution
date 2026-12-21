@@ -4,6 +4,8 @@
 //! subgroup size assumptions, host staging or workgroup barriers are needed.
 //! CubeCL 0.11's SPIR-V backend has a known shared-pointer lowering issue.
 use crate::{kernel, Buffer, Element, Result};
+mod striped;
+pub use striped::{check_striped_dots, try_striped_dots};
 #[cfg(feature = "vulkan")]
 mod tail;
 

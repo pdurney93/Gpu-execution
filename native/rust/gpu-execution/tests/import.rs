@@ -486,3 +486,78 @@ fn independent_worker_tail_and_validation() -> Result<()> {
     assert_eq!(actual, out.read()?);
     Ok(())
 }
+
+warp_source!(
+    partial_products,
+    r#"
+@wp.kernel
+def partial_products(a:wp.array2d(dtype=wp.float64), x:wp.array(dtype=wp.float64),
+                     dst:wp.array2d(dtype=wp.float64), count:int, step:int):
+    i,j = wp.tid()
+    acc=wp.float64(0.)
+    k=j
+    while k<count:
+        acc+=a[i,k]*x[k]
+        k+=step
+    dst[i,j]=acc
+"#
+);
+
+#[test]
+fn striped_partial_products_preserve_each_lane_order() -> Result<()> {
+    exercise_partial_products(Device::cpu())
+}
+
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "requires an explicit Vulkan adapter"]
+fn striped_partial_products_use_device_shader_and_validate_lengths() -> Result<()> {
+    let target = std::env::var("DW_TEST_DEVICE")
+        .expect("select a device")
+        .parse()?;
+    assert_ne!(target, gpu_execution::Target::Cpu);
+    exercise_partial_products(Device::open(target)?)
+}
+
+fn exercise_partial_products(d: Device) -> Result<()> {
+    use gpu_execution::checked::{take_compiled_path, CompiledPath};
+    let data = [
+        1.0e16, 3., -7., -1.0e16, -0., 5., 1., 1., 93., 21., 71., -1.0e16, 7., 18., 1.0e16, 9., 0.,
+        37.,
+    ];
+    let weights = [1., -0.5, 1., 1., 0.125, 1., 1., -3.];
+    let mut a = d.upload(&data)?;
+    a.reshape(&[2, 9])?;
+    let x = d.upload(&weights)?;
+    let mut unchanged = d.upload(&[17.; 10])?;
+    unchanged.reshape(&[2, 5])?;
+    for (count, step) in [(8, 0), (8, -1), (9, 3), (10, 3), (8, i32::MAX)] {
+        assert!(partial_products(&d, [2, 3], &a, &x, &mut unchanged, count, step).is_err());
+        assert_eq!(unchanged.read()?, [17.; 10]);
+    }
+    for step in [3, 4] {
+        let mut dst = d.upload(&[911.; 10])?;
+        dst.reshape(&[2, 5])?;
+        take_compiled_path();
+        partial_products(&d, [2, 3], &a, &x, &mut dst, 8, step)?;
+        assert_eq!(
+            take_compiled_path(),
+            (step == 3 && d.target() == gpu_execution::Target::Cpu)
+                .then_some(CompiledPath::StripedDots)
+        );
+        let actual = dst.read()?;
+        for row in 0..2 {
+            for j in 0..5 {
+                let mut expected: f64 = 911.;
+                if j < 3 {
+                    expected = 0.;
+                    for k in (j..8).step_by(step as usize) {
+                        expected += data[row * 9 + k] * weights[k];
+                    }
+                }
+                assert_eq!(expected.to_bits(), actual[row * 5 + j].to_bits());
+            }
+        }
+    }
+    Ok(())
+}

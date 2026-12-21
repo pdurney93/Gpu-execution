@@ -30,6 +30,7 @@ pub enum CompiledPath {
     Queue(usize),
     DirectQueue(usize),
     DeviceStructured,
+    StripedDots,
     Sparse,
     Stencil,
     Rows,
@@ -63,6 +64,10 @@ fn discarded(schedule: &'static str, status: i32) {
         _ => "execution guard",
     };
     RETRY.set(Some(DeviceRetry { schedule, reason }));
+}
+#[doc(hidden)]
+pub fn submitted_striped_dots() {
+    COMPILED.set(Some(CompiledPath::StripedDots));
 }
 #[doc(hidden)]
 pub fn submitted_stencil() {

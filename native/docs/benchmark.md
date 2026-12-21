@@ -597,3 +597,14 @@ WARP_ORTON_START=43500 WARP_ORTON_SECONDS=600 native/tests/hancock-regimes.sh cp
 The original host must advance through 43,500 s before this window.
 It includes wetting and rejected CFL trials. Boundary outflow is still
 zero at its end. Use a later window to test the outlet response.
+
+### CPU partial dot products
+
+`compiled_cpu_striped_dots` identifies a compiled FP64 projection
+with contiguous reads. Each output accumulates its original strided
+sequence. The compiler checks the exact loop, index expressions, types
+and store. The original loop handles legal unequal launch widths and
+strides. Both backends validate the last live input, output padding and
+signed cursor increment before dispatch. Rust callers can also use
+`gpu_execution::reduction::try_striped_dots` on host slices. A false
+return leaves the destination untouched.
