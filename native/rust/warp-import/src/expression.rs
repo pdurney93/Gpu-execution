@@ -992,6 +992,15 @@ impl Compiler<'_> {
                             _ => Err("expected floating point power".into()),
                         }
                     }
+                    (Some(method @ ("sin" | "cos")), [x]) => {
+                        let (v, t) = self.expr(x)?;
+                        if t != "f32" {
+                            return Err(format!(
+                                "{method} requires float32 on the portable backend"
+                            ));
+                        }
+                        Ok((format!("({v}).{method}()"), t))
+                    }
                     (Some("acos"), [x]) => {
                         let (v, t) = self.expr(x)?;
                         if t != "f64" {
