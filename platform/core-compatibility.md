@@ -58,3 +58,22 @@ its enclosing binding. An overload result never certifies its primary.
 Inventory summaries report child counts in `record_overload_counts` and
 execution totals in `record_overload_results`. Runtime-created overloads
 outside the static registration subset remain unknown.
+
+## Attach the wave comparison
+
+Use the [headless wave procedure](WAVE.md) to generate trusted reference
+snapshots. For versioned traces, build the extension against the pinned
+Git checkout of Warp. Run the candidate with the same source path.
+
+```sh
+core=../warp117/warp/examples/core
+WARP_CHECKED=1 WARP_ORDERED=0 "$importer" build "$core/example_wave.py" "$work/traced-ext" cpu --strict
+PYTHONPATH="$work/traced-ext" "$py" -B platform/wave.py translated "$core/example_wave.py" "$work/traced" cpu --trace-against "$work/reference"
+python3 platform/warp_core.py "$core" traced.json --importer "$importer" --evidence "$work/traced/comparison.json"
+```
+
+The driver verifies counts for all three original kernels, snapshots the
+two grids and mesh, and records nine field comparisons. A numerical
+mismatch is preserved in `comparison.json` and exits unsuccessfully.
+Stopping a trace adds a synchronization, so time the untraced run
+separately.

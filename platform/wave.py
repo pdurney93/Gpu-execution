@@ -29,9 +29,10 @@ def check_source(path):
     require(digest == SOURCE_SHA256, f"{path} differs from Warp 1.17.0 ({digest})")
 
 
-def load_example(path):
+def load_example(path, *, trace=False):
     check_source(path)
-    spec = importlib.util.spec_from_file_location("example_wave", path)
+    module_name = "core.example_wave" if trace else "example_wave"
+    spec = importlib.util.spec_from_file_location(module_name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
@@ -61,7 +62,8 @@ def simulate(args):
     else:
         require(getattr(wp, "__implementation__", "").startswith("gpu-execution"),
                 "expected compiled gpu-execution extension")
-    module = load_example(args.source)
+    trace = not reference and args.trace_against is not None
+    module = load_example(args.source, trace=trace)
     args.output.mkdir()
     with wp.ScopedDevice(args.device) as device:
         require(str(device) == args.device, "unexpected device")
@@ -70,6 +72,8 @@ def simulate(args):
         arrays = (app.sim_grid0, app.sim_grid1, app.sim_verts)
         require(all(str(a.device) == args.device for a in arrays), "array on unexpected device")
         require(app.sim_substeps == 16, "unexpected frame definition")
+        if trace:
+            wp.start_kernel_trace(args.device)
         start = time.perf_counter()
         for frame in range(1, max(BOUNDS) + 1):
             app.step()
@@ -81,12 +85,36 @@ def simulate(args):
                     for field in fields:
                         field.astype("<f4", copy=False).tofile(snapshot)
                 print(f"Frame {frame}, elapsed {time.perf_counter() - start:.4f} s")
+        if trace:
+            records = wp.stop_kernel_trace()
         if not reference:
             launches = wp.launch_count()
             require(launches == max(BOUNDS) * 33, f"unexpected launch count {launches}")
             print("Execution modes", module.wave_displace.execution_mode,
                   module.wave_solve.execution_mode, module.grid_update.execution_mode)
             print("Device statistics", wp.device_stats())
+    if trace:
+        counts = {}
+        for row in records:
+            require(row["module"] == "core.example_wave" and row["completed"], "invalid trace")
+            counts[row["name"]] = counts.get(row["name"], 0) + row["launches"]
+        frames = max(BOUNDS)
+        expected = {"wave_displace": frames * 16, "wave_solve": frames * 16, "grid_update": frames}
+        require(counts == expected, f"unexpected wave trace {counts}")
+        results = compare_fields(args.trace_against, args.output)
+        report = {
+            "device": args.device,
+            "scenario": "wave",
+            "scope": "Warp 1.17.0 CPU vs headless numerical sequence at frames 1, 100, 300",
+            "level": "sequence",
+            "trace": records,
+            "fields": results,
+            "validated": all(row["passed"] for row in results),
+        }
+        with (args.output / "comparison.json").open("x") as output:
+            json.dump(report, output, indent=2)
+            output.write("\n")
+        check_results(results)
 
 
 def read_snapshot(directory, frame):
@@ -98,23 +126,32 @@ def read_snapshot(directory, frame):
     return fields
 
 
-def compare(args):
-    failures = []
+def compare_fields(reference_dir, candidate_dir):
+    results = []
     for frame, (abs_limit, rms_limit) in BOUNDS.items():
-        reference = read_snapshot(args.reference, frame)
-        candidate = read_snapshot(args.candidate, frame)
+        reference = read_snapshot(reference_dir, frame)
+        candidate = read_snapshot(candidate_dir, frame)
         for name, ref, actual in zip(("grid0", "grid1", "vertices"), reference, candidate, strict=True):
             diff = actual.astype(np.float64) - ref
             max_abs = float(np.max(np.abs(diff)))
             rms = float(np.sqrt(np.mean(diff ** 2)))
             rel_l2 = float(np.linalg.norm(diff) / np.linalg.norm(ref.astype(np.float64)))
             passed = max_abs <= abs_limit and rms <= rms_limit
-            print(json.dumps(dict(frame=frame, field=name, max_abs=max_abs, rms=rms,
-                                  rel_l2=rel_l2, minimum=float(actual.min()),
-                                  maximum=float(actual.max()), passed=passed)))
-            if not passed:
-                failures.append(f"{frame}/{name}")
+            result = dict(frame=frame, field=name, max_abs=max_abs, rms=rms,
+                          rel_l2=rel_l2, minimum=float(actual.min()),
+                          maximum=float(actual.max()), passed=passed)
+            print(json.dumps(result))
+            results.append(result)
+    return results
+
+
+def check_results(results):
+    failures = [f"{row['frame']}/{row['field']}" for row in results if not row["passed"]]
     require(not failures, "wave mismatches at " + ", ".join(failures))
+
+
+def compare(args):
+    check_results(compare_fields(args.reference, args.candidate))
 
 
 def main():
@@ -127,6 +164,8 @@ def main():
         run.set_defaults(handler=simulate, device="cpu")
         if name == "translated":
             run.add_argument("device")
+            run.add_argument("--trace-against", type=Path, metavar="REFERENCE",
+                             help="record sequence evidence against trusted Warp CPU snapshots")
     comparison = commands.add_parser("compare")
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("candidate", type=Path)
