@@ -387,3 +387,34 @@ Host runs are pinned to one available logical CPU. Warp compiler events
 are recorded by the upstream runner. The optional profiling mode waits
 after every converted kernel and changes overlap. Keep it separate from
 throughput runs. The first device run may include pipeline preparation.
+
+### Production Hancock controls
+
+Use separate Warp and converted hosts, an unmodified FloodWarp checkout
+and a private results directory. The regime runner includes the upstream
+dense and tile schedules plus public default, global and local gravity
+controls. It requests FP64 and checks the resolved state, Manning power,
+predictor and face precisions at runtime. To exercise the original factory
+default separately set `WARP_HANCOCK_MANNING=upstream`. The recorded
+revision selects `fp32_power` there. Each precision has distinct files.
+
+```sh
+native/tests/hancock-regimes.sh cpu localized channel rain floodplain pulse
+WARP_HANCOCK_MANNING=upstream native/tests/hancock-regimes.sh cpu pulse
+native/tests/hancock-leaf.sh cpu base/explicit crest/packed crest/diagonal switch/auto
+native/tests/hancock-leaf.sh cpu minor/subcycled
+```
+
+Both scripts read `FLOODWARP_ROOT`, `WARP_REFERENCE_PYTHON`,
+`WARP_TEST_PYTHON` and optionally `WARP_RESULTS`. Use `vulkan:N` or
+`vulkan-software` in place of `cpu` for converted device validation.
+Set `WARP_HANCOCK_PROFILE=1` for synchronized kernel timings. The
+quadtree driver needs the upstream benchmarks and six-week flood files,
+including grid.npz. If the checkout is sparse, set
+`FLOODWARP_BENCHMARK_ROOT` to a matching complete source tree.
+A new directory holds spin-up, checkpoints, compilation and period
+timings. The 900 s crest starts from one shared Warp snapshot. The
+3,600 s switching control verifies the cumulative hydrograph and
+rainfall at all eight endpoints. Checkpoints and pressure work are
+always compared against Warp running the same method. Failed controls
+retain diagnostics and exit nonzero. Physical GPU validation is pending.

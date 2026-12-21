@@ -3454,3 +3454,30 @@ tiles case used 4.529 CPU s (previous 9.171), 5.490 wall and 0.961
 wait. Dense uniform rain regressed from 1.422 to 1.915 CPU s across
 unprofiled and profiled controls. All ten raster schedules passed.
 Local pulse, front, opening and basin rain matched all three fields.
+
+### Same-method quadtree acceptance and raster precision
+
+Add the upstream 304,552-cell controls and keep separate checkpoints
+per method. Full profiles and instructions are in native/docs/benchmark.md.
+The converted CPU reproduced h, hu and hv bit for bit at every endpoint.
+The two crest schedules each took 191 steps and 1,164 substeps. They
+differ in preconditioner and work. Times are summed solve intervals
+in seconds. Columns show wall / process CPU / scheduler wait.
+
+| Control | Warp CPU | Converted CPU | Pressure iterations | Final residual m³ |
+| --- | --- | --- | ---: | ---: |
+| 900 s crest, diagonal before local scopes | 60.87 / 60.72 / 0.15 | 718.15 / 689.71 / 28.44 | 12965 | 7.87e-7 |
+| 900 s crest, diagonal after | same reference | 348.29 / 339.09 / 9.19 | 12965 | 7.87e-7 |
+| 900 s crest, packed, 26516 rows, 3 levels | 76.87 / 76.78 / 0.09 | 371.90 / 337.52 / 34.37 | 8282 | 7.87e-7 |
+| Switching through 3600 s, 5378 steps | 110.43 / 110.37 / 0.06 | 823.72 / 769.27 / 54.42 | 7149 | 1.20e-7 |
+
+**Precision correction.** Earlier regime results used the original
+factory default, mixed Manning depth power. The dedicated channel
+already requested FP64. A launch comparison of the pulse located a
+first-step difference in 28 cells after end_sources. With explicit
+FP64 the full 16 s local control passed on Warp CPU (0.354 s wall),
+converted CPU (1.754 s, all fields exact) and software Vulkan (27.937 s,
+43.755 process CPU, 23.824 summed wait across 11 threads, queue width
+256). Maximum field errors were 1.33e-15 / 3.13e-15 / 2.57e-15 and
+balance residual 5.82e-11 m³. The mixed control still fails the strict
+assertion. Record and compare actual precision policies before fields.

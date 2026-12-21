@@ -32,7 +32,14 @@ class MeasuredModel:
         engine = hasattr(wp, "device_stats")
         model, device, result = self.model, self.device, self.result
         assert model.method_name == "fv1_hancock", model.method_name
-        result.update(layout=model.execution_mode, integration=model.integration,
+        precision = model.numerical_precision()
+        assert precision["state_storage"] == "float64"
+        assert precision["face_flux"] == precision["predictor"] == "fp64"
+        if result["requested_manning"] != "upstream":
+            assert model.manning_precision == result["requested_manning"]
+        result.update(precision=precision, manning_precision=model.manning_precision,
+                      adapter=wp.get_device(model.device).name,
+                      layout=model.execution_mode, integration=model.integration,
                       duration_s=options["duration"], cells=model.nx*model.ny)
         wp.synchronize_device(device)
         result["setup_s"] = time.perf_counter()-self.start
@@ -90,6 +97,8 @@ def interval(args, case, result):
         factory = study.channel
 
         def channel(**options):
+            if args.manning != "upstream":
+                options["manning_precision"] = args.manning
             solver, river = factory(**options)
             return MeasuredModel(solver, device, result, start), river
 
@@ -101,9 +110,15 @@ def interval(args, case, result):
             study.channel = factory
         result["checkpoint"] = metrics["checkpoint"]
     else:
-        from validation import warp_local_switching as study
+        from validation import warp_default, warp_local_switching as study
 
         factory = study.build
+        original_solver = warp_default.create_overland_solver
+
+        def create_solver(**options):
+            if args.manning != "upstream":
+                options["manning_precision"] = args.manning
+            return original_solver(**options)
 
         def build(*values, **options):
             solver, duration = factory(*values, **options)
@@ -111,10 +126,12 @@ def interval(args, case, result):
 
         start = time.perf_counter()
         study.build = build
+        warp_default.create_overland_solver = create_solver
         try:
             fields, stats, _, _ = study.run("rain" if case == "basin_rain" else case, args.mode, device=device)
         finally:
             study.build = factory
+            warp_default.create_overland_solver = original_solver
         if "exact_depth_rmse_m" in stats:
             result["exact_depth_rmse_m"] = stats["exact_depth_rmse_m"]
         return fields
@@ -124,8 +141,9 @@ def run(args):
     assert (args.device != "reference") == hasattr(wp, "device_stats")
     wp.init()
     for case in args.cases:
-        tag = f"{case}-{args.mode}"
-        result = dict(case=case, mode=args.mode, device=args.device, validated=False)
+        tag = f"{case}-{args.mode}-{args.manning}"
+        result = dict(case=case, mode=args.mode, device=args.device,
+                      requested_manning=args.manning, validated=False)
         print(tag, flush=True)
         with (args.output/f"{tag}-{args.device}.json").open("x") as stream:
             try:
@@ -138,6 +156,7 @@ def run(args):
                     reference = json.loads((args.output/f"{tag}-reference.json").read_text())
                     assert reference["validated"]
                     for key in ("case", "mode", "cells", "layout", "integration", "duration_s",
+                                "requested_manning", "manning_precision", "precision",
                                 "steps", "rejected_cfl_trials"):
                         assert reference[key] == result[key], key
                     for key, expected in reference.items():
@@ -164,6 +183,9 @@ if __name__ == "__main__":
     parser.add_argument("mode", choices=("default", "tiles", "global", "local"))
     parser.add_argument("cases", choices=RASTERS+CONNECTED, nargs="+")
     options = parser.parse_args()
+    options.manning = os.getenv("WARP_HANCOCK_MANNING", "fp64")
+    if options.manning not in ("fp64", "fp32_power", "upstream"):
+        parser.error("WARP_HANCOCK_MANNING must be fp64, fp32_power or upstream")
     if not re.fullmatch(r"reference|cpu|vulkan-software|vulkan:[0-9]+", options.device):
         parser.error("choose reference, cpu, vulkan-software or vulkan:N")
     if not __debug__:
