@@ -26,7 +26,7 @@ mod interval;
 mod intrinsics;
 mod loop_extents;
 use imports::{qualified, Imports};
-pub use imports::{Audit, Dependency};
+pub use imports::{Audit, Dependency, RecordOverload};
 mod ordered;
 mod orientation;
 mod partition;
@@ -382,7 +382,9 @@ fn audit_module(
         None => Imports::default(),
     };
     let mut symbols = Symbols::collect(&ast, alias, &mut constants);
+    symbols.origin = path.map(std::path::Path::to_path_buf);
     imports.attach(&mut symbols, alias, &mut constants);
+    let mut overloads = vec![];
     let lines = SourceLines::new(source);
     let mut findings = Vec::new();
     for s in &ast {
@@ -412,6 +414,73 @@ fn audit_module(
             ..Default::default()
         };
         let translated = if let Some(registration) = custom {
+            let owner = registration
+                .scope
+                .as_ref()
+                .map_or(&symbols, |scope| &scope.0);
+            for (parameter, class) in registration.alternatives() {
+                let Some((decl, decl_scope)) = owner.structure(class.id.as_str()) else {
+                    continue;
+                };
+                let mut typed = f.clone();
+                let Some(arg) = typed
+                    .args
+                    .args
+                    .iter_mut()
+                    .find(|a| a.def.arg.as_str() == parameter)
+                else {
+                    continue;
+                };
+                if arg.def.annotation.as_deref().and_then(ident) != Some("Any") {
+                    continue;
+                }
+                // Resolve the type in the decorator's defining scope, including
+                // re-exports. The caller need not import the record itself.
+                let mut local = symbols.clone();
+                let mut annotation = class.clone();
+                if let Some(scope) = &registration.scope {
+                    let private = format!("__gpu_record_{}", class.id);
+                    if symbols.structure(&private).is_some() {
+                        continue;
+                    }
+                    let (target, original) = match owner.imported.get(class.id.as_str()) {
+                        Some((idx, key)) => (owner.dependencies[*idx].clone(), key.clone()),
+                        None => (scope.clone(), class.id.to_string()),
+                    };
+                    local
+                        .imported
+                        .insert(private.clone(), (local.dependencies.len(), original));
+                    local.dependencies.push(target);
+                    annotation.id = private.into();
+                }
+                arg.def.annotation = Some(Box::new(Expr::Name(annotation)));
+                let mut alt = Compiler {
+                    symbols: Some(&local),
+                    lines: Some(&lines),
+                    alias,
+                    constants: constants.clone(),
+                    line: start,
+                    sums: modes.sums,
+                    allow_ordered: modes.ordered,
+                    allow_checked: modes.checked,
+                    ..Default::default()
+                };
+                let result = match alt.specialize(&typed) {
+                    Ok(t) => Ok(t),
+                    Err(e) => Err(format!("line {}: {e}", alt.line)),
+                };
+                overloads.push(RecordOverload {
+                    parameter: parameter.into(),
+                    class: decl.name.to_string(),
+                    origin: decl_scope.origin.clone().unwrap_or_default(),
+                    finding: Finding {
+                        kind: "record_overload",
+                        name: f.name.to_string(),
+                        line: start,
+                        result,
+                    },
+                });
+            }
             match registration.typed(f) {
                 Ok(typed) => c.specialize(&typed),
                 Err(err) => Err(err),
@@ -437,6 +506,7 @@ fn audit_module(
     discovery::complete(&ast, &lines, &symbols, &mut findings);
     Ok(Audit {
         findings,
+        overloads,
         dependencies: imports.dependencies,
     })
 }

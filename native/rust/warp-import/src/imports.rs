@@ -17,12 +17,22 @@ pub struct Dependency {
 #[derive(Default)]
 pub struct Audit {
     pub findings: Vec<Finding>,
+    /// Additional typed entry points. Do not count these as new kernel definitions.
+    pub overloads: Vec<RecordOverload>,
     pub dependencies: Vec<Dependency>,
 }
 
 type Bindings = Vec<(Option<String>, String)>;
 
+pub struct RecordOverload {
+    pub parameter: String,
+    pub class: String,
+    pub origin: PathBuf,
+    pub finding: Finding,
+}
+
 struct File {
+    origin: PathBuf,
     links: Vec<(usize, Bindings)>,
     ast: Vec<Stmt>,
 }
@@ -264,7 +274,11 @@ impl Imports {
             if let Ok(ast) = ast::Suite::parse(&source, "<import>") {
                 let nested = self.discover(&path, &ast, packages, visited, depth + 1)?;
                 let index = self.files.len();
-                self.files.push(File { links: nested, ast });
+                self.files.push(File {
+                    origin: path.clone(),
+                    links: nested,
+                    ast,
+                });
                 visited.insert(path.clone(), Some(index));
                 links.push((index, bindings));
             }
@@ -283,6 +297,7 @@ impl Imports {
         for file in &self.files {
             let mut integers = HashMap::new();
             let mut foreign = Symbols::collect(&file.ast, alias, &mut integers);
+            foreign.origin = Some(file.origin.clone());
             Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
             scopes.push(std::rc::Rc::new((foreign, integers)));
         }
@@ -321,7 +336,11 @@ impl Imports {
                 }
                 for (original, bound) in keys {
                     if let Some(spec) = foreign.registrations.get(&original) {
-                        table.registrations.entry(bound.clone()).or_insert(*spec);
+                        let mut spec = spec.clone();
+                        if spec.scope.is_none() {
+                            spec.scope = Some(scopes[*unit].clone());
+                        }
+                        table.registrations.entry(bound.clone()).or_insert(spec);
                     }
                     if let Some(v) = integers.get(&original) {
                         constants.entry(bound.clone()).or_insert(*v);

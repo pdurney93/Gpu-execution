@@ -36,7 +36,28 @@ pub(crate) struct Constraint {
     pub dtype: String,
     pub ndim: usize,
 }
+#[derive(Clone)]
+pub(crate) struct RecordType {
+    pub position: usize,
+    pub class: std::sync::Arc<Py<PyAny>>,
+}
+
+fn check_record(record: &Option<RecordType>, args: &[Bound<'_, PyAny>]) -> PyResult<()> {
+    if let Some(record) = record {
+        let Some(value) = args.get(record.position) else {
+            return Err(value_error("missing record argument"));
+        };
+        if !value.get_type().is(record.class.bind(value.py())) {
+            return Err(value_error(format!(
+                "wrong record type for argument {}",
+                record.position
+            )));
+        }
+    }
+    Ok(())
+}
 pub(crate) struct Contract {
+    record: Option<RecordType>,
     pub id: usize,
     pub target: String,
     pub device: Device,
@@ -149,6 +170,7 @@ impl Contract {
             Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
         };
         let schema = signature(id).ok_or_else(missing_schema)?;
+        check_record(&kernel.record, args)?;
         let mut flat = schema.flatten(args)?;
         let mut selected = None;
         let mut fp32 = false;
@@ -188,6 +210,7 @@ impl Contract {
             source_path: kernel.source_path.clone(),
             key: kernel.key.clone(),
             constraints: kernel.constraints.clone(),
+            record: kernel.record.clone(),
             fp32,
             block_dim,
         };
@@ -195,6 +218,7 @@ impl Contract {
         Ok((contract, Call { flat, plan }))
     }
     pub fn bind<'py>(&self, dims: &[usize], args: &[Bound<'py, PyAny>]) -> PyResult<Call<'py>> {
+        check_record(&self.record, args)?;
         let mut flat = self.schema.flatten(args)?;
         let plan = self.check(dims, &mut flat)?;
         Ok(Call { flat, plan })

@@ -3,9 +3,13 @@
 //! optional named array overload. Never evaluate a decorator in Python.
 use super::*;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct Registration<'a> {
     overload: Option<&'a ast::ExprDict>,
+    pub(super) scope: Option<symbols::Scope<'a>>,
+    kernel: Option<&'a str>,
+    attributes: &'a [Stmt],
+    flags: HashMap<String, bool>,
 }
 
 fn binds_attribute(stmt: &Stmt, object: &str) -> bool {
@@ -47,7 +51,16 @@ pub(super) fn inspect<'a>(
         if warp(&call.func) == Some("kernel") && forward(call) {
             return Some(Registration::default());
         }
-        return registrations.get(ident(&call.func)?).copied();
+        let mut spec = registrations.get(ident(&call.func)?)?.clone();
+        for keyword in &call.keywords {
+            let key = keyword.arg.as_ref()?.to_string();
+            if let Some(value) = flag(&keyword.value) {
+                spec.flags.insert(key, value);
+            } else {
+                spec.flags.remove(&key);
+            }
+        }
+        return Some(spec);
     }
     let (Stmt::Assign(a), rest) = body.split_first()? else {
         return None;
@@ -94,7 +107,28 @@ pub(super) fn inspect<'a>(
             return None;
         }
     }
-    Some(Registration { overload })
+    let mut flags = HashMap::new();
+    for param in &f.args.kwonlyargs {
+        if let Some(value) = param.default.as_deref().and_then(flag) {
+            flags.insert(param.def.arg.to_string(), value);
+        }
+    }
+    Some(Registration {
+        overload,
+        scope: None,
+        kernel: Some(kernel),
+        attributes,
+        flags,
+    })
+}
+
+fn flag(expr: &Expr) -> Option<bool> {
+    if let Expr::Constant(c) = expr {
+        if let Constant::Bool(value) = c.value {
+            return Some(value);
+        }
+    }
+    None
 }
 
 fn forward(call: &ast::ExprCall) -> bool {
@@ -109,7 +143,49 @@ fn forward(call: &ast::ExprCall) -> bool {
     true
 }
 
-impl Registration<'_> {
+impl<'a> Registration<'a> {
+    // Only specialize a statically named record on the very same constructor.
+    // Conditions must be known literal flags on the decorator or its wrapper.
+    pub(super) fn records(&self, body: &'a [Stmt], out: &mut Vec<(&'a str, &'a ast::ExprName)>) {
+        for stmt in body {
+            if let Stmt::If(branch) = stmt {
+                if let Some(&value) = ident(&branch.test).and_then(|k| self.flags.get(k)) {
+                    self.records(if value { &branch.body } else { &branch.orelse }, out);
+                }
+                continue;
+            }
+            let Stmt::Assign(a) = stmt else {
+                continue;
+            };
+            let Expr::Call(call) = a.value.as_ref() else {
+                continue;
+            };
+            if warp(&call.func) != Some("overload") || !call.keywords.is_empty() {
+                continue;
+            }
+            let [original, Expr::Dict(signature)] = call.args.as_slice() else {
+                continue;
+            };
+            if ident(original) != self.kernel {
+                continue;
+            }
+            let ([Some(Expr::Constant(key))], [Expr::Name(class)]) =
+                (signature.keys.as_slice(), signature.values.as_slice())
+            else {
+                continue;
+            };
+            if let Constant::Str(parameter) = &key.value {
+                out.push((parameter.as_str(), class));
+            }
+        }
+    }
+
+    pub(super) fn alternatives(&self) -> Vec<(&'a str, &'a ast::ExprName)> {
+        let mut records = Vec::new();
+        self.records(self.attributes, &mut records);
+        records
+    }
+
     pub(super) fn typed(&self, f: &ast::StmtFunctionDef) -> Result<ast::StmtFunctionDef> {
         let mut result = f.clone();
         if let Some(signature) = self.overload {

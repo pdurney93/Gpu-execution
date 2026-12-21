@@ -4,8 +4,9 @@
 use super::*;
 pub(super) type Aliases = HashMap<String, (Ty, usize)>;
 pub(super) type Scope<'a> = std::rc::Rc<(Symbols<'a>, HashMap<String, i32>)>;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Symbols<'a> {
+    pub origin: Option<std::path::PathBuf>,
     pub registrations: HashMap<String, registrations::Registration<'a>>,
     pub types: Aliases,
     pub constructors: HashMap<String, (usize, Ty)>,

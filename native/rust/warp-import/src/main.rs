@@ -34,7 +34,15 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
             continue;
         }
         let findings = match audit_path(&path, &file, env::var("WARP_FLOAT").ok().as_deref()) {
-            Ok(f) => f.findings,
+            Ok(f) => {
+                let mut entries = f.findings;
+                for alt in f.overloads {
+                    let mut entry = alt.finding;
+                    entry.name = format!("{}[{}={}]", entry.name, alt.parameter, alt.class);
+                    entries.push(entry);
+                }
+                entries
+            }
             Err(e) => {
                 rows.push(format!("parse-error\t{relative}\t-\t{e}"));
                 failed_files += 1;
@@ -57,7 +65,7 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
                     };
                     rows.push(format!(
                         "{label}\t{relative}:{}\t{}\t{module}::{}",
-                        v.line, v.name, v.name
+                        v.line, v.name, t.name
                     ));
                 }
                 Err(e) => rows.push(format!(

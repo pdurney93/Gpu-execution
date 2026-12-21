@@ -1009,6 +1009,8 @@ struct Kernel {
     source_path: String,
     compiled: Result<usize, String>,
     constraints: Vec<binding::Constraint>,
+    choices: Vec<RecordChoice>,
+    record: Option<binding::RecordType>,
 }
 
 #[pymethods]
@@ -1031,7 +1033,15 @@ impl Kernel {
 // includes resolved constants, helper bodies, argument types and layouts.
 // Do not key by function name, line number or modification time alone.
 type Registry = HashMap<String, Result<usize, String>>;
+#[derive(Clone)]
+struct RecordChoice {
+    parameter: String,
+    class: String,
+    origin: std::path::PathBuf,
+    compiled: Result<usize, String>,
+}
 struct CompiledModule {
+    choices: HashMap<String, Vec<RecordChoice>>,
     precision: Option<&'static str>,
     source: String,
     dependencies: Vec<warp_import::Dependency>,
@@ -1053,7 +1063,11 @@ impl CompiledModule {
 }
 static MODULES: OnceLock<Mutex<HashMap<String, CompiledModule>>> = OnceLock::new();
 
-fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, String> {
+fn inspect_kernel(
+    function: &Bound<'_, PyAny>,
+    key: &str,
+    choices: &mut Vec<RecordChoice>,
+) -> Result<usize, String> {
     let code = function.getattr("__code__").map_err(py_error)?;
     let path = code
         .getattr("co_filename")
@@ -1099,6 +1113,23 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
                 warp_import::SumOrder::Tree
             },
         )?;
+        let mut variants: HashMap<String, Vec<RecordChoice>> = HashMap::new();
+        for record in linked.overloads {
+            let compiled = match record.finding.result {
+                Ok(t) => compiled_id(&t.rust)
+                    .ok_or_else(|| "record overload changed, rebuild the extension".to_string()),
+                Err(e) => Err(e),
+            };
+            variants
+                .entry(record.finding.name)
+                .or_default()
+                .push(RecordChoice {
+                    parameter: record.parameter,
+                    class: record.class,
+                    origin: record.origin,
+                    compiled,
+                });
+        }
         for f in linked.findings {
             let status = match f.result {
                 Ok(t) => match compiled_id(&t.rust) {
@@ -1110,6 +1141,7 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
             };
             match registry.entry(f.name) {
                 std::collections::hash_map::Entry::Occupied(mut duplicate) => {
+                    variants.remove(duplicate.key());
                     let _ = duplicate.insert(Err("ambiguous kernel declaration".into()));
                 }
                 std::collections::hash_map::Entry::Vacant(slot) => {
@@ -1125,10 +1157,14 @@ fn inspect_kernel(function: &Bound<'_, PyAny>, key: &str) -> Result<usize, Strin
             CompiledModule {
                 precision,
                 source,
+                choices: variants,
                 dependencies: linked.dependencies,
                 registry,
             },
         );
+    }
+    if let Some(available) = cache[&path].choices.get(key) {
+        choices.clone_from(available);
     }
     match cache[&path].registry.get(key) {
         Some(result) => result.clone(),
@@ -1147,8 +1183,9 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     // A nested definition sharing a top-level name cannot use that
     // kernel's registry entry, even if both decorate with wp.kernel.
     let qualified: String = function.getattr("__qualname__")?.extract()?;
+    let mut choices = Vec::new();
     let compiled = if qualified == key {
-        inspect_kernel(function, &key)
+        inspect_kernel(function, &key, &mut choices)
     } else {
         Err(format!("unsupported nested or class kernel {qualified}"))
     };
@@ -1161,6 +1198,8 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         key,
         compiled,
         constraints: Vec::new(),
+        choices,
+        record: None,
     })
 }
 

@@ -6,6 +6,41 @@ import warp as wp
 import numpy as np
 wp.init()
 
+from typing import Any
+
+@wp.struct
+class Selection:
+    offset:int
+    indices:wp.array(dtype=int)
+
+@wp.struct
+class Similar:
+    offset:int
+    indices:wp.array(dtype=int)
+
+def register(fn, *, indirect=False):
+    base=wp.kernel(fn)
+    primary=wp.overload(base, {"source":wp.array(dtype=int)})
+    if indirect:
+        primary.mapped=wp.overload(base, {"source":Selection})
+    return primary
+
+def mapped_kernel(fn):
+    return register(fn,indirect=True)
+
+@wp.func
+def resolve(i:int,source:wp.array(dtype=int)):
+    return source[i]
+
+@wp.func
+def resolve(i:int,source:Selection):
+    return source.offset+source.indices[i]
+
+@mapped_kernel
+def visit(source:Any,out:wp.array(dtype=int)):
+    i=wp.tid()
+    out[i]=resolve(i,source)
+
 def configured(bits):
     return wp.float64 if bits==64 else wp.float32
 WP_FLOAT=configured(32)
@@ -661,6 +696,27 @@ fn large_checked_program_uses_compiled_control_flow() {
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
 const VERIFY_RECORDS: &str = r#"
+indices=wp.array(np.arange(13,dtype=np.int32))
+slots=wp.zeros(13,dtype=wp.int32)
+wp.launch(visit,13,inputs=[indices,slots])
+np.testing.assert_array_equal(slots.numpy(),np.arange(13))
+chosen=Selection()
+chosen.indices=indices
+chosen.offset=7
+assert visit.mapped.translation_id and visit.mapped.translation_id!=visit.translation_id
+wp.launch(visit.mapped,13,inputs=[chosen,slots])
+np.testing.assert_array_equal(slots.numpy(),np.arange(13)+7)
+other=Similar()
+other.indices=indices
+other.offset=42
+try:
+    wp.launch(visit.mapped,13,inputs=[other,slots])
+except ValueError as error:
+    assert "wrong record type" in str(error)
+else:
+    raise AssertionError("an undeclared record type was accepted")
+np.testing.assert_array_equal(slots.numpy(),np.arange(13)+7)
+
 expected=np.zeros(9)
 for i in range(1,9):
     expected[i]=i

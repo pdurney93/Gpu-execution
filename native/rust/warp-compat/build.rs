@@ -61,7 +61,11 @@ fn main() {
                 for dep in entries.dependencies {
                     watch(&dep.path);
                 }
-                for finding in entries.findings {
+                let mut findings = entries.findings;
+                for record in entries.overloads {
+                    findings.push(record.finding);
+                }
+                for finding in findings {
                     match finding.result {
                         Ok(t) => {
                             kernels.insert(t.rust.clone(), t);

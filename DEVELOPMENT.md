@@ -3080,3 +3080,13 @@ binding changes and shared host load. Prolongation still took 1.34 s
 in interpreted execution. The large-program regression passed on CPU
 and software Vulkan including late out-of-bounds and overlapping writes.
 Only CPU uses the new regions.
+
+Static custom decorators can register an additional typed record for
+an Any argument. Follow boolean defaults and forwarded flags in the
+declaring scope, including imported helpers. Audit and standalone
+conversion enumerate overload entry points separately from the original
+definitions. Python binds the compiled implementation by its generated
+code and declaring source. Rebinding checks the exact record class.
+Both bridges passed valid and lookalike-record tests. The first FloodWarp
+build translated 10 of 15 additional FV2 variants. The original tile
+schedule reached begin_sources and rejected its missing binary32 power.

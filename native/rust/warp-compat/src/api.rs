@@ -215,6 +215,8 @@ impl NativeDeclaration {
     fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         Ok(Kernel {
             constraints: Vec::new(),
+            choices: Vec::new(),
+            record: None,
             key: function.getattr("__name__")?.extract()?,
             source_module: function.getattr("__module__")?.extract()?,
             source_path: String::new(),
@@ -228,6 +230,53 @@ fn func_native(_source: &str, adj_snippet: Option<&str>) -> NativeDeclaration {
     NativeDeclaration
 }
 
+// Look up the exact class in its already-loaded declaring module. No
+// module is imported from the kernel source to discover an overload.
+fn select_record(
+    kernel: &Kernel,
+    name: &str,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<(usize, binding::RecordType)> {
+    if !value.is_instance_of::<pyo3::types::PyType>() || !value.hasattr("__warp_record__")? {
+        return Err(value_error("expected a Warp struct or array annotation"));
+    }
+    let class: String = value.getattr("__qualname__")?.extract()?;
+    let module = value
+        .py()
+        .import("sys")?
+        .getattr("modules")?
+        .get_item(value.getattr("__module__")?)?;
+    if !module.getattr(class.as_str())?.is(value) {
+        return Err(value_error("expected a module-level Warp record"));
+    }
+    let path: std::path::PathBuf = module.getattr("__file__")?.extract()?;
+    let origin = path.canonicalize()?;
+    let mut selected = None;
+    for item in &kernel.choices {
+        if item.parameter != name || item.class != class || item.origin.canonicalize()? != origin {
+            continue;
+        }
+        if selected.is_some() {
+            return Err(value_error("ambiguous record overload"));
+        }
+        let id = match &item.compiled {
+            Ok(id) => *id,
+            Err(reason) => return Err(unsupported(reason.clone())),
+        };
+        let position =
+            parameter_index(id, name).ok_or_else(|| value_error("unknown record parameter"))?;
+        selected = Some((
+            id,
+            binding::RecordType {
+                position,
+                class: std::sync::Arc::new(value.clone().unbind()),
+            },
+        ));
+    }
+    selected
+        .ok_or_else(|| unsupported(format!("no static overload for {name} with record {class}")))
+}
+
 #[pyfunction]
 fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
     let mut result = Kernel {
@@ -236,18 +285,30 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
         source_path: kernel.source_path.clone(),
         compiled: kernel.compiled.clone(),
         constraints: kernel.constraints.clone(),
-    };
-    let Ok(id) = result.compiled else {
-        return result;
+        choices: Vec::new(),
+        record: kernel.record.clone(),
     };
     let Ok(arguments) = signature.cast::<pyo3::types::PyDict>() else {
-        result.compiled = Err("only named array overloads are supported".into());
+        result.compiled = Err("expected named array or record overload".into());
         return result;
     };
     for (name, value) in arguments {
         let Ok(name) = name.extract::<String>() else {
             result.compiled = Err("expected an argument name".into());
             break;
+        };
+        if arguments.len() == 1 && !value.is_instance_of::<Array>() {
+            match select_record(kernel, &name, &value) {
+                Ok((id, record)) => {
+                    result.compiled = Ok(id);
+                    result.record = Some(record);
+                }
+                Err(error) => result.compiled = Err(error.to_string()),
+            }
+            return result;
+        }
+        let Ok(id) = result.compiled else {
+            return result;
         };
         let Some(index) = parameter_index(id, &name) else {
             result.compiled = Err(format!("unknown overload parameter {name}"));
