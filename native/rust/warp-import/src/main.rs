@@ -31,9 +31,6 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(&path)
             .display();
-        if !file.contains("kernel") {
-            continue;
-        }
         let findings = match audit_path(&path, &file, env::var("WARP_FLOAT").ok().as_deref()) {
             Ok(f) => {
                 let mut entries = f.findings;

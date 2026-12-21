@@ -318,8 +318,10 @@ impl Visitor for Inventory<'_> {
 // RustPython 0.4 predates Python 3.14. Normalize only bare exception
 // name lists in host files the parser rejected. Never rewrite kernel input.
 fn exception_names(source: &str) -> Option<String> {
-    if source.contains("kernel") || source.contains("@wp.") || source.contains("@warp.") {
-        return None;
+    for line in source.lines() {
+        if line.trim_start().starts_with('@') {
+            return None;
+        }
     }
     let mut output = String::new();
     let mut changed = false;
@@ -384,43 +386,41 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                 inv.ordered.clear();
                 inv.checked.clear();
                 inv.empty.clear();
-                if source.contains("kernel") {
-                    let report = audit_path(file, source, alias.as_deref())?;
-                    for dep in &report.dependencies {
-                        if let Ok(relative) = dep.path.strip_prefix(root) {
-                            inv.imports
-                                .entry(inv.file.clone())
-                                .or_default()
-                                .push(relative.display().to_string());
-                        }
+                let report = audit_path(file, source, alias.as_deref())?;
+                for dep in &report.dependencies {
+                    if let Ok(relative) = dep.path.strip_prefix(root) {
+                        inv.imports
+                            .entry(inv.file.clone())
+                            .or_default()
+                            .push(relative.display().to_string());
                     }
-                    for f in report.findings {
-                        if let Ok(t) = &f.result {
-                            let variants = match &t.float32 {
-                                Some(alternate) => {
-                                    json!({"fp64":t.precision(),"fp32":alternate.precision()})
-                                }
-                                None => json!({"fixed":t.precision()}),
-                            };
-                            inv.variants.insert(f.line, variants);
-                            if t.single {
-                                inv.single.insert(f.line);
+                }
+                for f in report.findings {
+                    if let Ok(t) = &f.result {
+                        let variants = match &t.float32 {
+                            Some(alternate) => {
+                                json!({"fp64":t.precision(),"fp32":alternate.precision()})
                             }
-                            if let Some(key) = &t.requires_empty {
-                                inv.empty.insert(f.line, key.clone());
-                            }
-                            if t.checked {
-                                inv.checked.insert(f.line);
-                            }
-                            if t.ordered {
-                                inv.ordered.insert(f.line);
-                            }
-                            inv.stamps
-                                .insert(f.line, warp_import::translation_id(&t.rust));
+                            None => json!({"fixed":t.precision()}),
+                        };
+                        inv.variants.insert(f.line, variants);
+                        if t.single {
+                            inv.single.insert(f.line);
                         }
-                        inv.kinds.insert(f.line, f.kind);
-                        inv.status.insert(f.line, f.result.err());
+                        if let Some(key) = &t.requires_empty {
+                            inv.empty.insert(f.line, key.clone());
+                        }
+                        if t.checked {
+                            inv.checked.insert(f.line);
+                        }
+                        if t.ordered {
+                            inv.ordered.insert(f.line);
+                        }
+                        inv.stamps
+                            .insert(f.line, warp_import::translation_id(&t.rust));
                     }
+                    inv.kinds.insert(f.line, f.kind);
+                    inv.status.insert(f.line, f.result.err());
                 }
                 inv.visit_module(body);
                 if !inv.status.is_empty() {
