@@ -935,6 +935,7 @@ fn window_initialization(d: &Device) -> Result<()> {
 }
 
 fn exercise(d: &Device) -> Result<()> {
+    sine_and_exponential(d)?;
     delayed_packets(d)?;
     packed_words(d)?;
     retained_inputs(d)?;
@@ -952,6 +953,43 @@ fn exercise(d: &Device) -> Result<()> {
     window_initialization(d)?;
     Ok(())
 }
+
+fn sine_and_exponential(d: &Device) -> Result<()> {
+    let angles = [-1.0f64, 0.0, 0.75, std::f64::consts::PI];
+    let input = d.upload(&angles)?;
+    let mut phase = d.zeros::<f64>(angles.len())?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [SIN, 2, 1, 0],
+        [NEG, 3, 1, 0],
+        [EXP, 4, 3, 0],
+        [MUL, 5, 2, 4],
+        [STORE, 5, 1, 0],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    execute(
+        d,
+        angles.len(),
+        6,
+        &code,
+        &[],
+        &mut [
+            Binding::Input(&input, 1, 1),
+            Binding::Update(&mut phase, 1, 1),
+        ],
+    )?;
+    for (actual, x) in phase.read()?.into_iter().zip(angles) {
+        let expected = x.sin() * (-x).exp();
+        assert!(
+            (actual - expected).abs() < 4.0 * f64::EPSILON * expected.abs().max(1.0),
+            "actual={actual} expected={expected} input={x}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn cpu() -> Result<()> {
     exercise(&Device::cpu())

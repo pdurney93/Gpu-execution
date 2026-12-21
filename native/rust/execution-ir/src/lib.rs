@@ -116,6 +116,7 @@ operations!(
     ACOS,
     POW32,
     I_FETCH_INC,
+    SIN,
 );
 
 pub const PACKET: usize = 8;
@@ -208,7 +209,7 @@ pub fn verify(
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }
-            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS => d < registers && a < registers,
+            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN => d < registers && a < registers,
             ADD..=I_SHR | U_AND..=U_SHR | POW32 => d < registers && a < registers && b < registers,
             _ => false,
         };

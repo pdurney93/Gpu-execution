@@ -463,6 +463,12 @@ impl Builder {
             ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f32" => self.calc(Code::POW32, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),
+            ("sin", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                Ok(self.unary(Code::SIN, *x, x.shape.ty))
+            }
+            ("exp", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                Ok(self.unary(Code::EXP, *x, x.shape.ty))
+            }
             ("isfinite" | "isnan", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 let (test, combine) = if op == "isfinite" {
                     (Code::FINITE, Code::I_AND)

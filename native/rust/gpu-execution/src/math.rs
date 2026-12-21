@@ -29,6 +29,10 @@ pub fn exp64(x: f64) -> f64 {
     x.exp()
 }
 #[inline]
+pub fn sin64(x: f64) -> f64 {
+    x.sin()
+}
+#[inline]
 pub fn pow32(x: f32, y: f32) -> f32 {
     x.powf(y)
 }
@@ -192,6 +196,26 @@ mod expanded {
     }
 
     #[cube]
+    pub fn sin64(x: f64) -> f64 {
+        let turns = (x / 6.283185307179586f64 + 0.5f64).floor();
+        let mut r = x - turns * 6.283185307179586f64;
+        if r > 1.5707963267948966f64 {
+            r = 3.141592653589793f64 - r;
+        } else if r < -1.5707963267948966f64 {
+            r = -3.141592653589793f64 - r;
+        }
+        let square = r * r;
+        let mut term = r;
+        let mut result = r;
+        for i in 1..10 {
+            let k = i as f64;
+            term = -term * square / ((2.0f64 * k) * (2.0f64 * k + 1.0f64));
+            result = result + term;
+        }
+        result
+    }
+
+    #[cube]
     pub fn pow64(x: f64, y: f64) -> f64 {
         let a = x.abs();
         let mut result = x;
@@ -311,6 +335,10 @@ pub mod log2_64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod exp64 {
     pub use super::expanded::exp64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod sin64 {
+    pub use super::expanded::sin64::*;
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod pow32 {

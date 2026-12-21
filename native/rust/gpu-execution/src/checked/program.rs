@@ -201,7 +201,7 @@ impl<'a> Program<'a> {
                 use execution_ir::op;
                 extended |= matches!(
                     inst[0],
-                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP
+                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP | op::SIN
                 );
                 if execution_ir::floating_atomic(inst[0]) {
                     folds[inst[2] as usize] = true;

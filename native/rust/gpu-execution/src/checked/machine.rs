@@ -162,6 +162,13 @@ macro_rules! evaluator {
                     } else {
                         regs[target] = crate::math::log2_64(x);
                     }
+                } else if inst == op::SIN {
+                    let x = regs[lane + (a + 1usize) * count];
+                    if extended {
+                        regs[target] = crate::math::sin64(x);
+                    } else {
+                        error = 7i32;
+                    }
                 } else if inst >= op::MOV && inst <= op::I_SHR {
                     let x = regs[lane + (a + 1usize) * count];
                     let mut y = 0.0f64;

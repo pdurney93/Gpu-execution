@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use warp_import::translate;
+use warp_import::{audit_modes, translate};
 
 #[test]
 fn bracket_and_call_signatures_agree() {
@@ -55,4 +55,19 @@ fn uint64_is_a_recognized_scalar_annotation() {
 fn uppercase_module_defaults_survive_guarded_host_reassignment() {
     let source = "import math\nN_GRID = 16\nDX = 8.5 / (N_GRID - 1)\nDT = 0.95 * DX / math.sqrt(3.0)\nif __name__ == '__main__':\n    N_GRID = 32\n    DX = 8.5 / (N_GRID - 1)\n    DT = 0.95 * DX / math.sqrt(3.0)\n@wp.kernel\ndef scale(x: wp.array[float], y: wp.array[float]):\n    i = wp.tid()\n    y[i] = x[i] * (DT / DX)\n";
     assert!(translate(source, "scale").is_ok());
+}
+
+#[test]
+fn scalar_sine_and_exponential_translate() {
+    let source = "@wp.kernel\ndef wave(x: wp.array[float], y: wp.array[float]):\n    i = wp.tid()\n    y[i] = wp.sin(x[i]) * wp.exp(-x[i])\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(report.findings[0].result.is_ok());
 }
