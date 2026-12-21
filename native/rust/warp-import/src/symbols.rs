@@ -146,6 +146,14 @@ fn module_integer(e: &Expr, integers: &HashMap<String, i32>) -> Option<i32> {
                 ast::Operator::Add => x.checked_add(y),
                 ast::Operator::Sub => x.checked_sub(y),
                 ast::Operator::Mult => x.checked_mul(y),
+                ast::Operator::FloorDiv => {
+                    let quotient = x.checked_div(y)?;
+                    if x % y != 0 && (x < 0) != (y < 0) {
+                        quotient.checked_sub(1)
+                    } else {
+                        Some(quotient)
+                    }
+                }
                 ast::Operator::BitOr => Some(x | y),
                 ast::Operator::BitAnd => Some(x & y),
                 _ => None,
@@ -154,6 +162,85 @@ fn module_integer(e: &Expr, integers: &HashMap<String, i32>) -> Option<i32> {
         _ => integer(e),
     }
 }
+// Evaluate a restricted Python host expression before Warp rounds a
+// global to its kernel precision. Never run user code or treat a typed
+// Warp/NumPy constant as an unrounded Python float.
+struct HostConstants<'a> {
+    integers: &'a HashMap<String, i32>,
+    floats: &'a HashMap<String, FloatConstant>,
+    math: &'a HashSet<String>,
+    numpy: &'a HashSet<String>,
+}
+
+impl HostConstants<'_> {
+    fn number(&self, e: &Expr) -> Option<f64> {
+        if let Some(n) = module_integer(e, self.integers) {
+            return Some(f64::from(n));
+        }
+        self.float(e)
+    }
+
+    fn float(&self, e: &Expr) -> Option<f64> {
+        use ast::Operator;
+        if let Some(x) = decimal(e) {
+            return x.is_finite().then_some(x);
+        }
+        let result = match e {
+            Expr::Attribute(attr) if attr.attr.as_str() == "pi" => {
+                let name = ident(&attr.value)?;
+                if !self.math.contains(name) && !self.numpy.contains(name) {
+                    return None;
+                }
+                std::f64::consts::PI
+            }
+            Expr::Name(n) => match self.floats.get(n.id.as_str())? {
+                FloatConstant::Literal(x) => *x,
+                _ => return None,
+            },
+            Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => -self.float(&u.operand)?,
+            Expr::BinOp(b) => {
+                // Integer-only expressions must stay integers, even if
+                // they overflow the importer's supported range.
+                if b.op != Operator::Div
+                    && module_integer(&b.left, self.integers).is_some()
+                    && module_integer(&b.right, self.integers).is_some()
+                {
+                    return None;
+                }
+                let a = self.number(&b.left)?;
+                let bval = self.number(&b.right)?;
+                match b.op {
+                    Operator::Add => a + bval,
+                    Operator::Sub => a - bval,
+                    Operator::Mult => a * bval,
+                    Operator::Div if bval != 0. => a / bval,
+                    Operator::Pow if bval == 2. => a.powf(bval),
+                    _ => return None,
+                }
+            }
+            Expr::Call(c) if c.keywords.is_empty() => {
+                let [arg] = c.args.as_slice() else {
+                    return None;
+                };
+                let Expr::Attribute(attr) = c.func.as_ref() else {
+                    return None;
+                };
+                if !self.math.contains(ident(&attr.value)?) {
+                    return None;
+                }
+                let x = self.number(arg)?;
+                match attr.attr.as_str() {
+                    "sqrt" => x.sqrt(),
+                    "log" => x.ln(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        result.is_finite().then_some(result)
+    }
+}
+
 // Evaluate Python true division only inside a statically declared
 // module-level precision cast. Never apply these rules to kernel integer
 // division, eager calls, or arithmetic with runtime parameters.
@@ -377,12 +464,40 @@ impl<'a> Symbols<'a> {
     ) -> Self {
         let mut table = Self::default();
         let mut numpy = HashSet::new();
+        let mut math = HashSet::new();
+        for prefix in ["wp", "warp"] {
+            for (name, x) in [
+                ("pi", std::f64::consts::PI),
+                ("half_pi", std::f64::consts::FRAC_PI_2),
+                ("tau", std::f64::consts::TAU),
+            ] {
+                for key in [name.to_string(), name.to_uppercase()] {
+                    table
+                        .constants
+                        .insert(format!("{prefix}.{key}"), FloatConstant::Literal(x));
+                }
+            }
+        }
         let effects = flow::Effects::of(body);
+        let mut builtin_round = !effects.modifies("round");
         let mut builtin_float = !effects.modifies("float");
         // A vector declaration can bind a private integer as a structural
         // constant. Keep ordinary lowercase host variables out of kernels.
         let mut dimensions = integers.clone();
         for stmt in body {
+            let mut shadow = None;
+            match stmt {
+                Stmt::FunctionDef(f) => shadow = Some(f.name.as_str()),
+                Stmt::ClassDef(c) => shadow = Some(c.name.as_str()),
+                _ => {}
+            }
+            if let Some(name) = shadow {
+                math.remove(name);
+                numpy.remove(name);
+                if name == "round" {
+                    builtin_round = false;
+                }
+            }
             match stmt {
                 Stmt::FunctionDef(f) if f.name.as_str() == "float" => builtin_float = false,
                 Stmt::ClassDef(c) if c.name.as_str() == "float" => builtin_float = false,
@@ -390,6 +505,14 @@ impl<'a> Symbols<'a> {
                     for symbol in &i.names {
                         let bound = symbol.asname.as_ref().unwrap_or(&symbol.name).as_str();
                         numpy.remove(bound);
+                        math.remove(bound);
+                        if bound == "*" {
+                            math.clear();
+                            numpy.clear();
+                        }
+                        if matches!(bound, "round" | "*") {
+                            builtin_round = false;
+                        }
                         if matches!(bound, "float" | "*") {
                             builtin_float = false;
                         }
@@ -402,7 +525,14 @@ impl<'a> Symbols<'a> {
                             builtin_float = false;
                         }
                         numpy.remove(&alias);
-                        if item.name.as_str() == "numpy" {
+                        math.remove(&alias);
+                        if alias == "round" {
+                            builtin_round = false;
+                        }
+                        if item.name.as_str() == "math" && !effects.modifies(&alias) {
+                            math.insert(alias.clone());
+                        }
+                        if item.name.as_str() == "numpy" && !effects.modifies(&alias) {
                             numpy.insert(alias);
                         }
                     }
@@ -477,7 +607,27 @@ impl<'a> Symbols<'a> {
                         integers.insert(id.into(), k);
                         continue;
                     }
-                    if let Some(x) = decimal(expr) {
+                    let host = HostConstants {
+                        integers,
+                        floats: &table.constants,
+                        math: &math,
+                        numpy: &numpy,
+                    };
+                    if let Expr::Call(c) = expr {
+                        if builtin_round && ident(&c.func) == Some("round") && c.keywords.is_empty()
+                        {
+                            if let [arg] = c.args.as_slice() {
+                                if let Some(x) = host.number(arg) {
+                                    let n = x.round_ties_even();
+                                    if n >= i32::MIN as f64 && n <= i32::MAX as f64 {
+                                        integers.insert(id.into(), n as i32);
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    if let Some(x) = host.float(expr) {
                         if x.is_finite() && (x as f32).is_finite() {
                             table.constants.insert(id.into(), FloatConstant::Literal(x));
                         }
