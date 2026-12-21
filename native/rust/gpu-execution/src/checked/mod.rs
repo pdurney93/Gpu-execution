@@ -24,11 +24,17 @@ pub use storage::{Array, Binding};
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompiledPath {
+    Stencil,
     Rows,
     Range,
 }
 thread_local! {
     static COMPILED:std::cell::Cell<Option<CompiledPath>>=const {std::cell::Cell::new(None)};
+}
+#[doc(hidden)]
+pub fn submitted_stencil() {
+    // The generated kernel has already recorded its own dispatch.
+    COMPILED.set(Some(CompiledPath::Stencil));
 }
 #[doc(hidden)]
 pub fn submitted_rows(device: &Device) {

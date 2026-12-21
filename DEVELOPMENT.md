@@ -3310,3 +3310,21 @@ end_sources and accept_hancock in separate synchronized profiles fell
 from 2.025 to 0.515 CPU seconds for tiles and 2.377 to 0.548 for hybrid.
 All compared FP64 fields matched. Excluded the overlapping trials with
 2.97 s and 5.75 s of scheduler delay. Host variability is substantial.
+
+### Direct counted stencils
+
+Symbolically verify full batch coverage, bounded offsets, matching
+guards and cursor-only writes before generating a pointwise Rust /
+CubeCL kernel. Require equal extents, checked int32 arithmetic and
+disjoint mutable bindings at launch. Retain checked execution for
+short launches and unknown address patterns. Test the real CPU and
+software Vulkan paths, including a partial batch, invalid sizes,
+wrong guards and a reader of a neighbouring writable value.
+
+On the original local pulse driver the trace confirms 465 direct CPU
+Chebyshev calls (0.054 s combined vs 2.290 s in the earlier block run).
+The profiled loop took 3.004 s wall, 2.812 s process CPU and 0.193 s
+scheduler wait. Warp CPU used 0.465 s wall and 0.296 CPU with 0.175 s
+wait. The depth and momentum arrays are identical across all three
+pulse policies. Timing samples include different host availability.
+No physical GPU qualification.

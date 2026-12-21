@@ -821,11 +821,18 @@ def borrow_field(a:PlaneChoice,order:wp.array(dtype=wp.int32)):
 
 #[test]
 fn native_sections_reject_unrecognised_code_and_dynamic_constants() {
-    assert!(
-        named_record(LOOP_FIXTURE, "apply_sections")
-            .unwrap()
-            .checked
-    );
+    let generated = named_record(LOOP_FIXTURE, "apply_sections").unwrap();
+    assert!(generated.checked && generated.rust.contains("fn __stencil_"));
+    for (before, after) in [
+        ("u[t-1]", "u[t-2]"),
+        ("t+1 < n", "t < n"),
+        ("u[t-1]", "v[t-1]"),
+        ("first=wp.tid()*3", "first=wp.tid()*2"),
+    ] {
+        let fallback =
+            named_record(&LOOP_FIXTURE.replace(before, after), "apply_sections").unwrap();
+        assert!(!fallback.rust.contains("fn __stencil_"), "{after}");
+    }
     for (before, after) in [
         ("++t", "t++"),
         ("t+1 < n", "t++ < n"),
@@ -857,7 +864,10 @@ def verify_restricted_loops():
     raw=np.arange(8,dtype=np.float64)
     source=wp.array(raw)
     target=wp.array(raw.copy())
+    wp.start_kernel_trace()
     wp.launch(apply_sections,3,inputs=[source,target,8])
+    row,=wp.stop_kernel_trace()
+    assert row["execution_path"]==("compiled_cpu_stencil" if row["backend"]=="cpu" else "compiled_device_stencil"),row
     expected=raw.copy()
     expected[0]+=2./3.
     expected[-1]-=(2./3.)*8.
@@ -870,6 +880,13 @@ def verify_restricted_loops():
             pass
     np.testing.assert_array_equal(target.numpy(),expected)
     np.testing.assert_array_equal(source.numpy(),raw)
+    target.assign(raw)
+    wp.start_kernel_trace()
+    wp.launch(apply_sections,2,inputs=[source,target,8])
+    row,=wp.stop_kernel_trace()
+    assert "stencil" not in row["execution_path"]
+    expected[6:]=raw[6:]
+    np.testing.assert_array_equal(target.numpy(),expected)
     a,b=PlaneChoice(),PlaneChoice()
     a.values=wp.zeros(8,dtype=wp.float64)
     b.values=wp.zeros(8,dtype=wp.float64)
