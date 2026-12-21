@@ -12,7 +12,7 @@ use std::{
     path::Path,
     process::Command,
 };
-use warp_import::{sources, Result};
+use warp_import::{sources, Finding, Result};
 
 type Counts = BTreeMap<String, usize>;
 fn add(map: &mut Counts, key: &str) {
@@ -88,6 +88,82 @@ fn category(name: &str) -> &'static str {
         "other"
     }
 }
+
+// The primary definition and each statically generated record overload have
+// independent translation identities. Keep the original source count intact.
+fn entry(finding: Finding, counts: &mut Counts) -> Value {
+    add(counts, "discovered");
+    add(counts, "parsed");
+    let mut entry = json!({
+        "kind": finding.kind,
+        "status": {
+            "discovered": true, "parsed": true, "translated": finding.result.is_ok(),
+            "compiled": null, "executed": null, "validated": null, "diagnostic": null
+        }
+    });
+    let t = match finding.result {
+        Ok(t) => t,
+        Err(error) => {
+            entry["status"]["diagnostic"] = json!(error);
+            return entry;
+        }
+    };
+    add(counts, "translated");
+    entry["translation_id"] = json!(t.translation_id());
+    entry["variants"] = match &t.float32 {
+        Some(alternate) => json!({"fp64":t.precision(),"fp32":alternate.precision()}),
+        None => json!({"fixed":t.precision()}),
+    };
+    entry["single_invocation"] = json!(t.single);
+    if t.single {
+        add(counts, "single_invocation");
+    } else if !t.ordered && !t.checked {
+        add(counts, "standard_parallel");
+    }
+    let mode = if t.checked {
+        "checked_parallel"
+    } else if t.ordered {
+        "ordered"
+    } else {
+        "standard"
+    };
+    add(counts, mode);
+    entry["execution_mode"] = json!(mode);
+    if let Some(arg) = t.requires_empty {
+        add(counts, "requires_empty");
+        entry["requires_empty"] = json!(arg);
+    }
+    entry
+}
+
+fn build_status(entry: &mut Value, cpu: bool, vulkan: bool) {
+    for key in [
+        "cpu_compiled",
+        "vulkan_type_checked",
+        "shader_created",
+        "dispatched",
+        "kernel_validated",
+        "sequence_validated",
+        "model_validated",
+    ] {
+        entry["status"][key] = Value::Null;
+    }
+    if entry["status"]["translated"] == true {
+        if cpu {
+            entry["status"]["cpu_compiled"] = json!(true);
+            entry["status"]["compiled"] = json!(true);
+        }
+        if vulkan {
+            entry["status"]["vulkan_type_checked"] = json!(true);
+        }
+        let mut specializations = json!({});
+        for (variant, precision) in entry["variants"].as_object().unwrap() {
+            specializations[variant] = json!({"precision":precision,"status":entry["status"]});
+        }
+        entry["specializations"] = specializations;
+    }
+}
+
 #[derive(Default)]
 struct Inventory<'a> {
     file: String,
@@ -97,18 +173,12 @@ struct Inventory<'a> {
     current: Option<usize>,
     in_device: bool,
     aliases: Imports,
-    kinds: BTreeMap<usize, &'static str>,
+    entries: BTreeMap<usize, Value>,
+    overloads: BTreeMap<usize, Vec<Value>>,
     items: Vec<Value>,
     dependencies: Vec<BTreeSet<String>>,
     operations: BTreeMap<String, Counts>,
     counts: Counts,
-    status: BTreeMap<usize, Option<String>>,
-    stamps: BTreeMap<usize, String>,
-    variants: BTreeMap<usize, Value>,
-    single: BTreeSet<usize>,
-    ordered: std::collections::BTreeSet<usize>,
-    checked: std::collections::BTreeSet<usize>,
-    empty: BTreeMap<usize, String>,
     issues: Vec<Value>,
     registrations: Vec<Value>,
     imports: BTreeMap<String, Vec<String>>,
@@ -178,8 +248,9 @@ impl Visitor for Inventory<'_> {
         }
         let previous = (self.current, self.in_device);
         let line = self.line(&f);
-        if let Some(found) = self.kinds.remove(&line) {
-            kind = Some(found);
+        let finding = self.entries.remove(&line);
+        if let Some(found) = &finding {
+            kind = found["kind"].as_str();
         }
         if let Some(kind) = kind {
             let id = self.record(kind, &f.name, line);
@@ -201,43 +272,11 @@ impl Visitor for Inventory<'_> {
                 }
             }
             self.items[id]["parameters"] = json!(params);
-            if kind == "kernel" || kind == "custom_kernel" {
-                add(&mut self.counts, "discovered");
-                add(&mut self.counts, "parsed");
-                let finding = self.status.remove(&line);
-                let translated = matches!(finding, Some(None));
-                if translated {
-                    add(&mut self.counts, "translated");
-                    self.items[id]["translation_id"] = json!(self.stamps.remove(&line));
-                    self.items[id]["variants"] = json!(self.variants.remove(&line));
-                    self.items[id]["single_invocation"] = json!(self.single.contains(&line));
-                    if self.single.contains(&line) {
-                        add(&mut self.counts, "single_invocation");
-                    } else if !self.ordered.contains(&line) && !self.checked.contains(&line) {
-                        add(&mut self.counts, "standard_parallel");
-                    }
-                    let mode = if self.checked.contains(&line) {
-                        "checked_parallel"
-                    } else if self.ordered.contains(&line) {
-                        "ordered"
-                    } else {
-                        "standard"
-                    };
-                    add(&mut self.counts, mode);
-                    self.items[id]["execution_mode"] = json!(mode);
-                    if let Some(arg) = self.empty.remove(&line) {
-                        add(&mut self.counts, "requires_empty");
-                        self.items[id]["requires_empty"] = json!(arg);
-                    }
+            if let Some(Value::Object(entry)) = finding {
+                self.items[id].as_object_mut().unwrap().extend(entry);
+                if let Some(children) = self.overloads.remove(&line) {
+                    self.items[id]["record_overloads"] = json!(children);
                 }
-                let issue = match finding {
-                    Some(issue) => issue,
-                    None => {
-                        Some("custom, aliased or nested registration is not translated".to_string())
-                    }
-                };
-                self.items[id]["status"] = json!({"discovered":true,"parsed":true,"translated":translated,
-                    "compiled":null,"executed":null,"validated":null,"diagnostic":issue});
             }
             self.current = Some(id);
             self.in_device = true;
@@ -353,6 +392,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
     }
     let alias = env::var("WARP_FLOAT").ok();
     let mut inv = Inventory::default();
+    let mut overload_counts = Counts::new();
     let files = sources(root)?;
     let mut texts = vec![];
     for file in &files {
@@ -378,14 +418,6 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
         add(&mut inv.counts, "files");
         match ast::Suite::parse(source, "<inventory>") {
             Ok(body) => {
-                inv.status.clear();
-                inv.kinds.clear();
-                inv.stamps.clear();
-                inv.single.clear();
-                inv.variants.clear();
-                inv.ordered.clear();
-                inv.checked.clear();
-                inv.empty.clear();
                 let report = audit_path(file, source, alias.as_deref())?;
                 for dep in &report.dependencies {
                     if let Ok(relative) = dep.path.strip_prefix(root) {
@@ -396,33 +428,17 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                     }
                 }
                 for f in report.findings {
-                    if let Ok(t) = &f.result {
-                        let variants = match &t.float32 {
-                            Some(alternate) => {
-                                json!({"fp64":t.precision(),"fp32":alternate.precision()})
-                            }
-                            None => json!({"fixed":t.precision()}),
-                        };
-                        inv.variants.insert(f.line, variants);
-                        if t.single {
-                            inv.single.insert(f.line);
-                        }
-                        if let Some(key) = &t.requires_empty {
-                            inv.empty.insert(f.line, key.clone());
-                        }
-                        if t.checked {
-                            inv.checked.insert(f.line);
-                        }
-                        if t.ordered {
-                            inv.ordered.insert(f.line);
-                        }
-                        inv.stamps.insert(f.line, t.translation_id());
-                    }
-                    inv.kinds.insert(f.line, f.kind);
-                    inv.status.insert(f.line, f.result.err());
+                    inv.entries.insert(f.line, entry(f, &mut inv.counts));
+                }
+                for alt in report.overloads {
+                    let line = alt.finding.line;
+                    let mut child = entry(alt.finding, &mut overload_counts);
+                    child["parameter"] = json!(alt.parameter);
+                    child["class"] = json!(alt.class);
+                    inv.overloads.entry(line).or_default().push(child);
                 }
                 inv.visit_module(body);
-                if !inv.status.is_empty() {
+                if !inv.entries.is_empty() || !inv.overloads.is_empty() {
                     return Err(format!("unreported definitions in {}", inv.file));
                 }
             }
@@ -478,29 +494,18 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
             item["calls"] = json!(calls);
         }
         if !item["status"].is_null() {
-            for key in [
-                "cpu_compiled",
-                "vulkan_type_checked",
-                "shader_created",
-                "dispatched",
-                "kernel_validated",
-                "sequence_validated",
-                "model_validated",
-            ] {
-                item["status"][key] = Value::Null;
-            }
-            if item["status"]["translated"] == true {
-                if cpu.is_some() {
-                    item["status"]["cpu_compiled"] = json!(true);
-                    item["status"]["compiled"] = json!(true);
-                }
-                if vulkan.is_some() {
-                    item["status"]["vulkan_type_checked"] = json!(true);
+            build_status(item, cpu.is_some(), vulkan.is_some());
+            if let Some(children) = item
+                .get_mut("record_overloads")
+                .and_then(Value::as_array_mut)
+            {
+                for child in children {
+                    build_status(child, cpu.is_some(), vulkan.is_some());
                 }
             }
         }
     }
-    let summary = json!({"counts":inv.counts,"compiled":cpu,"cpu_compiled":cpu,"vulkan_type_checked":vulkan,"shader_created":null,"dispatched":null,"executed":null,"kernel_validated":null,"sequence_validated":null,"model_validated":null,"validated":null,"file_or_build_errors":inv.issues.len()});
+    let summary = json!({"counts":inv.counts,"record_overload_counts":overload_counts,"compiled":cpu,"cpu_compiled":cpu,"vulkan_type_checked":vulkan,"shader_created":null,"dispatched":null,"executed":null,"kernel_validated":null,"sequence_validated":null,"model_validated":null,"validated":null,"file_or_build_errors":inv.issues.len()});
     let package = root.canonicalize().map_err(err)?;
     let source_commit = warp_import::revision::source(&package);
     let package = package.file_name().and_then(std::ffi::OsStr::to_str);

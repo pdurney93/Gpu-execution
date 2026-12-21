@@ -60,3 +60,78 @@ def custom(arr: wp.array(dtype=int)):
         assert_eq!(inv["summary"]["counts"]["translated"], 2);
     }
 }
+
+#[test]
+fn overloads_and_generic_entries_are_children_of_the_source_definition() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("overloads.py");
+    fs::write(
+        &source,
+        r#"import warp as wp
+from typing import Any
+
+@wp.struct
+class Selection:
+    offset: int
+    indices: wp.array(dtype=int)
+
+def register(fn, *, indirect=False):
+    base = wp.kernel(fn)
+    primary = wp.overload(base, {"source": wp.array(dtype=int)})
+    if indirect:
+        primary.mapped = wp.overload(base, {"source": Selection})
+    return primary
+
+def mapped_kernel(fn):
+    return register(fn, indirect=True)
+
+@wp.func
+def resolve(i: int, source: wp.array(dtype=int)):
+    return source[i]
+
+@wp.func
+def resolve(i: int, source: Selection):
+    return source.offset + source.indices[i]
+
+@mapped_kernel
+def visit(source: Any, out: wp.array(dtype=int)):
+    i = wp.tid()
+    out[i] = resolve(i, source)
+
+@wp.kernel
+def double(x: wp.array(dtype=Any)):
+    i = wp.tid()
+    x[i] = x[i] + x[i]
+"#,
+    )
+    .unwrap();
+    let output = scratch.path().join("inventory.json");
+    assert!(Command::new(env!("CARGO_BIN_EXE_warp-import"))
+        .arg("inventory")
+        .arg(&source)
+        .arg(&output)
+        .status()
+        .unwrap()
+        .success());
+    let inv: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+    assert_eq!(inv["summary"]["counts"]["discovered"], 2);
+    assert_eq!(inv["summary"]["counts"]["translated"], 2, "{inv}");
+    assert_eq!(
+        inv["summary"]["record_overload_counts"]["translated"], 1,
+        "{inv}"
+    );
+    let primary = &inv["definitions"][3];
+    assert_eq!(primary["name"], "visit");
+    let mapped = &primary["record_overloads"][0];
+    assert_eq!(mapped["parameter"], "source");
+    assert_eq!(mapped["class"], "Selection");
+    assert!(mapped["translation_id"].is_string());
+    assert_ne!(mapped["translation_id"], primary["translation_id"]);
+    assert!(mapped["status"]["executed"].is_null());
+    let variants = &inv["definitions"][4]["specializations"];
+    for label in ["fp32", "fp64"] {
+        assert_eq!(variants[label]["precision"], label);
+        assert_eq!(variants[label]["status"]["translated"], true);
+        assert!(variants[label]["status"]["executed"].is_null());
+    }
+}

@@ -65,6 +65,38 @@ fn combine(state: &mut Value, passed: Option<bool>) {
         *state = json!(result && state.as_bool() != Some(false));
     }
 }
+fn entries(definition: &Value) -> impl Iterator<Item = &Value> {
+    std::iter::once(definition).chain(
+        definition["record_overloads"]
+            .as_array()
+            .into_iter()
+            .flatten(),
+    )
+}
+
+fn note_run(status: &mut Value, run: &Value, level: &str, outcome: Option<bool>) -> Result<()> {
+    status["dispatched"] = json!(true);
+    status["executed"] = json!(true);
+    if run["backend"] == "vulkan" {
+        status["shader_created"] = json!(true);
+    }
+    combine(&mut status[format!("{level}_validated")], outcome);
+    combine(&mut status["comparison_passed"], outcome);
+    status["validated"] = if status["comparison_passed"] == false {
+        json!(false)
+    } else {
+        status["kernel_validated"].clone()
+    };
+    if status["runs"].is_null() {
+        status["runs"] = json!([]);
+    }
+    status["runs"]
+        .as_array_mut()
+        .ok_or("invalid runs")?
+        .push(run.clone());
+    Ok(())
+}
+
 fn attach(inv: &mut Value, report: &Value) -> Result<usize> {
     let package = field(inv, "package")?.to_owned();
     let device = field(report, "device")?;
@@ -98,40 +130,31 @@ fn attach(inv: &mut Value, report: &Value) -> Result<usize> {
             .ok_or("missing definitions")?;
         let mut found = None;
         for (i, def) in definitions.iter().enumerate() {
-            if def["file"] == file
-                && def["name"] == name
-                && def["translation_id"] == stamp
-                && def["status"]["translated"] == true
-                && found.replace(i).is_some()
-            {
-                return Err(format!("ambiguous definition {module}.{name}"));
+            if def["file"] != file || def["name"] != name {
+                continue;
+            }
+            for (index, entry) in entries(def).enumerate() {
+                if entry["translation_id"] == stamp
+                    && entry["status"]["translated"] == true
+                    && found.replace((i, index)).is_some()
+                {
+                    return Err(format!("ambiguous definition {module}.{name}"));
+                }
             }
         }
-        let Some(i) = found else {
+        let Some((i, index)) = found else {
             return Err(format!("unknown or stale translation {module}.{name}"));
         };
-        let def = &mut definitions[i];
+        let def = if index == 0 {
+            &mut definitions[i]
+        } else {
+            &mut definitions[i]["record_overloads"][index - 1]
+        };
         if def["execution_mode"] != mode
             || def["variants"][variant] != precision
             || def["requires_empty"] != trace["requires_empty"]
         {
             return Err(format!("incompatible specialization for {module}.{name}"));
-        }
-        let status = &mut def["status"];
-        status["dispatched"] = json!(true);
-        status["executed"] = json!(true);
-        if trace["backend"] == "vulkan" {
-            status["shader_created"] = json!(true);
-        }
-        combine(&mut status[format!("{level}_validated")], outcome);
-        combine(&mut status["comparison_passed"], outcome);
-        status["validated"] = if status["comparison_passed"] == false {
-            json!(false)
-        } else {
-            status["kernel_validated"].clone()
-        };
-        if status["runs"].is_null() {
-            status["runs"] = json!([]);
         }
         let mut run = trace.clone();
         run["scenario"] = json!(scenario);
@@ -146,10 +169,16 @@ fn attach(inv: &mut Value, report: &Value) -> Result<usize> {
         if let Some(reason) = report.get("failure") {
             run["failure"] = reason.clone();
         }
-        status["runs"]
-            .as_array_mut()
-            .ok_or("invalid runs")?
-            .push(run);
+        note_run(&mut def["status"], &run, level, outcome)?;
+        // Schema 3 inventories before the child records were added only
+        // contain a precision map. Continue accepting their primary entries.
+        if let Some(children) = def.get_mut("specializations") {
+            let child = children.get_mut(variant).ok_or("missing specialization")?;
+            if child["precision"] != precision {
+                return Err(format!("inconsistent specialization for {module}.{name}"));
+            }
+            note_run(&mut child["status"], &run, level, outcome)?;
+        }
         matched += 1;
     }
     Ok(matched)
@@ -181,61 +210,75 @@ fn summarize(inv: &mut Value) -> Result<()> {
     let defs = inv["definitions"]
         .as_array()
         .ok_or("expected definitions")?;
-    let mut totals = BTreeMap::new();
+    let mut primary = BTreeMap::new();
+    let mut overloads = BTreeMap::new();
     let mut groups: BTreeMap<String, Group> = BTreeMap::new();
-    for (i, d) in defs.iter().enumerate() {
-        let status = &d["status"];
-        for key in [
-            "shader_created",
-            "dispatched",
-            "executed",
-            "validated",
-            "kernel_validated",
-            "sequence_validated",
-            "model_validated",
-            "comparison_passed",
-        ] {
-            *totals.entry(key).or_insert(0) += usize::from(status[key] == true);
-        }
-        *totals.entry("comparison_failed").or_insert(0) +=
-            usize::from(status["comparison_passed"] == false);
-        if let Some(records) = status["runs"].as_array() {
-            for record in records {
-                let mut identity = json!({});
-                for key in [
-                    "backend",
-                    "device",
-                    "adapter",
-                    "driver",
-                    "software",
-                    "specialization",
-                    "precision",
-                    "execution_mode",
-                    "level",
-                    "scenario",
-                ] {
-                    identity[key] = record[key].clone();
-                }
-                let group = groups.entry(identity.to_string()).or_default();
-                group.identity = identity;
-                group.kernels.insert(i);
-                group.launches = group
-                    .launches
-                    .checked_add(
-                        record["launches"]
-                            .as_u64()
-                            .ok_or("missing dispatch count")?,
-                    )
-                    .ok_or("dispatch count overflow")?;
-                match record["validated"].as_bool() {
-                    Some(true) => group.passed += 1,
-                    Some(false) => group.failed += 1,
-                    None => group.unmeasured += 1,
+    for (i, definition) in defs.iter().enumerate() {
+        for (index, d) in entries(definition).enumerate() {
+            let totals = if index == 0 {
+                &mut primary
+            } else {
+                &mut overloads
+            };
+            let status = &d["status"];
+            for key in [
+                "shader_created",
+                "dispatched",
+                "executed",
+                "validated",
+                "kernel_validated",
+                "sequence_validated",
+                "model_validated",
+                "comparison_passed",
+            ] {
+                *totals.entry(key).or_insert(0) += usize::from(status[key] == true);
+            }
+            *totals.entry("comparison_failed").or_insert(0) +=
+                usize::from(status["comparison_passed"] == false);
+            if let Some(records) = status["runs"].as_array() {
+                for record in records {
+                    let mut identity = json!({});
+                    for key in [
+                        "backend",
+                        "device",
+                        "adapter",
+                        "driver",
+                        "software",
+                        "specialization",
+                        "precision",
+                        "execution_mode",
+                        "execution_path",
+                        "level",
+                        "scenario",
+                    ] {
+                        identity[key] = record[key].clone();
+                    }
+                    if index != 0 {
+                        identity["record_parameter"] = d["parameter"].clone();
+                        identity["record_class"] = d["class"].clone();
+                    }
+                    let group = groups.entry(identity.to_string()).or_default();
+                    group.identity = identity;
+                    group.kernels.insert(i);
+                    group.launches = group
+                        .launches
+                        .checked_add(
+                            record["launches"]
+                                .as_u64()
+                                .ok_or("missing dispatch count")?,
+                        )
+                        .ok_or("dispatch count overflow")?;
+                    match record["validated"].as_bool() {
+                        Some(true) => group.passed += 1,
+                        Some(false) => group.failed += 1,
+                        None => group.unmeasured += 1,
+                    }
                 }
             }
         }
     }
-    for (key, count) in totals {
+    inv["summary"]["record_overload_results"] = json!(overloads);
+    for (key, count) in primary {
         inv["summary"][key] = json!(count);
     }
     let rows: Vec<_> = groups.into_values().map(Group::finish).collect();
@@ -309,6 +352,35 @@ mod tests {
         assert!(inv["definitions"][0]["status"]["shader_created"].is_null());
         assert_eq!(inv["summary"]["model_validated"], 1);
         assert_eq!(inv["summary"]["validated"], 0);
+    }
+    #[test]
+    fn overload_runs_never_certify_primary_or_other_precisions() {
+        let mut inv = inventory();
+        let mut alt = inv["definitions"][0].clone();
+        alt["translation_id"] = json!("mapped");
+        alt["parameter"] = json!("indices");
+        alt["class"] = json!("Mapping");
+        alt["specializations"] = json!({
+            "fp32":{"precision":"mixed","status":{}},
+            "fp64":{"precision":"fp64","status":{}}
+        });
+        inv["definitions"][0]["record_overloads"] = json!([alt]);
+        let mut log = record("cpu", "kernel", Some(true));
+        log["trace"][0]["translation_id"] = json!("mapped");
+        assert_eq!(attach(&mut inv, &log).unwrap(), 1);
+        summarize(&mut inv).unwrap();
+        assert_eq!(inv["summary"]["validated"], 0);
+        assert_eq!(inv["summary"]["record_overload_results"]["validated"], 1);
+        let def = &inv["definitions"][0];
+        assert!(def["status"]["executed"].is_null());
+        let child = &def["record_overloads"][0];
+        assert_eq!(child["status"]["validated"], true);
+        assert_eq!(
+            child["specializations"]["fp32"]["status"]["validated"],
+            true
+        );
+        assert!(child["specializations"]["fp64"]["status"]["validated"].is_null());
+        assert_eq!(inv["results_by_target"][0]["record_class"], "Mapping");
     }
     #[test]
     fn reject_stale_ambiguous_or_unexecuted_evidence() {

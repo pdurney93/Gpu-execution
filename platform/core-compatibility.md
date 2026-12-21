@@ -46,3 +46,15 @@ additional import roots.
 * A kernel trace cannot establish API coverage or an unmodified host
   workflow. These stages remain null until qualified independently.
   Numerical and rendering tests require their own evidence.
+
+## Overloads and precision variants
+
+The schema 3 inventory keeps the primary entry in each definition and
+any additional record bindings in `record_overloads`. Each binding has
+its own translation ID, status, and `specializations` map. Keys are
+`fixed` for a single ABI or `fp32` and `fp64` for a dual-precision ABI.
+A successful comparison updates just the matching specialization and
+its enclosing binding. An overload result never certifies its primary.
+Inventory summaries report child counts in `record_overload_counts` and
+execution totals in `record_overload_results`. Runtime-created overloads
+outside the static registration subset remain unknown.
