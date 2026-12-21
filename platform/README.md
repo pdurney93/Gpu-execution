@@ -25,6 +25,16 @@ To build your own project, add a path dependency on
 Keep the extracted workspace together. Generated code, Cargo metadata
 and runtime cache keys use its relative layout.
 
+### Test a generated crate from a separate Rust binary
+
+Run `bash platform/check-rust.sh` to compare the native affine example
+and a standalone Rust consumer of unchanged `platform/affine.py` on CPU.
+The importer reads the file as data. No Python interpreter runs. The
+script keeps the generated library untouched and leaves the Cargo client
+in a fresh directory under `outputs/`. Both launches must give the
+expected four values. The client manifest excludes the library from its
+workspace because converted crates already define a workspace of their own.
+
 ## Vulkan
 
 Install a Vulkan loader and driver. List adapters before selecting a
