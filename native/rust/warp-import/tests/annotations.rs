@@ -93,3 +93,25 @@ fn checked_scalar_tile_reduction_uses_atomic_lane_contributions() {
         report.findings[0].result
     );
 }
+
+#[test]
+fn checked_lower_bound_handles_runtime_array_values() {
+    let source = "@wp.kernel\ndef lookup(cdf: wp.array[float], samples: wp.array[float], out: wp.array[int]):\n    i = wp.tid()\n    out[i] = wp.lower_bound(cdf, samples[i])\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(
+        report.findings[0]
+            .result
+            .as_ref()
+            .is_ok_and(|translation| translation.checked),
+        "{:?}",
+        report.findings[0].result
+    );
+}

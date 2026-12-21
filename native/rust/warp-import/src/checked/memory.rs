@@ -73,6 +73,13 @@ impl Builder {
         }
         Ok(x)
     }
+    pub(super) fn load_index(&mut self, a: Array, index: Number) -> Result<Number> {
+        if a.rank != 1 || index.shape != Shape::scalar("i32") {
+            return Err("checked scalar lookup expects a one-dimensional array and int32 index".into());
+        }
+        let offset = self.offset(a, &[index])?;
+        self.load(a, offset)
+    }
     fn store(&mut self, a: Array, index: Number, x: Number) -> Result<()> {
         if x.shape != Shape::vector(a.ty, a.width) {
             return Err(format!(

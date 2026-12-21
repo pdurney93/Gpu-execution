@@ -378,6 +378,17 @@ impl Builder {
         let Some(op) = warp(&c.func) else {
             return Err(format!("unresolved call {name}"));
         };
+        if op == "lower_bound" {
+            let [array, target] = c.args.as_slice() else {
+                return Err("wp.lower_bound expects an array and scalar value".into());
+            };
+            let array = self.expr(s, array)?.array()?;
+            let target = self.expr(s, target)?.number()?;
+            if array.rank != 1 || array.width != 1 || array.ty != target.shape.ty {
+                return Err("wp.lower_bound expects a matching one-dimensional scalar array".into());
+            }
+            return self.lower_bound(array, target).map(Value::Number);
+        }
         if op == "tile_atomic_add" {
             let [array, sum] = c.args.as_slice() else {
                 return Err("checked tile atomic add expects an output and scalar tile sum".into());
@@ -543,5 +554,29 @@ impl Builder {
             }
             _ => Err(format!("unsupported checked operation wp.{op}")),
         }
+    }
+    fn lower_bound(&mut self, array: Array, target: Number) -> Result<Number> {
+        let low = self.int(0);
+        let high = self.size(array, 0)?;
+        let two = self.int(2);
+        let one = self.int(1);
+        let head = self.instructions.len() as u32;
+        let active = self.compare(ast::CmpOp::Lt, low, high)?;
+        let exit = self.jump(Code::BRANCH_ZERO, active.base);
+        let distance = self.calc(Code::I_SUB, high, low)?;
+        let half = self.calc(Code::I_DIV, distance, two)?;
+        let middle = self.calc(Code::I_ADD, low, half)?;
+        let value = self.load_index(array, middle)?;
+        let left = self.compare(ast::CmpOp::Lt, value, target)?;
+        let upper = self.jump(Code::BRANCH_ZERO, left.base);
+        let next = self.calc(Code::I_ADD, middle, one)?;
+        self.copy(low, next)?;
+        let lower = self.jump(Code::JUMP, 0);
+        self.patch(upper);
+        self.copy(high, middle)?;
+        self.patch(lower);
+        self.emit(Code::JUMP, head, 0, 0);
+        self.patch(exit);
+        Ok(low)
     }
 }
