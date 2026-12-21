@@ -77,3 +77,14 @@ two grids and mesh, and records nine field comparisons. A numerical
 mismatch is preserved in `comparison.json` and exits unsuccessfully.
 Stopping a trace adds a synchronization, so time the untraced run
 separately.
+
+## Measured checkpoint
+
+The [d30ece2 matrix](results/core-1.17.0-d30ece2.json) records 26/50
+translations, comprising 21 standard parallel, two single-invocation and
+three checked. All 26 passed Rust CPU compilation and Vulkan host type
+checking. The [CPU wave comparison](results/wave-cpu-d30ece2.json)
+records 9,900 compiled CPU launches and zero differences in all nine
+fields at frames 1, 100 and 300. This certifies participation of three
+kernels in the wave sequence. The matrix has no isolated numerical
+validation or Vulkan dispatch evidence at this revision.

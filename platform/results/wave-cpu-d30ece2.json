@@ -1,0 +1,161 @@
+{
+  "device": "cpu",
+  "scenario": "wave",
+  "scope": "Warp 1.17.0 CPU vs headless numerical sequence at frames 1, 100, 300",
+  "level": "sequence",
+  "trace": [
+    {
+      "schema": 3,
+      "engine_commit": "d30ece2577407ddfa9d73c3481968490db8ce18b",
+      "source_commit": "f4c57f26f1e3936a89afd283e39fcabf6d548dc7",
+      "precision": "fp32",
+      "specialization": "fixed",
+      "backend": "cpu",
+      "device": "cpu",
+      "adapter": "cpu",
+      "driver": null,
+      "software": false,
+      "completed": true,
+      "module": "core.example_wave",
+      "name": "wave_displace",
+      "translation_id": "fnv1a64-3f4853a8e3713626",
+      "execution_mode": "standard",
+      "execution_path": "compiled_cpu",
+      "single_worker_launches": 0,
+      "launches": 4800
+    },
+    {
+      "schema": 3,
+      "engine_commit": "d30ece2577407ddfa9d73c3481968490db8ce18b",
+      "source_commit": "f4c57f26f1e3936a89afd283e39fcabf6d548dc7",
+      "precision": "fp32",
+      "specialization": "fixed",
+      "backend": "cpu",
+      "device": "cpu",
+      "adapter": "cpu",
+      "driver": null,
+      "software": false,
+      "completed": true,
+      "module": "core.example_wave",
+      "name": "wave_solve",
+      "translation_id": "fnv1a64-b58586c81cf0bd13",
+      "execution_mode": "standard",
+      "execution_path": "compiled_cpu",
+      "single_worker_launches": 0,
+      "launches": 4800
+    },
+    {
+      "schema": 3,
+      "engine_commit": "d30ece2577407ddfa9d73c3481968490db8ce18b",
+      "source_commit": "f4c57f26f1e3936a89afd283e39fcabf6d548dc7",
+      "precision": "fp32",
+      "specialization": "fixed",
+      "backend": "cpu",
+      "device": "cpu",
+      "adapter": "cpu",
+      "driver": null,
+      "software": false,
+      "completed": true,
+      "module": "core.example_wave",
+      "name": "grid_update",
+      "translation_id": "fnv1a64-fa87ced278aba9ec",
+      "execution_mode": "standard",
+      "execution_path": "compiled_cpu",
+      "single_worker_launches": 0,
+      "launches": 300
+    }
+  ],
+  "fields": [
+    {
+      "frame": 1,
+      "field": "grid0",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.5,
+      "maximum": 0.0,
+      "passed": true
+    },
+    {
+      "frame": 1,
+      "field": "grid1",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.5,
+      "maximum": 0.0,
+      "passed": true
+    },
+    {
+      "frame": 1,
+      "field": "vertices",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.5,
+      "maximum": 12.699999809265137,
+      "passed": true
+    },
+    {
+      "frame": 100,
+      "field": "grid0",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.9512009620666504,
+      "maximum": 0.0,
+      "passed": true
+    },
+    {
+      "frame": 100,
+      "field": "grid1",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.9514309167861938,
+      "maximum": 0.0,
+      "passed": true
+    },
+    {
+      "frame": 100,
+      "field": "vertices",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -0.9512009620666504,
+      "maximum": 12.699999809265137,
+      "passed": true
+    },
+    {
+      "frame": 300,
+      "field": "grid0",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -2.0474672317504883,
+      "maximum": -3.5438838162774624e-42,
+      "passed": true
+    },
+    {
+      "frame": 300,
+      "field": "grid1",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -2.0476126670837402,
+      "maximum": -3.870386358465145e-42,
+      "passed": true
+    },
+    {
+      "frame": 300,
+      "field": "vertices",
+      "max_abs": 0.0,
+      "rms": 0.0,
+      "rel_l2": 0.0,
+      "minimum": -2.0474672317504883,
+      "maximum": 12.699999809265137,
+      "passed": true
+    }
+  ],
+  "validated": true
+}
