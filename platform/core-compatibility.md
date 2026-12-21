@@ -88,3 +88,34 @@ records 9,900 compiled CPU launches and zero differences in all nine
 fields at frames 1, 100 and 300. This certifies participation of three
 kernels in the wave sequence. The matrix has no isolated numerical
 validation or Vulkan dispatch evidence at this revision.
+
+## Geometry and particle checks
+
+The [2a48371 inventory](results/core-1.17.0-2a48371.json) records 34/50
+translations. All 34 compiled on CPU and passed Vulkan host type checking.
+The following comparison runs the original ray marcher at 128 × 64,
+initializes 62,500 SPH particles and evaluates four 64³ distance fields.
+SPH neighbor interactions and isosurface extraction remain outside this check.
+
+Use the reference and candidate interpreters from [WAVE.md](WAVE.md).
+Run from the workspace root with the pinned Warp checkout.
+
+```sh
+work=$(mktemp -d)
+core=../warp117/warp/examples/core
+unset PYTHONPATH GPU_EXECUTION_GPU_ONLY
+"$ref" -B platform/geometry.py "$core" "$work/ref"
+cargo build --locked -p warp-import
+"${CARGO_TARGET_DIR:-target}/debug/warp-import" build "$core/example_raymarch.py" "$work/ext" vulkan --also "$core/example_sph.py" --also "$core/example_marching_cubes.py"
+for device in cpu vulkan-software; do
+    PYTHONPATH="$work/ext" "$py" -B platform/geometry.py "$core" "$work/ref" --device "$device" || exit 1
+done
+```
+
+Maximum absolute differences from Warp CPU across all components were
+
+| Output | Rust CPU | Mesa llvmpipe | Absolute tolerance |
+| --- | ---: | ---: | ---: |
+| RGB pixels | 0 | 2.99e-7 | 2e-6 |
+| Initial positions | 0 | 3.82e-6 | 8e-6 |
+| Distance fields | 3.58e-7 | 4.77e-7 | 2e-6 |
