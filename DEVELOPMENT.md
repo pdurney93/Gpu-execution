@@ -2803,3 +2803,15 @@ Absolute times varied between runs. Per-call profiles confirmed less
 CPU time in contact fluxes and Euler. The original channel and restart,
 checked CPU and Mesa, and IR tests passed. Added a reduction to the
 packed chunk and failed-write regression.
+
+### Checked shader selection
+
+The verification pass now selects one of two CubeCL variants. Keep
+the complete numerical evaluator for programs using log, log2, exp,
+acos or power. Omit their software FP64 expansions for other programs.
+Selection is independent of arrays, scalar values and application.
+The 100,000-cell channel took 1.754 s adjusted and 4.655 s process CPU
+on Mesa, compared with 1.950 and 5.173 s before selection. The profile
+showed lower Euler, contact and acceptance CPU cost. Each selector and
+a return to ordinary arithmetic passed on CPU and Mesa. Checked import
+and both restart comparisons passed.

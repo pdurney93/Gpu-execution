@@ -92,6 +92,7 @@ impl CpuWorker<'_> {
             self.tags,
             budget,
             self.queued,
+            true,
         )
     }
     // Keep the generic evaluator for atomics, unusual casts and uncommon math.

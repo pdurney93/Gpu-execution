@@ -219,7 +219,7 @@ fn dispatch(
         staged_len,
         packet,
     };
-    job.run(program.cpu)?;
+    job.run(program.cpu, plan.extended)?;
     for (arg, header) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
@@ -261,10 +261,10 @@ fn failed(status: i32) -> String {
     .into()
 }
 impl Job<'_> {
-    fn run(&mut self, compiled: Option<cpu::Kernel>) -> Result<()> {
+    fn run(&mut self, compiled: Option<cpu::Kernel>, _extended: bool) -> Result<()> {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if self.device.accelerator().is_some() {
-            return self.run_device();
+            return self.run_device(_extended);
         }
         let mut tags = Vec::with_capacity(self.tags.len());
         for &v in self.tags.host() {
@@ -309,7 +309,7 @@ impl Job<'_> {
         Ok(())
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    fn run_device(&mut self) -> Result<()> {
+    fn run_device(&mut self, extended: bool) -> Result<()> {
         use crate::{accelerator::count, LANES};
         use cubecl::prelude::CubeDim;
         let device = self.device;
@@ -357,6 +357,7 @@ impl Job<'_> {
                         self.packet as u32,
                         part as u32,
                         u32::from(part + 1 == steps),
+                        extended,
                     );
                     device.submitted();
                 }

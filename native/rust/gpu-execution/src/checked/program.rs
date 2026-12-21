@@ -20,6 +20,7 @@ pub(super) struct Verification {
     pub(super) layouts: Vec<Layout>,
     pub(super) folds: Vec<bool>,
     pub(super) packets: bool,
+    pub(super) extended: bool,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -64,7 +65,10 @@ impl<'a> Program<'a> {
             execution_ir::verify(self.code, self.registers, self.constants.len(), &layouts)?;
             let mut folds = vec![false; layouts.len()];
             let mut packets = false;
+            let mut extended = false;
             for inst in self.code.as_chunks::<WORDS>().0 {
+                use execution_ir::op;
+                extended |= matches!(inst[0], op::LOG | op::LOG2 | op::POW | op::ACOS | op::EXP);
                 if execution_ir::floating_atomic(inst[0]) {
                     folds[inst[2] as usize] = true;
                     packets = true;
@@ -76,6 +80,7 @@ impl<'a> Program<'a> {
                 layouts,
                 folds,
                 packets,
+                extended,
             });
         }
         let plan = self

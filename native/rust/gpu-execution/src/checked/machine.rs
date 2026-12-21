@@ -12,7 +12,7 @@
 pub(super) const UNTOUCHED: i32 = -2147483647;
 
 macro_rules! evaluator {
-    ($(#[$attr:meta])*) => {
+    ($(#[$attr:meta])* ; $(#[$special:meta])*) => {
         $(#[$attr])*
         #[inline]
         pub(in crate::checked) fn claim_read(tags: &mut [Atomic<i32>], offset: usize, owner: i32) -> i32 {
@@ -84,6 +84,7 @@ macro_rules! evaluator {
             tags: &mut [Atomic<i32>],
             budget: u32,
             queued: usize,
+            $(#[$special])* extended: bool,
         ) -> i32 {
             let owner = (first + lane) as i32 + 1i32;
             let mut pc = regs[lane] as i32;
@@ -137,7 +138,9 @@ macro_rules! evaluator {
                     regs[target] = value;
                 } else if inst == op::ACOS || inst == op::LOG2 {
                     let x = regs[lane + (a + 1usize) * count];
-                    if inst == op::ACOS {
+                    if !extended {
+                        error = 7i32;
+                    } else if inst == op::ACOS {
                         regs[target] = crate::math::acos64(x);
                     } else {
                         regs[target] = crate::math::log2_64(x);
@@ -163,10 +166,18 @@ macro_rules! evaluator {
                             value = x.sqrt();
                         }
                         op::LOG => {
-                            value = crate::math::log64(x);
+                            if extended {
+                                value = crate::math::log64(x);
+                            } else {
+                                error = 7i32;
+                            }
                         }
                         op::EXP => {
-                            value = crate::math::exp64(x);
+                            if extended {
+                                value = crate::math::exp64(x);
+                            } else {
+                                error = 7i32;
+                            }
                         }
                         op::FLOOR => {
                             value = x.floor();
@@ -222,7 +233,11 @@ macro_rules! evaluator {
                             value = x / y;
                         }
                         op::POW => {
-                            value = crate::math::pow64(x, y);
+                            if extended {
+                                value = crate::math::pow64(x, y);
+                            } else {
+                                error = 7i32;
+                            }
                         }
                         op::MIN => {
                             value = x.min(y);
@@ -439,14 +454,14 @@ pub(super) mod cpu {
             prior
         }
     }
-    evaluator!();
+    evaluator!(;);
 }
 pub(super) use cpu::run;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod gpu {
     use cubecl::prelude::*;
     use execution_ir::op;
-    evaluator!(#[cube]);
+    evaluator!(#[cube]; #[comptime]);
     #[cube(launch)]
     pub(crate) fn tick(
         code: &[u32],
@@ -461,6 +476,7 @@ mod gpu {
         packet: u32,
         part: u32,
         last: u32,
+        #[comptime] extended: bool,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
@@ -492,6 +508,7 @@ mod gpu {
                     tags,
                     execution_ir::QUANTUM,
                     0usize,
+                    extended,
                 );
                 if packet > 0u32 {
                     let width = regs[packet as usize + lane] as i32;

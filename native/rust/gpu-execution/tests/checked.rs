@@ -213,6 +213,43 @@ fn exceptional(d: &Device) -> Result<()> {
     assert_eq!(out.read()?, [1, 1, 0, 0, 2]);
     Ok(())
 }
+fn extended_math(d: &Device) -> Result<()> {
+    // Each of these opcodes must independently select the full evaluator.
+    // Switch back to the arithmetic variant on the very same device.
+    let mut out = d.zeros::<f64>(1)?;
+    for (op, value, expected) in [
+        (LOG, 2.0f64, std::f64::consts::LN_2),
+        (EXP, 1., std::f64::consts::E),
+        (LOG2, 8., 3.),
+        (ACOS, 0., std::f64::consts::FRAC_PI_2),
+        (POW, 3., 9.),
+        (MUL, 3., 6.),
+    ] {
+        let code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LITERAL, 2, 1, 0],
+            [op, 3, 1, 2],
+            [STORE, 3, 0, 0],
+            [END, 0, 0, 0],
+        ]
+        .concat();
+        execute(
+            d,
+            1,
+            4,
+            &code,
+            &[value, 2.],
+            &mut [Binding::Update(&mut out, 1, 1)],
+        )?;
+        let got = out.read()?[0];
+        assert!(
+            (got - expected).abs() < 1.0e-13,
+            "operation {op} gave {got}"
+        );
+    }
+    Ok(())
+}
 fn floating(d: &Device) -> Result<()> {
     // Mixed small, empty and hot bins. Nine identical operations force
     // a packet flush and a resume even when only a single worker runs.
@@ -876,6 +913,7 @@ fn exercise(d: &Device) -> Result<()> {
     bounded_bank(d)?;
     allocation(d)?;
     scatter(d)?;
+    extended_math(d)?;
     floating(d)?;
     resume(d)?;
     exceptional(d)?;
