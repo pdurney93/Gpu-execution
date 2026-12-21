@@ -16,6 +16,7 @@ mod numeric;
 mod outline;
 mod regions;
 mod rows;
+mod signed;
 mod stencil;
 mod structured;
 

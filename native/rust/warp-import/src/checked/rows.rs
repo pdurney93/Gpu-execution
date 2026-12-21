@@ -7,7 +7,7 @@
 //! per-element ownership tags and a block journal on touched buffers.
 //! Unsupported traces restart through the full checked implementation
 //! using the original buffers. No result is committed speculatively.
-use super::{cpu, structured::Flow, Argument};
+use super::{cpu, signed::Signed, structured::Flow, Argument};
 use execution_ir::{op::*, Access, Layout, HEADER, QUANTUM, WORDS};
 use std::fmt::Write;
 
@@ -112,10 +112,34 @@ fn step(
     args: &[Argument],
     range: bool,
     sparse: bool,
+    signed: Signed,
 ) -> Option<()> {
     let [op, d, a, b] = inst;
     let dst = format!("r[{}]", d + 1);
     let index = format!("r[{}]", b + 1);
+    // An integral signed index cast to usize maps every negative
+    // value above the verified storage limit. A single length test
+    // then handles both ends. The generic path still rejects NaNs,
+    // fractions, negatives and out-of-range values before conversion.
+    let mut index = index;
+    if matches!(
+        op,
+        LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX
+    ) && (a as usize) < args.len()
+    {
+        let arg = &args[a as usize];
+        let limit = if sparse && !shared_owners(arg, args).is_empty() {
+            format!("len{a}")
+        } else {
+            format!("s{a}.len()")
+        };
+        if signed.has(b) {
+            index = format!("ix[{}]", b + 1);
+            writeln!(body, "if {index} as usize >= {limit} {{return 2;}}").unwrap();
+        } else {
+            writeln!(body, "if !({index}>=0. && {index}<{limit} as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
+        }
+    }
     match op {
         TID => writeln!(body, "{dst}=worker as f64;"),
         LITERAL => writeln!(body, "{dst}=f64::from_bits({});", constants.get(a as usize)?.to_bits()),
@@ -130,7 +154,6 @@ fn step(
             return integer_atomic(body,inst,args.get(a as usize)?.ty),
         U_CAST..=U_SHR=>return unsigned(body,inst),
         LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
-            writeln!(body,"if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             let ty=args.get(a as usize)?.ty;
             match op{
                 LOAD=>writeln!(body,"{dst}=match s{a}.read({index} as usize,owner){{Some(x)=>x as f64,None=>return 4}};"),
@@ -158,7 +181,6 @@ fn step(
                 {dst}=(({left} as i32){combine}({index} as i32)) as f64;")
         }
         LOAD if sparse && !shared_owners(args.get(a as usize)?,args).is_empty() => {
-            writeln!(body,"if !({index}>=0. && {index}<len{a} as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             writeln!(body,"{dst}=match shared{{").unwrap();
             for target in shared_owners(&args[a as usize],args) {
                 writeln!(body,"({a},{target})=>match s{target}.read({index} as usize,owner){{Some(x)=>x,None=>return 4}},").unwrap();
@@ -166,7 +188,6 @@ fn step(
             writeln!(body,"_=>s{a}[{index} as usize],}};")
         }
         LOAD | STORE => {
-            writeln!(body, "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             if op == LOAD {
                 writeln!(body, "{dst}=s{a}[{index} as usize] as f64;")
             } else {
@@ -428,6 +449,14 @@ pub(super) fn render(
         .unwrap();
         "rows"
     };
+    let mut inputs = Vec::with_capacity(storage.len());
+    for arg in args {
+        inputs.push(matches!(arg.ty, "u8" | "u16" | "i16" | "i32"));
+    }
+    // Nonempty launch_size and the ownership tag limit bound the
+    // trailing extents. The optional host flag is exactly one.
+    inputs.resize(storage.len(), true);
+    let signed = Signed::analyze(ops, constants, &inputs);
     for (pc, &inst) in ops.iter().enumerate() {
         // A read of any mutable binding would also require tracking
         // readers, even if this worker never writes the same element.
@@ -445,8 +474,17 @@ pub(super) fn render(
         } else if !sparse && inst[0] == LOAD && inst[2] as usize == slot {
             return None;
         }
-        if !flow.at(&mut body, pc, inst) {
-            step(&mut body, inst, constants, args, range.is_some(), sparse)?;
+        if !flow.at(&mut body, pc, inst) && !signed[pc].lower(&mut body, inst, constants) {
+            step(
+                &mut body,
+                inst,
+                constants,
+                args,
+                range.is_some(),
+                sparse,
+                signed[pc],
+            )?;
+            signed[pc].mirror(&mut body, inst, constants, &inputs);
         }
     }
     let slots = registers + 1;
@@ -469,6 +507,7 @@ pub(super) fn render(
             'workers: for worker in 0..n {{
                 {prelude}
                 let mut r=[0f64;{slots}];
+                let mut ix=[0i32;{slots}];
                 let mut fuel={fuel}usize;
                 {body}
             }}

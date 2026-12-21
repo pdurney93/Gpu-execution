@@ -3598,3 +3598,32 @@ Both retained the upstream packed hierarchy, red-black lines and exact
 heads, water tables, boundary fluxes and iteration histories. The best
 previous flat run was 7.04 s. The largest remaining slope launch cost
 was interior_action_cpu, 3.05 s over 114 calls.
+
+### Prove integer indices through control flow
+
+Forward dataflow intersects signed-register facts across branches and
+loop backedges. Indirect lane writes invalidate the affected vector.
+For proven integer operands generate checked native integer arithmetic
+and one unsigned length comparison per access. Keep the original
+floating checks for all other indices. The join, backedge, vector
+invalidation and release rollback tests passed.
+
+The packed slope profile changed from 14.540 / 14.361 / 0.179 to
+12.261 / 12.028 / 0.233 s wall / CPU / summed runnable wait.
+Interior actions went from 3.052 to 1.230 s, evaluate_sides from
+1.501 to 0.681 s. Flat took 6.982 / 6.808 / 0.174 s. The seasonal
+four-step solve used 32.143 / 31.684 / 0.458 s. Fields, histories
+and physical checks matched on all three.
+
+Million-cell FP64 channel, three-second original interval, all five
+schedules exact against the same saved Warp controls. Each entry is
+wall / process CPU / runnable wait in seconds, rounded to milliseconds.
+Different contention and CPU throughput apply to individual runs.
+
+| Layout | Warp CPU | Converted before | Converted signed indices |
+|---|---:|---:|---:|
+| Dense | .269 / .269 / .000 | 3.158 / 3.136 / .022 | 1.658 / 1.658 / .000 |
+| Sparse | .785 / .714 / .071 | 4.051 / 3.939 / .112 | 1.907 / 1.907 / .001 |
+| Dynamic | .416 / .416 / .000 | 5.566 / 5.041 / .524 | 2.976 / 2.975 / .000 |
+| Tiles | .125 / .125 / .000 | 2.086 / 2.053 / .034 | 1.959 / 1.959 / .000 |
+| Hybrid | .123 / .123 / .000 | 1.844 / 1.813 / .031 | 1.212 / 1.212 / .000 |
