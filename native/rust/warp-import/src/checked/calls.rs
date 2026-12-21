@@ -324,7 +324,7 @@ impl Builder {
         if warp(&c.func) == Some("identity") {
             return Ok(Value::Number(self.identity(s, c)?));
         }
-        if !c.keywords.is_empty() {
+        if !c.keywords.is_empty() && !matches!(warp(&c.func), Some("tile_load" | "tile_store")) {
             return Err(format!("unsupported keyword argument to {name}"));
         }
         if warp(&c.func) == Some("static") {
@@ -434,6 +434,111 @@ impl Builder {
                 return Err("checked printf value must be a scalar int32".into());
             }
             self.emit(Code::PRINT_I32, value.base, format, 0);
+            return Ok(Value::Void);
+        }
+        if op == "tile_load" {
+            let [array] = c.args.as_slice() else {
+                return Err("checked tile_load expects one array".into());
+            };
+            let shape = c
+                .keywords
+                .iter()
+                .find(|k| k.arg.as_deref() == Some("shape"))
+                .map(|k| items(&k.value))
+                .ok_or("checked tile_load needs a literal shape")?;
+            let offsets = c
+                .keywords
+                .iter()
+                .find(|k| k.arg.as_deref() == Some("offset"))
+                .map(|k| items(&k.value))
+                .ok_or("checked tile_load needs an offset")?;
+            let [rows, cols] = shape else {
+                return Err("checked tile_load needs a two-dimensional shape".into());
+            };
+            if offsets.len() != 2 {
+                return Err("checked tile_load needs a two-dimensional offset".into());
+            }
+            let integer = |expr: &Expr| {
+                symbols::integer(expr)
+                    .or_else(|| qualified(expr).and_then(|key| s.integers.get(&key).copied()))
+            };
+            let rows = integer(rows)
+                .filter(|n| (1..=32).contains(n))
+                .ok_or("unsupported checked tile shape")? as u32;
+            let cols = integer(cols)
+                .filter(|n| (1..=32).contains(n))
+                .ok_or("unsupported checked tile shape")? as u32;
+            let array = self.expr(s, array)?.array()?;
+            if array.rank != 2 {
+                return Err("checked tile_load requires a rank-two array".into());
+            }
+            let bases = [
+                self.expr(s, &offsets[0])?.number()?.index()?,
+                self.expr(s, &offsets[1])?.number()?.index()?,
+            ];
+            let mut values = Vec::with_capacity((rows * cols) as usize);
+            for row in 0..rows {
+                for col in 0..cols {
+                    let row = self.int(row as i32);
+                    let col = self.int(col as i32);
+                    let r = self.calc(Code::I_ADD, bases[0], row)?;
+                    let c = self.calc(Code::I_ADD, bases[1], col)?;
+                    let at = self.offset(array, &[r, c])?;
+                    values.push(self.load(array, at)?);
+                }
+            }
+            return Ok(Value::Tile(Tile { rows, cols, values }));
+        }
+        if op == "tile_transpose" {
+            let [tile] = c.args.as_slice() else {
+                return Err("checked tile_transpose expects one tile".into());
+            };
+            let Value::Tile(tile) = self.expr(s, tile)? else {
+                return Err("checked tile_transpose expects a tile".into());
+            };
+            let mut values = Vec::with_capacity(tile.values.len());
+            for row in 0..tile.cols {
+                for col in 0..tile.rows {
+                    values.push(tile.values[(col * tile.cols + row) as usize]);
+                }
+            }
+            return Ok(Value::Tile(Tile {
+                rows: tile.cols,
+                cols: tile.rows,
+                values,
+            }));
+        }
+        if op == "tile_store" {
+            let [array, tile] = c.args.as_slice() else {
+                return Err("checked tile_store expects an array and tile".into());
+            };
+            let array = self.expr(s, array)?.array()?;
+            let Value::Tile(tile) = self.expr(s, tile)? else {
+                return Err("checked tile_store expects a tile".into());
+            };
+            let offsets = c
+                .keywords
+                .iter()
+                .find(|k| k.arg.as_deref() == Some("offset"))
+                .map(|k| items(&k.value))
+                .ok_or("checked tile_store needs an offset")?;
+            if array.rank != 2 || offsets.len() != 2 {
+                return Err("checked tile_store expects rank-two storage and offset".into());
+            }
+            let bases = [
+                self.expr(s, &offsets[0])?.number()?.index()?,
+                self.expr(s, &offsets[1])?.number()?.index()?,
+            ];
+            for row in 0..tile.rows {
+                for col in 0..tile.cols {
+                    let row_offset = self.int(row as i32);
+                    let col_offset = self.int(col as i32);
+                    let r = self.calc(Code::I_ADD, bases[0], row_offset)?;
+                    let c = self.calc(Code::I_ADD, bases[1], col_offset)?;
+                    let at = self.offset(array, &[r, c])?;
+                    self.store(array, at, tile.values[(row * tile.cols + col) as usize])?;
+                }
+            }
             return Ok(Value::Void);
         }
         if op == "tile_atomic_add" {

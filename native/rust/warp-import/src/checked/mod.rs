@@ -94,7 +94,14 @@ enum Value<'a> {
     Unbound(Shape, u32),
     Object(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Tuple(Vec<Self>),
+    Tile(Tile),
     Void,
+}
+#[derive(Clone)]
+struct Tile {
+    rows: u32,
+    cols: u32,
+    values: Vec<Number>,
 }
 impl<'a> Value<'a> {
     fn number(&self) -> Result<Number> {
@@ -322,6 +329,7 @@ impl Builder {
                 }
                 Value::Tuple(result)
             }
+            Value::Tile(tile) => Value::Tile(tile.clone()),
             Value::Array(a) => Value::Array(*a),
             Value::Unbound(shape, rank) => Value::Unbound(*shape, *rank),
             Value::Void => Value::Void,

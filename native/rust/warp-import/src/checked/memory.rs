@@ -52,7 +52,7 @@ impl Builder {
         let offset = self.int(i as i32);
         self.calc(Code::I_ADD, base, offset)
     }
-    fn load(&mut self, a: Array, index: Number) -> Result<Number> {
+    pub(super) fn load(&mut self, a: Array, index: Number) -> Result<Number> {
         self.loaded.insert(a.slot);
         if a.ty == "i32" && a.width == 1 && a.rank == 1 {
             self.read_slots
@@ -76,7 +76,7 @@ impl Builder {
         let offset = self.offset(a, &[index])?;
         self.load(a, offset)
     }
-    fn store(&mut self, a: Array, index: Number, x: Number) -> Result<()> {
+    pub(super) fn store(&mut self, a: Array, index: Number, x: Number) -> Result<()> {
         if x.shape != Shape::vector(a.ty, a.width) {
             return Err(format!(
                 "invalid store to {}[{}] of {:?}",

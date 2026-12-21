@@ -85,10 +85,7 @@ fn checked_scalar_tile_reduction_uses_atomic_lane_contributions() {
     )
     .unwrap();
     assert!(
-        report.findings[0]
-            .result
-            .as_ref()
-            .is_ok_and(|t| t.checked),
+        report.findings[0].result.as_ref().is_ok_and(|t| t.checked),
         "{:?}",
         report.findings[0].result
     );
@@ -97,6 +94,28 @@ fn checked_scalar_tile_reduction_uses_atomic_lane_contributions() {
 #[test]
 fn checked_lower_bound_handles_runtime_array_values() {
     let source = "@wp.kernel\ndef lookup(cdf: wp.array[float], samples: wp.array[float], out: wp.array[int]):\n    i = wp.tid()\n    out[i] = wp.lower_bound(cdf, samples[i])\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(
+        report.findings[0]
+            .result
+            .as_ref()
+            .is_ok_and(|translation| translation.checked),
+        "{:?}",
+        report.findings[0].result
+    );
+}
+
+#[test]
+fn checked_static_tile_transpose_lowers_array_accesses() {
+    let source = "@wp.kernel\ndef transpose(x: wp.array2d[wp.vec2f], y: wp.array2d[wp.vec2f]):\n    i, j = wp.tid()\n    tile = wp.tile_load(x, shape=(2, 2), offset=(i * 2, j * 2), storage=\"shared\")\n    transposed = wp.tile_transpose(tile)\n    wp.tile_store(y, transposed, offset=(j * 2, i * 2))\n";
     let report = audit_modes(
         &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
         source,
