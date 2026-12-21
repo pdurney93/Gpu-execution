@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use warp_import::translate;
+
+#[test]
+fn bracket_and_call_signatures_agree() {
+    for (array, shape, index) in [
+        ("array", "i", "i"),
+        ("array1d", "i", "i"),
+        ("array2d", "i,j", "i,j"),
+        ("array3d", "i,j,k", "i,j,k"),
+    ] {
+        let source = format!(
+            "@wp.kernel\ndef copy(x: wp.{array}[float], y: wp.{array}[float]):\n    {shape} = wp.tid()\n    y[{index}] = x[{index}]\n"
+        );
+        let a = translate(&source, "copy").unwrap();
+        let b = translate(&source.replace("[float]", "(dtype=wp.float32)"), "copy").unwrap();
+        assert_eq!(a.rust, b.rust);
+        assert_eq!(a.arguments[0].rank, shape.split(',').count());
+        assert_eq!(a.arguments[0].ty, "f32");
+    }
+}
+
+#[test]
+fn vector_aliases_use_default_fp32_storage() {
+    for width in 2..=4 {
+        let source = format!(
+            "@wp.kernel\ndef copy(x: wp.array[wp.vec{width}], y: wp.array[wp.vec{width}]):\n    i = wp.tid()\n    y[i] = x[i]\n"
+        );
+        let a = translate(&source, "copy").unwrap();
+        let b = translate(
+            &source.replace(&format!("vec{width}"), &format!("vec{width}f")),
+            "copy",
+        )
+        .unwrap();
+        assert_eq!(a.rust, b.rust);
+        assert_eq!(a.arguments[0].width, width);
+        assert_eq!(a.arguments[0].ty, "f32");
+    }
+}
+
+#[test]
+fn reject_ambiguous_element_types() {
+    let src = "@wp.kernel\ndef bad(x: wp.array[float, int]):\n    x[wp.tid()] = 0.0\n";
+    assert!(translate(src, "bad").is_err());
+}

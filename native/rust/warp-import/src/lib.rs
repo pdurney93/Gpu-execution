@@ -554,9 +554,9 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("vec2d"), _) => Ok("vec2d"),
         (Some("vec3d"), _) => Ok("vec3d"),
         (Some("vec4d"), _) => Ok("vec4d"),
-        (Some("vec2f"), _) => Ok("vec2f"),
-        (Some("vec3f"), _) => Ok("vec3f"),
-        (Some("vec4f"), _) => Ok("vec4f"),
+        (Some("vec2" | "vec2f"), _) => Ok("vec2f"),
+        (Some("vec3" | "vec3f"), _) => Ok("vec3f"),
+        (Some("vec4" | "vec4f"), _) => Ok("vec4f"),
         (Some("vec2s"), _) => Ok("vec2s"),
         (Some("vec3s"), _) => Ok("vec3s"),
         (Some("vec4s"), _) => Ok("vec4s"),
@@ -591,10 +591,9 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
             return Ok(item);
         }
     }
-    let Expr::Call(call) = expr else {
+    let Some((element, rank)) = array_annotation(expr)? else {
         return Ok((dtype(expr, alias, aliases)?, 0));
     };
-    let (element, rank) = array_annotation(call)?;
     let ty = match element {
         Some(e) => array_element(e, alias, aliases)?,
         None => "generic",
@@ -604,20 +603,25 @@ fn parameter(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<(Ty, u
 
 // Parse the annotation once for built-in and user-defined element types.
 // Duplicate and unsupported keywords must fail in both paths.
-fn array_annotation(call: &ast::ExprCall) -> Result<(Option<&Expr>, usize)> {
-    let mut ndim = match warp(&call.func) {
+fn array_annotation(expr: &Expr) -> Result<Option<(Option<&Expr>, usize)>> {
+    let (base, args, keywords) = match expr {
+        Expr::Call(c) => (&c.func, c.args.as_slice(), c.keywords.as_slice()),
+        Expr::Subscript(s) => (&s.value, std::slice::from_ref(s.slice.as_ref()), &[][..]),
+        _ => return Ok(None),
+    };
+    let mut ndim = match warp(base) {
         Some("array") => None,
         Some("array1d") => Some(1),
         Some("array2d") => Some(2),
         Some("array3d") => Some(3),
         _ => return Err("unsupported array annotation".into()),
     };
-    let mut ty = match call.args.as_slice() {
+    let mut ty = match args {
         [] => None,
         [e] => Some(e),
         _ => return Err("invalid array annotation".into()),
     };
-    for kw in &call.keywords {
+    for kw in keywords {
         match kw.arg.as_ref().map(|v| v.as_str()) {
             Some("dtype") if ty.is_none() => ty = Some(&kw.value),
             Some("ndim") if ndim.is_none() => {
@@ -636,15 +640,14 @@ fn array_annotation(call: &ast::ExprCall) -> Result<(Option<&Expr>, usize)> {
     if !(1..=3).contains(&rank) {
         return Err("invalid array rank".into());
     }
-    Ok((ty, rank))
+    Ok(Some((ty, rank)))
 }
 fn record_parameter(
     expr: &Expr,
     alias: Option<Ty>,
     module: &Symbols<'_>,
 ) -> Result<(Ty, usize, usize)> {
-    if let Expr::Call(call) = expr {
-        let (element, rank) = array_annotation(call)?;
+    if let Some((element, rank)) = array_annotation(expr)? {
         if let Some(name) = element.and_then(ident) {
             if let Some(&(width, ty)) = module.constructors.get(name) {
                 return Ok((ty, rank, width));
@@ -1093,19 +1096,15 @@ impl Compiler<'_> {
                     continue;
                 }
             }
-            if let Expr::Call(call) = annotation {
-                if let (Some(element), rank) = array_annotation(call)? {
-                    if let Some((class, scope)) =
-                        qualified(element).and_then(|key| self.module().structure(&key))
-                    {
-                        if !self.checked || rank != 1 {
-                            return Err(
-                                "record arrays require checked execution and rank one".into()
-                            );
-                        }
-                        arguments.extend(self.columns(position, &id, class, scope)?);
-                        continue;
+            if let Some((Some(element), rank)) = array_annotation(annotation)? {
+                if let Some((class, scope)) =
+                    qualified(element).and_then(|key| self.module().structure(&key))
+                {
+                    if !self.checked || rank != 1 {
+                        return Err("record arrays require checked execution and rank one".into());
                     }
+                    arguments.extend(self.columns(position, &id, class, scope)?);
+                    continue;
                 }
             }
             if let Ok((ty, 0)) = parameter(annotation, self.alias, &self.module().types) {

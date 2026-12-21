@@ -7,6 +7,9 @@ use super::*;
 pub(super) const LOCAL_LIMIT: usize = execution_ir::MAX_RECORD_WIDTH;
 
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
+    if matches!(name, "vec2" | "vec3" | "vec4") {
+        return Some((name[3..].parse().ok()?, "f32"));
+    }
     let suffix = name.strip_prefix("vec")?;
     let ty = match suffix.as_bytes().last()? {
         b'd' => "f64",
