@@ -16,6 +16,9 @@ The [22 December 2026 execution audit](native/docs/audits/2026-12-22/README.md)
 records numerical comparisons, known correctness issues and standalone
 checks for revision `8be14a4d`.
 
+The [parallel work plan](PARALLEL_WORK_PLAN.md) separates native Rust solver
+development from the standalone Vulkan platform and Warp frontend.
+
 ## Run the examples
 
 Run from the checkout root with stable Rust, Cargo and a system linker.
