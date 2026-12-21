@@ -90,7 +90,9 @@ impl Builder {
         }
         let spec = &mut self.storage[a.slot as usize];
         if spec.access == Access::AtomicI32 {
-            if a.ty != "i32" || a.width != 1 || a.rank != 1
+            if a.ty != "i32"
+                || a.width != 1
+                || a.rank != 1
                 || !self.atomic_mutable.contains(&a.slot)
             {
                 return Err(

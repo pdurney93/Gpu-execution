@@ -676,6 +676,33 @@ impl Builder {
     }
     fn builtin(&mut self, op: &str, args: &[Number]) -> Result<Number> {
         match (op, args) {
+            ("transform_point", [transform, point])
+                if transform.shape == Shape::vector("f32", 7)
+                    && point.shape == Shape::vector("f32", 3) =>
+            {
+                let q = self.alloc(Shape::vector("f32", 3));
+                for i in 0..3 {
+                    self.copy(q.component(i), transform.component(i + 3))?;
+                }
+                let first = self.vector_op("cross", q, *point)?;
+                let w = transform.component(6);
+                let inner = self.alloc(point.shape);
+                for i in 0..3 {
+                    let scaled = self.calc(Code::MUL, point.component(i), w)?;
+                    let value = self.calc(Code::ADD, first.component(i), scaled)?;
+                    self.copy(inner.component(i), value)?;
+                }
+                let second = self.vector_op("cross", q, inner)?;
+                let two = self.literal("f32", 2.0);
+                let output = self.alloc(point.shape);
+                for i in 0..3 {
+                    let doubled = self.calc(Code::MUL, two, second.component(i))?;
+                    let rotated = self.calc(Code::ADD, point.component(i), doubled)?;
+                    let translated = self.calc(Code::ADD, transform.component(i), rotated)?;
+                    self.copy(output.component(i), translated)?;
+                }
+                Ok(output)
+            }
             ("tile", [x]) if x.shape.len() == 1 => {
                 self.tile_inputs.insert(x.base);
                 Ok(*x)

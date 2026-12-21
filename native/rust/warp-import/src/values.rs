@@ -36,6 +36,11 @@ pub(super) fn named_lane(name: &str, width: usize) -> Result<usize> {
 }
 
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
+    match name {
+        "transform" => return Some((7, "f32")),
+        "transformd" => return Some((7, "f64")),
+        _ => {}
+    }
     if matches!(name, "vec2" | "vec3" | "vec4") {
         return Some((name[3..].parse().ok()?, "f32"));
     }

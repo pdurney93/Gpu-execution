@@ -562,6 +562,8 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("vec2" | "vec2f"), _) => Ok("vec2f"),
         (Some("vec3" | "vec3f"), _) => Ok("vec3f"),
         (Some("vec4" | "vec4f" | "quat" | "quatf"), _) => Ok("vec4f"),
+        (Some("transform"), _) => Ok("transform"),
+        (Some("transformd"), _) => Ok("transformd"),
         (Some("vec2s"), _) => Ok("vec2s"),
         (Some("vec3s"), _) => Ok("vec3s"),
         (Some("vec4s"), _) => Ok("vec4s"),

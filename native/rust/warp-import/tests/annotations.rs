@@ -156,3 +156,43 @@ fn checked_static_vec2f_fft_lowers_a_butterfly_network() {
         report.findings[0].result
     );
 }
+
+#[test]
+fn transform_array_annotations_use_seven_scalar_components() {
+    let source = "@wp.kernel\ndef copy(x: wp.array[wp.transform], y: wp.array[wp.transform]):\n    i = wp.tid()\n    y[i] = x[i]\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    let translation = report.findings[0].result.as_ref().unwrap();
+    assert!(translation.checked);
+    assert_eq!(translation.arguments[0].width, 7);
+    assert_eq!(translation.arguments[0].ty, "f32");
+}
+
+#[test]
+fn checked_transform_point_uses_quaternion_and_translation_components() {
+    let source = "@wp.kernel\ndef apply(xforms: wp.array[wp.transform], points: wp.array[wp.vec3f], out: wp.array[wp.vec3f]):\n    i = wp.tid()\n    out[i] = wp.transform_point(xforms[i], points[i])\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(
+        report.findings[0]
+            .result
+            .as_ref()
+            .is_ok_and(|translation| translation.checked),
+        "{:?}",
+        report.findings[0].result
+    );
+}
