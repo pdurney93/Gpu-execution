@@ -13,11 +13,15 @@ pub enum QueueShader {
 
 // The queue length lives in device storage. Expand a bounded number
 // of workers per logical group without reading the count back to the
-// host. Physical workgroup sizes still come from plan_launch.
+// host. Persisted plans also carry the validated workgroup size.
 #[derive(Clone, Copy)]
 pub(super) struct Settings {
     pub width: usize,
     pub compile: QueueShader,
+    #[cfg(any(feature = "vulkan", feature = "rocm", feature = "cuda"))]
+    pub lanes: Option<u32>,
+    #[cfg(feature = "vulkan")]
+    pub calibration: bool,
 }
 
 impl Settings {
@@ -25,23 +29,83 @@ impl Settings {
         if !(1..=4096).contains(&width) {
             return Err("GPU_EXECUTION_QUEUE_WIDTH must be between 1 and 4096".into());
         }
-        Ok(Self { width, compile })
+        Ok(Self {
+            width,
+            compile,
+            #[cfg(any(feature = "vulkan", feature = "rocm", feature = "cuda"))]
+            lanes: None,
+            #[cfg(feature = "vulkan")]
+            calibration: false,
+        })
+    }
+
+    /// Width zero is internal only. An unresolved policy always runs
+    /// the original schedule. Explicit widths still require 1..=4096.
+    pub const fn automatic(calibration: bool) -> Self {
+        #[cfg(not(feature = "vulkan"))]
+        let _ = calibration;
+        Self {
+            width: 0,
+            compile: QueueShader::Compact,
+            #[cfg(any(feature = "vulkan", feature = "rocm", feature = "cuda"))]
+            lanes: None,
+            #[cfg(feature = "vulkan")]
+            calibration,
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub fn resolve(
+        &mut self,
+        device: &super::Device,
+        bindings: &[super::Binding<'_>],
+        compiled: bool,
+    ) {
+        use super::Binding;
+        let mut records = 0;
+        for arg in bindings {
+            let count = match arg {
+                Binding::Input(x, _, width) => x.elements() / (*width as usize).max(1),
+                Binding::Update(x, _, width) => x.elements() / (*width as usize).max(1),
+                _ => 0,
+            };
+            records = records.max(count);
+        }
+        let family = if compiled {
+            crate::tuning::Family::CompiledQueue
+        } else {
+            crate::tuning::Family::WorkQueue
+        };
+        if let Some((width, lanes)) = device.tuned_queue(family, records, self.calibration) {
+            self.width = width;
+            self.lanes = Some(lanes);
+        }
     }
 
     pub fn read() -> super::Result<Self> {
         let width = match std::env::var("GPU_EXECUTION_QUEUE_WIDTH") {
             Err(std::env::VarError::NotPresent) => 1,
+            Ok(value) if value == "auto" => 0,
             Ok(value) => value
-                .parse()
-                .map_err(|_| "invalid GPU_EXECUTION_QUEUE_WIDTH")?,
+                .parse::<std::num::NonZeroUsize>()
+                .map_err(|_| "invalid GPU_EXECUTION_QUEUE_WIDTH")?
+                .get(),
             _ => return Err("invalid GPU_EXECUTION_QUEUE_WIDTH".into()),
         };
         let compile = match std::env::var("GPU_EXECUTION_QUEUE_SHADER").as_deref() {
+            Err(std::env::VarError::NotPresent) if width == 0 => QueueShader::Compact,
             Err(std::env::VarError::NotPresent) | Ok("0") => QueueShader::Disabled,
             Ok("1") => QueueShader::Compact,
             Ok("large") => QueueShader::Large,
             _ => return Err("GPU_EXECUTION_QUEUE_SHADER must be 0, 1 or large".into()),
         };
+        if width == 0 {
+            // Automatic selection never opts into large shader expansion.
+            if compile == QueueShader::Disabled {
+                return Self::new(1, compile);
+            }
+            return Ok(Self::automatic(false));
+        }
         Self::new(width, compile)
     }
 }

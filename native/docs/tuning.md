@@ -32,6 +32,8 @@ gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size l
 gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
 gpu-execution tune --device vulkan:0 --family readback
 gpu-execution tune --device vulkan:0 --family checked --precision f64
+gpu-execution tune --device vulkan:0 --family compiled_queue --size medium
+gpu-execution tune --device vulkan:0 --family work_queue --size medium
 gpu-execution tune --device vulkan:0 --reset
 ```
 
@@ -74,6 +76,30 @@ device handle is rejected before staging because checked completion
 requires a direct launch. The Python tuning interface accepts
 `family="checked"` with `precision="f64"` for the evaluator, including
 programs that convert narrower input storage.
+
+Two FP64 work-list families jointly calibrate physical workgroup size
+and parallel workers per direction. `compiled_queue` uses the compact
+shader and `work_queue` exercises two directions in the shared evaluator.
+Both use real verified IR with indirect reads, branches, staged writes
+and a floating-point maximum. The independent CPU expression checks all
+outputs. A requested parallel trial must commit the selected path.
+The original unit stride remains the control. In a winning parallel
+entry, `group[0]` is the lane count and `batch` the number of groups per
+direction. Their product cannot exceed 4,096. A default strategy keeps
+the original schedule. Ordinary calibration covers 10,003 and 100,003
+records. Select either family or exhaustive search for the million case,
+whose single-worker control may exceed the ordinary budget.
+
+Opt in with `GPU_EXECUTION_QUEUE_WIDTH=auto` or
+`Program::with_tuned_queue()`. The device uses the largest bound record
+count for the capacity bucket and reads no live count back. Missing
+entries, disabled tuning or unrelated fixed workgroup overrides keep
+the original schedule. Explicit numeric widths override automatic
+selection. The compact compiler limit still applies with auto.
+Use `--family compiled_queue` or `--family work_queue` with
+`gpu-execution benchmark` to verify profile reuse. The same filters
+are accepted by the Python bridge. Check whole-solver traces too,
+especially `queue_workers`, `execution_path` and `adjusted_launches`.
 
 Candidate runs include synchronization. The Rust reference and generic
 path must agree. A candidate must reproduce all observed finite results

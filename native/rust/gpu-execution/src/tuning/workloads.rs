@@ -81,6 +81,7 @@ impl Case {
             Nonlinear => (2, 0, 0), // data-dependent
             Iterative => (3, 0, 2),
             Checked => (3, 0, 3),
+            CompiledQueue | WorkQueue => (2, 1, 0),
             Atomic => (3, 1, 1),
             Reduction | SumTail => (1, 0, 1),
             PairTail => (2, 0, 2),
@@ -123,10 +124,10 @@ impl Case {
             4
         };
         let bytes = self.count as u64 * width;
-        let largest = if self.key.family == Family::Checked {
-            6 * bytes
-        } else {
-            bytes
+        let largest = match self.key.family {
+            Family::Checked => 6 * bytes,
+            Family::CompiledQueue | Family::WorkQueue => 2 * bytes + 64,
+            _ => bytes,
         };
         largest <= hardware.max_allocation_bytes
             && hardware
@@ -143,6 +144,13 @@ impl Case {
     }
 
     pub fn create(self, d: &Device) -> Result<Box<dyn Sample>> {
+        if matches!(self.key.family, Family::CompiledQueue | Family::WorkQueue) {
+            return Ok(Box::new(super::queue::QueueTrial::new(
+                d,
+                self.count,
+                self.key.family,
+            )?));
+        }
         if self.key.family == Family::Checked {
             return Ok(Box::new(CheckedFields::new(d, self.count)?));
         }
@@ -532,7 +540,9 @@ macro_rules! fields {
                     let x = &self.x;
                     let out = &mut self.out;
                     match self.spec.key.family {
-                        Graph | Readback | Checked => Err("unexpected array workload".into()),
+                        Graph | Readback | Checked | CompiledQueue | WorkQueue => {
+                            Err("unexpected array workload".into())
+                        }
                         Elementwise => affine(d, n, x, out),
                         Stencil2d => plane(d, [h, w], x, out, w as i32),
                         Stencil3d => volume(d, self.spec.shape, x, out, h as i32, w as i32),

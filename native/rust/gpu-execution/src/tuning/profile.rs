@@ -186,7 +186,18 @@ impl Profile {
                         || key.precision != Precision::F64
                         || key.size == Size::Huge
                         || c.strategy.items != 1))
-                || (key.family != Family::Graph && c.strategy.batch != Strategy::DEFAULT_BATCH)
+                || (matches!(key.family, Family::CompiledQueue | Family::WorkQueue)
+                    && (key.kernel.is_some()
+                        || key.rank != 1
+                        || key.precision != Precision::F64
+                        || !matches!(key.size, Size::Small | Size::Medium | Size::Large)
+                        || c.strategy != Strategy::default()
+                            && (c.strategy.queue_geometry().is_none()
+                                || c.strategy.batch > card.limits.max_groups_per_axis)))
+                || (!matches!(
+                    key.family,
+                    Family::Graph | Family::CompiledQueue | Family::WorkQueue
+                ) && c.strategy.batch != Strategy::DEFAULT_BATCH)
                 || (key.family == Family::Graph
                     && (key.kernel.is_some()
                         || key.rank != 1
@@ -325,6 +336,7 @@ mod tests {
             limits: Limits {
                 workgroup_size: [256, 256, 64],
                 max_invocations: 256,
+                max_groups_per_axis: 65535,
                 ..Default::default()
             },
             ..Default::default()
@@ -424,6 +436,29 @@ mod tests {
         profile.choices[0].strategy = Strategy::linear(64, 2);
         assert!(profile.index(&card).is_err());
         profile.choices[0].strategy = Strategy::linear(64, 1);
+        profile.choices[0].workload.precision = Precision::F32;
+        assert!(profile.index(&card).is_err());
+    }
+    #[test]
+    fn queue_profiles_require_bounded_linear_groups() {
+        let card = card();
+        let mut profile = Profile::empty(card.clone());
+        let mut entry = sample();
+        entry.workload.family = Family::CompiledQueue;
+        entry.workload.rank = 1;
+        entry.strategy = Strategy::queue(64, 4);
+        profile.choices.push(entry);
+        assert!(profile.index(&card).is_ok());
+        for strategy in [
+            Strategy::queue(256, 32),
+            Strategy::linear(64, 2),
+            Strategy::tile(8, 8, 1),
+        ] {
+            profile.choices[0].strategy = strategy;
+            assert!(profile.index(&card).is_err());
+        }
+        profile.choices[0].strategy = Strategy::default();
+        assert!(profile.index(&card).is_ok());
         profile.choices[0].workload.precision = Precision::F32;
         assert!(profile.index(&card).is_err());
     }

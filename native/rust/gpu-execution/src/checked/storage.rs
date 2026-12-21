@@ -6,6 +6,8 @@ use execution_ir::{Access, Layout, HEADER};
 
 #[doc(hidden)]
 pub trait Array: sealed::Supported {
+    #[cfg(feature = "vulkan")]
+    fn elements(&self) -> usize;
     fn describe(&self, device: &Device, rank: u32, width: u32, n: usize) -> Result<[u32; HEADER]>;
     /// Only ordinary FP64 inputs on the same host device can be borrowed.
     fn host_input(&self) -> Option<&[f64]> {
@@ -55,6 +57,10 @@ macro_rules! array {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
             $($direct)?
+            #[cfg(feature = "vulkan")]
+            fn elements(&self) -> usize {
+                self.len()
+            }
             fn describe(
                 &self,
                 device: &Device,

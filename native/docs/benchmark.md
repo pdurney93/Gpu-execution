@@ -430,17 +430,18 @@ retain diagnostics and exit nonzero. Physical GPU validation is pending.
 ### Device work queues
 
 `GPU_EXECUTION_QUEUE_WIDTH=256` opts into queue expansion. Omit the
-variable or use 1 for the original launch. Valid widths are 1–4096.
-This is independent of the physical workgroup selected by calibration.
+variable or use 1 for the original launch. Valid numeric widths are
+1–4096. Use `auto` to request both width and workgroup size from a
+[validated capacity profile](tuning.md).
 It applies to a verified final unit-stride loop with one worker or a
 small set of directions. The compiler rejects loop-carried register
 dependencies, order-sensitive sums, early exits and observable uses of
 the original stride or worker ID. Runtime ownership and bounds checks
 still apply. Conflicting workers discard their staged output and retry
 the original schedule on the same device. The trace reports
-`checked_device_queue_interpreter` and `queue_workers` only after a
-successful expanded launch. This option still uses interpreted device
-arithmetic and is awaiting physical adapter validation.
+`queue_workers` only after a successful expanded launch. Look for
+`checked_device_queue_interpreter` or `compiled_device_queue`.
+Both are awaiting physical adapter validation.
 
 ### Personal DarcyWarp V-FCG
 
@@ -499,7 +500,10 @@ FLOODWARP_ROOT. Use a complete FloodWarp benchmark tree. Then run
 native/tests/accept-vulkan.sh vulkan:0 --calibrate --production
 ```
 
-This first verifies the adapter and native tests. It then runs the
+This first verifies the adapter and native tests. Combining release
+calibration with production requests automatic work-list widths unless
+overridden. Check `profile.json` for the queue families. Missing entries
+preserve the original schedule. The suite then runs the
 personal V-FCG control, four packed RichardsWarp controls, FP64
 Hancock regimes and all five channel schedules on 400×250 and
 1250×800 grids, followed by quadtree base, minor flood, crest with

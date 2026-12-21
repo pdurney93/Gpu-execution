@@ -4,6 +4,8 @@
 #[cfg(feature = "vulkan")]
 mod calibrate;
 #[cfg(feature = "vulkan")]
+mod queue;
+#[cfg(feature = "vulkan")]
 pub mod timing;
 #[cfg(feature = "vulkan")]
 mod workloads;
@@ -35,6 +37,8 @@ pub enum Family {
     Sparse,
     GatherScatter,
     Checked,
+    CompiledQueue,
+    WorkQueue,
     Atomic,
     Reduction,
     SumTail,
@@ -70,6 +74,7 @@ pub struct Strategy {
     pub group: [u32; 3],
     pub items: u32,
     /// Number of predicated loop bodies per host condition check.
+    /// For compiled queues this counts workgroups sharing one queue.
     pub batch: u32,
 }
 impl Default for Strategy {
@@ -82,6 +87,26 @@ impl Strategy {
     /// One host request for an integer flag and a floating-point value.
     pub const fn paired_reads() -> Self {
         Self::linear(1, 2)
+    }
+    /// A bounded grid of independent workers. The default strategy
+    /// always preserves the original one-worker schedule.
+    pub const fn queue(lanes: u32, groups: u32) -> Self {
+        Self {
+            group: [lanes, 1, 1],
+            items: 1,
+            batch: groups,
+        }
+    }
+    #[cfg(feature = "vulkan")]
+    pub(super) fn queue_geometry(self) -> Option<(usize, u32)> {
+        let lanes = self.group[0];
+        if self == Self::default() || self != Self::queue(lanes, self.batch) {
+            return None;
+        }
+        let width = lanes.checked_mul(self.batch)?;
+        (2..=4096)
+            .contains(&width)
+            .then_some((width as usize, lanes))
     }
     pub const fn batched(iterations: u32) -> Self {
         Self {
@@ -180,7 +205,9 @@ impl State {
                 ..strategy
             };
         }
-        if !self.enabled || self.choices.is_empty() {
+        // CompiledQueue keys are capacities. Explicit launch widths have
+        // no capacity information and only honor a fixed workgroup.
+        if kernel.family == Family::CompiledQueue || !self.enabled || self.choices.is_empty() {
             return Strategy::default();
         }
         let mut key = Workload {
@@ -333,6 +360,46 @@ impl Device {
             policy.selected.fetch_add(1, Ordering::Relaxed);
         }
         strategy.batch as usize
+    }
+    /// The live device-side list length is intentionally left on the
+    /// accelerator. Size the queue from the largest bound record count.
+    pub(crate) fn tuned_queue(
+        &self,
+        family: Family,
+        records: usize,
+        calibration: bool,
+    ) -> Option<(usize, u32)> {
+        let (Some(policy), None) = (&self.0.policy, &self.1) else {
+            return None;
+        };
+        let state = policy.state.read().ok()?;
+        if !state.enabled || records == 0 || records > i32::MAX as usize {
+            return None;
+        }
+        let key = Workload {
+            family,
+            precision: Precision::F64,
+            rank: 1,
+            size: Size::of(records),
+            kernel: None,
+        };
+        // Only disposable calibration inputs interpret a trial override
+        // as a queue. An application-wide fixed workgroup is unrelated.
+        let strategy = match state.fixed {
+            Some(strategy) if calibration => strategy,
+            Some(_) => return None,
+            None => *state.choices.get(&key)?,
+        };
+        let geometry = strategy.queue_geometry()?;
+        if strategy.batch > policy.limits.max_groups_per_axis {
+            return None;
+        }
+        Some(geometry)
+    }
+    pub(crate) fn committed_queue(&self) {
+        if let Some(policy) = &self.0.policy {
+            policy.selected.fetch_add(1, Ordering::Relaxed);
+        }
     }
     pub fn tuning_profile(&self) -> Result<Status> {
         let p = self.policy()?;

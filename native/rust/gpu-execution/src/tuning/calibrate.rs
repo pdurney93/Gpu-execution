@@ -56,6 +56,8 @@ impl Options {
                 Graph,
                 Readback,
                 Checked,
+                CompiledQueue,
+                WorkQueue,
                 Iterative,
                 Stencil2d,
                 Matvec,
@@ -68,7 +70,16 @@ impl Options {
             ] {
                 // Checked dispatches are bounded worker windows, even
                 // for a larger logical launch.
-                if family == Checked && scale == 3 {
+                if matches!(family, Checked | CompiledQueue | WorkQueue) && scale == 3 {
+                    continue;
+                }
+                // A single original worker processing a million records
+                // can exceed the ordinary budget even before confirmation.
+                if scale == 2
+                    && matches!(family, CompiledQueue | WorkQueue)
+                    && self.family.is_none()
+                    && !self.exhaustive
+                {
                     continue;
                 }
                 if family == Readback && scale != 4 {
@@ -102,6 +113,8 @@ impl Options {
                             | Graph
                             | Readback
                             | Checked
+                            | CompiledQueue
+                            | WorkQueue
                     )
                 {
                     continue;
@@ -118,7 +131,9 @@ impl Options {
                     if !hardware.fp64 && matches!(precision, Precision::F64 | Precision::Mixed) {
                         continue;
                     }
-                    if family == Checked && precision != Precision::F64 {
+                    if matches!(family, Checked | CompiledQueue | WorkQueue)
+                        && precision != Precision::F64
+                    {
                         continue;
                     }
                     if family == Graph && precision != Precision::Integer {
@@ -183,6 +198,23 @@ pub struct Benchmark {
     pub comparisons: Vec<Comparison>,
 }
 fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strategy> {
+    if matches!(key.family, Family::CompiledQueue | Family::WorkQueue) {
+        let mut shapes = vec![(64, 4), (128, 16), (256, 16)];
+        if exhaustive {
+            shapes.extend([(32, 2), (64, 16), (128, 2), (256, 4)]);
+        }
+        let mut choices = Vec::new();
+        for (lanes, groups) in shapes {
+            let s = Strategy::queue(lanes, groups);
+            if s.validate(&hardware.limits).is_ok()
+                && groups <= hardware.limits.max_groups_per_axis
+                && s.queue_geometry().is_some()
+            {
+                choices.push(s);
+            }
+        }
+        return choices;
+    }
     if key.family == Family::Readback {
         return vec![Strategy::paired_reads()];
     }
@@ -245,7 +277,10 @@ fn repeats(case: Case) -> usize {
     if case.key.family == Family::Readback {
         return 64;
     }
-    if matches!(case.key.family, Family::Atomic | Family::Graph) {
+    if matches!(
+        case.key.family,
+        Family::Atomic | Family::Graph | Family::CompiledQueue | Family::WorkQueue
+    ) {
         return 1;
     }
     match Size::of(case.count) {

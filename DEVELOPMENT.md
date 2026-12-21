@@ -3746,3 +3746,33 @@ Storage reached 633.966 m³ with residual 4.24e-11 m³ and zero outlet
 flow. Wall / CPU / runnable wait were 73.729 / 70.578 / 3.151 s for
 Warp CPU and 176.524 / 149.275 / 27.244 s for converted CPU, excluding
 prior advancement, restart and setup. This qualifies a wet interval only.
+
+### Calibrated work lists on llvmpipe
+
+Calibrate emitted and interpreted queues independently using the
+existing profile identity, budget, bitwise CPU oracle and reverse-order
+confirmation. The release profile chose 128×16 and 256×16 workers per
+direction respectively at 100,003 records. Fresh processes loaded both
+choices. Dispatches fell from 18,575 to 11 and 9,293 to 74 on these
+isolated workloads. No physical performance inference is justified.
+
+Full FP64 local Hancock pulse, 16 simulated seconds, synchronized
+profiling after a separate warm-up. All schedules matched Warp within
+3.13e-15 and agreed on steps and rejections. The automatic trace has
+2,048 workers for advance and limit_donors, 4,096 for predict and 8,192
+for the two face directions. No additional paths appeared after warm-up.
+
+| Policy | Warm s | Solve wall / CPU / summed wait s | Dispatch / sync | H2D / D2H bytes |
+|---|---:|---:|---:|---:|
+| Original stride | 2.383 | 135.030 / 137.366 / 150.760 | 560,980 / 170,321 | 208 / 2,039,632 |
+| Manual 256 compact | 2.874 | 20.980 / 44.086 / 4.483 | 44,669 / 4,799 | 4,336,504 / 25,964 |
+| Automatic | 5.949 | 23.006 / 44.291 / 10.399 | 30,797 / 3,195 | 4,317,208 / 15,056 |
+
+Automatic scheduling improved on the original, with fewer dispatches
+but higher wall time than manual 256. Wait overlaps across threads.
+Keep auto opt-in outside explicitly calibrated production validation.
+
+The 1,024,000-cell structured Richards control also passed. Setup fell
+from 145.94 s to 43.07 s, solve from 195.512 / 193.572 / 1.941 s to
+174.080 / 171.127 / 2.953 s. All 8 Newton iterations, 122 Krylov
+iterations, 164 matvecs, heads, water table and boundary fluxes matched.

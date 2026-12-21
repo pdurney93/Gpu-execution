@@ -165,10 +165,26 @@ fn dispatch_bounded(
                     Some(settings) => settings,
                     None => grid::Settings::read()?,
                 };
+                #[cfg(feature = "vulkan")]
+                let settings = {
+                    let mut settings = settings;
+                    if settings.width == 0 {
+                        let compiled = match &program.verify(bindings)?.shader {
+                            Some(shader) => shader.enabled(settings.compile),
+                            None => false,
+                        };
+                        settings.resolve(device, bindings, compiled);
+                    }
+                    settings
+                };
                 if settings.width > 1 {
-                    let trial = Some((queue.step, settings.width, settings.compile));
+                    let trial = Some((queue.step, settings));
                     let status = attempt(program, device, n, bindings, aliases, limit, trial)?;
                     if status == 0 {
+                        #[cfg(feature = "vulkan")]
+                        if settings.lanes.is_some() {
+                            device.committed_queue();
+                        }
                         return Ok(());
                     }
                     // Overlapping iteration footprints can be legal for
@@ -193,11 +209,13 @@ fn attempt(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
     limit: usize,
-    queue: Option<(usize, usize, QueueShader)>,
+    queue: Option<(usize, grid::Settings)>,
 ) -> Result<i32> {
     let n = match queue {
         None => logical,
-        Some((_, width, _)) => logical.checked_mul(width).ok_or("queue size overflow")?,
+        Some((_, settings)) => logical
+            .checked_mul(settings.width)
+            .ok_or("queue size overflow")?,
     };
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if device.1.is_some() {
@@ -257,7 +275,7 @@ fn attempt(
     for (slot, arg) in bindings.iter().enumerate() {
         if let Binding::Scalar(v) = arg {
             prefix.push(match queue {
-                Some((step, width, _)) if slot == step => width as f64,
+                Some((step, settings)) if slot == step => settings.width as f64,
                 _ => *v,
             });
         }
@@ -408,8 +426,16 @@ fn attempt(
     // until every dispatched worker reports completion.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
-        (Some((_, _, mode)), Some(shader)) if shader.enabled(mode) => {
-            Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
+        (Some((_, settings)), Some(shader)) if shader.enabled(settings.compile) => {
+            Some(shader.run(
+                device,
+                n,
+                &table,
+                &inputs,
+                &mut staged,
+                &mut tags,
+                settings.lanes,
+            )?)
         }
         _ => None,
     };
@@ -424,6 +450,11 @@ fn attempt(
             device,
             total: n,
             active,
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            queue_lanes: match queue {
+                Some((_, settings)) => settings.lanes,
+                None => None,
+            },
             code,
             table: &table,
             host_inputs: &views,
@@ -466,6 +497,8 @@ struct Job<'a> {
     device: &'a Device,
     total: usize,
     active: usize,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    queue_lanes: Option<u32>,
     code: &'a [u32],
     table: &'a [u32],
     host_inputs: &'a [&'a [f64]],
@@ -560,18 +593,32 @@ impl Job<'_> {
             // Only the physical workgroup changes. The checked evaluator
             // has one worker per lane and uses FP64 registers for all
             // storage types. Re-plan for a short final window, never for
-            // each tick. All programs share this evaluator family.
-            let launch = device.plan_launch(
-                self.active,
-                &[self.active],
-                Kernel {
-                    id: 0,
-                    family: Family::Checked,
-                    precision: Precision::F64,
-                    multiple: false,
+            // each tick. A calibrated queue sizes the workgroup along
+            // with the grid stride. The final window can be partial.
+            let launch = if let Some(lanes) = self.queue_lanes {
+                crate::tuning::Launch {
+                    count: cubecl::prelude::CubeCount::Static(
+                        (self.active as u32).div_ceil(lanes),
+                        1,
+                        1,
+                    ),
+                    dim: cubecl::prelude::CubeDim::new_1d(lanes),
+                    items: 1,
                     tiled: false,
-                },
-            )?;
+                }
+            } else {
+                device.plan_launch(
+                    self.active,
+                    &[self.active],
+                    Kernel {
+                        id: 0,
+                        family: Family::Checked,
+                        precision: Precision::F64,
+                        multiple: false,
+                        tiled: false,
+                    },
+                )?
+            };
             // A short final window may have an unaligned packet base.
             // Keep a parallel fill there and for wide register files.
             let clear_len = if self.active == capacity && self.registers.len() / capacity <= 128 {

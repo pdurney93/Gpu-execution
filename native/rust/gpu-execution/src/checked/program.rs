@@ -79,6 +79,20 @@ impl<'a> Program<'a> {
         program.settings = Some(super::grid::Settings::new(width, compile)?);
         Ok(program)
     }
+    /// Request a calibrated compact queue. A missing profile leaves
+    /// the original worker count untouched.
+    pub fn with_tuned_queue(self) -> Self {
+        let mut program = self.with_grid_stride();
+        program.verified = OnceLock::new();
+        program.settings = Some(super::grid::Settings::automatic(false));
+        program
+    }
+    #[cfg(feature = "vulkan")]
+    pub(crate) const fn calibration_queue(mut self) -> Self {
+        self.grid_stride = true;
+        self.settings = Some(super::grid::Settings::automatic(true));
+        self
+    }
     pub fn execute(&self, device: &Device, n: usize, bindings: &mut [Binding<'_>]) -> Result<()> {
         self.execute_with_aliases(device, n, bindings, &[])
     }

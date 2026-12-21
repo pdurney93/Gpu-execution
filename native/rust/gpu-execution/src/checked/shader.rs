@@ -103,6 +103,7 @@ impl Plan {
         input: &Buffer<f64>,
         staged: &mut Buffer<f64>,
         tags: &mut Buffer<i32>,
+        lanes: Option<u32>,
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected a device queue")?;
         let bind = device.resident(table)?;
@@ -115,21 +116,29 @@ impl Plan {
             1
         };
         let partials = device.scratch_empty::<f64>(capacity)?;
-        let launch = device.plan_launch(
-            count,
-            &[count],
-            Kernel {
-                id: 0,
-                family: Family::Checked,
-                precision: Precision::F64,
-                multiple: false,
-                tiled: false,
-            },
-        )?;
+        let (groups, dim) = if let Some(lanes) = lanes {
+            // The profile validates both factors against the adapter.
+            let groups = count as u32 / lanes;
+            (CubeCount::Static(groups, 1, 1), CubeDim::new_1d(lanes))
+        } else {
+            // Keep explicit widths independent of queue capacity profiles.
+            let launch = device.plan_launch(
+                count,
+                &[count],
+                Kernel {
+                    id: 0,
+                    family: Family::CompiledQueue,
+                    precision: Precision::F64,
+                    multiple: false,
+                    tiled: false,
+                },
+            )?;
+            (launch.count, launch.dim)
+        };
         direct::launch(
             &gpu.client,
-            launch.count,
-            launch.dim,
+            groups,
+            dim,
             bind.arg(),
             input.arg(),
             staged.arg(),
