@@ -7,7 +7,7 @@
 //! per-element ownership tags and a block journal on touched buffers.
 //! Unsupported traces restart through the full checked implementation
 //! using the original buffers. No result is committed speculatively.
-use super::{cpu, signed::Signed, structured::Flow, Argument};
+use super::{compaction::Append, cpu, signed::Signed, structured::Flow, Argument};
 use execution_ir::{op::*, Access, Layout, HEADER, QUANTUM, WORDS};
 use std::fmt::Write;
 
@@ -225,6 +225,7 @@ pub(super) fn render(
     grid_stride: bool,
     rank: usize,
     host_batch: bool,
+    selection: Option<&Append>,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
     let hidden = rank.checked_sub(1)? + usize::from(host_batch);
@@ -249,8 +250,10 @@ pub(super) fn render(
     let mut output_count = 0;
     let mut reductions = 0;
     let mut masks = false;
+    let mut integer_atomics = false;
     for entry in storage {
         output_count += usize::from(entry.access == Access::Update);
+        integer_atomics |= matches!(entry.access, Access::AtomicI32 | Access::AtomicBits);
     }
     for inst in ops {
         reductions += usize::from(execution_ir::floating_atomic(inst[0]));
@@ -269,12 +272,14 @@ pub(super) fn render(
     }
     // Flattened multidimensional workers can share a row. Keep a tag
     // per element even with a single output in multidimensional stencils.
-    let sparse = (output_count >= 2 || rank > 1 && output_count == 1 && ops.len() >= 256)
+    // Atomic masks and reservation counters need no independent row
+    // output. Use the existing undo journal for their serial ordering.
+    let sparse = (integer_atomics || output_count >= 2 || rank > 1 && output_count == 1 && ops.len() >= 256)
         // Unsigned masks would otherwise require instruction dispatch
         // even in small programs.
-        && (ops.len() >= 64 || masks)
-        && (host_batch || !grid_stride || nested.is_some() || range.is_some() && reductions > 0);
-    if (hidden > 0 || nested.is_some()) && !sparse {
+        && (ops.len() >= 64 || masks || selection.is_some())
+        && (host_batch || !grid_stride || nested.is_some() || range.is_some() && (reductions > 0 || integer_atomics));
+    if (hidden > 0 || nested.is_some() || selection.is_some()) && !sparse {
         return None;
     }
     if !sparse && (!flow.has_loops() || registers > 64) {
@@ -286,6 +291,7 @@ pub(super) fn render(
     let mut dest = None;
     let mut stage = String::new();
     let mut publish = String::new();
+    let mut compact = None;
     let mut limit = "0usize".to_owned();
     let mut guard = String::new();
     let mut aliases = "aliases.is_empty()".to_owned();
@@ -346,10 +352,29 @@ pub(super) fn render(
                     } else {
                         ("UndoStorage", "Journal")
                     };
-                    writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
-                    writeln!(stage,"let mut log{slot}=gpu_execution::checked::{workspace}::new(device,v_{id}.len())?;
-                        let mut pending{slot}=log{slot}.begin(v_{id}.host_mut());").unwrap();
-                    writeln!(publish, "pending{slot}.commit();").unwrap();
+                    // An exclusive index append was rewritten to flags[tid].
+                    // The private flags may commit first. Keep all visible
+                    // side effects journaled until compaction passes capacity
+                    // and the initial count checks, including late failures.
+                    let buffer = match selection {
+                        Some(plan) if plan.owns(id) => {
+                            if !sparse || plan.counter != plan.records || compact.is_some() {
+                                return None;
+                            }
+                            writeln!(checks, "v_{id}.check(device,0,false,{id:?})?;").unwrap();
+                            compact =
+                                Some(format!("pending{slot}.commit();\n{}", plan.commit(true)));
+                            writeln!(checks, "let mask{slot}=&mut flags;").unwrap();
+                            format!("mask{slot}")
+                        }
+                        _ => {
+                            writeln!(publish, "pending{slot}.commit();").unwrap();
+                            format!("v_{id}")
+                        }
+                    };
+                    writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*{buffer},device,{rank},{width},n)?;").unwrap();
+                    writeln!(stage,"let mut log{slot}=gpu_execution::checked::{workspace}::new(device,{buffer}.len())?;
+                        let mut pending{slot}=log{slot}.begin({buffer}.host_mut());").unwrap();
                     write!(values, "&mut pending{slot},shape{slot},").unwrap();
                     write!(
                         params,
@@ -369,7 +394,9 @@ pub(super) fn render(
                 write!(values, "pending{slot}.host_mut(),shape{slot},").unwrap();
                 "mut "
             }
-            Access::AtomicI32 | Access::AtomicBits if sparse && width == 1 => {
+            Access::AtomicI32 | Access::AtomicBits
+                if sparse && width == 1 && selection.is_none() =>
+            {
                 let atomic_type = match layout.access {
                     Access::AtomicBits => "u32",
                     _ => "i32",
@@ -434,7 +461,11 @@ pub(super) fn render(
         )
         .unwrap();
     }
-    let slot = dest?;
+    let compact = if selection.is_some() {
+        compact?
+    } else {
+        String::new()
+    };
     let shared = if readers.is_empty() {
         ""
     } else {
@@ -453,6 +484,7 @@ pub(super) fn render(
     } else if range.is_some() {
         "range"
     } else {
+        let slot = dest?;
         write!(
             prelude,
             "let rows=shape{slot}[4] as usize;
@@ -494,7 +526,7 @@ pub(super) fn render(
                     r[{index}]<=r[{bound}] && r[{bound}]==r[{bound}].floor() && r[{bound}]<=({limit}) as f64){{return 1;}}
                     fuel=(r[{bound}]-r[{index}]) as usize;").unwrap();
             }
-        } else if !sparse && inst[0] == LOAD && inst[2] as usize == slot {
+        } else if !sparse && inst[0] == LOAD && Some(inst[2] as usize) == dest {
             return None;
         }
         if let Some((head, grid)) = nested {
@@ -561,6 +593,7 @@ pub(super) fn render(
         {readers}
         {stage}
         if compiled_rows(n,{values})==0 {{
+            {compact}
             {publish}
             gpu_execution::checked::submitted_{route}(device);
             return Ok(());

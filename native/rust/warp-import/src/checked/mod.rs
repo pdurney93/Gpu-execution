@@ -516,6 +516,7 @@ impl Builder {
         let mut bindings = String::new();
         let mut checks = String::new();
         let mut staged = String::new();
+        let mut append_fallback = String::new();
         let mut unshared = String::new();
         for width in &self.scalar_tiles {
             let mut found = false;
@@ -570,8 +571,13 @@ impl Builder {
                     )
                     .unwrap();
                 } else {
+                    let output = if selection.is_some() {
+                        &mut append_fallback
+                    } else {
+                        &mut checks
+                    };
                     writeln!(
-                        checks,
+                        output,
                         r#"let v_{id}=v_{id}.ok_or("aliased atomic or append output")?;"#
                     )
                     .unwrap();
@@ -596,10 +602,14 @@ impl Builder {
                     return Err("expected an exclusive index selection".into());
                 }
                 a.layout = Layout::Optional;
-                writeln!(checks, "v_{id}.check(device,0,false,{id:?})?;").unwrap();
+                writeln!(append_fallback, "v_{id}.check(device,0,false,{id:?})?;").unwrap();
                 "&mut flags".into()
             } else if selection.is_some() && a.writable {
-                writeln!(checks, "let mut pending_{id}=v_{id}.scratch_copy()?;").unwrap();
+                writeln!(
+                    append_fallback,
+                    "let mut pending_{id}=v_{id}.scratch_copy()?;"
+                )
+                .unwrap();
                 writeln!(
                     staged,
                     "v_{id}.copy_from(&pending_{id},0,0,pending_{id}.len())?;"
@@ -663,21 +673,18 @@ impl Builder {
         }
         let mut params = String::new();
         let mut inputs = String::new();
-        let cpu_rows = if selection.is_none() {
-            rows::render(
-                &code,
-                registers,
-                &self.constants,
-                args,
-                &self.storage,
-                grid_stride,
-                self.rank,
-                self.host_flag,
-            )
-            .unwrap_or_default()
-        } else {
-            String::new()
-        };
+        let cpu_rows = rows::render(
+            &code,
+            registers,
+            &self.constants,
+            args,
+            &self.storage,
+            grid_stride,
+            self.rank,
+            self.host_flag,
+            selection,
+        )
+        .unwrap_or_default();
         let mut alias_params = String::new();
         for a in args.iter() {
             params.push_str(&a.parameter());
@@ -720,7 +727,7 @@ impl Builder {
             format!("if aliases.is_empty(){{{unshared}{fast_path}}}\n{cpu_rows}")
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{append_fallback}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
         Ok((generated, !cpu.is_empty()))
     }
 }

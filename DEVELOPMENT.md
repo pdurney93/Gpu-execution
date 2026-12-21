@@ -3814,3 +3814,33 @@ field error was 3.13e-15. Wall / CPU / summed wait was 43.234 / 39.865 /
 95.291 s under competing builds. This establishes an allocation saving
 only. Different widths and contention preclude attributing elapsed
 time to the storage change.
+
+### Compile work-list selection and integer masks on CPU
+
+An exclusive index reservation can use the structured Rust gather
+compiler. Publish the private selection flags first, check compaction
+capacity and the header, then commit the journaled auxiliary stores.
+Give integer masks and counters the same direct loop lowering even
+without a second ordinary output. The 63-kernel CPU and software
+Vulkan test included overflow, short lists, bad indices, aliasing,
+cross-worker conflicts and rollback. Both suites passed 12/12.
+
+Million-cell 1250×800 channel, original FP64 Hancock, same three
+seconds, five accepted steps and one rejected CFL trial. Single-core
+wall / CPU / runnable wait in seconds. Each solver timed separately
+from the restored synchronized kernel profile. All fields identical
+to upstream. Prior extension also supported Vulkan. Both ran on CPU.
+
+| Layout | Warp CPU | Prior Rust | Compiled work lists |
+|---|---:|---:|---:|
+| Dense | .269 / .269 / .000 | 2.135 / 2.131 / .004 | 2.058 / 2.053 / .005 |
+| Sparse | .785 / .714 / .071 | 2.006 / 1.927 / .078 | 1.849 / 1.824 / .026 |
+| Dynamic | .416 / .416 / .000 | 3.586 / 3.581 / .005 | 2.013 / 2.011 / .002 |
+| Tiles | .125 / .125 / .000 | 1.925 / 1.923 / .002 | 1.404 / 1.386 / .018 |
+| Hybrid | .123 / .123 / .000 | 1.377 / 1.376 / .001 | 1.164 / 1.142 / .022 |
+
+In dynamic mode the 12 schedule_faces calls used 0.793 CPU s vs
+2.090 s and stencil marking 0.013 vs 0.176 s. Warmed solve allocations
+fell from 84 to 12, peak tracked storage from 808 to 676 MB. An
+earlier contended run took 5.079 s with 2.781 s of measured wait.
+A substantial gap to the upstream tile and hybrid schedules remains.

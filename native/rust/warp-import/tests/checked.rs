@@ -1669,6 +1669,8 @@ def collect(keys,initial,valid):
     source=wp.array(keys,dtype=wp.int32)
     output=wp.array(initial,dtype=wp.int32)
     owner=wp.array([-1,-1],dtype=wp.int32)
+    if valid:
+        wp.start_kernel_trace()
     try:
         wp.launch(collect_indices,len(keys),inputs=[source,output,owner])
     except ValueError:
@@ -1678,6 +1680,9 @@ def collect(keys,initial,valid):
         np.testing.assert_array_equal(owner.numpy(),[-1,-1])
         return
     assert valid
+    selected,=wp.stop_kernel_trace()
+    if selected["backend"]=="cpu":
+        assert selected["execution_path"] in ("compiled_cpu_sparse","compiled_cpu"),selected
     np.testing.assert_array_equal(output.numpy(),[4,77,0,2,4,99])
     np.testing.assert_array_equal(owner.numpy(),[3,1])
 
@@ -2100,7 +2105,11 @@ roundtrip=wp.zeros_like(words)
 wp.launch(packed_words,n,inputs=[words,rev,high,roundtrip])
 masks=wp.array(np.array([0,2147483648,33],np.uint32),dtype=wp.uint32)
 marks=wp.array(np.array([31,0,63,32,65,31,33]*47,np.int32),dtype=wp.int32)
+wp.start_kernel_trace()
 wp.launch(bitset,marks.size,inputs=[marks,masks])
+bit_update,=wp.stop_kernel_trace()
+if bit_update["backend"]=="cpu":
+    assert bit_update["execution_path"] in ("compiled_cpu_sparse","compiled_cpu"),bit_update
 np.testing.assert_array_equal(masks.numpy(),[2147483649,2147483651,35])
 try:
     wp.launch(bitset,2,inputs=[wp.array([30,96],dtype=wp.int32),masks])
@@ -2179,6 +2188,7 @@ fn checked_index_append_requires_exclusive_single_use() {
     let kernel = named_record(source, "collect_indices").unwrap();
     assert!(kernel.checked && !kernel.ordered);
     assert!(kernel.rust.contains("flags.compact_indices"));
+    assert!(kernel.rust.contains("fn compiled_rows"));
     for changed in [
         source.replace("key=keys[i]", "key=keys[i]+active.shape[0]"),
         source.replace("key=keys[i]", "key=keys[i]+active[0]"),
