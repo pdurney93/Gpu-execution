@@ -574,12 +574,11 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("int64"), _) => Ok("i64"),
         (Some("bool"), _) | (_, Some("bool")) => Ok("bool"),
         (Some("uint32"), _) => Ok("u32"),
+        (Some("uint64"), _) => Ok("u64"),
         (Some("int16"),_)=>Ok("i16"),
         (Some("uint16"),_)=>Ok("u16"),
         (Some("uint8"), _) => Ok("u8"),
-        _ => Err(
-            "use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32".into(),
-        ),
+        _ => Err("use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32".into()),
     }
 }
 
