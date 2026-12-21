@@ -418,3 +418,18 @@ timings. The 900 s crest starts from one shared Warp snapshot. The
 rainfall at all eight endpoints. Checkpoints and pressure work are
 always compared against Warp running the same method. Failed controls
 retain diagnostics and exit nonzero. Physical GPU validation is pending.
+
+### Device work queues
+
+`GPU_EXECUTION_QUEUE_WIDTH=256` opts into queue expansion. Omit the
+variable or use 1 for the original launch. Valid widths are 1–4096.
+This is independent of the physical workgroup selected by calibration.
+It applies to a verified final unit-stride loop with one worker or a
+small set of directions. The compiler rejects loop-carried register
+dependencies, order-sensitive sums, early exits and observable uses of
+the original stride or worker ID. Runtime ownership and bounds checks
+still apply. Conflicting workers discard their staged output and retry
+the original schedule on the same device. The trace reports
+`checked_device_queue_interpreter` and `queue_workers` only after a
+successful expanded launch. This option still uses interpreted device
+arithmetic and is awaiting physical adapter validation.

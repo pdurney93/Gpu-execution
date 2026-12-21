@@ -23,6 +23,7 @@ pub(super) struct Verification {
     pub(super) packet_slots: usize,
     pub(super) extended: bool,
     pub(super) grid: Option<super::grid::Grid>,
+    pub(super) queue: Option<execution_ir::Queue>,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -87,7 +88,18 @@ impl<'a> Program<'a> {
             }
             // The winning thread determines the signature. Recheck this
             // caller's arguments after publication even on the cold path.
+            let queue = if self.grid_stride {
+                execution_ir::Queue::recognize(
+                    self.code.as_chunks::<WORDS>().0,
+                    self.registers,
+                    self.constants,
+                    &layouts,
+                )
+            } else {
+                None
+            };
             let _ = self.verified.set(Verification {
+                queue,
                 layouts,
                 folds,
                 packet_slots: if packets {

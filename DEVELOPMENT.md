@@ -3481,3 +3481,24 @@ converted CPU (1.754 s, all fields exact) and software Vulkan (27.937 s,
 256). Maximum field errors were 1.33e-15 / 3.13e-15 / 2.57e-15 and
 balance residual 5.82e-11 m³. The mixed control still fails the strict
 assertion. Record and compare actual precision policies before fields.
+
+### Parallel device queues
+
+Upstream's local pressure work list selects unit stride for non-CUDA
+devices, serializing predict and advance, and launching two workers
+for faces. Recognize independent queue iterations in the allocated
+IR, preserving direction, range and indirect accesses. Widen the
+stride and launch together with an explicit environment override.
+Keep the device predicate truthful. Test semantic exclusions in the IR
+and verify a 17-worker, 513-item queue, repeated indices, insufficient
+capacity and late failures on the CPU and software Vulkan hosts.
+
+In the full 16 s **mixed** pulse, widening to 256 workers per direction
+on llvmpipe changed dispatches 560,980 → 44,792, synchronizations
+168,744 → 3,283 and host readback 2,039,632 → 26,632 bytes. Wall time
+224.11 → 46.06 s, CPU 154.49 → 49.35 s, summed thread wait
+348.46 → 80.55 s. Different host contention and startup effects apply.
+The isolated first step regressed from 2.48 to 3.03 s. The two full
+mixed runs failed the same 3,798 field comparisons and had the same
+maximum errors. The explicit FP64 control passed. Leave widening
+opt-in pending wider numerical and physical qualification.

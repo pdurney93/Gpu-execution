@@ -7,8 +7,10 @@ use super::{lanes, verify, Code, Instruction, Layout};
 use std::collections::BTreeSet;
 mod forward;
 mod lanes;
+mod queue;
 pub use forward::optimize;
 pub use lanes::specialize;
+pub use queue::Queue;
 
 struct Block {
     start: usize,

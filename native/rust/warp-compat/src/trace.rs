@@ -65,7 +65,9 @@ pub(super) fn record(
     };
     if trace.target == contract.target && !dims.contains(&0) {
         let compiled = gpu_execution::checked::take_compiled_path();
-        let single = usize::from(dims.iter().all(|&n| n == 1));
+        let single = usize::from(
+            dims.iter().all(|&n| n == 1) && !matches!(compiled, Some(CompiledPath::Queue(_))),
+        );
         let mut found = false;
         for item in &mut trace.records {
             if item.id == id
@@ -179,7 +181,13 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
             row.set_item("requires_empty", name)?;
         }
         let mode = super::execution_mode(item.id);
+        if let Some(CompiledPath::Queue(width)) = item.compiled {
+            row.set_item("queue_workers", width)?;
+        }
         let path = match (mode, device.target()) {
+            ("checked_parallel", _) if matches!(item.compiled, Some(CompiledPath::Queue(_))) => {
+                "checked_device_queue_interpreter"
+            }
             ("ordered", _) => "ordered",
             (_, Target::Cpu) if item.compiled == Some(CompiledPath::Sparse) => {
                 "compiled_cpu_sparse"

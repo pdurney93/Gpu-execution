@@ -17,6 +17,10 @@ impl Grid {
     // optimization changes this form keep the ordinary hard limit.
     pub fn recognize(code: &[[u32; WORDS]]) -> Option<Self> {
         let end = code.iter().position(|i| i[0] == END)?;
+        Self::ending_at(code, end)
+    }
+
+    pub(crate) fn ending_at(code: &[[u32; WORDS]], end: usize) -> Option<Self> {
         let [.., [I_ADD, next, current, step], [JUMP, head, _, _]] = &code[..end] else {
             return None;
         };

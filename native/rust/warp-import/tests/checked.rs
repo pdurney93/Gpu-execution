@@ -1066,6 +1066,9 @@ def verify_classification():
     sample,=wp.stop_kernel_trace()
     if sample["backend"]=="cpu":
         assert sample["execution_path"]=="compiled_cpu_sparse",sample
+    else:
+        assert sample["execution_path"]=="checked_device_queue_interpreter",sample
+        assert sample["queue_workers"]==17 and sample["single_worker_launches"]==0
     keys=np.arange(n,dtype=np.int32)
     bits=8^(keys&3)
     expect=np.where(keys%3==0,bits,-bits)
@@ -2264,6 +2267,7 @@ fn dynamic_records_and_rollback() {
         .arg(&script)
         .env("PYTHONPATH", &ext)
         .env("GPU_EXECUTION_DEVICE", &device)
+        .env("GPU_EXECUTION_QUEUE_WIDTH", "17")
         .status()
         .unwrap();
     assert!(status.success());

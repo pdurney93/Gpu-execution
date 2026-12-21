@@ -24,6 +24,7 @@ pub use storage::{Array, Binding};
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompiledPath {
+    Queue(usize),
     Sparse,
     Stencil,
     Rows,
@@ -151,6 +152,47 @@ fn dispatch_bounded(
     limit: usize,
 ) -> Result<()> {
     crate::launch_size(&[n])?;
+    // A queue uses one worker or one group per logical direction. A
+    // per-launch scalar override changes only its induction variable.
+    if device.target() != crate::Target::Cpu && (1..=4).contains(&n) && aliases.is_empty() {
+        if let Some(queue) = program.verify(bindings)?.queue {
+            if (n == 1 || queue.grouped) && matches!(bindings[queue.step], Binding::Scalar(1.0)) {
+                let width = grid::queue_width()?;
+                if width > 1 {
+                    let trial = Some((queue.step, width));
+                    let status = attempt(program, device, n, bindings, aliases, limit, trial)?;
+                    if status == 0 {
+                        COMPILED.set(Some(CompiledPath::Queue(n * width)));
+                        return Ok(());
+                    }
+                    // Overlapping iteration footprints can be legal for
+                    // the original worker. Discard the whole trial before
+                    // rerunning that schedule. Driver errors propagate.
+                }
+            }
+        }
+    }
+    let status = attempt(program, device, n, bindings, aliases, limit, None)?;
+    if status == 0 {
+        Ok(())
+    } else {
+        Err(failed(status))
+    }
+}
+
+fn attempt(
+    program: &Program<'_>,
+    device: &Device,
+    logical: usize,
+    bindings: &mut [Binding<'_>],
+    aliases: &[(usize, usize)],
+    limit: usize,
+    queue: Option<(usize, usize)>,
+) -> Result<i32> {
+    let n = match queue {
+        None => logical,
+        Some((_, width)) => logical.checked_mul(width).ok_or("queue size overflow")?,
+    };
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if device.1.is_some() {
         return Err(
@@ -206,9 +248,12 @@ fn dispatch_bounded(
         return Err("register bank exceeds int32".into());
     }
     let mut prefix = constants.to_vec();
-    for arg in bindings.iter() {
+    for (slot, arg) in bindings.iter().enumerate() {
         if let Binding::Scalar(v) = arg {
-            prefix.push(*v);
+            prefix.push(match queue {
+                Some((step, width)) if slot == step => width as f64,
+                _ => *v,
+            });
         }
     }
     let mut source_len = prefix.len();
@@ -228,10 +273,12 @@ fn dispatch_bounded(
                 table.extend([0u32; HEADER]);
                 continue;
             }
-            Binding::Input(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
-            Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, n)?,
-            Binding::AtomicBits(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
-            Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, n)?,
+            Binding::Input(x, _, _) => x.describe(device, spec.rank, spec.width, logical)?,
+            Binding::Update(x, _, _) => x.describe(device, spec.rank, spec.width, logical)?,
+            Binding::AtomicBits(x, _) => {
+                storage::Array::describe(&**x, device, spec.rank, 1, logical)?
+            }
+            Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, logical)?,
         };
         if plan.folds[index] && shape[7] != 0 {
             return Err("floating reductions need FP64 storage".into());
@@ -367,7 +414,10 @@ fn dispatch_bounded(
         staged_len,
         packet,
     };
-    job.run(program.cpu, plan.extended, plan.packet_slots)?;
+    let status = job.run(program.cpu, plan.extended, plan.packet_slots)?;
+    if status != 0 {
+        return Ok(status);
+    }
     for (arg, header) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
@@ -380,7 +430,7 @@ fn dispatch_bounded(
             _ => {}
         }
     }
-    Ok(())
+    Ok(0)
 }
 struct Job<'a> {
     grid: Option<(grid::Grid, u32)>,
@@ -417,7 +467,7 @@ impl Job<'_> {
         compiled: Option<cpu::Kernel>,
         _extended: bool,
         _packet_slots: usize,
-    ) -> Result<()> {
+    ) -> Result<i32> {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if self.device.accelerator().is_some() {
             return self.run_device(_extended, _packet_slots);
@@ -461,14 +511,14 @@ impl Job<'_> {
                 }
             }
             if status != 0 {
-                return Err(failed(status));
+                return Ok(status);
             }
         }
         self.device.submitted();
-        Ok(())
+        Ok(0)
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    fn run_device(&mut self, extended: bool, packet_slots: usize) -> Result<()> {
+    fn run_device(&mut self, extended: bool, packet_slots: usize) -> Result<i32> {
         use crate::tuning::{Family, Kernel, Precision};
         let device = self.device;
         let gpu = device.accelerator().ok_or("expected accelerator")?;
@@ -589,10 +639,10 @@ impl Job<'_> {
                 }
             }
             if status != 0 {
-                return Err(failed(status));
+                return Ok(status);
             }
         }
-        Ok(())
+        Ok(0)
     }
 }
 

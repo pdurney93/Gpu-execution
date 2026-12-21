@@ -5,7 +5,7 @@
 
 mod allocate;
 mod grid;
-pub use allocate::{allocate, optimize, specialize};
+pub use allocate::{allocate, optimize, specialize, Queue};
 pub use grid::Grid;
 
 /// Logical addressing always counts records, excluding vector lanes.
@@ -41,6 +41,11 @@ macro_rules! operations {
         #[derive(Debug,Clone,Copy,PartialEq,Eq)]
         pub enum Code { $($id),+ }
         pub mod op { $(pub const $id:u32=super::Code::$id as u32;)+ }
+        impl Code {
+            fn decode(raw:u32)->Option<Self>{
+                match raw { $(op::$id=>Some(Self::$id),)+ _=>None }
+            }
+        }
     };
 }
 operations!(
