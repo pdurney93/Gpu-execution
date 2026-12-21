@@ -22,6 +22,7 @@ const USAGE:&str="warp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|v
 /// resolver rather than executing Python or guessing dependencies by filename.
 fn inputs(roots: &[String]) -> Result<()> {
     let precision = env::var("WARP_FLOAT").ok();
+    let import_roots = env::var("WARP_IMPORT_ROOTS").ok();
     let mut files = std::collections::BTreeSet::new();
     let mut has_kernels = false;
     for root in roots {
@@ -31,11 +32,16 @@ fn inputs(roots: &[String]) -> Result<()> {
         for path in sources(&root)? {
             let source =
                 fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let audit = audit_path(&path, &source, precision.as_deref())
-                .map_err(|e| format!("{}: {e}", path.display()))?;
-            has_kernels |= !audit.findings.is_empty() || !audit.overloads.is_empty();
+            let (registered, dependencies) = warp_import::discovery::inputs(
+                &path,
+                &source,
+                precision.as_deref(),
+                import_roots.as_deref(),
+            )
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+            has_kernels |= registered;
             files.insert(path);
-            for dep in audit.dependencies {
+            for dep in dependencies {
                 files.insert(dep.path);
             }
         }

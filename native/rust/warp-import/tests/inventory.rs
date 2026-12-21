@@ -38,6 +38,19 @@ def custom(arr: wp.array(dtype=int)):
             ),
         )
         .unwrap();
+        let list = Command::new(env!("CARGO_BIN_EXE_warp-import"))
+            .arg("inputs")
+            .arg(package.join("more.py"))
+            .output()
+            .unwrap();
+        assert!(list.status.success());
+        let inputs: Value = serde_json::from_slice(&list.stdout).unwrap();
+        assert_eq!(inputs["has_kernels"], true);
+        let package = package.canonicalize().unwrap();
+        assert_eq!(
+            inputs["sources"],
+            serde_json::json!([package.join("more.py"), package.join("ops.py")])
+        );
         let audit = Command::new(env!("CARGO_BIN_EXE_warp-import"))
             .arg("audit")
             .arg(&package)

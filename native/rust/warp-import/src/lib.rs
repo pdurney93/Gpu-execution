@@ -367,14 +367,7 @@ pub fn audit_with_sum_order(
         },
     )
 }
-fn audit_module(
-    path: Option<&std::path::Path>,
-    source: &str,
-    wp_float: Option<&str>,
-    globals: &HashMap<String, i32>,
-    roots: Option<&str>,
-    modes: Modes,
-) -> Result<Audit> {
+fn parse_module(source: &str, wp_float: Option<&str>) -> Result<(Option<Ty>, ast::Suite)> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
         Some("f64") => Some("f64"),
@@ -391,6 +384,18 @@ fn audit_module(
             err.error
         )
     })?;
+    Ok((alias, ast))
+}
+
+fn audit_module(
+    path: Option<&std::path::Path>,
+    source: &str,
+    wp_float: Option<&str>,
+    globals: &HashMap<String, i32>,
+    roots: Option<&str>,
+    modes: Modes,
+) -> Result<Audit> {
+    let (alias, ast) = parse_module(source, wp_float)?;
     let mut constants = globals.clone();
     let imports = match path {
         Some(p) => Imports::read(p, &ast, roots)?,

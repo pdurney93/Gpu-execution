@@ -4,6 +4,27 @@
 use super::*;
 use ast::Visitor;
 
+/// Resolve imports and detect registered kernels without lowering any
+/// numerical bodies. This keeps a cache hit independent of code generation.
+pub fn inputs(
+    file: &std::path::Path,
+    source: &str,
+    precision: Option<&str>,
+    roots: Option<&str>,
+) -> Result<(bool, Vec<Dependency>)> {
+    let (alias, body) = parse_module(source, precision)?;
+    let imports = super::Imports::read(file, &body, roots)?;
+    let mut constants = HashMap::new();
+    let mut symbols = Symbols::collect(&body, alias, &mut constants);
+    symbols.origin = Some(file.to_path_buf());
+    imports.attach(&mut symbols, alias, &mut constants);
+    // With no prior translations, the registration pass finds every
+    // definition. Only their presence matters for a host-only build.
+    let mut definitions = Vec::new();
+    complete(&body, &SourceLines::new(source), &symbols, &mut definitions);
+    Ok((!definitions.is_empty(), imports.dependencies))
+}
+
 pub fn path(expr: &Expr) -> String {
     match expr {
         Expr::Name(n) => n.id.to_string(),
