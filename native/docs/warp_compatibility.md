@@ -231,8 +231,13 @@ Use trusted projects for differential tests.
   or write through one of these missing fields triggers the same failure
   as an invalid index.
 
-  The interpreter needs FP64, uses separate input and output storage
-  and uses eight register bytes per worker per allocated slot. It
+  Checked execution needs FP64 and uses eight register bytes per
+  worker per allocated slot. Immutable inputs and staged writes
+  occupy disjoint regions. If a packed input would exceed a device
+  binding limit, a whole input array can occupy the read-only tail
+  of the staging buffer. Outputs and aliases retain their offsets and
+  ownership checks. If neither bank has room, dispatch fails before
+  committing any changes. The register allocator
   reuses slots after the last possible read across branches and loops.
   Dynamic vector component addressing keeps contiguous slots.
   Each generated kernel retains an immutable Rust `checked::Program`.
@@ -245,7 +250,12 @@ Use trusted projects for differential tests.
   without a separate validation dispatch. Mutable bindings are packed
   directly into staged storage. Only a successful launch publishes it.
 
-  Per-worker storage is reused serially on CPU. GPU register banks
+  Per-worker storage is reused serially on CPU. For 64 to 4,096
+  instructions and at most 256 private slots, the importer emits Rust
+  blocks that share the interpreter's memory checks and can resume at
+  branches. Generic instructions remain available for every program.
+  Device code can simplify a proven one-item span while retaining CPU
+  batching. GPU register banks
   are bounded to 32 MiB including program counters and pending FP64
   reductions. Ownership checks cover the full launch across banks.
   A guarded int64 counter can be bound only when empty. Nonempty
@@ -257,7 +267,10 @@ Use trusted projects for differential tests.
   twelve for programs with FP64 reductions. The first nonempty packet
   pauses later quanta in the batch until the host drains it. This
   preserves packet order and avoids polling after each empty quantum.
-  FP64 reductions also need grouping storage. At most 1,024 quanta
+  Device packets through 256 slots elect a single writer for each key.
+  Through 32 slots this uses a left fold. Larger packets preserve the
+  stable 32-way tree and above 256 use separate grouping storage.
+  At most 1,024 quanta
   are allowed. Prefer directly lowered kernels for large
   launches. Checked dispatches have their own inventory and trace
   counts and are excluded from standard parallel performance results.
@@ -332,7 +345,9 @@ cargo test --locked -p warp-import --test production --test flood --test transpo
 For timing, add `--release` to `cargo test`. Use a fresh results directory
 for each target. The production test runs three DarcyWarp cases.
 The flood test runs seven FloodWarp FV1 cases, one restricted to CPU graph
-replay. The transport test runs five steady-flow and three transient
+replay. It also checks adaptive FV2 restart, Hancock structures and
+the original reservoir channel (see [benchmark details](benchmark.md#hancock-channel)).
+The transport test runs five steady-flow and three transient
 solute scenarios on 340 cells, with FP64 and mixed storage. A solver's
 own acceptance criteria run before output comparison. The projects test runs synthetic inputs through original source
 modules from all four applications. It includes individual kernels and

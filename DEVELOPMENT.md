@@ -2815,3 +2815,19 @@ on Mesa, compared with 1.950 and 5.173 s before selection. The profile
 showed lower Euler, contact and acceptance CPU cost. Each selector and
 a return to ordinary arithmetic passed on CPU and Mesa. Checked import
 and both restart comparisons passed.
+
+### One million active cells
+
+Euler needed a 176,082,136-byte input bank, exceeding the 128 MiB Mesa
+binding limit. Pack a whole immutable array into the spare tail of
+staging when necessary. Keep mutable and atomic offsets unchanged and
+exclude this tail from grouping, ownership and commit. A bounded two-bank
+regression exercises exhaustion, rollback and independent atomic storage.
+
+The original 1,250 by 800 FP64 channel passed five steps on all three
+methods. Estimated / process CPU seconds were Warp CPU 0.213 / 0.213,
+Rust CPU 7.470 / 7.470 and llvmpipe 14.409 / 40.463. Maximum state
+difference was 8.33e-17 and all water residuals were zero. Mesa reported
+2,485 dispatches, 511 waits, 618 allocations and 1,024,838,392 peak
+logical bytes. Each individual array and the total mutable region must
+still fit a binding. Whole arrays are placed in argument order.

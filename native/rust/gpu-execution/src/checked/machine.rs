@@ -359,8 +359,11 @@ macro_rules! evaluator {
                             let local = index as usize;
                             let offset = bind[base + 2usize] as usize + local;
                             if inst == op::LOAD {
-                                if bind[base + 3usize] == 1u32 {
-                                    error = claim_read(tags,offset,owner);
+                                let kind = bind[base + 3usize];
+                                if kind != 0u32 {
+                                    if kind != crate::checked::STAGED_INPUT {
+                                        error = claim_read(tags,offset,owner);
+                                    }
                                     if error == 0i32 {
                                         regs[target] = staged[offset];
                                     }

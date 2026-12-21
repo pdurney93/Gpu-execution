@@ -31,6 +31,30 @@ fn size(total: &mut usize, extra: usize) -> Result<u32> {
     }
     Ok(start as u32)
 }
+// Kind 3 is a read-only slice in the unused tail of the staged bank.
+// It never participates in ownership, atomic indexing or output commit.
+const STAGED_INPUT: u32 = 3;
+
+fn place_input(
+    header: &mut [u32; HEADER],
+    inputs: &mut usize,
+    staged: &mut usize,
+    limit: usize,
+) -> Result<()> {
+    let len = header[1] as usize;
+    if len <= limit.saturating_sub(*inputs) {
+        header[0] = size(inputs, len)?;
+    } else if len <= limit.saturating_sub(*staged) {
+        header[2] = size(staged, len)?;
+        header[3] = STAGED_INPUT;
+    } else {
+        return Err(format!(
+            "checked input of {len} elements does not fit either bank (limit {limit} each, {inputs} input and {staged} staged elements already reserved)"
+        ));
+    }
+    Ok(())
+}
+
 pub fn execute(
     device: &Device,
     n: usize,
@@ -62,6 +86,22 @@ fn dispatch(
     n: usize,
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
+) -> Result<()> {
+    let limit = u32::MAX as usize / size_of::<f64>();
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let limit = device
+        .accelerator()
+        .map_or(limit, |gpu| limit.min(gpu.max_len));
+    dispatch_bounded(program, device, n, bindings, aliases, limit)
+}
+
+fn dispatch_bounded(
+    program: &Program<'_>,
+    device: &Device,
+    n: usize,
+    bindings: &mut [Binding<'_>],
+    aliases: &[(usize, usize)],
+    limit: usize,
 ) -> Result<()> {
     crate::launch_size(&[n])?;
     // One-based worker IDs share the tag array with reduction kinds.
@@ -161,17 +201,18 @@ fn dispatch(
         }
         *reader = writer;
     }
-    // Exact aliases already use their writer's header. Only independent
-    // inputs need space in the immutable bank. A mutable load acquires
-    // ownership before accessing the staged copy, including across ticks.
+    // Exact aliases use their writer's header. Reserve the output
+    // prefix before placing immutable inputs, keeping its logical
+    // length for ownership tags and the grouped reduction workspace.
     let mut tag_len = staged_len;
+    let mut bank_len = staged_len;
     for (arg, header) in bindings.iter().zip(headers) {
         match arg {
             Binding::Alias(..) if header[3] != 1 => {
                 return Err("checked alias has no writable owner".into());
             }
             Binding::Input(..) if header[3] == 0 => {
-                header[0] = size(&mut source_len, header[1] as usize)?;
+                place_input(header, &mut source_len, &mut bank_len, limit)?;
             }
             Binding::Atomic(..) | Binding::AtomicBits(..) => {
                 header[2] = size(&mut tag_len, header[1] as usize)?;
@@ -181,7 +222,7 @@ fn dispatch(
         }
     }
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
-    let mut staged = device.scratch_empty::<f64>(staged_len.max(1))?;
+    let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
     let mut registers = device.scratch(register_count, 0f64)?;
     if !prefix.is_empty() {
@@ -199,6 +240,7 @@ fn dispatch(
         match arg {
             Binding::Scalar(_) | Binding::Alias(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
+            Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out),
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
@@ -390,6 +432,56 @@ impl Job<'_> {
             if status != 0 {
                 return Err(failed(status));
             }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dispatch_bounded, op::*, Binding, Device, Program, Result};
+
+    #[test]
+    fn read_only_tail_keeps_tags_and_publication_separate() -> Result<()> {
+        let device = Device::cpu();
+        let first = device.upload(&[10i32, 20, 30])?;
+        let second = device.upload(&[1.0f64, 2.])?;
+        let third = device.upload(&[3i32])?;
+        let mut out = device.upload(&[8f64, 9.])?;
+        let mut count = device.upload(&[0i32])?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LOAD, 2, 0, 0],
+            [LOAD, 3, 1, 0],
+            [LOAD, 4, 2, 1],
+            [ADD, 5, 2, 3],
+            [STORE, 5, 3, 0],
+            [I_ATOMIC_ADD, 4, 4, 1],
+            [END, 0, 0, 0],
+        ]
+        .concat();
+        let program = Program::new(6, &code, &[0.]);
+        // With a five-element cap the second input shares the bank
+        // with out. The final scalar fits in the first bank again.
+        for (workers, limit, valid) in [(2, 3, false), (3, 5, false), (2, 5, true)] {
+            let result = dispatch_bounded(
+                &program,
+                &device,
+                workers,
+                &mut [
+                    Binding::Input(&first, 1, 1),
+                    Binding::Input(&second, 1, 1),
+                    Binding::Input(&third, 1, 1),
+                    Binding::Update(&mut out, 1, 1),
+                    Binding::Atomic(&mut count, 1),
+                ],
+                &[],
+                limit,
+            );
+            assert_eq!(result.is_ok(), valid);
+            assert_eq!(out.read()?, if valid { [11., 22.] } else { [8., 9.] });
+            assert_eq!(count.read()?, if valid { [6] } else { [0] });
         }
         Ok(())
     }

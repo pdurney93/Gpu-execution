@@ -47,9 +47,11 @@ impl CpuWorker<'_> {
             return Ok(self.input[self.table[base] as usize + local]);
         }
         let offset = self.table[base + 2] as usize + local;
-        let error = machine::cpu::claim_read(self.tags, offset, self.worker as i32 + 1);
-        if error != 0 {
-            return Err(error);
+        if self.table[base + 3] != super::STAGED_INPUT {
+            let error = machine::cpu::claim_read(self.tags, offset, self.worker as i32 + 1);
+            if error != 0 {
+                return Err(error);
+            }
         }
         Ok(self.staged[offset])
     }
