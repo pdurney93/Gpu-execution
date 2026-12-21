@@ -3215,3 +3215,28 @@ After it, the same million-cell solve took 7.627 s wall, 12.384 CPU,
 throttling. Serial took 13.612 s wall and 13.591 CPU. Identical heads,
 eight outer iterations, 112 cycles. The original native Rust CLI
 remains faster. This comparison used the automatic importer on CPU.
+
+**Packed workflow acceptance.** Added `native/tests/richards-packed.sh`.
+The temporal source is needed for prepare_history at the second
+pumping step. Build all 128 kernels including this module. Compared
+with the same upstream CPU sources and pressure initialisation,
+all five controls reached physical acceptance with zero differences
+in head, boundary flux, water table, Newton and Krylov counts.
+Times below are the synchronised solver calls, excluding construction.
+Each pair is wall / process CPU, seconds. Step sources and reference
+bookkeeping explain small differences from the upstream interval clock.
+
+| Case | Warp CPU | Converted CPU | Converted wait | Newton / Krylov |
+| --- | --- | --- | --- | --- |
+| Flat | 4.73 / 4.70 | 7.04 / 6.91 | 0.13 | 8 / 113 |
+| Slope | 5.24 / 5.23 | 23.30 / 22.65 | 0.64 | 8 / 90 |
+| Seasonal | 17.00 / 16.97 | 93.42 / 86.46 | 6.95 | 26 / 270 |
+| Pumping | 56.98 / 56.88 | 287.91 / 270.00 | 17.92 | 105 / 682 |
+| Million | 67.08 / 66.99 | 430.62 / 417.64 | 12.99 | 8 / 122 |
+
+Flat and slope include synchronised kernel profiling. Only slope
+used the new typed gather loops. Other rows are earlier direct layer
+builds. Seasonal used four backward Euler steps. Pumping accepted 20
+steps with 18 BDF2, a forcing restart, no rejections and maximum absolute
+independent water defect 4.43e-6 m³ or less. The million case used eight
+packed levels. Full software and physical Vulkan solves remain open.

@@ -354,3 +354,36 @@ individual instructions or resume. Each checked accelerator launch runs
 an interpreter inside a compiled shader. Single-worker launches can
 occur on any of these paths. Device results require the adapter and
 software flags alongside these timings.
+
+### Full packed RichardsWarp controls
+
+From the engine checkout, set `RICHARDSWARP_ROOT` to a trusted dev checkout,
+`WARP_REFERENCE_PYTHON` to its Warp CPU interpreter and `WARP_TEST_PYTHON`
+to a separate Python with the model's host dependencies. Use absolute paths.
+The runner uses Cargo, Bash and jq. It imports the model in both processes.
+Set `WARP_RESULTS` to a results parent directory. Each run creates a new
+private directory.
+
+```sh
+native/tests/richards-packed.sh cpu flat slope seasonal pumping million
+WARP_PROFILE=1 native/tests/richards-packed.sh cpu slope
+native/tests/richards-packed.sh vulkan:0 flat
+```
+
+Omitting case names runs all four 103,680-cell cases. The million case
+uses 1,024,000 cells. The reference is upstream's default packed study
+with its original physical criteria. Compare source contents and revision,
+the selected coarse operator, hierarchy, smoother, endpoint mobility,
+accepted and rejected steps, BDF2 use, storage, exterior volume, heads,
+water table and boundary flux. Inspect `matched_iterations` before using
+a time as a matched comparison. A nonzero exit or failed result is not
+qualification. The accelerated command is a validation target. The
+full cases have been tested on CPU only.
+
+The build log separates source translation from the release build.
+Each case records construction, synchronised solve intervals, per-step
+work and transfer counters, peak numerical bytes and host contention.
+Host runs are pinned to one available logical CPU. Warp compiler events
+are recorded by the upstream runner. The optional profiling mode waits
+after every converted kernel and changes overlap. Keep it separate from
+throughput runs. The first device run may include pipeline preparation.
