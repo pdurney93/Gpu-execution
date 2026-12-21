@@ -107,7 +107,7 @@ pub fn execute(
     execute_with_aliases(device, n, registers, code, constants, bindings, &[])
 }
 /// The bridge can expose one array in more than one parameter position.
-/// Resolve exact read-only aliases to their writable owner's snapshot and
+/// Resolve exact aliases to their writable owner's snapshot and
 /// ownership tags. The Rust API normally enforces exclusivity by borrowing.
 #[doc(hidden)]
 pub fn execute_with_aliases(
@@ -216,7 +216,7 @@ fn dispatch_bounded(
                 table.extend([offset, 1, 0, 0, 0, 0, 0, 0]);
                 continue;
             }
-            Binding::Alias(..) => {
+            Binding::Alias(..) | Binding::SharedUpdate(..) => {
                 // No reader storage is needed. Resolve only to a validated
                 // Update header below, before allocating or running anything.
                 table.extend([0u32; HEADER]);
@@ -245,12 +245,16 @@ fn dispatch_bounded(
             return Err("invalid checked alias source".into());
         };
         if reader[3] != 0
-            || layouts[input].access != Access::Input
-            || layouts[output].access != Access::Update
+            || (layouts[input].access != Access::Input
+                && !matches!(bindings[input], Binding::SharedUpdate(..)))
+            || !matches!(bindings[output], Binding::Update(..))
+            || (plan.folds[input] && writer[7] != 0)
             || layouts[input].rank != layouts[output].rank
             || layouts[input].width != layouts[output].width
-            || (!matches!(bindings[input], Binding::Alias(..))
-                && (reader[1] != writer[1] || reader[4..] != writer[4..]))
+            || (!matches!(
+                bindings[input],
+                Binding::Alias(..) | Binding::SharedUpdate(..)
+            ) && (reader[1] != writer[1] || reader[4..] != writer[4..]))
         {
             return Err("checked input overlaps incompatible or atomic output".into());
         }
@@ -264,7 +268,7 @@ fn dispatch_bounded(
     let host = device.target() == crate::Target::Cpu;
     for (arg, header) in bindings.iter().zip(headers) {
         match arg {
-            Binding::Alias(..) if header[3] != 1 => {
+            Binding::Alias(..) | Binding::SharedUpdate(..) if header[3] != 1 => {
                 return Err("checked alias has no writable owner".into());
             }
             Binding::Input(x, ..) if header[3] == 0 => {
@@ -296,7 +300,7 @@ fn dispatch_bounded(
     for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
-            Binding::Scalar(_) | Binding::Alias(..) => {}
+            Binding::Scalar(_) | Binding::Alias(..) | Binding::SharedUpdate(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}

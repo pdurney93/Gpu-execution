@@ -406,8 +406,8 @@ pub(crate) struct StoragePlan {
 impl StoragePlan {
     fn new(schema: &Signature, args: &[Bound<'_, PyAny>], checked: bool) -> PyResult<Self> {
         let mut plan = Self::default();
-        let mut writers = vec![];
-        for (i, field) in schema.fields.iter().enumerate() {
+        let mut writers: Vec<(usize, _)> = vec![];
+        'fields: for (i, field) in schema.fields.iter().enumerate() {
             if field.ndim == 0 {
                 continue;
             }
@@ -417,9 +417,23 @@ impl StoragePlan {
             }
             let writer = args[i].extract::<PyRef<'_, Array>>()?;
             let area = writer.interval();
-            for (_, prior) in &writers {
+            for &(owner, ref prior) in &writers {
+                let first = args[owner].extract::<PyRef<'_, Array>>()?;
+                // Reuse a single Rust mutable borrow and a single staged
+                // output. Cross-worker conflicts are still checked even
+                // when they use two different argument names.
+                if checked
+                    && Rc::ptr_eq(&first.storage, &writer.storage)
+                    && first.dims == writer.dims
+                    && first.dtype_name == writer.dtype_name
+                {
+                    plan.aliases.push((i, owner));
+                    continue 'fields;
+                }
                 if area.overlaps(prior) {
-                    return Err(value_error("two writable arguments alias"));
+                    return Err(value_error(
+                        "two writable arguments alias without a shared checked layout",
+                    ));
                 }
             }
             writers.push((i, area));

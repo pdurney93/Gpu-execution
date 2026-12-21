@@ -156,6 +156,9 @@ pub enum Binding<'a> {
     /// An input with no separate storage. Its sole owner must be specified
     /// in execute_with_aliases. The owner determines dtype and dimensions.
     Alias(u32, u32),
+    /// Additional writable name for the same staged owner. Every access
+    /// uses the owner's tag and byte-for-byte layout, including rollback.
+    SharedUpdate(u32, u32),
     Update(&'a mut dyn Array, u32, u32),
     Atomic(&'a mut Buffer<i32>, u32),
     AtomicBits(&'a mut Buffer<u32>, u32),
@@ -173,7 +176,7 @@ impl Binding<'_> {
                 width: *width,
                 access: Access::Input,
             },
-            Self::Update(_, rank, width) => Layout {
+            Self::Update(_, rank, width) | Self::SharedUpdate(rank, width) => Layout {
                 rank: *rank,
                 width: *width,
                 access: Access::Update,

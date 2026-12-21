@@ -3384,3 +3384,16 @@ converted CPU loop took 88.170 s wall, 87.163 CPU and 1.007 wait vs
 6.71 process CPU on Warp. Of 10,067 engine dispatches, 1,437 each
 were advance (35.08 s) and Riemann (33.77 s), both compiled checked
 blocks. This timing includes diagnostic per-launch synchronization.
+
+### Exact writable aliases
+
+Two-rate outer face acceptance passes the same FP64 buffer through a
+record field and a writable argument in different phases. Resolve
+identical checked layouts to one mutable borrow, header, tag range and
+commit. Partial overlap, incompatible types, restricted pointers and
+atomic ownership remain unsupported. CPU and software Vulkan tests
+cover same-worker sequential updates, changing bindings, graph replay
+and a conflict that must leave all data unchanged. The real 8 s
+diagonal warm-up restored the original state after five substeps and
+63 pressure iterations. The 120 s crest checkpoint passed the same
+method comparison. The wider local extension builds 81/81 definitions.

@@ -68,6 +68,13 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
             dst[order[index]+1-1]=0
 
 @wp.kernel
+def successive_writes(ids:wp.array(dtype=int),left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    j=ids[i]+1-1
+    left[j]+=wp.float64(1.)
+    right[i]+=left[j]
+
+@wp.kernel
 def atomic_queue(flags:wp.array(dtype=int), ids:wp.array(dtype=int), which:int):
     if flags[0]==0 or flags[2]>which:
         return
@@ -1009,6 +1016,37 @@ for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.in
         raise AssertionError("invalid reservation was accepted")
     np.testing.assert_array_equal(ids.numpy(),prior)
     np.testing.assert_array_equal(bad.numpy(),initial)
+
+def verify_shared_update():
+    size=17
+    data=np.arange(size,dtype=np.float64)
+    shared=wp.array(data.copy())
+    other=wp.zeros(size,dtype=wp.float64)
+    order=np.arange(size,dtype=np.int32)
+    ids=wp.array(order.copy())
+    cmd=wp.launch(successive_writes,size,inputs=[ids,shared,other],record_cmd=True)
+    cmd.launch()
+    np.testing.assert_array_equal(shared.numpy(),data+1.)
+    np.testing.assert_array_equal(other.numpy(),data+1.)
+    cmd.set_param_by_name("right",shared)
+    cmd.launch()
+    expected=2.*(data+2.)
+    np.testing.assert_array_equal(shared.numpy(),expected)
+    ids.assign(order[::-1].copy())
+    try:
+        cmd.launch()
+        raise AssertionError("aliased write conflict accepted")
+    except ValueError as error:
+        assert "worker" in str(error),error
+    np.testing.assert_array_equal(shared.numpy(),expected)
+    ids.assign(order)
+    with wp.ScopedCapture() as tape:
+        wp.launch(successive_writes,size,inputs=[ids,shared,shared])
+    wp.capture_launch(tape.graph)
+    np.testing.assert_array_equal(shared.numpy(),2.*(expected+1.))
+    np.testing.assert_array_equal(other.numpy(),data+1.)
+
+verify_shared_update()
 
 def verify_compact_controls():
     flags=wp.array(np.array([1,0,4],dtype=np.int32))

@@ -230,7 +230,14 @@ fn main() {
                     writeln!(dispatch,"let a{i}: PyRef<'_,Array> = args[{i}].extract()?;
                     a{i}.check({expected})?;
                     if width(&a{i}.dtype_name)!={lanes} || a{i}.dims.len()!={ndim} {{return Err(value_error(\"invalid vector layout for argument {i}\"));}}").unwrap();
-                    if kernel.checked && !a.writable {
+                    if kernel.checked && a.writable {
+                        writeln!(dispatch,"let mut storage{i}=if plan.aliases.iter().any(|(slot,_)| *slot=={i}) {{None}} else {{Some(a{i}.data_mut()?)}};
+                        let arg{i}=match storage{i}.as_deref_mut() {{
+                            None=>None,
+                            Some(Storage::{variant}(x))=>Some(x),
+                            _=>return Err(value_error(\"argument {i} must be a {ty} array\")),
+                        }};").unwrap();
+                    } else if kernel.checked {
                         // An exact alias shares the writer's checked header.
                         // Never borrow the underlying storage twice.
                         writeln!(dispatch,"let storage{i}=if plan.aliases.iter().any(|(reader,_)| *reader=={i}) {{None}} else {{Some(a{i}.data()?)}};
