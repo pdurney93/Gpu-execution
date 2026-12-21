@@ -378,23 +378,28 @@ impl Builder {
         let Some(op) = warp(&c.func) else {
             return Err(format!("unresolved call {name}"));
         };
-        let mut args = vec![];
-        for arg in &c.args {
-            args.push(self.expr(s, arg)?);
-        }
-        if op == "tile_atomic_add" && args.len() == 2 {
-            let output = args[0].array()?;
+        if op == "tile_atomic_add" {
+            let [array, sum] = c.args.as_slice() else {
+                return Err("checked tile atomic add expects an output and scalar tile sum".into());
+            };
+            let sum = self.expr(s, sum)?.number()?;
+            if !self.tile_sums.remove(&sum.base) {
+                return Err("checked tile atomic add expects a scalar wp.tile_sum result".into());
+            }
+            if sum.shape.len() != 1 {
+                return Err("checked tile atomic add expects a scalar wp.tile_sum result".into());
+            }
+            let output = self.expr(s, array)?.array()?;
             if output.rank != 1 {
                 return Err("checked tile atomic add expects a one-dimensional output".into());
             }
             let zero = self.int(0);
-            self.atomic(
-                Code::F_ATOMIC_ADD,
-                output,
-                &[zero],
-                args[1].number()?,
-            )?;
+            self.atomic(Code::F_ATOMIC_ADD, output, &[zero], sum)?;
             return Ok(Value::Void);
+        }
+        let mut args = vec![];
+        for arg in &c.args {
+            args.push(self.expr(s, arg)?);
         }
         if matches!(op, "atomic_add" | "atomic_max" | "atomic_or" | "atomic_min") && args.len() >= 3
         {
@@ -431,7 +436,14 @@ impl Builder {
     }
     fn builtin(&mut self, op: &str, args: &[Number]) -> Result<Number> {
         match (op, args) {
-            ("tile" | "tile_sum", [x]) => Ok(*x),
+            ("tile", [x]) if x.shape.len() == 1 => {
+                self.tile_inputs.insert(x.base);
+                Ok(*x)
+            }
+            ("tile_sum", [x]) if self.tile_inputs.remove(&x.base) => {
+                self.tile_sums.insert(x.base);
+                Ok(*x)
+            }
             ("length", [x]) => {
                 let square = self.vector_op("dot", *x, *x)?;
                 Ok(self.unary(Code::SQRT, square, x.shape.ty))

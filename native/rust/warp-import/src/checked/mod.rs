@@ -194,6 +194,8 @@ struct Builder {
     host_flag: bool,
     restricted_pointers: bool,
     scalar_tiles: std::collections::BTreeSet<String>,
+    tile_inputs: HashSet<u32>,
+    tile_sums: HashSet<u32>,
     span_latch: Option<(usize, usize)>,
     rank: usize,
     instructions: Vec<Instruction>,
@@ -282,6 +284,12 @@ impl Builder {
         }
         for i in 0..out.shape.len() {
             self.emit(Code::MOV, out.base + i, input.base + i, 0);
+        }
+        if self.tile_inputs.remove(&input.base) {
+            self.tile_inputs.insert(out.base);
+        }
+        if self.tile_sums.remove(&input.base) {
+            self.tile_sums.insert(out.base);
         }
         Ok(())
     }
