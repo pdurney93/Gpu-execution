@@ -12,7 +12,34 @@ def phases(theta: wp.array[float], out: wp.array[wp.vec2]):
 "#
 );
 
+warp_source!(
+    rotate,
+    r#"
+@wp.kernel
+def rotate(degrees: wp.array[float], out: wp.array[wp.vec3], inverse: wp.array[wp.vec3]):
+    i = wp.tid()
+    q = wp.quat_rpy(0.0, 0.0, wp.radians(degrees[i]))
+    x = wp.vec3(1.0, 0.0, 0.0)
+    out[i] = wp.quat_rotate(q, x)
+    inverse[i] = wp.quat_rotate_inv(q, x)
+"#
+);
+
 fn exercise(device: Device) -> Result<()> {
+    let mut forward = device.empty(3)?;
+    let mut inverse = device.empty(3)?;
+    rotate(
+        &device,
+        1,
+        &device.upload(&[90.0f32])?,
+        &mut forward,
+        &mut inverse,
+    )?;
+    for (actual, y) in [(forward.read()?, 1.), (inverse.read()?, -1.)] {
+        assert!(actual[0].abs() < 1e-6);
+        assert!((actual[1] - y).abs() < 1e-6);
+        assert_eq!(actual[2], 0.);
+    }
     use std::f32::consts::{FRAC_PI_2, PI};
     let angles = [-PI, -FRAC_PI_2, 0., 0.125, 1., PI];
     let mut out = device.empty(2 * angles.len())?;

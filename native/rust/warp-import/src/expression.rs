@@ -1055,6 +1055,13 @@ impl Compiler<'_> {
                         }
                         power(&value, &exponent, t, widening)
                     }
+                    (Some("radians"), [x]) => {
+                        let (v, t) = self.expr(x)?;
+                        if !matches!(t, "f32" | "f64") {
+                            return Err("radians expects a floating point angle".into());
+                        }
+                        Ok((format!("(({v}) * 0.01745329251994329577{t})"), t))
+                    }
                     (Some(method @ ("sin" | "cos")), [x]) => {
                         let (v, t) = self.expr(x)?;
                         if t != "f32" {

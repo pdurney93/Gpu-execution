@@ -88,7 +88,15 @@ impl Field {
 }
 fn arity(e: &Expr) -> Option<usize> {
     match e {
-        Expr::Call(c) if warp(&c.func) == Some("cross") => Some(3),
+        Expr::Call(c) if warp(&c.func) == Some("quat_rpy") => Some(4),
+        Expr::Call(c)
+            if matches!(
+                warp(&c.func),
+                Some("cross" | "quat_rotate" | "quat_rotate_inv")
+            ) =>
+        {
+            Some(3)
+        }
         Expr::Call(c) => Some(vector(warp(&c.func)?)?.0),
         Expr::Tuple(t) => Some(t.elts.len()),
         _ => None,
@@ -397,10 +405,13 @@ impl Compiler<'_> {
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) => {
-                if warp(&c.func) == Some("cross") {
+                if matches!(
+                    warp(&c.func),
+                    Some("cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
+                ) {
                     let prior = self.pure;
                     self.pure = true;
-                    let result = self.cross_product(c, count);
+                    let result = self.vector_builtin(c, count);
                     self.pure = prior;
                     let (bindings, ty) = result?;
                     return Ok((format!("{{{bindings} __gpu_tuple_{part}}}"), ty));
@@ -655,9 +666,12 @@ impl Compiler<'_> {
         }
         let mut code = String::new();
         if let Expr::Call(call) = value {
-            if warp(&call.func) == Some("cross") {
-                let (code, ty) = self.cross_product(call, count)?;
-                return Ok((code, vec![Field::scalar(ty); 3]));
+            if matches!(
+                warp(&call.func),
+                Some("cross" | "quat_rpy" | "quat_rotate" | "quat_rotate_inv")
+            ) {
+                let (code, ty) = self.vector_builtin(call, count)?;
+                return Ok((code, vec![Field::scalar(ty); count]));
             }
             if let Some(key) = qualified(&call.func) {
                 if self.module().has_helper(&key) {
@@ -719,6 +733,61 @@ impl Compiler<'_> {
             fields.push(Field::scalar(t));
         }
         Ok((code, fields))
+    }
+
+    // Quaternion components use Warp's (x, y, z, w) convention.
+    fn vector_builtin(&mut self, call: &ast::ExprCall, count: usize) -> Result<(String, Ty)> {
+        if !call.keywords.is_empty() {
+            return Err("expected positional vector operands".into());
+        }
+        match (warp(&call.func), call.args.as_slice(), count) {
+            (Some("cross"), _, 3) => self.cross_product(call, count),
+            (Some("quat_rpy"), [roll, pitch, yaw], 4) => {
+                let mut code = String::new();
+                for (angle, axis) in [(roll, "r"), (pitch, "p"), (yaw, "y")] {
+                    let (value, ty) = self.expr(angle)?;
+                    if ty != "f32" {
+                        return Err("quat_rpy requires float32 angles".into());
+                    }
+                    code.push_str(&format!(
+                        "let mut half_{axis}=0f32;half_{axis}=({value})*0.5f32;
+                        let c{axis}=half_{axis}.cos();let s{axis}=half_{axis}.sin();"
+                    ));
+                }
+                code.push_str(
+                    "let __gpu_tuple_0=cy*sr*cp-sy*cr*sp;
+                    let __gpu_tuple_1=cy*cr*sp+sy*sr*cp;
+                    let __gpu_tuple_2=sy*cr*cp-cy*sr*sp;
+                    let __gpu_tuple_3=cy*cr*cp+sy*sr*sp;",
+                );
+                Ok((code, "f32"))
+            }
+            (Some(op @ ("quat_rotate" | "quat_rotate_inv")), [q, v], 3) => {
+                if self.width(q) != Some(4) || self.width(v) != Some(3) {
+                    return Err("rotation expects a quaternion and vec3".into());
+                }
+                let (quat, qt) = self.bind_product(q, 4)?;
+                let (vec, vt) = self.bind_product(v, 3)?;
+                if qt != ["f32"; 4] || vt != ["f32"; 3] {
+                    return Err("rotation requires float32 components".into());
+                }
+                let sign = if op == "quat_rotate" { "+" } else { "-" };
+                let mut code = format!(
+                    "let (qx,qy,qz,qw)={{{quat}(__gpu_tuple_0,__gpu_tuple_1,__gpu_tuple_2,__gpu_tuple_3)}};
+                     let (vx,vy,vz)={{{vec}(__gpu_tuple_0,__gpu_tuple_1,__gpu_tuple_2)}};
+                     let scale=2f32*qw*qw-1f32;
+                     let along=2f32*(qx*vx+qy*vy+qz*vz);"
+                );
+                for (i, (a, b, c)) in [("x", "y", "z"), ("y", "z", "x"), ("z", "x", "y")]
+                    .into_iter()
+                    .enumerate()
+                {
+                    code.push_str(&format!("let __gpu_tuple_{i}=v{a}*scale+q{a}*along {sign} (q{b}*v{c}-q{c}*v{b})*qw*2f32;"));
+                }
+                Ok((code, "f32"))
+            }
+            _ => Err("invalid vector builtin arguments".into()),
+        }
     }
 
     fn cross_product(&mut self, call: &ast::ExprCall, count: usize) -> Result<(String, Ty)> {
