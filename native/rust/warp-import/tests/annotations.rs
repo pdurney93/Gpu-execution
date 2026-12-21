@@ -43,3 +43,10 @@ fn reject_ambiguous_element_types() {
     let src = "@wp.kernel\ndef bad(x: wp.array[float, int]):\n    x[wp.tid()] = 0.0\n";
     assert!(translate(src, "bad").is_err());
 }
+
+#[test]
+fn uint64_is_a_recognized_scalar_annotation() {
+    let source = "@wp.kernel\ndef identity(x: wp.uint64, y: wp.uint64):\n    i = wp.tid()\n    y[i] = x[i]\n";
+    let error = translate(source, "identity").unwrap_err();
+    assert!(!error.contains("use explicit wp.float64"));
+}
