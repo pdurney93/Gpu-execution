@@ -479,6 +479,7 @@ impl<'a> Symbols<'a> {
             }
         }
         let effects = flow::Effects::of(body);
+        let main_defaults = guarded_main_assignments(body);
         let mut builtin_round = !effects.modifies("round");
         let mut builtin_float = !effects.modifies("float");
         // A vector declaration can bind a private integer as a structural
@@ -592,7 +593,14 @@ impl<'a> Symbols<'a> {
                         table.types.insert(id.into(), annotation);
                         continue;
                     }
-                    if !effects.stable(id) {
+                    // Uppercase module values are conventional compile-time
+                    // constants in Warp examples. Keep literal defaults when
+                    // the only nested reassignment is guarded by the standard
+                    // `__main__` check; ordinary conditional mutation remains
+                    // dynamic and must not be frozen.
+                    if !effects.stable(id)
+                        && !(main_defaults.contains(id) && !id.chars().any(char::is_lowercase))
+                    {
                         continue;
                     }
                     let int = module_integer(expr, integers);
@@ -675,6 +683,47 @@ impl<'a> Symbols<'a> {
         }
         table
     }
+}
+
+fn guarded_main_assignments(body: &[Stmt]) -> HashSet<String> {
+    fn is_main_guard(expr: &Expr) -> bool {
+        let Expr::Compare(compare) = expr else {
+            return false;
+        };
+        if compare.ops.as_slice() != [ast::CmpOp::Eq] || compare.comparators.len() != 1 {
+            return false;
+        }
+        matches!(&*compare.left, Expr::Name(name) if name.id.as_str() == "__name__")
+            && matches!(&compare.comparators[0], Expr::Constant(value) if matches!(&value.value, ast::Constant::Str(s) if s.as_str() == "__main__"))
+    }
+    fn visit(stmts: &[Stmt], names: &mut HashSet<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Assign(a) => {
+                    names.extend(a.targets.iter().filter_map(ident).map(str::to_owned))
+                }
+                Stmt::AnnAssign(a) => names.extend(ident(&a.target).map(str::to_owned)),
+                Stmt::AugAssign(a) => names.extend(ident(&a.target).map(str::to_owned)),
+                Stmt::If(i) => {
+                    visit(&i.body, names);
+                    visit(&i.orelse, names);
+                }
+                Stmt::For(f) => visit(&f.body, names),
+                Stmt::While(w) => visit(&w.body, names),
+                _ => {}
+            }
+        }
+    }
+    let mut names = HashSet::new();
+    for stmt in body {
+        if let Stmt::If(i) = stmt {
+            if is_main_guard(&i.test) {
+                visit(&i.body, &mut names);
+                visit(&i.orelse, &mut names);
+            }
+        }
+    }
+    names
 }
 
 pub(super) fn without_doc(stmts: &[Stmt]) -> &[Stmt] {
