@@ -6,6 +6,19 @@ use super::*;
 
 pub(super) const LOCAL_LIMIT: usize = execution_ir::MAX_RECORD_WIDTH;
 
+// Preserve Warp's operation order, including at t=0 and t=1. Bind
+// each operand before arithmetic so a scalar expression runs only once.
+pub(super) fn lerp(
+    (a, ty): (String, Ty),
+    (b, other): (String, Ty),
+    (weight, w): (String, Ty),
+) -> Result<(String, Ty)> {
+    if ty != other || ty != w || !matches!(ty, "f32" | "f64") {
+        return Err("lerp requires matching float components and weight".into());
+    }
+    Ok((format!("{{let lerp_a={a};let lerp_b={b};let lerp_t={weight};lerp_a*(1{ty}-lerp_t)+lerp_b*lerp_t}}"), ty))
+}
+
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
     if matches!(name, "vec2" | "vec3" | "vec4") {
         return Some((name[3..].parse().ok()?, "f32"));
@@ -125,6 +138,15 @@ fn returned_width(
         return None;
     }
     match value {
+        Expr::Subscript(s) => {
+            let array = ident(&s.value)?;
+            let arg = f.args.args.iter().find(|a| a.def.arg.as_str() == array)?;
+            let (ty, rank) = parameter(arg.def.annotation.as_deref()?, None, &scope.types).ok()?;
+            if rank == 0 {
+                return None;
+            }
+            Some(vector(ty)?.0)
+        }
         Expr::UnaryOp(op) => returned_width(scope, f, &op.operand, depth + 1),
         Expr::BinOp(op) => {
             if let Some(width) = returned_width(scope, f, &op.left, depth + 1) {
@@ -132,7 +154,7 @@ fn returned_width(
             }
             returned_width(scope, f, &op.right, depth + 1)
         }
-        Expr::Call(c) if matches!(warp(&c.func), Some("cw_mul" | "cw_div")) => {
+        Expr::Call(c) if matches!(warp(&c.func), Some("cw_mul" | "cw_div" | "lerp")) => {
             returned_width(scope, f, c.args.first()?, depth + 1)
         }
         _ => result_width(scope, value, depth),
@@ -248,7 +270,7 @@ impl Compiler<'_> {
             return self.products.get(id).copied();
         }
         if let Expr::Call(c) = e {
-            if matches!(warp(&c.func), Some("cw_mul" | "cw_div")) {
+            if matches!(warp(&c.func), Some("cw_mul" | "cw_div" | "lerp")) {
                 return self.width(c.args.first()?);
             }
         }
@@ -318,6 +340,23 @@ impl Compiler<'_> {
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) => {
+                if warp(&c.func) == Some("lerp") {
+                    let [a, b, weight] = c.args.as_slice() else {
+                        return Err("lerp requires two vectors and a scalar weight".into());
+                    };
+                    if !c.keywords.is_empty() {
+                        return Err("unexpected lerp keyword".into());
+                    }
+                    // Projection may repeat a helper for each component.
+                    // Permit only pure inputs in this path.
+                    let prior = self.pure;
+                    self.pure = true;
+                    let left = self.project(a, part, count)?;
+                    let right = self.project(b, part, count)?;
+                    let t = self.expr(weight)?;
+                    self.pure = prior;
+                    return lerp(left, right, t);
+                }
                 if let Some(op @ ("cw_mul" | "cw_div")) = warp(&c.func) {
                     let [left, right] = c.args.as_slice() else {
                         return Err("expected two vectors".into());

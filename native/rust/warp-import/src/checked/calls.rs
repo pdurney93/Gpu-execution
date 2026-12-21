@@ -431,6 +431,17 @@ impl Builder {
                 }
                 Ok(dst)
             }
+            ("lerp", [a, b, t])
+                if a.shape == b.shape
+                    && matches!(a.shape.ty, "f32" | "f64")
+                    && t.shape == Shape::scalar(a.shape.ty) =>
+            {
+                let one = self.literal(a.shape.ty, 1.0);
+                let complement = self.calc(Code::SUB, one, *t)?;
+                let left = self.binary(ast::Operator::Mult, *a, complement)?;
+                let right = self.binary(ast::Operator::Mult, *b, *t)?;
+                self.binary(ast::Operator::Add, left, right)
+            }
             ("where", [cond, yes, no]) if cond.shape == Shape::scalar("bool") => {
                 let result = self.alloc(yes.shape);
                 let skip = self.jump(Code::BRANCH_ZERO, cond.base);

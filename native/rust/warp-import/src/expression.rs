@@ -724,6 +724,10 @@ impl Compiler<'_> {
                     right = format!("({right} as f64)");
                 } else if u == "f64" && t == "f32" {
                     left = format!("({left} as f64)");
+                } else if matches!(t, "f32" | "f64") && u == "i32" {
+                    right = format!("({right} as {t})");
+                } else if matches!(u, "f32" | "f64") && t == "i32" {
+                    left = format!("({left} as {u})");
                 } else if matches!(t, "u8" | "u16" | "i16")
                     && u == "i32"
                     && symbols::integer(&c.comparators[0]).is_some()
@@ -920,6 +924,12 @@ impl Compiler<'_> {
                         };
                         let result = conditional("choice_test", yes, no, t);
                         Ok((format!("{{let choice_test={cond};let choice_a={x};let choice_b={y};{result}}}"), t))
+                    }
+                    (Some("lerp"), [a, b, weight]) => {
+                        let left = self.expr(a)?;
+                        let right = self.expr(b)?;
+                        let t = self.expr(weight)?;
+                        values::lerp(left, right, t)
                     }
                     (Some("clamp"), [x, lo, hi]) => {
                         let (v, t) = self.expr(x)?;
