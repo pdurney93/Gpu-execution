@@ -10,9 +10,11 @@ views = ["dep:bytemuck"]
 vulkan = ["dep:cubecl", "cubecl/vulkan", "dep:serde", "dep:serde_json", "dep:tempfile", "dep:rustix", "gpu-execution-macros/accelerator"]
 cuda = ["dep:cubecl", "cubecl/cuda", "gpu-execution-macros/accelerator"]
 rocm = ["dep:cubecl", "cubecl/rocm", "gpu-execution-macros/accelerator"]
-warp = ["gpu-execution-macros/warp"]
+warp = ["gpu-execution-macros/warp", "parallel"]
+parallel = ["dep:rayon"]
 
 [dependencies]
+rayon = {version = "1.10", optional = true}
 serde = {version = "1", features = ["derive"], optional = true}
 serde_json = {version = "1", optional = true}
 tempfile = {version = "3", optional = true}

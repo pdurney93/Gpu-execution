@@ -70,6 +70,13 @@ or NVIDIA Warp. Full application compatibility is a work in progress.
 The [compatibility guide](native/docs/warp_compatibility.md) covers package
 imports, graph replay, unsupported patterns and reference test commands.
 
+For large CPU launches with one independent scalar output per worker,
+set `GPU_EXECUTION_CPU_THREADS=3` before startup to try a shared worker
+pool. Imported Warp kernels and the Python extension support this option.
+The default is serial. Values are capped at the process's available
+parallelism. Small launches, reductions, ordered operations and kernels
+without an ownership proof retain their existing schedules.
+
 ## Sources and licences
 
 The original root [Apache 2.0 licence](LICENSE) remains in place.

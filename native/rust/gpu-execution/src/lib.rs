@@ -23,6 +23,8 @@ mod grouping;
 pub use grouping::GroupedRows;
 pub mod math;
 mod memory;
+#[doc(hidden)]
+pub mod point;
 mod strided;
 pub use memory::{DeviceStats, ScratchStats, DEFAULT_SCRATCH_ENTRIES};
 pub use strided::StridedLayout;

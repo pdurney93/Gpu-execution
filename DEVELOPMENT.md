@@ -3198,3 +3198,20 @@ initial heads. The stencil fell from 12.42 to 7.75 s, total solve from
 19.78 to 13.61 s (19.75 to 13.59 CPU, 0.035 to 0.021 s run-queue
 delay). All heads match exactly. The isolated stencil timings varied
 with load, so use the full solve for comparison.
+
+**Independent output lanes.** The importer can pass one disjoint
+mutable element to each CPU worker, with an index assertion, borrowed
+read-only inputs and no change to the GPU ABI. No parallel reductions or
+serial schedule substitutions. The optional Rayon pool reuses the locked
+workspace dependency and caps the request at available CPUs. Keep serial
+execution as the default for pinned and embedded hosts. A forked child
+does not submit to its parent's pool. Release tests included odd tails,
+untouched spare storage and a short input.
+
+Before the NumPy copy change, three workers used 18.63 s wall and
+24.63 s CPU vs 19.78 and 19.75 serial, an unattractive trade-off.
+After it, the same million-cell solve took 7.627 s wall, 12.384 CPU,
+0.211 aggregate scheduler wait (four observed threads) and zero cgroup
+throttling. Serial took 13.612 s wall and 13.591 CPU. Identical heads,
+eight outer iterations, 112 cycles. The original native Rust CLI
+remains faster. This comparison used the automatic importer on CPU.

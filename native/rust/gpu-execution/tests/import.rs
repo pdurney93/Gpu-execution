@@ -458,3 +458,31 @@ def fold_rows(values:wp.array(dtype=wp.float64),rows:wp.array(dtype=wp.int32),ou
         wp.tile_store(out,wp.tile_sum(wp.tile(v)),offset=group)
 "#
 );
+
+warp_source!(
+    point_accumulate,
+    r#"
+@wp.kernel
+def point_accumulate(x:wp.array(dtype=wp.float64),out:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    if x[i] < wp.float64(0.):
+        out[i] -= x[i]
+"#
+);
+
+#[test]
+fn independent_worker_tail_and_validation() -> Result<()> {
+    // Exercise the parallel path with GPU_EXECUTION_CPU_THREADS=2.
+    // Leave extra storage after an odd-sized in-place launch.
+    let device = Device::cpu();
+    let n = 65_539;
+    let mut out = device.upload(&vec![1.; n + 1])?;
+    let input = device.upload(&vec![-2.; n])?;
+    point_accumulate(&device, n, &input, &mut out)?;
+    let actual = out.read()?;
+    assert!(actual[..n].iter().all(|value| *value == 3.));
+    assert_eq!(actual[n], 1.);
+    assert!(point_accumulate(&device, n + 1, &input, &mut out).is_err());
+    assert_eq!(actual, out.read()?);
+    Ok(())
+}

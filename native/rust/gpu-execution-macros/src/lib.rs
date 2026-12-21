@@ -165,6 +165,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
     let mut host = vec![];
     let mut host_scalars = vec![];
     let mut host_slices = vec![];
+    let mut point = None;
     let mut cpu_batch = None;
     let mut tile_width = None;
     let mut partial_tile = false;
@@ -1102,6 +1103,9 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 );
             }
             if mutability.is_some() {
+                if p.attrs.iter().any(|a| a.path().is_ident("cpu_point")) {
+                    point = Some((host.len() - 1, ident.clone(), scalar.clone()));
+                }
                 invalidate.push(quote!(#ident.invalidate();));
                 output = true;
                 host_slices.push(quote!(let #local = #ident.host_mut();));
@@ -1295,6 +1299,34 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             __gpu_element(#(#coords,)* #(#host),*);
         }
     };
+    let mut cpu_params = params.clone();
+    if let Some((slot, ident, scalar)) = point {
+        if invalidate.len() != 1
+            || rank != 1
+            || single
+            || ordered
+            || cpu_batch.is_some()
+            || grouping.is_some()
+            || map_reduce
+            || tile_width.is_some()
+            || fold.is_some()
+        {
+            return Err(Error::new_spanned(
+                ident,
+                "expected one direct scalar output",
+            ));
+        }
+        // Only the CPU ABI changes. The device kernel still takes a slice.
+        cpu_params[slot] = quote!(mut #ident: ::gpu_execution::point::Point<'_, #scalar>);
+        let destination = &host[slot];
+        let mut inputs = host.clone();
+        inputs[slot] = format_ident!("__gpu_point");
+        cpu_loop = quote! {
+            ::gpu_execution::point::execute(&mut #destination[..__gpu_n], |__gpu_pos,__gpu_point| {
+                __gpu_element(__gpu_pos, #(#inputs),*);
+            });
+        };
+    }
     let adjustable = !ordered && !single && grouping.is_none();
     let tiled = adjustable && rank > 1 && !map_reduce && tile_width.is_none() && fold.is_none();
     let multiple =
@@ -1532,7 +1564,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             #(#invalidate)*
             #accel
             #[allow(clippy::too_many_arguments)]
-            fn __gpu_element(#(#indices: usize,)* #(#params),*) #block
+            fn __gpu_element(#(#indices: usize,)* #(#cpu_params),*) #block
             #(let #axes = #axis_values;)*
             // Resolve lengths before borrowing writable storage. During a
             // synchronous launch the slices cannot be rebound or resized.

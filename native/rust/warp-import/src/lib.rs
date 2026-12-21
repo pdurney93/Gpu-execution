@@ -1894,6 +1894,36 @@ impl Compiler<'_> {
                 if let Some(n) = self.index_limits.get(&arg.name) {
                     checks.push_str(&format!("#[index_limit({n})] "));
                 }
+                // The CPU launcher can hand a worker exclusive ownership of its
+                // own scalar. Exclude offsets, reductions, mapped and batched
+                // launches and all optional or shape-dependent outputs.
+                if arg.writable
+                    && rank == 1
+                    && arg.array
+                    && arg.rank == 1
+                    && arg.width == 1
+                    && arg.layout == Layout::Direct
+                    && self.direct.contains(&arg.name)
+                    && self.writes.all.len() == 1
+                    && checks.is_empty()
+                    && uniform.is_empty()
+                    && !self.neighbours.contains(&arg.name)
+                    && !self.single
+                    && !self.ordered
+                    && !self.checked_single
+                    && !self.ordered_checked
+                    && !self.expanded
+                    && !self.fusing
+                    && span.is_none()
+                    && self.grouped.is_none()
+                    && self.scatter.is_none()
+                    && self.combine.is_none()
+                    && self.tile_width.is_none()
+                    && self.append_plan.is_none()
+                    && self.reductions.is_empty()
+                {
+                    checks.push_str("#[cpu_point] ");
+                }
                 signature.push(format!("{checks}{uniform}v_{}: {ty}", arg.name));
             }
             arg.uniform |= reduction;
