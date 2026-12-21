@@ -84,5 +84,12 @@ fn checked_scalar_tile_reduction_uses_atomic_lane_contributions() {
         Some("1"),
     )
     .unwrap();
-    assert!(report.findings[0].result.as_ref().is_ok_and(|t| t.checked));
+    assert!(
+        report.findings[0]
+            .result
+            .as_ref()
+            .is_ok_and(|t| t.checked),
+        "{:?}",
+        report.findings[0].result
+    );
 }
