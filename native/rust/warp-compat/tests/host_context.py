@@ -15,6 +15,18 @@ def check(device):
     assert wp.array[wp.vec3, Literal[2]].ndim == 2
     assert wp.array[wp.vec3].dtype is wp.vec3f
     assert wp.vec2 is wp.vec2f and wp.vec3 is wp.vec3f and wp.vec4 is wp.vec4f
+    for rank, alias in enumerate((wp.array1d, wp.array2d, wp.array3d), start=1):
+        assert alias[float].ndim == rank
+        assert alias(dtype=wp.vec2).ndim == rank
+        assert alias[wp.vec2].dtype is wp.vec2
+        data = np.ones((2,) * rank, dtype=np.float32)
+        np.testing.assert_array_equal(alias(data, dtype=float, device=device).numpy(), data)
+        try:
+            alias[int, rank]
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("fixed-rank aliases require one type parameter")
     before = str(wp.get_device())
     with wp.ScopedDevice(device) as active:
         assert str(active) == device

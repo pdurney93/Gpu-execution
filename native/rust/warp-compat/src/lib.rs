@@ -1389,14 +1389,5 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(empty_like, m)?)?;
     m.add("cpu_reference_sums", cfg!(cpu_reference_sums))?;
     m.add("from_numpy", m.getattr("array")?)?;
-    let partial = m.py().import("functools")?.getattr("partial")?;
-    for rank in 1..=3 {
-        let kwargs = pyo3::types::PyDict::new(m.py());
-        kwargs.set_item("ndim", rank)?;
-        m.add(
-            format!("array{rank}d").as_str(),
-            partial.call((m.getattr("array")?,), Some(&kwargs))?,
-        )?;
-    }
     Ok(())
 }

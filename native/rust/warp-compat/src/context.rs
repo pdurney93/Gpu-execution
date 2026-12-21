@@ -123,7 +123,54 @@ fn usd_renderer(
     ))
 }
 
+// Both wp.array2d(dtype=float) and wp.array2d[float] describe a rank-two
+// array. Calling an alias with data still uses the regular array constructor.
+#[pyclass(frozen, module = "warp")]
+struct RankedArray {
+    rank: usize,
+}
+
+#[pymethods]
+impl RankedArray {
+    #[pyo3(signature=(*args, **kwargs))]
+    fn __call__<'py>(
+        &self,
+        py: Python<'py>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, pyo3::types::PyDict>>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let options = match kwargs {
+            Some(values) => values.copy()?,
+            None => pyo3::types::PyDict::new(py),
+        };
+        options.set_item("ndim", self.rank)?;
+        py.get_type::<Array>().call(args, Some(&options))
+    }
+
+    fn __getitem__(&self, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
+        if dtype.is_instance_of::<PyTuple>() {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "wp.array{}d expects a single dtype",
+                self.rank
+            )));
+        }
+        Array::new(
+            dtype.py(),
+            None,
+            Some(dtype),
+            None,
+            Some(self.rank),
+            None,
+            false,
+            true,
+        )
+    }
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    for rank in 1..=3 {
+        m.add(format!("array{rank}d").as_str(), RankedArray { rank })?;
+    }
     m.add_class::<ScopedDevice>()?;
     m.add_class::<ScopedTimer>()?;
     let render = PyModule::new(m.py(), "warp.render")?;
