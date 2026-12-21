@@ -82,9 +82,24 @@ Cargo updates the local package entries on their first build. Set
 
 Cargo tracks the source paths, dependencies, import roots, precision and
 build features. The extension parses original source at decoration time
-and compares the full generated implementation against its registry. The
-checksum used for reporting is separate. A changed helper, missing
-specialization or unsupported kernel fails at launch. There is no fallback
+and compares the complete translation against its registry. This includes
+the generated implementation, original flattened argument paths, layouts,
+mutability, aliases, launch constraints and alternate specialization.
+Registry lookup requires exact equality. The inventory and trace use a
+short checksum of that same translation for reporting. Rebuild older
+extensions and regenerate their inventories before comparing IDs.
+
+To exercise both registration orders and a changed field in a fresh process,
+run the [identity check](audits/2026-12-22/checks/bridge/stale.py) from
+the full checkout with the bridge interpreter and NumPy.
+
+```sh
+python native/docs/audits/2026-12-22/checks/bridge/stale.py target/debug/warp-import cpu
+python native/docs/audits/2026-12-22/checks/bridge/stale.py target/debug/warp-import vulkan-software
+```
+
+A changed helper, missing specialization or unsupported kernel fails at
+launch. There is no fallback
 to NVIDIA Warp. Python imports still execute the application's host code.
 Use trusted projects for differential tests.
 

@@ -1,4 +1,5 @@
 """Exercise checked field identity in fresh interpreters, including stale source."""
+import json
 import os
 import shutil
 import subprocess
@@ -38,8 +39,27 @@ def run_driver(mode, target):
 
     if first.rotate3.translation_id == second.rotate3.translation_id:
         raise AssertionError("nested field paths share a translation ID")
+    import warp as wp
+
+    definitions = json.loads(Path("inventory.json").read_text())["definitions"]
+    stamps = {
+        Path(row["file"]).stem: row["translation_id"]
+        for row in definitions
+        if row["name"] == "rotate3"
+    }
+    wp.start_kernel_trace(target)
     launch(first, target, [21, 10])
     launch(second, target, [203, 101])
+    trace = wp.stop_kernel_trace()
+    if len(trace) != 2:
+        raise AssertionError(f"expected two kernel launches, got {trace}")
+    for module, row in zip((first, second), trace):
+        stamp = stamps[module.__name__]
+        if module.rotate3.translation_id != stamp or row["translation_id"] != stamp:
+            raise AssertionError(f"inventory and dispatch disagree for {module.__name__}")
+        if row["module"] != module.__name__ or not row["completed"]:
+            raise AssertionError(f"unexpected trace for {module.__name__}: {row}")
+        print(row["adapter"], row["execution_path"])
 
 
 def check(importer, target):
@@ -54,8 +74,9 @@ def check(importer, target):
         left = code / "first.py"
         right = code / "second.py"
         shutil.copy(src / "second.py", right)
+        shutil.copy(src / "first.py", left)
+        subprocess.run([importer, "inventory", code, work / "inventory.json"], check=True, env=env)
         for mode, files in (("both", [left, right]), ("reverse", [right, left]), ("stale", [left])):
-            shutil.copy(src / "first.py", left)
             extension = work / mode
             args = [importer, "build", files[0], extension, target, "--strict"]
             for path in files[1:]:
