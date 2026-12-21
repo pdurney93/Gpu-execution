@@ -1277,6 +1277,36 @@ impl<'a> Compiler<'a> {
         let depth = self.depth;
         Ok((format!("let mut __gpu_done{depth}=false;let mut __gpu_return_{depth}={init};\n{source}__gpu_return_{depth}"),ty))
     }
+    // On the false edge of (i < 0 or i >= N), i is a valid index
+    // into a dimension of at least N records. Only immutable integer
+    // formals can carry the fact through the remaining helper body.
+    fn bounded_formal(&self, test: &Expr) -> Option<(String, grid::Axis)> {
+        let Expr::BoolOp(b) = test else { return None };
+        if b.op != ast::BoolOp::Or {
+            return None;
+        }
+        let [Expr::Compare(lo), Expr::Compare(hi)] = b.values.as_slice() else {
+            return None;
+        };
+        let ([ast::CmpOp::Lt], [zero]) = (lo.ops.as_slice(), lo.comparators.as_slice()) else {
+            return None;
+        };
+        let ([ast::CmpOp::GtE], [end]) = (hi.ops.as_slice(), hi.comparators.as_slice()) else {
+            return None;
+        };
+        let name = ident(&lo.left)?;
+        if ident(&hi.left)? != name
+            || integer(zero)? != 0
+            || !self.params.contains(name)
+            || self.effects.rebinds(name)
+            || self.locals.get(name) != Some(&"i32")
+        {
+            return None;
+        }
+        let extent = self.constant_index(end)?;
+        Some((name.to_owned(), grid::Axis::Fixed(extent)))
+    }
+
     fn return_body(&mut self, stmts: &[Stmt]) -> Result<(String, Ty)> {
         if values::returns_in_loop(stmts) {
             return self.loop_returns(stmts);
@@ -1341,7 +1371,12 @@ impl<'a> Compiler<'a> {
                     let (yes, left) = self.return_path(&branch.body, &next, budget)?;
                     self.guarded_lengths = widths;
                     self.locals = saved;
+                    let ranges = self.grid_ranges.clone();
+                    if let Some((key, extent)) = self.bounded_formal(&branch.test) {
+                        self.grid_ranges.insert(key, extent);
+                    }
                     let (no, right) = self.return_path(&branch.orelse, &next, budget)?;
+                    self.grid_ranges = ranges;
                     if left != right {
                         return Err("helper return branches disagree".into());
                     }
