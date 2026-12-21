@@ -452,12 +452,7 @@ impl StoragePlan {
                 let Some(b) = other.host_mirror(py) else {
                     continue;
                 };
-                if a.as_ptr() != b.as_ptr()
-                    && py
-                        .import("numpy")?
-                        .call_method1("shares_memory", (a.bind(py), b.bind(py)))?
-                        .is_truthy()?
-                {
+                if mirror::overlap(py, &a, &b)? {
                     return Err(value_error(format!(
                         "overlapping NumPy storage at arguments {i} and {j}, use one shared array"
                     )));

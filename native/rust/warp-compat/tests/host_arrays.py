@@ -59,5 +59,37 @@ def check(device):
     print("Graph capture, integer views and scalar inference passed on", device)
 
 
+def check_overlap():
+    # Distinct Rust buffers can write back into intersecting borrowed memory.
+    raw = np.array([1., 2., 3., 4.])
+    source = wp.array(raw[:3], device="cpu", copy=False)
+    other = wp.array(raw[1:], device="cpu", copy=False)
+    for i in (0, 2):
+        result = wp.array(raw[i:i + 1], device="cpu", copy=False)
+        try:
+            wp.utils.array_sum(source, out=result)
+        except ValueError as err:
+            if "overlap" not in str(err):
+                raise
+        else:
+            raise AssertionError("array_sum overwrote input through a borrowed view")
+        np.testing.assert_array_equal(raw, [1., 2., 3., 4.])
+    # Only the second operand overlaps. Reject while recording.
+    result = wp.array(raw[3:], device="cpu", copy=False)
+    try:
+        with wp.ScopedCapture(device="cpu"):
+            wp.utils.array_inner(source, other, out=result)
+    except ValueError as err:
+        if "overlap" not in str(err):
+            raise
+    else:
+        raise AssertionError("captured inner product allowed overlapping output")
+    np.testing.assert_array_equal(raw, [1., 2., 3., 4.])
+    wp.utils.array_sum(source, out=result)
+    np.testing.assert_array_equal(raw, [1., 2., 3., 6.])
+    print("Overlapping and adjacent reduction checks passed on cpu")
+
 if __name__ == "__main__":
     check(sys.argv[1])
+    if sys.argv[1] == "cpu" and hasattr(wp, "device_stats"):
+        check_overlap()

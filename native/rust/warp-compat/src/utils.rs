@@ -60,8 +60,14 @@ fn check_array(a: &Array) -> PyResult<()> {
     Ok(())
 }
 
-fn conflicts(a: &Array, b: &Array) -> bool {
-    a.interval().overlaps(&b.interval()) || Rc::ptr_eq(&a.storage, &b.storage)
+fn conflicts(py: Python<'_>, a: &Array, b: &Array) -> PyResult<bool> {
+    if a.interval().overlaps(&b.interval()) || Rc::ptr_eq(&a.storage, &b.storage) {
+        return Ok(true);
+    }
+    match (a.host_mirror(py), b.host_mirror(py)) {
+        (Some(x), Some(y)) => mirror::overlap(py, &x, &y),
+        _ => Ok(false),
+    }
 }
 
 fn reduce<'py>(
@@ -113,10 +119,10 @@ fn reduce<'py>(
                 "invalid reduction output device, shape or type",
             ));
         }
-        let mut alias = conflicts(&source, &result);
+        let mut alias = conflicts(py, &source, &result)?;
         if let Some(other) = b {
             let other = other.try_borrow()?;
-            alias |= conflicts(&other, &result);
+            alias |= conflicts(py, &other, &result)?;
         }
         if alias {
             return Err(value_error("reduction output overlaps its input"));

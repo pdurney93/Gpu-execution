@@ -4,6 +4,17 @@
 //! external view disappears and the final edits have been imported.
 use super::*;
 
+// Windows of a single mirror use allocation-relative interval checks.
+// Distinct mirrors can still share bytes through copy=False wrappers.
+pub(super) fn overlap(py: Python<'_>, a: &Py<PyAny>, b: &Py<PyAny>) -> PyResult<bool> {
+    if a.as_ptr() == b.as_ptr() {
+        return Ok(false);
+    }
+    py.import("numpy")?
+        .call_method1("shares_memory", (a.bind(py), b.bind(py)))?
+        .is_truthy()
+}
+
 #[derive(Default)]
 pub(super) struct Mirror {
     current: RefCell<Option<Entry>>,
