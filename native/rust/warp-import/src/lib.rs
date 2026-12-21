@@ -1070,7 +1070,16 @@ impl Compiler<'_> {
             guards = &stmts[..skip];
             self.line = self.lines.unwrap().line(tid);
             for e in items(&tid.targets[0]) {
-                let id = checked_name(ident(e).ok_or("expected thread index name")?)?.to_string();
+                let raw = ident(e).ok_or("expected thread index name")?;
+                // Python's `_` is a throwaway binding, so it may appear
+                // more than once in a tuple unpacking of the 3-D tid.
+                // Retain each coordinate in the generated index list while
+                // giving discarded components distinct internal names.
+                let id = if raw == "_" {
+                    format!("__gpu_discarded_tid_{}", self.indices.len())
+                } else {
+                    checked_name(raw)?.to_string()
+                };
                 if self.locals.insert(id.clone(), "i32").is_some() {
                     return Err("repeated thread index".into());
                 }

@@ -76,6 +76,16 @@ fn scan_is_independent_and_never_evaluates_host_code() {
 }
 
 #[test]
+fn repeated_discarded_tid_components_do_not_fail_tid_binding() {
+    let source = "@wp.kernel\ndef copy(x: wp.array[float], y: wp.array[float]):\n    i, _, _ = wp.tid()\n    y[i] = x[i]\n";
+    let error = translate(source, "copy").unwrap_err();
+    assert!(
+        error.contains("a write must cover every launch axis"),
+        "{error}"
+    );
+}
+
+#[test]
 fn reject_types_races_mutable_controls_and_unsupported_atomics() {
     for body in [
         "a[i] = a[i + 1]",
