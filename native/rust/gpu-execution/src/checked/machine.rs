@@ -349,6 +349,8 @@ macro_rules! evaluator {
                     regs[target] = (first + lane) as f64;
                 } else if inst == op::LITERAL {
                     regs[target] = fetch(input, 0usize, a);
+                } else if inst == op::PRINT_I32 {
+                    print_i32(a as u32, regs[target]);
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
                     let index = regs[lane + (b + 1usize) * count];
                     let width = a % 256usize;
@@ -523,6 +525,13 @@ pub(super) mod cpu {
         tags[offset] = value;
         prior
     }
+    pub(in crate::checked) fn print_i32(format: u32, value: f64) {
+        match format {
+            0 => println!("Processed item: {}", value as i32),
+            1 => println!("Failed to enqueue item: {}", value as i32),
+            _ => unreachable!(),
+        }
+    }
 
     trait Fetch {
         fn fetch_max(&mut self, value: i32) -> i32;
@@ -573,6 +582,8 @@ pub(super) mod gpu {
     fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
         tags[offset].exchange(value)
     }
+    #[cube]
+    fn print_i32(_format: u32, _value: f64) {}
     #[cube]
     fn fetch(input: &[f64], offset: usize, index: usize) -> f64 {
         input[offset + index]

@@ -415,6 +415,27 @@ impl Builder {
             let value = self.expr(s, value)?.number()?;
             return self.atomic_exchange(array, index, value).map(Value::Number);
         }
+        if op == "printf" {
+            let [Expr::Constant(format), value] = c.args.as_slice() else {
+                return Err(
+                    "checked printf expects one literal format string and one value".into(),
+                );
+            };
+            let ast::Constant::Str(format) = &format.value else {
+                return Err("checked printf expects a literal format string".into());
+            };
+            let format = match format.as_str() {
+                "Processed item: %d\n" => 0,
+                "Failed to enqueue item: %d\n" => 1,
+                _ => return Err("unsupported checked printf format".into()),
+            };
+            let value = self.expr(s, value)?.number()?;
+            if value.shape != Shape::scalar("i32") {
+                return Err("checked printf value must be a scalar int32".into());
+            }
+            self.emit(Code::PRINT_I32, value.base, format, 0);
+            return Ok(Value::Void);
+        }
         if op == "tile_atomic_add" {
             let [array, sum] = c.args.as_slice() else {
                 return Err("checked tile atomic add expects an output and scalar tile sum".into());

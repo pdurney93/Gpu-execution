@@ -61,6 +61,7 @@ operations!(
     I_ATOMIC_LOAD,
     I_ATOMIC_CAS,
     I_ATOMIC_EXCH,
+    PRINT_I32,
     LANE_GET,
     LANE_SET,
     JUMP,
@@ -185,6 +186,7 @@ pub fn verify(
             TID => d < registers,
             LITERAL => d < registers && (a as usize) < literals,
             JUMP => (d as usize) < steps,
+            PRINT_I32 => d < registers && a < 2,
             BRANCH_ZERO => (d as usize) < steps && a < registers,
             LANE_GET | LANE_SET => {
                 let count = a & 255;
@@ -265,7 +267,7 @@ mod tests {
             [STORE, 0, 0, 0],
             [SIZE, 0, 0, 1],
             [SIZE, 1, 1, 0],
-            [LOAD, 0, 2, 1],
+            [LOAD, 0, 2, 2],
             [LOAD, 0, 3, 0],
             [STORE, 0, 3, 0],
             [I_ATOMIC_ADD, 0, 3, 0],

@@ -128,6 +128,7 @@ fn operands(code: Code) -> [Operand; 3] {
     use Operand::*;
     match code {
         END | JUMP => [Immediate, Immediate, Immediate],
+        PRINT_I32 => [Read, Immediate, Immediate],
         BRANCH_ZERO => [Immediate, Read, Immediate],
         TID | LITERAL | SIZE => [Write, Immediate, Immediate],
         BOUNDS => [Read, Immediate, Immediate],

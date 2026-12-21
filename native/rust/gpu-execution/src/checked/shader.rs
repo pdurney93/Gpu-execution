@@ -371,6 +371,8 @@ fn block(
             r[d] = (owner - 1i32) as f64;
         } else if comptime!(op == LITERAL) {
             r[d] = input[a];
+        } else if comptime!(op == PRINT_I32) {
+            // Device printf is outside this checked shader's portable ABI.
         } else if comptime!(op == BRANCH_ZERO) {
             if target == 0i32 && r[a] == 0.0f64 {
                 target = d as i32;
