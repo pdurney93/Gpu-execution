@@ -675,15 +675,27 @@ impl Array {
                 return Self::records(class, data, target);
             }
         }
+        // An explicit shape changes the layout, never the inferred type.
+        // Materialize a sequence once so inference and upload see the same values.
         let mut ty = dtype_name(py, dtype)?;
+        let normalized = if let Some(input) = data {
+            let numpy = py.import("numpy")?;
+            let array = if dtype.is_none() {
+                let array = numpy.call_method1("asarray", (input,))?;
+                ty = array.getattr("dtype")?.getattr("name")?.extract()?;
+                array
+            } else {
+                numpy.call_method1("asarray", (input, base(&ty)))?
+            };
+            Some(array)
+        } else {
+            None
+        };
+        let data = normalized.as_ref();
         let dims = if let Some(shape) = shape {
             crate::shape(shape)?
         } else if let Some(data) = data {
-            let a = py.import("numpy")?.getattr("asarray")?.call1((data,))?;
-            if dtype.is_none() {
-                ty = a.getattr("dtype")?.getattr("name")?.extract()?;
-            }
-            let mut dims = a.getattr("shape")?.extract::<Vec<usize>>()?;
+            let mut dims = data.getattr("shape")?.extract::<Vec<usize>>()?;
             let components = width(&ty);
             if components > 1 && dims.pop() != Some(components) {
                 return Err(value_error("expected trailing vector width"));
@@ -709,6 +721,7 @@ impl Array {
         // conversion. A device allocation still needs a separate upload.
         if !copy && target == "cpu" {
             if let Some(data) = data {
+                // An inferred non-native byte order also needs conversion.
                 let array = py
                     .import("numpy")?
                     .call_method1("asarray", (data, base(&ty)))?;
@@ -965,16 +978,14 @@ fn zeros(
         true,
     )
 }
-#[pyfunction]
-fn zeros_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
-    Array::allocate(
-        py,
-        src.dims.clone(),
-        src.dtype_name.clone(),
-        src.target.clone(),
-        None,
-        true,
-    )
+#[pyfunction(signature=(src,device=None,*,pinned=false))]
+fn zeros_like(
+    py: Python<'_>,
+    src: &Array,
+    device: Option<&Bound<'_, PyAny>>,
+    pinned: bool,
+) -> PyResult<Array> {
+    allocate_like(py, src, device, pinned, true)
 }
 #[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
 fn empty(
@@ -1003,6 +1014,16 @@ fn empty_like(
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
 ) -> PyResult<Array> {
+    allocate_like(py, src, device, pinned, false)
+}
+
+fn allocate_like(
+    py: Python<'_>,
+    src: &Array,
+    device: Option<&Bound<'_, PyAny>>,
+    pinned: bool,
+    initialize: bool,
+) -> PyResult<Array> {
     let target = if device.is_some() {
         device_name(device)?
     } else {
@@ -1019,7 +1040,7 @@ fn empty_like(
         src.dtype_name.clone(),
         target,
         None,
-        false,
+        initialize,
     )
 }
 fn copy(

@@ -57,11 +57,27 @@ fn ones(
     Ok(a)
 }
 
-#[pyfunction]
-fn ones_like(py: Python<'_>, src: &Array) -> PyResult<Array> {
-    let mut a = empty_like(py, src, None, false)?;
-    a.fill_(&1i32.into_pyobject(py)?.into_any())?;
+#[pyfunction(signature=(src,value,device=None,*,pinned=false))]
+fn full_like(
+    py: Python<'_>,
+    src: &Array,
+    value: &Bound<'_, PyAny>,
+    device: Option<&Bound<'_, PyAny>>,
+    pinned: bool,
+) -> PyResult<Array> {
+    let mut a = empty_like(py, src, device, pinned)?;
+    a.fill_(value)?;
     Ok(a)
+}
+
+#[pyfunction(signature=(src,device=None,*,pinned=false))]
+fn ones_like(
+    py: Python<'_>,
+    src: &Array,
+    device: Option<&Bound<'_, PyAny>>,
+    pinned: bool,
+) -> PyResult<Array> {
+    full_like(py, src, &1i32.into_pyobject(py)?.into_any(), device, pinned)
 }
 
 #[pyfunction(name="clone",signature=(src,device=None))]
@@ -719,6 +735,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(full, m)?)?;
     m.add_function(wrap_pyfunction!(ones, m)?)?;
     m.add_function(wrap_pyfunction!(ones_like, m)?)?;
+    m.add_function(wrap_pyfunction!(full_like, m)?)?;
     m.add_function(wrap_pyfunction!(clone_array, m)?)?;
     m.add_function(wrap_pyfunction!(constant, m)?)?;
     m.add_function(wrap_pyfunction!(func, m)?)?;

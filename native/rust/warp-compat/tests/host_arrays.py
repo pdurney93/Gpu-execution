@@ -59,6 +59,27 @@ def check(device):
     print("Graph capture, integer views and scalar inference passed on", device)
 
 
+def check_shape(device):
+    for raw, dtype in (
+        (np.array([1.000000000001, -2.0], dtype=np.float64), wp.float64),
+        (np.array([16777217, -16777217], dtype=np.int32), wp.int32),
+    ):
+        for copy in (True, False):
+            src = wp.array(raw, shape=(2, 1), device=device, copy=copy)
+            if src.dtype != dtype:
+                raise AssertionError((src.dtype, dtype))
+            np.testing.assert_array_equal(src.numpy(), raw.reshape(2, 1))
+            for result, value in (
+                (wp.full_like(src, raw[0].item()), raw[0]),
+                (wp.ones_like(src, device=device), 1),
+                (wp.zeros_like(src, device=device), 0),
+            ):
+                if result.dtype != dtype or str(result.device) != device:
+                    raise AssertionError((result.dtype, result.device))
+                np.testing.assert_array_equal(result.numpy(), np.full((2, 1), value))
+    print("Reshape inference and template allocations passed on", device)
+
+
 def check_overlap():
     # Distinct Rust buffers can write back into intersecting borrowed memory.
     raw = np.array([1., 2., 3., 4.])
@@ -91,5 +112,6 @@ def check_overlap():
 
 if __name__ == "__main__":
     check(sys.argv[1])
+    check_shape(sys.argv[1])
     if sys.argv[1] == "cpu" and hasattr(wp, "device_stats"):
         check_overlap()
