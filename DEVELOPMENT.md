@@ -2785,3 +2785,21 @@ these helpers without re-entering the instruction decoder. The mixed
 52.90 ms. Instrumented Euler, contact and acceptance calls fell to
 17.2/13.8/9.1 ms. Checked engine and importer tests passed on both
 backends and the restart controls remained bitwise unchanged.
+
+### Remove dead copies and specialise proven device loops
+
+Bound backwards liveness to one million block/register pairs and eight
+passes. Keep the conservative fallback. Skip forward jump chains, preserving
+backedges and guards. Reuse the proven one-item device span to remove
+only a redundant final loop test when no other cycle remains and the old
+path including that test fits one instruction quantum. Keep the CPU
+batch, entry and increment checks, packet grouping and bank windows.
+The two face programs dropped to 1,973 and 2,255 instructions. Device
+contact and Euler dropped from 1,911 and 594 to 1,233 and 447.
+
+In a paired 100,000-cell FP64 run on the same VM, estimated llvmpipe
+time fell from 2.495 to 1.950 s and process CPU from 6.389 to 5.173 s.
+Absolute times varied between runs. Per-call profiles confirmed less
+CPU time in contact fluxes and Euler. The original channel and restart,
+checked CPU and Mesa, and IR tests passed. Added a reduction to the
+packed chunk and failed-write regression.

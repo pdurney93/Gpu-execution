@@ -185,6 +185,9 @@ impl Builder {
         let labels = s.loops.pop().unwrap();
         self.join(labels.continues);
         self.emit(Code::I_ADD, induction.base, induction.base, step.base);
+        if self.host_flag && s.span_loop.is_some_and(|span| std::ptr::eq(span, f)) {
+            self.span_latch = Some((self.instructions.len(), exit + 1 - head as usize));
+        }
         self.emit(Code::JUMP, head, 0, 0);
         self.patch(exit);
         self.join(labels.exits);

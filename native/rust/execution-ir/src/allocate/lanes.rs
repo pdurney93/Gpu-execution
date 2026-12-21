@@ -134,6 +134,37 @@ mod tests {
     }
 
     #[test]
+    fn follow_forward_jumps_and_keep_every_reaching_definition() {
+        let output = [Layout {
+            rank: 1,
+            width: 1,
+            access: Access::Update,
+        }];
+        let mut code = [
+            ins(TID, 0, 0, 0),
+            ins(LITERAL, 1, 0, 0),
+            ins(BRANCH_ZERO, 5, 0, 0),
+            ins(LITERAL, 1, 1, 0),
+            ins(JUMP, 8, 0, 0),
+            ins(JUMP, 6, 0, 0),
+            ins(LITERAL, 1, 2, 0),
+            ins(JUMP, 8, 0, 0),
+            ins(STORE, 1, 0, 0),
+            ins(END, 0, 0, 0),
+        ];
+        let (words, _, _) = specialize(&code, 2, &[9., 1., 2.], &output).unwrap();
+        let ops = words.as_chunks::<WORDS>().0;
+        assert_eq!(ops.len(), 7);
+        assert_eq!(ops[1][..2], [BRANCH_ZERO as u32, 4]);
+        assert_eq!(ops[3][..2], [JUMP as u32, 5]);
+        assert_eq!(ops[4][2], 2);
+        // One path can now skip the overwrite. Its initial value is live.
+        code[5].dest = 8;
+        let (words, _, _) = specialize(&code, 2, &[9., 1., 2.], &output).unwrap();
+        assert_eq!(words[WORDS..WORDS + 3], [LITERAL as u32, 1, 0]);
+    }
+
+    #[test]
     fn preserve_packet_order_and_invalid_component_failures() {
         let update = [Layout {
             rank: 1,

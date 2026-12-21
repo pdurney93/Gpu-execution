@@ -51,7 +51,7 @@ fn replace_reads(code: &mut [Instruction], registers: usize) {
     }
 }
 
-fn prune(code: &mut Vec<Instruction>, registers: usize) {
+fn conservative(code: &[Instruction], registers: usize) -> Vec<bool> {
     let mut live = vec![false; registers];
     let mut incoming = vec![Vec::new(); registers];
     let mut pending = Vec::new();
@@ -88,13 +88,94 @@ fn prune(code: &mut Vec<Instruction>, registers: usize) {
             pending.extend_from_slice(&incoming[id as usize]);
         }
     }
+    code.iter()
+        .map(|ins| disposable(ins.code) && !live[ins.dest as usize])
+        .collect()
+}
+
+fn disposable(op: Code) -> bool {
+    matches!(op, Code::MOV | Code::LITERAL | Code::TID | Code::SIZE)
+}
+
+// Backwards liveness at block exits. A live value after a join keeps
+// definitions on every incoming path. Indirect writes may leave any
+// other lane untouched, so preserve the whole vector on either access.
+fn dead_copies(code: &[Instruction], registers: usize) -> Vec<bool> {
+    let (graph, _) = blocks(code);
+    // Cap both storage and work for large inputs and deep loop nests.
+    if graph.len().saturating_mul(registers) > 1_048_576 {
+        return conservative(code, registers);
+    }
+    let mut exits = vec![vec![false; registers]; graph.len()];
+    let mut live = vec![false; registers];
+    let mut dead = vec![false; code.len()];
+    for _ in 0..8 {
+        let mut changed = false;
+        for (id, block) in graph.iter().enumerate().rev() {
+            live.copy_from_slice(&exits[id]);
+            for pc in (block.start..=block.end).rev() {
+                let ins = code[pc];
+                dead[pc] = disposable(ins.code) && !live[ins.dest as usize];
+                if dead[pc] {
+                    continue;
+                }
+                // All definite writes use the first field. Kill before
+                // marking reads so a self update retains the old value.
+                for (role, value) in operands(ins.code)
+                    .into_iter()
+                    .zip([ins.dest, ins.left, ins.right])
+                {
+                    match role {
+                        Operand::Write => live[value as usize] = false,
+                        Operand::Read => live[value as usize] = true,
+                        Operand::Lanes => {
+                            let first = (value >> 8) as usize;
+                            live[first..first + (value & 255) as usize].fill(true);
+                        }
+                        Operand::Immediate => {}
+                    }
+                }
+            }
+            for &pred in &block.predecessors {
+                for (out, &needed) in exits[pred].iter_mut().zip(&live) {
+                    if needed && !*out {
+                        *out = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            return dead;
+        }
+    }
+    conservative(code, registers)
+}
+
+fn prune(code: &mut Vec<Instruction>, registers: usize) {
+    let mut dead = dead_copies(code, registers);
+    let mut target = vec![0; code.len() + 1];
+    // Only thread forward edges. Never chase a cycle, even if the
+    // original kernel consists entirely of unconditional jumps.
+    for (pc, ins) in code.iter_mut().enumerate().rev() {
+        if matches!(ins.code, Code::JUMP | Code::BRANCH_ZERO) && ins.dest as usize > pc {
+            ins.dest = target[ins.dest as usize];
+            dead[pc] = ins.dest == target[pc + 1];
+        }
+        target[pc] = if dead[pc] || (ins.code == Code::MOV && ins.dest == ins.left) {
+            dead[pc] = true;
+            target[pc + 1]
+        } else if ins.code == Code::JUMP && ins.dest as usize > pc {
+            ins.dest
+        } else {
+            pc as u32
+        };
+    }
     let mut next = Vec::with_capacity(code.len());
     let mut kept = 0;
-    code.retain(|ins| {
+    code.retain(|_| {
+        let remove = dead[next.len()];
         next.push(kept);
-        let remove = (ins.code == Code::MOV && ins.dest == ins.left)
-            || (matches!(ins.code, Code::MOV | Code::LITERAL | Code::TID)
-                && !live[ins.dest as usize]);
         kept += u32::from(!remove);
         !remove
     });

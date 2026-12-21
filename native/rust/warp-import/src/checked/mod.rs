@@ -142,6 +142,7 @@ struct Frame<'a> {
     // Only the scheduling helper proven by spans::prove may use its
     // accelerator branch. Other native declarations stay host-only.
     span: Option<&'a ast::ExprCall>,
+    span_loop: Option<&'a ast::StmtFor>,
     span_helper: bool,
     integers: HashMap<String, i32>,
     effects: flow::Effects,
@@ -163,6 +164,7 @@ impl<'a> Frame<'a> {
         Self {
             module,
             span: None,
+            span_loop: None,
             span_helper: false,
             integers,
             effects: flow::Effects::of(body),
@@ -184,6 +186,7 @@ impl<'a> Frame<'a> {
 struct Builder {
     share: bool,
     host_flag: bool,
+    span_latch: Option<(usize, usize)>,
     rank: usize,
     instructions: Vec<Instruction>,
     constants: Vec<f64>,
@@ -430,6 +433,40 @@ impl Builder {
         }
         Ok(())
     }
+    // A proven disjoint helper returns (tid, tid+1, 1) on the device.
+    // Only the final loop test is redundant. Retain the original entry
+    // checks, increment, continue and exit paths. Compact floating
+    // packets only if the entire old device path fit in one quantum.
+    fn single_item_program(&self, original: usize, window: u32, constants: &str) -> Result<String> {
+        let Some((edge, test)) = self.span_latch else {
+            return Ok(String::new());
+        };
+        if self.instructions.len() + test > execution_ir::QUANTUM as usize
+            || !self
+                .instructions
+                .iter()
+                .any(|ins| execution_ir::floating_atomic(ins.code as u32))
+        {
+            return Ok(String::new());
+        }
+        let mut device_code = self.instructions.clone();
+        device_code[edge].dest = (edge + 1) as u32;
+        if device_code.iter().enumerate().any(|(pc, ins)| {
+            matches!(ins.code, Code::JUMP | Code::BRANCH_ZERO) && ins.dest as usize <= pc
+        }) {
+            return Ok(String::new());
+        }
+        let (code, registers, _) = execution_ir::specialize(
+            &device_code,
+            self.next.max(1),
+            &self.constants,
+            &self.storage,
+        )?;
+        if registers > window || code.len() >= original {
+            return Ok(String::new());
+        }
+        Ok(format!("static SINGLE_ITEM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window});\nlet program=if device.target()==gpu_execution::Target::Cpu{{&PROGRAM}}else{{&SINGLE_ITEM}};\n"))
+    }
     fn render(&self, name: &str, args: &mut [Argument]) -> Result<String> {
         self.limit()?;
         let (code, registers, window) = execution_ir::specialize(
@@ -538,8 +575,12 @@ impl Builder {
             }
         }
         let (cpu, attach) = cpu::render(&code, registers);
+        let mut select = self.single_item_program(code.len(), window, &constants)?;
+        if select.is_empty() {
+            select.push_str("let program=&PROGRAM;\n");
+        }
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\nPROGRAM.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
+        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases)\n}}\n"))
     }
 }
 pub(super) fn compile<'a>(
@@ -574,6 +615,7 @@ fn lower<'a>(
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
     if let Some(span) = compiler.span(symbols::without_doc(&f.body)) {
         scope.span = Some(span.call);
+        scope.span_loop = Some(span.range);
     }
     let mut parameters = vec![];
     for formal in &f.args.args {

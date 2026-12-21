@@ -7,6 +7,7 @@ use ast::Operator;
 
 pub(super) struct Span<'b> {
     pub call: &'b ast::ExprCall,
+    pub range: &'b ast::StmtFor,
     pub prefix: &'b [Stmt],
     pub body: &'b [Stmt],
     pub thread: &'b str,
@@ -241,6 +242,7 @@ impl Compiler<'_> {
         }
         Some(Span {
             call: s,
+            range: loop_,
             prefix,
             body: &loop_.body,
             thread,

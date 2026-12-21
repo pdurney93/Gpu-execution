@@ -154,12 +154,13 @@ def chunk_bounds(t:int, n:int, selected:wp.array(dtype=wp.int32)):
     return wp.vec3i(t,t+1,1)
 
 @wp.kernel
-def owner_by_chunk(output:wp.array(dtype=wp.int32),selected:wp.array(dtype=wp.int32)):
+def owner_by_chunk(output:wp.array(dtype=wp.int32),selected:wp.array(dtype=wp.int32),total:wp.array(dtype=wp.float64)):
     span=chunk_bounds(wp.tid(),output.shape[0],selected)
     for j in range(span[0],span[1],span[2]):
         index=j
         if selected.shape[0]>0:
             index=selected[j]
+        wp.atomic_add(total,0,wp.float64(index+1))
         output[index]=wp.tid()
 
 @wp.func_native("""
@@ -964,16 +965,20 @@ for indices in ([],[6,1,4,2,0]):
     selected=wp.array(indices,dtype=wp.int32)
     count=len(indices) or 7
     width=3 if wp.get_device().is_cpu else 1
-    wp.launch(owner_by_chunk,(count+width-1)//width,inputs=[owners,selected])
+    total=wp.array([1.],dtype=wp.float64)
+    wp.launch(owner_by_chunk,(count+width-1)//width,inputs=[owners,selected,total])
+    expected_sum=1.+sum(i+1 for i in (indices or range(7)))
+    np.testing.assert_array_equal(total.numpy(),[expected_sum])
     expected=np.full(7,-1)
     expected[indices or list(range(7))]=np.arange(count)//width
     np.testing.assert_array_equal(owners.numpy(),expected)
     try:
-        wp.launch(owner_by_chunk,1,inputs=[owners,wp.array([7],dtype=wp.int32)])
+        wp.launch(owner_by_chunk,1,inputs=[owners,wp.array([7],dtype=wp.int32),total])
         raise AssertionError("batch accepted an invalid output index")
     except (ValueError,RuntimeError):
         pass
     np.testing.assert_array_equal(owners.numpy(),expected)
+    np.testing.assert_array_equal(total.numpy(),[expected_sum])
 assert switched_count.execution_mode=="standard"
 out = wp.zeros(37,dtype=int)
 counter = wp.array([5],dtype=int)
