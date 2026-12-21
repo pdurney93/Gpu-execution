@@ -24,6 +24,8 @@ impl Case {
         use Family::*;
         let (rank, shape) = match family {
             SumTail | PairTail => (1, [1, 1, 127]),
+            // Keep the six register rows inside one 32 MiB window.
+            Checked if scale == 2 => (1, [1, 1, 524_287]),
             _ if scale == 4 => (
                 1,
                 [
@@ -78,6 +80,7 @@ impl Case {
             Matvec => (5, 1, 4),
             Nonlinear => (2, 0, 0), // data-dependent
             Iterative => (3, 0, 2),
+            Checked => (3, 0, 3),
             Atomic => (3, 1, 1),
             Reduction | SumTail => (1, 0, 1),
             PairTail => (2, 0, 2),
@@ -120,12 +123,20 @@ impl Case {
             4
         };
         let bytes = self.count as u64 * width;
-        bytes <= hardware.max_allocation_bytes
+        let largest = if self.key.family == Family::Checked {
+            6 * bytes
+        } else {
+            bytes
+        };
+        largest <= hardware.max_allocation_bytes
             && hardware
                 .device_local_heap_bytes
                 .is_none_or(|limit| bytes <= limit / 16)
     }
     pub fn create(self, d: &Device) -> Result<Box<dyn Sample>> {
+        if self.key.family == Family::Checked {
+            return Ok(Box::new(CheckedFields::new(d, self.count)?));
+        }
         if self.key.family == Family::Readback {
             return match self.key.precision {
                 Precision::F32 => Ok(Box::new(ScalarReads::new(d, -7.5f32, Precision::F32)?)),
@@ -150,6 +161,74 @@ impl Case {
 }
 
 use super::Trial as Sample;
+
+// Use the actual checked evaluator, including input snapshots, branch
+// divergence, ownership checks, staged publication and completion reads.
+// A reversed gather has a non-divisible tail and an odd midpoint.
+struct CheckedFields {
+    input: Buffer<f64>,
+    output: Buffer<f64>,
+}
+
+impl CheckedFields {
+    fn new(d: &Device, n: usize) -> Result<Self> {
+        let mut values = Vec::with_capacity(n);
+        for i in 0..n {
+            values.push(f64::from(input(i)) + 1.0 / 4_294_967_296.);
+        }
+        Ok(Self {
+            input: d.upload(&values)?,
+            output: d.zeros(n)?,
+        })
+    }
+}
+impl Sample for CheckedFields {
+    fn clear(&mut self) -> Result<()> {
+        self.output.fill(f64::NAN)
+    }
+    fn run(&mut self, d: &Device) -> Result<()> {
+        use crate::checked::{op::*, Binding, Program};
+        // x[i] + 0.5 * abs(x[n-1-i] - x[i]), with distinct control paths.
+        const CODE: &[[u32; execution_ir::WORDS]] = &[
+            [TID, 0, 0, 0],
+            [SIZE, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [I_SUB, 1, 1, 2],
+            [I_SUB, 1, 1, 0],
+            [LOAD, 2, 0, 1],
+            [LOAD, 3, 0, 0],
+            [GT, 4, 2, 3],
+            [BRANCH_ZERO, 11, 4, 0],
+            [SUB, 2, 2, 3],
+            [JUMP, 12, 0, 0],
+            [SUB, 2, 3, 2],
+            [LITERAL, 4, 1, 0],
+            [MUL, 2, 2, 4],
+            [ADD, 2, 3, 2],
+            [STORE, 2, 1, 0],
+            [END, 0, 0, 0],
+        ];
+        static PROGRAM: Program<'static> = Program::new(5, CODE.as_flattened(), &[1., 0.5]);
+        PROGRAM.execute(
+            d,
+            self.input.len(),
+            &mut [
+                Binding::Input(&self.input, 1, 1),
+                Binding::Update(&mut self.output, 1, 1),
+            ],
+        )
+    }
+    fn bits(&self) -> Result<Vec<u64>> {
+        let mut bits = Vec::with_capacity(self.output.len());
+        for value in self.output.read()? {
+            if !value.is_finite() {
+                return Err("nonfinite checked result".into());
+            }
+            bits.push(value.to_bits());
+        }
+        Ok(bits)
+    }
+}
 
 struct ScalarReads<T: crate::Element> {
     flag: Buffer<i32>,
@@ -380,7 +459,7 @@ macro_rules! fields {
                     let x = &self.x;
                     let out = &mut self.out;
                     match self.spec.key.family {
-                        Graph | Readback => Err("unexpected array workload".into()),
+                        Graph | Readback | Checked => Err("unexpected array workload".into()),
                         Elementwise => affine(d, n, x, out),
                         Stencil2d => plane(d, [h, w], x, out, w as i32),
                         Stencil3d => volume(d, self.spec.shape, x, out, h as i32, w as i32),

@@ -104,6 +104,12 @@ fn dispatch_bounded(
     limit: usize,
 ) -> Result<()> {
     crate::launch_size(&[n])?;
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    if device.1.is_some() {
+        return Err(
+            "checked execution requires a direct launch for ownership and completion checks".into(),
+        );
+    }
     // One-based worker IDs share the tag array with reduction kinds.
     // A window bounds register offsets, but owners span the entire launch.
     if n >= execution_ir::MAXIMUM as usize {
@@ -387,8 +393,7 @@ impl Job<'_> {
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     fn run_device(&mut self, extended: bool, packet_slots: usize) -> Result<()> {
-        use crate::{accelerator::count, LANES};
-        use cubecl::prelude::CubeDim;
+        use crate::tuning::{Family, Kernel, Precision};
         let device = self.device;
         let gpu = device.accelerator().ok_or("expected accelerator")?;
         let table = device.resident(self.table)?;
@@ -397,6 +402,21 @@ impl Job<'_> {
         let capacity = self.active;
         for first in (0..self.total).step_by(capacity) {
             self.active = capacity.min(self.total - first);
+            // Only the physical workgroup changes. The checked evaluator
+            // has one worker per lane and uses FP64 registers for all
+            // storage types. Re-plan for a short final window, never for
+            // each tick. All programs share this evaluator family.
+            let launch = device.plan_launch(
+                self.active,
+                &[self.active],
+                Kernel {
+                    id: 0,
+                    family: Family::Checked,
+                    precision: Precision::F64,
+                    multiple: false,
+                    tiled: false,
+                },
+            )?;
             // A short final window may have an unaligned packet base.
             // Keep a parallel fill there and for wide register files.
             let clear_len = if self.active == capacity && self.registers.len() / capacity <= 128 {
@@ -425,8 +445,8 @@ impl Job<'_> {
                 for part in 0..steps {
                     machine::tick::launch(
                         &gpu.client,
-                        count(self.active),
-                        CubeDim::new_1d(LANES),
+                        launch.count.clone(),
+                        launch.dim,
                         code.arg(),
                         table.arg(),
                         self.input.arg(),

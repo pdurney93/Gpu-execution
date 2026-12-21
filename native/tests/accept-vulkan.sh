@@ -184,7 +184,7 @@ if $models; then
         | tee "$out/solve-times.tsv"
     if $calibrate; then
         jq -e --arg id "$device" --slurpfile profile "$out/profile.json" '
-            [.[] | select(.method == $id and (.case | test("^(confined-pcg-|canterbury-|nmpfa-steady-)")))] | length > 0 and all(.[];
+            [.[] | select(.method == $id and (.case | test("^(confined-pcg-|canterbury-|nmpfa-steady-|hancock-channel-)")))] | length > 0 and all(.[];
                 .tuning.enabled and .tuning.cache == "loaded" and
                 .tuning.runtime == $profile[0].profile.hardware.runtime and
                 .tuning.choices == ($profile[0].profile.choices | length))

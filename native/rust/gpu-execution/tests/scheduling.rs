@@ -335,3 +335,77 @@ fn paired_scalar_reads_preserve_values_and_reduce_fences() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires explicit Vulkan target"]
+fn checked_width_keeps_workers_packet_order_and_bounds() -> Result<()> {
+    use gpu_execution::checked::{op::*, Binding, Program};
+    let target = std::env::var("DW_TEST_DEVICE")
+        .map_err(|e| e.to_string())?
+        .parse()?;
+    let d = Device::open(target)?;
+    // Stay in the direct packet path so independently tuned grouping
+    // kernels cannot contribute to the adjusted launch count.
+    let n = 251;
+    let values: Vec<_> = [1.0e18f64, 1., -1.0e18, 1.25, -0.5]
+        .into_iter()
+        .cycle()
+        .take(n)
+        .collect();
+    let x = d.upload(&values)?;
+    let mut y = d.zeros::<f64>(n)?;
+    let mut sum = d.zeros::<f64>(1)?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [STORE, 1, 1, 0],
+        [LITERAL, 2, 0, 0],
+        [F_ATOMIC_ADD, 1, 2, 2],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let program = Program::new(3, &code, &[0.]);
+    let mut expected = None;
+    for (strategy, changed) in [
+        (Strategy::default(), false),
+        (Strategy::linear(64, 1), true),
+        (Strategy::linear(64, 2), false),
+        (Strategy::tile(8, 8, 1), false),
+    ] {
+        d.set_strategy(Some(strategy))?;
+        y.fill(f64::NAN)?;
+        sum.fill(0.)?;
+        let before = d.adjusted_launches();
+        program.execute(
+            &d,
+            n,
+            &mut [
+                Binding::Input(&x, 1, 1),
+                Binding::Update(&mut y, 1, 1),
+                Binding::Update(&mut sum, 1, 1),
+            ],
+        )?;
+        assert_eq!(d.adjusted_launches() - before, usize::from(changed));
+        assert_eq!(y.read()?, values);
+        let total = sum.read()?[0];
+        assert!(total.is_finite());
+        assert_eq!(*expected.get_or_insert(total.to_bits()), total.to_bits());
+    }
+    let condition = d.upload(&[0i32])?;
+    let (disabled, _) = d.indirect_branches(&condition, &[n])?;
+    y.fill(-1.)?;
+    let error = program
+        .execute(
+            &disabled,
+            n,
+            &mut [
+                Binding::Input(&x, 1, 1),
+                Binding::Update(&mut y, 1, 1),
+                Binding::Update(&mut sum, 1, 1),
+            ],
+        )
+        .unwrap_err();
+    assert!(error.contains("direct launch"));
+    assert_eq!(y.read()?, vec![-1.; n]);
+    Ok(())
+}

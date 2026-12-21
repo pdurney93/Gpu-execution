@@ -2898,3 +2898,24 @@ were close (14.97 and 14.91 s). At 100,000 cells Mesa used 1,201 versus
 CPU and software Vulkan passed the release checked tests, including a
 stale bank with two full windows and a three-lane tail. All seven
 restart outputs matched their earlier backend results bit for bit.
+
+### Tune checked dispatch width
+
+Replace the evaluator's fixed group size with the existing validated
+Vulkan planner. A disposable gather with a conditional and staged output
+uses the same checked evaluator. Select by active window size and keep
+one worker per lane. Reject incompatible profile geometry, item count
+and precision. Reject conditional device handles before staging because
+the prior fixed dispatch could execute an inactive branch. Hancock now
+reports its solve-specific launch policy.
+
+A dedicated llvmpipe calibration of 31 to 524,287 workers took 2.38 s.
+It retained 128 threads at all four sizes and reused all four entries
+on the next call. All benchmark outputs matched CPU exactly. Forcing
+64 threads changed the checked launch and kept cancellation-sensitive
+sums bitwise equal. Multi-item and tiled overrides retained the generic
+plan. A disabled indirect branch left its output unchanged.
+
+Discarded private expression reuse. It reduced instruction count but
+increased the million-cell solve from 6.96 to 8.09 s on Rust CPU and
+14.91 to 15.61 s on llvmpipe, with six more device waits.

@@ -55,6 +55,7 @@ impl Options {
                 PairTail,
                 Graph,
                 Readback,
+                Checked,
                 Iterative,
                 Stencil2d,
                 Matvec,
@@ -65,13 +66,18 @@ impl Options {
                 Irregular,
                 Atomic,
             ] {
+                // Checked dispatches are bounded worker windows, even
+                // for a larger logical launch.
+                if family == Checked && scale == 3 {
+                    continue;
+                }
                 if family == Readback && scale != 4 {
                     continue;
                 }
                 if scale == 4
                     && !matches!(
                         family,
-                        Elementwise | Iterative | Reduction | Graph | Readback
+                        Elementwise | Iterative | Reduction | Graph | Readback | Checked
                     )
                 {
                     continue;
@@ -95,6 +101,7 @@ impl Options {
                             | Stencil2d
                             | Graph
                             | Readback
+                            | Checked
                     )
                 {
                     continue;
@@ -109,6 +116,9 @@ impl Options {
                         continue;
                     }
                     if !hardware.fp64 && matches!(precision, Precision::F64 | Precision::Mixed) {
+                        continue;
+                    }
+                    if family == Checked && precision != Precision::F64 {
                         continue;
                     }
                     if family == Graph && precision != Precision::Integer {
@@ -203,7 +213,7 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     if min == max && min != 0 && min < 64 {
         set.push(Strategy::linear(min, 1));
     }
-    if key.family != Family::Atomic && key.size != Size::Tiny {
+    if !matches!(key.family, Family::Atomic | Family::Checked) && key.size != Size::Tiny {
         set.push(Strategy::linear(128, 2));
         if exhaustive {
             set.extend([Strategy::linear(64, 4), Strategy::linear(256, 2)]);

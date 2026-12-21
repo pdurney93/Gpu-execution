@@ -31,6 +31,7 @@ gpu-execution tune --device vulkan:0 --exhaustive --seconds 180
 gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size large
 gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
 gpu-execution tune --device vulkan:0 --family readback
+gpu-execution tune --device vulkan:0 --family checked --precision f64
 gpu-execution tune --device vulkan:0 --reset
 ```
 
@@ -54,6 +55,19 @@ across early exits. A separate candidate for scalar and paired sums
 combines the final two passes when 33 to 128 inputs remain, preserving
 the 32-way addition order. Indirect launches keep their prepared grids.
 Checked programs keep their validation and instruction schedules.
+
+The `checked` family calibrates the shared FP64 evaluator using a
+reversed gather, conditional arithmetic and staged stores. It measures
+31, 10,003, 100,003 and 524,287 workers. The last size keeps the sample
+inside one register window. Larger launches choose a width per active
+window, including the final partial window. Only linear workgroups with
+one item per lane are eligible. Worker IDs, packet membership and
+reduction order stay fixed. A checked window counts as one plan even
+when it resumes across multiple dispatches. A conditional indirect
+device handle is rejected before staging because checked completion
+requires a direct launch. The Python tuning interface accepts
+`family="checked"` with `precision="f64"` for the evaluator, including
+programs that convert narrower input storage.
 
 Candidate runs include synchronization. The Rust reference and generic
 path must agree. A candidate must reproduce all observed finite results

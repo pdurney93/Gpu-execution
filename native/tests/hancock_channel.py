@@ -12,7 +12,7 @@ import numpy as np
 import warp as wp
 from validation.hancock_channel import channel
 
-from host_timing import Measurement
+from host_timing import Measurement, launch_policy
 
 
 def run(device, label):
@@ -51,6 +51,7 @@ def run(device, label):
     warm = solver.run_device_loop(duration=1., use_cuda_graph=False)
     restore()
     ready = time.perf_counter()
+    policy = launch_policy(wp, device)
     if converted:
         wp.start_kernel_trace(device)
     try:
@@ -63,6 +64,9 @@ def run(device, label):
     finally:
         trace = wp.stop_kernel_trace() if converted else []
     end = time.perf_counter()
+    if policy:
+        adjusted = launch_policy(wp, device)["adjusted_launches"]
+        policy["adjusted_launches"] = adjusted - policy["adjusted_launches"]
     water = solver.cumulative_accounting()
     fields = dict(state=solver.get_conservative_state().copy(), peak=solver.get_max_water_depth(),
                   infiltration=solver.cumulative_infiltration_m(),
@@ -71,7 +75,7 @@ def run(device, label):
     fields.update(solver.get_cumulative_face_volumes())
     errors = {}
     run_info = dict(layout="dense", solve_timing=timing, duration_s=3., steps=stats["steps"],
-                    rejected=int(stats["rejected_cfl_trials"]), counters=counts,
+                    rejected=int(stats["rejected_cfl_trials"]), counters=counts, tuning=policy,
                     compilation_s=stats["compilation_seconds"],
                     graph_capture_s=stats["graph_capture_seconds"])
     report = dict(device=device, scenario=scenario, level="model", trace=trace,

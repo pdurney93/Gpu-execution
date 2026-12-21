@@ -34,6 +34,7 @@ pub enum Family {
     Irregular,
     Sparse,
     GatherScatter,
+    Checked,
     Atomic,
     Reduction,
     SumTail,
