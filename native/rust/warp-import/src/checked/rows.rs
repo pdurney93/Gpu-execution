@@ -11,6 +11,28 @@ use super::{cpu, structured::Flow, Argument};
 use execution_ir::{op::*, Access, Layout, HEADER, QUANTUM, WORDS};
 use std::fmt::Write;
 
+// A read-only view can coincide with one writable owner. Route such
+// reads through the owner's journal and tags, never a second borrow.
+// Bound the number of match arms to keep generated modules compact.
+fn shared_owners(input: &Argument, args: &[Argument]) -> Vec<usize> {
+    let mut choices = Vec::new();
+    if input.array && !input.writable && input.ty == "f64" {
+        for (i, writer) in args.iter().enumerate() {
+            if writer.writable
+                && writer.ty == input.ty
+                && writer.rank == input.rank
+                && writer.width == input.width
+            {
+                choices.push(i);
+            }
+        }
+    }
+    if choices.len() > 4 {
+        choices.clear();
+    }
+    choices
+}
+
 fn step(
     body: &mut String,
     inst: [u32; WORDS],
@@ -43,6 +65,14 @@ fn step(
             let combine=match op{I_AND=>'&',I_OR=>'|',_=>'^'};
             writeln!(body,"if !(-2147483648.0..2147483648.0).contains(&{left}) || !(-2147483648.0..2147483648.0).contains(&{index}){{return 6;}}
                 {dst}=(({left} as i32){combine}({index} as i32)) as f64;")
+        }
+        LOAD if sparse && !shared_owners(args.get(a as usize)?,args).is_empty() => {
+            writeln!(body,"if !({index}>=0. && {index}<len{a} as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
+            writeln!(body,"{dst}=match shared{{").unwrap();
+            for target in shared_owners(&args[a as usize],args) {
+                writeln!(body,"({a},{target})=>match s{target}.read({index} as usize,owner){{Some(x)=>x,None=>return 4}},").unwrap();
+            }
+            writeln!(body,"_=>s{a}[{index} as usize],}};")
         }
         LOAD | STORE => {
             writeln!(body, "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
@@ -93,10 +123,10 @@ pub(super) fn render(
     } else {
         None
     };
-    let mut outputs = 0;
+    let mut output_count = 0;
     let mut reductions = 0;
     for entry in storage {
-        outputs += usize::from(entry.access == Access::Update);
+        output_count += usize::from(entry.access == Access::Update);
     }
     for inst in ops {
         reductions += usize::from(execution_ir::floating_atomic(inst[0]));
@@ -104,7 +134,7 @@ pub(super) fn render(
     // Limit compile cost to multi-output structured programs. Do not
     // replace the lower-overhead verifier for a single owned row.
     let sparse =
-        !grid_stride && outputs >= 2 && ops.len() >= 64 && reductions < execution_ir::PACKET;
+        !grid_stride && output_count >= 2 && ops.len() >= 64 && reductions < execution_ir::PACKET;
     if !sparse && (ops.len() > 1024 || range.is_none() && !(64..=512).contains(&ops.len())) {
         return None;
     }
@@ -113,6 +143,10 @@ pub(super) fn render(
     let mut publish = String::new();
     let mut limit = "0usize".to_owned();
     let mut guard = String::new();
+    let mut aliases = "aliases.is_empty()".to_owned();
+    let mut readers = String::new();
+    let mut outputs = String::new();
+    let mut prepare = String::new();
     let mut params = String::new();
     let mut values = String::new();
     let mut checks = String::new();
@@ -137,6 +171,11 @@ pub(super) fn render(
                 } =>
             {
                 dest = Some(slot);
+                writeln!(
+                    outputs,
+                    r#"let v_{id}=v_{id}.as_deref_mut().ok_or("missing checked output")?;"#
+                )
+                .unwrap();
                 if sparse || range.is_some() {
                     let (workspace, output) = if sparse {
                         ("SparseStorage", "SparseOutput<'_>")
@@ -174,6 +213,39 @@ pub(super) fn render(
                 "mut "
             }
             Access::Input => {
+                let owners = if sparse {
+                    shared_owners(arg, args)
+                } else {
+                    Vec::new()
+                };
+                if !owners.is_empty() {
+                    write!(guard, " && (v_{id}.is_some() || shared.0=={slot})").unwrap();
+                    writeln!(readers,"let (input{slot},shape{slot})=match (v_{id},shared){{
+                        (Some(x),_) => (x.host(),gpu_execution::checked::Array::describe(x,device,{rank},{width},n)?),").unwrap();
+                    writeln!(prepare, "let len{slot}=match shared{{").unwrap();
+                    for target in owners {
+                        write!(
+                            aliases,
+                            " || (shared==({slot},{target}) && v_{id}.is_none())"
+                        )
+                        .unwrap();
+                        writeln!(
+                            readers,
+                            "(None,({slot},{target}))=>(&[][..],shape{target}),"
+                        )
+                        .unwrap();
+                        writeln!(prepare, "({slot},{target})=>s{target}.len(),").unwrap();
+                    }
+                    writeln!(
+                        readers,
+                        r#"_=>return Err("inconsistent checked input alias".into()),}};"#
+                    )
+                    .unwrap();
+                    writeln!(prepare, "_=>s{slot}.len(),}};").unwrap();
+                    write!(values, "input{slot},shape{slot},").unwrap();
+                    write!(params, "s{slot}:&[f64],shape{slot}:[u32;{HEADER}],").unwrap();
+                    continue;
+                }
                 write!(guard, " && v_{id}.is_some()").unwrap();
                 writeln!(checks,"let input{slot}=v_{id}.unwrap();let shape{slot}=gpu_execution::checked::Array::describe(input{slot},device,{rank},{width},n)?;").unwrap();
                 write!(values, "input{slot}.host(),shape{slot},").unwrap();
@@ -189,6 +261,13 @@ pub(super) fn render(
         .unwrap();
     }
     let slot = dest?;
+    let shared = if readers.is_empty() {
+        ""
+    } else {
+        params.push_str("shared:(usize,usize),");
+        values.push_str("shared,");
+        "let shared = match aliases { [one] => *one, _ => (usize::MAX,usize::MAX) };"
+    };
     let mut body = String::new();
     let mut prelude = String::new();
     let route = if sparse {
@@ -238,10 +317,13 @@ pub(super) fn render(
         QUANTUM as usize / ops.len() - 1
     };
     let max = execution_ir::MAXIMUM;
-    Some(format!("
-    if device.target()==gpu_execution::Target::Cpu && aliases.is_empty() && n>0 && n<{max} {guard} {{
+    Some(format!(
+        "
+    {shared}
+    if device.target()==gpu_execution::Target::Cpu && ({aliases}) && n>0 && n<{max} {guard} {{
         #[allow(unreachable_code,unused_variables,unused_assignments,clippy::all)]
         fn compiled_rows(n:usize,{params})->i32 {{
+            {prepare}
             'workers: for worker in 0..n {{
                 {prelude}
                 let mut r=[0f64;{slots}];
@@ -250,12 +332,15 @@ pub(super) fn render(
             }}
             0
         }}
+        {outputs}
         {checks}
+        {readers}
         {stage}
         if compiled_rows(n,{values})==0 {{
             {publish}
             gpu_execution::checked::submitted_{route}(device);
             return Ok(());
         }}
-    }}\n"))
+    }}\n"
+    ))
 }

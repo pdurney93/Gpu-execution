@@ -711,10 +711,10 @@ impl Builder {
         } else {
             Default::default()
         };
-        let specialized = if fast_path.is_empty() && cpu_rows.is_empty() {
-            String::new()
+        let specialized = if fast_path.is_empty() {
+            cpu_rows
         } else {
-            format!("if aliases.is_empty(){{{unshared}{fast_path}{cpu_rows}}}\n")
+            format!("if aliases.is_empty(){{{unshared}{fast_path}}}\n{cpu_rows}")
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
         let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");

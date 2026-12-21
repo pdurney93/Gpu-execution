@@ -1071,6 +1071,25 @@ def verify_gather_balance():
         np.testing.assert_array_equal(outputs.numpy(),expected)
         np.testing.assert_array_equal(budget.numpy(),actual)
 
+    ids[-1]=0
+    inputs=[wp.array(ids.copy()),outputs,budget,outputs,1,-1]
+    wp.start_kernel_trace()
+    wp.launch(gather_balance,n,inputs=inputs)
+    row,=wp.stop_kernel_trace()
+    if row["backend"]=="cpu":
+        assert row["execution_path"]=="compiled_cpu_sparse",row
+    updated=expected+7.+.25*expected
+    np.testing.assert_array_equal(outputs.numpy(),updated)
+    saved=budget.numpy().copy()
+    inputs[-2]=2
+    try:
+        wp.launch(gather_balance,n,inputs=inputs)
+        raise AssertionError("read through another worker's alias accepted")
+    except ValueError:
+        pass
+    np.testing.assert_array_equal(outputs.numpy(),updated)
+    np.testing.assert_array_equal(budget.numpy(),saved)
+
 verify_gather_balance()
 
 def verify_shared_update():

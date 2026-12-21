@@ -3420,3 +3420,18 @@ process CPU, 560,980 dispatches, 168,744 syncs). All step counts and
 the water budget passed. **Strict field comparison failed** with
 maximum depth error 7.88e-14 m and momentum errors 1.29e-12 and
 1.13e-12. The original tolerance remains in force.
+
+### Read-only views of sparse writers
+
+Dispatch a layout-identical input view through the mutable owner's
+journal and ownership checks. No duplicate borrow or snapshot is
+needed. The extension tests cover legal and conflicting reads through
+the same view on CPU and software Vulkan. Multiple or incompatible
+aliases retain the full checked path.
+
+All 1,437 compact advance launches now use typed CPU code. The 900 s
+baseflow took 38.477 s wall, 32.535 process CPU, 5.941 scheduler wait
+and 3 timed allocations with peak tracked memory of 497,158,212 bytes.
+All three fields were bit identical to the Warp control. Advance used
+15.92 s and Riemann 11.36 s in the synchronized profile. The faster
+original Warp CPU control still took approximately 6.71 CPU seconds.
