@@ -88,7 +88,11 @@ impl Structured {
                 | I_ATOMIC_CAS
                 | I_ATOMIC_EXCH
                 | I_ATOMIC_MAX
-                | I_FETCH_INC => {}
+                | I_FETCH_INC
+                | RNG_INIT
+                | RNG_INIT_ONE
+                | RNG_STEP
+                | PRINT_I32 => {}
                 BRANCH_ZERO | JUMP => {
                     let dest = d as usize;
                     if dest > finish || dest == pc {

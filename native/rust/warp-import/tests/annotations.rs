@@ -196,3 +196,19 @@ fn checked_transform_point_uses_quaternion_and_translation_components() {
         report.findings[0].result
     );
 }
+
+#[test]
+fn checked_normalize_handles_float_vectors() {
+    let source = "@wp.kernel\ndef normalize_vectors(x: wp.array[wp.vec3f], y: wp.array[wp.vec3f]):\n    i = wp.tid()\n    y[i] = wp.normalize(x[i])\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    let translation = report.findings[0].result.as_ref().unwrap();
+    assert!(translation.rust.contains("norm"));
+}

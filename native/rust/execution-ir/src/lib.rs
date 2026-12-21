@@ -62,6 +62,9 @@ operations!(
     I_ATOMIC_CAS,
     I_ATOMIC_EXCH,
     PRINT_I32,
+    RNG_INIT,
+    RNG_STEP,
+    RNG_INIT_ONE,
     LANE_GET,
     LANE_SET,
     JUMP,
@@ -187,6 +190,9 @@ pub fn verify(
             LITERAL => d < registers && (a as usize) < literals,
             JUMP => (d as usize) < steps,
             PRINT_I32 => d < registers && a < 2,
+            RNG_INIT => d < registers && a < registers && b < registers,
+            RNG_INIT_ONE => d < registers && a < registers,
+            RNG_STEP => d < registers && b < registers,
             BRANCH_ZERO => (d as usize) < steps && a < registers,
             LANE_GET | LANE_SET => {
                 let count = a & 255;

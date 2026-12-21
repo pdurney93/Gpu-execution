@@ -129,6 +129,9 @@ fn operands(code: Code) -> [Operand; 3] {
     match code {
         END | JUMP => [Immediate, Immediate, Immediate],
         PRINT_I32 => [Read, Immediate, Immediate],
+        RNG_INIT => [Write, Read, Read],
+        RNG_INIT_ONE => [Write, Read, Immediate],
+        RNG_STEP => [ReadWrite, Immediate, Write],
         BRANCH_ZERO => [Immediate, Read, Immediate],
         TID | LITERAL | SIZE => [Write, Immediate, Immediate],
         BOUNDS => [Read, Immediate, Immediate],

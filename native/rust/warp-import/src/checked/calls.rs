@@ -436,6 +436,35 @@ impl Builder {
             self.emit(Code::PRINT_I32, value.base, format, 0);
             return Ok(Value::Void);
         }
+        if op == "rand_init" {
+            if !c.keywords.is_empty() || !(1..=2).contains(&c.args.len()) {
+                return Err("checked rand_init expects a seed and optional offset".into());
+            }
+            let seed = self.expr(s, &c.args[0])?.number()?.index()?;
+            let state = self.scalar("u32");
+            if c.args.len() == 2 {
+                let offset = self.expr(s, &c.args[1])?.number()?.index()?;
+                self.emit(Code::RNG_INIT, state.base, seed.base, offset.base);
+            } else {
+                self.emit(Code::RNG_INIT_ONE, state.base, seed.base, 0);
+            }
+            return Ok(Value::Number(state));
+        }
+        if op == "randf" {
+            let [expr] = c.args.as_slice() else {
+                return Err("checked randf expects one mutable random state".into());
+            };
+            if !c.keywords.is_empty() || ident(expr).is_none() {
+                return Err("checked randf expects a named random state".into());
+            }
+            let state = self.expr(s, expr)?.number()?;
+            if state.shape != Shape::scalar("u32") {
+                return Err("checked randf state must be uint32".into());
+            }
+            let value = self.scalar("f32");
+            self.emit(Code::RNG_STEP, state.base, 0, value.base);
+            return Ok(Value::Number(value));
+        }
         if op == "tile_load" {
             let [array] = c.args.as_slice() else {
                 return Err("checked tile_load expects one array".into());
@@ -714,6 +743,18 @@ impl Builder {
             ("length", [x]) => {
                 let square = self.vector_op("dot", *x, *x)?;
                 Ok(self.unary(Code::SQRT, square, x.shape.ty))
+            }
+            ("normalize", [x])
+                if x.shape.cols == 1 && x.shape.rows > 1 && matches!(x.shape.ty, "f32" | "f64") =>
+            {
+                let square = self.vector_op("dot", *x, *x)?;
+                let length = self.unary(Code::SQRT, square, x.shape.ty);
+                let output = self.alloc(x.shape);
+                for i in 0..x.shape.len() {
+                    let component = self.calc(Code::DIV, x.component(i), length)?;
+                    self.copy(output.component(i), component)?;
+                }
+                Ok(output)
             }
             ("length_sq", [x]) => self.vector_op("dot", *x, *x),
             ("dot" | "outer" | "cross", [x, y]) => self.vector_op(op, *x, *y),

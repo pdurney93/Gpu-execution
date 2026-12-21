@@ -203,6 +203,13 @@ fn merge(partials: &[f64], tags: &[i32], staged: &mut [f64], count: u32, base: u
 }
 
 #[cube]
+fn pcg(state: u32) -> u32 {
+    let b = state * 747796405u32 + 2891336453u32;
+    let c = ((b >> ((b >> 28u32) + 4u32)) ^ b) * 277803737u32;
+    (c >> 22u32) ^ c
+}
+
+#[cube]
 fn contribute(
     tags: &mut [Atomic<i32>],
     partials: &mut [f64],
@@ -371,6 +378,17 @@ fn block(
             r[d] = (owner - 1i32) as f64;
         } else if comptime!(op == LITERAL) {
             r[d] = input[a];
+        } else if comptime!(op == RNG_INIT) {
+            let seed = r[a] as i32 as u32;
+            let offset = r[b] as i32 as u32;
+            let state = seed + pcg(offset);
+            r[d] = pcg(state) as f64;
+        } else if comptime!(op == RNG_INIT_ONE) {
+            r[d] = pcg(r[a] as i32 as u32) as f64;
+        } else if comptime!(op == RNG_STEP) {
+            let state = pcg(r[d] as u32);
+            r[d] = state as f64;
+            r[b] = (state >> 8) as f64 / 16777216.0f64;
         } else if comptime!(op == PRINT_I32) {
             // Device printf is outside this checked shader's portable ABI.
         } else if comptime!(op == BRANCH_ZERO) {

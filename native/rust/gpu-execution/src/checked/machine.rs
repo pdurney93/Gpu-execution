@@ -351,6 +351,17 @@ macro_rules! evaluator {
                     regs[target] = fetch(input, 0usize, a);
                 } else if inst == op::PRINT_I32 {
                     print_i32(a as u32, regs[target]);
+                } else if inst == op::RNG_INIT {
+                    let seed = regs[lane + (a + 1usize) * count] as i32 as u32;
+                    let offset = regs[lane + (b + 1usize) * count] as i32 as u32;
+                    regs[target] = pcg_init(seed, offset) as f64;
+                } else if inst == op::RNG_INIT_ONE {
+                    let seed = regs[lane + (a + 1usize) * count] as i32 as u32;
+                    regs[target] = pcg(seed) as f64;
+                } else if inst == op::RNG_STEP {
+                    let next = pcg(regs[target] as u32);
+                    regs[target] = next as f64;
+                    regs[lane + (b + 1usize) * count] = ((next >> 8) as f64) / 16777216.0f64;
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
                     let index = regs[lane + (b + 1usize) * count];
                     let width = a % 256usize;
@@ -532,6 +543,14 @@ pub(super) mod cpu {
             _ => unreachable!(),
         }
     }
+    pub(in crate::checked) fn pcg(state: u32) -> u32 {
+        let b = state.wrapping_mul(747796405).wrapping_add(2891336453);
+        let c = ((b >> ((b >> 28) + 4)) ^ b).wrapping_mul(277803737);
+        (c >> 22) ^ c
+    }
+    pub(in crate::checked) fn pcg_init(seed: u32, offset: u32) -> u32 {
+        pcg(seed.wrapping_add(pcg(offset)))
+    }
 
     trait Fetch {
         fn fetch_max(&mut self, value: i32) -> i32;
@@ -584,6 +603,16 @@ pub(super) mod gpu {
     }
     #[cube]
     fn print_i32(_format: u32, _value: f64) {}
+    #[cube]
+    fn pcg(state: u32) -> u32 {
+        let b = state * 747796405u32 + 2891336453u32;
+        let c = ((b >> ((b >> 28u32) + 4u32)) ^ b) * 277803737u32;
+        (c >> 22u32) ^ c
+    }
+    #[cube]
+    fn pcg_init(seed: u32, offset: u32) -> u32 {
+        pcg(seed + pcg(offset))
+    }
     #[cube]
     fn fetch(input: &[f64], offset: usize, index: usize) -> f64 {
         input[offset + index]

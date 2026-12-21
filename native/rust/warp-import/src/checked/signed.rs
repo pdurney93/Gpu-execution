@@ -55,6 +55,11 @@ impl Signed {
     fn transfer(self, inst: Inst, constants: &[f64], inputs: &[bool]) -> Self {
         let [op, d, a, _] = inst;
         let mut out = self;
+        if op == RNG_STEP {
+            out.set(d, false);
+            out.set(inst[3], false);
+            return out;
+        }
         match op {
             BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD | I_ATOMIC_CAS
             | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP

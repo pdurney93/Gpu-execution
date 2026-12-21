@@ -361,7 +361,7 @@ impl Builder {
     fn parameter<'a>(&mut self, arg: &mut Argument) -> Result<Value<'a>> {
         if !matches!(
             arg.ty,
-            "f32" | "f64" | "i32" | "u8" | "u16" | "i16" | "u32" | "bool" | "i64"
+            "f32" | "f64" | "i32" | "u8" | "u16" | "i16" | "u32" | "u64" | "bool" | "i64"
         ) || arg.array && arg.ty == "bool"
             || !arg.array && arg.ty == "i64"
         {

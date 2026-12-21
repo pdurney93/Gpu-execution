@@ -1052,9 +1052,54 @@ fn integer_atomic_exchange(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn pcg_reference(state: u32) -> u32 {
+    let b = state.wrapping_mul(747_796_405).wrapping_add(2_891_336_453);
+    let c = ((b >> ((b >> 28) + 4)) ^ b).wrapping_mul(277_803_737);
+    (c >> 22) ^ c
+}
+
+fn warp_random_state_and_value(d: &Device) -> Result<()> {
+    let mut output = d.upload(&[0.0f32; 2])?;
+    let code = [
+        [LITERAL, 0, 0, 0],
+        [LITERAL, 1, 1, 0],
+        [RNG_INIT, 2, 0, 1],
+        [RNG_STEP, 2, 0, 3],
+        [LITERAL, 4, 2, 0],
+        [STORE, 3, 0, 4],
+        [RNG_INIT_ONE, 5, 0, 0],
+        [RNG_STEP, 5, 0, 6],
+        [LITERAL, 7, 3, 0],
+        [STORE, 6, 0, 7],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    execute(
+        d,
+        1,
+        8,
+        &code,
+        &[-42., 19., 0., 1.],
+        &mut [Binding::Update(&mut output, 1, 1)],
+    )?;
+    let state = pcg_reference((-42i32 as u32).wrapping_add(pcg_reference(19)));
+    let next = pcg_reference(state);
+    let single = pcg_reference(-42i32 as u32);
+    let single_next = pcg_reference(single);
+    assert_eq!(
+        output.read()?,
+        [
+            ((next >> 8) as f32) / 16_777_216.0,
+            ((single_next >> 8) as f32) / 16_777_216.0,
+        ]
+    );
+    Ok(())
+}
+
 #[test]
 fn cpu() -> Result<()> {
     integer_atomic_exchange(&Device::cpu())?;
+    warp_random_state_and_value(&Device::cpu())?;
     exercise(&Device::cpu())
 }
 #[test]
