@@ -946,6 +946,24 @@ impl Compiler<'_> {
                             Ok((format!("::gpu_execution::noise::rand_init({seed})"), "u32"))
                         }
                     }
+                    (Some(op @ ("randf" | "randn")), [state]) => {
+                        let id = ident(state).ok_or("expected a local random state")?;
+                        if self.depth != 0
+                            || self.pure
+                            || self.params.contains(id)
+                            || self.locals.get(id) != Some(&"u32")
+                            || !self.random_draws.insert(c.range.start().into())
+                        {
+                            return Err("random draws require a mutable local uint32 state and single evaluation".into());
+                        }
+                        let step = format!("v_{id}=::gpu_execution::noise::pcg(v_{id});");
+                        let code = if op == "randn" {
+                            format!("{{{step}let first_bits=v_{id};{step}::gpu_execution::noise::normal(first_bits,v_{id})}}")
+                        } else {
+                            format!("{{{step}::gpu_execution::noise::uniform(v_{id})}}")
+                        };
+                        Ok((code, "f32"))
+                    }
                     (Some("noise"), [state, position]) => {
                         let (state, ty) = self.expr(state)?;
                         if ty != "u32" {

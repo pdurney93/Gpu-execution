@@ -21,7 +21,7 @@ macro_rules! noise_functions {
     ($attribute:meta) => {
         // PCG hash from Jarzynski and Olano, JCGT 9(3), 2020.
         #[$attribute]
-        fn pcg(state: u32) -> u32 {
+        pub fn pcg(state: u32) -> u32 {
             let b = add(mul(state, 747796405u32), 2891336453u32);
             let c = mul((b >> ((b >> 28u32) + 4u32)) ^ b, 277803737u32);
             (c >> 22u32) ^ c
@@ -38,14 +38,32 @@ macro_rules! noise_functions {
         }
 
         #[$attribute]
-        fn uniform(bits: u32) -> f32 {
+        pub fn uniform(bits: u32) -> f32 {
             ((bits >> 8u32) as f32) * (1.0f32 / 16777216.0f32)
+        }
+
+        #[$attribute]
+        pub fn normal(first: u32, second: u32) -> f32 {
+            let radius = (-2.0f32 * (uniform(first) + 5.96e-8f32).ln()).sqrt();
+            radius * (6.2831855f32 * uniform(second)).cos()
         }
 
         #[$attribute]
         fn interpolate(a: f32, b: f32, t: f32) -> f32 {
             let weight = t * t * t * (t * (t * 6.0f32 - 15.0f32) + 10.0f32);
             (b - a) * weight + a
+        }
+
+        #[$attribute]
+        // Preserve the two's-complement index of negative lattice cells.
+        // A shader may fold a float -> i32 -> u32 cast into float -> u32.
+        fn cell(x: f32) -> u32 {
+            let floor = x.floor();
+            let mut index = floor.abs() as u32;
+            if floor < 0.0f32 {
+                index = add(index ^ 0xffffffffu32, 1u32);
+            }
+            index
         }
 
         #[$attribute]
@@ -56,7 +74,7 @@ macro_rules! noise_functions {
 
         #[$attribute]
         pub fn noise1(seed: u32, x: f32) -> f32 {
-            let ix = x.floor() as i32 as u32;
+            let ix = cell(x);
             let dx = x - x.floor();
             let left = dx * gradient1(seed, ix);
             let right = (dx - 1.0f32) * gradient1(seed, add(ix, 1u32));
@@ -80,8 +98,8 @@ macro_rules! noise_functions {
 
         #[$attribute]
         pub fn noise2(seed: u32, x: f32, y: f32) -> f32 {
-            let ix = x.floor() as i32 as u32;
-            let iy = y.floor() as i32 as u32;
+            let ix = cell(x);
+            let iy = cell(y);
             let dx = x - x.floor();
             let dy = y - y.floor();
             let next_x = add(ix, 1u32);
@@ -129,4 +147,19 @@ pub mod noise1 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod noise2 {
     pub use super::expanded::noise2::*;
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod pcg {
+    pub use super::expanded::pcg::*;
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod uniform {
+    pub use super::expanded::uniform::*;
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod normal {
+    pub use super::expanded::normal::*;
 }

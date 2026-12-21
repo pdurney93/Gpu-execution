@@ -688,6 +688,8 @@ struct Compiler<'a> {
     symbols: Option<&'a Symbols<'a>>,
     depth: u8,
     pure: bool,
+    // A component projection must never duplicate a state mutation.
+    random_draws: HashSet<usize>,
     tail_call: bool,
     local_return: bool,
     return_value: Option<Ty>,

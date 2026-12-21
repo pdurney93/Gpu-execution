@@ -18,9 +18,34 @@ def samples(seeds: wp.array[int], first: wp.array[wp.uint32], second: wp.array[w
 "#
 );
 
+warp_source!(
+    draws,
+    r#"
+import warp as wp
+@wp.kernel
+def draws(x: wp.array[float], y: wp.array[float], bits: wp.array[wp.uint32]):
+    i = wp.tid()
+    state = wp.rand_init(123, i)
+    x[i] = wp.randn(state)
+    y[i] = wp.randf(state)
+    bits[i] = state
+"#
+);
+
 // Reference values from the same kernel on Warp 1.17.0 CPU. These
 // exercise signed-coordinate flooring and wrapping seed arithmetic.
 fn check(device: Device) -> Result<()> {
+    let mut normals = device.empty(4)?;
+    let mut uniforms = device.empty(4)?;
+    let mut states = device.empty(4)?;
+    draws(&device, 4, &mut normals, &mut uniforms, &mut states)?;
+    let bits = [3525389899u32, 2560593850, 1234380124, 235441979];
+    assert_eq!(states.read()?, bits);
+    assert_eq!(uniforms.read()?, bits.map(|v| (v >> 8) as f32 / 16777216.0));
+    let expected = [-0.5519573, -0.08470274, -0.9232742, 1.4706253];
+    for (actual, value) in normals.read()?.into_iter().zip(expected) {
+        assert!((actual - value).abs() < 1e-6);
+    }
     let values = [0, 1, -1, i32::MIN, i32::MAX, 42];
     let n = values.len();
     let seeds = device.upload(&values)?;
