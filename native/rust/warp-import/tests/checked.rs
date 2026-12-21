@@ -1698,7 +1698,11 @@ for indices in ([],[6,1,4,2,0]):
     count=len(indices) or 7
     width=3 if wp.get_device().is_cpu else 1
     total=wp.array([1.],dtype=wp.float64)
+    wp.start_kernel_trace()
     wp.launch(owner_by_chunk,(count+width-1)//width,inputs=[owners,selected,total])
+    batch,=wp.stop_kernel_trace()
+    if batch["backend"]=="cpu":
+        assert batch["execution_path"]=="compiled_cpu_sparse",batch
     expected_sum=1.+sum(i+1 for i in (indices or range(7)))
     np.testing.assert_array_equal(total.numpy(),[expected_sum])
     expected=np.full(7,-1)

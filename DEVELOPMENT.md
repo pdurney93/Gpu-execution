@@ -3502,3 +3502,20 @@ The isolated first step regressed from 2.48 to 3.03 s. The two full
 mixed runs failed the same 3,798 field comparisons and had the same
 maximum errors. The explicit FP64 control passed. Leave widening
 opt-in pending wider numerical and physical qualification.
+
+### Batched CPU execution
+
+Compile verified host batches with the hidden CPU predicate, keep
+partial tails and respect the original worker order. Admit unit-stride
+queues with multiple reduction packets when every pass is bounded,
+excluding jumps around the progress check. The CPU compatibility
+regression verifies both the selected route and rollback.
+
+On the million-cell FP64 channel, compiling the remaining bounded
+queues changed hybrid wall / CPU / runnable wait from 4.523 / 3.681 /
+0.842 s to 1.606 / 1.575 / 0.032 s. Tiles changed from 3.673 / 2.894 /
+0.779 to 2.782 / 2.644 / 0.138 s. The subsequent host-batch change
+passed all nine explicit FP64 default regimes. Localized rainfall
+changed from 28.597 / 26.798 / 1.799 to 12.799 / 12.585 / 0.214 s,
+connected floodplain from 3.985 / 3.954 / 0.031 to 2.089 / 2.058 /
+0.031 s. These are individual runs with different scheduler waits.

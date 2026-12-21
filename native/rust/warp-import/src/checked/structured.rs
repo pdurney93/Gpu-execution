@@ -100,7 +100,9 @@ impl Flow {
         let [(head, end)] = self.loops.as_slice() else {
             return None;
         };
-        if *end + 1 != ops.len() {
+        // A jump directly to the header could bypass the runtime
+        // bounds guard emitted immediately before the loop.
+        if *end + 1 != ops.len() || self.labels.contains_key(head) {
             return None;
         }
         let grid = execution_ir::Grid::recognize(ops)?;

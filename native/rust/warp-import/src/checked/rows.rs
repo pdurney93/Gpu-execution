@@ -49,6 +49,9 @@ fn step(
         LITERAL => writeln!(body, "{dst}=f64::from_bits({});", constants.get(a as usize)?.to_bits()),
         SIZE => writeln!(body, "{dst}=shape{a}[{}] as f64;", 4 + b),
         BOUNDS => writeln!(body, "if !({dst}>=0. && {dst}<shape{a}[{}] as f64 && {dst}=={dst}.floor()){{return 2;}}", 4 + b),
+        // A verified trailing scalar selects the host branch of a
+        // batched loop. Scalar bindings contain exactly one element.
+        LOAD if a as usize==args.len()=>writeln!(body,"if {index}!=0.0{{return 2;}} {dst}=1f64;"),
         LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
             writeln!(body,"if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             let ty=args.get(a as usize)?.ty;
@@ -122,18 +125,19 @@ pub(super) fn render(
     args: &[Argument],
     storage: &[Layout],
     grid_stride: bool,
+    host_batch: bool,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
     if ops.len() > QUANTUM as usize
         || registers > 96
-        || args.len() != storage.len()
+        || args.len() + usize::from(host_batch) != storage.len()
         || ops.last()?[0] != END
     {
         return None;
     }
     let flow = Flow::new(ops)?;
     execution_ir::verify(code, registers, constants.len(), storage).ok()?;
-    let range = if grid_stride {
+    let range = if grid_stride && !host_batch {
         flow.unit_range(ops)
     } else {
         None
@@ -150,7 +154,10 @@ pub(super) fn render(
     // replace the lower-overhead verifier for a single owned row.
     let sparse = output_count >= 2
         && ops.len() >= 64
-        && (!grid_stride || range.is_some() && (1..execution_ir::PACKET).contains(&reductions));
+        && (host_batch || !grid_stride || range.is_some() && reductions > 0);
+    if host_batch && !sparse {
+        return None;
+    }
     if !sparse && (!flow.has_loops() || registers > 64) {
         return None;
     }
@@ -166,6 +173,14 @@ pub(super) fn render(
     let mut readers = String::new();
     let mut outputs = String::new();
     let mut prepare = String::new();
+    if host_batch {
+        // The final hidden scalar is true only on the CPU. Preserve
+        // the original batch and the launch extent, including tails.
+        let flag = args.len();
+        if storage[flag].rank != 0 || storage[flag].access != Access::Input {
+            return None;
+        }
+    }
     let mut params = String::new();
     let mut values = String::new();
     let mut checks = String::new();
@@ -308,8 +323,10 @@ pub(super) fn render(
         // readers, even if this worker never writes the same element.
         if let Some((head, grid)) = range {
             if pc == head {
-                // The verified latch consumes one unit of fuel. Each pass
-                // fits into a quantum. The slow path handles other strides.
+                // Every pass costs at most one quantum of arithmetic
+                // plus a bounded number of reduction packets. The latch
+                // advances on every backedge, well before MAX_TICKS.
+                // Other strides retain the verified scheduler.
                 let (index, bound, stride) = (grid.index, grid.bound, grid.stride);
                 writeln!(body,"if !(r[{stride}]==1. && r[{index}]>=0. && r[{index}]==r[{index}].floor() &&
                     r[{index}]<=r[{bound}] && r[{bound}]==r[{bound}].floor() && r[{bound}]<=({limit}) as f64){{return 1;}}

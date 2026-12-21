@@ -662,7 +662,7 @@ impl Builder {
         }
         let mut params = String::new();
         let mut inputs = String::new();
-        let cpu_rows = if self.rank == 1 && selection.is_none() && !self.host_flag {
+        let cpu_rows = if self.rank == 1 && selection.is_none() {
             rows::render(
                 &code,
                 registers,
@@ -670,6 +670,7 @@ impl Builder {
                 args,
                 &self.storage,
                 grid_stride,
+                self.host_flag,
             )
             .unwrap_or_default()
         } else {
