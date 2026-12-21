@@ -1,0 +1,418 @@
+module,name,translation_id,execution_mode,specialization,precision,reported_launches,scenario_count,scenarios
+DARCY_WARP_PACKAGE.kernels_3d,restrict_blockavg_axes_3d_kernel,fnv1a64-46a6c775a0eac2eb,standard,fp64,fp64,276,1,sfr-extra
+DARCY_WARP_PACKAGE.kernels_3d,vertical_line_relaxation_7point_kernel,fnv1a64-62b23945987ecfa7,standard,fp64,mixed,10418,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.nonlinear.kernels,accepted_riv_flux_kernel,fnv1a64-288220d698bd32cb,standard,fixed,fp64,1,1,receipts-01
+DARCY_WARP_PACKAGE.nonlinear.kernels,add_stream_diagonal,fnv1a64-2966c3dda564521f,standard,fixed,fp64,1,1,receipts-14
+DARCY_WARP_PACKAGE.nonlinear.kernels,nl_exact_storage_kernel,fnv1a64-7b7b6b308e3dfd80,standard,fixed,fp64,18,4,receipts-01 | receipts-08 | receipts-09 | receipts-13
+DARCY_WARP_PACKAGE.nonlinear.kernels,nl_flow_transmissivity_kernel,fnv1a64-b3c02232ffd5a422,standard,fixed,fp64,21,7,receipts-01 | receipts-02 | receipts-03 | receipts-08 | receipts-09 | receipts-13 | receipts-14
+DARCY_WARP_PACKAGE.nonlinear.kernels,nl_jacobian_vector_kernel,fnv1a64-e33aca88ad118e33,standard,fixed,fp64,22,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.nonlinear.kernels,nl_picard_freeze_kernel,fnv1a64-ea1d608101b57bc2,standard,fixed,fp64,4992,7,receipts-01 | receipts-02 | receipts-03 | receipts-08 | receipts-09 | receipts-13 | receipts-14
+DARCY_WARP_PACKAGE.nonlinear.kernels,nl_residual_kernel,fnv1a64-775418ca7034b324,checked_parallel,fixed,fp64,5152,7,receipts-01 | receipts-02 | receipts-03 | receipts-08 | receipts-09 | receipts-13 | receipts-14
+DARCY_WARP_PACKAGE.nonlinear.kernels,stream_groundwater_budget,fnv1a64-e3f9606c69f0287f,checked_parallel,fixed,fp64,1,1,receipts-14
+DARCY_WARP_PACKAGE.physics.sfr2_eight_point,_allocate_infiltration,fnv1a64-c3ba8c9652e478cb,checked_parallel,fixed,fp64,1,1,sfr2-waves
+DARCY_WARP_PACKAGE.physics.sfr2_eight_point,_channel_perimeters,fnv1a64-fefd6fa569c7eb9e,checked_parallel,fixed,mixed,1,1,sfr2-waves
+DARCY_WARP_PACKAGE.physics.sfr2_wave_routing,_route_columns,fnv1a64-81c4dddce9585b76,checked_parallel,fixed,fp64,13,1,sfr2-waves
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_advance_channel,fnv1a64-501116dfce13eb23,standard,fixed,fp64,27,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_audit_connections,fnv1a64-dbc59dfa39c21a79,checked_parallel,fixed,fp64,56,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_audit_reaches,fnv1a64-31afffd6f68d52dd,checked_parallel,fixed,fp64,56,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_gather_heads,fnv1a64-8d78897bbef9b29d,standard,fixed,fp64,431,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_scatter_exchange,fnv1a64-7e0b41d16664fc1e,checked_parallel,fixed,fp64,319,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,_steady_group,fnv1a64-9fa32e87fa4019a0,checked_parallel,fixed,fp64,491,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,check_assembled_cell_exchange,fnv1a64-6d60c0c209d2d11e,standard,fixed,fp64,53,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,compare_reach_heads,fnv1a64-af9a3546b0aefc12,standard,fixed,fp64,61,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,sum_audited_cell_exchange,fnv1a64-a43b763944463faf,checked_parallel,fixed,fp64,55,3,receipts-14 | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_kernels,sum_exchange,fnv1a64-e6e3184233d09540,standard,fixed,fp64,61,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.physics.sfr_parallel,compose_weights,fnv1a64-7dd8ddfcdac2f88d,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.physics.sfr_parallel,correct_inlets,fnv1a64-1ef02fb6a312644b,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.physics.sfr_parallel,count_fallback,fnv1a64-652c5491d0456e69,standard,fixed,integer,3,1,cross_project
+DARCY_WARP_PACKAGE.physics.sfr_parallel,initial_chain_inlet,fnv1a64-b92d33d971930470,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.physics.sfr_parallel,upstream_sum,fnv1a64-f7c694548f4a0ecc,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.solvers.face_kernels_3d_f64,axpy_active_device_scalar_3d_kernel,fnv1a64-80923ed42513e9bb,standard,fixed,fp64,322,1,sfr-extra
+DARCY_WARP_PACKAGE.solvers.face_kernels_3d_f64,combine_partials_3d_f64_kernel,fnv1a64-126276929a726b0e,checked_parallel,fixed,fp64,535,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.face_kernels_3d_f64,dot_partials_3d_f64_kernel,fnv1a64-1e671dbd0d413280,standard,fixed,fp64,535,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.face_kernels_f64,combine_partials_kernel,fnv1a64-fe66da96a7bc4d39,checked_parallel,fixed,fp64,329,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_kernels_f64,combine_partials_max_kernel,fnv1a64-fe3a1563e2284bc3,checked_parallel,fixed,fp64,74,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_kernels_f64,dot_partials_f64_kernel,fnv1a64-ae7af33cfd34879c,checked_parallel,fp64,fp64,65,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_kernels_f64,face_jacobi_f64_kernel,fnv1a64-b23e21d62f9593a8,standard,fixed,mixed,210,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_kernels_f64,face_residual_f64_kernel,fnv1a64-eb999e5c08e2cf4c,standard,fixed,fp64,105,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_transient_f64,face_build_storage_f64_kernel,fnv1a64-2386dd758a924ea1,standard,fixed,fp64,44,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_transient_f64,face_check_dh_dual_residual_f64_kernel,fnv1a64-4a5e46d23e01b03d,checked_parallel,fp64,fp64,30,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.face_transient_f64,face_dual_residual_f64_kernel,fnv1a64-a80b3cb4bab812b5,checked_parallel,fp64,fp64,65,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_build_coarse_forcing_kernel,fnv1a64-ee08b6350b684f31,standard,fixed,fp64,80,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_candidate_kernel,fnv1a64-56a4cfb080be7c32,standard,fixed,fp64,80,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_copy_kernel,fnv1a64-29037ca938b9356a,standard,fixed,fp64,400,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_defect_diagonal_kernel,fnv1a64-9d8220e234b81b5e,standard,fixed,fp64,4800,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_defect_kernel,fnv1a64-b91dcd87e330bc45,standard,fixed,fp64,328,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_difference_kernel,fnv1a64-8ee003fdcb3dbc3a,standard,fixed,fp64,160,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_frozen_diagonal_kernel,fnv1a64-52cb07e1745ea875,standard,fixed,fp64,168,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_jacobi_update_kernel,fnv1a64-e2d535db6439269e,standard,fixed,fp64,4160,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_norm_kernel,fnv1a64-dc87b87102296244,standard,fixed,fp64,1072,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_norm_pair_kernel,fnv1a64-92367b28006eddc5,standard,fixed,fp64,80,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_prolong_correction_kernel,fnv1a64-767e87b0a76e1376,standard,fixed,fp64,80,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_restrict_head_kernel,fnv1a64-7c5985b5de0b2e6c,standard,fixed,fp64,87,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.fas_kernels,fas_restrict_integrated_kernel,fnv1a64-f2e08cd757bf2451,standard,fixed,fp64,167,1,receipts-09
+DARCY_WARP_PACKAGE.solvers.newton_kernels,head_equivalent_norm_kernel,fnv1a64-fcf58025d47ae2e0,standard,fixed,fp64,24,6,receipts-01 | receipts-02 | receipts-03 | receipts-08 | receipts-13 | receipts-14
+DARCY_WARP_PACKAGE.solvers.newton_kernels,masked_axpy_kernel,fnv1a64-9c9b774187c32a2e,standard,fixed,fp64,33,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.solvers.newton_kernels,masked_candidate_kernel,fnv1a64-1a8df63150dc4436,standard,fixed,fp64,11,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.solvers.newton_kernels,masked_copy_kernel,fnv1a64-f200a729bc984cb8,standard,fixed,fp64,66,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.solvers.newton_kernels,masked_dot_kernel,fnv1a64-00d65880b6b96cbb,standard,fixed,fp64,44,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,accumulate_correction,fnv1a64-737ff3d8525e9224,standard,fp32,mixed,3,2,cross_project | krylov_mixed
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,accumulate_correction,fnv1a64-737ff3d8525e9224,standard,fp64,fp64,3,2,cross_project | krylov_mixed
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,back_substitute,fnv1a64-75ce5c989c44cf88,standard,fixed,fp64,6,1,krylov_control
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,finish_restart,fnv1a64-34becc9daf33e80b,standard,fixed,fp64,6,1,krylov_control
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,gather_vector,fnv1a64-5d8c7e00f6cecdcb,standard,fixed,fp64,2,2,cross_project | krylov_gather
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_axpy,fnv1a64-0cf9a3dfbeb2583a,standard,fp32,mixed,3,2,cross_project | krylov_mixed
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_axpy,fnv1a64-0cf9a3dfbeb2583a,standard,fp64,fp64,409,4,cross_project | krylov_mixed | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_axpy_device_scalar,fnv1a64-ebe6ac4b92405041,standard,fixed,fp64,65,3,krylov_mixed | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_copy,fnv1a64-eadcd4cefe6a3696,standard,fixed,fp64,231,4,cross_project | krylov_mixed | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_dot_blocks,fnv1a64-19cadd2f8b1da0d0,standard,fixed,fp64,3,3,krylov_blocks_1 | krylov_blocks_256 | krylov_blocks_32
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,masked_dot_tiles,fnv1a64-e22f5ef97300961c,standard,fixed,fp64,3,3,krylov_tiles_1 | krylov_tiles_256 | krylov_tiles_32
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,normalize_vector,fnv1a64-91139cd43aefd0a2,standard,fixed,fp64,1,1,krylov_mixed
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,project_and_dot,fnv1a64-39a497adf866730c,standard,fixed,fp64,3,3,krylov_project_1 | krylov_project_256 | krylov_project_32
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,record_column_norm,fnv1a64-2c46a7fadeb582f6,standard,fixed,fp64,36,3,krylov_control | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,rotate_column,fnv1a64-00026320e1b48566,standard,fixed,fp64,10,1,krylov_control
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,scatter_vector,fnv1a64-fbcce3246bb7faba,standard,fixed,fp64,2,2,cross_project | krylov_scatter
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,start_flexible_solve,fnv1a64-774f8df6faf42dd1,standard,fixed,fp64,5,1,krylov_control
+DARCY_WARP_PACKAGE.solvers.npf662_fgmres,start_restart,fnv1a64-5f1ed783592d3393,standard,fixed,fp64,5,1,krylov_control
+DARCY_WARP_PACKAGE.solvers.npf662_kcycle,refresh_storage_diagonal,fnv1a64-3fe225ad3c7ffab1,standard,fixed,fp64,13,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kcycle,scaled_rhs,fnv1a64-4b1431831e094525,standard,fixed,fp64,93,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,candidate_head,fnv1a64-65c14e63db5d3cc4,standard,fixed,fp64,116,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,chd_budget,fnv1a64-d6a0d54b82a4864d,standard,fixed,fp64,59,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,check_local_balance_drn_riv,fnv1a64-45ca48d757357a2d,standard,fixed,fp64,155,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,combine_physical_metrics,fnv1a64-c3819c9dd0192c1e,standard,fixed,fp64,298,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,confined_fluxes,fnv1a64-3cd379ddf12b8bf8,standard,fixed,fp64,300,3,cross_project | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,confined_right_derivative,fnv1a64-1563037a6784670e,standard,fixed,fp64,47,3,cross_project | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,correction_limits,fnv1a64-23a6d83e4dfb0bd5,standard,fixed,fp64,39,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,correction_max,fnv1a64-507174f601ac1bef,standard,fixed,fp64,28,1,sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,final_storage_certificate,fnv1a64-ff5e4de9a3982065,standard,fixed,fp64,65,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,impossible_linear_rows,fnv1a64-ede0ad0c10cea76f,standard,fixed,fp64,65,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,jacobian_action,fnv1a64-5abde3ead620120e,standard,fixed,fp64,152,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,mark_grounded_components,fnv1a64-9d74bd46ac9b9249,standard,fixed,fp64,65,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,mark_sfr_failure,fnv1a64-87bfc7dbe6a1254b,standard,fixed,fp64,298,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,physical_faces,fnv1a64-1f9259ee0e411aa3,standard,fixed,fp64,2,1,cross_project
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,physical_rows_drn_riv,fnv1a64-2b13d194e458163e,checked_parallel,fixed,fp64,298,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,previous_restraint_diagonal,fnv1a64-1bb4bdf89cfd2c6c,standard,fixed,fp64,59,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,previous_storage_scale,fnv1a64-70149b02d98bf1b8,standard,fixed,fp64,59,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,scale_period_source,fnv1a64-212d10c3bd88c99a,standard,fixed,fp64,12,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,share_component_restraint,fnv1a64-bbb7b6da45ad64f0,standard,fixed,fp64,155,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,storage_terms,fnv1a64-7d0b682d931409b7,standard,fixed,fp64,286,3,cross_project | sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_kernels,sum_component_restraint,fnv1a64-7361958ee8cc1ebc,standard,fixed,fp64,155,2,sfr-extra | sfr-history
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,energy_partials,fnv1a64-61962b26f15dc2e2,standard,fp32,mixed,1,1,cross_project
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,energy_partials,fnv1a64-61962b26f15dc2e2,standard,fp64,fp64,323,2,cross_project | sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,energy_weight,fnv1a64-c6c1c7c8c3441998,standard,fixed,fp64,324,2,cross_project | sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,prolong_correction,fnv1a64-473faa3abf39c9cd,standard,fp64,fp64,322,1,sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,residual_3d_kernel,fnv1a64-ff4f7c3e201bca62,standard,fp64,fp64,598,1,sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_mixed_kernels,restrict_residual,fnv1a64-407d389e1efa6c00,standard,fp64,fp64,46,1,sfr-extra
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_aggregate,fnv1a64-0ae6fdf5049c6a8e,standard,fixed,fp64,4,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_fine,fnv1a64-1afd5d345729aa0f,standard,fixed,fp64,2,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_finish_coefficients,fnv1a64-806ed5c9a050bc0f,standard,fixed,fp64,6,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_prolong,fnv1a64-c04b0c19e77e6356,standard,fixed,fp64,8,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_relax,fnv1a64-e694d20421342f2e,standard,fixed,fp64,80,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_restrict,fnv1a64-d7ab1d32dcc4f6d0,standard,fixed,fp64,8,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_start,fnv1a64-d6adae34aba7c175,standard,fixed,fp64,12,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_packed,_unscale,fnv1a64-080ae0e642dc0d43,standard,fixed,fp64,4,2,packed_cycle_1 | packed_cycle_3
+DARCY_WARP_PACKAGE.solvers.npf662_relaxation,record_accepted_correction,fnv1a64-df5a8ff1dffc1950,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.solvers.npf662_relaxation,relax_oscillating_correction,fnv1a64-ddd4550a3b8ad21d,standard,fixed,fp64,1,1,cross_project
+DARCY_WARP_PACKAGE.warped_darcy,add_correction_kernel,fnv1a64-af4261e8b86f3a82,standard,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,apply_A_and_pAp_kernel,fnv1a64-fc67ed1b7560691c,standard,fixed,fp64,3810,4,receipts-01 | receipts-07 | receipts-08 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,apply_A_and_pAp_no_storage_kernel,fnv1a64-780e33fa90fd545b,standard,fixed,fp64,2144,4,confined-pcg-400x250 | confined_kcycle | confined_pcg | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,apply_relaxed_clipped_picard_update_kernel,fnv1a64-088090f87753a69b,standard,fixed,fp64,30,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,axpy_active_scalar_2dmask_kernel,fnv1a64-8c25c7960fd35c6c,standard,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,build_diag_preconditioner_kernel,fnv1a64-04857a9a95aa17c1,standard,fixed,fp64,54,8,receipts-01 | receipts-02 | receipts-03 | receipts-07 | receipts-08 | receipts-11 | receipts-13 | receipts-14
+DARCY_WARP_PACKAGE.warped_darcy,build_diag_preconditioner_no_storage_kernel,fnv1a64-4c0f514b818b873d,standard,fixed,fp64,42,4,confined-pcg-400x250 | confined_kcycle | confined_pcg | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,build_transient_rhs_from_storage_kernel,fnv1a64-e523b5ba4b88b069,standard,fixed,fp64,44,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,check_convergence_kernel,fnv1a64-8c6902b0de282443,checked_parallel,fixed,mixed,788,2,confined-pcg-400x250 | confined_pcg
+DARCY_WARP_PACKAGE.warped_darcy,check_rtr_converged_kernel,fnv1a64-750c8d6b2a5abe91,standard,fixed,fp64,34,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,compute_alpha_kernel,fnv1a64-52db93f08c6cdff3,checked_parallel,fixed,fp64,5846,8,confined-pcg-400x250 | confined_kcycle | confined_pcg | receipts-01 | receipts-07 | receipts-08 | receipts-11 | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,compute_beta_and_update_rho_kernel,fnv1a64-b75c5e72a4241f37,checked_parallel,fixed,fp64,5844,8,confined-pcg-400x250 | confined_kcycle | confined_pcg | receipts-01 | receipts-07 | receipts-08 | receipts-11 | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,compute_head_residual_no_storage_kernel,fnv1a64-37ea403c58b2cb0d,standard,fixed,fp64,11,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,compute_residual_kernel,fnv1a64-cca693611d53c28c,standard,fixed,fp64,22,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.warped_darcy,compute_residual_no_storage_kernel,fnv1a64-f8df3ddaa7274c70,standard,fixed,fp64,414,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,compute_safe_alpha_kernel,fnv1a64-6cda416cabb2877a,checked_parallel,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,copy_field_kernel,fnv1a64-9732bc4696601c7a,standard,fixed,fp64,400,7,confined_kcycle | receipts-01 | receipts-07 | receipts-08 | receipts-11 | receipts-12 | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,detect_nonfinite_field_kernel,fnv1a64-f7e9178e50926208,standard,fixed,fp64,61,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,dot_active_kernel,fnv1a64-ee7b4cc44b00cba0,standard,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,enforce_constraints_kernel,fnv1a64-e2e23abb9a15c23f,standard,fixed,mixed,2,2,confined-pcg-400x250 | confined_pcg
+DARCY_WARP_PACKAGE.warped_darcy,fill_uniform_recharge_kernel,fnv1a64-c5a66842daeba442,standard,fixed,fp64,12,6,receipts-06 | receipts-07 | receipts-08 | receipts-09 | receipts-10 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,init_pcg_with_A_kernel,fnv1a64-cf9a6a033722b4a3,standard,fixed,fp64,127,4,receipts-01 | receipts-07 | receipts-08 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,init_pcg_with_A_no_storage_kernel,fnv1a64-ae7c6cda39ec1704,standard,fixed,fp64,180,4,confined-pcg-400x250 | confined_kcycle | confined_pcg | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,jacobi_applyA_fused_kernel,fnv1a64-45003d2b35991a6e,standard,fixed,mixed,44,2,receipts-01 | receipts-08
+DARCY_WARP_PACKAGE.warped_darcy,jacobi_applyA_fused_no_storage_kernel,fnv1a64-b202af21fa303e70,standard,fixed,mixed,784,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,kcycle_check_dh_and_residual_no_storage_kernel,fnv1a64-ed6bc5f26f9429c3,standard,fixed,fp64,34,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,prolong_bilinear_any_kernel,fnv1a64-db377838ef74cf0c,standard,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,reset_kcycle_check_buffers_kernel,fnv1a64-179b398a2c69be08,checked_parallel,fixed,fp64,34,2,confined_kcycle | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,restrict_blockavg_kernel,fnv1a64-39ed1d3b24ff7aca,standard,fixed,fp64,108,1,confined_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,update_p_kernel,fnv1a64-c8c2ebe889cecd5b,standard,fixed,fp64,5844,8,confined-pcg-400x250 | confined_kcycle | confined_pcg | receipts-01 | receipts-07 | receipts-08 | receipts-11 | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,update_secant_sy_storage_block_kernel,fnv1a64-cd8cede384a78afc,checked_parallel,fixed,fp64,44,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,update_unconfined_transmissivity_from_head_kernel,fnv1a64-5e4e7eaf603a32fb,standard,fixed,fp64,44,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,update_x_r_z_rho_rTr_kernel,fnv1a64-fc2649e5606b0c9c,standard,fixed,fp64,5846,8,confined-pcg-400x250 | confined_kcycle | confined_pcg | receipts-01 | receipts-07 | receipts-08 | receipts-11 | unconfined_picard_kcycle
+DARCY_WARP_PACKAGE.warped_darcy,zero_int_scalar_kernel,fnv1a64-c035acf5c58ea905,standard,fixed,integer,61,2,receipts-07 | receipts-11
+DARCY_WARP_PACKAGE.warped_darcy,zero_scalar_kernel,fnv1a64-fd4f463e5f108a16,standard,fixed,fp64,18807,8,confined-pcg-400x250 | confined_kcycle | confined_pcg | receipts-01 | receipts-07 | receipts-08 | receipts-11 | unconfined_picard_kcycle
+__main__,compare_quadrature,fnv1a64-6008ab51596c0928,standard,fixed,fp64,1,1,quadrature
+floodwarp._swe_readback,_first,fnv1a64-68c01a0e50737aad,standard,fixed,fp64,89,11,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-structures
+floodwarp._transport_core.backend.warp_vector,_all_finite_f32,fnv1a64-14c91dbc5dcd3b93,standard,fixed,fp32,4,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_all_finite_f64,fnv1a64-ab1f775d7912bb03,standard,fixed,fp64,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_axpy_f32,fnv1a64-51c02c51f5dc8a59,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_axpy_f64,fnv1a64-cc561289cfb9aa81,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_copy_f32,fnv1a64-c99dbc9ca168054e,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_copy_f64,fnv1a64-3a98862fc84896cf,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_fill_f32,fnv1a64-bada963fbea36267,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_fill_f64,fnv1a64-dc72b669a78057f4,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_linear_combination_f32,fnv1a64-eb72f621fadc3afd,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_linear_combination_f64,fnv1a64-96530915879ff36f,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_masked_axpy_f32,fnv1a64-a6f80f991f6de199,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_masked_axpy_f64,fnv1a64-84fd0296e0d2ac79,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_multiply_f32,fnv1a64-728483d19e4e52db,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_multiply_f64,fnv1a64-520a656919c1a8db,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_scale_f32,fnv1a64-20cf4687f668d322,standard,fixed,fp32,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_scale_f64,fnv1a64-c158acbb1edbe2e3,standard,fixed,fp64,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_sqrt_scalar_f32,fnv1a64-17bd364e14bb9eab,standard,fixed,fp32,1,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_sqrt_scalar_f64,fnv1a64-b7c30faa8a16812d,standard,fixed,fp64,2,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_sum_partial_f32,fnv1a64-c71abe116daaa10f,standard,fixed,fp32,7,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_sum_partial_f64,fnv1a64-270fcdaef09add48,standard,fixed,fp64,14,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_weighted_dot_partial_f32_f32,fnv1a64-e156d0bde1091d16,standard,fixed,fp32,7,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_weighted_dot_partial_f32_f64,fnv1a64-3457f8592eac4cbd,standard,fixed,mixed,7,1,cross_project
+floodwarp._transport_core.backend.warp_vector,_weighted_dot_partial_f64,fnv1a64-c572be873b57b4d9,standard,fixed,fp64,7,1,cross_project
+floodwarp.full_swe_kernels,apply_sources,fnv1a64-11dfce2f348ace1f,standard,fixed,fp64,61,7,cross_project | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,apply_sources_recorded,fnv1a64-f2c3f9dd25bc5000,standard,fixed,fp64,1,1,cross_project
+floodwarp.full_swe_kernels,begin_step,fnv1a64-750101f3a76a8617,standard,fixed,fp64,221,14,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star | fv2-restart-euler | fv2-restart-rk2
+floodwarp.full_swe_kernels,cfl_reduce,fnv1a64-a93d8688426ecbe2,standard,fixed,fp64,117,11,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | fv1_dam | fv1_hllc | fv1_lake | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,characteristic_source_bound,fnv1a64-ffbb5863f5813c72,standard,fixed,fp64,17,1,fv1_stage
+floodwarp.full_swe_kernels,draining,fnv1a64-d25c0646ecdda0e5,standard,fixed,fp64,1,1,cross_project
+floodwarp.full_swe_kernels,faces,fnv1a64-53c3cbd8103e42bc,ordered,fixed,fp64,20,1,cross_project
+floodwarp.full_swe_kernels,faces,fnv1a64-74da3c3da47b101c,checked_parallel,fixed,fp64,114,6,fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,finish_step,fnv1a64-cd932347b62db34a,standard,fixed,fp64,125,12,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,grid_draining,fnv1a64-faafe9704af7bd89,standard,fixed,fp64,60,7,cross_project | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,limit_faces,fnv1a64-c2506157667e5adc,standard,fixed,fp64,122,7,cross_project | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,star_cfl_reduce,fnv1a64-4d2ee58200de887d,standard,fixed,fp64,16,2,fv1_hllc | fv1_star
+floodwarp.full_swe_kernels,update,fnv1a64-71a12b70edb6931b,standard,fixed,fp64,60,7,cross_project | fv1_dam | fv1_hllc | fv1_lake | fv1_linear | fv1_stage | fv1_star
+floodwarp.full_swe_kernels,validate_characteristic,fnv1a64-9181ffd30b8a558b,standard,fixed,fp64,17,1,fv1_stage
+floodwarp.fv1_cfl,reduce_trace_cfl,fnv1a64-b877e0dcdf7a309e,standard,fixed,fp64,9,2,cross_project | fv1_linear
+floodwarp.fv1_cfl,source_depth_intervals,fnv1a64-b13bb48d59c4b944,standard,fixed,fp64,9,2,cross_project | fv1_linear
+floodwarp.fv1_plus_kernels,adaptive_predict,fnv1a64-642bf5aed66f0915,standard,fixed,fp64,182,5,cross_project | fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv1_plus_kernels,predict,fnv1a64-2e159ab669074142,standard,fixed,fp64,3,1,cross_project
+floodwarp.fv1_plus_kernels,slopes_predict,fnv1a64-ec9d0bb1015d91c9,standard,fixed,fp64,3,1,cross_project
+floodwarp.fv2_diagnostics,measure,fnv1a64-eae8b81eb504b77a,checked_parallel,fixed,fp64,80,1,fv2-restart-rk2
+floodwarp.fv2_kernels,accept_faces,fnv1a64-1c28e8f28a3e1b52,checked_parallel,fixed,fp64,188,2,fv2-restart-euler | fv2-restart-rk2
+floodwarp.fv2_kernels,accept_hancock,fnv1a64-49d6aab9ff161efe,checked_parallel,fixed,fp64,179,4,fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,begin_hancock,fnv1a64-ce21d91678ed3d6d,standard,fixed,fp64,2,1,cross_project
+floodwarp.fv2_kernels,begin_hancock,fnv1a64-e8e4241ba15e2570,checked_parallel,fixed,fp64,179,4,fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,begin_sources,fnv1a64-709ae6fd985b73eb,standard,fixed,fp64,181,5,cross_project | fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,contact_faces,fnv1a64-d4e7e91287fb9136,checked_parallel,fixed,fp64,6,1,hancock-channel-128x80-fp64
+floodwarp.fv2_kernels,directional_bound,fnv1a64-538aba1c4c357479,standard,fixed,fp64,1,1,cross_project
+floodwarp.fv2_kernels,donor_budget,fnv1a64-9afb5b5609d41c4b,standard,fixed,fp64,322,7,cross_project | fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,end_sources,fnv1a64-91654019241a277f,standard,fixed,fp64,181,5,cross_project | fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,euler,fnv1a64-52f8dde8ebee499b,ordered,fixed,fp64,2,1,cross_project
+floodwarp.fv2_kernels,euler,fnv1a64-ff4064670f46cc07,checked_parallel,fixed,fp64,320,6,fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,faces,fnv1a64-ddc93ff8fe170843,checked_parallel,fixed,fp64,640,6,fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,finish,fnv1a64-80ce42fb49f0017e,standard,fixed,fp64,275,7,cross_project | fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,forcing_time,fnv1a64-4449a2be53476dcf,standard,fixed,fp64,2,1,cross_project
+floodwarp.fv2_kernels,inverse_depth,fnv1a64-f945bb9c8ab9fda1,standard,fixed,fp64,1,1,cross_project
+floodwarp.fv2_kernels,limit_donors,fnv1a64-b9a2f44f9b2b2cbd,checked_parallel,fixed,fp64,179,4,fv2-restart-hancock | fv2-restart-hancock_low_froude | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,limit_faces,fnv1a64-bd231edc6def6a70,standard,fixed,fp64,289,3,cross_project | fv2-restart-euler | fv2-restart-rk2
+floodwarp.fv2_kernels,mark_compressive_stencils,fnv1a64-105525ca9b368659,ordered,fixed,fp64,1,1,cross_project
+floodwarp.fv2_kernels,mark_compressive_stencils,fnv1a64-168592227d9c1fe9,checked_parallel,fixed,fp64,320,6,fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.fv2_kernels,predictor,fnv1a64-2dc4eec7723b5499,checked_parallel,fixed,fp64,94,2,fv2-restart-euler | fv2-restart-rk2
+floodwarp.fv2_kernels,predictor,fnv1a64-4b8678ba6b7d158c,standard,fixed,fp64,2,1,cross_project
+floodwarp.fv2_kernels,slopes,fnv1a64-f2ed36d197dab9a2,standard,fixed,fp64,144,3,cross_project | fv2-restart-euler | fv2-restart-rk2
+floodwarp.fv2_kernels,split_sources,fnv1a64-3d354f383d7d1580,standard,fixed,fp64,192,3,cross_project | fv2-restart-euler | fv2-restart-rk2
+floodwarp.fv2_kernels,validate_trial,fnv1a64-78d01f26c105dba5,standard,fixed,fp64,274,7,cross_project | fv2-restart-euler | fv2-restart-hancock | fv2-restart-hancock_low_froude | fv2-restart-rk2 | hancock-channel-128x80-fp64 | hancock-structures
+floodwarp.hancock_structures,accept_links,fnv1a64-945486b984e62621,standard,fixed,fp64,79,1,hancock-structures
+floodwarp.hancock_structures,budget_endpoints,fnv1a64-fea4d25a29548d11,standard,fixed,fp64,79,1,hancock-structures
+floodwarp.hancock_structures,request_links,fnv1a64-61ee086faa3a07ab,checked_parallel,fixed,fp64,79,1,hancock-structures
+floodwarp.hancock_structures,save_maximum,fnv1a64-eddc48e8978f9e25,standard,fixed,fp64,79,1,hancock-structures
+floodwarp.hancock_structures,update_endpoints,fnv1a64-2032feb2cab6483c,checked_parallel,fixed,fp64,79,1,hancock-structures
+floodwarp.local_inertial_kernels,accumulate_max_active_depth_kernel,fnv1a64-a5212fbc7a6d8aac,standard,fixed,fp64,5,1,cross_project
+floodwarp.local_inertial_kernels,apply_limiter_qx_kernel,fnv1a64-17b6561c596d4f1a,standard,fixed,fp64,1,1,cross_project
+floodwarp.local_inertial_kernels,apply_limiter_qy_kernel,fnv1a64-da4c3a089bcce97e,standard,fixed,fp64,1,1,cross_project
+floodwarp.local_inertial_kernels,max_active_depth_kernel,fnv1a64-fc619a51f6ac037f,standard,fixed,fp64,5,1,cross_project
+floodwarp.local_inertial_kernels,predict_depth_for_cfl_kernel,fnv1a64-7bc3ba6c5093e5fc,standard,fixed,fp64,5,1,cross_project
+floodwarp.local_inertial_kernels,set_scaled_rainfall_kernel,fnv1a64-c95cab77fc73e10a,standard,fixed,fp64,1,1,cross_project
+floodwarp.local_inertial_kernels,store_cfl_timestep_control_kernel,fnv1a64-52818d3a98136aea,standard,fixed,fp64,1,1,cross_project
+floodwarp.sparse_fv1_kernels,clear_released,fnv1a64-324b681a3e4c11d0,checked_parallel,fixed,fp64,64,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,compact_tiles,fnv1a64-4855f3b03fca04f4,standard,fixed,integer,64,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,sources_and_activity,fnv1a64-6039b967cfe9212a,checked_parallel,fixed,fp64,64,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,sparse_draining,fnv1a64-0585b794264b32f6,checked_parallel,fixed,fp64,64,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,sparse_faces,fnv1a64-24ef62a62d7dff23,checked_parallel,fixed,fp64,128,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,sparse_limit_faces,fnv1a64-f035ddad3e69f73f,checked_parallel,fixed,fp64,128,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.sparse_fv1_kernels,sparse_update,fnv1a64-ab65a1a8fcf7caa1,checked_parallel,fixed,fp64,64,5,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+floodwarp.static_fv1_kernels,update_leaves,fnv1a64-8d9945d7f17a5602,standard,fixed,fp64,1,1,cross_project
+richardswarp._heat_geometry,_bulk,fnv1a64-9c6d73158e9f2a82,standard,fixed,fp64,2,1,cross_project
+richardswarp._heat_tvd,_add_jacobian,fnv1a64-2a6ef0a638915724,standard,fixed,fp64,2,1,cross_project
+richardswarp._heat_tvd,_correct,fnv1a64-180b2d96fc2f379b,standard,fixed,fp64,2,1,cross_project
+richardswarp._heat_tvd,_defect,fnv1a64-d7c4826b745fbf80,standard,fixed,fp64,2,1,cross_project
+richardswarp._heat_tvd,_linearize,fnv1a64-187de49f26b37d29,standard,fixed,fp64,2,1,cross_project
+richardswarp._heat_tvd,_strongest_inflow,fnv1a64-8e03a7b828b46945,standard,fixed,fp64,1,1,cross_project
+richardswarp._transport_core.backend.warp_vector,_axpy_f64,fnv1a64-cc561289cfb9aa81,standard,fixed,fp64,1920,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.backend.warp_vector,_copy_f64,fnv1a64-3a98862fc84896cf,standard,fixed,fp64,192,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.backend.warp_vector,_linear_combination_f64,fnv1a64-96530915879ff36f,standard,fixed,fp64,32,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.backend.warp_vector,_scale_f64,fnv1a64-c158acbb1edbe2e3,standard,fixed,fp64,176,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.backend.warp_vector,_sum_partial_f64,fnv1a64-bd2448bae592c00d,standard,fixed,fp64,2112,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.backend.warp_vector,_weighted_dot_partial_f64,fnv1a64-3a780587ff39bcac,standard,fixed,fp64,2112,2,solute_changing_backward_euler_upwind_float64 | solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.transport.adjoint,_blend,fnv1a64-9fa103821562c482,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.adjoint,_concentration,fnv1a64-ec56db24a87a5561,standard,fixed,fp64,1,1,cross_project
+richardswarp._transport_core.transport.adjoint,_euler,fnv1a64-cc8682ed99efa4ad,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.adjoint,_factors,fnv1a64-c54f2f091feff902,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.adjoint,_flux,fnv1a64-6548efbc2532057d,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.adjoint,_residual,fnv1a64-bca11ea218c2618e,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.adjoint,_scaled,fnv1a64-58cf98e655f0b54d,standard,fixed,fp64,2,1,cross_project
+richardswarp._transport_core.transport.warp_backend,_blend,fnv1a64-c8fafb13f8d606e4,standard,fp32,fp32,16,2,solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_blend,fnv1a64-c8fafb13f8d606e4,standard,fp64,fp64,16,2,solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_boundary_budget,fnv1a64-0542c6825b03b417,standard,fixed,fp64,112,8,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64 | solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float32 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_cell_budget,fnv1a64-ed3a781d993d693e,standard,fp32,mixed,48,3,solute_changing_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_cell_budget,fnv1a64-ed3a781d993d693e,standard,fp64,fp64,64,5,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float64 | solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_copy_statistics,fnv1a64-e6b47c2a474f7913,standard,fixed,fp64,64,8,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64 | solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float32 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_donor_factors,fnv1a64-f354b475348a63a6,standard,fp32,mixed,32,2,solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_donor_factors,fnv1a64-f354b475348a63a6,standard,fp64,fp64,32,2,solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_euler_update,fnv1a64-b33b2d1f9690802a,standard,fp32,mixed,32,2,solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_euler_update,fnv1a64-b33b2d1f9690802a,standard,fp64,fp64,32,2,solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_face_flux,fnv1a64-6173c178a70dc497,standard,fp32,mixed,48,3,solute_changing_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_face_flux,fnv1a64-6173c178a70dc497,standard,fp64,fp64,272,5,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float64 | solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_implicit_action,fnv1a64-256fedd94b285ecc,standard,fp64,fp64,96,1,solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_implicit_rhs,fnv1a64-574c8f858b6d19f4,standard,fp64,fp64,8,1,solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_precondition,fnv1a64-e11c25f236d279ca,standard,fp64,fp64,80,1,solute_steady_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_reduce_statistics,fnv1a64-f588a6a5050cc617,standard,fixed,fp64,40,5,solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float32 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_reset_statistics,fnv1a64-7470eafacbb6df6f,standard,fixed,fp64,40,5,solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float32 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_sample,fnv1a64-9005b78e828ec64c,standard,fp32,fp32,31,3,solute_changing_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_sample,fnv1a64-9005b78e828ec64c,standard,fp64,fp64,53,5,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float64 | solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_scale_faces,fnv1a64-a5139e07b293bab2,standard,fixed,fp64,96,6,solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64 | solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float32 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_backend,_slopes,fnv1a64-5a6cd39dcbfb89c0,standard,fp32,mixed,32,2,solute_changing_ssprk2_muscl_float32 | solute_steady_ssprk2_muscl_float32
+richardswarp._transport_core.transport.warp_backend,_slopes,fnv1a64-5a6cd39dcbfb89c0,standard,fp64,fp64,32,2,solute_changing_ssprk2_muscl_float64 | solute_steady_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_backend,_state_statistics,fnv1a64-7778d5f4dff3a742,standard,fp32,mixed,16,2,solute_steady_ssprk2_muscl_float32 | solute_steady_ssprk2_upwind_float32
+richardswarp._transport_core.transport.warp_backend,_state_statistics,fnv1a64-7778d5f4dff3a742,standard,fp64,fp64,24,3,solute_steady_backward_euler_upwind_float64 | solute_steady_ssprk2_muscl_float64 | solute_steady_ssprk2_upwind_float64
+richardswarp._transport_core.transport.warp_transient,_concentration_from_mass,fnv1a64-1f5dc6f8cb0e23a8,standard,fp32,mixed,16,1,solute_changing_ssprk2_muscl_float32
+richardswarp._transport_core.transport.warp_transient,_concentration_from_mass,fnv1a64-1f5dc6f8cb0e23a8,standard,fp64,fp64,24,2,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_implicit_inventory,fnv1a64-59ab61ead6f5f280,standard,fp64,fp64,8,1,solute_changing_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_transient,_mass_blend,fnv1a64-a41ba9fd08a831c4,standard,fixed,fp64,16,2,solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_mass_donor_factors,fnv1a64-8dc96088a2ddd2ce,standard,fp32,mixed,16,1,solute_changing_ssprk2_muscl_float32
+richardswarp._transport_core.transport.warp_transient,_mass_donor_factors,fnv1a64-8dc96088a2ddd2ce,standard,fp64,fp64,16,1,solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_mass_euler_update,fnv1a64-ef4cded977b9dd96,standard,fp32,mixed,16,1,solute_changing_ssprk2_muscl_float32
+richardswarp._transport_core.transport.warp_transient,_mass_euler_update,fnv1a64-ef4cded977b9dd96,standard,fp64,fp64,16,1,solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_reduce_transient_statistics,fnv1a64-431ed091b3bab64c,standard,fixed,fp64,24,3,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_reset_transient_statistics,fnv1a64-34677829ccae06c7,standard,fixed,fp64,24,3,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float32 | solute_changing_ssprk2_muscl_float64
+richardswarp._transport_core.transport.warp_transient,_transient_action,fnv1a64-8a0d8124631cb6c2,standard,fp64,fp64,96,1,solute_changing_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_transient,_transient_precondition,fnv1a64-418d49931b7c02bc,standard,fp64,fp64,80,1,solute_changing_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_transient,_transient_rhs,fnv1a64-e2deb79e31409de2,standard,fp64,fp64,8,1,solute_changing_backward_euler_upwind_float64
+richardswarp._transport_core.transport.warp_transient,_transient_statistics,fnv1a64-eb4034239aedacb0,standard,fp32,mixed,8,1,solute_changing_ssprk2_muscl_float32
+richardswarp._transport_core.transport.warp_transient,_transient_statistics,fnv1a64-eb4034239aedacb0,standard,fp64,fp64,16,2,solute_changing_backward_euler_upwind_float64 | solute_changing_ssprk2_muscl_float64
+richardswarp.coupling.root_storage,storage_slopes,fnv1a64-c7188209821ef82c,standard,fixed,fp64,3,1,nmpfa-root-demand
+richardswarp.coupling.root_zone,propose_column_demand,fnv1a64-9b23b37491aae793,standard,fixed,fp64,3,1,nmpfa-root-demand
+richardswarp.fv.convergence_gpu,finish_mass_metrics,fnv1a64-8dc734359445cfe5,standard,fixed,fp64,1684,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv.norms,norm_finish_kernel,fnv1a64-efb65e6d5fc2f29b,standard,fixed,fp64,6522,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv.norms,norm_partial_kernel,fnv1a64-11285c9dccbfa642,standard,fixed,fp64,6522,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_convergence,convergence_partial,fnv1a64-d3c3d894083031a1,standard,fixed,fp64,42,3,fv1-native-mixed-device | fv1-native-mixed-host | nmpfa-bdf2-contact
+richardswarp.fv3d.nmpfa_convergence,finish_physical,fnv1a64-c52d7b910195cb97,standard,fixed,fp64,1684,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_convergence,finish_reference_density,fnv1a64-59659b552629ced5,standard,fixed,fp64,597,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_convergence,reference_density_partial,fnv1a64-e6ac438276216841,standard,fixed,fp64,597,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_convergence,structured_cell_metrics,fnv1a64-a847597c43fa75bb,standard,fixed,fp64,1642,14,fv1-native-bdf2-replay | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_donor_cached_actions,face_coefficients,fnv1a64-1176ce5ef12108ec,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_cached_actions,finish_sides,fnv1a64-a6ef15c8e296839a,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_cached_actions,interior_action_cpu,fnv1a64-a5648d8c135e0d10,checked_parallel,fixed,fp64,6,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_cached_actions,seed_action,fnv1a64-4a60685af753302a,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,assemble,fnv1a64-a3cb0df48f7d1a08,standard,fixed,fp64,3,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,evaluate_sides,fnv1a64-127ad5019ace96e4,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,initialize,fnv1a64-28e8e59e6b873e5e,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,sample,fnv1a64-5295358e7ea5e063,checked_parallel,fixed,fp64,3,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,screen,fnv1a64-da2683216438284b,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_geometry,search_sides,fnv1a64-faae027773f1c9bf,checked_parallel,fixed,fp64,3,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_donor_search,boundary_from_selection,fnv1a64-5b1d6d732e70503a,checked_parallel,fixed,fp64,3252,20,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_donor_search,select_boundary,fnv1a64-0d73078da0dc5b10,checked_parallel,fixed,fp64,2166,20,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_donor_tangent,prepare,fnv1a64-77e1ca831541c613,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_flat_donor,apply,fnv1a64-5da3a037eb37b1ae,standard,fixed,fp64,2174,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_flat_donor,assemble,fnv1a64-8607a6cbb0ace78d,standard,fixed,fp64,3249,19,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_flat_donor,initialize,fnv1a64-0e5e7e5b6f54bc55,standard,fixed,fp64,31,20,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-root-demand | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_flat_donor,limiter_changes,fnv1a64-f7a27aa74a2990c3,standard,fixed,fp64,1228,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_flat_donor,prepare,fnv1a64-a0a86756ee967f91,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,boundary_action,fnv1a64-ee4d75d29ba0fcaa,checked_parallel,fixed,fp64,6,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_kernels,boundary_flux_stage,fnv1a64-1c6560f8214217c7,checked_parallel,fixed,fp64,4,2,nmpfa-rolling-faces | nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_kernels,boundary_jvp_stage,fnv1a64-255e1ec5089cd181,checked_parallel,fixed,fp64,3274,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rolling-faces | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,initialize_material_base,fnv1a64-f5d37413ebba225d,standard,fixed,fp64,35,23,cross_project | exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-rolling-galerkin | nmpfa-root-demand | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,internal_flux_stage,fnv1a64-7bf3649a56d22646,checked_parallel,fixed,fp64,4,2,nmpfa-rolling-faces | nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_kernels,internal_jvp_stage,fnv1a64-5332d2b2d5d1f397,checked_parallel,fixed,fp64,6,1,nmpfa-rolling-faces
+richardswarp.fv3d.nmpfa_kernels,jvp_residual_stage,fnv1a64-05f2461401c22d5a,standard,fixed,fp64,2186,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rolling-faces | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,material_storage_stage,fnv1a64-90c7462c8c196902,standard,fixed,fp64,3256,21,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-rolling-galerkin | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,prepare_old_storage,fnv1a64-d5cd771349e915ae,standard,fixed,fp64,2162,23,cross_project | exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-rolling-galerkin | nmpfa-root-demand | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,residual_stage,fnv1a64-010366aa7020fef4,standard,fixed,fp64,3256,21,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-faces | nmpfa-rolling-galerkin | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_kernels,update_atmospheric_active,fnv1a64-1aba0dc2b3ed2781,standard,fixed,fp64,1730,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,equilibrate_product,fnv1a64-1f1d92c8eee17778,standard,fixed,fp64,1088,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,equilibrate_rhs,fnv1a64-bbe942314a626627,standard,fixed,fp64,3262,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_coefficients,fnv1a64-46bdafbfdaa7db7f,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_combine_basis,fnv1a64-d044543565cacf64,standard,fp32,mixed,11,4,nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-saturated | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_combine_basis,fnv1a64-d044543565cacf64,standard,fp64,fp64,1076,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-steady
+richardswarp.fv3d.nmpfa_krylov,gmres_dot_finish,fnv1a64-e28a0df5cba8f942,standard,fixed,fp64,2174,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_dot_partial,fnv1a64-668cdf3e8a0878f4,standard,fp32,mixed,22,4,nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-saturated | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_dot_partial,fnv1a64-668cdf3e8a0878f4,standard,fp64,fp64,2152,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-steady
+richardswarp.fv3d.nmpfa_krylov,gmres_hessenberg_step,fnv1a64-7ec6d2506073dc18,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_normalize_basis,fnv1a64-b1124c311efc01e2,standard,fp32,mixed,22,4,nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-saturated | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_normalize_basis,fnv1a64-b1124c311efc01e2,standard,fp64,fp64,2152,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-steady
+richardswarp.fv3d.nmpfa_krylov,gmres_project,fnv1a64-99b09e1b7be252ba,standard,fp32,mixed,22,4,nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-saturated | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,gmres_project,fnv1a64-99b09e1b7be252ba,standard,fp64,fp64,2152,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-steady
+richardswarp.fv3d.nmpfa_krylov,gmres_start_cycle,fnv1a64-ff8898401f4697ba,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,initialize,fnv1a64-056caf9135609e18,standard,fixed,fp64,1088,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,load_basis,fnv1a64-4deaed2ede15c008,standard,fp32,mixed,11,4,nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-saturated | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,load_basis,fnv1a64-4deaed2ede15c008,standard,fp64,fp64,1076,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-steady
+richardswarp.fv3d.nmpfa_krylov,physical_direction,fnv1a64-54d8f84b74dd3c9c,standard,fixed,fp64,1088,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,recover_candidate,fnv1a64-20ce9facb9bd29b2,standard,fixed,fp64,1088,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_krylov,true_residual,fnv1a64-f091b188f5faae87,standard,fixed,fp64,1088,17,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_newton,check_equal,fnv1a64-a3079844390b370e,standard,fixed,fp64,592,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_newton,check_zero,fnv1a64-22569f62f37ccd46,standard,fixed,fp64,597,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rollback | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_newton,flat_donor_seed,fnv1a64-18a557f2b699b347,standard,fixed,fp64,1066,13,fv1-native-bdf2-replay | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_newton,seed_direction,fnv1a64-130b56d976a7effa,standard,fixed,fp64,21,3,fv1-native-mixed-device | fv1-native-mixed-host | nmpfa-bdf2-contact
+richardswarp.fv3d.nmpfa_newton,trial_pressure,fnv1a64-1e865f211fc0eb7e,standard,fixed,fp64,614,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_packed,assemble_fine,fnv1a64-dcc2b1208994257b,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_packed,factor_lines,fnv1a64-f6a00ad7db78970e,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_packed,freeze_endpoints,fnv1a64-1f4c4cb509b33be3,standard,fixed,fp64,1087,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_packed,relax,fnv1a64-b0b9e76a9b503b4b,standard,fixed,fp64,2390,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_preconditioner,anchor_components,fnv1a64-71b5e494062c81a4,standard,fixed,fp64,1088,17,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-rolling-galerkin | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_preconditioner,build_factor_lines,fnv1a64-929b519cc76a51c5,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,coarse_from_fine,fnv1a64-0b75d6444cf9688e,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,coarse_from_previous,fnv1a64-26cc126229a9b1de,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,column_coupling_strengths,fnv1a64-fd53365cd518a42f,checked_parallel,fixed,fp64,1,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,compact_apply,fnv1a64-8496752dc0ccc689,standard,fixed,fp64,20,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,compact_factor_lines,fnv1a64-8da3ba95557aad36,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,copy_rhs,fnv1a64-2190f11652b944a1,standard,fixed,fp64,4348,16,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_preconditioner,freeze_coefficients,fnv1a64-f9fa52329afc6e9d,checked_parallel,fixed,fp64,2,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,frozen_apply,fnv1a64-c65d93497a6427f7,standard,fixed,fp64,32,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,frozen_scaling,fnv1a64-856addffd816936f,standard,fixed,fp64,2,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_preconditioner,initialize_material_stabilization,fnv1a64-713b7951cad54495,standard,fixed,fp64,29,20,exchange-controls | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-rejected-load | nmpfa-be-surface | nmpfa-rollback | nmpfa-rolling-galerkin | nmpfa-saturated | nmpfa-steady | nmpfa-unsaturated
+richardswarp.fv3d.nmpfa_preconditioner,solve_lines,fnv1a64-8abdc9426d5b93b2,checked_parallel,fixed,fp64,3,1,nmpfa-rolling-galerkin
+richardswarp.fv3d.nmpfa_session,boundary_ledger_finish,fnv1a64-8e0e91423d2e48a9,checked_parallel,fixed,fp64,327,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_session,boundary_ledger_partial,fnv1a64-f6e3b0ece6d4146f,checked_parallel,fixed,fp64,327,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_session,contact_forcing,fnv1a64-11dee9391abbae37,standard,fixed,fp64,22,4,exchange-controls | fv1-native-mixed-device | fv1-native-mixed-host | nmpfa-bdf2-contact
+richardswarp.fv3d.nmpfa_session,contact_ledger,fnv1a64-770ec81d30695762,standard,fixed,fp64,21,3,fv1-native-mixed-device | fv1-native-mixed-host | nmpfa-bdf2-contact
+richardswarp.fv3d.nmpfa_session,forcing_history_changed,fnv1a64-2295c8dae0d7d09b,standard,fixed,fp64,76,2,fv1-native-bdf2-replay | nmpfa-bdf2-contact
+richardswarp.fv3d.nmpfa_session,request_budget_finish,fnv1a64-3283dc05717edef1,standard,fixed,fp64,81,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_session,request_budget_partial,fnv1a64-eec0e8c6b527fb76,standard,fixed,fp64,81,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_session,source_ledger_finish,fnv1a64-1dc88a11b29d438e,checked_parallel,fixed,fp64,327,13,fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage | nmpfa-be-forcing | nmpfa-be-mixed | nmpfa-be-promotion | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_session,top_forcing,fnv1a64-fcf60965cc9f3513,standard,fixed,fp64,51,5,fv1-native-bdf2-replay | fv1-native-rain-retry | fv1-native-withdrawal | nmpfa-be-forcing | nmpfa-be-surface
+richardswarp.fv3d.nmpfa_temporal,finish_source_ledger,fnv1a64-5643615da8226205,standard,fixed,fp64,285,5,fv1-native-bdf2-replay | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage
+richardswarp.fv3d.nmpfa_temporal,prepare_history,fnv1a64-b9f325d8b37084e5,standard,fixed,fp64,700,5,fv1-native-bdf2-replay | nmpfa-bdf2-contact | nmpfa-bdf2-drainage | nmpfa-bdf2-rollback | nmpfa-bdf2-storage
+richardswarp.fv3d.nonlinear_accuracy,weighted_correction_maximum,fnv1a64-45374b51941ad1fb,standard,fixed,fp64,946,1,fv1-native-bdf2-replay
+richardswarp.fv3d.storage_history_error,storage_history_maximum,fnv1a64-869c4d3aa6401d4d,standard,fixed,fp64,140,1,fv1-native-bdf2-replay
+richardswarp.fv3d.temporal_error,error_maximum,fnv1a64-16483d7c7c578e8d,standard,fixed,fp64,111,1,fv1-native-bdf2-replay
+richardswarp.local_exchange,_mix,fnv1a64-41e680b79df011ef,standard,fixed,fp64,1,1,cross_project
+richardswarp.parflow.kernels,action,fnv1a64-8e425d7cc29e19f4,standard,fixed,fp64,4,3,cross_project | test_masked_rest_donor_reversal_and_jvp | test_patched_values_and_history_jacobian
+richardswarp.parflow.kernels,apply_lines,fnv1a64-8122d1509a2789e9,standard,fixed,fp64,3,3,lines-131-3 | lines-67-1 | lines-7-5
+richardswarp.parflow.kernels,balance,fnv1a64-43820ddb89b664f3,standard,fixed,fp64,27,6,cross_project | test_exact_horizontal_gradient_and_lowest_interface | test_masked_rest_donor_reversal_and_jvp | test_nonplanar_terrain_and_unsaturated_infiltration_refinement | test_patched_values_and_history_jacobian | test_seepage_one_sided_and_internal_flow_reversal
+richardswarp.parflow.kernels,cells,fnv1a64-00e4866383310ed6,standard,fixed,fp64,26,6,cross_project | test_exact_horizontal_gradient_and_lowest_interface | test_masked_rest_donor_reversal_and_jvp | test_nonplanar_terrain_and_unsaturated_infiltration_refinement | test_patched_values_and_history_jacobian | test_seepage_one_sided_and_internal_flow_reversal
+richardswarp.parflow.kernels,factor_lines,fnv1a64-575ea10b47533516,standard,fixed,fp64,3,3,lines-131-3 | lines-67-1 | lines-7-5
+richardswarp.parflow.kernels,temporal_increment,fnv1a64-48db05e54ae40e37,standard,fixed,fp64,4,2,cross_project | test_patched_values_and_history_jacobian
+richardswarp.parflow.kernels,transfers,fnv1a64-42bf2b277f0bab42,standard,fixed,fp64,26,6,cross_project | test_exact_horizontal_gradient_and_lowest_interface | test_masked_rest_donor_reversal_and_jvp | test_nonplanar_terrain_and_unsaturated_infiltration_refinement | test_patched_values_and_history_jacobian | test_seepage_one_sided_and_internal_flow_reversal
+shanz.coupling.aquifer_budget,accumulate,fnv1a64-ea22d077fb201cbf,standard,fixed,fp64,6,1,cross_project
+shanz.coupling.fv1_native,collect_top_exchange,fnv1a64-93510d0321f4c616,standard,fixed,fp64,242,6,cross_project | fv1-native-bdf2-replay | fv1-native-mixed-device | fv1-native-mixed-host | fv1-native-rain-retry | fv1-native-withdrawal
+shanz.coupling.local_inertial_lead_in,collect_sources,fnv1a64-e62f2e59306f873a,standard,fixed,fp64,5,1,cross_project
+shanz.coupling.local_inertial_lead_in,pack_cells,fnv1a64-b7cf1f9f37a0680d,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.local_inertial_lead_in,pack_face,fnv1a64-8bea66b1325245bf,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.local_inertial_lead_in,unpack_face,fnv1a64-52a4dc1107a78625,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.local_inertial_lead_in,unpack_water,fnv1a64-f8969ac26b069155,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.multiresolution.device_acceptance,commit_exchange,fnv1a64-54432e5bf9a7e371,standard,fixed,fp64,6,2,fv1-native-mixed-device | fv1-native-mixed-host
+shanz.coupling.multiresolution.device_acceptance,contact_exchange_partials,fnv1a64-167c930849d38383,checked_parallel,fixed,fp64,19,3,exchange-controls | fv1-native-mixed-device | fv1-native-mixed-host
+shanz.coupling.multiresolution.device_acceptance,finish_exchange,fnv1a64-4451c47745e6e7e4,checked_parallel,fixed,fp64,19,3,exchange-controls | fv1-native-mixed-device | fv1-native-mixed-host
+shanz.coupling.multiresolution.device_acceptance,summarize_exchange,fnv1a64-0d3494d628e33ca2,checked_parallel,fixed,fp64,19,3,exchange-controls | fv1-native-mixed-device | fv1-native-mixed-host
+shanz.coupling.multiresolution.device_supply,begin_supply,fnv1a64-391f4f7bb79e50b8,standard,fixed,fp64,6,3,cross_project | exchange-controls | fv1-native-mixed-device
+shanz.coupling.multiresolution.device_supply,relax_exchange,fnv1a64-c34df14d9c47e50f,standard,fixed,fp64,10,2,cross_project | fv1-native-mixed-device
+shanz.coupling.multiresolution.device_supply,routed_contact_supply,fnv1a64-3433abb4d08e2209,standard,fixed,fp64,10,3,cross_project | exchange-controls | fv1-native-mixed-device
+shanz.coupling.multiresolution.device_supply,stage_mixed_surface_sources,fnv1a64-92d098eafe5de8b8,standard,fixed,fp64,7,1,fv1-native-mixed-device
+shanz.coupling.well_sources,_add_sinks,fnv1a64-d2283d7feee78d71,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.well_sources,_screen_supply,fnv1a64-e32d23d2ed327df8,standard,fixed,fp64,1,1,cross_project
+shanz.coupling.well_sources,_track_pressure,fnv1a64-9faf65853db3204d,standard,fixed,fp64,1,1,cross_project

@@ -1,0 +1,12 @@
+device cpu implementation bridge/warp.so
+src.first expected [21, 10] got [203, 101] FAIL
+src.second expected [203, 101] got [203, 101] PASS
+sum [1.] out [ 0. -1.]
+sum [1.] out [ 0. -1.]
+acos [       nan        nan 1.57079633]
+direct versus Warp changed 0 max ULP 0
+temporary versus Warp changed 0 max ULP 0
+captured fill expected 1.25, got [7.]
+int view ValueError capture_if requires a one-element integer array
+full 16777217 <class 'numpy.float32'> np.float32(1.6777216e+07)
+full 1.000000000001 <class 'numpy.float32'> np.float32(1.0)

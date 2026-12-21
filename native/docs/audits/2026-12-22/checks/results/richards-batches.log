@@ -1,0 +1,18 @@
+Checking 16 batches, total modules 349
+first 149 n 6 chars 1897562 result 0 s 3.99
+first 155 n 5 chars 1926207 result 0 s 6.16
+first 0 n 149 chars 1330892 result 0 s 20.26
+first 160 n 10 chars 2028272 result 0 s 12.61
+first 170 n 2 chars 1081041 result 0 s 4.1
+first 175 n 6 chars 1184999 result 0 s 9.8
+first 172 n 3 chars 2027830 result 0 s 13.24
+first 182 n 12 chars 1936567 result 0 s 3.1
+first 181 n 1 chars 1506181 result 0 s 7.11
+first 194 n 5 chars 1853748 result 0 s 4.41
+first 225 n 12 chars 1508681 result 0 s 9.95
+first 199 n 26 chars 2075989 result 0 s 14.46
+first 237 n 6 chars 1498318 result 0 s 4.7
+first 243 n 23 chars 2093934 result 0 s 10.41
+first 342 n 7 chars 1680158 result 0 s 3.06
+first 266 n 76 chars 1053999 result 0 s 13.32
+passed 349

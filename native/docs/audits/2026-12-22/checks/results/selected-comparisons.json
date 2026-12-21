@@ -1,0 +1,380 @@
+{
+  "models/fv1-native-bdf2-replay-cpu.json": {
+    "accepted_end_s": [
+      0.01,
+      0.02,
+      0.03,
+      0.04
+    ],
+    "budget": -1.6309562207716954e-12,
+    "device": "cpu",
+    "exfiltration": 0.0,
+    "fields": 30,
+    "infiltration": 0.005321447399649884,
+    "launch_modes": {
+      "checked_parallel": 8360,
+      "standard": 68099
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.error_history": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "forcing.source": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "temporal.boundary_increment": 0.0,
+      "temporal.contact_increment": 0.0,
+      "temporal.correction": 0.0,
+      "temporal.correction_floor": 0.0,
+      "temporal.older_pressure": 0.0,
+      "temporal.source_ledger": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-bdf2-replay",
+    "validated": true
+  },
+  "models/fv1-native-bdf2-replay-vulkan-software.json": {
+    "accepted_end_s": [
+      0.01,
+      0.02,
+      0.03,
+      0.04
+    ],
+    "budget": -1.6309562207716954e-12,
+    "device": "vulkan-software",
+    "exfiltration": 0.0,
+    "fields": 30,
+    "infiltration": 0.005321447399649884,
+    "launch_modes": {
+      "checked_parallel": 8360,
+      "standard": 68141
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.error_history": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "forcing.source": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "temporal.boundary_increment": 0.0,
+      "temporal.contact_increment": 0.0,
+      "temporal.correction": 0.0,
+      "temporal.correction_floor": 0.0,
+      "temporal.older_pressure": 0.0,
+      "temporal.source_ledger": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-bdf2-replay",
+    "validated": true
+  },
+  "models/fv1-native-mixed-device-cpu.json": {
+    "accepted_end_s": [
+      0.02,
+      0.04
+    ],
+    "budget": -2.1145378140859637e-16,
+    "device": "cpu",
+    "exfiltration": 2.273861632493452e-07,
+    "fields": 25,
+    "infiltration": 2.292252330977636e-07,
+    "launch_modes": {
+      "checked_parallel": 204,
+      "standard": 929
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-mixed-device",
+    "validated": true
+  },
+  "models/fv1-native-mixed-host-cpu.json": {
+    "accepted_end_s": [
+      0.02,
+      0.04
+    ],
+    "budget": -2.1145378140859637e-16,
+    "device": "cpu",
+    "exfiltration": 2.273861632493452e-07,
+    "fields": 25,
+    "infiltration": 2.292252330977636e-07,
+    "launch_modes": {
+      "checked_parallel": 204,
+      "standard": 907
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-mixed-host",
+    "validated": true
+  },
+  "models/fv2-restart-hancock-cpu.json": {
+    "device": "cpu",
+    "launch_modes": {
+      "checked_parallel": 329,
+      "standard": 282
+    },
+    "level": "model",
+    "max_errors": {
+      "infiltration": 0.0,
+      "peak": 0.0,
+      "qx": 0.0,
+      "qy": 0.0,
+      "state": 0.0,
+      "time": 0.0
+    },
+    "scenario": "fv2-restart-hancock",
+    "steps": 24,
+    "validated": true
+  },
+  "models/fv2-restart-hancock-vulkan-software.json": {
+    "device": "vulkan-software",
+    "launch_modes": {
+      "checked_parallel": 329,
+      "standard": 284
+    },
+    "level": "model",
+    "max_errors": {
+      "infiltration": 8.673617379884035e-19,
+      "peak": 1.1102230246251565e-16,
+      "qx": 1.5265566588595902e-16,
+      "qy": 2.3418766925686896e-17,
+      "state": 2.220446049250313e-16,
+      "time": 0.0
+    },
+    "scenario": "fv2-restart-hancock",
+    "steps": 24,
+    "validated": true
+  },
+  "models/hancock-channel-128x80-fp64-cpu.json": {
+    "device": "cpu",
+    "level": "model",
+    "max_errors": {
+      "infiltration": 0.0,
+      "peak": 0.0,
+      "qx": 0.0,
+      "qy": 0.0,
+      "state": 0.0,
+      "time": 0.0
+    },
+    "precision": {
+      "arithmetic": "float64",
+      "face_flux": "fp64",
+      "manning_depth_power": "float64",
+      "predictor": "fp64",
+      "state_storage": "float64"
+    },
+    "scenario": "hancock-channel-128x80-fp64",
+    "steps": 5,
+    "validated": true
+  },
+  "models/hancock-channel-128x80-fp64-vulkan-software.json": {
+    "device": "vulkan-software",
+    "level": "model",
+    "max_errors": {
+      "infiltration": 0.0,
+      "peak": 0.0,
+      "qx": 8.881784197001252e-16,
+      "qy": 4.930380657631324e-32,
+      "state": 8.326672684688674e-17,
+      "time": 0.0
+    },
+    "precision": {
+      "arithmetic": "float64",
+      "face_flux": "fp64",
+      "manning_depth_power": "float64",
+      "predictor": "fp64",
+      "state_storage": "float64"
+    },
+    "scenario": "hancock-channel-128x80-fp64",
+    "steps": 5,
+    "validated": true
+  },
+  "more-models/confined-pcg-400x250-cpu.json": {
+    "device": "cpu",
+    "iterations": 749,
+    "level": "model",
+    "metrics": {
+      "head": 3.4219738154206425e-11,
+      "head_strict_allclose": true,
+      "head_unit": "m",
+      "history": 6.659206519543659e-11,
+      "max_head_error_m": 1e-07,
+      "reference_iterations": 749
+    },
+    "scenario": "confined-pcg-400x250",
+    "validated": true
+  },
+  "more-models/confined-pcg-400x250-vulkan-software.json": {
+    "device": "vulkan-software",
+    "iterations": 749,
+    "level": "model",
+    "metrics": {
+      "head": 3.4219738154206425e-11,
+      "head_strict_allclose": true,
+      "head_unit": "m",
+      "history": 6.659206519543659e-11,
+      "max_head_error_m": 1e-07,
+      "reference_iterations": 749
+    },
+    "scenario": "confined-pcg-400x250",
+    "validated": true
+  },
+  "retry-mixed/fv1-native-mixed-device-vulkan-software.json": {
+    "accepted_end_s": [
+      0.02,
+      0.04
+    ],
+    "budget": -2.1145378140859637e-16,
+    "device": "vulkan-software",
+    "exfiltration": 2.273861632493452e-07,
+    "fields": 25,
+    "infiltration": 2.292252330977636e-07,
+    "launch_modes": {
+      "checked_parallel": 204,
+      "standard": 932
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-mixed-device",
+    "validated": true
+  },
+  "retry-mixed/fv1-native-mixed-host-vulkan-software.json": {
+    "accepted_end_s": [
+      0.02,
+      0.04
+    ],
+    "budget": -2.1145378140859637e-16,
+    "device": "vulkan-software",
+    "exfiltration": 2.273861632493452e-07,
+    "fields": 25,
+    "infiltration": 2.292252330977636e-07,
+    "launch_modes": {
+      "checked_parallel": 204,
+      "standard": 921
+    },
+    "level": "model",
+    "max_errors": {
+      "arrays.boundaries": 0.0,
+      "arrays.contact_compensation": 0.0,
+      "arrays.contacts": 0.0,
+      "arrays.old": 0.0,
+      "arrays.pressure": 0.0,
+      "arrays.sources": 0.0,
+      "cumulative_mass_defect_m3": 0.0,
+      "exchange.inward": 0.0,
+      "exchange.inward_compensation": 0.0,
+      "exchange.outward": 0.0,
+      "exchange.outward_compensation": 0.0,
+      "exfiltration_m3": 0.0,
+      "forcing.boundary_head": 0.0,
+      "forcing.boundary_supply": 0.0,
+      "forcing.contact_head": 0.0,
+      "forcing.contact_supply": 0.0,
+      "infiltration_m3": 0.0,
+      "last_rate_m3_s": 0.0,
+      "pressure": 0.0,
+      "surface": 0.0,
+      "time_s": 0.0
+    },
+    "scenario": "fv1-native-mixed-host",
+    "validated": true
+  }
+}

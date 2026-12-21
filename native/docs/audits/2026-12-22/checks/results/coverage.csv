@@ -1,0 +1,6 @@
+model,upstream_revision,python_files,discovered,standard_parallel,single_invocation,checked_parallel,translated,unsupported,cpu_compiled,vulkan_type_checked,file_or_build_errors
+DarcyWarp,10ce6aef75b41f269d7f4dff00efab61d30a47b2,242,463,334,21,73,428,35,428,428,0
+RichardsWarp,c33641ce4f9fc1166476f0b906fe3c7b56762791,147,365,238,18,93,349,16,349,,1
+FloodWarp,702f1b1e577822534adecbacc3862561b2f753ef,221,529,255,54,135,444,85,444,444,0
+SHANZ,45a41d0f4faad6367f81224555ad6398aaac9c81,77,31,22,0,4,26,5,26,26,0
+Personal DarcyWarp,56359d689cfb3d30b9c66357e9f8bade69c1c899,280,502,339,25,88,452,50,,,0

@@ -1,0 +1,4 @@
+target=cpu ids=[0, 0] data=[7.0] launches=1
+target=cpu ids=[-1, -1] data=[0.0] launches=0
+target=vulkan-software ids=[0, 0] data=[0.0] launches=1
+target=vulkan-software ids=[-1, -1] data=[0.0] launches=0

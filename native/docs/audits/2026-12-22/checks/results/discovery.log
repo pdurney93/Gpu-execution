@@ -1,0 +1,7 @@
+Without comment
+translated	ops.py:7	direct	kernel_0000::direct
+Translated 1 of 1 discovered Warp kernels, 0 unsupported, 0 file errors
+With comment
+translated	more.py:5	custom	kernel_0000::custom
+translated	ops.py:7	direct	kernel_0001::direct
+Translated 2 of 2 discovered Warp kernels, 0 unsupported, 0 file errors

@@ -1,0 +1,8 @@
+unsupported	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:77	solve_planes	line 85: unsupported call Thomas (checked parallel translation failed with expected an empty record constructor)
+unsupported	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:105	factor_columns	line 105: use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32 (checked parallel translation failed with use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32)
+unsupported	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:146	sweep_columns	line 146: use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32 (checked parallel translation failed with use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32)
+unsupported	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:158	restrict_columns	line 158: use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32 (checked parallel translation failed with use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32)
+unsupported	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:172	prolong_columns	line 172: use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32 (checked parallel translation failed with use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32)
+translated	DARCY_WARP_PACKAGE/solvers/npf662_columns.py:179	export_columns	kernel_0000::export_columns
+Translated 1 of 6 discovered Warp kernels, 5 unsupported, 0 file errors
+Error: "incomplete Warp coverage"

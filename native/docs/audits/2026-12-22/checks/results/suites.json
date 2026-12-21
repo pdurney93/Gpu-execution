@@ -1,0 +1,107 @@
+[
+  {
+    "suite": "workspace-complete",
+    "passed": 164,
+    "failed": 0,
+    "ignored": 24
+  },
+  {
+    "suite": "vulkan",
+    "passed": 61,
+    "failed": 0,
+    "ignored": 0,
+    "note": "The nested calibration subprocess is counted once."
+  },
+  {
+    "suite": "dwgpu",
+    "passed": 5,
+    "failed": 0,
+    "ignored": 0
+  },
+  {
+    "suite": "offline",
+    "passed": 2,
+    "failed": 0,
+    "ignored": 0
+  },
+  {
+    "suite": "offline-other-cache",
+    "passed": 3,
+    "failed": 0,
+    "ignored": 0
+  },
+  {
+    "suite": "host-vk",
+    "passed": 1,
+    "failed": 1,
+    "ignored": 0,
+    "configuration": "checked mode inherited"
+  },
+  {
+    "suite": "host-default",
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0,
+    "configuration": "checked mode unset for host regression"
+  },
+  {
+    "suite": "cross",
+    "passed": 1,
+    "failed": 0,
+    "ignored": 0
+  },
+  {
+    "suite": "models",
+    "passed": 12,
+    "failed": 3,
+    "ignored": 0,
+    "groups": [
+      {
+        "name": "coupled",
+        "passed": 3,
+        "failed": 1
+      },
+      {
+        "name": "fgmres",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "name": "flood",
+        "passed": 2,
+        "failed": 0
+      },
+      {
+        "name": "flow",
+        "passed": 2,
+        "failed": 0
+      },
+      {
+        "name": "history",
+        "passed": 0,
+        "failed": 1
+      },
+      {
+        "name": "newton",
+        "passed": 1,
+        "failed": 0
+      },
+      {
+        "name": "packed",
+        "passed": 0,
+        "failed": 1
+      },
+      {
+        "name": "production",
+        "passed": 2,
+        "failed": 0
+      },
+      {
+        "name": "transport",
+        "passed": 1,
+        "failed": 0
+      }
+    ],
+    "cold_failure": "multiresolution_exchange reached the wall deadline. The same driver passed both cases with WARP_COUPLED_WARMUP=1."
+  }
+]

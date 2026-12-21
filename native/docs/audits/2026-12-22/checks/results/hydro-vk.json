@@ -1,0 +1,50 @@
+{
+  "device": "vulkan-software",
+  "hydrostatic": {
+    "expected_psi_m": [
+      -0.65,
+      -0.75
+    ],
+    "psi_m": [
+      -0.6515187135909056,
+      -0.7483509630366534
+    ],
+    "heads_m": [
+      1.599942412159239,
+      1.6000407943396415
+    ],
+    "closure_m3": 1.1102230246251565e-15
+  },
+  "contact": [
+    {
+      "start_m": 0.024,
+      "expected_end_m": 0.0,
+      "observed": [
+        0.0
+      ]
+    },
+    {
+      "start_m": 0.025,
+      "expected_end_m": 0.0,
+      "observed": "Error: \"Newton line search stalled\""
+    },
+    {
+      "start_m": 0.026,
+      "expected_end_m": 0.0009999999999999974,
+      "observed": "Error: \"missing or singular CSR diagonal\""
+    },
+    {
+      "start_m": 0.1,
+      "expected_end_m": 0.07500000000000001,
+      "observed": "Error: \"missing or singular CSR diagonal\""
+    }
+  ],
+  "time_mean": {
+    "rates": [
+      0.01,
+      5.524846616447279e-06
+    ],
+    "reported": 0.0050027624233082236,
+    "expected": 0.0010049723619548025
+  }
+}

@@ -1,0 +1,9 @@
+src.first expected [21, 10] got [21, 10] PASS
+src.second expected [203, 101] got [203, 101] PASS
+sum [2.] out [ 0. -1.]
+sum [1.] out [ 0. -1.]
+acos [0.         3.14159265 1.57079633]
+captured fill expected 1.25, got [1.25]
+Integer condition evaluated true
+full 16777217 <class 'warp._src.types.int32'> np.int32(16777217)
+full 1.000000000001 <class 'warp._src.types.float64'> np.float64(1.000000000001)

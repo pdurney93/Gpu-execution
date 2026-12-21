@@ -12,6 +12,10 @@ solvers have run on Rust CPU and Mesa software Vulkan. See the
 [development log](DEVELOPMENT.md) for the tested cases and remaining gaps.
 Physical NVIDIA, AMD and Intel adapters still need testing.
 
+The [22 December 2026 execution audit](native/docs/audits/2026-12-22/README.md)
+records numerical comparisons, known correctness issues and standalone
+checks for revision `8be14a4d`.
+
 ## Run the examples
 
 Run from the checkout root with stable Rust, Cargo and a system linker.

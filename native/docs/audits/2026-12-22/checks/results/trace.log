@@ -1,0 +1,4 @@
+cpu [-1, -1] dispatches 0 trace [('accumulate', True, 1, 'compiled_cpu')] dest [0.0]
+cpu [-1, 0] dispatches 1 trace [('accumulate', True, 1, 'compiled_cpu')] dest [14.0]
+vulkan-software [-1, -1] dispatches 0 trace [('accumulate', True, 1, 'compiled_device')] dest [0.0]
+vulkan-software [-1, 0] dispatches 1 trace [('accumulate', True, 1, 'compiled_device')] dest [14.0]

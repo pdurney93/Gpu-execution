@@ -1,0 +1,266 @@
+[
+  {
+    "case": "masked",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 198
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "restart",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 137
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "dry",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 30
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "drynear",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 25
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "layered",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 704
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "graph",
+    "device": "cpu",
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 137
+    },
+    "assertion_failed": true,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "masked",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 2.463307335887066e-16,
+      "target": 8.104411239329146e-18,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "restart",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 6.557254739192331e-16,
+      "target": 1.0787811616230769e-17,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "dry",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "drynear",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 0.0,
+      "target": 0.0,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "layered",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 1.7763568394002505e-15,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 2.45029690981724e-17,
+      "target": 2.9545567991414064e-18,
+      "physical_max": 0.0,
+      "head_residual_rms": 1.2949523705579864e-17,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 1.889609500691449e-15
+    },
+    "same_method_misses": []
+  },
+  {
+    "case": "graph",
+    "device": "vulkan-software",
+    "nonstandard_launches": {},
+    "assertion_failed": false,
+    "max_abs_by_field": {
+      "head": 0.0,
+      "iterations": 0.0,
+      "restarts": 0.0,
+      "residual": 6.557254739192331e-16,
+      "target": 1.0787811616230769e-17,
+      "physical_max": 0.0,
+      "head_residual_rms": 0.0,
+      "gross_throughput": 0.0,
+      "signed_imbalance": 0.0,
+      "chd_inflow": 0.0,
+      "chd_outflow": 0.0,
+      "relative_cell_imbalance": 0.0
+    },
+    "same_method_misses": []
+  }
+]

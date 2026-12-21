@@ -1,0 +1,1891 @@
+model,package_relative_file,source_line,kernel,mode,translation_id
+DarcyWarp,_heat.py,108,_assemble,unsupported,
+DarcyWarp,_heat.py,183,_operator,unsupported,
+DarcyWarp,_heat.py,207,_jacobi,standard,fnv1a64-c79e622362508823
+DarcyWarp,_heat.py,262,_budget,unsupported,
+DarcyWarp,_heat.py,282,_side_data,standard,fnv1a64-b0905f631155364d
+DarcyWarp,_heat_geometry.py,10,_bulk,standard,fnv1a64-9c6d73158e9f2a82
+DarcyWarp,_heat_geometry.py,35,_harmonic,checked_parallel,fnv1a64-cd56fe87b712fcfe
+DarcyWarp,_heat_krylov.py,31,_start,single,fnv1a64-61ac8483bd254584
+DarcyWarp,_heat_krylov.py,51,_normalise,standard,fnv1a64-e25806912d3916d6
+DarcyWarp,_heat_krylov.py,77,_dots,unsupported,
+DarcyWarp,_heat_krylov.py,102,_reduce,unsupported,
+DarcyWarp,_heat_krylov.py,117,_project,unsupported,
+DarcyWarp,_heat_krylov.py,153,_rotate,single,fnv1a64-ef7beeb3f80801da
+DarcyWarp,_heat_krylov.py,194,_backsolve,single,fnv1a64-1647fb2aaf98cad9
+DarcyWarp,_heat_krylov.py,205,_combine,standard,fnv1a64-42b3358d3ebdcf07
+DarcyWarp,_heat_krylov.py,216,_finish,single,fnv1a64-ba0b98c95f2c77b5
+DarcyWarp,_heat_tvd.py,34,_strongest_inflow,standard,fnv1a64-8e03a7b828b46945
+DarcyWarp,_heat_tvd.py,84,_linearize,standard,fnv1a64-187de49f26b37d29
+DarcyWarp,_heat_tvd.py,138,_defect,standard,fnv1a64-d7c4826b745fbf80
+DarcyWarp,_heat_tvd.py,156,_add_jacobian,standard,fnv1a64-2a6ef0a638915724
+DarcyWarp,_heat_tvd.py,190,_correct,standard,fnv1a64-180b2d96fc2f379b
+DarcyWarp,_transport_core/backend/warp_vector.py,23,_fill_f32,standard,fnv1a64-bada963fbea36267
+DarcyWarp,_transport_core/backend/warp_vector.py,28,_fill_f64,standard,fnv1a64-dc72b669a78057f4
+DarcyWarp,_transport_core/backend/warp_vector.py,33,_copy_f32,standard,fnv1a64-c99dbc9ca168054e
+DarcyWarp,_transport_core/backend/warp_vector.py,40,_copy_f64,standard,fnv1a64-3a98862fc84896cf
+DarcyWarp,_transport_core/backend/warp_vector.py,47,_scale_f32,standard,fnv1a64-20cf4687f668d322
+DarcyWarp,_transport_core/backend/warp_vector.py,53,_scale_f64,standard,fnv1a64-c158acbb1edbe2e3
+DarcyWarp,_transport_core/backend/warp_vector.py,59,_axpy_f32,standard,fnv1a64-51c02c51f5dc8a59
+DarcyWarp,_transport_core/backend/warp_vector.py,69,_axpy_f64,standard,fnv1a64-cc561289cfb9aa81
+DarcyWarp,_transport_core/backend/warp_vector.py,79,_linear_combination_f32,standard,fnv1a64-eb72f621fadc3afd
+DarcyWarp,_transport_core/backend/warp_vector.py,91,_linear_combination_f64,standard,fnv1a64-96530915879ff36f
+DarcyWarp,_transport_core/backend/warp_vector.py,103,_multiply_f32,standard,fnv1a64-728483d19e4e52db
+DarcyWarp,_transport_core/backend/warp_vector.py,113,_multiply_f64,standard,fnv1a64-520a656919c1a8db
+DarcyWarp,_transport_core/backend/warp_vector.py,123,_masked_axpy_f32,standard,fnv1a64-a6f80f991f6de199
+DarcyWarp,_transport_core/backend/warp_vector.py,135,_masked_axpy_f64,standard,fnv1a64-84fd0296e0d2ac79
+DarcyWarp,_transport_core/backend/warp_vector.py,147,_weighted_dot_partial_f32_f32,standard,fnv1a64-e156d0bde1091d16
+DarcyWarp,_transport_core/backend/warp_vector.py,166,_weighted_dot_partial_f32_f64,standard,fnv1a64-b0979c79ca7f3088
+DarcyWarp,_transport_core/backend/warp_vector.py,187,_weighted_dot_partial_f64,standard,fnv1a64-3a780587ff39bcac
+DarcyWarp,_transport_core/backend/warp_vector.py,206,_sum_partial_f32,standard,fnv1a64-c71abe116daaa10f
+DarcyWarp,_transport_core/backend/warp_vector.py,221,_sum_partial_f64,standard,fnv1a64-bd2448bae592c00d
+DarcyWarp,_transport_core/backend/warp_vector.py,236,_sqrt_scalar_f32,single,fnv1a64-17bd364e14bb9eab
+DarcyWarp,_transport_core/backend/warp_vector.py,244,_sqrt_scalar_f64,single,fnv1a64-b7c30faa8a16812d
+DarcyWarp,_transport_core/backend/warp_vector.py,252,_all_finite_f32,single,fnv1a64-14c91dbc5dcd3b93
+DarcyWarp,_transport_core/backend/warp_vector.py,265,_all_finite_f64,single,fnv1a64-ab1f775d7912bb03
+DarcyWarp,_transport_core/channel_particles/warp_backend.py,43,_advance,unsupported,
+DarcyWarp,_transport_core/channel_particles/warp_backend.py,225,_statistics,unsupported,
+DarcyWarp,_transport_core/particles/warp_backend.py,164,_count_particles,unsupported,
+DarcyWarp,_transport_core/particles/warp_backend.py,176,_remap_particle_geometry,standard,fnv1a64-83c910ddfe05cce5
+DarcyWarp,_transport_core/particles/warp_backend.py,236,_advance_particles,unsupported,
+DarcyWarp,_transport_core/random_walk/warp_backend.py,85,_remobilise,standard,fnv1a64-bbf578d49c019ba4
+DarcyWarp,_transport_core/random_walk/warp_backend.py,115,_advect,unsupported,
+DarcyWarp,_transport_core/random_walk/warp_backend.py,499,_diffuse,unsupported,
+DarcyWarp,_transport_core/random_walk/warp_backend.py,657,_physical_positions,standard,fnv1a64-2d34ea2d81ff2425
+DarcyWarp,_transport_core/random_walk/warp_backend.py,684,_mass_partials,standard,fnv1a64-01b5b80a29846486
+DarcyWarp,_transport_core/random_walk/warp_backend.py,712,_integer_partials,standard,fnv1a64-d3d33c49664fb673
+DarcyWarp,_transport_core/random_walk/warp_backend.py,739,_reduce_masses,standard,fnv1a64-04954cc13c941269
+DarcyWarp,_transport_core/random_walk/warp_backend.py,756,_reduce_integers,standard,fnv1a64-f0c3cd7c7579dbd1
+DarcyWarp,_transport_core/random_walk/warp_backend.py,769,_copy_summary,standard,fnv1a64-0844281b85e53aa2
+DarcyWarp,_transport_core/transport/adjoint.py,21,_concentration,standard,fnv1a64-ec56db24a87a5561
+DarcyWarp,_transport_core/transport/adjoint.py,69,_flux,standard,fnv1a64-6548efbc2532057d
+DarcyWarp,_transport_core/transport/adjoint.py,104,_factors,standard,fnv1a64-c54f2f091feff902
+DarcyWarp,_transport_core/transport/adjoint.py,135,_scaled,standard,fnv1a64-58cf98e655f0b54d
+DarcyWarp,_transport_core/transport/adjoint.py,153,_euler,standard,fnv1a64-cc8682ed99efa4ad
+DarcyWarp,_transport_core/transport/adjoint.py,174,_blend,standard,fnv1a64-9fa103821562c482
+DarcyWarp,_transport_core/transport/adjoint.py,181,_residual,standard,fnv1a64-bca11ea218c2618e
+DarcyWarp,_transport_core/transport/adjoint.py,436,_interpolate,standard,fnv1a64-aa023fea8c176d34
+DarcyWarp,_transport_core/transport/implicit_adjoint.py,16,_forcing,standard,fnv1a64-3738030692a66142
+DarcyWarp,_transport_core/transport/implicit_adjoint.py,35,_inventory,standard,fnv1a64-6093cdfb90989fb0
+DarcyWarp,_transport_core/transport/warp_backend.py,46,_slopes,standard,fnv1a64-5a6cd39dcbfb89c0
+DarcyWarp,_transport_core/transport/warp_backend.py,78,_face_flux,standard,fnv1a64-6173c178a70dc497
+DarcyWarp,_transport_core/transport/warp_backend.py,119,_donor_factors,standard,fnv1a64-f354b475348a63a6
+DarcyWarp,_transport_core/transport/warp_backend.py,151,_scale_faces,standard,fnv1a64-a5139e07b293bab2
+DarcyWarp,_transport_core/transport/warp_backend.py,173,_euler_update,standard,fnv1a64-b33b2d1f9690802a
+DarcyWarp,_transport_core/transport/warp_backend.py,199,_blend,standard,fnv1a64-c8fafb13f8d606e4
+DarcyWarp,_transport_core/transport/warp_backend.py,211,_reset_statistics,standard,fnv1a64-7470eafacbb6df6f
+DarcyWarp,_transport_core/transport/warp_backend.py,222,_cell_budget,standard,fnv1a64-ed3a781d993d693e
+DarcyWarp,_transport_core/transport/warp_backend.py,267,_boundary_budget,standard,fnv1a64-0542c6825b03b417
+DarcyWarp,_transport_core/transport/warp_backend.py,314,_state_statistics,standard,fnv1a64-7778d5f4dff3a742
+DarcyWarp,_transport_core/transport/warp_backend.py,351,_reduce_statistics,standard,fnv1a64-f588a6a5050cc617
+DarcyWarp,_transport_core/transport/warp_backend.py,380,_copy_statistics,standard,fnv1a64-e6b47c2a474f7913
+DarcyWarp,_transport_core/transport/warp_backend.py,388,_implicit_rhs,standard,fnv1a64-574c8f858b6d19f4
+DarcyWarp,_transport_core/transport/warp_backend.py,412,_implicit_action,standard,fnv1a64-256fedd94b285ecc
+DarcyWarp,_transport_core/transport/warp_backend.py,437,_precondition,standard,fnv1a64-e11c25f236d279ca
+DarcyWarp,_transport_core/transport/warp_backend.py,456,_sample,standard,fnv1a64-9005b78e828ec64c
+DarcyWarp,_transport_core/transport/warp_coupled.py,37,_csr_action,standard,fnv1a64-265003847b2fab62
+DarcyWarp,_transport_core/transport/warp_coupled.py,57,_diagonal_precondition,standard,fnv1a64-e701f4201a6221e6
+DarcyWarp,_transport_core/transport/warp_coupled.py,73,_coupled_rhs,standard,fnv1a64-2b496bd95ac83e1e
+DarcyWarp,_transport_core/transport/warp_coupled.py,99,_integrated_face_flux,standard,fnv1a64-d7ae311c4a586030
+DarcyWarp,_transport_core/transport/warp_coupled.py,120,_coupled_inventory,standard,fnv1a64-62124fca55fb1470
+DarcyWarp,_transport_core/transport/warp_coupled.py,157,_exchange_statistics,standard,fnv1a64-06396f2cc6716ba7
+DarcyWarp,_transport_core/transport/warp_transient.py,36,_mass_donor_factors,standard,fnv1a64-8dc96088a2ddd2ce
+DarcyWarp,_transport_core/transport/warp_transient.py,65,_mass_euler_update,standard,fnv1a64-ef4cded977b9dd96
+DarcyWarp,_transport_core/transport/warp_transient.py,92,_concentration_from_mass,standard,fnv1a64-1f5dc6f8cb0e23a8
+DarcyWarp,_transport_core/transport/warp_transient.py,106,_mass_blend,standard,fnv1a64-a41ba9fd08a831c4
+DarcyWarp,_transport_core/transport/warp_transient.py,118,_transient_rhs,standard,fnv1a64-e2deb79e31409de2
+DarcyWarp,_transport_core/transport/warp_transient.py,140,_transient_action,standard,fnv1a64-8a0d8124631cb6c2
+DarcyWarp,_transport_core/transport/warp_transient.py,169,_transient_precondition,standard,fnv1a64-418d49931b7c02bc
+DarcyWarp,_transport_core/transport/warp_transient.py,190,_implicit_inventory,standard,fnv1a64-59ab61ead6f5f280
+DarcyWarp,_transport_core/transport/warp_transient.py,220,_reset_transient_statistics,standard,fnv1a64-34677829ccae06c7
+DarcyWarp,_transport_core/transport/warp_transient.py,231,_transient_statistics,standard,fnv1a64-eb4034239aedacb0
+DarcyWarp,_transport_core/transport/warp_transient.py,294,_reduce_transient_statistics,standard,fnv1a64-431ed091b3bab64c
+DarcyWarp,kernels_3d.py,33,zero_scalar_kernel,standard,fnv1a64-fd4f463e5f108a16
+DarcyWarp,kernels_3d.py,46,apply_A_7point_kernel,standard,fnv1a64-4542203da1b4b805
+DarcyWarp,kernels_3d.py,132,vertical_line_relaxation_7point_kernel,standard,fnv1a64-62b23945987ecfa7
+DarcyWarp,kernels_3d.py,309,jacobi_applyA_fused_7point_kernel,standard,fnv1a64-36c30e9acc49262b
+DarcyWarp,kernels_3d.py,403,compute_residual_7point_kernel,standard,fnv1a64-2ecd185994330a28
+DarcyWarp,kernels_3d.py,492,copy_field_3d_kernel,standard,fnv1a64-b23fd8bb243b1636
+DarcyWarp,kernels_3d.py,506,dh_change_reduce_3d_kernel,standard,fnv1a64-684365349f63f375
+DarcyWarp,kernels_3d.py,535,add_correction_3d_kernel,standard,fnv1a64-9fb97a94b34f2ba4
+DarcyWarp,kernels_3d.py,558,restrict_blockavg_axes_3d_kernel,standard,fnv1a64-46a6c775a0eac2eb
+DarcyWarp,kernels_3d.py,603,prolong_bilinear_axes_3d_kernel,standard,fnv1a64-24fe10f249ad79b0
+DarcyWarp,kernels_3d.py,648,restrict_blockavg_3d_kernel,standard,fnv1a64-2100412ea0e6275d
+DarcyWarp,kernels_3d.py,694,prolong_trilinear_any_3d_kernel,standard,fnv1a64-19842a1866e200e4
+DarcyWarp,kernels_3d.py,762,restrict_blockavg_xy_3d_kernel,standard,fnv1a64-126ea98f9fcd42b3
+DarcyWarp,kernels_3d.py,804,prolong_bilinear_xy_3d_kernel,standard,fnv1a64-b119de70aa4e6703
+DarcyWarp,kernels_3d.py,856,dot_active_3d_kernel,standard,fnv1a64-2443c554850e0b3a
+DarcyWarp,kernels_3d.py,875,axpy_active_scalar_3d_kernel,standard,fnv1a64-b4c0b9da03db6e0d
+DarcyWarp,kernels_3d.py,894,apply_A_and_pAp_7point_kernel,standard,fnv1a64-a701d378f3a51d8e
+DarcyWarp,kernels_3d.py,981,build_diag_preconditioner_7point_kernel,standard,fnv1a64-bc0856b46c4d5357
+DarcyWarp,kernels_3d.py,1042,compute_head_residual_7point_kernel,standard,fnv1a64-e1b9b14e72672afc
+DarcyWarp,nonlinear/kernels.py,66,accepted_riv_flux_kernel,standard,fnv1a64-288220d698bd32cb
+DarcyWarp,nonlinear/kernels.py,83,nl_flow_transmissivity_kernel,standard,fnv1a64-b3c02232ffd5a422
+DarcyWarp,nonlinear/kernels.py,133,nl_exact_storage_kernel,standard,fnv1a64-7b7b6b308e3dfd80
+DarcyWarp,nonlinear/kernels.py,211,nl_residual_kernel,checked_parallel,fnv1a64-775418ca7034b324
+DarcyWarp,nonlinear/kernels.py,511,nl_picard_freeze_kernel,standard,fnv1a64-ea1d608101b57bc2
+DarcyWarp,nonlinear/kernels.py,595,nl_jacobian_vector_kernel,standard,fnv1a64-e33aca88ad118e33
+DarcyWarp,nonlinear/kernels.py,824,add_stream_diagonal,standard,fnv1a64-2966c3dda564521f
+DarcyWarp,nonlinear/kernels.py,831,stream_heads_fp64,standard,fnv1a64-5633b68d4ca2d665
+DarcyWarp,nonlinear/kernels.py,838,stream_groundwater_budget,checked_parallel,fnv1a64-e3f9606c69f0287f
+DarcyWarp,physics/lak.py,93,route,checked_parallel,fnv1a64-7d7fb3d4f826daf9
+DarcyWarp,physics/sfr2_eight_point.py,20,_channel_perimeters,checked_parallel,fnv1a64-fefd6fa569c7eb9e
+DarcyWarp,physics/sfr2_eight_point.py,84,_allocate_infiltration,checked_parallel,fnv1a64-c3ba8c9652e478cb
+DarcyWarp,physics/sfr2_routing.py,203,check_connection,standard,fnv1a64-8e3fcf9b6b08706f
+DarcyWarp,physics/sfr2_routing.py,399,initialise_channel,checked_parallel,fnv1a64-143236027120c02f
+DarcyWarp,physics/sfr2_routing.py,411,route_lakes,checked_parallel,fnv1a64-60dccb016760e280
+DarcyWarp,physics/sfr2_routing.py,432,_make_router.route_segments,unsupported,
+DarcyWarp,physics/sfr2_routing.py,535,infiltrate,checked_parallel,fnv1a64-fc115d650489a544
+DarcyWarp,physics/sfr2_routing.py,579,advance,unsupported,
+DarcyWarp,physics/sfr2_routing.py,625,combine,standard,fnv1a64-415ca70eabb0c87b
+DarcyWarp,physics/sfr2_routing.py,646,local_exchange,standard,fnv1a64-96fa1684539a9f78
+DarcyWarp,physics/sfr2_wave_routing.py,421,_route_columns,checked_parallel,fnv1a64-81c4dddce9585b76
+DarcyWarp,physics/sfr2_waves.py,44,_initialize_trailing,checked_parallel,fnv1a64-5b1bd55b086286bf
+DarcyWarp,physics/sfr_kernels.py,404,_advance_channel,standard,fnv1a64-501116dfce13eb23
+DarcyWarp,physics/sfr_kernels.py,832,_steady_group,checked_parallel,fnv1a64-9fa32e87fa4019a0
+DarcyWarp,physics/sfr_kernels.py,886,_rectangular_levels,unsupported,
+DarcyWarp,physics/sfr_kernels.py,916,_gather_heads,standard,fnv1a64-8d78897bbef9b29d
+DarcyWarp,physics/sfr_kernels.py,932,_save_outer_state,standard,fnv1a64-7f5a9d1970b3c15f
+DarcyWarp,physics/sfr_kernels.py,940,_outer_changes,standard,fnv1a64-24df0c5e0774c11d
+DarcyWarp,physics/sfr_kernels.py,967,compare_reach_heads,standard,fnv1a64-af9a3546b0aefc12
+DarcyWarp,physics/sfr_kernels.py,984,_audit_connections,checked_parallel,fnv1a64-dbc59dfa39c21a79
+DarcyWarp,physics/sfr_kernels.py,1014,_audit_reaches,checked_parallel,fnv1a64-31afffd6f68d52dd
+DarcyWarp,physics/sfr_kernels.py,1166,_scatter_exchange,checked_parallel,fnv1a64-7e0b41d16664fc1e
+DarcyWarp,physics/sfr_kernels.py,1654,sum_exchange,standard,fnv1a64-e6e3184233d09540
+DarcyWarp,physics/sfr_kernels.py,1669,sum_audited_cell_exchange,checked_parallel,fnv1a64-a43b763944463faf
+DarcyWarp,physics/sfr_kernels.py,1686,check_assembled_cell_exchange,standard,fnv1a64-6d60c0c209d2d11e
+DarcyWarp,physics/sfr_kernels.py,1934,_sample_reach,checked_parallel,fnv1a64-abb202634c983fa9
+DarcyWarp,physics/sfr_parallel.py,13,local_solutions,checked_parallel,fnv1a64-fd2b989125d6467b
+DarcyWarp,physics/sfr_parallel.py,86,balance_inlets,checked_parallel,fnv1a64-c1291d0616743fae
+DarcyWarp,physics/sfr_parallel.py,130,initial_chain_inlet,standard,fnv1a64-b92d33d971930470
+DarcyWarp,physics/sfr_parallel.py,141,chain_correction,checked_parallel,fnv1a64-5e8b00fde1cc2753
+DarcyWarp,physics/sfr_parallel.py,156,compose_weights,standard,fnv1a64-7dd8ddfcdac2f88d
+DarcyWarp,physics/sfr_parallel.py,170,upstream_sum,standard,fnv1a64-f7c694548f4a0ecc
+DarcyWarp,physics/sfr_parallel.py,190,count_fallback,single,fnv1a64-652c5491d0456e69
+DarcyWarp,physics/sfr_parallel.py,200,correct_inlets,standard,fnv1a64-1ef02fb6a312644b
+DarcyWarp,physics/uzf.py,76,route_land,unsupported,
+DarcyWarp,physics/uzf.py,201,runoff,checked_parallel,fnv1a64-fbbdede4d5311d2c
+DarcyWarp,refined_particles.py,22,_track,checked_parallel,fnv1a64-8606f193c7e14c5e
+DarcyWarp,resident_series.py,43,_set_wells,standard,fnv1a64-57de6b6558b4d4e9
+DarcyWarp,resident_series.py,53,_period,standard,fnv1a64-a55a331ca765798d
+DarcyWarp,resident_series.py,67,_rates,standard,fnv1a64-8f49c58f85bdc777
+DarcyWarp,resident_series.py,73,_couple,standard,fnv1a64-04a0678e1eb5d45c
+DarcyWarp,resident_series.py,135,_sample,checked_parallel,fnv1a64-7b91ff44fc6591d3
+DarcyWarp,solvers/accepted_npf_state.py,17,accepted_saturated_thickness,standard,fnv1a64-ca61b7db246df689
+DarcyWarp,solvers/face_kernels_3d_f64.py,18,mask_correction_3d_kernel,standard,fnv1a64-1c3304c5a7550605
+DarcyWarp,solvers/face_kernels_3d_f64.py,29,apply_A_faces_3d_f64_kernel,checked_parallel,fnv1a64-c64fbb3d94538031
+DarcyWarp,solvers/face_kernels_3d_f64.py,100,residual_partials_3d_f64_kernel,checked_parallel,fnv1a64-79e9586defaa1e0a
+DarcyWarp,solvers/face_kernels_3d_f64.py,173,combine_partials_3d_f64_kernel,checked_parallel,fnv1a64-126276929a726b0e
+DarcyWarp,solvers/face_kernels_3d_f64.py,186,face_jacobi_3d_f64_kernel,standard,fnv1a64-a114bc0d5d39ac36
+DarcyWarp,solvers/face_kernels_3d_f64.py,234,dot_partials_3d_f64_kernel,standard,fnv1a64-1e671dbd0d413280
+DarcyWarp,solvers/face_kernels_3d_f64.py,257,apply_a_dot_partials_3d_f64_kernel,checked_parallel,fnv1a64-de692758c6f24454
+DarcyWarp,solvers/face_kernels_3d_f64.py,300,head_residual_partials_3d_f64_kernel,standard,fnv1a64-3ff6a71b2e369953
+DarcyWarp,solvers/face_kernels_3d_f64.py,329,compute_safe_alpha_3d_kernel,checked_parallel,fnv1a64-8c6aea63f2ae0e4b
+DarcyWarp,solvers/face_kernels_3d_f64.py,342,axpy_active_device_scalar_3d_kernel,standard,fnv1a64-80923ed42513e9bb
+DarcyWarp,solvers/face_kernels_f64.py,45,face_build_f64_kernel,standard,fnv1a64-af4ae1d5ab57c300
+DarcyWarp,solvers/face_kernels_f64.py,122,face_jacobi_f64_kernel,standard,fnv1a64-b23e21d62f9593a8
+DarcyWarp,solvers/face_kernels_f64.py,172,face_residual_f64_kernel,standard,fnv1a64-eb999e5c08e2cf4c
+DarcyWarp,solvers/face_kernels_f64.py,215,dot_partials_f64_kernel,checked_parallel,fnv1a64-ae7af33cfd34879c
+DarcyWarp,solvers/face_kernels_f64.py,242,applyA_dot_partials_f64_kernel,checked_parallel,fnv1a64-46c2caf3a3b4648a
+DarcyWarp,solvers/face_kernels_f64.py,287,combine_partials_kernel,checked_parallel,fnv1a64-fe66da96a7bc4d39
+DarcyWarp,solvers/face_kernels_f64.py,305,combine_partials_max_kernel,checked_parallel,fnv1a64-fe3a1563e2284bc3
+DarcyWarp,solvers/face_kernels_f64.py,322,combine_partials_tiled_kernel,unsupported,
+DarcyWarp,solvers/face_kernels_f64.py,336,combine_partials_max_tiled_kernel,unsupported,
+DarcyWarp,solvers/face_kernels_f64.py,366,face_check_dh_residual_f64_kernel,checked_parallel,fnv1a64-e37b440e08acceff
+DarcyWarp,solvers/face_transient_f64.py,77,face_build_storage_f64_kernel,standard,fnv1a64-2386dd758a924ea1
+DarcyWarp,solvers/face_transient_f64.py,158,face_dual_residual_f64_kernel,checked_parallel,fnv1a64-a80b3cb4bab812b5
+DarcyWarp,solvers/face_transient_f64.py,215,face_check_dh_dual_residual_f64_kernel,checked_parallel,fnv1a64-4a5e46d23e01b03d
+DarcyWarp,solvers/face_transient_f64.py,287,build_transient_rhs_ghb_f64_kernel,standard,fnv1a64-a9c42f3ac458138e
+DarcyWarp,solvers/fas_kernels.py,12,fas_defect_kernel,standard,fnv1a64-b91dcd87e330bc45
+DarcyWarp,solvers/fas_kernels.py,37,fas_frozen_diagonal_kernel,standard,fnv1a64-52cb07e1745ea875
+DarcyWarp,solvers/fas_kernels.py,82,fas_jacobi_update_kernel,standard,fnv1a64-e2d535db6439269e
+DarcyWarp,solvers/fas_kernels.py,112,fas_restrict_head_kernel,standard,fnv1a64-7c5985b5de0b2e6c
+DarcyWarp,solvers/fas_kernels.py,147,fas_restrict_integrated_kernel,standard,fnv1a64-f2e08cd757bf2451
+DarcyWarp,solvers/fas_kernels.py,177,fas_build_coarse_forcing_kernel,standard,fnv1a64-ee08b6350b684f31
+DarcyWarp,solvers/fas_kernels.py,203,fas_difference_kernel,standard,fnv1a64-8ee003fdcb3dbc3a
+DarcyWarp,solvers/fas_kernels.py,221,fas_prolong_correction_kernel,standard,fnv1a64-767e87b0a76e1376
+DarcyWarp,solvers/fas_kernels.py,268,fas_candidate_kernel,standard,fnv1a64-56a4cfb080be7c32
+DarcyWarp,solvers/fas_kernels.py,300,fas_norm_kernel,standard,fnv1a64-dc87b87102296244
+DarcyWarp,solvers/fas_kernels.py,321,fas_copy_kernel,standard,fnv1a64-29037ca938b9356a
+DarcyWarp,solvers/fas_kernels.py,334,fas_defect_diagonal_kernel,standard,fnv1a64-9d8220e234b81b5e
+DarcyWarp,solvers/fas_kernels.py,393,fas_norm_pair_kernel,standard,fnv1a64-92367b28006eddc5
+DarcyWarp,solvers/linear_fgmres_3d.py,17,scaled_vector,standard,fnv1a64-1e3ead612d3851d6
+DarcyWarp,solvers/linear_fgmres_3d.py,28,add_increment,checked_parallel,fnv1a64-00e8ab763a76ebeb
+DarcyWarp,solvers/local_krylov.py,84,_start,standard,fnv1a64-9945e299c3761061
+DarcyWarp,solvers/local_krylov.py,94,_first_product,unsupported,
+DarcyWarp,solvers/local_krylov.py,108,_alpha,unsupported,
+DarcyWarp,solvers/local_krylov.py,120,_intermediate,standard,fnv1a64-b5f345ca686ccbb3
+DarcyWarp,solvers/local_krylov.py,130,_second_product,unsupported,
+DarcyWarp,solvers/local_krylov.py,151,_omega,unsupported,
+DarcyWarp,solvers/local_krylov.py,166,_solution,unsupported,
+DarcyWarp,solvers/local_krylov.py,184,_finish,unsupported,
+DarcyWarp,solvers/local_krylov.py,201,_direction,standard,fnv1a64-9612b3aecaab584a
+DarcyWarp,solvers/local_linear.py,12,_linearize,checked_parallel,fnv1a64-81142ffc256358bb
+DarcyWarp,solvers/local_linear.py,61,_assemble,checked_parallel,fnv1a64-b3b1def9f50339da
+DarcyWarp,solvers/local_linear.py,91,_diagonal,checked_parallel,fnv1a64-dfa4ac528eb5e849
+DarcyWarp,solvers/local_step.py,12,_begin,standard,fnv1a64-0885a88153cbeaba
+DarcyWarp,solvers/local_step.py,34,_trial,standard,fnv1a64-1d21097ed7d4a80a
+DarcyWarp,solvers/local_step.py,82,_balance,unsupported,
+DarcyWarp,solvers/local_step.py,131,_check_components,unsupported,
+DarcyWarp,solvers/local_step.py,156,_report,unsupported,
+DarcyWarp,solvers/local_step.py,177,_pack_stream,checked_parallel,fnv1a64-5defcc9688d5e511
+DarcyWarp,solvers/mixed_fast_kernels.py,61,_mf3_build_faces_f32,standard,fnv1a64-8daa5cf2a0c64205
+DarcyWarp,solvers/mixed_fast_kernels.py,145,_mf3_jacobi_f32,standard,fnv1a64-9a47eeded499a9f2
+DarcyWarp,solvers/mixed_fast_kernels.py,204,_mf3_residual_f32,standard,fnv1a64-615dc95c4cede0d5
+DarcyWarp,solvers/mixed_fast_kernels.py,253,_mf3_dot_partials_f32,checked_parallel,fnv1a64-8fc7a88be87c23f4
+DarcyWarp,solvers/mixed_fast_kernels.py,285,_mf3_applyA_dot_partials_f32,checked_parallel,fnv1a64-3cb6e84a1fb95869
+DarcyWarp,solvers/mixed_fast_kernels.py,339,_mf3_outer_residual_f64,checked_parallel,fnv1a64-263a25a4f6e635fb
+DarcyWarp,solvers/mixed_fast_kernels.py,395,_mf3_accumulate_f64,checked_parallel,fnv1a64-e8f9484449aea363
+DarcyWarp,solvers/mixed_precision.py,68,_mp_residual_f64_kernel,standard,fnv1a64-cc40c3f17d92c91e
+DarcyWarp,solvers/mixed_precision.py,163,_mp_cast_r64_to_r32_kernel,standard,fnv1a64-0d54f77dc2303b7f
+DarcyWarp,solvers/mixed_precision.py,177,_mp_accumulate_kernel,standard,fnv1a64-1490de07daa96987
+DarcyWarp,solvers/mixed_transient_f32.py,61,face_build_storage_f32_kernel,standard,fnv1a64-d8ce7579e88984c0
+DarcyWarp,solvers/mixed_transient_f32.py,137,cast_r32_to_r64_kernel,standard,fnv1a64-ec9b5947bb957600
+DarcyWarp,solvers/mixed_transient_f32.py,151,restrict_blockavg_f32_kernel,standard,fnv1a64-751f4643351e7918
+DarcyWarp,solvers/mixed_transient_f32.py,193,prolong_bilinear_f32_kernel,standard,fnv1a64-09e5d2a3009aa538
+DarcyWarp,solvers/mixed_transient_f32.py,234,add_correction_f32_kernel,standard,fnv1a64-a076d5deb052d84d
+DarcyWarp,solvers/mixed_transient_f32.py,258,copy_field_f32_kernel,standard,fnv1a64-1629c86f05859da4
+DarcyWarp,solvers/mixed_transient_f32.py,271,axpy_active_scalar_2dmask_f32_kernel,standard,fnv1a64-29ec7987d406abda
+DarcyWarp,solvers/mixed_vcycle.py,33,_alpha_minus_one_kernel,single,fnv1a64-68c74677132d393a
+DarcyWarp,solvers/newton_kernels.py,12,masked_copy_kernel,standard,fnv1a64-f200a729bc984cb8
+DarcyWarp,solvers/newton_kernels.py,31,masked_axpy_kernel,standard,fnv1a64-9c9b774187c32a2e
+DarcyWarp,solvers/newton_kernels.py,50,masked_candidate_kernel,standard,fnv1a64-1a8df63150dc4436
+DarcyWarp,solvers/newton_kernels.py,83,masked_dot_kernel,standard,fnv1a64-00d65880b6b96cbb
+DarcyWarp,solvers/newton_kernels.py,98,head_equivalent_norm_kernel,standard,fnv1a64-fcf58025d47ae2e0
+DarcyWarp,solvers/npf662_adjoint.py,50,_transpose,standard,fnv1a64-7bf9608eb5a67be5
+DarcyWarp,solvers/npf662_adjoint.py,63,_compact_transpose,standard,fnv1a64-4acaad7539eebd95
+DarcyWarp,solvers/npf662_adjoint.py,74,_faces,standard,fnv1a64-ac9dcc547c165d59
+DarcyWarp,solvers/npf662_adjoint.py,118,_balance,standard,fnv1a64-1e9a2ebec7e399b5
+DarcyWarp,solvers/npf662_adjoint.py,160,_check_direction,standard,fnv1a64-2a5d30d9ecb88a1f
+DarcyWarp,solvers/npf662_adjoint.py,166,_weighted_seed,standard,fnv1a64-1c8aba0bff8f3644
+DarcyWarp,solvers/npf662_adjoint.py,188,_mask,standard,fnv1a64-9fe739a089f9f862
+DarcyWarp,solvers/npf662_adjoint.py,197,_prescribe,standard,fnv1a64-88f1f9133e6d8a91
+DarcyWarp,solvers/npf662_connectivity.py,8,_update_face_mask,standard,fnv1a64-a0427739106ceff2
+DarcyWarp,solvers/npf662_connectivity.py,24,_init_components,standard,fnv1a64-79afef3686eeddf7
+DarcyWarp,solvers/npf662_connectivity.py,46,_join_wet_faces,unsupported,
+DarcyWarp,solvers/npf662_connectivity.py,64,_count_components,checked_parallel,fnv1a64-98c1059d861968d3
+DarcyWarp,solvers/npf662_connectivity.py,79,_write_weights,standard,fnv1a64-3c5003a65d1e7837
+DarcyWarp,solvers/npf662_fgmres.py,48,start_flexible_solve,single,fnv1a64-774f8df6faf42dd1
+DarcyWarp,solvers/npf662_fgmres.py,60,start_restart,single,fnv1a64-5f1ed783592d3393
+DarcyWarp,solvers/npf662_fgmres.py,67,normalize_vector,standard,fnv1a64-91139cd43aefd0a2
+DarcyWarp,solvers/npf662_fgmres.py,76,rotate_column,single,fnv1a64-00026320e1b48566
+DarcyWarp,solvers/npf662_fgmres.py,128,back_substitute,single,fnv1a64-75ce5c989c44cf88
+DarcyWarp,solvers/npf662_fgmres.py,144,accumulate_correction,standard,fnv1a64-737ff3d8525e9224
+DarcyWarp,solvers/npf662_fgmres.py,155,gather_vector,standard,fnv1a64-5d8c7e00f6cecdcb
+DarcyWarp,solvers/npf662_fgmres.py,162,scatter_vector,standard,fnv1a64-fbcce3246bb7faba
+DarcyWarp,solvers/npf662_fgmres.py,169,finish_restart,single,fnv1a64-34becc9daf33e80b
+DarcyWarp,solvers/npf662_fgmres.py,216,masked_copy,standard,fnv1a64-eadcd4cefe6a3696
+DarcyWarp,solvers/npf662_fgmres.py,225,masked_axpy,standard,fnv1a64-0cf9a3dfbeb2583a
+DarcyWarp,solvers/npf662_fgmres.py,241,masked_axpy_device_scalar,standard,fnv1a64-ebe6ac4b92405041
+DarcyWarp,solvers/npf662_fgmres.py,254,project_and_dot,standard,fnv1a64-39a497adf866730c
+DarcyWarp,solvers/npf662_fgmres.py,282,record_column_norm,single,fnv1a64-2c46a7fadeb582f6
+DarcyWarp,solvers/npf662_fgmres.py,291,masked_dot_blocks,standard,fnv1a64-19cadd2f8b1da0d0
+DarcyWarp,solvers/npf662_fgmres.py,304,masked_dot_tiles,standard,fnv1a64-e22f5ef97300961c
+DarcyWarp,solvers/npf662_kcycle.py,83,scaled_rhs,standard,fnv1a64-4b1431831e094525
+DarcyWarp,solvers/npf662_kcycle.py,96,gather_correction,standard,fnv1a64-fb1e2fa4cc24b7cb
+DarcyWarp,solvers/npf662_kcycle.py,103,unpack_current_faces,standard,fnv1a64-3165c25df9ca0a82
+DarcyWarp,solvers/npf662_kcycle.py,120,pass_through_preconditioner,standard,fnv1a64-a0e2adbd696dd346
+DarcyWarp,solvers/npf662_kcycle.py,147,gather_vertical_links,standard,fnv1a64-10aa1a5c5788f773
+DarcyWarp,solvers/npf662_kcycle.py,154,scatter_vertical_line_coefficients,standard,fnv1a64-c448b0270cbcd7ad
+DarcyWarp,solvers/npf662_kcycle.py,163,add_vertical_link_residual,checked_parallel,fnv1a64-493afb32cfc141ad
+DarcyWarp,solvers/npf662_kcycle.py,177,add_vertical_link_energy,checked_parallel,fnv1a64-739e31b84411aed0
+DarcyWarp,solvers/npf662_kcycle.py,187,add_newton_diagonal,standard,fnv1a64-1feed43ef0ea0867
+DarcyWarp,solvers/npf662_kcycle.py,202,coarsen_faces_device,standard,fnv1a64-51e0f83a6c1d9f4e
+DarcyWarp,solvers/npf662_kcycle.py,260,coarsen_storage_device,standard,fnv1a64-75b66afd417f9da1
+DarcyWarp,solvers/npf662_kcycle.py,280,refresh_storage_diagonal,standard,fnv1a64-3fe225ad3c7ffab1
+DarcyWarp,solvers/npf662_kernels.py,30,confined_right_derivative,standard,fnv1a64-1563037a6784670e
+DarcyWarp,solvers/npf662_kernels.py,38,confined_fluxes,standard,fnv1a64-3cd379ddf12b8bf8
+DarcyWarp,solvers/npf662_kernels.py,56,physical_faces,standard,fnv1a64-1f9259ee0e411aa3
+DarcyWarp,solvers/npf662_kernels.py,89,storage_terms,standard,fnv1a64-7d0b682d931409b7
+DarcyWarp,solvers/npf662_kernels.py,113,roundoff_rows,checked_parallel,fnv1a64-d554ee072342b79e
+DarcyWarp,solvers/npf662_kernels.py,182,reducing_wel_budget,standard,fnv1a64-4cd02afe982cabae
+DarcyWarp,solvers/npf662_kernels.py,261,evt_budget,standard,fnv1a64-a20b126882ef6fac
+DarcyWarp,solvers/npf662_kernels.py,279,roundoff_rows_drn_riv,checked_parallel,fnv1a64-ac88df9bae543b77
+DarcyWarp,solvers/npf662_kernels.py,366,combine_roundoff,standard,fnv1a64-019fd515dbe39431
+DarcyWarp,solvers/npf662_kernels.py,539,rebalance_drain_trial,standard,fnv1a64-c9ffbcbab13527be
+DarcyWarp,solvers/npf662_kernels.py,625,rebalance_wetting_trial,standard,fnv1a64-5a16cad7392416d4
+DarcyWarp,solvers/npf662_kernels.py,709,check_local_balance,standard,fnv1a64-d57418f2c540c0bc
+DarcyWarp,solvers/npf662_kernels.py,755,physical_rows_ghb,standard,fnv1a64-8df191a5ba624b13
+DarcyWarp,solvers/npf662_kernels.py,827,physical_rows_drn_riv,checked_parallel,fnv1a64-2b13d194e458163e
+DarcyWarp,solvers/npf662_kernels.py,924,physical_rows_drn_riv_tiled,unsupported,
+DarcyWarp,solvers/npf662_kernels.py,1013,check_local_balance_drn_riv,standard,fnv1a64-45ca48d757357a2d
+DarcyWarp,solvers/npf662_kernels.py,1075,sum_component_restraint,standard,fnv1a64-7361958ee8cc1ebc
+DarcyWarp,solvers/npf662_kernels.py,1084,share_component_restraint,standard,fnv1a64-bbb7b6da45ad64f0
+DarcyWarp,solvers/npf662_kernels.py,1092,detect_connectivity_change,standard,fnv1a64-490597af92f64a74
+DarcyWarp,solvers/npf662_kernels.py,1106,drn_riv_budget,checked_parallel,fnv1a64-6fe04f3107d5336d
+DarcyWarp,solvers/npf662_kernels.py,1150,physical_rows_ghb_tiled,unsupported,
+DarcyWarp,solvers/npf662_kernels.py,1166,ghb_diagonal,standard,fnv1a64-b2555211e59f6624
+DarcyWarp,solvers/npf662_kernels.py,1173,mark_sfr_failure,single,fnv1a64-87bfc7dbe6a1254b
+DarcyWarp,solvers/npf662_kernels.py,1184,previous_restraint_diagonal,standard,fnv1a64-1bb4bdf89cfd2c6c
+DarcyWarp,solvers/npf662_kernels.py,1241,add_cell_rates,standard,fnv1a64-243714705bc52d11
+DarcyWarp,solvers/npf662_kernels.py,1253,chd_budget,standard,fnv1a64-d6a0d54b82a4864d
+DarcyWarp,solvers/npf662_kernels.py,1271,ghb_budget,standard,fnv1a64-ed35d33ccbb726f0
+DarcyWarp,solvers/npf662_kernels.py,1281,physical_rows,standard,fnv1a64-3024061860ad9611
+DarcyWarp,solvers/npf662_kernels.py,1301,physical_rows_tiled,unsupported,
+DarcyWarp,solvers/npf662_kernels.py,1313,combine_scalar_tiled,single,fnv1a64-ff66be9759e0177c
+DarcyWarp,solvers/npf662_kernels.py,1322,combine_metrics_tiled,standard,fnv1a64-4eac00792c1b0c40
+DarcyWarp,solvers/npf662_kernels.py,1333,combine_physical_metrics,standard,fnv1a64-c3819c9dd0192c1e
+DarcyWarp,solvers/npf662_kernels.py,1343,mark_grounded_components,standard,fnv1a64-9d74bd46ac9b9249
+DarcyWarp,solvers/npf662_kernels.py,1375,load_resident_heads,standard,fnv1a64-644d5d8dadb54b6b
+DarcyWarp,solvers/npf662_kernels.py,1397,final_storage_certificate,standard,fnv1a64-ff5e4de9a3982065
+DarcyWarp,solvers/npf662_kernels.py,1437,jacobian_action,standard,fnv1a64-5abde3ead620120e
+DarcyWarp,solvers/npf662_kernels.py,1479,diagonal_action,standard,fnv1a64-8f8276fdb37e250e
+DarcyWarp,solvers/npf662_kernels.py,1545,candidate_head,standard,fnv1a64-65c14e63db5d3cc4
+DarcyWarp,solvers/npf662_kernels.py,1555,capped_candidate_head,standard,fnv1a64-b2c4e14d3bcbd4f0
+DarcyWarp,solvers/npf662_kernels.py,1569,initial_trial_length,single,fnv1a64-36520fb136394aaa
+DarcyWarp,solvers/npf662_kernels.py,1585,initial_trial_merit,single,fnv1a64-9d30fa42e9604223
+DarcyWarp,solvers/npf662_kernels.py,1601,shift_linear_diagonal,standard,fnv1a64-dfdbc246eb1a5dbf
+DarcyWarp,solvers/npf662_kernels.py,1612,project_dry_trial,standard,fnv1a64-30097827304cfd35
+DarcyWarp,solvers/npf662_kernels.py,1626,backtrack_head,standard,fnv1a64-caf6e30e98d207d3
+DarcyWarp,solvers/npf662_kernels.py,1635,hold_disconnected_dry_head,standard,fnv1a64-9bdbc9a742439b1f
+DarcyWarp,solvers/npf662_kernels.py,1657,correction_max,standard,fnv1a64-507174f601ac1bef
+DarcyWarp,solvers/npf662_kernels.py,1663,correction_limits,standard,fnv1a64-23a6d83e4dfb0bd5
+DarcyWarp,solvers/npf662_kernels.py,1675,impossible_linear_rows,standard,fnv1a64-ede0ad0c10cea76f
+DarcyWarp,solvers/npf662_kernels.py,1700,previous_storage_scale,standard,fnv1a64-70149b02d98bf1b8
+DarcyWarp,solvers/npf662_kernels.py,1713,store_head_increment,standard,fnv1a64-18ba7b3e84832801
+DarcyWarp,solvers/npf662_kernels.py,1722,predict_timestep_head,standard,fnv1a64-a088f6733f06c5e8
+DarcyWarp,solvers/npf662_kernels.py,1735,scale_period_source,standard,fnv1a64-212d10c3bd88c99a
+DarcyWarp,solvers/npf662_kernels.py,1741,add_surface_recharge,standard,fnv1a64-0b9064d7d05d9237
+DarcyWarp,solvers/npf662_kernels.py,1756,add_gross_source_metrics,checked_parallel,fnv1a64-e153e5a92e352b11
+DarcyWarp,solvers/npf662_kernels.py,1776,add_sparse_period_wells,standard,fnv1a64-0de34a7d623d411f
+DarcyWarp,solvers/npf662_kernels.py,1797,gross_source_correction,standard,fnv1a64-30e70d3986003ddc
+DarcyWarp,solvers/npf662_kernels.py,1806,add_surface_recharge_gross,standard,fnv1a64-cb6cdcf0a9d72797
+DarcyWarp,solvers/npf662_line.py,6,factor_lines,checked_parallel,fnv1a64-d23f529caa0d4223
+DarcyWarp,solvers/npf662_line.py,38,smooth_factored_lines,checked_parallel,fnv1a64-808da7c9b06b137c
+DarcyWarp,solvers/npf662_line.py,72,factor_linked_lines,checked_parallel,fnv1a64-103a70f48fb0b081
+DarcyWarp,solvers/npf662_line.py,100,smooth_linked_lines,checked_parallel,fnv1a64-c3b7d2b879f14b4b
+DarcyWarp,solvers/npf662_mixed_kernels.py,20,cast_level,checked_parallel,fnv1a64-36f74d359a3ffda3
+DarcyWarp,solvers/npf662_mixed_kernels.py,49,scaled_rhs,standard,fnv1a64-6025dddadbe1cf28
+DarcyWarp,solvers/npf662_mixed_kernels.py,62,cast_correction,standard,fnv1a64-c9e645b526d6e530
+DarcyWarp,solvers/npf662_mixed_kernels.py,80,_short_sweep.sweep,unsupported,
+DarcyWarp,solvers/npf662_mixed_kernels.py,127,smooth_factored_lines,checked_parallel,fnv1a64-4a3ebd11069946aa
+DarcyWarp,solvers/npf662_mixed_kernels.py,161,smooth_initial_lines,checked_parallel,fnv1a64-978ea0943c1c81b0
+DarcyWarp,solvers/npf662_mixed_kernels.py,206,restrict_residual,standard,fnv1a64-407d389e1efa6c00
+DarcyWarp,solvers/npf662_mixed_kernels.py,231,residual_3d_kernel,standard,fnv1a64-ff4f7c3e201bca62
+DarcyWarp,solvers/npf662_mixed_kernels.py,253,energy_partials,standard,fnv1a64-61962b26f15dc2e2
+DarcyWarp,solvers/npf662_mixed_kernels.py,297,energy_weight,single,fnv1a64-c6c1c7c8c3441998
+DarcyWarp,solvers/npf662_mixed_kernels.py,316,axpy_active_device_scalar_3d_kernel,standard,fnv1a64-fa347df8731a6c10
+DarcyWarp,solvers/npf662_mixed_kernels.py,332,restrict_blockavg_axes_3d_kernel,standard,fnv1a64-ddb2abfe443c732d
+DarcyWarp,solvers/npf662_mixed_kernels.py,377,prolong_correction,standard,fnv1a64-473faa3abf39c9cd
+DarcyWarp,solvers/npf662_packed.py,23,_fine,standard,fnv1a64-1afd5d345729aa0f
+DarcyWarp,solvers/npf662_packed.py,49,_aggregate,standard,fnv1a64-0ae6fdf5049c6a8e
+DarcyWarp,solvers/npf662_packed.py,62,_finish_coefficients,standard,fnv1a64-806ed5c9a050bc0f
+DarcyWarp,solvers/npf662_packed.py,90,_start,standard,fnv1a64-d6adae34aba7c175
+DarcyWarp,solvers/npf662_packed.py,96,_relax,standard,fnv1a64-e694d20421342f2e
+DarcyWarp,solvers/npf662_packed.py,102,_restrict,standard,fnv1a64-d7ab1d32dcc4f6d0
+DarcyWarp,solvers/npf662_packed.py,109,_prolong,standard,fnv1a64-c04b0c19e77e6356
+DarcyWarp,solvers/npf662_packed.py,115,_unscale,standard,fnv1a64-080ae0e642dc0d43
+DarcyWarp,solvers/npf662_packed.py,309,_direction,standard,fnv1a64-dfb7ba2a85f26ec9
+DarcyWarp,solvers/npf662_packed.py,315,_product,standard,fnv1a64-39811aa9bfb05f48
+DarcyWarp,solvers/npf662_packed.py,321,_advance,standard,fnv1a64-cb2118afd909ae4b
+DarcyWarp,solvers/npf662_packed.py,329,_residual,standard,fnv1a64-d4806fe9ceb9aeba
+DarcyWarp,solvers/npf662_relaxation.py,14,record_accepted_correction,standard,fnv1a64-df5a8ff1dffc1950
+DarcyWarp,solvers/npf662_relaxation.py,51,relax_oscillating_correction,standard,fnv1a64-ddd4550a3b8ad21d
+DarcyWarp,solvers/npf662_sfr_adjoint.py,39,_remove_local,standard,fnv1a64-ff908038ee423265
+DarcyWarp,solvers/npf662_sfr_adjoint.py,164,_prepare,checked_parallel,fnv1a64-f15c478e0b530438
+DarcyWarp,solvers/npf662_sfr_adjoint.py,366,_tangent,unsupported,
+DarcyWarp,solvers/npf662_sfr_adjoint.py,427,_reverse,checked_parallel,fnv1a64-8a54c9dd0f7f278e
+DarcyWarp,solvers/npf662_stress_adjoint.py,44,_records,checked_parallel,fnv1a64-c51b3d3df20d968c
+DarcyWarp,solvers/npf662_stress_adjoint.py,91,_ghb,standard,fnv1a64-4b203e565e866b13
+DarcyWarp,solvers/refined_flux.py,126,_allowance,standard,fnv1a64-464f0160862c8de9
+DarcyWarp,solvers/refined_flux.py,168,_limit,standard,fnv1a64-6ed469e373758131
+DarcyWarp,solvers/resident_limiter.py,12,_raw,checked_parallel,fnv1a64-a5246f4148b33293
+DarcyWarp,solvers/resident_limiter.py,43,_apply,standard,fnv1a64-1b0d5b49349f5737
+DarcyWarp,solvers/resident_limiter.py,67,_add,standard,fnv1a64-73f0365499111199
+DarcyWarp,solvers/resident_transport.py,15,_commit,standard,fnv1a64-9b1c52c3a83c0636
+DarcyWarp,solvers/resident_transport.py,25,_check,unsupported,
+DarcyWarp,solvers/sfr2_groundwater.py,55,_assemble,checked_parallel,fnv1a64-239f877ad58ca70a
+DarcyWarp,solvers/sfr2_groundwater.py,176,_gather,standard,fnv1a64-fe2b7b4f95e13b35
+DarcyWarp,solvers/sfr2_groundwater.py,196,_update,standard,fnv1a64-d95bc38435633805
+DarcyWarp,solvers/sfr2_groundwater.py,202,_wetting,standard,fnv1a64-f2e290b8e9c3834b
+DarcyWarp,solvers/sfr2_groundwater.py,241,_switch,standard,fnv1a64-15cc42648c96343b
+DarcyWarp,solvers/transport_faces.py,13,_transfer,checked_parallel,fnv1a64-a8e1f12619f0e286
+DarcyWarp,solvers/transport_faces.py,56,_balance,standard,fnv1a64-7e9a966391e3359d
+DarcyWarp,solvers/transport_faces.py,80,_product,standard,fnv1a64-815e0ac4e6ecbb53
+DarcyWarp,solvers/transport_faces.py,86,_scale,standard,fnv1a64-2709baf715a62ce7
+DarcyWarp,solvers/work_counters_3d.py,7,increment_work,unsupported,
+DarcyWarp,transport_adjoint.py,19,_signed_entries,checked_parallel,fnv1a64-f8e01d7cf79eb364
+DarcyWarp,transport_adjoint.py,35,_net,standard,fnv1a64-ce4886c2f1685548
+DarcyWarp,transport_adjoint.py,41,_transfer,checked_parallel,fnv1a64-090e9fcaf81e2c21
+DarcyWarp,transport_adjoint.py,56,_receipt,standard,fnv1a64-9f49120d146e74f0
+DarcyWarp,transport_adjoint.py,107,_mask_head,standard,fnv1a64-d6e8df870ef0d02a
+DarcyWarp,transport_adjoint.py,332,_add,standard,fnv1a64-486fe2878f139549
+DarcyWarp,validation/ghb_mf6_parity.py,24,sample_ghb,standard,fnv1a64-db64876d650faf2e
+DarcyWarp,warped_darcy.py,1434,jacobi_applyA_fused_kernel,standard,fnv1a64-45003d2b35991a6e
+DarcyWarp,warped_darcy.py,1520,restrict_blockavg_kernel,standard,fnv1a64-39ed1d3b24ff7aca
+DarcyWarp,warped_darcy.py,1568,prolong_bilinear_any_kernel,standard,fnv1a64-db377838ef74cf0c
+DarcyWarp,warped_darcy.py,1616,add_correction_kernel,standard,fnv1a64-af4261e8b86f3a82
+DarcyWarp,warped_darcy.py,1642,zero_field_kernel,standard,fnv1a64-41a2c9fa0cf5a334
+DarcyWarp,warped_darcy.py,1660,compute_head_residual_kernel,standard,fnv1a64-d552356d43afa861
+DarcyWarp,warped_darcy.py,1753,compute_dual_residual_kernel,standard,fnv1a64-900111bdb54b4d1b
+DarcyWarp,warped_darcy.py,1839,compute_active_rhs_l2_kernel,standard,fnv1a64-663fa750c0fe7202
+DarcyWarp,warped_darcy.py,1854,detect_nonfinite_field_kernel,standard,fnv1a64-f7e9178e50926208
+DarcyWarp,warped_darcy.py,1871,compute_residual_kernel,standard,fnv1a64-cca693611d53c28c
+DarcyWarp,warped_darcy.py,1959,kcycle_check_dh_and_residual_kernel,standard,fnv1a64-002834f6697b1006
+DarcyWarp,warped_darcy.py,2058,kcycle_check_dh_and_dual_residual_kernel,standard,fnv1a64-6460736facf45d31
+DarcyWarp,warped_darcy.py,2246,build_rhs_kernel,standard,fnv1a64-7f7ec8a4cef4e358
+DarcyWarp,warped_darcy.py,2289,build_diag_preconditioner_kernel,standard,fnv1a64-04857a9a95aa17c1
+DarcyWarp,warped_darcy.py,2489,apply_A_kernel,standard,fnv1a64-453fce0e56dec3a4
+DarcyWarp,warped_darcy.py,2583,apply_A_and_pAp_kernel,standard,fnv1a64-fc67ed1b7560691c
+DarcyWarp,warped_darcy.py,2671,init_pcg_kernel,standard,fnv1a64-98d55fb7078dab44
+DarcyWarp,warped_darcy.py,2711,init_pcg_with_A_kernel,standard,fnv1a64-cf9a6a033722b4a3
+DarcyWarp,warped_darcy.py,2834,jacobi_applyA_fused_no_storage_kernel,standard,fnv1a64-b202af21fa303e70
+DarcyWarp,warped_darcy.py,2919,compute_head_residual_no_storage_kernel,standard,fnv1a64-37ea403c58b2cb0d
+DarcyWarp,warped_darcy.py,3009,compute_residual_no_storage_kernel,standard,fnv1a64-f8df3ddaa7274c70
+DarcyWarp,warped_darcy.py,3096,kcycle_check_dh_and_residual_no_storage_kernel,standard,fnv1a64-ed6bc5f26f9429c3
+DarcyWarp,warped_darcy.py,3193,build_diag_preconditioner_no_storage_kernel,standard,fnv1a64-4c0f514b818b873d
+DarcyWarp,warped_darcy.py,3248,apply_A_and_pAp_no_storage_kernel,standard,fnv1a64-780e33fa90fd545b
+DarcyWarp,warped_darcy.py,3333,init_pcg_with_A_no_storage_kernel,standard,fnv1a64-ae7c6cda39ec1704
+DarcyWarp,warped_darcy.py,3439,update_x_r_z_rho_rTr_kernel,standard,fnv1a64-fc2649e5606b0c9c
+DarcyWarp,warped_darcy.py,3484,update_p_kernel,standard,fnv1a64-c8c2ebe889cecd5b
+DarcyWarp,warped_darcy.py,3511,zero_scalar_kernel,standard,fnv1a64-fd4f463e5f108a16
+DarcyWarp,warped_darcy.py,3524,zero_int_scalar_kernel,standard,fnv1a64-c035acf5c58ea905
+DarcyWarp,warped_darcy.py,3537,reset_kcycle_check_buffers_kernel,checked_parallel,fnv1a64-179b398a2c69be08
+DarcyWarp,warped_darcy.py,3552,compute_alpha_kernel,checked_parallel,fnv1a64-52db93f08c6cdff3
+DarcyWarp,warped_darcy.py,3572,compute_beta_and_update_rho_kernel,checked_parallel,fnv1a64-b75c5e72a4241f37
+DarcyWarp,warped_darcy.py,3592,check_convergence_kernel,checked_parallel,fnv1a64-8c6902b0de282443
+DarcyWarp,warped_darcy.py,3620,dot_active_kernel,standard,fnv1a64-ee7b4cc44b00cba0
+DarcyWarp,warped_darcy.py,3637,axpy_active_scalar_kernel,standard,fnv1a64-9e4328ac308dcb1f
+DarcyWarp,warped_darcy.py,3661,axpy_active_scalar_2dmask_kernel,standard,fnv1a64-8c25c7960fd35c6c
+DarcyWarp,warped_darcy.py,3684,compute_safe_alpha_kernel,checked_parallel,fnv1a64-6cda416cabb2877a
+DarcyWarp,warped_darcy.py,3699,copy_field_kernel,standard,fnv1a64-9732bc4696601c7a
+DarcyWarp,warped_darcy.py,3712,apply_relaxed_clipped_picard_update_kernel,standard,fnv1a64-088090f87753a69b
+DarcyWarp,warped_darcy.py,3747,apply_relaxed_correction_kernel,standard,fnv1a64-d746279724c070f7
+DarcyWarp,warped_darcy.py,3792,clamp_unconfined_head_kernel,standard,fnv1a64-0c21c5362f00c6cc
+DarcyWarp,warped_darcy.py,3825,fill_uniform_recharge_kernel,standard,fnv1a64-c5a66842daeba442
+DarcyWarp,warped_darcy.py,3842,add_well_depth_rates_kernel,standard,fnv1a64-017877a1e7f613c1
+DarcyWarp,warped_darcy.py,3856,update_unconfined_transmissivity_from_head_kernel,standard,fnv1a64-5e4e7eaf603a32fb
+DarcyWarp,warped_darcy.py,3879,update_secant_sy_storage_kernel,standard,fnv1a64-27db96095609711d
+DarcyWarp,warped_darcy.py,3953,update_secant_sy_storage_block_kernel,checked_parallel,fnv1a64-cd8cede384a78afc
+DarcyWarp,warped_darcy.py,4036,build_transient_rhs_from_storage_kernel,standard,fnv1a64-e523b5ba4b88b069
+DarcyWarp,warped_darcy.py,4060,coarsen_transient_operator_level_kernel,standard,fnv1a64-cdf6dff48aa4cf28
+DarcyWarp,warped_darcy.py,4113,enforce_constraints_kernel,standard,fnv1a64-e2e23abb9a15c23f
+DarcyWarp,warped_darcy.py,4140,check_rtr_converged_kernel,standard,fnv1a64-750c8d6b2a5abe91
+DarcyWarp,warped_darcy.py,4149,head_update_rms_and_snapshot_kernel,standard,fnv1a64-eddb9e8cccc9af73
+RichardsWarp,_heat.py,108,_assemble,unsupported,
+RichardsWarp,_heat.py,183,_operator,unsupported,
+RichardsWarp,_heat.py,207,_jacobi,standard,fnv1a64-c79e622362508823
+RichardsWarp,_heat.py,262,_budget,unsupported,
+RichardsWarp,_heat.py,282,_side_data,standard,fnv1a64-b0905f631155364d
+RichardsWarp,_heat_geometry.py,14,_bulk,standard,fnv1a64-9c6d73158e9f2a82
+RichardsWarp,_heat_geometry.py,39,_isotropic,checked_parallel,fnv1a64-0eaad4379e6c9185
+RichardsWarp,_heat_geometry.py,118,_harmonic,checked_parallel,fnv1a64-cd56fe87b712fcfe
+RichardsWarp,_heat_krylov.py,31,_start,single,fnv1a64-61ac8483bd254584
+RichardsWarp,_heat_krylov.py,51,_normalise,standard,fnv1a64-e25806912d3916d6
+RichardsWarp,_heat_krylov.py,77,_dots,unsupported,
+RichardsWarp,_heat_krylov.py,102,_reduce,unsupported,
+RichardsWarp,_heat_krylov.py,117,_project,unsupported,
+RichardsWarp,_heat_krylov.py,153,_rotate,single,fnv1a64-ef7beeb3f80801da
+RichardsWarp,_heat_krylov.py,194,_backsolve,single,fnv1a64-1647fb2aaf98cad9
+RichardsWarp,_heat_krylov.py,205,_combine,standard,fnv1a64-42b3358d3ebdcf07
+RichardsWarp,_heat_krylov.py,216,_finish,single,fnv1a64-ba0b98c95f2c77b5
+RichardsWarp,_heat_tvd.py,34,_strongest_inflow,standard,fnv1a64-8e03a7b828b46945
+RichardsWarp,_heat_tvd.py,84,_linearize,standard,fnv1a64-187de49f26b37d29
+RichardsWarp,_heat_tvd.py,138,_defect,standard,fnv1a64-d7c4826b745fbf80
+RichardsWarp,_heat_tvd.py,156,_add_jacobian,standard,fnv1a64-2a6ef0a638915724
+RichardsWarp,_heat_tvd.py,190,_correct,standard,fnv1a64-180b2d96fc2f379b
+RichardsWarp,_leaf_cpu.py,13,_solve,unsupported,
+RichardsWarp,_leaf_muscl.py,103,_reconstruct,checked_parallel,fnv1a64-432da95e3e2d163e
+RichardsWarp,_leaf_muscl.py,195,_antidiffusion,standard,fnv1a64-1b1a3460be442068
+RichardsWarp,_leaf_muscl.py,227,_allowances,standard,fnv1a64-27f5e9f7442e071f
+RichardsWarp,_local_contacts.py,40,_transfer,checked_parallel,fnv1a64-eb2bde8a345bb09a
+RichardsWarp,_local_contacts.py,75,_collect,standard,fnv1a64-8a68de8870dd59f2
+RichardsWarp,_local_contacts.py,94,_strip,checked_parallel,fnv1a64-1be37ad325fd8c17
+RichardsWarp,_transport_core/backend/warp_vector.py,23,_fill_f32,standard,fnv1a64-bada963fbea36267
+RichardsWarp,_transport_core/backend/warp_vector.py,28,_fill_f64,standard,fnv1a64-dc72b669a78057f4
+RichardsWarp,_transport_core/backend/warp_vector.py,33,_copy_f32,standard,fnv1a64-c99dbc9ca168054e
+RichardsWarp,_transport_core/backend/warp_vector.py,40,_copy_f64,standard,fnv1a64-3a98862fc84896cf
+RichardsWarp,_transport_core/backend/warp_vector.py,47,_scale_f32,standard,fnv1a64-20cf4687f668d322
+RichardsWarp,_transport_core/backend/warp_vector.py,53,_scale_f64,standard,fnv1a64-c158acbb1edbe2e3
+RichardsWarp,_transport_core/backend/warp_vector.py,59,_axpy_f32,standard,fnv1a64-51c02c51f5dc8a59
+RichardsWarp,_transport_core/backend/warp_vector.py,69,_axpy_f64,standard,fnv1a64-cc561289cfb9aa81
+RichardsWarp,_transport_core/backend/warp_vector.py,79,_linear_combination_f32,standard,fnv1a64-eb72f621fadc3afd
+RichardsWarp,_transport_core/backend/warp_vector.py,91,_linear_combination_f64,standard,fnv1a64-96530915879ff36f
+RichardsWarp,_transport_core/backend/warp_vector.py,103,_multiply_f32,standard,fnv1a64-728483d19e4e52db
+RichardsWarp,_transport_core/backend/warp_vector.py,113,_multiply_f64,standard,fnv1a64-520a656919c1a8db
+RichardsWarp,_transport_core/backend/warp_vector.py,123,_masked_axpy_f32,standard,fnv1a64-a6f80f991f6de199
+RichardsWarp,_transport_core/backend/warp_vector.py,135,_masked_axpy_f64,standard,fnv1a64-84fd0296e0d2ac79
+RichardsWarp,_transport_core/backend/warp_vector.py,147,_weighted_dot_partial_f32_f32,standard,fnv1a64-e156d0bde1091d16
+RichardsWarp,_transport_core/backend/warp_vector.py,166,_weighted_dot_partial_f32_f64,standard,fnv1a64-b0979c79ca7f3088
+RichardsWarp,_transport_core/backend/warp_vector.py,187,_weighted_dot_partial_f64,standard,fnv1a64-3a780587ff39bcac
+RichardsWarp,_transport_core/backend/warp_vector.py,206,_sum_partial_f32,standard,fnv1a64-c71abe116daaa10f
+RichardsWarp,_transport_core/backend/warp_vector.py,221,_sum_partial_f64,standard,fnv1a64-bd2448bae592c00d
+RichardsWarp,_transport_core/backend/warp_vector.py,236,_sqrt_scalar_f32,single,fnv1a64-17bd364e14bb9eab
+RichardsWarp,_transport_core/backend/warp_vector.py,244,_sqrt_scalar_f64,single,fnv1a64-b7c30faa8a16812d
+RichardsWarp,_transport_core/backend/warp_vector.py,252,_all_finite_f32,single,fnv1a64-14c91dbc5dcd3b93
+RichardsWarp,_transport_core/backend/warp_vector.py,265,_all_finite_f64,single,fnv1a64-ab1f775d7912bb03
+RichardsWarp,_transport_core/particles/device.py,13,gather_particle_hydraulics,standard,fnv1a64-e8dd8ab8891e8040
+RichardsWarp,_transport_core/particles/device.py,39,affine_water,standard,fnv1a64-dd2cce46e2425b8a
+RichardsWarp,_transport_core/particles/device.py,50,compare_fields,standard,fnv1a64-dd5005a252961254
+RichardsWarp,_transport_core/particles/warp_backend.py,164,_count_particles,unsupported,
+RichardsWarp,_transport_core/particles/warp_backend.py,176,_remap_particle_geometry,standard,fnv1a64-83c910ddfe05cce5
+RichardsWarp,_transport_core/particles/warp_backend.py,236,_advance_particles,unsupported,
+RichardsWarp,_transport_core/random_walk/device.py,19,source_groups,standard,fnv1a64-39ec646c333cb71f
+RichardsWarp,_transport_core/random_walk/device.py,52,compact_groups,checked_parallel,fnv1a64-bbcee2a2b5a2de4a
+RichardsWarp,_transport_core/random_walk/device.py,64,source_mass_partials,standard,fnv1a64-5b85a345cfa37687
+RichardsWarp,_transport_core/random_walk/device.py,81,source_mass_finish,standard,fnv1a64-6b9f03ae8a58e159
+RichardsWarp,_transport_core/random_walk/device.py,97,birth_parcels,unsupported,
+RichardsWarp,_transport_core/random_walk/device.py,156,factor_resident_tensor,unsupported,
+RichardsWarp,_transport_core/random_walk/device.py,240,check_common_subspace,standard,fnv1a64-59be99c83ff81901
+RichardsWarp,_transport_core/random_walk/device.py,256,stochastic_timestep,standard,fnv1a64-cf99147baaedd115
+RichardsWarp,_transport_core/random_walk/warp_backend.py,85,_remobilise,standard,fnv1a64-bbf578d49c019ba4
+RichardsWarp,_transport_core/random_walk/warp_backend.py,115,_advect,unsupported,
+RichardsWarp,_transport_core/random_walk/warp_backend.py,499,_diffuse,unsupported,
+RichardsWarp,_transport_core/random_walk/warp_backend.py,657,_physical_positions,standard,fnv1a64-2d34ea2d81ff2425
+RichardsWarp,_transport_core/random_walk/warp_backend.py,684,_mass_partials,standard,fnv1a64-01b5b80a29846486
+RichardsWarp,_transport_core/random_walk/warp_backend.py,712,_integer_partials,standard,fnv1a64-d3d33c49664fb673
+RichardsWarp,_transport_core/random_walk/warp_backend.py,739,_reduce_masses,standard,fnv1a64-04954cc13c941269
+RichardsWarp,_transport_core/random_walk/warp_backend.py,756,_reduce_integers,standard,fnv1a64-f0c3cd7c7579dbd1
+RichardsWarp,_transport_core/random_walk/warp_backend.py,769,_copy_summary,standard,fnv1a64-0844281b85e53aa2
+RichardsWarp,_transport_core/transport/adjoint.py,21,_concentration,standard,fnv1a64-ec56db24a87a5561
+RichardsWarp,_transport_core/transport/adjoint.py,69,_flux,standard,fnv1a64-6548efbc2532057d
+RichardsWarp,_transport_core/transport/adjoint.py,104,_factors,standard,fnv1a64-c54f2f091feff902
+RichardsWarp,_transport_core/transport/adjoint.py,135,_scaled,standard,fnv1a64-58cf98e655f0b54d
+RichardsWarp,_transport_core/transport/adjoint.py,153,_euler,standard,fnv1a64-cc8682ed99efa4ad
+RichardsWarp,_transport_core/transport/adjoint.py,174,_blend,standard,fnv1a64-9fa103821562c482
+RichardsWarp,_transport_core/transport/adjoint.py,181,_residual,standard,fnv1a64-bca11ea218c2618e
+RichardsWarp,_transport_core/transport/adjoint.py,436,_interpolate,standard,fnv1a64-aa023fea8c176d34
+RichardsWarp,_transport_core/transport/device_coupled.py,136,_copy_link_volumes,checked_parallel,fnv1a64-f6d88ab95a6d57e0
+RichardsWarp,_transport_core/transport/device_coupled.py,154,_check_link_directions,standard,fnv1a64-ac627034d69121c0
+RichardsWarp,_transport_core/transport/device_coupled.py,169,_link_water,standard,fnv1a64-f874b439ca720bb2
+RichardsWarp,_transport_core/transport/device_coupled.py,187,_augment_local,standard,fnv1a64-ff94524cb2059494
+RichardsWarp,_transport_core/transport/device_coupled.py,196,_start_water_check,standard,fnv1a64-b0b8bbaa20417ec6
+RichardsWarp,_transport_core/transport/device_coupled.py,292,_dispersion_values,standard,fnv1a64-8df6e2174fe46e23
+RichardsWarp,_transport_core/transport/device_coupled.py,299,_local_faces,checked_parallel,fnv1a64-48883a10e23534a0
+RichardsWarp,_transport_core/transport/device_coupled.py,316,_local_cells,checked_parallel,fnv1a64-a069c1b4b233f745
+RichardsWarp,_transport_core/transport/device_coupled.py,333,_exchange_faces,checked_parallel,fnv1a64-82a7e98d7b22aeaf
+RichardsWarp,_transport_core/transport/device_coupled.py,344,_matrix_values,checked_parallel,fnv1a64-ed0aa79a11a35364
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,61,affine_water,standard,fnv1a64-f52c856872c904f7
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,73,scale_field,standard,fnv1a64-ecb8997447956b29
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,80,prepare_sources,standard,fnv1a64-d6bfa59a9d44df0f
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,96,validate_cells,unsupported,
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,155,validate_faces,standard,fnv1a64-aae1d556ee262a2c
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,186,scatter_boundary,standard,fnv1a64-5b6ca31fff8df8f1
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,206,prepare_gradients,checked_parallel,fnv1a64-2a0b6329a43807d7
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,341,prepare_face_coefficients,checked_parallel,fnv1a64-ed52a6991b6b604b
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,440,prepare_diagonal_rate,standard,fnv1a64-a6f175a771adfe1f
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,480,compare_water,standard,fnv1a64-82810bc7186b9088
+RichardsWarp,_transport_core/transport/device_flow_kernels.py,490,retained_rows,standard,fnv1a64-9a6464d3b7598ed4
+RichardsWarp,_transport_core/transport/implicit_adjoint.py,16,_forcing,standard,fnv1a64-3738030692a66142
+RichardsWarp,_transport_core/transport/implicit_adjoint.py,35,_inventory,standard,fnv1a64-6093cdfb90989fb0
+RichardsWarp,_transport_core/transport/native_device.py,20,_scale,standard,fnv1a64-9ce4fb48c95a321d
+RichardsWarp,_transport_core/transport/native_device.py,27,_surface_cells,standard,fnv1a64-66c54d7d71024a3b
+RichardsWarp,_transport_core/transport/native_device.py,40,_reserve_source,standard,fnv1a64-ef9695656cbec276
+RichardsWarp,_transport_core/transport/native_device.py,54,_reverse_field,checked_parallel,fnv1a64-1346b957527cab69
+RichardsWarp,_transport_core/transport/native_device.py,65,_tensor_field,checked_parallel,fnv1a64-5dbe93edf9643f8a
+RichardsWarp,_transport_core/transport/native_device.py,95,_richards_cells,checked_parallel,fnv1a64-2d2a5ffac3ae0853
+RichardsWarp,_transport_core/transport/native_device.py,129,_fraction_bounds,standard,fnv1a64-97366465e69547f8
+RichardsWarp,_transport_core/transport/native_device.py,137,_richards_internal,checked_parallel,fnv1a64-daa57a0b5cb147ee
+RichardsWarp,_transport_core/transport/native_device.py,164,_richards_boundary,checked_parallel,fnv1a64-60ae6cd253d67fcf
+RichardsWarp,_transport_core/transport/native_device.py,204,_top_links,standard,fnv1a64-f8ddef4576fafda2
+RichardsWarp,_transport_core/transport/native_device.py,220,_remove_top_link,checked_parallel,fnv1a64-17f638dba904bca2
+RichardsWarp,_transport_core/transport/packed_cpu.py,26,_vcycle,single,fnv1a64-2c106c3b3258158b
+RichardsWarp,_transport_core/transport/warp_backend.py,46,_slopes,standard,fnv1a64-5a6cd39dcbfb89c0
+RichardsWarp,_transport_core/transport/warp_backend.py,78,_face_flux,standard,fnv1a64-6173c178a70dc497
+RichardsWarp,_transport_core/transport/warp_backend.py,119,_donor_factors,standard,fnv1a64-f354b475348a63a6
+RichardsWarp,_transport_core/transport/warp_backend.py,151,_scale_faces,standard,fnv1a64-a5139e07b293bab2
+RichardsWarp,_transport_core/transport/warp_backend.py,173,_euler_update,standard,fnv1a64-b33b2d1f9690802a
+RichardsWarp,_transport_core/transport/warp_backend.py,199,_blend,standard,fnv1a64-c8fafb13f8d606e4
+RichardsWarp,_transport_core/transport/warp_backend.py,211,_reset_statistics,standard,fnv1a64-7470eafacbb6df6f
+RichardsWarp,_transport_core/transport/warp_backend.py,222,_cell_budget,standard,fnv1a64-ed3a781d993d693e
+RichardsWarp,_transport_core/transport/warp_backend.py,267,_boundary_budget,standard,fnv1a64-0542c6825b03b417
+RichardsWarp,_transport_core/transport/warp_backend.py,314,_state_statistics,standard,fnv1a64-7778d5f4dff3a742
+RichardsWarp,_transport_core/transport/warp_backend.py,351,_reduce_statistics,standard,fnv1a64-f588a6a5050cc617
+RichardsWarp,_transport_core/transport/warp_backend.py,380,_copy_statistics,standard,fnv1a64-e6b47c2a474f7913
+RichardsWarp,_transport_core/transport/warp_backend.py,388,_implicit_rhs,standard,fnv1a64-574c8f858b6d19f4
+RichardsWarp,_transport_core/transport/warp_backend.py,412,_implicit_action,standard,fnv1a64-256fedd94b285ecc
+RichardsWarp,_transport_core/transport/warp_backend.py,437,_precondition,standard,fnv1a64-e11c25f236d279ca
+RichardsWarp,_transport_core/transport/warp_backend.py,456,_sample,standard,fnv1a64-9005b78e828ec64c
+RichardsWarp,_transport_core/transport/warp_coupled.py,38,_csr_action,standard,fnv1a64-265003847b2fab62
+RichardsWarp,_transport_core/transport/warp_coupled.py,58,_diagonal_precondition,standard,fnv1a64-e701f4201a6221e6
+RichardsWarp,_transport_core/transport/warp_coupled.py,74,_coupled_rhs,standard,fnv1a64-2b496bd95ac83e1e
+RichardsWarp,_transport_core/transport/warp_coupled.py,100,_integrated_face_flux,standard,fnv1a64-d7ae311c4a586030
+RichardsWarp,_transport_core/transport/warp_coupled.py,121,_coupled_inventory,standard,fnv1a64-62124fca55fb1470
+RichardsWarp,_transport_core/transport/warp_coupled.py,158,_exchange_statistics,standard,fnv1a64-06396f2cc6716ba7
+RichardsWarp,_transport_core/transport/warp_transient.py,36,_mass_donor_factors,standard,fnv1a64-8dc96088a2ddd2ce
+RichardsWarp,_transport_core/transport/warp_transient.py,65,_mass_euler_update,standard,fnv1a64-ef4cded977b9dd96
+RichardsWarp,_transport_core/transport/warp_transient.py,92,_concentration_from_mass,standard,fnv1a64-1f5dc6f8cb0e23a8
+RichardsWarp,_transport_core/transport/warp_transient.py,106,_mass_blend,standard,fnv1a64-a41ba9fd08a831c4
+RichardsWarp,_transport_core/transport/warp_transient.py,118,_transient_rhs,standard,fnv1a64-e2deb79e31409de2
+RichardsWarp,_transport_core/transport/warp_transient.py,140,_transient_action,standard,fnv1a64-8a0d8124631cb6c2
+RichardsWarp,_transport_core/transport/warp_transient.py,169,_transient_precondition,standard,fnv1a64-418d49931b7c02bc
+RichardsWarp,_transport_core/transport/warp_transient.py,190,_implicit_inventory,standard,fnv1a64-59ab61ead6f5f280
+RichardsWarp,_transport_core/transport/warp_transient.py,220,_reset_transient_statistics,standard,fnv1a64-34677829ccae06c7
+RichardsWarp,_transport_core/transport/warp_transient.py,231,_transient_statistics,standard,fnv1a64-eb4034239aedacb0
+RichardsWarp,_transport_core/transport/warp_transient.py,294,_reduce_transient_statistics,standard,fnv1a64-431ed091b3bab64c
+RichardsWarp,coupling/root_adjoint.py,27,_coefficients,checked_parallel,fnv1a64-57f7d33e4eb35d67
+RichardsWarp,coupling/root_adjoint.py,119,_product,standard,fnv1a64-f485457b2757fb6d
+RichardsWarp,coupling/root_storage.py,36,storage_slopes,standard,fnv1a64-c7188209821ef82c
+RichardsWarp,coupling/root_zone.py,76,propose_column_demand,standard,fnv1a64-9b23b37491aae793
+RichardsWarp,fv/convergence_gpu.py,28,prepare_head_resolution_kernel,standard,fnv1a64-ba9ba36efc6aaee7
+RichardsWarp,fv/convergence_gpu.py,37,stencil_flux_resolution_kernel,standard,fnv1a64-0936eb00916d17b1
+RichardsWarp,fv/convergence_gpu.py,106,csr_flux_resolution_kernel,standard,fnv1a64-7ead203421c8fefd
+RichardsWarp,fv/convergence_gpu.py,134,mass_metrics_kernel,standard,fnv1a64-2f327ea06c47fc08
+RichardsWarp,fv/convergence_gpu.py,227,finish_mass_metrics,standard,fnv1a64-8dc734359445cfe5
+RichardsWarp,fv/norms.py,62,norm_partial_kernel,standard,fnv1a64-11285c9dccbfa642
+RichardsWarp,fv/norms.py,99,norm_finish_kernel,single,fnv1a64-efb65e6d5fc2f29b
+RichardsWarp,fv/norms.py,130,divide_copy_kernel,standard,fnv1a64-a2404259fc981c81
+RichardsWarp,fv3d/nmpfa_adjoint.py,13,_exterior,checked_parallel,fnv1a64-70204f9a10c442c6
+RichardsWarp,fv3d/nmpfa_adjoint.py,35,_storage,checked_parallel,fnv1a64-704f1fc7e6dd5c9a
+RichardsWarp,fv3d/nmpfa_adjoint.py,45,_scatter,checked_parallel,fnv1a64-7cdc10b0c491273b
+RichardsWarp,fv3d/nmpfa_adjoint.py,72,_feedback,checked_parallel,fnv1a64-ce12c7d0314630c3
+RichardsWarp,fv3d/nmpfa_adjoint.py,88,_flat,checked_parallel,fnv1a64-1f9688b7efaeebda
+RichardsWarp,fv3d/nmpfa_adjoint.py,105,_mixed,checked_parallel,fnv1a64-16c493a7e9d1ca3e
+RichardsWarp,fv3d/nmpfa_adjoint.py,211,_flux_tangent,checked_parallel,fnv1a64-3c1c35f982dfdaab
+RichardsWarp,fv3d/nmpfa_adjoint.py,219,_contact_pressure,checked_parallel,fnv1a64-98b4e5d1a12cc6f8
+RichardsWarp,fv3d/nmpfa_adjoint.py,426,_owners,standard,fnv1a64-da3ec64b75cdc68c
+RichardsWarp,fv3d/nmpfa_controls.py,85,retention_history,checked_parallel,fnv1a64-183864e0655ad17f
+RichardsWarp,fv3d/nmpfa_controls.py,261,interior,checked_parallel,fnv1a64-9bbb4253724b6305
+RichardsWarp,fv3d/nmpfa_controls.py,325,exterior,checked_parallel,fnv1a64-b0223501fff87447
+RichardsWarp,fv3d/nmpfa_controls.py,397,history,standard,fnv1a64-7dbed9965fc43361
+RichardsWarp,fv3d/nmpfa_controls.py,424,contacts,checked_parallel,fnv1a64-a02b959525131d04
+RichardsWarp,fv3d/nmpfa_convergence.py,28,reference_density_partial,standard,fnv1a64-e6ac438276216841
+RichardsWarp,fv3d/nmpfa_convergence.py,39,finish_reference_density,single,fnv1a64-59659b552629ced5
+RichardsWarp,fv3d/nmpfa_convergence.py,192,convergence_partial,standard,fnv1a64-d3c3d894083031a1
+RichardsWarp,fv3d/nmpfa_convergence.py,200,structured_cell_metrics,standard,fnv1a64-a847597c43fa75bb
+RichardsWarp,fv3d/nmpfa_convergence.py,208,finish_physical,standard,fnv1a64-c52d7b910195cb97
+RichardsWarp,fv3d/nmpfa_donor_cached_actions.py,71,seed_action,checked_parallel,fnv1a64-4a60685af753302a
+RichardsWarp,fv3d/nmpfa_donor_cached_actions.py,101,face_coefficients,checked_parallel,fnv1a64-1176ce5ef12108ec
+RichardsWarp,fv3d/nmpfa_donor_cached_actions.py,123,finish_sides,checked_parallel,fnv1a64-a6ef15c8e296839a
+RichardsWarp,fv3d/nmpfa_donor_cached_actions.py,135,interior_action_cpu,checked_parallel,fnv1a64-a5648d8c135e0d10
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,77,initialize,checked_parallel,fnv1a64-28e8e59e6b873e5e
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,97,sample,checked_parallel,fnv1a64-5295358e7ea5e063
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,118,screen,checked_parallel,fnv1a64-da2683216438284b
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,178,evaluate_sides,checked_parallel,fnv1a64-127ad5019ace96e4
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,261,assemble,standard,fnv1a64-a3cb0df48f7d1a08
+RichardsWarp,fv3d/nmpfa_donor_geometry.py,278,search_sides,checked_parallel,fnv1a64-faae027773f1c9bf
+RichardsWarp,fv3d/nmpfa_donor_line.py,27,factor,checked_parallel,fnv1a64-7f4613fecb7ebb71
+RichardsWarp,fv3d/nmpfa_donor_line.py,69,apply,checked_parallel,fnv1a64-67625eeea773184c
+RichardsWarp,fv3d/nmpfa_donor_search.py,109,select_boundary,checked_parallel,fnv1a64-0d73078da0dc5b10
+RichardsWarp,fv3d/nmpfa_donor_search.py,147,boundary_from_selection,checked_parallel,fnv1a64-5b1d6d732e70503a
+RichardsWarp,fv3d/nmpfa_donor_tangent.py,136,prepare,checked_parallel,fnv1a64-77e1ca831541c613
+RichardsWarp,fv3d/nmpfa_donor_tangent.py,188,apply,checked_parallel,fnv1a64-58dd62b59d51740e
+RichardsWarp,fv3d/nmpfa_donor_tangent.py,199,apply_mixed,checked_parallel,fnv1a64-6199ea08feb6d8bd
+RichardsWarp,fv3d/nmpfa_flat_donor.py,26,initialize,standard,fnv1a64-0e5e7e5b6f54bc55
+RichardsWarp,fv3d/nmpfa_flat_donor.py,60,assemble,standard,fnv1a64-8607a6cbb0ace78d
+RichardsWarp,fv3d/nmpfa_flat_donor.py,76,prepare,standard,fnv1a64-a0a86756ee967f91
+RichardsWarp,fv3d/nmpfa_flat_donor.py,94,apply,standard,fnv1a64-5da3a037eb37b1ae
+RichardsWarp,fv3d/nmpfa_flat_donor.py,107,limiter_changes,standard,fnv1a64-f7a27aa74a2990c3
+RichardsWarp,fv3d/nmpfa_kernels.py,728,initialize_material_base,standard,fnv1a64-f5d37413ebba225d
+RichardsWarp,fv3d/nmpfa_kernels.py,734,prepare_old_storage,standard,fnv1a64-d5cd771349e915ae
+RichardsWarp,fv3d/nmpfa_kernels.py,773,material_storage_stage,standard,fnv1a64-90c7462c8c196902
+RichardsWarp,fv3d/nmpfa_kernels.py,818,internal_flux_stage,checked_parallel,fnv1a64-7bf3649a56d22646
+RichardsWarp,fv3d/nmpfa_kernels.py,888,boundary_flux_stage,checked_parallel,fnv1a64-1c6560f8214217c7
+RichardsWarp,fv3d/nmpfa_kernels.py,893,residual_stage,standard,fnv1a64-010366aa7020fef4
+RichardsWarp,fv3d/nmpfa_kernels.py,927,cache_flat_jacobian_stage,checked_parallel,fnv1a64-5dbc6ca03caf0def
+RichardsWarp,fv3d/nmpfa_kernels.py,986,internal_jvp_stage,checked_parallel,fnv1a64-5332d2b2d5d1f397
+RichardsWarp,fv3d/nmpfa_kernels.py,1014,boundary_jvp_stage,checked_parallel,fnv1a64-255e1ec5089cd181
+RichardsWarp,fv3d/nmpfa_kernels.py,1055,boundary_action,checked_parallel,fnv1a64-ee4d75d29ba0fcaa
+RichardsWarp,fv3d/nmpfa_kernels.py,1085,update_atmospheric_active,standard,fnv1a64-1aba0dc2b3ed2781
+RichardsWarp,fv3d/nmpfa_kernels.py,1106,jvp_residual_stage,standard,fnv1a64-05f2461401c22d5a
+RichardsWarp,fv3d/nmpfa_krylov.py,78,initialize,standard,fnv1a64-056caf9135609e18
+RichardsWarp,fv3d/nmpfa_krylov.py,91,equilibrate_rhs,standard,fnv1a64-bbe942314a626627
+RichardsWarp,fv3d/nmpfa_krylov.py,100,physical_direction,standard,fnv1a64-54d8f84b74dd3c9c
+RichardsWarp,fv3d/nmpfa_krylov.py,106,equilibrate_product,standard,fnv1a64-1f1d92c8eee17778
+RichardsWarp,fv3d/nmpfa_krylov.py,112,recover_candidate,standard,fnv1a64-20ce9facb9bd29b2
+RichardsWarp,fv3d/nmpfa_krylov.py,120,true_residual,standard,fnv1a64-f091b188f5faae87
+RichardsWarp,fv3d/nmpfa_krylov.py,126,gmres_start_cycle,single,fnv1a64-ff8898401f4697ba
+RichardsWarp,fv3d/nmpfa_krylov.py,142,gmres_dot_finish,standard,fnv1a64-e28a0df5cba8f942
+RichardsWarp,fv3d/nmpfa_krylov.py,154,gmres_hessenberg_step,single,fnv1a64-7ec6d2506073dc18
+RichardsWarp,fv3d/nmpfa_krylov.py,192,gmres_coefficients,single,fnv1a64-46bdafbfdaa7db7f
+RichardsWarp,fv3d/nmpfa_krylov.py,210,gmres_normalize_basis,standard,fnv1a64-b1124c311efc01e2
+RichardsWarp,fv3d/nmpfa_krylov.py,220,load_basis,standard,fnv1a64-4deaed2ede15c008
+RichardsWarp,fv3d/nmpfa_krylov.py,226,gmres_dot_partial,standard,fnv1a64-668cdf3e8a0878f4
+RichardsWarp,fv3d/nmpfa_krylov.py,237,gmres_project,standard,fnv1a64-99b09e1b7be252ba
+RichardsWarp,fv3d/nmpfa_krylov.py,246,gmres_combine_basis,standard,fnv1a64-d044543565cacf64
+RichardsWarp,fv3d/nmpfa_newton.py,22,check_equal,standard,fnv1a64-a3079844390b370e
+RichardsWarp,fv3d/nmpfa_newton.py,30,shift_steady_tangent,standard,fnv1a64-693865952b47c62d
+RichardsWarp,fv3d/nmpfa_newton.py,36,check_zero,standard,fnv1a64-22569f62f37ccd46
+RichardsWarp,fv3d/nmpfa_newton.py,42,check_guess,standard,fnv1a64-7b424b5fb7546a44
+RichardsWarp,fv3d/nmpfa_newton.py,48,trial_pressure,standard,fnv1a64-1e865f211fc0eb7e
+RichardsWarp,fv3d/nmpfa_newton.py,81,seed_direction,standard,fnv1a64-130b56d976a7effa
+RichardsWarp,fv3d/nmpfa_newton.py,89,flat_donor_seed,standard,fnv1a64-18a557f2b699b347
+RichardsWarp,fv3d/nmpfa_newton.py,106,negate_residual,standard,fnv1a64-67539703d2d098d3
+RichardsWarp,fv3d/nmpfa_newton.py,126,limiter_changes,checked_parallel,fnv1a64-fc42293c8b5d2d3d
+RichardsWarp,fv3d/nmpfa_newton.py,147,cached_limiter_changes,standard,fnv1a64-fb0452832baf03f1
+RichardsWarp,fv3d/nmpfa_packed.py,47,freeze_endpoints,standard,fnv1a64-1f4c4cb509b33be3
+RichardsWarp,fv3d/nmpfa_packed.py,88,assemble_fine,standard,fnv1a64-dcc2b1208994257b
+RichardsWarp,fv3d/nmpfa_packed.py,124,aggregate,checked_parallel,fnv1a64-83c45823d3309d3a
+RichardsWarp,fv3d/nmpfa_packed.py,150,factor_lines,standard,fnv1a64-f6a00ad7db78970e
+RichardsWarp,fv3d/nmpfa_packed.py,196,relax,standard,fnv1a64-b0b9e76a9b503b4b
+RichardsWarp,fv3d/nmpfa_packed.py,216,restrict,standard,fnv1a64-9addc60f1d7525f8
+RichardsWarp,fv3d/nmpfa_packed.py,229,prolong,standard,fnv1a64-44441fd6ebee5543
+RichardsWarp,fv3d/nmpfa_packed.py,239,action,standard,fnv1a64-b665609392e5a7a8
+RichardsWarp,fv3d/nmpfa_packed.py,255,extend,standard,fnv1a64-dc0177581e66696c
+RichardsWarp,fv3d/nmpfa_packed.py,262,collect,standard,fnv1a64-03f59ad382adc41e
+RichardsWarp,fv3d/nmpfa_packed_tangent.py,23,_exterior_entries,checked_parallel,fnv1a64-a18167003b366ff7
+RichardsWarp,fv3d/nmpfa_packed_tangent.py,37,_interface_entries,checked_parallel,fnv1a64-8ae32249cefd8269
+RichardsWarp,fv3d/nmpfa_packed_tangent.py,53,_contact_diagonal,checked_parallel,fnv1a64-636ad4c568587582
+RichardsWarp,fv3d/nmpfa_packed_tangent.py,362,_wetting_guess,standard,fnv1a64-38db1bed747d589e
+RichardsWarp,fv3d/nmpfa_packed_tangent.py,391,_bounded_update,standard,fnv1a64-af12395564e0dfc1
+RichardsWarp,fv3d/nmpfa_preconditioner.py,177,initialize_material_stabilization,standard,fnv1a64-713b7951cad54495
+RichardsWarp,fv3d/nmpfa_preconditioner.py,221,freeze_coefficients,checked_parallel,fnv1a64-f9fa52329afc6e9d
+RichardsWarp,fv3d/nmpfa_preconditioner.py,371,anchor_components,standard,fnv1a64-71b5e494062c81a4
+RichardsWarp,fv3d/nmpfa_preconditioner.py,470,frozen_scaling,standard,fnv1a64-856addffd816936f
+RichardsWarp,fv3d/nmpfa_preconditioner.py,535,frozen_apply,standard,fnv1a64-c65d93497a6427f7
+RichardsWarp,fv3d/nmpfa_preconditioner.py,593,gather_fine_rows,checked_parallel,fnv1a64-c56b1b0a895f79ab
+RichardsWarp,fv3d/nmpfa_preconditioner.py,629,apply_resolved_rows,standard,fnv1a64-a747768d4613efb7
+RichardsWarp,fv3d/nmpfa_preconditioner.py,660,apply_fine_rows,checked_parallel,fnv1a64-f7a5701d693f6e10
+RichardsWarp,fv3d/nmpfa_preconditioner.py,713,coarse_from_fine,checked_parallel,fnv1a64-0b75d6444cf9688e
+RichardsWarp,fv3d/nmpfa_preconditioner.py,745,coarse_from_previous,checked_parallel,fnv1a64-26cc126229a9b1de
+RichardsWarp,fv3d/nmpfa_preconditioner.py,766,compact_apply,standard,fnv1a64-8496752dc0ccc689
+RichardsWarp,fv3d/nmpfa_preconditioner.py,778,gather_coarse_rows,checked_parallel,fnv1a64-3b365745bbca26a8
+RichardsWarp,fv3d/nmpfa_preconditioner.py,806,apply_coarse_rows,standard,fnv1a64-611b5ac5b915cef1
+RichardsWarp,fv3d/nmpfa_preconditioner.py,831,offcolumn_row_bound,checked_parallel,fnv1a64-e5d2ac1633c3d7b6
+RichardsWarp,fv3d/nmpfa_preconditioner.py,859,inverse_bound_column,standard,fnv1a64-90af14583b9deb80
+RichardsWarp,fv3d/nmpfa_preconditioner.py,868,accumulate_inverse_bound,standard,fnv1a64-b157804d52256dd8
+RichardsWarp,fv3d/nmpfa_preconditioner.py,876,column_coupling_strengths,checked_parallel,fnv1a64-fd53365cd518a42f
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1022,compact_factor_lines,checked_parallel,fnv1a64-8da3ba95557aad36
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1069,build_factor_lines,checked_parallel,fnv1a64-929b519cc76a51c5
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1145,solve_lines,checked_parallel,fnv1a64-8abdc9426d5b93b2
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1150,initialize_line_scan,standard,fnv1a64-a503acb4dbcd7574
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1169,compose_line_scan,standard,fnv1a64-23781f03ee0d56d1
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1190,solve_single_column_level,single,fnv1a64-e997a2c147c925ee
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1201,positive_inverse_bound,checked_parallel,fnv1a64-c6004878f3bf7ef3
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1220,triangular_inverse_bound,checked_parallel,fnv1a64-88842b8e84093346
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1257,signed_inverse_bound,checked_parallel,fnv1a64-19fcb68576e935f4
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1271,fused_inverse_bound,checked_parallel,fnv1a64-01a335904065818f
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1295,level_residual,standard,fnv1a64-8b99492191dbd7e2
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1301,add_relaxation,standard,fnv1a64-b55f1c7379762460
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1307,prolong_direct,standard,fnv1a64-66d99cd98e37d8b0
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1314,restrict_original,standard,fnv1a64-3c071470c4fe88ba
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1328,restrict_child,standard,fnv1a64-0ba65fc05cfb0266
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1338,prolong_add,standard,fnv1a64-cfbfff7a5263a3b3
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1345,copy_rhs,standard,fnv1a64-2190f11652b944a1
+RichardsWarp,fv3d/nmpfa_preconditioner.py,1357,finish_application,standard,fnv1a64-a31ea6917c81a8a9
+RichardsWarp,fv3d/nmpfa_session.py,45,contact_ledger,standard,fnv1a64-770ec81d30695762
+RichardsWarp,fv3d/nmpfa_session.py,70,boundary_ledger_partial,checked_parallel,fnv1a64-f6e3b0ece6d4146f
+RichardsWarp,fv3d/nmpfa_session.py,96,source_ledger_finish,checked_parallel,fnv1a64-1dc88a11b29d438e
+RichardsWarp,fv3d/nmpfa_session.py,123,boundary_ledger_finish,checked_parallel,fnv1a64-8e0e91423d2e48a9
+RichardsWarp,fv3d/nmpfa_session.py,138,request_budget_partial,standard,fnv1a64-eec0e8c6b527fb76
+RichardsWarp,fv3d/nmpfa_session.py,168,request_budget_finish,standard,fnv1a64-3283dc05717edef1
+RichardsWarp,fv3d/nmpfa_session.py,180,top_forcing,standard,fnv1a64-fcf60965cc9f3513
+RichardsWarp,fv3d/nmpfa_session.py,190,contact_forcing,standard,fnv1a64-11dee9391abbae37
+RichardsWarp,fv3d/nmpfa_session.py,197,validate_device_source,standard,fnv1a64-f01089d46a2cacf9
+RichardsWarp,fv3d/nmpfa_session.py,203,forcing_history_changed,standard,fnv1a64-2295c8dae0d7d09b
+RichardsWarp,fv3d/nmpfa_session.py,211,validate_endpoint_finite_supply,standard,fnv1a64-a22fbba584ddb16e
+RichardsWarp,fv3d/nmpfa_temporal.py,37,prepare_history,standard,fnv1a64-b9f325d8b37084e5
+RichardsWarp,fv3d/nmpfa_temporal.py,55,finish_source_ledger,single,fnv1a64-5643615da8226205
+RichardsWarp,fv3d/nmpfa_trajectory.py,14,_scale,standard,fnv1a64-afd7d7a0f2e3de68
+RichardsWarp,fv3d/nmpfa_trajectory.py,21,_add,standard,fnv1a64-e2f5fb60fc09032e
+RichardsWarp,fv3d/nmpfa_trajectory.py,27,_add3,standard,fnv1a64-ebc6b5d51512bd1e
+RichardsWarp,fv3d/nmpfa_trajectory.py,33,_observe,checked_parallel,fnv1a64-31f21fdfc66d19f9
+RichardsWarp,fv3d/nmpfa_transpose.py,16,_two_point,standard,fnv1a64-1d73278b561ff09b
+RichardsWarp,fv3d/nmpfa_transpose.py,33,_fine,checked_parallel,fnv1a64-3047784c88210656
+RichardsWarp,fv3d/nmpfa_transpose.py,61,_coarse,checked_parallel,fnv1a64-ebf0df5e373df938
+RichardsWarp,fv3d/nmpfa_transpose.py,77,solve_lines,checked_parallel,fnv1a64-b8503b477617fcc6
+RichardsWarp,fv3d/nmpfa_transpose.py,115,scale,standard,fnv1a64-25b1173b9ed9a870
+RichardsWarp,fv3d/nmpfa_transpose.py,125,gauge,checked_parallel,fnv1a64-3cfb53f252b0e49c
+RichardsWarp,fv3d/nonlinear_accuracy.py,12,weighted_correction_maximum,standard,fnv1a64-45374b51941ad1fb
+RichardsWarp,fv3d/rectilinear_event_error.py,61,sample_defect,standard,fnv1a64-b0f8d07b1f8cb7bb
+RichardsWarp,fv3d/rectilinear_event_error.py,88,bound_bins,checked_parallel,fnv1a64-4a0f24ace54ad926
+RichardsWarp,fv3d/storage_history_error.py,46,storage_history_maximum,standard,fnv1a64-869c4d3aa6401d4d
+RichardsWarp,fv3d/surface_event_error.py,36,interpolate_pressure,standard,fnv1a64-acb8f82ceddb3e59
+RichardsWarp,fv3d/surface_event_error.py,43,defect_norm,standard,fnv1a64-1732791674a3dc89
+RichardsWarp,fv3d/surface_event_error.py,59,check_saturation_enclosure,standard,fnv1a64-cb7e04956747face
+RichardsWarp,fv3d/surface_trajectory.py,19,check_history,standard,fnv1a64-9438a033dc2e589c
+RichardsWarp,fv3d/surface_trajectory.py,32,sample_stage,standard,fnv1a64-2f30bf946f86945a
+RichardsWarp,fv3d/surface_trajectory.py,44,changed_regime,standard,fnv1a64-8b3ca76da192549a
+RichardsWarp,fv3d/temporal_error.py,85,error_maximum,standard,fnv1a64-16483d7c7c578e8d
+RichardsWarp,fv3d/transport_receipts.py,39,_theta_endpoints,standard,fnv1a64-64825a9a3f1816a6
+RichardsWarp,fv3d/transport_receipts.py,67,_water_inventory,standard,fnv1a64-b6671020317f8713
+RichardsWarp,fv3d/transport_receipts_device.py,16,_cells,standard,fnv1a64-a518d0d634eb74ff
+RichardsWarp,fv3d/transport_receipts_device.py,64,_internal,standard,fnv1a64-64f7c179d609ced7
+RichardsWarp,fv3d/transport_receipts_device.py,81,_boundary,standard,fnv1a64-742de1a29796ec52
+RichardsWarp,fv3d/transport_receipts_device.py,100,_defect,standard,fnv1a64-86834ee8fd1a3d8e
+RichardsWarp,fv3d/transport_receipts_device.py,125,_reversal,standard,fnv1a64-56d3a7a142454f41
+RichardsWarp,fv3d/transport_receipts_device.py,134,_source_reversal,standard,fnv1a64-b2bff71c5ab2f6a8
+RichardsWarp,heat.py,17,_retention,checked_parallel,fnv1a64-64fe6f7048e94062
+RichardsWarp,leaf_transport.py,153,_face_action,checked_parallel,fnv1a64-6b562d230e06929c
+RichardsWarp,leaf_transport.py,167,_cell_action,standard,fnv1a64-8e31bd46796029dc
+RichardsWarp,leaf_transport.py,179,_jacobi,standard,fnv1a64-21e01bc8b85f53ed
+RichardsWarp,leaf_transport.py,317,_coeff,standard,fnv1a64-5a569918434d74bd
+RichardsWarp,leaf_transport.py,331,_normal,standard,fnv1a64-6ba73a2d3fad422e
+RichardsWarp,leaf_transport.py,358,_load,standard,fnv1a64-db316e6e5c573f6d
+RichardsWarp,leaf_transport.py,420,_upwind,checked_parallel,fnv1a64-5b79f87f0a934987
+RichardsWarp,leaf_transport.py,452,_begin_sweeps,single,fnv1a64-e99bc0ccee8cdeee
+RichardsWarp,leaf_transport.py,464,_check_sweeps,single,fnv1a64-9a3381c7f856edfb
+RichardsWarp,leaf_transport.py,492,_ledger,unsupported,
+RichardsWarp,local_exchange.py,13,_external,checked_parallel,fnv1a64-81f38185d061c9ff
+RichardsWarp,local_exchange.py,26,_mix,standard,fnv1a64-41e680b79df011ef
+RichardsWarp,local_richards.py,63,_cells,standard,fnv1a64-22edabd4c2c57180
+RichardsWarp,local_richards.py,133,_faces,checked_parallel,fnv1a64-274678bea68fa725
+RichardsWarp,local_richards.py,148,_opposing,standard,fnv1a64-8a6328d816c1646d
+RichardsWarp,local_richards.py,160,_balance,unsupported,
+RichardsWarp,local_richards.py,191,_trial,standard,fnv1a64-bc8103977d2ddae6
+RichardsWarp,parflow/kernels.py,37,temporal_increment,standard,fnv1a64-48db05e54ae40e37
+RichardsWarp,parflow/kernels.py,46,cells,standard,fnv1a64-00e4866383310ed6
+RichardsWarp,parflow/kernels.py,60,transfers,standard,fnv1a64-42bf2b277f0bab42
+RichardsWarp,parflow/kernels.py,104,balance,standard,fnv1a64-43820ddb89b664f3
+RichardsWarp,parflow/kernels.py,116,action,standard,fnv1a64-8e425d7cc29e19f4
+RichardsWarp,parflow/kernels.py,133,factor_lines,standard,fnv1a64-575ea10b47533516
+RichardsWarp,parflow/kernels.py,157,apply_lines,standard,fnv1a64-8122d1509a2789e9
+RichardsWarp,transport_adjoint.py,22,_interior,checked_parallel,fnv1a64-d7ece60dea77a81f
+RichardsWarp,transport_adjoint.py,37,_storage,standard,fnv1a64-606dcde8995b0ea9
+RichardsWarp,transport_adjoint.py,57,_water,checked_parallel,fnv1a64-010e07f54c9524be
+RichardsWarp,transport_adjoint.py,72,_transfers,checked_parallel,fnv1a64-21f03be6bc40538d
+RichardsWarp,transport_adjoint.py,100,_sources,checked_parallel,fnv1a64-41161fc22155bfc9
+RichardsWarp,transport_adjoint.py,130,_add,standard,fnv1a64-d908f1b01b446d8a
+RichardsWarp,transport_adjoint.py,357,_pressure,checked_parallel,fnv1a64-dd3b9944bcac4c4d
+FloodWarp,_leaf_cpu.py,13,_solve,unsupported,
+FloodWarp,_leaf_muscl.py,79,_reconstruct,checked_parallel,fnv1a64-6a79e507d53309e9
+FloodWarp,_leaf_muscl.py,165,_antidiffusion,standard,fnv1a64-142fe22f10616cab
+FloodWarp,_leaf_muscl.py,197,_allowances,standard,fnv1a64-27f5e9f7442e071f
+FloodWarp,_leaf_pressure.py,47,_links,standard,fnv1a64-3f5d2e68ff27958b
+FloodWarp,_leaf_pressure.py,64,_refresh,standard,fnv1a64-b3c14f6f5b32bf22
+FloodWarp,_leaf_pressure.py,79,_product,checked_parallel,fnv1a64-b00b936cf22f6944
+FloodWarp,_leaf_pressure.py,99,_smooth,standard,fnv1a64-ba5493faf6f00472
+FloodWarp,_leaf_pressure.py,105,_restrict,standard,fnv1a64-6470d5ff6069e1ec
+FloodWarp,_leaf_pressure.py,117,_prolong,standard,fnv1a64-d48e94b01b60f1fe
+FloodWarp,_leaf_pressure.py,123,_post,standard,fnv1a64-3d2448018646c437
+FloodWarp,_surface_pressure.py,33,_coarse,standard,fnv1a64-3bf97622dca79ebe
+FloodWarp,_surface_pressure.py,83,_check,single,fnv1a64-fe5a4b553ce5b996
+FloodWarp,_surface_pressure.py,111,_direction,standard,fnv1a64-75b73d0f64374e3f
+FloodWarp,_surface_pressure.py,125,_dot,standard,fnv1a64-f5464a05edc5e20c
+FloodWarp,_surface_pressure.py,141,_product,checked_parallel,fnv1a64-c4347924e599d7f4
+FloodWarp,_surface_pressure.py,161,_correct,checked_parallel,fnv1a64-29c9a60d4fdb3373
+FloodWarp,_surface_pressure.py,188,_diagonal,standard,fnv1a64-e579303db68313bd
+FloodWarp,_surface_transport_products.py,32,_coefficients,checked_parallel,fnv1a64-9634f87f040a3a8e
+FloodWarp,_surface_transport_products.py,112,_combine,standard,fnv1a64-b80c30fd33a5f236
+FloodWarp,_swe_readback.py,16,_first,standard,fnv1a64-68c01a0e50737aad
+FloodWarp,_swe_readback.py,22,_momentum,standard,fnv1a64-5b280109e6dc6137
+FloodWarp,_swe_readback.py,48,_budget,checked_parallel,fnv1a64-f9ec67ba0d5ad600
+FloodWarp,_transport_core/backend/warp_vector.py,58,_fill_f32,standard,fnv1a64-bada963fbea36267
+FloodWarp,_transport_core/backend/warp_vector.py,63,_fill_f64,standard,fnv1a64-dc72b669a78057f4
+FloodWarp,_transport_core/backend/warp_vector.py,68,_copy_f32,standard,fnv1a64-c99dbc9ca168054e
+FloodWarp,_transport_core/backend/warp_vector.py,75,_copy_f64,standard,fnv1a64-3a98862fc84896cf
+FloodWarp,_transport_core/backend/warp_vector.py,82,_scale_f32,standard,fnv1a64-20cf4687f668d322
+FloodWarp,_transport_core/backend/warp_vector.py,88,_scale_f64,standard,fnv1a64-c158acbb1edbe2e3
+FloodWarp,_transport_core/backend/warp_vector.py,94,_axpy_f32,standard,fnv1a64-51c02c51f5dc8a59
+FloodWarp,_transport_core/backend/warp_vector.py,104,_axpy_f64,standard,fnv1a64-cc561289cfb9aa81
+FloodWarp,_transport_core/backend/warp_vector.py,114,_linear_combination_f32,standard,fnv1a64-eb72f621fadc3afd
+FloodWarp,_transport_core/backend/warp_vector.py,126,_linear_combination_f64,standard,fnv1a64-96530915879ff36f
+FloodWarp,_transport_core/backend/warp_vector.py,138,_multiply_f32,standard,fnv1a64-728483d19e4e52db
+FloodWarp,_transport_core/backend/warp_vector.py,148,_multiply_f64,standard,fnv1a64-520a656919c1a8db
+FloodWarp,_transport_core/backend/warp_vector.py,158,_masked_axpy_f32,standard,fnv1a64-a6f80f991f6de199
+FloodWarp,_transport_core/backend/warp_vector.py,170,_masked_axpy_f64,standard,fnv1a64-84fd0296e0d2ac79
+FloodWarp,_transport_core/backend/warp_vector.py,182,_weighted_dot_partial_f32_f32,standard,fnv1a64-e156d0bde1091d16
+FloodWarp,_transport_core/backend/warp_vector.py,201,_weighted_dot_partial_f32_f64,standard,fnv1a64-3457f8592eac4cbd
+FloodWarp,_transport_core/backend/warp_vector.py,223,_weighted_dot_partial_f64,standard,fnv1a64-c572be873b57b4d9
+FloodWarp,_transport_core/backend/warp_vector.py,243,_sum_partial_f32,standard,fnv1a64-c71abe116daaa10f
+FloodWarp,_transport_core/backend/warp_vector.py,258,_sum_partial_f64,standard,fnv1a64-270fcdaef09add48
+FloodWarp,_transport_core/backend/warp_vector.py,274,_sqrt_scalar_f32,single,fnv1a64-17bd364e14bb9eab
+FloodWarp,_transport_core/backend/warp_vector.py,282,_sqrt_scalar_f64,single,fnv1a64-b7c30faa8a16812d
+FloodWarp,_transport_core/backend/warp_vector.py,290,_all_finite_f32,single,fnv1a64-14c91dbc5dcd3b93
+FloodWarp,_transport_core/backend/warp_vector.py,303,_all_finite_f64,single,fnv1a64-ab1f775d7912bb03
+FloodWarp,_transport_core/particles/device.py,13,gather_particle_hydraulics,standard,fnv1a64-e8dd8ab8891e8040
+FloodWarp,_transport_core/particles/device.py,39,affine_water,standard,fnv1a64-dd2cce46e2425b8a
+FloodWarp,_transport_core/particles/device.py,50,compare_fields,standard,fnv1a64-dd5005a252961254
+FloodWarp,_transport_core/particles/warp_backend.py,164,_count_particles,unsupported,
+FloodWarp,_transport_core/particles/warp_backend.py,176,_remap_particle_geometry,standard,fnv1a64-83c910ddfe05cce5
+FloodWarp,_transport_core/particles/warp_backend.py,236,_advance_particles,unsupported,
+FloodWarp,_transport_core/random_walk/device.py,19,source_groups,standard,fnv1a64-39ec646c333cb71f
+FloodWarp,_transport_core/random_walk/device.py,52,compact_groups,checked_parallel,fnv1a64-bbcee2a2b5a2de4a
+FloodWarp,_transport_core/random_walk/device.py,64,source_mass_partials,standard,fnv1a64-5b85a345cfa37687
+FloodWarp,_transport_core/random_walk/device.py,81,source_mass_finish,standard,fnv1a64-6b9f03ae8a58e159
+FloodWarp,_transport_core/random_walk/device.py,97,birth_parcels,unsupported,
+FloodWarp,_transport_core/random_walk/device.py,156,factor_resident_tensor,unsupported,
+FloodWarp,_transport_core/random_walk/device.py,240,check_common_subspace,standard,fnv1a64-59be99c83ff81901
+FloodWarp,_transport_core/random_walk/device.py,256,stochastic_timestep,standard,fnv1a64-cf99147baaedd115
+FloodWarp,_transport_core/random_walk/warp_backend.py,85,_remobilise,standard,fnv1a64-bbf578d49c019ba4
+FloodWarp,_transport_core/random_walk/warp_backend.py,115,_advect,unsupported,
+FloodWarp,_transport_core/random_walk/warp_backend.py,499,_diffuse,unsupported,
+FloodWarp,_transport_core/random_walk/warp_backend.py,657,_physical_positions,standard,fnv1a64-2d34ea2d81ff2425
+FloodWarp,_transport_core/random_walk/warp_backend.py,684,_mass_partials,standard,fnv1a64-01b5b80a29846486
+FloodWarp,_transport_core/random_walk/warp_backend.py,712,_integer_partials,standard,fnv1a64-d3d33c49664fb673
+FloodWarp,_transport_core/random_walk/warp_backend.py,739,_reduce_masses,standard,fnv1a64-04954cc13c941269
+FloodWarp,_transport_core/random_walk/warp_backend.py,756,_reduce_integers,standard,fnv1a64-f0c3cd7c7579dbd1
+FloodWarp,_transport_core/random_walk/warp_backend.py,769,_copy_summary,standard,fnv1a64-0844281b85e53aa2
+FloodWarp,_transport_core/sediment/adjoint.py,14,_erosion,standard,fnv1a64-927c69b8c3063068
+FloodWarp,_transport_core/sediment/adjoint.py,56,_exchange_direction,standard,fnv1a64-407deb192d546a2e
+FloodWarp,_transport_core/sediment/adjoint.py,104,_sum,standard,fnv1a64-9f7cbab64d9fd8d2
+FloodWarp,_transport_core/sediment/warp_backend.py,29,_split_infiltration,standard,fnv1a64-42defed4e4446a85
+FloodWarp,_transport_core/sediment/warp_backend.py,96,_erosion_from_shear,standard,fnv1a64-d2061d143dbfd7ff
+FloodWarp,_transport_core/sediment/warp_backend.py,131,_manning_endpoint_shear,unsupported,
+FloodWarp,_transport_core/sediment/warp_backend.py,162,_horizontal_dispersion,checked_parallel,fnv1a64-ae081c4ca966a890
+FloodWarp,_transport_core/sediment/warp_backend.py,173,_validate_surface_forcing,standard,fnv1a64-9dd73e6fe5bd814a
+FloodWarp,_transport_core/sediment/warp_backend.py,188,_exchange,standard,fnv1a64-31654c7fbea8c80e
+FloodWarp,_transport_core/sediment/warp_backend.py,264,_exchange_partials,standard,fnv1a64-411a2f0cda90be8d
+FloodWarp,_transport_core/sediment/warp_backend.py,316,_reduce_exchange,standard,fnv1a64-09e9a0a092583142
+FloodWarp,_transport_core/sediment/warp_backend.py,336,_copy_exchange,standard,fnv1a64-835dbc5139e60b9b
+FloodWarp,_transport_core/sediment/warp_backend.py,345,_accumulate_exchange,standard,fnv1a64-03f74baf7809b4b9
+FloodWarp,_transport_core/transport/adjoint.py,21,_concentration,standard,fnv1a64-ec56db24a87a5561
+FloodWarp,_transport_core/transport/adjoint.py,69,_flux,standard,fnv1a64-6548efbc2532057d
+FloodWarp,_transport_core/transport/adjoint.py,104,_factors,standard,fnv1a64-c54f2f091feff902
+FloodWarp,_transport_core/transport/adjoint.py,135,_scaled,standard,fnv1a64-58cf98e655f0b54d
+FloodWarp,_transport_core/transport/adjoint.py,153,_euler,standard,fnv1a64-cc8682ed99efa4ad
+FloodWarp,_transport_core/transport/adjoint.py,174,_blend,standard,fnv1a64-9fa103821562c482
+FloodWarp,_transport_core/transport/adjoint.py,181,_residual,standard,fnv1a64-bca11ea218c2618e
+FloodWarp,_transport_core/transport/device_coupled.py,136,_copy_link_volumes,checked_parallel,fnv1a64-f6d88ab95a6d57e0
+FloodWarp,_transport_core/transport/device_coupled.py,154,_check_link_directions,standard,fnv1a64-ac627034d69121c0
+FloodWarp,_transport_core/transport/device_coupled.py,169,_link_water,standard,fnv1a64-f874b439ca720bb2
+FloodWarp,_transport_core/transport/device_coupled.py,187,_augment_local,standard,fnv1a64-ff94524cb2059494
+FloodWarp,_transport_core/transport/device_coupled.py,196,_start_water_check,standard,fnv1a64-b0b8bbaa20417ec6
+FloodWarp,_transport_core/transport/device_coupled.py,292,_dispersion_values,standard,fnv1a64-8df6e2174fe46e23
+FloodWarp,_transport_core/transport/device_coupled.py,299,_local_faces,checked_parallel,fnv1a64-48883a10e23534a0
+FloodWarp,_transport_core/transport/device_coupled.py,316,_local_cells,checked_parallel,fnv1a64-a069c1b4b233f745
+FloodWarp,_transport_core/transport/device_coupled.py,333,_exchange_faces,checked_parallel,fnv1a64-82a7e98d7b22aeaf
+FloodWarp,_transport_core/transport/device_coupled.py,344,_matrix_values,checked_parallel,fnv1a64-ed0aa79a11a35364
+FloodWarp,_transport_core/transport/device_flow_kernels.py,61,affine_water,standard,fnv1a64-f52c856872c904f7
+FloodWarp,_transport_core/transport/device_flow_kernels.py,73,scale_field,standard,fnv1a64-ecb8997447956b29
+FloodWarp,_transport_core/transport/device_flow_kernels.py,80,prepare_sources,standard,fnv1a64-d6bfa59a9d44df0f
+FloodWarp,_transport_core/transport/device_flow_kernels.py,96,validate_cells,unsupported,
+FloodWarp,_transport_core/transport/device_flow_kernels.py,155,validate_faces,standard,fnv1a64-aae1d556ee262a2c
+FloodWarp,_transport_core/transport/device_flow_kernels.py,186,scatter_boundary,standard,fnv1a64-5b6ca31fff8df8f1
+FloodWarp,_transport_core/transport/device_flow_kernels.py,206,prepare_gradients,checked_parallel,fnv1a64-2a0b6329a43807d7
+FloodWarp,_transport_core/transport/device_flow_kernels.py,341,prepare_face_coefficients,checked_parallel,fnv1a64-ed52a6991b6b604b
+FloodWarp,_transport_core/transport/device_flow_kernels.py,440,prepare_diagonal_rate,standard,fnv1a64-a6f175a771adfe1f
+FloodWarp,_transport_core/transport/device_flow_kernels.py,480,compare_water,standard,fnv1a64-82810bc7186b9088
+FloodWarp,_transport_core/transport/device_flow_kernels.py,490,retained_rows,standard,fnv1a64-9a6464d3b7598ed4
+FloodWarp,_transport_core/transport/implicit_adjoint.py,16,_forcing,standard,fnv1a64-3738030692a66142
+FloodWarp,_transport_core/transport/implicit_adjoint.py,35,_inventory,standard,fnv1a64-6093cdfb90989fb0
+FloodWarp,_transport_core/transport/native_device.py,20,_scale,standard,fnv1a64-9ce4fb48c95a321d
+FloodWarp,_transport_core/transport/native_device.py,27,_surface_cells,standard,fnv1a64-66c54d7d71024a3b
+FloodWarp,_transport_core/transport/native_device.py,40,_reserve_source,standard,fnv1a64-ef9695656cbec276
+FloodWarp,_transport_core/transport/native_device.py,54,_reverse_field,checked_parallel,fnv1a64-1346b957527cab69
+FloodWarp,_transport_core/transport/native_device.py,65,_tensor_field,checked_parallel,fnv1a64-5dbe93edf9643f8a
+FloodWarp,_transport_core/transport/native_device.py,95,_richards_cells,checked_parallel,fnv1a64-606b4f8e63167f2f
+FloodWarp,_transport_core/transport/native_device.py,124,_fraction_bounds,standard,fnv1a64-97366465e69547f8
+FloodWarp,_transport_core/transport/native_device.py,132,_richards_internal,checked_parallel,fnv1a64-daa57a0b5cb147ee
+FloodWarp,_transport_core/transport/native_device.py,159,_richards_boundary,checked_parallel,fnv1a64-60ae6cd253d67fcf
+FloodWarp,_transport_core/transport/native_device.py,199,_top_links,standard,fnv1a64-f8ddef4576fafda2
+FloodWarp,_transport_core/transport/native_device.py,215,_remove_top_link,checked_parallel,fnv1a64-17f638dba904bca2
+FloodWarp,_transport_core/transport/packed_cpu.py,26,_vcycle,single,fnv1a64-2c106c3b3258158b
+FloodWarp,_transport_core/transport/warp_backend.py,46,_slopes,standard,fnv1a64-5a6cd39dcbfb89c0
+FloodWarp,_transport_core/transport/warp_backend.py,78,_face_flux,standard,fnv1a64-6173c178a70dc497
+FloodWarp,_transport_core/transport/warp_backend.py,119,_donor_factors,standard,fnv1a64-f354b475348a63a6
+FloodWarp,_transport_core/transport/warp_backend.py,151,_scale_faces,standard,fnv1a64-a5139e07b293bab2
+FloodWarp,_transport_core/transport/warp_backend.py,173,_euler_update,standard,fnv1a64-b33b2d1f9690802a
+FloodWarp,_transport_core/transport/warp_backend.py,199,_blend,standard,fnv1a64-c8fafb13f8d606e4
+FloodWarp,_transport_core/transport/warp_backend.py,211,_reset_statistics,standard,fnv1a64-7470eafacbb6df6f
+FloodWarp,_transport_core/transport/warp_backend.py,222,_cell_budget,standard,fnv1a64-ed3a781d993d693e
+FloodWarp,_transport_core/transport/warp_backend.py,267,_boundary_budget,standard,fnv1a64-0542c6825b03b417
+FloodWarp,_transport_core/transport/warp_backend.py,314,_state_statistics,standard,fnv1a64-7778d5f4dff3a742
+FloodWarp,_transport_core/transport/warp_backend.py,351,_reduce_statistics,standard,fnv1a64-f588a6a5050cc617
+FloodWarp,_transport_core/transport/warp_backend.py,380,_copy_statistics,standard,fnv1a64-e6b47c2a474f7913
+FloodWarp,_transport_core/transport/warp_backend.py,388,_implicit_rhs,standard,fnv1a64-574c8f858b6d19f4
+FloodWarp,_transport_core/transport/warp_backend.py,412,_implicit_action,standard,fnv1a64-256fedd94b285ecc
+FloodWarp,_transport_core/transport/warp_backend.py,437,_precondition,standard,fnv1a64-e11c25f236d279ca
+FloodWarp,_transport_core/transport/warp_backend.py,456,_sample,standard,fnv1a64-9005b78e828ec64c
+FloodWarp,_transport_core/transport/warp_coupled.py,38,_csr_action,standard,fnv1a64-265003847b2fab62
+FloodWarp,_transport_core/transport/warp_coupled.py,58,_diagonal_precondition,standard,fnv1a64-e701f4201a6221e6
+FloodWarp,_transport_core/transport/warp_coupled.py,74,_coupled_rhs,standard,fnv1a64-2b496bd95ac83e1e
+FloodWarp,_transport_core/transport/warp_coupled.py,100,_integrated_face_flux,standard,fnv1a64-d7ae311c4a586030
+FloodWarp,_transport_core/transport/warp_coupled.py,121,_coupled_inventory,standard,fnv1a64-62124fca55fb1470
+FloodWarp,_transport_core/transport/warp_coupled.py,158,_exchange_statistics,standard,fnv1a64-06396f2cc6716ba7
+FloodWarp,_transport_core/transport/warp_krylov.py,25,_project_dot,unsupported,
+FloodWarp,_transport_core/transport/warp_krylov.py,59,_normalized_copy,standard,fnv1a64-d5bbe320db07c18b
+FloodWarp,_transport_core/transport/warp_multigrid.py,44,_shift,standard,fnv1a64-d5ac35fdce3b330d
+FloodWarp,_transport_core/transport/warp_multigrid.py,55,_start,standard,fnv1a64-31d500104fa6b518
+FloodWarp,_transport_core/transport/warp_multigrid.py,61,_restrict,standard,fnv1a64-c7fb4cec2c5b3c51
+FloodWarp,_transport_core/transport/warp_multigrid.py,78,_prolong,standard,fnv1a64-29185631584970bd
+FloodWarp,_transport_core/transport/warp_multigrid.py,85,_smooth,standard,fnv1a64-df104f23ad4e3ded
+FloodWarp,_transport_core/transport/warp_transient.py,36,_mass_donor_factors,standard,fnv1a64-8dc96088a2ddd2ce
+FloodWarp,_transport_core/transport/warp_transient.py,65,_mass_euler_update,standard,fnv1a64-ef4cded977b9dd96
+FloodWarp,_transport_core/transport/warp_transient.py,92,_concentration_from_mass,standard,fnv1a64-1f5dc6f8cb0e23a8
+FloodWarp,_transport_core/transport/warp_transient.py,106,_mass_blend,standard,fnv1a64-a41ba9fd08a831c4
+FloodWarp,_transport_core/transport/warp_transient.py,118,_transient_rhs,standard,fnv1a64-e2deb79e31409de2
+FloodWarp,_transport_core/transport/warp_transient.py,140,_transient_action,standard,fnv1a64-8a0d8124631cb6c2
+FloodWarp,_transport_core/transport/warp_transient.py,169,_transient_precondition,standard,fnv1a64-418d49931b7c02bc
+FloodWarp,_transport_core/transport/warp_transient.py,190,_implicit_inventory,standard,fnv1a64-59ab61ead6f5f280
+FloodWarp,_transport_core/transport/warp_transient.py,220,_reset_transient_statistics,standard,fnv1a64-34677829ccae06c7
+FloodWarp,_transport_core/transport/warp_transient.py,231,_transient_statistics,standard,fnv1a64-eb4034239aedacb0
+FloodWarp,_transport_core/transport/warp_transient.py,294,_reduce_transient_statistics,standard,fnv1a64-431ed091b3bab64c
+FloodWarp,diagnostics.py,11,compute_extrema_kernel,standard,fnv1a64-3959319c0b98a0ff
+FloodWarp,enhanced_accuracy.py,58,initialize,single,fnv1a64-38503637463cf48d
+FloodWarp,enhanced_accuracy.py,69,prepare,single,fnv1a64-ff248f6471350a12
+FloodWarp,enhanced_accuracy.py,95,remember,single,fnv1a64-986747e7aab09934
+FloodWarp,enhanced_accuracy.py,103,trial_failure,single,fnv1a64-a8ee8d298e116199
+FloodWarp,enhanced_accuracy.py,109,wave,checked_parallel,fnv1a64-12445fdbd7e2f372
+FloodWarp,enhanced_accuracy.py,132,component_error,checked_parallel,fnv1a64-3a9607a24fde5fc5
+FloodWarp,enhanced_accuracy.py,148,connection_error,checked_parallel,fnv1a64-2d343202fee33e06
+FloodWarp,enhanced_accuracy.py,170,transfer_error,checked_parallel,fnv1a64-57a936e9c9e96768
+FloodWarp,enhanced_accuracy.py,189,decide,single,fnv1a64-31dda7d91c8acf6d
+FloodWarp,enhanced_accuracy.py,234,flag_failure,single,fnv1a64-17f41a407c4f150a
+FloodWarp,enhanced_accuracy.py,240,branch_flags,single,fnv1a64-ef39bb2bf74dd042
+FloodWarp,enhanced_accuracy.py,249,effective_initial_q,standard,fnv1a64-5d1b2ff8cb620664
+FloodWarp,enhanced_accuracy.py,260,embedded_connections,unsupported,
+FloodWarp,enhanced_accuracy.py,319,embedded_components,checked_parallel,fnv1a64-98aed93c36347137
+FloodWarp,enhanced_embedded_coefficients.py,9,source_coefficients,unsupported,
+FloodWarp,enhanced_embedded_defect.py,12,connections,unsupported,
+FloodWarp,enhanced_embedded_execution.py,77,decide_accept,unsupported,
+FloodWarp,enhanced_embedded_execution.py,183,prepare_selected,unsupported,
+FloodWarp,enhanced_embedded_execution.py,211,momentum_initial,unsupported,
+FloodWarp,enhanced_embedded_execution.py,231,component_wave_error,checked_parallel,fnv1a64-68943daf7ba0ee65
+FloodWarp,enhanced_embedded_execution.py,281,source_private,unsupported,
+FloodWarp,enhanced_embedded_execution.py,314,limit_private,standard,fnv1a64-955488690a710b16
+FloodWarp,enhanced_embedded_execution.py,328,accept_components,checked_parallel,fnv1a64-1a0d8ac37217103a
+FloodWarp,enhanced_embedded_execution.py,349,accept_connections,standard,fnv1a64-9f0b9ba2e9dcbf01
+FloodWarp,enhanced_embedded_execution.py,381,initialize_private,single,fnv1a64-174a6f7fbcd697dd
+FloodWarp,enhanced_embedded_execution.py,392,coarse_accepted,standard,fnv1a64-e5b1843f4d02d7f3
+FloodWarp,enhanced_embedded_execution.py,405,faces_accepted,checked_parallel,fnv1a64-f4363857515373b8
+FloodWarp,enhanced_execution_audit.py,11,reset,single,fnv1a64-ced24eb7210239b9
+FloodWarp,enhanced_execution_audit.py,22,before,standard,fnv1a64-f4096f8f87bb0448
+FloodWarp,enhanced_execution_audit.py,46,after,standard,fnv1a64-445ebe04b32500b1
+FloodWarp,enhanced_execution_audit.py,77,summarize,single,fnv1a64-4a45f97a55674424
+FloodWarp,enhanced_execution_audit.py,106,connections_before,checked_parallel,fnv1a64-fd757f7c18e5751e
+FloodWarp,enhanced_execution_audit.py,114,connections_after,standard,fnv1a64-e8a6da907f5c4825
+FloodWarp,enhanced_kernels.py,158,upper_stages,unsupported,
+FloodWarp,enhanced_kernels.py,208,stages,unsupported,
+FloodWarp,enhanced_kernels.py,245,coefficients,unsupported,
+FloodWarp,enhanced_kernels.py,299,sources,unsupported,
+FloodWarp,enhanced_kernels.py,394,book_source_totals,checked_parallel,fnv1a64-a2f992c08793bd12
+FloodWarp,enhanced_kernels.py,401,timestep,standard,fnv1a64-f35073419bd1f49e
+FloodWarp,enhanced_kernels.py,457,momentum,unsupported,
+FloodWarp,enhanced_kernels.py,478,demands,standard,fnv1a64-d64ea03342f628f4
+FloodWarp,enhanced_kernels.py,505,limit,standard,fnv1a64-e8e0faeba909cb5d
+FloodWarp,enhanced_kernels.py,524,continuity,unsupported,
+FloodWarp,enhanced_kernels.py,551,coarse_state,standard,fnv1a64-2d3150ea80f6b819
+FloodWarp,enhanced_kernels.py,579,coarse_flux,checked_parallel,fnv1a64-2a74bb2db80509b7
+FloodWarp,enhanced_kernels.py,591,set_control,single,fnv1a64-4d49b2ee03b8a691
+FloodWarp,enhanced_kernels.py,596,device_finalize,unsupported,
+FloodWarp,enhanced_kernels.py,628,prepare_device_timestep,checked_parallel,fnv1a64-2b76a7de1ecf0f05
+FloodWarp,enhanced_kernels.py,656,checkpoint_fields,unsupported,
+FloodWarp,enhanced_kernels.py,675,finish_device_step,single,fnv1a64-301696def516b3b1
+FloodWarp,enhanced_kernels.py,692,free_outflow_diagnostics,standard,fnv1a64-d43ec59aa0b4a537
+FloodWarp,enhanced_kernels.py,715,structure_endpoints,standard,fnv1a64-66f713ce1071ab42
+FloodWarp,enhanced_kernels.py,723,structure_demand,standard,fnv1a64-8c8bcf168c5f6cf2
+FloodWarp,enhanced_kernels.py,736,structure_accept,standard,fnv1a64-26ec52f401b318da
+FloodWarp,enhanced_kernels.py,754,structure_continuity,checked_parallel,fnv1a64-9ff7c80f09acf453
+FloodWarp,enhanced_kernels.py,769,project_hook_flux,unsupported,
+FloodWarp,enhanced_kernels.py,813,lts_cell_dt,standard,fnv1a64-961fe65341776bf8
+FloodWarp,enhanced_kernels.py,822,lts_finalize,single,fnv1a64-e3ee2b2443dc8b39
+FloodWarp,enhanced_kernels.py,828,lts_face_dt,standard,fnv1a64-bb4bb0d8842c1871
+FloodWarp,enhanced_kernels.py,845,lts_connection_levels,standard,fnv1a64-52af9ff58f1b9bff
+FloodWarp,enhanced_kernels.py,855,lts_momentum,unsupported,
+FloodWarp,enhanced_kernels.py,875,lts_forcing,single,fnv1a64-3efb3fd36ab53e9a
+FloodWarp,enhanced_kernels.py,880,lts_accumulate_sources,standard,fnv1a64-33c1f034206e0e0d
+FloodWarp,enhanced_kernels.py,885,lts_next_tick,single,fnv1a64-d6d922168ab026c8
+FloodWarp,enhanced_kernels.py,890,lts_graph_prepare,single,fnv1a64-9d9c3ada3649545d
+FloodWarp,enhanced_kernels.py,898,lts_graph_finish,single,fnv1a64-1d95a79f921bc1c5
+FloodWarp,enhanced_kernels.py,905,coarse_predictor_volume,checked_parallel,fnv1a64-a6cd68b3a094bb25
+FloodWarp,enhanced_run_diagnostics.py,15,component_transport,standard,fnv1a64-ac69ae6ed251838c
+FloodWarp,enhanced_run_diagnostics.py,39,accepted_step,single,fnv1a64-85eb532a1013a6c4
+FloodWarp,enhanced_timestep.py,24,initialize,single,fnv1a64-dc7d85f1418cbb97
+FloodWarp,enhanced_timestep.py,34,prepare,single,fnv1a64-141dbe8cc184c5dc
+FloodWarp,enhanced_timestep.py,42,remember,single,fnv1a64-57065be2af8dc7d1
+FloodWarp,enhanced_timestep.py,48,wave_bound,standard,fnv1a64-dcfdd1566e31272a
+FloodWarp,enhanced_timestep.py,69,decide,single,fnv1a64-c841fa48a0cc8802
+FloodWarp,enhanced_timestep.py,104,host_clock,single,fnv1a64-ec9b2b64be3618ad
+FloodWarp,enhanced_transaction.py,7,copy_fields,standard,fnv1a64-a812acfa9d4ef468
+FloodWarp,full_swe_culverts.py,47,snapshot_maximum,standard,fnv1a64-91664e44194d7348
+FloodWarp,full_swe_culverts.py,55,exchange,checked_parallel,fnv1a64-773be29482abfb57
+FloodWarp,full_swe_kernels.py,282,begin_step,single,fnv1a64-750101f3a76a8617
+FloodWarp,full_swe_kernels.py,288,cfl_reduce,standard,fnv1a64-a93d8688426ecbe2
+FloodWarp,full_swe_kernels.py,398,star_cfl_reduce,standard,fnv1a64-4d2ee58200de887d
+FloodWarp,full_swe_kernels.py,482,characteristic_source_bound,standard,fnv1a64-ffbb5863f5813c72
+FloodWarp,full_swe_kernels.py,526,validate_characteristic,standard,fnv1a64-9181ffd30b8a558b
+FloodWarp,full_swe_kernels.py,582,apply_sources,standard,fnv1a64-11dfce2f348ace1f
+FloodWarp,full_swe_kernels.py,592,apply_sources_recorded,standard,fnv1a64-f2c3f9dd25bc5000
+FloodWarp,full_swe_kernels.py,817,faces,checked_parallel,fnv1a64-74da3c3da47b101c
+FloodWarp,full_swe_kernels.py,843,draining,standard,fnv1a64-d25c0646ecdda0e5
+FloodWarp,full_swe_kernels.py,850,grid_draining,standard,fnv1a64-faafe9704af7bd89
+FloodWarp,full_swe_kernels.py,887,limit_faces,standard,fnv1a64-c2506157667e5adc
+FloodWarp,full_swe_kernels.py,962,update,standard,fnv1a64-71a12b70edb6931b
+FloodWarp,full_swe_kernels.py,974,finish_step,single,fnv1a64-cd932347b62db34a
+FloodWarp,full_swe_pumps.py,92,snapshot,checked_parallel,fnv1a64-dbcea5ce8192f5ea
+FloodWarp,full_swe_pumps.py,99,transfer,unsupported,
+FloodWarp,fv1_cfl.py,11,source_depth_intervals,standard,fnv1a64-b13bb48d59c4b944
+FloodWarp,fv1_cfl.py,211,reduce_trace_cfl,standard,fnv1a64-b877e0dcdf7a309e
+FloodWarp,fv1_evaporation.py,16,evaporate,standard,fnv1a64-c31518a111fc224f
+FloodWarp,fv1_evaporation.py,29,align_source_clock,unsupported,
+FloodWarp,fv1_intakes.py,42,withdraw,unsupported,
+FloodWarp,fv1_intakes.py,63,bound_delivery_step,single,fnv1a64-3a8c5540c6080892
+FloodWarp,fv1_intakes.py,71,meter,unsupported,
+FloodWarp,fv1_intakes.py,112,deliver,checked_parallel,fnv1a64-2335e9a881b99cdf
+FloodWarp,fv1_plus_kernels.py,120,predict,standard,fnv1a64-2e159ab669074142
+FloodWarp,fv1_plus_kernels.py,149,slopes_predict,standard,fnv1a64-ec9d0bb1015d91c9
+FloodWarp,fv1_plus_kernels.py,186,adaptive_predict,standard,fnv1a64-642bf5aed66f0915
+FloodWarp,fv2_diagnostics.py,47,measure,checked_parallel,fnv1a64-eae8b81eb504b77a
+FloodWarp,fv2_kernels.py,253,split_sources,standard,fnv1a64-3d354f383d7d1580
+FloodWarp,fv2_kernels.py,335,begin_sources,standard,fnv1a64-709ae6fd985b73eb
+FloodWarp,fv2_kernels.py,381,end_sources,standard,fnv1a64-91654019241a277f
+FloodWarp,fv2_kernels.py,484,mark_compressive_stencils,checked_parallel,fnv1a64-168592227d9c1fe9
+FloodWarp,fv2_kernels.py,521,inverse_depth,standard,fnv1a64-f945bb9c8ab9fda1
+FloodWarp,fv2_kernels.py,651,slopes,standard,fnv1a64-f2ed36d197dab9a2
+FloodWarp,fv2_kernels.py,826,reset_tiles,single,fnv1a64-ec1dd9159ec39a94
+FloodWarp,fv2_kernels.py,832,schedule_faces,checked_parallel,fnv1a64-888555aed9653073
+FloodWarp,fv2_kernels.py,972,faces,checked_parallel,fnv1a64-ddc93ff8fe170843
+FloodWarp,fv2_kernels.py,1041,contact_faces,checked_parallel,fnv1a64-d4e7e91287fb9136
+FloodWarp,fv2_kernels.py,1107,donor_budget,standard,fnv1a64-9afb5b5609d41c4b
+FloodWarp,fv2_kernels.py,1152,limit_donors,checked_parallel,fnv1a64-b9a2f44f9b2b2cbd
+FloodWarp,fv2_kernels.py,1180,limit_faces,standard,fnv1a64-bd231edc6def6a70
+FloodWarp,fv2_kernels.py,1199,euler,checked_parallel,fnv1a64-ff4064670f46cc07
+FloodWarp,fv2_kernels.py,1321,accept_hancock,checked_parallel,fnv1a64-49d6aab9ff161efe
+FloodWarp,fv2_kernels.py,1368,accept_faces,checked_parallel,fnv1a64-1c28e8f28a3e1b52
+FloodWarp,fv2_kernels.py,1426,predictor,checked_parallel,fnv1a64-2dc4eec7723b5499
+FloodWarp,fv2_kernels.py,1431,directional_bound,single,fnv1a64-538aba1c4c357479
+FloodWarp,fv2_kernels.py,1465,forcing_time,checked_parallel,fnv1a64-fc6c32611229b95c
+FloodWarp,fv2_kernels.py,1476,begin_hancock,checked_parallel,fnv1a64-e8e4241ba15e2570
+FloodWarp,fv2_kernels.py,1509,finish,single,fnv1a64-80ce42fb49f0017e
+FloodWarp,fv2_kernels.py,1546,validate_trial,single,fnv1a64-78d01f26c105dba5
+FloodWarp,green_ampt_adjoint.py,142,_product,checked_parallel,fnv1a64-fc9b931374321d16
+FloodWarp,hancock_hybrid.py,17,prepare,single,fnv1a64-42efc2507f38a4d0
+FloodWarp,hancock_hybrid.py,73,partition,checked_parallel,fnv1a64-de20377ad96cc624
+FloodWarp,hancock_hybrid.py,135,film_faces,checked_parallel,fnv1a64-fbf76f5bf8922e36
+FloodWarp,hancock_local.py,70,mark_rows,checked_parallel,fnv1a64-d2a8f761f94c8c53
+FloodWarp,hancock_local.py,85,pack,checked_parallel,fnv1a64-2245d2a50426e970
+FloodWarp,hancock_local.py,119,choose,single,fnv1a64-ac22d49415e23938
+FloodWarp,hancock_local.py,130,begin,single,fnv1a64-b40b2f20c66b1b17
+FloodWarp,hancock_local.py,138,predict,checked_parallel,fnv1a64-5f77128ea6e1f9cc
+FloodWarp,hancock_local.py,197,faces,checked_parallel,fnv1a64-a6480f53ae9900c6
+FloodWarp,hancock_local.py,289,advance,checked_parallel,fnv1a64-573f7ffab2275438
+FloodWarp,hancock_local.py,345,next_substep,single,fnv1a64-9284010b21de6351
+FloodWarp,hancock_local.py,362,average,checked_parallel,fnv1a64-1501b39b6e6bf7d7
+FloodWarp,hancock_pressure.py,186,predict_advection,checked_parallel,fnv1a64-bfa3fca871148993
+FloodWarp,hancock_pressure.py,294,screen,standard,fnv1a64-e2b87e90ae2ea31e
+FloodWarp,hancock_pressure.py,341,select_step,checked_parallel,fnv1a64-2cde366391cbd8bb
+FloodWarp,hancock_pressure.py,374,assemble_faces,checked_parallel,fnv1a64-104e5a72b165335b
+FloodWarp,hancock_pressure.py,468,assemble_system,standard,fnv1a64-78722508348b73bb
+FloodWarp,hancock_pressure.py,507,select_chebyshev,checked_parallel,fnv1a64-0b34cbe866afe951
+FloodWarp,hancock_pressure.py,561,chebyshev,checked_parallel,fnv1a64-1503181726c4be1f
+FloodWarp,hancock_pressure.py,600,midpoint,standard,fnv1a64-228fadc9a4f61744
+FloodWarp,hancock_pressure.py,652,check_pressure,checked_parallel,fnv1a64-c224d67ae49de71c
+FloodWarp,hancock_pressure.py,673,correct_faces,standard,fnv1a64-bf18402b9a4ee7c7
+FloodWarp,hancock_structure_adjoint.py,14,_budget_reverse,unsupported,
+FloodWarp,hancock_structure_adjoint.py,94,_update_reverse,unsupported,
+FloodWarp,hancock_structures.py,33,save_maximum,standard,fnv1a64-eddc48e8978f9e25
+FloodWarp,hancock_structures.py,43,request_links,checked_parallel,fnv1a64-61ee086faa3a07ab
+FloodWarp,hancock_structures.py,96,budget_endpoints,standard,fnv1a64-fea4d25a29548d11
+FloodWarp,hancock_structures.py,150,accept_links,standard,fnv1a64-945486b984e62621
+FloodWarp,hancock_structures.py,175,update_endpoints,checked_parallel,fnv1a64-2032feb2cab6483c
+FloodWarp,hancock_tiles.py,202,mark_trial_blocks,unsupported,
+FloodWarp,hancock_tiles.py,236,mark_trial,standard,fnv1a64-8693bd510a184817
+FloodWarp,hancock_tiles.py,296,compact_cpu,single,fnv1a64-e8f4856e73027b67
+FloodWarp,hancock_tiles.py,334,compact_trial,checked_parallel,fnv1a64-5e979f44862c43b8
+FloodWarp,hancock_tiles.py,351,commit_tiles,standard,fnv1a64-9c4b6ed960a31350
+FloodWarp,hydraulic_adjoint.py,26,_clock,checked_parallel,fnv1a64-a9457c22445a6645
+FloodWarp,hydraulic_adjoint.py,51,_fv1_stage,standard,fnv1a64-0734e1d7d02c18cb
+FloodWarp,hydraulic_adjoint.py,61,_stage,single,fnv1a64-2be1a0febf01bf91
+FloodWarp,hydraulic_adjoint.py,73,_link_discharge,standard,fnv1a64-3cb357c74b9c8dc1
+FloodWarp,hydraulic_adjoint.py,80,_culvert_receipt,standard,fnv1a64-c87ebf495f098698
+FloodWarp,hydraulic_adjoint.py,88,_opening_chain,checked_parallel,fnv1a64-efb1a4a29ca7d3cc
+FloodWarp,hydraulic_adjoint.py,119,_sill_chain,checked_parallel,fnv1a64-4da9eefc483ea6f0
+FloodWarp,hydraulic_adjoint.py,658,_sample,checked_parallel,fnv1a64-1771cc51552c415b
+FloodWarp,leaf_transport.py,153,_face_action,checked_parallel,fnv1a64-6b562d230e06929c
+FloodWarp,leaf_transport.py,167,_cell_action,standard,fnv1a64-8e31bd46796029dc
+FloodWarp,leaf_transport.py,179,_jacobi,standard,fnv1a64-21e01bc8b85f53ed
+FloodWarp,leaf_transport.py,317,_coeff,standard,fnv1a64-5a569918434d74bd
+FloodWarp,leaf_transport.py,331,_normal,standard,fnv1a64-6ba73a2d3fad422e
+FloodWarp,leaf_transport.py,358,_load,standard,fnv1a64-7e9d22c05cd82caa
+FloodWarp,leaf_transport.py,422,_upwind,checked_parallel,fnv1a64-5b79f87f0a934987
+FloodWarp,leaf_transport.py,454,_begin_sweeps,single,fnv1a64-e99bc0ccee8cdeee
+FloodWarp,leaf_transport.py,466,_check_sweeps,single,fnv1a64-9a3381c7f856edfb
+FloodWarp,leaf_transport.py,494,_ledger,unsupported,
+FloodWarp,local_active.py,13,_seed,standard,fnv1a64-007bfd2edcd0598e
+FloodWarp,local_active.py,22,_exterior,checked_parallel,fnv1a64-2caaac620b91caa6
+FloodWarp,local_active.py,29,_grow,standard,fnv1a64-81fc41be8c7d7981
+FloodWarp,local_active.py,56,_pack_cells,checked_parallel,fnv1a64-11ca6e5eee752304
+FloodWarp,local_active.py,89,_pack_faces,checked_parallel,fnv1a64-33e304e9d436512a
+FloodWarp,local_fv1.py,72,_begin,single,fnv1a64-9bffbcd2f827fc88
+FloodWarp,local_fv1.py,206,_riemann,checked_parallel,fnv1a64-0a047537be55dad6
+FloodWarp,local_fv1.py,228,_draining,checked_parallel,fnv1a64-08683500cce11e67
+FloodWarp,local_fv1.py,248,_accept,standard,fnv1a64-30eef8782e882d6b
+FloodWarp,local_fv1.py,261,_update,standard,fnv1a64-88f29d98d4b9fdfd
+FloodWarp,local_fv1.py,318,_exchange,standard,fnv1a64-972e497d051ed856
+FloodWarp,local_fv1.py,377,_finish,single,fnv1a64-c6cff8163f8a3ef5
+FloodWarp,local_fv2.py,136,_propose,checked_parallel,fnv1a64-6e59cc3929af2035
+FloodWarp,local_fv2.py,182,_start,checked_parallel,fnv1a64-eb154285287d37cd
+FloodWarp,local_fv2.py,308,_reconstruct_cached,standard,fnv1a64-5a6e5fcc4b90fb80
+FloodWarp,local_fv2.py,341,_reconstruct,checked_parallel,fnv1a64-fe8a2b810d1caf29
+FloodWarp,local_fv2.py,450,_riemann,checked_parallel,fnv1a64-d6f7e01e8df88263
+FloodWarp,local_fv2.py,473,_check,single,fnv1a64-afd9c9d49c65f64a
+FloodWarp,local_fv2.py,493,_accept,checked_parallel,fnv1a64-396ab37bafdceb5a
+FloodWarp,local_fv2.py,519,_advance,checked_parallel,fnv1a64-48e447f7efd672c6
+FloodWarp,local_fv2.py,604,_next_compact,single,fnv1a64-ff56aed1c02adcd0
+FloodWarp,local_inertial_derivatives.py,23,forcing,standard,fnv1a64-a514422d9428ebc4
+FloodWarp,local_inertial_derivatives.py,52,factors,standard,fnv1a64-52d462991e52b786
+FloodWarp,local_inertial_derivatives.py,82,exchange,standard,fnv1a64-ec0856f7281e01cf
+FloodWarp,local_inertial_derivatives.py,137,physical_openings,standard,fnv1a64-4315529576627f34
+FloodWarp,local_inertial_kernels.py,47,set_uniform_field_kernel,standard,fnv1a64-3565a0cba4a9794c
+FloodWarp,local_inertial_kernels.py,56,set_scaled_rainfall_kernel,standard,fnv1a64-c95cab77fc73e10a
+FloodWarp,local_inertial_kernels.py,66,max_active_depth_kernel,standard,fnv1a64-fc619a51f6ac037f
+FloodWarp,local_inertial_kernels.py,76,predict_depth_for_cfl_kernel,standard,fnv1a64-7bc3ba6c5093e5fc
+FloodWarp,local_inertial_kernels.py,99,calc_cfl_dt_x_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,192,calc_cfl_dt_y_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,286,store_cfl_timestep_control_kernel,single,fnv1a64-52818d3a98136aea
+FloodWarp,local_inertial_kernels.py,324,calc_conditioned_cfl_dt_x_kernel,standard,fnv1a64-7c5d653e878023b3
+FloodWarp,local_inertial_kernels.py,378,calc_conditioned_cfl_dt_y_kernel,standard,fnv1a64-25af8842b1ea188e
+FloodWarp,local_inertial_kernels.py,648,update_qx_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,871,update_qy_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,907,update_momentum_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,1238,update_conditioned_qx_kernel,standard,fnv1a64-8c9e147af50dee16
+FloodWarp,local_inertial_kernels.py,1270,update_conditioned_qy_kernel,standard,fnv1a64-f50a50031283fac1
+FloodWarp,local_inertial_kernels.py,1302,update_conditioned_momentum_kernel,standard,fnv1a64-17ec10d1c8d55ad3
+FloodWarp,local_inertial_kernels.py,1344,calc_outflow_limiter_kernel,standard,fnv1a64-0d0cc6ec230034e2
+FloodWarp,local_inertial_kernels.py,1382,apply_limiter_qx_kernel,standard,fnv1a64-17b6561c596d4f1a
+FloodWarp,local_inertial_kernels.py,1414,apply_limiter_qy_kernel,standard,fnv1a64-da4c3a089bcce97e
+FloodWarp,local_inertial_kernels.py,1442,apply_outflow_limiter_kernel,checked_parallel,fnv1a64-6b35fbbeff27efae
+FloodWarp,local_inertial_kernels.py,1747,accumulate_free_outlet_trace_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,1971,continuity_update_kernel,checked_parallel,fnv1a64-39a3b543ffd3b26d
+FloodWarp,local_inertial_kernels.py,2011,continuity_update_and_check_kernel,checked_parallel,fnv1a64-8a98e317120b1aef
+FloodWarp,local_inertial_kernels.py,2075,apply_sources_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,2134,apply_sources_committed_flux_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,2596,accumulate_mass_kernel,single,fnv1a64-cd54ceb70ce7baa6
+FloodWarp,local_inertial_kernels.py,2615,check_negative_depth_kernel,standard,fnv1a64-ae8e86b9c177d3d9
+FloodWarp,local_inertial_kernels.py,2632,check_negative_depth_and_max_kernel,standard,fnv1a64-efd89d01da25aae1
+FloodWarp,local_inertial_kernels.py,2659,sum_array_kernel,standard,fnv1a64-011925259fb4fcbb
+FloodWarp,local_inertial_kernels.py,2817,device_loop_timestep_cap_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,2841,device_loop_prepare_forcing_kernel,checked_parallel,fnv1a64-6047c74e7cbc0f23
+FloodWarp,local_inertial_kernels.py,2871,device_loop_predict_depth_kernel,standard,fnv1a64-57c40bb69647ce89
+FloodWarp,local_inertial_kernels.py,2895,device_loop_max_depth_kernel,standard,fnv1a64-2a68a9cc4298ef93
+FloodWarp,local_inertial_kernels.py,2907,device_loop_max_depth_partial_kernel,standard,fnv1a64-acb9202dbc34c9c1
+FloodWarp,local_inertial_kernels.py,2938,device_loop_max_depth_finalize_kernel,standard,fnv1a64-e2720fa152a4077f
+FloodWarp,local_inertial_kernels.py,3100,device_loop_timestep_finalize_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3132,device_loop_stage_fill_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3152,device_loop_conditioned_stage_fill_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3180,device_loop_apply_sources_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3249,device_loop_update_momentum_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3293,device_loop_update_conditioned_qx_kernel,standard,fnv1a64-6709c7ac8ea2772c
+FloodWarp,local_inertial_kernels.py,3334,device_loop_update_conditioned_qy_kernel,standard,fnv1a64-9f0d36a3540a2ee7
+FloodWarp,local_inertial_kernels.py,3369,device_loop_apply_outflow_limiter_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3417,device_loop_continuity_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3468,device_loop_continuity_checkpoint_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3625,lts_finalize_schedule_control_kernel,checked_parallel,fnv1a64-baee35a573424771
+FloodWarp,local_inertial_kernels.py,3634,lts_predict_depth_kernel,standard,fnv1a64-5b7529900a674478
+FloodWarp,local_inertial_kernels.py,3660,lts_conditioned_face_dt_x_kernel,standard,fnv1a64-977e82ad7545d17b
+FloodWarp,local_inertial_kernels.py,3713,lts_conditioned_face_dt_y_kernel,standard,fnv1a64-bbea92069cfa0c40
+FloodWarp,local_inertial_kernels.py,3766,lts_face_dt_x_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3853,lts_face_dt_y_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,3940,lts_cell_level_kernel,standard,fnv1a64-865f2125e3dbc7f8
+FloodWarp,local_inertial_kernels.py,3965,lts_classify_cell_levels_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4165,lts_wet_level_guard_kernel,standard,fnv1a64-d9f32dd084abd08a
+FloodWarp,local_inertial_kernels.py,4192,lts_smooth_cell_levels_kernel,standard,fnv1a64-04f09588d3a366a3
+FloodWarp,local_inertial_kernels.py,4217,lts_face_levels_x_kernel,standard,fnv1a64-d6ab8c3497a0eb56
+FloodWarp,local_inertial_kernels.py,4248,lts_face_levels_y_kernel,standard,fnv1a64-d688149c147cb97f
+FloodWarp,local_inertial_kernels.py,4279,lts_limiter_level_kernel,standard,fnv1a64-58cfb126873665f1
+FloodWarp,local_inertial_kernels.py,4308,lts_count_cell_levels_kernel,checked_parallel,fnv1a64-17b74386c7e8f970
+FloodWarp,local_inertial_kernels.py,4320,lts_count_face_levels_kernel,checked_parallel,fnv1a64-0b654b3598a98575
+FloodWarp,local_inertial_kernels.py,4332,lts_prepare_level_offsets_kernel,checked_parallel,fnv1a64-2886a8913dcbab4a
+FloodWarp,local_inertial_kernels.py,4362,lts_schedule_snapshot_kernel,standard,fnv1a64-837f0ca758c17eea
+FloodWarp,local_inertial_kernels.py,4381,lts_compact_cell_levels_kernel,checked_parallel,fnv1a64-81a548cb55315b03
+FloodWarp,local_inertial_kernels.py,4394,lts_compact_face_levels_kernel,checked_parallel,fnv1a64-f2b99d450a902a32
+FloodWarp,local_inertial_kernels.py,4440,lts_apply_sources_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4594,lts_update_conditioned_qx_indexed_kernel,checked_parallel,fnv1a64-acbb08ec6ecd02d1
+FloodWarp,local_inertial_kernels.py,4629,lts_update_conditioned_qy_indexed_kernel,checked_parallel,fnv1a64-6a2582535b7b9f31
+FloodWarp,local_inertial_kernels.py,4664,lts_update_qx_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4698,lts_update_qy_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4742,lts_limit_outflow_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4805,lts_commit_qx_volume_indexed_kernel,checked_parallel,fnv1a64-7d11168497979423
+FloodWarp,local_inertial_kernels.py,4862,lts_commit_qy_volume_indexed_kernel,checked_parallel,fnv1a64-fa1f7873adcd31e9
+FloodWarp,local_inertial_kernels.py,4945,lts_continuity_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,4980,lts_graph_init_kernel,checked_parallel,fnv1a64-852df436181a986c
+FloodWarp,local_inertial_kernels.py,4996,lts_graph_apply_sources_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5147,lts_graph_update_conditioned_qx_indexed_kernel,checked_parallel,fnv1a64-e5173c0675899ebc
+FloodWarp,local_inertial_kernels.py,5187,lts_graph_update_conditioned_qy_indexed_kernel,checked_parallel,fnv1a64-56420b2a318e6981
+FloodWarp,local_inertial_kernels.py,5227,lts_graph_update_qx_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5266,lts_graph_update_qy_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5305,lts_graph_accept_qx_indexed_kernel,checked_parallel,fnv1a64-19b739fe6ce09c7c
+FloodWarp,local_inertial_kernels.py,5322,lts_graph_accept_qy_indexed_kernel,checked_parallel,fnv1a64-2f0c626b05cfdc65
+FloodWarp,local_inertial_kernels.py,5339,lts_limit_held_outflow_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5394,lts_transport_qx_indexed_kernel,checked_parallel,fnv1a64-d15a8893bfddfe9a
+FloodWarp,local_inertial_kernels.py,5448,lts_transport_qy_indexed_kernel,checked_parallel,fnv1a64-0d0816b441582298
+FloodWarp,local_inertial_kernels.py,5502,lts_graph_continuity_indexed_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5536,lts_graph_advance_tick_kernel,checked_parallel,fnv1a64-ce41027128fe6e9a
+FloodWarp,local_inertial_kernels.py,5546,accumulate_face_volume_qx_kernel,checked_parallel,fnv1a64-a2311e298b2a5333
+FloodWarp,local_inertial_kernels.py,5568,accumulate_face_volume_qy_kernel,checked_parallel,fnv1a64-a95bde63945153ca
+FloodWarp,local_inertial_kernels.py,5590,device_loop_accumulate_face_volume_qx_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5614,device_loop_accumulate_face_volume_qy_kernel,unsupported,
+FloodWarp,local_inertial_kernels.py,5638,reduce_hydraulic_diagnostic_state_kernel,standard,fnv1a64-7b54d240d3f36c2d
+FloodWarp,local_inertial_kernels.py,5672,accumulate_max_active_depth_kernel,standard,fnv1a64-a5212fbc7a6d8aac
+FloodWarp,local_inertial_kernels.py,5684,device_loop_graph_condition_kernel,single,fnv1a64-41c1fe645eb2064c
+FloodWarp,local_inertial_kernels.py,5697,weight_source_depth,standard,fnv1a64-8451deaa92af9165
+FloodWarp,local_pressure.py,18,_propose,checked_parallel,fnv1a64-faf61373b3fa9090
+FloodWarp,local_pressure.py,129,_faces,checked_parallel,fnv1a64-6fc8acc6ec2512b2
+FloodWarp,local_pressure.py,181,_system,standard,fnv1a64-e8daad70e795203c
+FloodWarp,local_pressure.py,213,_residual,checked_parallel,fnv1a64-631f2598333f1281
+FloodWarp,local_pressure.py,225,_validate,single,fnv1a64-fc928f29cd4f6e19
+FloodWarp,local_pressure.py,238,_correct,checked_parallel,fnv1a64-4231b6dc70950f57
+FloodWarp,local_sediment.py,13,_endpoint_shear,unsupported,
+FloodWarp,local_sediment.py,33,_prepare,standard,fnv1a64-e918729907b3b247
+FloodWarp,local_sediment.py,47,_divide,standard,fnv1a64-f154db36e3296db4
+FloodWarp,local_sediment.py,56,_recover,standard,fnv1a64-03649f5886dc73c4
+FloodWarp,local_sediment.py,63,_sum_mass,checked_parallel,fnv1a64-cdf70bb3af65cfa3
+FloodWarp,local_subcycling.py,33,_interface_limit,checked_parallel,fnv1a64-177889c9e8909da5
+FloodWarp,local_subcycling.py,59,_transaction,checked_parallel,fnv1a64-c5fe36b7140c62d4
+FloodWarp,local_subcycling.py,78,_clear,standard,fnv1a64-dea835fe3fe1aadd
+FloodWarp,local_subcycling.py,86,_reserve,standard,fnv1a64-018b846fe1500804
+FloodWarp,local_subcycling.py,107,_limit,checked_parallel,fnv1a64-95250d1dfcbe96b4
+FloodWarp,local_subcycling.py,131,_accumulate,checked_parallel,fnv1a64-4e5bd57b573aba3e
+FloodWarp,local_subcycling.py,141,_mean,checked_parallel,fnv1a64-79946135d000269a
+FloodWarp,local_subcycling.py,151,_start_clock,single,fnv1a64-05cef22a41efd298
+FloodWarp,local_subcycling.py,163,_next,single,fnv1a64-d6b811e2fb706b5e
+FloodWarp,nz/hydraulic_engine.py,18,accepted_face_diagnostics,standard,fnv1a64-f76e4c42be4a352e
+FloodWarp,sparse_fv1_kernels.py,36,mark_tiles,checked_parallel,fnv1a64-1c267e751c5b48bc
+FloodWarp,sparse_fv1_kernels.py,45,sources_and_activity,checked_parallel,fnv1a64-6039b967cfe9212a
+FloodWarp,sparse_fv1_kernels.py,60,compact_tiles,standard,fnv1a64-4855f3b03fca04f4
+FloodWarp,sparse_fv1_kernels.py,106,clear_previous,checked_parallel,fnv1a64-cbffa3548e6ee687
+FloodWarp,sparse_fv1_kernels.py,131,clear_released,checked_parallel,fnv1a64-324b681a3e4c11d0
+FloodWarp,sparse_fv1_kernels.py,162,sparse_faces,checked_parallel,fnv1a64-24ef62a62d7dff23
+FloodWarp,sparse_fv1_kernels.py,188,sparse_draining,checked_parallel,fnv1a64-0585b794264b32f6
+FloodWarp,sparse_fv1_kernels.py,201,sparse_limit_faces,checked_parallel,fnv1a64-f035ddad3e69f73f
+FloodWarp,sparse_fv1_kernels.py,224,sparse_update,checked_parallel,fnv1a64-ab65a1a8fcf7caa1
+FloodWarp,stage_forcing.py,50,forecast,checked_parallel,fnv1a64-afbc9a186b8f44c1
+FloodWarp,stage_forcing.py,61,limit_faces,unsupported,
+FloodWarp,stage_forcing.py,106,limit_connections,standard,fnv1a64-74a1aba749667562
+FloodWarp,static_fv1_kernels.py,9,restrict_sources,checked_parallel,fnv1a64-c1b4c9b402fb9b67
+FloodWarp,static_fv1_kernels.py,18,project_leaves,standard,fnv1a64-c01980f24298d773
+FloodWarp,static_fv1_kernels.py,69,subfaces,checked_parallel,fnv1a64-30892c47c17c48c2
+FloodWarp,static_fv1_kernels.py,82,collect_outflows,checked_parallel,fnv1a64-74dbf99ca4fbfe57
+FloodWarp,static_fv1_kernels.py,97,donor_budgets,standard,fnv1a64-496f78b0f23efb48
+FloodWarp,static_fv1_kernels.py,109,accept_subfaces,checked_parallel,fnv1a64-d106072dfccf084d
+FloodWarp,static_fv1_kernels.py,154,update_leaves,standard,fnv1a64-8d9945d7f17a5602
+FloodWarp,structure_kernels.py,16,snapshot_structure_endpoints,unsupported,
+FloodWarp,structure_kernels.py,122,calculate_structure_requests,checked_parallel,fnv1a64-734e81d7273b87e7
+FloodWarp,structure_kernels.py,165,apply_structure_requests,checked_parallel,fnv1a64-6c9058ce32c433d1
+FloodWarp,subgrid_kernels.py,81,subgrid_stage_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,99,subgrid_derived_state_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,471,subgrid_update_qx_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,502,subgrid_update_qy_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,533,subgrid_update_momentum_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,592,subgrid_calc_cfl_dt_x_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,650,subgrid_calc_cfl_dt_y_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,707,subgrid_lts_face_dt_x_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,767,subgrid_lts_face_dt_y_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,827,lts_update_subgrid_qx_indexed_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,863,lts_update_subgrid_qy_indexed_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,899,lts_graph_update_subgrid_qx_indexed_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,940,lts_graph_update_subgrid_qy_indexed_kernel,unsupported,
+FloodWarp,subgrid_kernels.py,981,device_loop_subgrid_update_momentum_kernel,unsupported,
+FloodWarp,transport_adjoint.py,54,_levels,standard,fnv1a64-a518be2450f34bfa
+FloodWarp,transport_adjoint.py,60,_inflow,standard,fnv1a64-b42e8dcdf063bca9
+FloodWarp,transport_adjoint.py,83,_cell_receipt,unsupported,
+FloodWarp,transport_adjoint.py,139,_face_receipt,standard,fnv1a64-f4a84d4e2eb71af1
+FloodWarp,transport_adjoint.py,154,_add,standard,fnv1a64-9632f55d8091a9da
+FloodWarp,transport_device.py,18,_depth,standard,fnv1a64-3ddc5b958a9f0ca0
+FloodWarp,transport_device.py,24,_volume,standard,fnv1a64-6cb11b216c804b9a
+FloodWarp,transport_device.py,36,_sources,standard,fnv1a64-634d4731a994d434
+FloodWarp,transport_device.py,48,_reversal,standard,fnv1a64-45c940728429faf9
+SHANZ,coupling/aquifer_budget.py,9,accumulate,standard,fnv1a64-ea22d077fb201cbf
+SHANZ,coupling/fv1_native.py,133,collect_top_exchange,standard,fnv1a64-93510d0321f4c616
+SHANZ,coupling/local_device.py,69,_finish,unsupported,
+SHANZ,coupling/local_device.py,215,_surface,unsupported,
+SHANZ,coupling/local_device.py,252,_soil,unsupported,
+SHANZ,coupling/local_device.py,273,_mixture,standard,fnv1a64-9018dc11d8ebfcc5
+SHANZ,coupling/local_device.py,282,_filter,unsupported,
+SHANZ,coupling/local_inertial_lead_in.py,11,collect_sources,standard,fnv1a64-e62f2e59306f873a
+SHANZ,coupling/local_inertial_lead_in.py,28,unpack_water,standard,fnv1a64-f8969ac26b069155
+SHANZ,coupling/local_inertial_lead_in.py,34,unpack_face,standard,fnv1a64-52a4dc1107a78625
+SHANZ,coupling/local_inertial_lead_in.py,40,pack_face,standard,fnv1a64-8bea66b1325245bf
+SHANZ,coupling/local_inertial_lead_in.py,49,pack_cells,standard,fnv1a64-b7cf1f9f37a0680d
+SHANZ,coupling/multiresolution/coastal_audit.py,7,gather_selected,standard,fnv1a64-f0c23645b0dd3329
+SHANZ,coupling/multiresolution/device_acceptance.py,30,contact_exchange_partials,checked_parallel,fnv1a64-167c930849d38383
+SHANZ,coupling/multiresolution/device_acceptance.py,114,summarize_exchange,checked_parallel,fnv1a64-0d3494d628e33ca2
+SHANZ,coupling/multiresolution/device_acceptance.py,144,finish_exchange,checked_parallel,fnv1a64-4451c47745e6e7e4
+SHANZ,coupling/multiresolution/device_acceptance.py,186,commit_exchange,standard,fnv1a64-54432e5bf9a7e371
+SHANZ,coupling/multiresolution/device_supply.py,72,begin_supply,standard,fnv1a64-391f4f7bb79e50b8
+SHANZ,coupling/multiresolution/device_supply.py,82,relax_exchange,standard,fnv1a64-c34df14d9c47e50f
+SHANZ,coupling/multiresolution/device_supply.py,92,routed_contact_supply,standard,fnv1a64-3433abb4d08e2209
+SHANZ,coupling/multiresolution/device_supply.py,158,stage_mixed_surface_sources,standard,fnv1a64-92d098eafe5de8b8
+SHANZ,coupling/multiresolution/direct_surface.py,35,tangent_slopes,standard,fnv1a64-a0db943b4678a5e0
+SHANZ,coupling/multiresolution/direct_surface.py,167,balance,standard,fnv1a64-e7f361c921f833dc
+SHANZ,coupling/multiresolution/direct_surface.py,249,scale_stationary_slope,standard,fnv1a64-2f234691d9a33f13
+SHANZ,coupling/multiresolution/stationary_operator_probe.py,36,partition_sources,unsupported,
+SHANZ,coupling/multiresolution/stationary_surface_adjoint.py,12,ponded_balance,standard,fnv1a64-414f6d8129ebffa8
+SHANZ,coupling/multiresolution/stationary_wetting.py,22,exposed_faces,standard,fnv1a64-a4c71c26d08ee803
+SHANZ,coupling/multiresolution/stationary_wetting.py,54,route_level,checked_parallel,fnv1a64-55ca67648b5b6c36
+SHANZ,coupling/well_sources.py,12,_screen_supply,standard,fnv1a64-e32d23d2ed327df8
+SHANZ,coupling/well_sources.py,26,_add_sinks,standard,fnv1a64-d2283d7feee78d71
+SHANZ,coupling/well_sources.py,35,_track_pressure,standard,fnv1a64-9faf65853db3204d
+Personal DarcyWarp,_heat.py,109,_assemble,unsupported,
+Personal DarcyWarp,_heat.py,184,_operator,unsupported,
+Personal DarcyWarp,_heat.py,208,_jacobi,standard,fnv1a64-c79e622362508823
+Personal DarcyWarp,_heat.py,263,_budget,unsupported,
+Personal DarcyWarp,_heat.py,283,_side_data,standard,fnv1a64-b0905f631155364d
+Personal DarcyWarp,_heat_geometry.py,11,_bulk,standard,fnv1a64-9c6d73158e9f2a82
+Personal DarcyWarp,_heat_geometry.py,36,_harmonic,checked_parallel,fnv1a64-cd56fe87b712fcfe
+Personal DarcyWarp,_heat_krylov.py,34,_start,single,fnv1a64-61ac8483bd254584
+Personal DarcyWarp,_heat_krylov.py,54,_normalise,standard,fnv1a64-e25806912d3916d6
+Personal DarcyWarp,_heat_krylov.py,80,_dots,unsupported,
+Personal DarcyWarp,_heat_krylov.py,105,_reduce,unsupported,
+Personal DarcyWarp,_heat_krylov.py,120,_project,unsupported,
+Personal DarcyWarp,_heat_krylov.py,156,_rotate,single,fnv1a64-ef7beeb3f80801da
+Personal DarcyWarp,_heat_krylov.py,197,_backsolve,single,fnv1a64-1647fb2aaf98cad9
+Personal DarcyWarp,_heat_krylov.py,208,_combine,standard,fnv1a64-42b3358d3ebdcf07
+Personal DarcyWarp,_heat_krylov.py,219,_finish,single,fnv1a64-ba0b98c95f2c77b5
+Personal DarcyWarp,_heat_tvd.py,35,_strongest_inflow,standard,fnv1a64-8e03a7b828b46945
+Personal DarcyWarp,_heat_tvd.py,85,_linearize,standard,fnv1a64-187de49f26b37d29
+Personal DarcyWarp,_heat_tvd.py,139,_defect,standard,fnv1a64-d7c4826b745fbf80
+Personal DarcyWarp,_heat_tvd.py,157,_add_jacobian,standard,fnv1a64-2a6ef0a638915724
+Personal DarcyWarp,_heat_tvd.py,191,_correct,standard,fnv1a64-180b2d96fc2f379b
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,24,_fill_f32,standard,fnv1a64-bada963fbea36267
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,29,_fill_f64,standard,fnv1a64-dc72b669a78057f4
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,34,_copy_f32,standard,fnv1a64-c99dbc9ca168054e
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,41,_copy_f64,standard,fnv1a64-3a98862fc84896cf
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,48,_scale_f32,standard,fnv1a64-20cf4687f668d322
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,54,_scale_f64,standard,fnv1a64-c158acbb1edbe2e3
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,60,_axpy_f32,standard,fnv1a64-51c02c51f5dc8a59
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,70,_axpy_f64,standard,fnv1a64-cc561289cfb9aa81
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,80,_linear_combination_f32,standard,fnv1a64-eb72f621fadc3afd
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,92,_linear_combination_f64,standard,fnv1a64-96530915879ff36f
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,104,_multiply_f32,standard,fnv1a64-728483d19e4e52db
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,114,_multiply_f64,standard,fnv1a64-520a656919c1a8db
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,124,_masked_axpy_f32,standard,fnv1a64-a6f80f991f6de199
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,136,_masked_axpy_f64,standard,fnv1a64-84fd0296e0d2ac79
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,148,_weighted_dot_partial_f32_f32,standard,fnv1a64-e156d0bde1091d16
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,167,_weighted_dot_partial_f32_f64,standard,fnv1a64-b0979c79ca7f3088
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,188,_weighted_dot_partial_f64,standard,fnv1a64-3a780587ff39bcac
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,207,_sum_partial_f32,standard,fnv1a64-c71abe116daaa10f
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,222,_sum_partial_f64,standard,fnv1a64-bd2448bae592c00d
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,237,_sqrt_scalar_f32,single,fnv1a64-17bd364e14bb9eab
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,245,_sqrt_scalar_f64,single,fnv1a64-b7c30faa8a16812d
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,253,_all_finite_f32,single,fnv1a64-14c91dbc5dcd3b93
+Personal DarcyWarp,_transport_core/backend/warp_vector.py,266,_all_finite_f64,single,fnv1a64-ab1f775d7912bb03
+Personal DarcyWarp,_transport_core/channel_particles/warp_backend.py,45,_advance,unsupported,
+Personal DarcyWarp,_transport_core/channel_particles/warp_backend.py,227,_statistics,unsupported,
+Personal DarcyWarp,_transport_core/particles/warp_backend.py,166,_count_particles,unsupported,
+Personal DarcyWarp,_transport_core/particles/warp_backend.py,178,_remap_particle_geometry,standard,fnv1a64-83c910ddfe05cce5
+Personal DarcyWarp,_transport_core/particles/warp_backend.py,238,_advance_particles,unsupported,
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,87,_remobilise,standard,fnv1a64-bbf578d49c019ba4
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,117,_advect,unsupported,
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,501,_diffuse,unsupported,
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,659,_physical_positions,standard,fnv1a64-2d34ea2d81ff2425
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,686,_mass_partials,standard,fnv1a64-01b5b80a29846486
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,714,_integer_partials,standard,fnv1a64-d3d33c49664fb673
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,741,_reduce_masses,standard,fnv1a64-04954cc13c941269
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,758,_reduce_integers,standard,fnv1a64-f0c3cd7c7579dbd1
+Personal DarcyWarp,_transport_core/random_walk/warp_backend.py,771,_copy_summary,standard,fnv1a64-0844281b85e53aa2
+Personal DarcyWarp,_transport_core/transport/adjoint.py,22,_concentration,standard,fnv1a64-ec56db24a87a5561
+Personal DarcyWarp,_transport_core/transport/adjoint.py,70,_flux,standard,fnv1a64-6548efbc2532057d
+Personal DarcyWarp,_transport_core/transport/adjoint.py,105,_factors,standard,fnv1a64-c54f2f091feff902
+Personal DarcyWarp,_transport_core/transport/adjoint.py,136,_scaled,standard,fnv1a64-58cf98e655f0b54d
+Personal DarcyWarp,_transport_core/transport/adjoint.py,154,_euler,standard,fnv1a64-cc8682ed99efa4ad
+Personal DarcyWarp,_transport_core/transport/adjoint.py,175,_blend,standard,fnv1a64-9fa103821562c482
+Personal DarcyWarp,_transport_core/transport/adjoint.py,182,_residual,standard,fnv1a64-bca11ea218c2618e
+Personal DarcyWarp,_transport_core/transport/adjoint.py,439,_interpolate,standard,fnv1a64-aa023fea8c176d34
+Personal DarcyWarp,_transport_core/transport/implicit_adjoint.py,17,_forcing,standard,fnv1a64-3738030692a66142
+Personal DarcyWarp,_transport_core/transport/implicit_adjoint.py,36,_inventory,standard,fnv1a64-6093cdfb90989fb0
+Personal DarcyWarp,_transport_core/transport/packed_cpu.py,28,_vcycle,single,fnv1a64-d7cf56bf959c4707
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,48,_slopes,standard,fnv1a64-5a6cd39dcbfb89c0
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,80,_face_flux,standard,fnv1a64-6173c178a70dc497
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,121,_donor_factors,standard,fnv1a64-f354b475348a63a6
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,153,_scale_faces,standard,fnv1a64-a5139e07b293bab2
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,175,_euler_update,standard,fnv1a64-b33b2d1f9690802a
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,201,_blend,standard,fnv1a64-c8fafb13f8d606e4
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,213,_reset_statistics,standard,fnv1a64-7470eafacbb6df6f
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,224,_cell_budget,standard,fnv1a64-ed3a781d993d693e
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,269,_boundary_budget,standard,fnv1a64-0542c6825b03b417
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,316,_state_statistics,standard,fnv1a64-7778d5f4dff3a742
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,353,_reduce_statistics,standard,fnv1a64-f588a6a5050cc617
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,382,_copy_statistics,standard,fnv1a64-e6b47c2a474f7913
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,390,_implicit_rhs,standard,fnv1a64-574c8f858b6d19f4
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,414,_implicit_action,standard,fnv1a64-256fedd94b285ecc
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,439,_precondition,standard,fnv1a64-e11c25f236d279ca
+Personal DarcyWarp,_transport_core/transport/warp_backend.py,458,_sample,standard,fnv1a64-9005b78e828ec64c
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,39,_csr_action,standard,fnv1a64-265003847b2fab62
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,59,_diagonal_precondition,standard,fnv1a64-e701f4201a6221e6
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,75,_coupled_rhs,standard,fnv1a64-2b496bd95ac83e1e
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,101,_integrated_face_flux,standard,fnv1a64-d7ae311c4a586030
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,122,_coupled_inventory,standard,fnv1a64-62124fca55fb1470
+Personal DarcyWarp,_transport_core/transport/warp_coupled.py,159,_exchange_statistics,standard,fnv1a64-06396f2cc6716ba7
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,37,_mass_donor_factors,standard,fnv1a64-8dc96088a2ddd2ce
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,66,_mass_euler_update,standard,fnv1a64-ef4cded977b9dd96
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,93,_concentration_from_mass,standard,fnv1a64-1f5dc6f8cb0e23a8
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,107,_mass_blend,standard,fnv1a64-a41ba9fd08a831c4
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,119,_transient_rhs,standard,fnv1a64-e2deb79e31409de2
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,141,_transient_action,standard,fnv1a64-8a0d8124631cb6c2
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,170,_transient_precondition,standard,fnv1a64-418d49931b7c02bc
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,191,_implicit_inventory,standard,fnv1a64-59ab61ead6f5f280
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,221,_reset_transient_statistics,standard,fnv1a64-34677829ccae06c7
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,232,_transient_statistics,standard,fnv1a64-eb4034239aedacb0
+Personal DarcyWarp,_transport_core/transport/warp_transient.py,295,_reduce_transient_statistics,standard,fnv1a64-431ed091b3bab64c
+Personal DarcyWarp,kernels_3d.py,33,zero_scalar_kernel,standard,fnv1a64-fd4f463e5f108a16
+Personal DarcyWarp,kernels_3d.py,46,apply_A_7point_kernel,standard,fnv1a64-4542203da1b4b805
+Personal DarcyWarp,kernels_3d.py,132,vertical_line_relaxation_7point_kernel,standard,fnv1a64-62b23945987ecfa7
+Personal DarcyWarp,kernels_3d.py,309,jacobi_applyA_fused_7point_kernel,standard,fnv1a64-36c30e9acc49262b
+Personal DarcyWarp,kernels_3d.py,403,compute_residual_7point_kernel,standard,fnv1a64-2ecd185994330a28
+Personal DarcyWarp,kernels_3d.py,492,copy_field_3d_kernel,standard,fnv1a64-b23fd8bb243b1636
+Personal DarcyWarp,kernels_3d.py,506,dh_change_reduce_3d_kernel,standard,fnv1a64-684365349f63f375
+Personal DarcyWarp,kernels_3d.py,535,add_correction_3d_kernel,standard,fnv1a64-9fb97a94b34f2ba4
+Personal DarcyWarp,kernels_3d.py,558,restrict_blockavg_axes_3d_kernel,standard,fnv1a64-46a6c775a0eac2eb
+Personal DarcyWarp,kernels_3d.py,603,prolong_bilinear_axes_3d_kernel,standard,fnv1a64-24fe10f249ad79b0
+Personal DarcyWarp,kernels_3d.py,648,restrict_blockavg_3d_kernel,standard,fnv1a64-2100412ea0e6275d
+Personal DarcyWarp,kernels_3d.py,694,prolong_trilinear_any_3d_kernel,standard,fnv1a64-19842a1866e200e4
+Personal DarcyWarp,kernels_3d.py,762,restrict_blockavg_xy_3d_kernel,standard,fnv1a64-126ea98f9fcd42b3
+Personal DarcyWarp,kernels_3d.py,804,prolong_bilinear_xy_3d_kernel,standard,fnv1a64-b119de70aa4e6703
+Personal DarcyWarp,kernels_3d.py,856,dot_active_3d_kernel,standard,fnv1a64-2443c554850e0b3a
+Personal DarcyWarp,kernels_3d.py,875,axpy_active_scalar_3d_kernel,standard,fnv1a64-b4c0b9da03db6e0d
+Personal DarcyWarp,kernels_3d.py,894,apply_A_and_pAp_7point_kernel,standard,fnv1a64-a701d378f3a51d8e
+Personal DarcyWarp,kernels_3d.py,981,build_diag_preconditioner_7point_kernel,standard,fnv1a64-bc0856b46c4d5357
+Personal DarcyWarp,kernels_3d.py,1042,compute_head_residual_7point_kernel,standard,fnv1a64-e1b9b14e72672afc
+Personal DarcyWarp,nonlinear/kernels.py,66,accepted_riv_flux_kernel,standard,fnv1a64-288220d698bd32cb
+Personal DarcyWarp,nonlinear/kernels.py,83,nl_flow_transmissivity_kernel,standard,fnv1a64-b3c02232ffd5a422
+Personal DarcyWarp,nonlinear/kernels.py,133,nl_exact_storage_kernel,standard,fnv1a64-7b7b6b308e3dfd80
+Personal DarcyWarp,nonlinear/kernels.py,211,nl_residual_kernel,checked_parallel,fnv1a64-775418ca7034b324
+Personal DarcyWarp,nonlinear/kernels.py,511,nl_picard_freeze_kernel,standard,fnv1a64-ea1d608101b57bc2
+Personal DarcyWarp,nonlinear/kernels.py,595,nl_jacobian_vector_kernel,standard,fnv1a64-e33aca88ad118e33
+Personal DarcyWarp,nonlinear/kernels.py,824,add_stream_diagonal,standard,fnv1a64-2966c3dda564521f
+Personal DarcyWarp,nonlinear/kernels.py,831,stream_heads_fp64,standard,fnv1a64-5633b68d4ca2d665
+Personal DarcyWarp,nonlinear/kernels.py,838,stream_groundwater_budget,checked_parallel,fnv1a64-e3f9606c69f0287f
+Personal DarcyWarp,physics/lak.py,93,route,checked_parallel,fnv1a64-7d7fb3d4f826daf9
+Personal DarcyWarp,physics/sfr2_eight_point.py,21,_channel_perimeters,checked_parallel,fnv1a64-fefd6fa569c7eb9e
+Personal DarcyWarp,physics/sfr2_eight_point.py,85,_allocate_infiltration,checked_parallel,fnv1a64-c3ba8c9652e478cb
+Personal DarcyWarp,physics/sfr2_routing.py,203,check_connection,standard,fnv1a64-8e3fcf9b6b08706f
+Personal DarcyWarp,physics/sfr2_routing.py,399,initialise_channel,checked_parallel,fnv1a64-143236027120c02f
+Personal DarcyWarp,physics/sfr2_routing.py,411,route_lakes,checked_parallel,fnv1a64-60dccb016760e280
+Personal DarcyWarp,physics/sfr2_routing.py,432,_make_router.route_segments,unsupported,
+Personal DarcyWarp,physics/sfr2_routing.py,535,infiltrate,checked_parallel,fnv1a64-fc115d650489a544
+Personal DarcyWarp,physics/sfr2_routing.py,579,advance,unsupported,
+Personal DarcyWarp,physics/sfr2_routing.py,625,combine,standard,fnv1a64-415ca70eabb0c87b
+Personal DarcyWarp,physics/sfr2_routing.py,646,local_exchange,standard,fnv1a64-96fa1684539a9f78
+Personal DarcyWarp,physics/sfr2_wave_routing.py,422,_route_columns,checked_parallel,fnv1a64-81c4dddce9585b76
+Personal DarcyWarp,physics/sfr2_waves.py,45,_initialize_trailing,checked_parallel,fnv1a64-5b1bd55b086286bf
+Personal DarcyWarp,physics/sfr_kernels.py,407,_advance_channel,standard,fnv1a64-501116dfce13eb23
+Personal DarcyWarp,physics/sfr_kernels.py,835,_steady_group,checked_parallel,fnv1a64-9fa32e87fa4019a0
+Personal DarcyWarp,physics/sfr_kernels.py,889,_rectangular_levels,unsupported,
+Personal DarcyWarp,physics/sfr_kernels.py,919,_gather_heads,standard,fnv1a64-8d78897bbef9b29d
+Personal DarcyWarp,physics/sfr_kernels.py,935,_save_outer_state,standard,fnv1a64-7f5a9d1970b3c15f
+Personal DarcyWarp,physics/sfr_kernels.py,943,_outer_changes,standard,fnv1a64-24df0c5e0774c11d
+Personal DarcyWarp,physics/sfr_kernels.py,970,compare_reach_heads,standard,fnv1a64-af9a3546b0aefc12
+Personal DarcyWarp,physics/sfr_kernels.py,987,_audit_connections,checked_parallel,fnv1a64-dbc59dfa39c21a79
+Personal DarcyWarp,physics/sfr_kernels.py,1017,_audit_reaches,checked_parallel,fnv1a64-31afffd6f68d52dd
+Personal DarcyWarp,physics/sfr_kernels.py,1169,_scatter_exchange,checked_parallel,fnv1a64-7e0b41d16664fc1e
+Personal DarcyWarp,physics/sfr_kernels.py,1657,sum_exchange,standard,fnv1a64-e6e3184233d09540
+Personal DarcyWarp,physics/sfr_kernels.py,1672,sum_audited_cell_exchange,checked_parallel,fnv1a64-a43b763944463faf
+Personal DarcyWarp,physics/sfr_kernels.py,1689,check_assembled_cell_exchange,standard,fnv1a64-6d60c0c209d2d11e
+Personal DarcyWarp,physics/sfr_kernels.py,1937,_sample_reach,checked_parallel,fnv1a64-abb202634c983fa9
+Personal DarcyWarp,physics/sfr_parallel.py,15,local_solutions,checked_parallel,fnv1a64-fd2b989125d6467b
+Personal DarcyWarp,physics/sfr_parallel.py,88,balance_inlets,checked_parallel,fnv1a64-c1291d0616743fae
+Personal DarcyWarp,physics/sfr_parallel.py,132,initial_chain_inlet,standard,fnv1a64-b92d33d971930470
+Personal DarcyWarp,physics/sfr_parallel.py,143,chain_correction,checked_parallel,fnv1a64-5e8b00fde1cc2753
+Personal DarcyWarp,physics/sfr_parallel.py,158,compose_weights,standard,fnv1a64-7dd8ddfcdac2f88d
+Personal DarcyWarp,physics/sfr_parallel.py,172,upstream_sum,standard,fnv1a64-f7c694548f4a0ecc
+Personal DarcyWarp,physics/sfr_parallel.py,192,count_fallback,single,fnv1a64-652c5491d0456e69
+Personal DarcyWarp,physics/sfr_parallel.py,202,correct_inlets,standard,fnv1a64-1ef02fb6a312644b
+Personal DarcyWarp,physics/uzf.py,76,route_land,unsupported,
+Personal DarcyWarp,physics/uzf.py,201,runoff,checked_parallel,fnv1a64-fbbdede4d5311d2c
+Personal DarcyWarp,refined_particles.py,23,_track,checked_parallel,fnv1a64-8606f193c7e14c5e
+Personal DarcyWarp,resident_series.py,44,_set_wells,standard,fnv1a64-57de6b6558b4d4e9
+Personal DarcyWarp,resident_series.py,54,_period,standard,fnv1a64-a55a331ca765798d
+Personal DarcyWarp,resident_series.py,68,_rates,standard,fnv1a64-8f49c58f85bdc777
+Personal DarcyWarp,resident_series.py,74,_couple,standard,fnv1a64-04a0678e1eb5d45c
+Personal DarcyWarp,resident_series.py,136,_sample,checked_parallel,fnv1a64-7b91ff44fc6591d3
+Personal DarcyWarp,solvers/accepted_npf_state.py,18,accepted_saturated_thickness,standard,fnv1a64-ca61b7db246df689
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,18,mask_correction_3d_kernel,standard,fnv1a64-1c3304c5a7550605
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,29,apply_A_faces_3d_f64_kernel,checked_parallel,fnv1a64-c64fbb3d94538031
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,100,residual_partials_3d_f64_kernel,checked_parallel,fnv1a64-79e9586defaa1e0a
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,173,combine_partials_3d_f64_kernel,checked_parallel,fnv1a64-126276929a726b0e
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,186,face_jacobi_3d_f64_kernel,standard,fnv1a64-a114bc0d5d39ac36
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,234,dot_partials_3d_f64_kernel,standard,fnv1a64-1e671dbd0d413280
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,257,apply_a_dot_partials_3d_f64_kernel,checked_parallel,fnv1a64-de692758c6f24454
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,300,head_residual_partials_3d_f64_kernel,standard,fnv1a64-3ff6a71b2e369953
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,329,compute_safe_alpha_3d_kernel,checked_parallel,fnv1a64-8c6aea63f2ae0e4b
+Personal DarcyWarp,solvers/face_kernels_3d_f64.py,342,axpy_active_device_scalar_3d_kernel,standard,fnv1a64-80923ed42513e9bb
+Personal DarcyWarp,solvers/face_kernels_f64.py,46,face_build_f64_kernel,standard,fnv1a64-af4ae1d5ab57c300
+Personal DarcyWarp,solvers/face_kernels_f64.py,123,face_jacobi_f64_kernel,standard,fnv1a64-b23e21d62f9593a8
+Personal DarcyWarp,solvers/face_kernels_f64.py,173,face_residual_f64_kernel,standard,fnv1a64-eb999e5c08e2cf4c
+Personal DarcyWarp,solvers/face_kernels_f64.py,216,dot_partials_f64_kernel,checked_parallel,fnv1a64-ae7af33cfd34879c
+Personal DarcyWarp,solvers/face_kernels_f64.py,243,applyA_dot_partials_f64_kernel,checked_parallel,fnv1a64-46c2caf3a3b4648a
+Personal DarcyWarp,solvers/face_kernels_f64.py,288,combine_partials_kernel,checked_parallel,fnv1a64-fe66da96a7bc4d39
+Personal DarcyWarp,solvers/face_kernels_f64.py,306,combine_partials_max_kernel,checked_parallel,fnv1a64-fe3a1563e2284bc3
+Personal DarcyWarp,solvers/face_kernels_f64.py,323,combine_partials_tiled_kernel,unsupported,
+Personal DarcyWarp,solvers/face_kernels_f64.py,337,combine_partials_max_tiled_kernel,unsupported,
+Personal DarcyWarp,solvers/face_kernels_f64.py,367,face_check_dh_residual_f64_kernel,checked_parallel,fnv1a64-e37b440e08acceff
+Personal DarcyWarp,solvers/face_transient_f64.py,79,face_build_storage_f64_kernel,standard,fnv1a64-2386dd758a924ea1
+Personal DarcyWarp,solvers/face_transient_f64.py,160,face_dual_residual_f64_kernel,checked_parallel,fnv1a64-a80b3cb4bab812b5
+Personal DarcyWarp,solvers/face_transient_f64.py,217,face_check_dh_dual_residual_f64_kernel,checked_parallel,fnv1a64-4a5e46d23e01b03d
+Personal DarcyWarp,solvers/face_transient_f64.py,289,build_transient_rhs_ghb_f64_kernel,standard,fnv1a64-a9c42f3ac458138e
+Personal DarcyWarp,solvers/fas_kernels.py,12,fas_defect_kernel,standard,fnv1a64-b91dcd87e330bc45
+Personal DarcyWarp,solvers/fas_kernels.py,37,fas_frozen_diagonal_kernel,standard,fnv1a64-52cb07e1745ea875
+Personal DarcyWarp,solvers/fas_kernels.py,82,fas_jacobi_update_kernel,standard,fnv1a64-e2d535db6439269e
+Personal DarcyWarp,solvers/fas_kernels.py,112,fas_restrict_head_kernel,standard,fnv1a64-7c5985b5de0b2e6c
+Personal DarcyWarp,solvers/fas_kernels.py,147,fas_restrict_integrated_kernel,standard,fnv1a64-f2e08cd757bf2451
+Personal DarcyWarp,solvers/fas_kernels.py,177,fas_build_coarse_forcing_kernel,standard,fnv1a64-ee08b6350b684f31
+Personal DarcyWarp,solvers/fas_kernels.py,203,fas_difference_kernel,standard,fnv1a64-8ee003fdcb3dbc3a
+Personal DarcyWarp,solvers/fas_kernels.py,221,fas_prolong_correction_kernel,standard,fnv1a64-767e87b0a76e1376
+Personal DarcyWarp,solvers/fas_kernels.py,268,fas_candidate_kernel,standard,fnv1a64-56a4cfb080be7c32
+Personal DarcyWarp,solvers/fas_kernels.py,300,fas_norm_kernel,standard,fnv1a64-dc87b87102296244
+Personal DarcyWarp,solvers/fas_kernels.py,321,fas_copy_kernel,standard,fnv1a64-29037ca938b9356a
+Personal DarcyWarp,solvers/fas_kernels.py,334,fas_defect_diagonal_kernel,standard,fnv1a64-9d8220e234b81b5e
+Personal DarcyWarp,solvers/fas_kernels.py,393,fas_norm_pair_kernel,standard,fnv1a64-92367b28006eddc5
+Personal DarcyWarp,solvers/linear_fgmres_3d.py,18,scaled_vector,standard,fnv1a64-1e3ead612d3851d6
+Personal DarcyWarp,solvers/linear_fgmres_3d.py,29,add_increment,checked_parallel,fnv1a64-00e8ab763a76ebeb
+Personal DarcyWarp,solvers/local_krylov.py,87,_start,standard,fnv1a64-9945e299c3761061
+Personal DarcyWarp,solvers/local_krylov.py,97,_first_product,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,111,_alpha,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,123,_intermediate,standard,fnv1a64-b5f345ca686ccbb3
+Personal DarcyWarp,solvers/local_krylov.py,133,_second_product,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,154,_omega,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,169,_solution,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,187,_finish,unsupported,
+Personal DarcyWarp,solvers/local_krylov.py,204,_direction,standard,fnv1a64-9612b3aecaab584a
+Personal DarcyWarp,solvers/local_linear.py,13,_linearize,checked_parallel,fnv1a64-81142ffc256358bb
+Personal DarcyWarp,solvers/local_linear.py,62,_assemble,checked_parallel,fnv1a64-b3b1def9f50339da
+Personal DarcyWarp,solvers/local_linear.py,92,_diagonal,checked_parallel,fnv1a64-dfa4ac528eb5e849
+Personal DarcyWarp,solvers/local_step.py,13,_begin,standard,fnv1a64-0885a88153cbeaba
+Personal DarcyWarp,solvers/local_step.py,35,_trial,standard,fnv1a64-1d21097ed7d4a80a
+Personal DarcyWarp,solvers/local_step.py,83,_balance,unsupported,
+Personal DarcyWarp,solvers/local_step.py,132,_check_components,unsupported,
+Personal DarcyWarp,solvers/local_step.py,157,_report,unsupported,
+Personal DarcyWarp,solvers/local_step.py,178,_pack_stream,checked_parallel,fnv1a64-5defcc9688d5e511
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,61,_mf3_build_faces_f32,standard,fnv1a64-8daa5cf2a0c64205
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,145,_mf3_jacobi_f32,standard,fnv1a64-9a47eeded499a9f2
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,204,_mf3_residual_f32,standard,fnv1a64-615dc95c4cede0d5
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,253,_mf3_dot_partials_f32,checked_parallel,fnv1a64-8fc7a88be87c23f4
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,285,_mf3_applyA_dot_partials_f32,checked_parallel,fnv1a64-3cb6e84a1fb95869
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,339,_mf3_outer_residual_f64,checked_parallel,fnv1a64-263a25a4f6e635fb
+Personal DarcyWarp,solvers/mixed_fast_kernels.py,395,_mf3_accumulate_f64,checked_parallel,fnv1a64-e8f9484449aea363
+Personal DarcyWarp,solvers/mixed_precision.py,69,_mp_residual_f64_kernel,standard,fnv1a64-cc40c3f17d92c91e
+Personal DarcyWarp,solvers/mixed_precision.py,164,_mp_cast_r64_to_r32_kernel,standard,fnv1a64-0d54f77dc2303b7f
+Personal DarcyWarp,solvers/mixed_precision.py,178,_mp_accumulate_kernel,standard,fnv1a64-1490de07daa96987
+Personal DarcyWarp,solvers/mixed_transient_f32.py,63,face_build_storage_f32_kernel,standard,fnv1a64-d8ce7579e88984c0
+Personal DarcyWarp,solvers/mixed_transient_f32.py,139,cast_r32_to_r64_kernel,standard,fnv1a64-ec9b5947bb957600
+Personal DarcyWarp,solvers/mixed_transient_f32.py,153,restrict_blockavg_f32_kernel,standard,fnv1a64-751f4643351e7918
+Personal DarcyWarp,solvers/mixed_transient_f32.py,195,prolong_bilinear_f32_kernel,standard,fnv1a64-09e5d2a3009aa538
+Personal DarcyWarp,solvers/mixed_transient_f32.py,236,add_correction_f32_kernel,standard,fnv1a64-a076d5deb052d84d
+Personal DarcyWarp,solvers/mixed_transient_f32.py,260,copy_field_f32_kernel,standard,fnv1a64-1629c86f05859da4
+Personal DarcyWarp,solvers/mixed_transient_f32.py,273,axpy_active_scalar_2dmask_f32_kernel,standard,fnv1a64-29ec7987d406abda
+Personal DarcyWarp,solvers/mixed_vcycle.py,34,_alpha_minus_one_kernel,single,fnv1a64-68c74677132d393a
+Personal DarcyWarp,solvers/newton_kernels.py,12,masked_copy_kernel,standard,fnv1a64-f200a729bc984cb8
+Personal DarcyWarp,solvers/newton_kernels.py,31,masked_axpy_kernel,standard,fnv1a64-9c9b774187c32a2e
+Personal DarcyWarp,solvers/newton_kernels.py,50,masked_candidate_kernel,standard,fnv1a64-1a8df63150dc4436
+Personal DarcyWarp,solvers/newton_kernels.py,83,masked_dot_kernel,standard,fnv1a64-00d65880b6b96cbb
+Personal DarcyWarp,solvers/newton_kernels.py,98,head_equivalent_norm_kernel,standard,fnv1a64-fcf58025d47ae2e0
+Personal DarcyWarp,solvers/npf662_adjoint.py,51,_transpose,standard,fnv1a64-7bf9608eb5a67be5
+Personal DarcyWarp,solvers/npf662_adjoint.py,64,_compact_transpose,standard,fnv1a64-4acaad7539eebd95
+Personal DarcyWarp,solvers/npf662_adjoint.py,75,_faces,standard,fnv1a64-ac9dcc547c165d59
+Personal DarcyWarp,solvers/npf662_adjoint.py,119,_balance,standard,fnv1a64-1e9a2ebec7e399b5
+Personal DarcyWarp,solvers/npf662_adjoint.py,161,_check_direction,standard,fnv1a64-2a5d30d9ecb88a1f
+Personal DarcyWarp,solvers/npf662_adjoint.py,167,_weighted_seed,standard,fnv1a64-1c8aba0bff8f3644
+Personal DarcyWarp,solvers/npf662_adjoint.py,189,_mask,standard,fnv1a64-9fe739a089f9f862
+Personal DarcyWarp,solvers/npf662_adjoint.py,198,_prescribe,standard,fnv1a64-88f1f9133e6d8a91
+Personal DarcyWarp,solvers/npf662_columns.py,77,solve_planes,unsupported,
+Personal DarcyWarp,solvers/npf662_columns.py,105,factor_columns,unsupported,
+Personal DarcyWarp,solvers/npf662_columns.py,146,sweep_columns,unsupported,
+Personal DarcyWarp,solvers/npf662_columns.py,158,restrict_columns,unsupported,
+Personal DarcyWarp,solvers/npf662_columns.py,172,prolong_columns,unsupported,
+Personal DarcyWarp,solvers/npf662_columns.py,179,export_columns,single,fnv1a64-5fd9cdc6255e184a
+Personal DarcyWarp,solvers/npf662_connectivity.py,9,_update_face_mask,standard,fnv1a64-a0427739106ceff2
+Personal DarcyWarp,solvers/npf662_connectivity.py,25,_init_components,standard,fnv1a64-79afef3686eeddf7
+Personal DarcyWarp,solvers/npf662_connectivity.py,47,_join_wet_faces,unsupported,
+Personal DarcyWarp,solvers/npf662_connectivity.py,65,_count_components,checked_parallel,fnv1a64-98c1059d861968d3
+Personal DarcyWarp,solvers/npf662_connectivity.py,80,_write_weights,standard,fnv1a64-3c5003a65d1e7837
+Personal DarcyWarp,solvers/npf662_fgmres.py,60,start_flexible_solve,single,fnv1a64-2b0b36eb3191137a
+Personal DarcyWarp,solvers/npf662_fgmres.py,74,start_restart,single,fnv1a64-bb417b892b65b9c3
+Personal DarcyWarp,solvers/npf662_fgmres.py,82,normalize_vector,standard,fnv1a64-91139cd43aefd0a2
+Personal DarcyWarp,solvers/npf662_fgmres.py,91,check_reorthogonalization,checked_parallel,fnv1a64-cf0e388ae014c4f7
+Personal DarcyWarp,solvers/npf662_fgmres.py,110,rotate_column,single,fnv1a64-cdb5af4903319b38
+Personal DarcyWarp,solvers/npf662_fgmres.py,163,back_substitute,single,fnv1a64-75ce5c989c44cf88
+Personal DarcyWarp,solvers/npf662_fgmres.py,179,accumulate_correction,standard,fnv1a64-445f497b349ceefc
+Personal DarcyWarp,solvers/npf662_fgmres.py,191,gather_vector,standard,fnv1a64-5d8c7e00f6cecdcb
+Personal DarcyWarp,solvers/npf662_fgmres.py,198,scatter_vector,standard,fnv1a64-fbcce3246bb7faba
+Personal DarcyWarp,solvers/npf662_fgmres.py,205,finish_restart,single,fnv1a64-b4dfa28b16a631c4
+Personal DarcyWarp,solvers/npf662_fgmres.py,256,masked_copy,standard,fnv1a64-eadcd4cefe6a3696
+Personal DarcyWarp,solvers/npf662_fgmres.py,265,masked_axpy,standard,fnv1a64-0cf9a3dfbeb2583a
+Personal DarcyWarp,solvers/npf662_fgmres.py,281,masked_axpy_device_scalar,standard,fnv1a64-ebe6ac4b92405041
+Personal DarcyWarp,solvers/npf662_fgmres.py,294,_project_tiles,unsupported,
+Personal DarcyWarp,solvers/npf662_fgmres.py,318,project_and_dot,unsupported,
+Personal DarcyWarp,solvers/npf662_fgmres.py,360,_dot_groups,standard,fnv1a64-2e57562a045fe9c9
+Personal DarcyWarp,solvers/npf662_fgmres.py,370,_project_groups,checked_parallel,fnv1a64-f0024b9ed2bf580a
+Personal DarcyWarp,solvers/npf662_fgmres.py,423,_start_stripes,checked_parallel,fnv1a64-41646323aace97e1
+Personal DarcyWarp,solvers/npf662_fgmres.py,445,_dot_stripes,unsupported,
+Personal DarcyWarp,solvers/npf662_fgmres.py,482,_project_stripes,unsupported,
+Personal DarcyWarp,solvers/npf662_fgmres.py,520,_normalize_groups,standard,fnv1a64-bdc50a26e35fe32d
+Personal DarcyWarp,solvers/npf662_fgmres.py,529,_accumulate_groups,checked_parallel,fnv1a64-a0713f5eaef5c341
+Personal DarcyWarp,solvers/npf662_fgmres.py,539,record_column_norm,single,fnv1a64-2c46a7fadeb582f6
+Personal DarcyWarp,solvers/npf662_fgmres.py,548,packed_residual_partials,standard,fnv1a64-f0b47ee6922cb3fa
+Personal DarcyWarp,solvers/npf662_fgmres.py,569,masked_dot_blocks,standard,fnv1a64-19cadd2f8b1da0d0
+Personal DarcyWarp,solvers/npf662_fgmres.py,582,masked_dot_tiles,standard,fnv1a64-e22f5ef97300961c
+Personal DarcyWarp,solvers/npf662_kcycle.py,85,scaled_rhs,standard,fnv1a64-4b1431831e094525
+Personal DarcyWarp,solvers/npf662_kcycle.py,98,gather_correction,standard,fnv1a64-fb1e2fa4cc24b7cb
+Personal DarcyWarp,solvers/npf662_kcycle.py,105,unpack_current_faces,standard,fnv1a64-3165c25df9ca0a82
+Personal DarcyWarp,solvers/npf662_kcycle.py,122,pass_through_preconditioner,standard,fnv1a64-a0e2adbd696dd346
+Personal DarcyWarp,solvers/npf662_kcycle.py,149,gather_vertical_links,standard,fnv1a64-10aa1a5c5788f773
+Personal DarcyWarp,solvers/npf662_kcycle.py,156,scatter_vertical_line_coefficients,standard,fnv1a64-c448b0270cbcd7ad
+Personal DarcyWarp,solvers/npf662_kcycle.py,165,add_vertical_link_residual,checked_parallel,fnv1a64-493afb32cfc141ad
+Personal DarcyWarp,solvers/npf662_kcycle.py,179,add_vertical_link_energy,checked_parallel,fnv1a64-739e31b84411aed0
+Personal DarcyWarp,solvers/npf662_kcycle.py,189,add_newton_diagonal,standard,fnv1a64-1feed43ef0ea0867
+Personal DarcyWarp,solvers/npf662_kcycle.py,204,coarsen_faces_device,standard,fnv1a64-51e0f83a6c1d9f4e
+Personal DarcyWarp,solvers/npf662_kcycle.py,262,coarsen_storage_device,standard,fnv1a64-75b66afd417f9da1
+Personal DarcyWarp,solvers/npf662_kcycle.py,282,refresh_storage_diagonal,standard,fnv1a64-3fe225ad3c7ffab1
+Personal DarcyWarp,solvers/npf662_kernels.py,30,confined_right_derivative,standard,fnv1a64-1563037a6784670e
+Personal DarcyWarp,solvers/npf662_kernels.py,47,confined_fluxes,standard,fnv1a64-d46328751d063a1c
+Personal DarcyWarp,solvers/npf662_kernels.py,62,physical_faces,standard,fnv1a64-6ab6a63adfb43f97
+Personal DarcyWarp,solvers/npf662_kernels.py,92,storage_terms,standard,fnv1a64-b1492d66e17289a7
+Personal DarcyWarp,solvers/npf662_kernels.py,113,roundoff_rows,checked_parallel,fnv1a64-d554ee072342b79e
+Personal DarcyWarp,solvers/npf662_kernels.py,182,reducing_wel_budget,standard,fnv1a64-4cd02afe982cabae
+Personal DarcyWarp,solvers/npf662_kernels.py,261,evt_budget,standard,fnv1a64-a20b126882ef6fac
+Personal DarcyWarp,solvers/npf662_kernels.py,279,roundoff_rows_drn_riv,checked_parallel,fnv1a64-ac88df9bae543b77
+Personal DarcyWarp,solvers/npf662_kernels.py,366,combine_roundoff,standard,fnv1a64-019fd515dbe39431
+Personal DarcyWarp,solvers/npf662_kernels.py,550,rebalance_drain_trial,standard,fnv1a64-c9ffbcbab13527be
+Personal DarcyWarp,solvers/npf662_kernels.py,636,rebalance_wetting_trial,standard,fnv1a64-5a16cad7392416d4
+Personal DarcyWarp,solvers/npf662_kernels.py,720,check_local_balance,standard,fnv1a64-d57418f2c540c0bc
+Personal DarcyWarp,solvers/npf662_kernels.py,766,physical_rows_ghb,standard,fnv1a64-4c020657e7be9a13
+Personal DarcyWarp,solvers/npf662_kernels.py,838,physical_rows_drn_riv,checked_parallel,fnv1a64-2ef551bb53aaf8b2
+Personal DarcyWarp,solvers/npf662_kernels.py,946,physical_rows_drn_riv_tiled,unsupported,
+Personal DarcyWarp,solvers/npf662_kernels.py,1033,check_local_balance_drn_riv,standard,fnv1a64-87751c6bd7b9f79c
+Personal DarcyWarp,solvers/npf662_kernels.py,1097,sum_component_restraint,checked_parallel,fnv1a64-f65a997df2c257eb
+Personal DarcyWarp,solvers/npf662_kernels.py,1107,share_component_restraint,standard,fnv1a64-66489f86fc231f06
+Personal DarcyWarp,solvers/npf662_kernels.py,1116,drn_riv_budget,checked_parallel,fnv1a64-6fe04f3107d5336d
+Personal DarcyWarp,solvers/npf662_kernels.py,1160,physical_rows_ghb_tiled,unsupported,
+Personal DarcyWarp,solvers/npf662_kernels.py,1176,ghb_diagonal,standard,fnv1a64-b2555211e59f6624
+Personal DarcyWarp,solvers/npf662_kernels.py,1183,mark_sfr_failure,single,fnv1a64-87bfc7dbe6a1254b
+Personal DarcyWarp,solvers/npf662_kernels.py,1194,previous_restraint_diagonal,standard,fnv1a64-eab17497c1db070f
+Personal DarcyWarp,solvers/npf662_kernels.py,1253,add_cell_rates,standard,fnv1a64-243714705bc52d11
+Personal DarcyWarp,solvers/npf662_kernels.py,1265,chd_budget,standard,fnv1a64-d6a0d54b82a4864d
+Personal DarcyWarp,solvers/npf662_kernels.py,1283,ghb_budget,standard,fnv1a64-ed35d33ccbb726f0
+Personal DarcyWarp,solvers/npf662_kernels.py,1293,physical_rows,standard,fnv1a64-8f6f5619aac143a7
+Personal DarcyWarp,solvers/npf662_kernels.py,1313,physical_rows_tiled,unsupported,
+Personal DarcyWarp,solvers/npf662_kernels.py,1325,combine_scalar_tiled,single,fnv1a64-ff66be9759e0177c
+Personal DarcyWarp,solvers/npf662_kernels.py,1334,combine_metrics_tiled,standard,fnv1a64-4eac00792c1b0c40
+Personal DarcyWarp,solvers/npf662_kernels.py,1345,combine_physical_metrics,standard,fnv1a64-c3819c9dd0192c1e
+Personal DarcyWarp,solvers/npf662_kernels.py,1355,mark_grounded_components,checked_parallel,fnv1a64-e6d9f7e6a0f27a0f
+Personal DarcyWarp,solvers/npf662_kernels.py,1389,load_resident_heads,standard,fnv1a64-644d5d8dadb54b6b
+Personal DarcyWarp,solvers/npf662_kernels.py,1411,final_storage_certificate,standard,fnv1a64-ff5e4de9a3982065
+Personal DarcyWarp,solvers/npf662_kernels.py,1451,jacobian_action,standard,fnv1a64-5abde3ead620120e
+Personal DarcyWarp,solvers/npf662_kernels.py,1493,diagonal_action,standard,fnv1a64-8f8276fdb37e250e
+Personal DarcyWarp,solvers/npf662_kernels.py,1559,candidate_head,standard,fnv1a64-65c14e63db5d3cc4
+Personal DarcyWarp,solvers/npf662_kernels.py,1569,capped_candidate_head,standard,fnv1a64-b2c4e14d3bcbd4f0
+Personal DarcyWarp,solvers/npf662_kernels.py,1583,initial_trial_length,single,fnv1a64-36520fb136394aaa
+Personal DarcyWarp,solvers/npf662_kernels.py,1599,initial_trial_merit,single,fnv1a64-9d30fa42e9604223
+Personal DarcyWarp,solvers/npf662_kernels.py,1615,shift_linear_diagonal,standard,fnv1a64-dfdbc246eb1a5dbf
+Personal DarcyWarp,solvers/npf662_kernels.py,1626,project_dry_trial,standard,fnv1a64-30097827304cfd35
+Personal DarcyWarp,solvers/npf662_kernels.py,1640,backtrack_head,standard,fnv1a64-caf6e30e98d207d3
+Personal DarcyWarp,solvers/npf662_kernels.py,1649,hold_disconnected_dry_head,standard,fnv1a64-9bdbc9a742439b1f
+Personal DarcyWarp,solvers/npf662_kernels.py,1671,correction_max,standard,fnv1a64-507174f601ac1bef
+Personal DarcyWarp,solvers/npf662_kernels.py,1677,correction_limits,standard,fnv1a64-23a6d83e4dfb0bd5
+Personal DarcyWarp,solvers/npf662_kernels.py,1689,impossible_linear_rows,standard,fnv1a64-ede0ad0c10cea76f
+Personal DarcyWarp,solvers/npf662_kernels.py,1714,previous_storage_scale,standard,fnv1a64-70149b02d98bf1b8
+Personal DarcyWarp,solvers/npf662_kernels.py,1727,store_head_increment,standard,fnv1a64-18ba7b3e84832801
+Personal DarcyWarp,solvers/npf662_kernels.py,1736,predict_timestep_head,standard,fnv1a64-a088f6733f06c5e8
+Personal DarcyWarp,solvers/npf662_kernels.py,1749,scale_period_source,standard,fnv1a64-212d10c3bd88c99a
+Personal DarcyWarp,solvers/npf662_kernels.py,1755,add_surface_recharge,standard,fnv1a64-0b9064d7d05d9237
+Personal DarcyWarp,solvers/npf662_kernels.py,1770,add_gross_source_metrics,checked_parallel,fnv1a64-e153e5a92e352b11
+Personal DarcyWarp,solvers/npf662_kernels.py,1790,add_sparse_period_wells,standard,fnv1a64-0de34a7d623d411f
+Personal DarcyWarp,solvers/npf662_kernels.py,1811,gross_source_correction,standard,fnv1a64-30e70d3986003ddc
+Personal DarcyWarp,solvers/npf662_kernels.py,1820,add_surface_recharge_gross,standard,fnv1a64-cb6cdcf0a9d72797
+Personal DarcyWarp,solvers/npf662_line.py,6,factor_lines,checked_parallel,fnv1a64-d23f529caa0d4223
+Personal DarcyWarp,solvers/npf662_line.py,38,smooth_factored_lines,checked_parallel,fnv1a64-808da7c9b06b137c
+Personal DarcyWarp,solvers/npf662_line.py,72,factor_linked_lines,checked_parallel,fnv1a64-103a70f48fb0b081
+Personal DarcyWarp,solvers/npf662_line.py,100,smooth_linked_lines,checked_parallel,fnv1a64-c3b7d2b879f14b4b
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,20,cast_level,checked_parallel,fnv1a64-36f74d359a3ffda3
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,49,scaled_rhs,standard,fnv1a64-6025dddadbe1cf28
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,62,cast_correction,standard,fnv1a64-c9e645b526d6e530
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,80,_short_sweep.sweep,unsupported,
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,127,smooth_factored_lines,checked_parallel,fnv1a64-4a3ebd11069946aa
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,161,smooth_initial_lines,checked_parallel,fnv1a64-978ea0943c1c81b0
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,206,restrict_residual,standard,fnv1a64-407d389e1efa6c00
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,231,residual_3d_kernel,standard,fnv1a64-ff4f7c3e201bca62
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,253,energy_partials,standard,fnv1a64-61962b26f15dc2e2
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,297,energy_weight,single,fnv1a64-c6c1c7c8c3441998
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,316,axpy_active_device_scalar_3d_kernel,standard,fnv1a64-fa347df8731a6c10
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,332,restrict_blockavg_axes_3d_kernel,standard,fnv1a64-ddb2abfe443c732d
+Personal DarcyWarp,solvers/npf662_mixed_kernels.py,377,prolong_correction,standard,fnv1a64-473faa3abf39c9cd
+Personal DarcyWarp,solvers/npf662_packed.py,44,_jacobian_links,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,60,_pack_jacobian,checked_parallel,fnv1a64-ec5c68336fefe289
+Personal DarcyWarp,solvers/npf662_packed.py,115,_packed_action,standard,fnv1a64-addecc710e08f68d
+Personal DarcyWarp,solvers/npf662_packed.py,124,_packed_product,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,138,_row_action,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,158,_fine,checked_parallel,fnv1a64-2c4bb3372c5d1440
+Personal DarcyWarp,solvers/npf662_packed.py,211,_aggregate,checked_parallel,fnv1a64-892a27e0568b74e7
+Personal DarcyWarp,solvers/npf662_packed.py,228,_finish_coefficients,checked_parallel,fnv1a64-7881c3f65285a6b2
+Personal DarcyWarp,solvers/npf662_packed.py,257,_start,standard,fnv1a64-d6adae34aba7c175
+Personal DarcyWarp,solvers/npf662_packed.py,263,_relax,standard,fnv1a64-e694d20421342f2e
+Personal DarcyWarp,solvers/npf662_packed.py,269,_restrict,standard,fnv1a64-d7ab1d32dcc4f6d0
+Personal DarcyWarp,solvers/npf662_packed.py,282,_restrict_lines,standard,fnv1a64-d9ec4bc0eb59d4ca
+Personal DarcyWarp,solvers/npf662_packed.py,296,_prolong,checked_parallel,fnv1a64-75788954bfd00e04
+Personal DarcyWarp,solvers/npf662_packed.py,305,_unscale,standard,fnv1a64-ce8f2afc30d4df0e
+Personal DarcyWarp,solvers/npf662_packed.py,315,_normalize_rhs,checked_parallel,fnv1a64-f0f74c8ac4405a7b
+Personal DarcyWarp,solvers/npf662_packed.py,338,_normalize_stripes,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,377,_factor_lines,standard,fnv1a64-f38f82c2d2dd5e68
+Personal DarcyWarp,solvers/npf662_packed.py,394,_solve_lines,checked_parallel,fnv1a64-f8e6c63d148d8071
+Personal DarcyWarp,solvers/npf662_packed.py,416,_pack_factors,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,435,_restrict_short,checked_parallel,fnv1a64-e86523c8a8793dc1
+Personal DarcyWarp,solvers/npf662_packed.py,449,_short_lines,checked_parallel,fnv1a64-39d981d88fe3b4c8
+Personal DarcyWarp,solvers/npf662_packed.py,484,_sweep_rows,unsupported,
+Personal DarcyWarp,solvers/npf662_packed.py,950,_direction,standard,fnv1a64-dfb7ba2a85f26ec9
+Personal DarcyWarp,solvers/npf662_packed.py,956,_product,standard,fnv1a64-39811aa9bfb05f48
+Personal DarcyWarp,solvers/npf662_packed.py,962,_advance,standard,fnv1a64-cb2118afd909ae4b
+Personal DarcyWarp,solvers/npf662_packed.py,970,_residual,standard,fnv1a64-d4806fe9ceb9aeba
+Personal DarcyWarp,solvers/npf662_relaxation.py,15,record_accepted_correction,standard,fnv1a64-df5a8ff1dffc1950
+Personal DarcyWarp,solvers/npf662_relaxation.py,52,relax_oscillating_correction,standard,fnv1a64-ddd4550a3b8ad21d
+Personal DarcyWarp,solvers/npf662_sfr_adjoint.py,40,_remove_local,standard,fnv1a64-ff908038ee423265
+Personal DarcyWarp,solvers/npf662_sfr_adjoint.py,165,_prepare,checked_parallel,fnv1a64-f15c478e0b530438
+Personal DarcyWarp,solvers/npf662_sfr_adjoint.py,367,_tangent,unsupported,
+Personal DarcyWarp,solvers/npf662_sfr_adjoint.py,428,_reverse,checked_parallel,fnv1a64-8a54c9dd0f7f278e
+Personal DarcyWarp,solvers/npf662_stress_adjoint.py,45,_records,checked_parallel,fnv1a64-c51b3d3df20d968c
+Personal DarcyWarp,solvers/npf662_stress_adjoint.py,92,_ghb,standard,fnv1a64-4b203e565e866b13
+Personal DarcyWarp,solvers/refined_flux.py,127,_allowance,standard,fnv1a64-464f0160862c8de9
+Personal DarcyWarp,solvers/refined_flux.py,169,_limit,standard,fnv1a64-6ed469e373758131
+Personal DarcyWarp,solvers/resident_limiter.py,13,_raw,checked_parallel,fnv1a64-a5246f4148b33293
+Personal DarcyWarp,solvers/resident_limiter.py,44,_apply,standard,fnv1a64-1b0d5b49349f5737
+Personal DarcyWarp,solvers/resident_limiter.py,68,_add,standard,fnv1a64-73f0365499111199
+Personal DarcyWarp,solvers/resident_transport.py,16,_commit,standard,fnv1a64-9b1c52c3a83c0636
+Personal DarcyWarp,solvers/resident_transport.py,26,_check,unsupported,
+Personal DarcyWarp,solvers/sfr2_groundwater.py,56,_assemble,checked_parallel,fnv1a64-239f877ad58ca70a
+Personal DarcyWarp,solvers/sfr2_groundwater.py,177,_gather,standard,fnv1a64-fe2b7b4f95e13b35
+Personal DarcyWarp,solvers/sfr2_groundwater.py,197,_update,standard,fnv1a64-d95bc38435633805
+Personal DarcyWarp,solvers/sfr2_groundwater.py,203,_wetting,standard,fnv1a64-f2e290b8e9c3834b
+Personal DarcyWarp,solvers/sfr2_groundwater.py,242,_switch,standard,fnv1a64-15cc42648c96343b
+Personal DarcyWarp,solvers/transport_faces.py,14,_transfer,checked_parallel,fnv1a64-a8e1f12619f0e286
+Personal DarcyWarp,solvers/transport_faces.py,57,_balance,standard,fnv1a64-7e9a966391e3359d
+Personal DarcyWarp,solvers/transport_faces.py,81,_product,standard,fnv1a64-815e0ac4e6ecbb53
+Personal DarcyWarp,solvers/transport_faces.py,87,_scale,standard,fnv1a64-2709baf715a62ce7
+Personal DarcyWarp,solvers/warp_v_fcg.py,25,_coarsen,standard,fnv1a64-b1aa67a3f0338d5f
+Personal DarcyWarp,solvers/warp_v_fcg.py,76,_faces,standard,fnv1a64-520a7ca7537b90f8
+Personal DarcyWarp,solvers/warp_v_fcg.py,85,_diagonal,standard,fnv1a64-29a22c1825c0bdaa
+Personal DarcyWarp,solvers/warp_v_fcg.py,126,_stencil,standard,fnv1a64-e03dde2f7214e80f
+Personal DarcyWarp,solvers/warp_v_fcg.py,163,_restrict,standard,fnv1a64-56a36b80f24bc3bf
+Personal DarcyWarp,solvers/warp_v_fcg.py,182,_correct,standard,fnv1a64-21dadad156c56a89
+Personal DarcyWarp,solvers/warp_v_fcg.py,203,_coarse_pcg,single,fnv1a64-52b1672eb9e1f244
+Personal DarcyWarp,solvers/warp_v_fcg.py,246,_dot,single,fnv1a64-fa3935a945ccab3e
+Personal DarcyWarp,solvers/warp_v_fcg.py,258,_axpy,standard,fnv1a64-378844c059e31822
+Personal DarcyWarp,solvers/work_counters_3d.py,7,increment_work,unsupported,
+Personal DarcyWarp,transport_adjoint.py,20,_signed_entries,checked_parallel,fnv1a64-f8e01d7cf79eb364
+Personal DarcyWarp,transport_adjoint.py,36,_net,standard,fnv1a64-ce4886c2f1685548
+Personal DarcyWarp,transport_adjoint.py,42,_transfer,checked_parallel,fnv1a64-090e9fcaf81e2c21
+Personal DarcyWarp,transport_adjoint.py,57,_receipt,standard,fnv1a64-9f49120d146e74f0
+Personal DarcyWarp,transport_adjoint.py,108,_mask_head,standard,fnv1a64-d6e8df870ef0d02a
+Personal DarcyWarp,transport_adjoint.py,338,_add,standard,fnv1a64-486fe2878f139549
+Personal DarcyWarp,validation/ghb_mf6_parity.py,25,sample_ghb,standard,fnv1a64-db64876d650faf2e
+Personal DarcyWarp,warped_darcy.py,1441,jacobi_applyA_fused_kernel,standard,fnv1a64-45003d2b35991a6e
+Personal DarcyWarp,warped_darcy.py,1527,restrict_blockavg_kernel,standard,fnv1a64-39ed1d3b24ff7aca
+Personal DarcyWarp,warped_darcy.py,1575,prolong_bilinear_any_kernel,standard,fnv1a64-db377838ef74cf0c
+Personal DarcyWarp,warped_darcy.py,1623,add_correction_kernel,standard,fnv1a64-af4261e8b86f3a82
+Personal DarcyWarp,warped_darcy.py,1649,zero_field_kernel,standard,fnv1a64-41a2c9fa0cf5a334
+Personal DarcyWarp,warped_darcy.py,1667,compute_head_residual_kernel,standard,fnv1a64-d552356d43afa861
+Personal DarcyWarp,warped_darcy.py,1760,compute_dual_residual_kernel,standard,fnv1a64-900111bdb54b4d1b
+Personal DarcyWarp,warped_darcy.py,1846,compute_active_rhs_l2_kernel,standard,fnv1a64-663fa750c0fe7202
+Personal DarcyWarp,warped_darcy.py,1861,detect_nonfinite_field_kernel,standard,fnv1a64-f7e9178e50926208
+Personal DarcyWarp,warped_darcy.py,1878,compute_residual_kernel,standard,fnv1a64-cca693611d53c28c
+Personal DarcyWarp,warped_darcy.py,1966,kcycle_check_dh_and_residual_kernel,standard,fnv1a64-002834f6697b1006
+Personal DarcyWarp,warped_darcy.py,2065,kcycle_check_dh_and_dual_residual_kernel,standard,fnv1a64-6460736facf45d31
+Personal DarcyWarp,warped_darcy.py,2253,build_rhs_kernel,standard,fnv1a64-7f7ec8a4cef4e358
+Personal DarcyWarp,warped_darcy.py,2296,build_diag_preconditioner_kernel,standard,fnv1a64-04857a9a95aa17c1
+Personal DarcyWarp,warped_darcy.py,2502,apply_A_kernel,standard,fnv1a64-453fce0e56dec3a4
+Personal DarcyWarp,warped_darcy.py,2596,apply_A_and_pAp_kernel,standard,fnv1a64-fc67ed1b7560691c
+Personal DarcyWarp,warped_darcy.py,2684,init_pcg_kernel,standard,fnv1a64-98d55fb7078dab44
+Personal DarcyWarp,warped_darcy.py,2724,init_pcg_with_A_kernel,standard,fnv1a64-cf9a6a033722b4a3
+Personal DarcyWarp,warped_darcy.py,2847,jacobi_applyA_fused_no_storage_kernel,standard,fnv1a64-b202af21fa303e70
+Personal DarcyWarp,warped_darcy.py,2932,compute_head_residual_no_storage_kernel,standard,fnv1a64-37ea403c58b2cb0d
+Personal DarcyWarp,warped_darcy.py,3022,compute_residual_no_storage_kernel,standard,fnv1a64-f8df3ddaa7274c70
+Personal DarcyWarp,warped_darcy.py,3109,kcycle_check_dh_and_residual_no_storage_kernel,standard,fnv1a64-ed6bc5f26f9429c3
+Personal DarcyWarp,warped_darcy.py,3206,build_diag_preconditioner_no_storage_kernel,standard,fnv1a64-4c0f514b818b873d
+Personal DarcyWarp,warped_darcy.py,3261,apply_A_and_pAp_no_storage_kernel,standard,fnv1a64-780e33fa90fd545b
+Personal DarcyWarp,warped_darcy.py,3346,init_pcg_with_A_no_storage_kernel,standard,fnv1a64-ae7c6cda39ec1704
+Personal DarcyWarp,warped_darcy.py,3452,update_x_r_z_rho_rTr_kernel,standard,fnv1a64-fc2649e5606b0c9c
+Personal DarcyWarp,warped_darcy.py,3497,update_p_kernel,standard,fnv1a64-c8c2ebe889cecd5b
+Personal DarcyWarp,warped_darcy.py,3524,zero_scalar_kernel,standard,fnv1a64-fd4f463e5f108a16
+Personal DarcyWarp,warped_darcy.py,3537,zero_int_scalar_kernel,standard,fnv1a64-c035acf5c58ea905
+Personal DarcyWarp,warped_darcy.py,3550,reset_kcycle_check_buffers_kernel,checked_parallel,fnv1a64-179b398a2c69be08
+Personal DarcyWarp,warped_darcy.py,3565,compute_alpha_kernel,checked_parallel,fnv1a64-52db93f08c6cdff3
+Personal DarcyWarp,warped_darcy.py,3585,compute_beta_and_update_rho_kernel,checked_parallel,fnv1a64-b75c5e72a4241f37
+Personal DarcyWarp,warped_darcy.py,3605,check_convergence_kernel,checked_parallel,fnv1a64-8c6902b0de282443
+Personal DarcyWarp,warped_darcy.py,3633,dot_active_kernel,standard,fnv1a64-ee7b4cc44b00cba0
+Personal DarcyWarp,warped_darcy.py,3650,axpy_active_scalar_kernel,standard,fnv1a64-9e4328ac308dcb1f
+Personal DarcyWarp,warped_darcy.py,3674,axpy_active_scalar_2dmask_kernel,standard,fnv1a64-8c25c7960fd35c6c
+Personal DarcyWarp,warped_darcy.py,3697,compute_safe_alpha_kernel,checked_parallel,fnv1a64-6cda416cabb2877a
+Personal DarcyWarp,warped_darcy.py,3712,copy_field_kernel,standard,fnv1a64-9732bc4696601c7a
+Personal DarcyWarp,warped_darcy.py,3725,apply_relaxed_clipped_picard_update_kernel,standard,fnv1a64-088090f87753a69b
+Personal DarcyWarp,warped_darcy.py,3760,apply_relaxed_correction_kernel,standard,fnv1a64-d746279724c070f7
+Personal DarcyWarp,warped_darcy.py,3805,clamp_unconfined_head_kernel,standard,fnv1a64-0c21c5362f00c6cc
+Personal DarcyWarp,warped_darcy.py,3838,fill_uniform_recharge_kernel,standard,fnv1a64-c5a66842daeba442
+Personal DarcyWarp,warped_darcy.py,3855,add_well_depth_rates_kernel,standard,fnv1a64-017877a1e7f613c1
+Personal DarcyWarp,warped_darcy.py,3869,update_unconfined_transmissivity_from_head_kernel,standard,fnv1a64-5e4e7eaf603a32fb
+Personal DarcyWarp,warped_darcy.py,3892,update_secant_sy_storage_kernel,standard,fnv1a64-27db96095609711d
+Personal DarcyWarp,warped_darcy.py,3966,update_secant_sy_storage_block_kernel,checked_parallel,fnv1a64-cd8cede384a78afc
+Personal DarcyWarp,warped_darcy.py,4049,build_transient_rhs_from_storage_kernel,standard,fnv1a64-e523b5ba4b88b069
+Personal DarcyWarp,warped_darcy.py,4073,coarsen_transient_operator_level_kernel,standard,fnv1a64-cdf6dff48aa4cf28
+Personal DarcyWarp,warped_darcy.py,4126,enforce_constraints_kernel,standard,fnv1a64-e2e23abb9a15c23f
+Personal DarcyWarp,warped_darcy.py,4153,check_rtr_converged_kernel,standard,fnv1a64-750c8d6b2a5abe91
+Personal DarcyWarp,warped_darcy.py,4162,head_update_rms_and_snapshot_kernel,standard,fnv1a64-eddb9e8cccc9af73

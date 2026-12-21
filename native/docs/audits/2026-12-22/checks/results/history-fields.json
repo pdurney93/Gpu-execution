@@ -1,0 +1,68 @@
+[
+  {
+    "scenario": "npf-history-refresh",
+    "device": "cpu",
+    "original_exit": 1,
+    "driver_validated": false,
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 543
+    },
+    "vertical_line_launches": 30900,
+    "max_abs_by_field": {
+      "solve_0": 0.0,
+      "response_1": 2.7755575615628914e-17,
+      "solve_2": 0.0,
+      "history_3": 0.0,
+      "response_4": 2.7755575615628914e-17,
+      "solve_5": 0.0,
+      "solve_6": 0.0,
+      "solve_7": 0.0,
+      "history_8": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "scenario": "npf-history-fgmres",
+    "device": "cpu",
+    "original_exit": 1,
+    "driver_validated": false,
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 2396
+    },
+    "vertical_line_launches": 30900,
+    "max_abs_by_field": {
+      "solve_0": 0.0,
+      "response_1": 0.0,
+      "solve_2": 0.0,
+      "history_3": 0.0,
+      "response_4": 0.0,
+      "solve_5": 0.0,
+      "solve_6": 0.0,
+      "solve_7": 0.0,
+      "history_8": 0.0
+    },
+    "same_method_misses": []
+  },
+  {
+    "scenario": "npf-history-fgmres",
+    "device": "vulkan-software",
+    "original_exit": 1,
+    "driver_validated": false,
+    "nonstandard_launches": {
+      "combine_partials_3d_f64_kernel": 543
+    },
+    "vertical_line_launches": 30900,
+    "max_abs_by_field": {
+      "solve_0": 0.0,
+      "response_1": 6.938893903907228e-18,
+      "solve_2": 0.0,
+      "history_3": 0.0,
+      "response_4": 6.938893903907228e-18,
+      "solve_5": 0.0,
+      "solve_6": 1.7763568394002505e-15,
+      "solve_7": 0.0,
+      "history_8": 0.0
+    },
+    "same_method_misses": []
+  }
+]
