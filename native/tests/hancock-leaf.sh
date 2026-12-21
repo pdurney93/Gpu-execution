@@ -59,12 +59,14 @@ cd "$out"
 paths=$root/src:$bench:$root:$tests
 profile=()
 if [[ ${WARP_HANCOCK_PROFILE:-0} == 1 ]]; then profile+=(--profile); fi
+failed=0
 for spec in "$@"; do
     echo "Running $spec"
     phase=${spec%/*}
     method=${spec#*/}
     PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu \
-        "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_leaf.py" "$out" reference "$phase" "$method"
+        "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_leaf.py" "$out" reference "$phase" "$method" || { failed=1; continue; }
     PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device \
-        "$WARP_TEST_PYTHON" -B "$tests/hancock_leaf.py" "$out" "$device" "$phase" "$method" "${profile[@]}"
+        "$WARP_TEST_PYTHON" -B "$tests/hancock_leaf.py" "$out" "$device" "$phase" "$method" "${profile[@]}" || failed=1
 done
+exit "$failed"

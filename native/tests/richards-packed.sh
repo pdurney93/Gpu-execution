@@ -49,14 +49,16 @@ cd "$out"
 paths=$root:$root/validation/nmpfa_reuse:$tests
 options=()
 if [[ ${WARP_PROFILE:-0} == 1 ]]; then options+=(--profile); fi
+failed=0
 for scenario in "$@"; do
     ref="$out/warp-$scenario"
     PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu "$WARP_REFERENCE_PYTHON" -B -u \
-        "$tests/richards_packed.py" "$scenario" reference "$ref" | tee "$scenario-reference.log"
+        "$tests/richards_packed.py" "$scenario" reference "$ref" | tee "$scenario-reference.log" || { failed=1; continue; }
     PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device "$WARP_TEST_PYTHON" -B -u \
         "$tests/richards_packed.py" "$scenario" "$device" "$out/$scenario" --reference "$ref" \
-        "${options[@]}" | tee "$scenario.log"
+        "${options[@]}" | tee "$scenario.log" || { failed=1; continue; }
     jq '{status,method,active_cells,coarse_operator,smoother,hierarchy_columns,max_errors,
         wall_s:([.intervals[].solve_timing.wall_s]|add),
         cpu_s:([.intervals[].solve_timing.process_cpu_s]|add)}' "$out/$scenario/result.json"
 done
+exit "$failed"

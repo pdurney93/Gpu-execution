@@ -12,10 +12,12 @@ case "$device" in
        backend=vulkan ;;
 esac
 if (( !$# )); then set -- localized broad_patch channel rain floodplain pulse front opening basin_rain; fi
+channels=false
 raster=()
 connected=()
 for name in "$@"; do
     case "$name" in
+        channels) channels=true ;;
         localized|broad_patch|channel|rain|floodplain) raster+=("$name") ;;
         pulse|front|opening|basin_rain) connected+=("$name") ;;
         *) echo "Unknown Hancock control $name" >&2; exit 2 ;;
@@ -52,15 +54,32 @@ bin=$(cargo metadata --format-version 1 --no-deps --locked | jq -er .target_dire
        --release "${extra[@]}"; } 2>&1 | tee "$out/build.log"
 cd "$out"
 paths=$root/src:$root:$tests
+failed=0
 run_schedule() {
     PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu \
-        "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_regimes.py" "$out" reference "$@"
+        "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_regimes.py" "$out" reference "$@" || return 1
     PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device \
         "$WARP_TEST_PYTHON" -B "$tests/hancock_regimes.py" "$out" "$device" "$@"
 }
 if (( ${#raster[@]} )); then
-    for schedule in default tiles; do run_schedule "$schedule" "${raster[@]}"; done
+    for schedule in default tiles; do run_schedule "$schedule" "${raster[@]}" || failed=1; done
 fi
 if (( ${#connected[@]} )); then
-    for schedule in default global local; do run_schedule "$schedule" "${connected[@]}"; done
+    for schedule in default global local; do run_schedule "$schedule" "${connected[@]}" || failed=1; done
 fi
+if $channels; then
+    # Exercise the original three-second release from the reservoir.
+    # WARP_HANCOCK_STORMS=1 selects the separate 480-second sequence.
+    export WARP_HANCOCK_MANNING=fp64
+    for grid in 400x250 1250x800; do
+        export WARP_HANCOCK_GRID=$grid
+        for layout in dense sparse dynamic tiles hybrid; do
+            export WARP_HANCOCK_LAYOUT=$layout
+            PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu \
+                "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_channel.py" cpu reference || { failed=1; continue; }
+            PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device \
+                "$WARP_TEST_PYTHON" -B "$tests/hancock_channel.py" "$device" "$device" || failed=1
+        done
+    done
+fi
+exit "$failed"

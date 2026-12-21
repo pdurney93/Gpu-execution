@@ -150,7 +150,8 @@ def run(device, label):
             baseline = json.loads(Path(dense + "-reference.json").read_text())
             assert baseline["validated"] and fingerprints == baseline["fingerprints"]
         if converted:
-            assert trace and all(row["launches"] > 0 and row["execution_mode"] in
+            assert trace and all(row["launches"] > 0 and row["completed"] and row["device"] == device
+                                 and row["execution_mode"] in
                                  ("standard", "checked_parallel") for row in trace)
             if layout == "dynamic":
                 assert any(row["name"] == "schedule_faces" for row in trace)

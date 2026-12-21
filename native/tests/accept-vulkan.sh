@@ -5,13 +5,14 @@
 set -euo pipefail
 umask 077
 usage() {
-    echo "Usage: $0 vulkan:N|vulkan-software [--calibrate] [--models] [--canterbury] [--large] [--debug]" >&2
+    echo "Usage: $0 vulkan:N|vulkan-software [--calibrate] [--production] [--models] [--canterbury] [--large] [--debug]" >&2
     exit 2
 }
 [[ $# -gt 0 ]] || usage
 device=$1
 shift
 [[ $device =~ ^vulkan:[0-9]+$ || $device == vulkan-software ]] || usage
+production=false
 models=false
 calibrate=false
 canterbury=false
@@ -20,6 +21,7 @@ profile=release
 flags=(--release)
 for option in "$@"; do
     case $option in
+        --production) production=true ;;
         --models) models=true ;;
         --calibrate) calibrate=true ;;
         --canterbury) canterbury=true; models=true ;;
@@ -121,6 +123,29 @@ fi
 "$bin/examples/registers" "$device" compact > "$out/checked.json"
 cargo test --locked "${flags[@]}" -p gpu-execution --features vulkan,warp,views --tests \
     -- --include-ignored --test-threads=1 2>&1 | tee "$out/native.log"
+production_failed=0
+if $production; then
+    : "${WARP_REFERENCE_PYTHON:?Set the Warp CPU interpreter}" "${WARP_TEST_PYTHON:?Set the bridge interpreter}"
+    for var in DARCYWARP_PERSONAL_ROOT RICHARDSWARP_ROOT FLOODWARP_ROOT; do
+        [[ ${!var:-} = /* ]] || { echo "Set an absolute path for $var" >&2; exit 2; }
+    done
+    # Production controls use release builds and independent result
+    # directories. Retain each failure while continuing other families.
+    mkdir "$out/production"
+    richards=(flat slope seasonal pumping)
+    if $large; then richards+=(million); fi
+    production_case() {
+        local suite=$1
+        shift
+        WARP_RESULTS="$out/production" WARP_HANCOCK_MANNING=fp64 WARP_HANCOCK_WARMUP="${WARP_HANCOCK_WARMUP:-1}" \
+            "$root/native/tests/$suite.sh" "$device" "$@" 2>&1 \
+            | tee "$out/production/$suite.log" || production_failed=1
+    }
+    production_case personal-vfcg
+    production_case richards-packed "${richards[@]}"
+    production_case hancock-regimes localized broad_patch channel rain floodplain pulse front opening basin_rain channels
+    production_case hancock-leaf base/explicit minor/subcycled crest/packed crest/diagonal switch/auto
+fi
 if $models; then
     : "${WARP_REFERENCE_PYTHON:?Set the Warp CPU interpreter}" "${WARP_TEST_PYTHON:?Set the bridge interpreter}"
     for var in DARCYWARP_ROOT RICHARDSWARP_ROOT FLOODWARP_ROOT SHANZ_ROOT; do
@@ -192,4 +217,5 @@ if $models; then
     fi
     (( failed == 0 )) || exit 1
 fi
+(( production_failed == 0 )) || { echo "Production checks failed. See $out/production" >&2; exit 1; }
 echo "Selected checks passed on $device. See $out"

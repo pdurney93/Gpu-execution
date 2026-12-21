@@ -3559,3 +3559,16 @@ Wall differences include different thread contention. The separate
 cold direct run took 56.13 s (52.26 CPU, 83.37 summed wait) during a
 concurrent build, versus an earlier 27.94 s cold interpreter run.
 Keep compilation opt-in pending broader qualification.
+
+### Production validation entry point
+
+Added --production alongside --calibrate, keeping the Lincoln conversion
+controls separate. Verified the disposable warm-up and fresh solve on
+the FP64 local pulse and uniform rain with Warp and converted CPU. Both
+reported no new routes during the measured run. All ten three-second
+channel controls passed with identical fields using the batched CPU
+extension. At one million cells the fastest of the five schedules was
+hybrid for both hosts, Warp 0.123 / 0.123 / <0.001 s and converted
+1.844 / 1.813 / 0.031 s (wall / CPU / runnable wait). CPU demand
+varied even between equivalent schedules on this shared machine.
+The end-to-end physical qualification command remains untested here.

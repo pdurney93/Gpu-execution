@@ -31,6 +31,8 @@ class MeasuredModel:
     def run_device_loop(self, **options):
         engine = hasattr(wp, "device_stats")
         model, device, result = self.model, self.device, self.result
+        if "warmup_limit_s" in result:
+            options["duration"] = min(options["duration"], result["warmup_limit_s"])
         assert model.method_name == "fv1_hancock", model.method_name
         precision = model.numerical_precision()
         assert precision["state_storage"] == "float64"
@@ -122,6 +124,8 @@ def interval(args, case, result):
 
         def build(*values, **options):
             solver, duration = factory(*values, **options)
+            if "warmup_limit_s" in result:
+                duration = min(duration, result["warmup_limit_s"])
             return MeasuredModel(solver, device, result, start), duration
 
         start = time.perf_counter()
@@ -137,6 +141,10 @@ def interval(args, case, result):
         return fields
 
 
+def route(entry):
+    return entry["translation_id"], entry["execution_path"]
+
+
 def run(args):
     assert (args.device != "reference") == hasattr(wp, "device_stats")
     wp.init()
@@ -147,7 +155,18 @@ def run(args):
         print(tag, flush=True)
         with (args.output/f"{tag}-{args.device}.json").open("x") as stream:
             try:
+                if args.warmup > 0:
+                    # Disposable model with the same physical setup and scheduling.
+                    # Discard every array and rebuild from the upstream factory.
+                    warmup = dict(requested_manning=args.manning, warmup_limit_s=args.warmup)
+                    result["warmup"] = warmup
+                    interval(args, case, warmup)
                 fields = interval(args, case, result)
+                if args.warmup > 0 and "trace" in result:
+                    warmed = {route(t) for t in warmup["trace"]}
+                    result["new_routes_after_warmup"] = [
+                        t["name"] for t in result["trace"] if route(t) not in warmed]
+
                 if args.device == "reference":
                     if fields is not None:
                         with (args.output/f"{tag}.npy").open("xb") as data:
@@ -182,7 +201,10 @@ if __name__ == "__main__":
     parser.add_argument("device")
     parser.add_argument("mode", choices=("default", "tiles", "global", "local"))
     parser.add_argument("cases", choices=RASTERS+CONNECTED, nargs="+")
+    parser.add_argument("--warmup", type=float, default=os.getenv("WARP_HANCOCK_WARMUP", "0"))
     options = parser.parse_args()
+    if not np.isfinite(options.warmup) or options.warmup < 0:
+        parser.error("warm-up duration must be finite and nonnegative")
     options.manning = os.getenv("WARP_HANCOCK_MANNING", "fp64")
     if options.manning not in ("fp64", "fp32_power", "upstream"):
         parser.error("WARP_HANCOCK_MANNING must be fp64, fp32_power or upstream")

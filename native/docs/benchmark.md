@@ -472,3 +472,33 @@ checked. A reached reduction, progress limit or conflicting owner
 discards the trial and runs the original schedule before publication.
 Always measure warm-up separately. Software Vulkan testing does not
 establish the best settings for a physical device.
+
+### Production hardware qualification
+
+From the engine checkout, set the absolute paths described above for
+the two interpreters, DARCYWARP_PERSONAL_ROOT, RICHARDSWARP_ROOT and
+FLOODWARP_ROOT. Use a complete FloodWarp benchmark tree. Then run
+
+```sh
+native/tests/accept-vulkan.sh vulkan:0 --calibrate --production
+```
+
+This first verifies the adapter and native tests. It then runs the
+personal V-FCG control, four packed RichardsWarp controls, FP64
+Hancock regimes and all five channel schedules on 400×250 and
+1250×800 grids, followed by quadtree base, minor flood, crest with
+both preconditioners and automatic switching. Production drivers use
+release builds. Add `--large` for the million-cell RichardsWarp
+slope and the additional native memory tests. `--models` retains
+the separate Lincoln-Environmental conversion corpus.
+
+For channels alone run `native/tests/hancock-regimes.sh cpu channels`.
+The default channel interval is the three-second upstream release.
+Set WARP_HANCOCK_STORMS=1 for the 480-second sequence. For raster and
+connected regimes, production runs first warm a disposable model for
+one simulated second (WARP_HANCOCK_WARMUP). Standalone runs default
+to zero. Measured runs always rebuild from upstream inputs and use the
+full original duration. Inspect new_routes_after_warmup for additional
+cold paths and warmup for separate measurements. Kernel routes do not
+uniquely identify every driver compilation. Compare like-for-like
+profiles and retain failed controls when interpreting these results.
