@@ -517,8 +517,10 @@ With `GPU_EXECUTION_STRUCTURED_SHADER=auto`, only a winning compact
 `structured_gather` profile can request this route. Explicit `large`
 or `Program::with_structured_shader_budget(ShaderBudget::Large)` also
 allows programs up to 2,560 instructions, 96 registers, eight loops
-and 320 boundaries. Only these larger shaders use the extended
-eight-quantum execution budget. Compile time can dominate short runs.
+and 320 boundaries, including acyclic programs. Dynamic vector
+loads and replacements check each selector before indexing. Acyclic
+shaders and those above the compact limits use an eight-quantum
+execution budget. Compile time can dominate short runs.
 Integer masks, shifts and reservation counters use the same checked
 arithmetic and staged storage as the compact path.
 

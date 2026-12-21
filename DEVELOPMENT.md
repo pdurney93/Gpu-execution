@@ -3983,3 +3983,21 @@ summed runnable wait 3.712 / 1.955, VM steal sample 5.66% / 3.92%.
 The 3,369 stencil calls took 6.136 / 4.147 s. Eight outer iterations,
 112 cycles, identical final heads. Different load from the earlier
 7.627 s run. Compare these paired observations within their context.
+
+### Direct acyclic shaders and dynamic vector writes
+
+Build structured shader plans lazily. Support checked lane writes
+and include acyclic control flow in the explicit large budget. Four
+software Vulkan tests passed, including an incomplete workgroup, bad
+selectors at either end, ownership errors, discard and rollback.
+
+Packed Richards slope, same 103,680 cells and 90 Krylov iterations.
+Eight face_coefficients calls moved from interpretation (5.051 s)
+to direct execution (.823 s). Dispatches 33,400 → 33,376, syncs
+8,734 → 8,726. Whole warmed llvmpipe solve 83.401 → 84.349 wall,
+136.468 → 128.288 CPU, 78.067 → 86.887 summed runnable wait.
+Setup 119.56 s, disposable warm-up 304.71 s in the new run. Head
+and table max 1.78e-15 m, boundary flux 7.11e-17. No overall elapsed
+speedup established. seed_action and finish_sides still took 21.26
+and 16.06 s. Expanding a 7,812-instruction program through the same
+CubeCL path exceeded a 480 s debug trial. Keep the original ceilings.

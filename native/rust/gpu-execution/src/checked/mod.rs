@@ -230,9 +230,10 @@ fn dispatch_bounded(
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if device.target() != crate::Target::Cpu && n != 0 && aliases.is_empty() {
-        if let Some(plan) = &program.verify(bindings)?.structured {
-            let mode = program.structured_shader.resolve(device, n)?;
-            if plan.enabled(mode) {
+        let mode = program.structured_shader.resolve(device, n)?;
+        if mode != ShaderBudget::Disabled {
+            if matches!(program.structured(program.verify(bindings)?),Some(plan) if plan.enabled(mode))
+            {
                 let status = attempt(
                     program,
                     device,
@@ -502,9 +503,8 @@ fn attempt(
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
         (None, _) if matches!(schedule, Schedule::Structured) => {
-            let shader = plan
-                .structured
-                .as_ref()
+            let shader = program
+                .structured(plan)
                 .ok_or("missing structured shader")?;
             Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
         }

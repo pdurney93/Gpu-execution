@@ -29,7 +29,7 @@ pub(super) struct Verification {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) shader: Option<super::shader::Plan>,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    pub(super) structured: Option<super::shader::Structured>,
+    structured: Option<OnceLock<Option<super::shader::Structured>>>,
 }
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -175,6 +175,21 @@ impl<'a> Program<'a> {
     ) -> Result<()> {
         super::dispatch(self, device, n, bindings, aliases)
     }
+    // Avoid cloning potentially large instruction streams for CPU,
+    // disabled, or uncalibrated executions. A rejected verified
+    // layout needs only one eligibility check for the program.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) fn structured<'p>(
+        &self,
+        plan: &'p Verification,
+    ) -> Option<&'p super::shader::Structured> {
+        let slot = plan.structured.as_ref()?;
+        if slot.get().is_none() {
+            let _ = slot.set(super::shader::Structured::new(self.code, self.registers));
+        }
+        slot.get()?.as_ref()
+    }
+
     pub(super) fn verify(&self, bindings: &[Binding<'_>]) -> Result<&Verification> {
         if self.verified.get().is_none() {
             let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
@@ -216,7 +231,7 @@ impl<'a> Program<'a> {
                 },
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 structured: if !self.grid_stride && !packets {
-                    super::shader::Structured::new(self.code, self.registers)
+                    Some(OnceLock::new())
                 } else {
                     None
                 },

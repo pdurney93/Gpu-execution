@@ -387,13 +387,18 @@ fn block(
                     target = -2i32;
                 }
             }
-        } else if comptime!(op == LANE_GET) {
+        } else if comptime!(op == LANE_GET || op == LANE_SET) {
             let index = r[b];
             let width = comptime!(a % 256);
             if index >= 0.0f64 && index < width as f64 && index.floor() == index {
-                let source = comptime!(a / 256) + index as usize;
-                let value = r[source];
-                r[d] = value;
+                let lane = comptime!(a / 256) + index as usize;
+                if comptime!(op == LANE_GET) {
+                    let value = r[lane];
+                    r[d] = value;
+                } else {
+                    let value = r[d];
+                    r[lane] = value;
+                }
             } else {
                 target = -2i32;
             }

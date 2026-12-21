@@ -80,6 +80,7 @@ impl Structured {
                 | USHORT
                 | FLOAT
                 | LANE_GET
+                | LANE_SET
                 | U_CAST..=U_SHR
                 | I_ATOMIC_OR
                 | I_ATOMIC_ADD
@@ -102,7 +103,7 @@ impl Structured {
                 _ => return None,
             }
         }
-        if loops.is_empty() || starts.len() > 320 {
+        if starts.len() > 320 {
             return None;
         }
         for &(head, last) in &loops {
@@ -116,7 +117,11 @@ impl Structured {
                 }
             }
         }
-        let large = slots > 48 || ops.len() > 320 || loops.len() > 4 || starts.len() > 40;
+        let large = loops.is_empty()
+            || slots > 48
+            || ops.len() > 320
+            || loops.len() > 4
+            || starts.len() > 40;
         let starts: Vec<_> = starts.into_iter().collect();
         let mut sections = Vec::new();
         for pair in starts.windows(2) {
@@ -437,6 +442,84 @@ mod tests {
                 path,
                 (passes == 3).then_some(CompiledPath::DeviceStructured)
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn acyclic_lane_replacement_and_invalid_selector() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+        assert_ne!(target, crate::Target::Cpu);
+        let device = Device::open(target)?;
+        // Replace one of (1,2,3) with 8, then check all three entries
+        // and the dynamic readback. Cover a partial workgroup.
+        const TRIPLE: u32 = (2 << 8) | 3;
+        let mut ops = vec![
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [LITERAL, 3, 1, 0],
+            [LITERAL, 4, 2, 0],
+            [LITERAL, 5, 3, 0],
+            [LANE_SET, 5, TRIPLE, 1],
+            [LANE_GET, 6, TRIPLE, 1],
+        ];
+        for _ in 0..4 {
+            for component in 2..=4 {
+                ops.push([MUL, 6, 6, 5]);
+                ops.push([ADD, 6, 6, component]);
+            }
+        }
+        ops.extend([[STORE, 6, 1, 0], [END, 0, 0, 0]]);
+        let code = ops.as_flattened();
+        let policy = Structured::new(code, 7).unwrap();
+        assert!(!policy.enabled(ShaderBudget::Compact));
+        let program = Program::new(7, code, &[1., 2., 3., 8.])
+            .with_structured_shader_budget(ShaderBudget::Large);
+        let mut selectors = Vec::new();
+        let mut expected = Vec::new();
+        for i in 0..35 {
+            selectors.push((i % 3) as i32);
+            let mut triple = [1., 2., 3.];
+            triple[i % 3] = 8.;
+            let mut value = 8.;
+            for _ in 0..4 {
+                for component in triple {
+                    value = 8. * value + component;
+                }
+            }
+            expected.push(value);
+        }
+        for last in [1, 3, -1] {
+            selectors[34] = last;
+            let input = device.upload(&selectors)?;
+            let mut output = device.upload(&[-2f64; 35])?;
+            take_compiled_path();
+            let result = program.execute(
+                &device,
+                35,
+                &mut [
+                    Binding::Input(&input, 1, 1),
+                    Binding::Update(&mut output, 1, 1),
+                ],
+            );
+            let path = take_compiled_path();
+            let retry = crate::checked::take_device_retry();
+            if last == 1 {
+                result?;
+                assert!(retry.is_none());
+                assert_eq!(path, Some(CompiledPath::DeviceStructured));
+                assert_eq!(output.read()?, expected);
+            } else {
+                let discarded = retry.expect("discard invalid lane updates");
+                assert_eq!(discarded.schedule, "structured_shader");
+                assert_eq!(discarded.reason, "index check");
+                assert!(result.is_err());
+                assert_eq!(path, None);
+                assert_eq!(output.read()?, [-2.; 35]);
+            }
         }
         Ok(())
     }
