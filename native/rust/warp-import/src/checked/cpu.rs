@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Lower verified arithmetic and control flow to host Rust. Memory
-//! operations still use the shared checked evaluator at the original PC.
+//! Lower verified basic blocks to host Rust. Consecutive record lanes
+//! share one range check. Keep the original interpreter positions for
+//! suspension and the same ownership and conversion rules per lane.
 use execution_ir::{floating_atomic, op::*, HEADER, PACKET, QUANTUM, WORDS};
 use std::fmt::Write;
 
-pub(super) fn render(code: &[u32], registers: u32) -> (String, &'static str) {
+pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String, &'static str) {
     let (ops, _) = code.as_chunks::<WORDS>();
     // Bound generated source and compiler work. Keep the ordinary
     // interpreter for tiny wrappers and unusually large kernels.
@@ -44,8 +45,15 @@ pub(super) fn render(code: &[u32], registers: u32) -> (String, &'static str) {
             }
             writeln!(body, "if !w.reserve({},{count}){{break;}}", end - start).unwrap();
         }
-        for (pc, &inst) in ops.iter().enumerate().take(end).skip(start) {
-            instruction(&mut body, pc, inst);
+        let mut pc = start;
+        while pc < end {
+            let count = record_len(&ops[pc..end], constants);
+            if count == 1 {
+                instruction(&mut body, pc, ops[pc]);
+            } else {
+                record(&mut body, &ops[pc..pc + count]);
+            }
+            pc += count;
         }
         if !matches!(ops[end - 1][0], END | JUMP | BRANCH_ZERO) {
             writeln!(body, "pc={end};").unwrap();
@@ -60,6 +68,85 @@ pub(super) fn render(code: &[u32], registers: u32) -> (String, &'static str) {
     }
     body.push_str("}} w.resume(r,pc) }\n");
     (body, ".with_cpu(checked_cpu)")
+}
+
+// Match only adjacent lanes in the same basic block. Keep the original
+// PCs and budget for interpreter re-entry. Physical registers may be
+// reused after their last read, so the base must remain unchanged.
+fn record_len(ops: &[[u32; WORDS]], constants: &[f64]) -> usize {
+    let [op, first, slot, index] = ops[0];
+    if !matches!(op, LOAD | STORE) || (op == LOAD && first == index) {
+        return 1;
+    }
+    let mut count = 1;
+    for (i, group) in ops[1..]
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .take(execution_ir::MAX_RECORD_WIDTH - 1)
+        .enumerate()
+    {
+        let [literal, tmp, pool, _] = group[0];
+        let [add, at, base, delta] = group[1];
+        let [access, reg, array, offset] = group[2];
+        if literal != LITERAL
+            || constants[pool as usize] != (i + 1) as f64
+            || tmp == index
+            || at == index
+            || add != I_ADD
+            || base != index
+            || delta != tmp
+            || access != op
+            || array != slot
+            || offset != at
+        {
+            break;
+        }
+        count += 3;
+        if op == LOAD && reg == index {
+            break;
+        }
+    }
+    count
+}
+
+fn record(body: &mut String, ops: &[[u32; WORDS]]) {
+    let [op, _, array, index] = ops[0];
+    let slot = array as usize * HEADER;
+    let width = ops.len() / 3 + 1;
+    writeln!(body, "let row=r[{}];", index + 1).unwrap();
+    if op == LOAD {
+        writeln!(
+            body,
+            "let record=match w.read_record::<{width}>({slot},row){{Ok(v)=>v,Err(e)=>return e}};"
+        )
+        .unwrap();
+    } else {
+        writeln!(body, "let mut record=[0.;{width}];").unwrap();
+    }
+    // Also reproduce every temporary in source order. A subsequent
+    // instruction can observe an address or a reused literal register.
+    for lane in 0..width {
+        let at = lane * 3;
+        if lane != 0 {
+            let literal = ops[at - 2][1] + 1;
+            let offset = ops[at - 1][1] + 1;
+            writeln!(body, "r[{literal}]={lane}.;r[{offset}]=row+{lane}.;").unwrap();
+        }
+        let reg = ops[at][1] + 1;
+        if op == LOAD {
+            writeln!(body, "r[{reg}]=record[{lane}];").unwrap();
+        } else {
+            writeln!(body, "record[{lane}]=r[{reg}];").unwrap();
+        }
+    }
+    if op == STORE {
+        writeln!(
+            body,
+            "let error=w.write_record({slot},row,record);if error!=0{{return error;}}"
+        )
+        .unwrap();
+    }
 }
 
 fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
@@ -127,5 +214,42 @@ fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
             "if !(-2147483648.0..2147483648.0).contains(&{dst}){{return 6;}}"
         )
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_addresses_must_survive_register_reuse() {
+        let mut ops = [
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [I_ADD, 3, 0, 2],
+            [LOAD, 4, 0, 3],
+            [LITERAL, 2, 1, 0],
+            [I_ADD, 3, 0, 2],
+            [LOAD, 5, 0, 3],
+        ];
+        let constants = [1., 2.];
+        assert_eq!(record_len(&ops, &constants), 7);
+        assert_eq!(record_len(&ops[..3], &constants), 1);
+        assert_eq!(record_len(&ops, &[1., 3.]), 4);
+        ops[3][1] = 0;
+        assert_eq!(record_len(&ops, &constants), 4);
+        ops[3][1] = 4;
+        ops[0][1] = 0;
+        assert_eq!(record_len(&ops, &constants), 1);
+        for at in [0, 3, 6] {
+            ops[at][0] = STORE;
+        }
+        assert_eq!(record_len(&ops, &constants), 7);
+        ops[3][2] = 1;
+        assert_eq!(record_len(&ops, &constants), 1);
+        ops[3][2] = 0;
+        ops[1][1] = 0;
+        ops[2][3] = 0;
+        assert_eq!(record_len(&ops, &constants), 1);
     }
 }

@@ -603,7 +603,7 @@ impl Builder {
                 write!(inputs, ",v_{}", a.name).unwrap();
             }
         }
-        let (cpu, attach) = cpu::render(&code, registers);
+        let (cpu, attach) = cpu::render(&code, registers, &self.constants);
         let mut select = self.single_item_program(code.len(), window, &constants)?;
         if select.is_empty() {
             select.push_str("let program=&PROGRAM;\n");

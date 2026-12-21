@@ -31,45 +31,83 @@ impl CpuWorker<'_> {
         self.table[offset] as f64
     }
     #[inline]
-    fn local(&self, base: usize, index: f64) -> Result<usize, i32> {
-        if index >= 0. && index < f64::from(self.table[base + 1]) && index == index.floor() {
-            Ok(index as usize)
-        } else {
-            Err(2)
-        }
-    }
-    // Resolve aliasing on every read. A staged read must acquire its
-    // ownership tag before accessing the same element as any writer.
-    #[inline]
     pub fn read(&mut self, base: usize, index: f64) -> Result<f64, i32> {
-        let local = self.local(base, index)?;
-        if self.table[base + 3] == 0 {
-            return Ok(self.input[self.table[base] as usize][local]);
-        }
-        let offset = self.table[base + 2] as usize + local;
-        if self.table[base + 3] != super::STAGED_INPUT {
-            let error = machine::cpu::claim_read(self.tags, offset, self.worker as i32 + 1);
-            if error != 0 {
-                return Err(error);
-            }
-        }
-        Ok(self.staged[offset])
+        let [value] = self.read_record(base, index)?;
+        Ok(value)
     }
     #[inline]
     pub fn write(&mut self, base: usize, index: f64, value: f64) -> i32 {
-        let Ok(local) = self.local(base, index) else {
+        self.write_record(base, index, [value])
+    }
+    // A sequence of consecutive scalar accesses starts with a checked
+    // integer position. The first out-of-range lane is at most len, which
+    // fits i32 for every verified binding. Keep claims and conversions
+    // separate for every element in mutable storage.
+    #[inline]
+    fn record<const N: usize>(&self, base: usize, index: f64) -> Result<usize, i32> {
+        let len = self.table[base + 1] as usize;
+        if !(index >= 0. && index < len as f64 && index == index.floor()) {
+            return Err(2);
+        }
+        let first = index as usize;
+        if N > len - first {
+            return Err(2);
+        }
+        Ok(first)
+    }
+    #[inline]
+    pub fn read_record<const N: usize>(
+        &mut self,
+        base: usize,
+        index: f64,
+    ) -> Result<[f64; N], i32> {
+        let first = self.record::<N>(base, index)?;
+        let mut values = [0.; N];
+        let kind = self.table[base + 3];
+        if kind == 0 {
+            let input = self.input[self.table[base] as usize];
+            values.copy_from_slice(&input[first..first + N]);
+        } else {
+            let start = self.table[base + 2] as usize + first;
+            if kind != super::STAGED_INPUT {
+                for at in start..start + N {
+                    let error = machine::cpu::claim_read(self.tags, at, self.worker as i32 + 1);
+                    if error != 0 {
+                        return Err(error);
+                    }
+                }
+            }
+            values.copy_from_slice(&self.staged[start..start + N]);
+        }
+        Ok(values)
+    }
+    #[inline]
+    pub fn write_record<const N: usize>(
+        &mut self,
+        base: usize,
+        index: f64,
+        values: [f64; N],
+    ) -> i32 {
+        let Ok(first) = self.record::<N>(base, index) else {
             return 2;
         };
-        let offset = self.table[base + 2] as usize + local;
-        machine::cpu::checked_store(
-            self.tags,
-            offset,
-            self.worker as i32 + 1,
-            self.table[base + 7],
-            value,
-            self.staged,
-        )
+        let start = self.table[base + 2] as usize + first;
+        for (lane, value) in values.into_iter().enumerate() {
+            let error = machine::cpu::checked_store(
+                self.tags,
+                start + lane,
+                self.worker as i32 + 1,
+                self.table[base + 7],
+                value,
+                self.staged,
+            );
+            if error != 0 {
+                return error;
+            }
+        }
+        0
     }
+
     // Stay within one tick. At a packet boundary the interpreter
     // suspends immediately after the last contribution, even mid-block.
     #[inline]

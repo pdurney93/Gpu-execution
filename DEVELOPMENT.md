@@ -2952,3 +2952,19 @@ The explicit 100,003-worker challenge kept 128 over 256. Separately,
 fresh checked calibration took 2.50 s, selected 128 in the initial
 search at all four sizes and reused all four entries on reload. These
 are software measurements. Physical adapter calibration remains open.
+
+### Group contiguous vector lanes in generated Rust CPU blocks
+
+A shared instruction change reduced the 100,000-cell channel time but
+regressed the million-cell llvmpipe run from 15.45 to 17.51 s after
+contention adjustment. Discarded that experiment. The device evaluator,
+bytecode, budget and resume positions are unchanged.
+
+For a proven sequence inside one CPU block, check the complete scalar
+range once. Preserve every private register assignment and all per-lane
+ownership tags and conversions. Stop grouping on a base register change.
+In Vulkan-enabled release builds with tuning off, adjusted Rust CPU times
+fell from 606 to 473 ms on 100,000 cells and 6.98 to 6.11 s on one
+million. Both FP64 states matched Warp CPU exactly. All seven restart
+outputs remained bitwise identical. The checked bridge tests include
+multiple writers, an out-of-range row and repeated writes by one worker.
