@@ -3532,3 +3532,30 @@ The packaged 304,552-cell minor flood also passed with 113 accepted
 steps and 1,463 explicit substeps over 900 s. The converted checkpoint
 matched, residual 4.82e-7 m³. Warp wall / CPU / summed wait were
 54.63 / 54.33 / 0.30 s and converted 222.78 / 212.83 / 9.93 s.
+
+### Direct CubeCL work-list compilation
+
+A verified queue can expand basic blocks at shader compilation time.
+The direct path removes opcode fetch, register-bank allocation and
+tick dispatch from eligible loops. It shares the device ownership and
+typed store checks. A failed claim prevents later staged accesses,
+and every lane must finish before publication. The accelerator test
+covers reverse gathers, partial workgroups, a duplicate location, a
+guarded reduction, changing scalar values and late failure.
+
+Opt-in FP64 local pulse on software Vulkan, 16 simulated seconds,
+width 256. Each profiled run started from a fresh model after a separate
+one-second warm-up. Both passed with maximum error 3.13e-15 and no new
+routes after warm-up. In each run advance launched 150 times and
+limit_donors 16 times. The larger faces and predict loops still accounted
+for 12.62 s of the direct run and require a different lowering.
+
+| Profile | Warm-up wall s | Solve wall / CPU / summed wait s | Advance s | H2D / D2H bytes | Dispatch / sync |
+|---|---:|---:|---:|---:|---:|
+| Expanded interpreter | 1.514 | 21.821 / 46.571 / 4.721 | 1.733 | 4491928 / 26812 | 44970 / 4887 |
+| Direct eligible loops | 2.439 | 20.973 / 36.330 / 16.192 | 1.048 | 2957176 / 25192 | 44649 / 4790 |
+
+Wall differences include different thread contention. The separate
+cold direct run took 56.13 s (52.26 CPU, 83.37 summed wait) during a
+concurrent build, versus an earlier 27.94 s cold interpreter run.
+Keep compilation opt-in pending broader qualification.

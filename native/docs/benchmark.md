@@ -460,3 +460,15 @@ heads. Whole-process native CPU and sampled thread wait include setup
 and I/O. API solve_timing covers the solve call. Concurrent thread waits
 overlap and cannot be subtracted from solver wall time. A new results
 directory records both revisions, the input digest and build logs.
+
+Set `GPU_EXECUTION_QUEUE_SHADER=1` with an expanded width to request
+direct CubeCL compilation of small single-loop queues. Rust callers can
+use `Program::with_queue(width, true)` to override the environment for
+one program. The trace distinguishes a committed `compiled_device_queue`
+from the interpreted expanded path. Only verified ungrouped programs
+with up to 48 registers, 640 operations and 32 block boundaries are
+eligible. Bounds, integer conversions, ownership and completion remain
+checked. A reached reduction, progress limit or conflicting owner
+discards the trial and runs the original schedule before publication.
+Always measure warm-up separately. Software Vulkan testing does not
+establish the best settings for a physical device.

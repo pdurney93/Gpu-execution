@@ -496,7 +496,7 @@ pub(super) mod cpu {
 }
 pub(super) use cpu::run;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-mod gpu {
+pub(super) mod gpu {
     use cubecl::prelude::*;
     use execution_ir::op;
     #[cube]

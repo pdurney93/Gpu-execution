@@ -15,6 +15,7 @@ pub struct Program<'a> {
     pub(super) constants: &'a [f64],
     pub(super) cpu: Option<super::cpu::Kernel>,
     grid_stride: bool,
+    pub(super) settings: Option<super::grid::Settings>,
     verified: OnceLock<Verification>,
 }
 pub(super) struct Verification {
@@ -24,6 +25,8 @@ pub(super) struct Verification {
     pub(super) extended: bool,
     pub(super) grid: Option<super::grid::Grid>,
     pub(super) queue: Option<execution_ir::Queue>,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) shader: Option<super::shader::Plan>,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -34,6 +37,7 @@ impl<'a> Program<'a> {
             constants,
             cpu: None,
             grid_stride: false,
+            settings: None,
             verified: OnceLock::new(),
         }
     }
@@ -54,6 +58,17 @@ impl<'a> Program<'a> {
     pub const fn with_grid_stride(mut self) -> Self {
         self.grid_stride = true;
         self
+    }
+    /// Override the environment for this program. A width of one keeps
+    /// the original schedule. Larger widths and direct compilation are
+    /// requests subject to verification and transactional retry.
+    pub fn with_queue(self, width: usize, compile: bool) -> Result<Self> {
+        let mut program = self.with_grid_stride();
+        // Recheck queue eligibility even if a previous call already
+        // verified the program using the original schedule.
+        program.verified = OnceLock::new();
+        program.settings = Some(super::grid::Settings::new(width, compile)?);
+        Ok(program)
     }
     pub fn execute(&self, device: &Device, n: usize, bindings: &mut [Binding<'_>]) -> Result<()> {
         self.execute_with_aliases(device, n, bindings, &[])
@@ -100,6 +115,13 @@ impl<'a> Program<'a> {
             };
             let _ = self.verified.set(Verification {
                 queue,
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                shader: match queue {
+                    Some(candidate) => {
+                        super::shader::Plan::new(self.code, self.registers, candidate)
+                    }
+                    None => None,
+                },
                 layouts,
                 folds,
                 packet_slots: if packets {

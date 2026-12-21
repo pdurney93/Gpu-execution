@@ -13,6 +13,8 @@ pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
 mod machine;
 mod packets;
 mod program;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod shader;
 pub use program::Program;
 mod storage;
 pub use execution_ir::op;
@@ -25,6 +27,7 @@ pub use storage::{Array, Binding};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompiledPath {
     Queue(usize),
+    DirectQueue(usize),
     Sparse,
     Stencil,
     Rows,
@@ -157,12 +160,14 @@ fn dispatch_bounded(
     if device.target() != crate::Target::Cpu && (1..=4).contains(&n) && aliases.is_empty() {
         if let Some(queue) = program.verify(bindings)?.queue {
             if (n == 1 || queue.grouped) && matches!(bindings[queue.step], Binding::Scalar(1.0)) {
-                let width = grid::queue_width()?;
-                if width > 1 {
-                    let trial = Some((queue.step, width));
+                let settings = match program.settings {
+                    Some(settings) => settings,
+                    None => grid::Settings::read()?,
+                };
+                if settings.width > 1 {
+                    let trial = Some((queue.step, settings.width, settings.compile));
                     let status = attempt(program, device, n, bindings, aliases, limit, trial)?;
                     if status == 0 {
-                        COMPILED.set(Some(CompiledPath::Queue(n * width)));
                         return Ok(());
                     }
                     // Overlapping iteration footprints can be legal for
@@ -187,11 +192,11 @@ fn attempt(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
     limit: usize,
-    queue: Option<(usize, usize)>,
+    queue: Option<(usize, usize, bool)>,
 ) -> Result<i32> {
     let n = match queue {
         None => logical,
-        Some((_, width)) => logical.checked_mul(width).ok_or("queue size overflow")?,
+        Some((_, width, _)) => logical.checked_mul(width).ok_or("queue size overflow")?,
     };
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if device.1.is_some() {
@@ -251,7 +256,7 @@ fn attempt(
     for (slot, arg) in bindings.iter().enumerate() {
         if let Binding::Scalar(v) = arg {
             prefix.push(match queue {
-                Some((step, width)) if slot == step => width as f64,
+                Some((step, width, _)) if slot == step => width as f64,
                 _ => *v,
             });
         }
@@ -339,7 +344,7 @@ fn attempt(
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
-    let mut registers = device.scratch_empty::<f64>(register_count)?;
+
     if !prefix.is_empty() {
         match &mut inputs.storage {
             crate::Storage::Cpu(slice) => slice[..prefix.len()].copy_from_slice(&prefix),
@@ -397,24 +402,44 @@ fn attempt(
             .unwrap_or(0);
         (cursor, limit)
     });
-    let mut job = Job {
-        grid,
-        device,
-        total: n,
-        active,
-        code,
-        table: &table,
-        host_inputs: &views,
-        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-        input: &inputs,
-        staged: &mut staged,
-        registers: &mut registers,
-        tags: &mut tags,
-        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-        staged_len,
-        packet,
+    // A successful specialization needs neither a register bank nor a
+    // device copy of the instruction stream. All outputs remain staged
+    // until every dispatched worker reports completion.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let direct = match (queue, &plan.shader) {
+        (Some((_, _, true)), Some(shader)) => {
+            Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
+        }
+        _ => None,
     };
-    let status = job.run(program.cpu, plan.extended, plan.packet_slots)?;
+    #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
+    let direct: Option<i32> = None;
+    let (status, route) = if let Some(result) = direct {
+        (result, CompiledPath::DirectQueue(n))
+    } else {
+        let mut registers = device.scratch_empty::<f64>(register_count)?;
+        let mut job = Job {
+            grid,
+            device,
+            total: n,
+            active,
+            code,
+            table: &table,
+            host_inputs: &views,
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            input: &inputs,
+            staged: &mut staged,
+            registers: &mut registers,
+            tags: &mut tags,
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            staged_len,
+            packet,
+        };
+        (
+            job.run(program.cpu, plan.extended, plan.packet_slots)?,
+            CompiledPath::Queue(n),
+        )
+    };
     if status != 0 {
         return Ok(status);
     }
@@ -429,6 +454,9 @@ fn attempt(
             Binding::Atomic(x, _) => x.copy_from(&tags, 0, out, x.len())?,
             _ => {}
         }
+    }
+    if queue.is_some() {
+        COMPILED.set(Some(route));
     }
     Ok(0)
 }
