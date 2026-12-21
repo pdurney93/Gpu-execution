@@ -766,6 +766,7 @@ struct Compiler<'a> {
     flat: HashMap<String, String>,
     columns: HashMap<String, String>,
     products: HashMap<String, usize>,
+    tuple_products: HashSet<String>,
     products_from: HashMap<String, String>,
     projection: Option<(usize, usize)>,
     results: Vec<values::Field>,

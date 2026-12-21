@@ -297,6 +297,10 @@ impl Builder {
         if !s.defined.contains(root) {
             return Err(format!("undefined target {key}"));
         }
+        if let Expr::Attribute(attribute) = target {
+            let owner = self.expr(s, &attribute.value)?;
+            return self.field_place(owner, &attribute.attr);
+        }
         Ok(Place::Local(self.expr(s, target)?))
     }
 }

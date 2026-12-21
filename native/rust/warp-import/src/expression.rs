@@ -620,7 +620,7 @@ impl Compiler<'_> {
             _ if is_tid(e) && self.indices.len() == 1 => {
                 Ok((format!("v_{}", self.indices[0]), "i32"))
             }
-            Expr::Attribute(_) => {
+            Expr::Attribute(attribute) => {
                 match warp(e) {
                     Some("inf") => return Ok(("f32::INFINITY".into(), "f32")),
                     Some("nan") => return Ok(("f32::NAN".into(), "f32")),
@@ -634,6 +634,9 @@ impl Compiler<'_> {
                         let (v, t) = k.operand();
                         return Ok((format!("({v:?}{t})"), t));
                     }
+                }
+                if let Some(width) = self.width(&attribute.value) {
+                    return self.read_lane(&attribute.value, &attribute.attr, width);
                 }
                 let key = self.reference(e).ok_or("unresolved attribute")?;
                 let ty = *self.locals.get(&key).ok_or("expected a scalar field")?;

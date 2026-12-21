@@ -19,6 +19,22 @@ pub(super) fn lerp(
     Ok((format!("{{let lerp_a={a};let lerp_b={b};let lerp_t={weight};lerp_a*(1{ty}-lerp_t)+lerp_b*lerp_t}}"), ty))
 }
 
+/// Warp v1.17.0 codegen.py, Adjoint.vector_component_index:
+/// one character, valid only within the declared vector width.
+pub(super) fn named_lane(name: &str, width: usize) -> Result<usize> {
+    let index = match name {
+        "x" => 0,
+        "y" => 1,
+        "z" => 2,
+        "w" => 3,
+        _ => return Err(format!("unsupported vector component .{name}")),
+    };
+    if index >= width {
+        return Err(format!("vector component .{name} exceeds width {width}"));
+    }
+    Ok(index)
+}
+
 pub fn vector(name: &str) -> Option<(usize, Ty)> {
     if matches!(name, "vec2" | "vec3" | "vec4") {
         return Some((name[3..].parse().ok()?, "f32"));
@@ -275,6 +291,46 @@ impl Compiler<'_> {
             }
         }
         result_width(self.module(), e, 0)
+    }
+
+    // Tuple results also use scalar registers. Width alone does not
+    // prove a named lane exists. Defer ambiguous helper results to the
+    // checked frontend, which retains the return type.
+    fn may_be_tuple(&self, e: &Expr) -> bool {
+        match e {
+            Expr::Tuple(_) => true,
+            Expr::Name(n) => self.tuple_products.contains(n.id.as_str()),
+            Expr::Call(call) => match qualified(&call.func) {
+                Some(key) => self.module().has_helper(&key),
+                None => true,
+            },
+            Expr::BinOp(op) => self.may_be_tuple(&op.left) || self.may_be_tuple(&op.right),
+            Expr::UnaryOp(op) => self.may_be_tuple(&op.operand),
+            _ => false,
+        }
+    }
+
+    pub(super) fn read_lane(
+        &mut self,
+        e: &Expr,
+        field: &str,
+        width: usize,
+    ) -> Result<(String, Ty)> {
+        if self.may_be_tuple(e) {
+            return Err("named components require a known vector, not a tuple".into());
+        }
+        let index = named_lane(field, width)?;
+        if matches!(e, Expr::Name(_) | Expr::Subscript(_)) {
+            return self.project(e, index, width);
+        }
+        // A constructor can contain effects or type errors in any lane.
+        // Materialize its operands before extracting one component.
+        let prior = self.pure;
+        self.pure = true;
+        let result = self.bind_product(e, width);
+        self.pure = prior;
+        let (bindings, types) = result?;
+        Ok((format!("{{{bindings} __gpu_tuple_{index}}}"), types[index]))
     }
 
     pub fn project(&mut self, e: &Expr, part: usize, count: usize) -> Result<(String, Ty)> {
@@ -792,6 +848,9 @@ impl Compiler<'_> {
                         self.products_from.insert(name.into(), source.into());
                     }
                 }
+            }
+            if self.may_be_tuple(value) {
+                self.tuple_products.insert(name.into());
             }
             self.products.insert(name.into(), keys.len());
         }

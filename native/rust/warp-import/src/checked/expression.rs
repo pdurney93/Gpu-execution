@@ -3,6 +3,21 @@ use super::*;
 use ast::{BoolOp, UnaryOp};
 
 impl Builder {
+    // Named access shares the indexed lane operation. Keep the address
+    // for a local assignment, and snapshot the scalar for an expression.
+    pub(super) fn field_place<'a>(
+        &mut self,
+        value: Value<'a>,
+        key: &str,
+    ) -> Result<memory::Place<'a>> {
+        if let Value::Number(number) = value {
+            if number.shape.cols == 1 && number.shape.rows > 1 {
+                let index = values::named_lane(key, number.shape.rows as usize)?;
+                return Ok(memory::Place::Lane(number, self.int(index as i32)));
+            }
+        }
+        Ok(memory::Place::Local(value.field(key)?))
+    }
     pub(super) fn condition(&mut self, s: &mut Frame<'_>, test: &Expr) -> Result<Number> {
         let v = self.expr(s, test)?.number()?.scalar()?;
         if v.shape.ty == "i32" {
@@ -64,7 +79,8 @@ impl Builder {
             if s.defined.contains(root) {
                 let mut v = s.locals.get(root).ok_or("unknown variable")?.clone();
                 for field in key.split('.').skip(1) {
-                    v = v.field(field)?;
+                    let place = self.field_place(v, field)?;
+                    v = self.read(&place)?;
                 }
                 return Ok(v);
             }
@@ -87,7 +103,9 @@ impl Builder {
             return Ok(Value::Number(self.literal("f32", x)));
         }
         if let Expr::Attribute(a) = e {
-            return self.expr(s, &a.value)?.field(a.attr.as_str());
+            let value = self.expr(s, &a.value)?;
+            let place = self.field_place(value, &a.attr)?;
+            return self.read(&place);
         }
         Err("unresolved reference".into())
     }

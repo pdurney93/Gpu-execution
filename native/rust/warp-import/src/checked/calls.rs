@@ -246,6 +246,9 @@ impl Builder {
             } else {
                 self.expr(s, e)?.number()?
             };
+            if shape.len() > 1 && shape.ty != "bool" && arg.shape.ty == "bool" {
+                return Err("numeric components require an explicit cast from bool".into());
+            }
             if args.len() == 1 && arg.shape.len() > 1 {
                 if shape.cols != 1 || shape.rows != arg.shape.rows || arg.shape.cols != 1 {
                     return Err("vector copy requires matching lengths".into());
