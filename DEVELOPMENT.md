@@ -3519,3 +3519,16 @@ passed all nine explicit FP64 default regimes. Localized rainfall
 changed from 28.597 / 26.798 / 1.799 to 12.799 / 12.585 / 0.214 s,
 connected floodplain from 3.985 / 3.954 / 0.031 to 2.089 / 2.058 /
 0.031 s. These are individual runs with different scheduler waits.
+
+### Repeatable native and converted controls
+
+The personal V-FCG runner passed at 316² cells, seed 42. Warp CPU,
+fork CLI, workspace CLI, converted CPU and workspace native software
+Vulkan all used seven outer iterations and 108 cycles. All CPU heads
+were identical. Maximum device difference was 1.09e-11 m. Concurrent
+compilation and scheduler contention make this a correctness run.
+
+The packaged 304,552-cell minor flood also passed with 113 accepted
+steps and 1,463 explicit substeps over 900 s. The converted checkpoint
+matched, residual 4.82e-7 m³. Warp wall / CPU / summed wait were
+54.63 / 54.33 / 0.30 s and converted 222.78 / 212.83 / 9.93 s.

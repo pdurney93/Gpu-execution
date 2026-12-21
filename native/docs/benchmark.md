@@ -433,3 +433,30 @@ the original schedule on the same device. The trace reports
 `checked_device_queue_interpreter` and `queue_workers` only after a
 successful expanded launch. This option still uses interpreted device
 arithmetic and is awaiting physical adapter validation.
+
+### Personal DarcyWarp V-FCG
+
+Use the **pdurney93/DarcyWarp dev** checkout for the performance control.
+Leave DARCYWARP_ROOT pointed at Lincoln-Environmental for import tests.
+Set WARP_REFERENCE_PYTHON and WARP_TEST_PYTHON to absolute Python 3.11+
+paths with the upstream benchmark dependencies. Only the reference
+environment needs Warp. DW_BENCHMARK_PYTHONPATH can supply additional
+directories for those dependencies.
+
+```sh
+export DARCYWARP_PERSONAL_ROOT=/path/to/personal/DarcyWarp
+GPU_EXECUTION_CPU_THREADS=3 native/tests/personal-vfcg.sh vulkan:0
+```
+
+The default side is 1000 (WARP_VFCG_SIZE). Both native CLIs use four
+workers (WARP_VFCG_THREADS). The original Warp CPU and converted CPU
+drivers use the same seed-42 case, upstream stopping options and a
+separate 200² warm-up. WARP_PROFILE=1 adds synchronized converted
+kernel timings. The optional accelerator run uses the workspace native
+solver with device systems and CPU orchestration. Use cpu to omit it.
+
+Compare stats.solve_s, independent budget checks, iterations and final
+heads. Whole-process native CPU and sampled thread wait include setup
+and I/O. API solve_timing covers the solve call. Concurrent thread waits
+overlap and cannot be subtracted from solver wall time. A new results
+directory records both revisions, the input digest and build logs.
