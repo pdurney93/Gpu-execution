@@ -749,11 +749,15 @@ impl Builder {
             {
                 let square = self.vector_op("dot", *x, *x)?;
                 let length = self.unary(Code::SQRT, square, x.shape.ty);
-                let output = self.alloc(x.shape);
+                let output = self.zero(x.shape);
+                let zero = self.literal(x.shape.ty, 0.0);
+                let valid = self.calc(Code::GT, length, zero)?;
+                let skip = self.jump(Code::BRANCH_ZERO, valid.base);
                 for i in 0..x.shape.len() {
                     let component = self.calc(Code::DIV, x.component(i), length)?;
                     self.copy(output.component(i), component)?;
                 }
+                self.patch(skip);
                 Ok(output)
             }
             ("length_sq", [x]) => self.vector_op("dot", *x, *x),
