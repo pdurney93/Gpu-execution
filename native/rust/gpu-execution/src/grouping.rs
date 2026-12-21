@@ -103,8 +103,11 @@ impl Buffer<i32> {
         let mut index = GroupedRows {
             selector: version,
             signed,
-            offsets: d.zeros(groups + 1)?,
-            members: d.zeros(n)?,
+            // These leases stay live until the final index owner drops.
+            // Only backing storage returns to the pool. Reinitialize the
+            // inactive tail and offsets even for empty or all-masked maps.
+            offsets: d.scratch(groups + 1, 0i32)?,
+            members: d.scratch(n, 0i32)?,
             active: 0,
             widest: 0,
         };

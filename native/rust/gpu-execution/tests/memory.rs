@@ -343,12 +343,12 @@ fn scratch_retains_a_timestep_and_obeys_both_caps() -> Result<()> {
     // Interleave differently sized workspaces. Keeping only the last few
     // leases would force every allocation to miss on the second pass.
     for _ in 0..2 {
-        for n in 1..=64 {
+        for n in (65..=172).chain(1..=64) {
             let _buffer = d.scratch_empty::<u32>(n)?;
         }
     }
-    assert_eq!(d.stats().allocations, 64);
-    assert_eq!(d.stats().scratch_hits, 64);
+    assert_eq!(d.stats().allocations, 172);
+    assert_eq!(d.stats().scratch_hits, 172);
     d.configure_scratch(1024, 3)?;
     let policy = d.scratch_stats()?;
     assert_eq!(policy.cached_entries, 3);

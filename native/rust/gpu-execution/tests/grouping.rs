@@ -63,6 +63,25 @@ fn exercise(d: &Device) -> Result<()> {
     assert_eq!(index.offsets().read()?, [0, 1, 3, 5, 8]);
     assert_eq!(index.members().read()?, [5, 3, 6, 1, 7, 0, 2, 4]);
     assert!(plain.grouped_rows(None, 9, 4, false).is_err());
+    // A changed map must get fresh contents while old readers keep their
+    // original group. Once released, the same shapes need no allocation.
+    let mut changing = d.upload(&[0, 1, 0, 2, 1])?;
+    let first = changing.grouped_rows(None, 5, 3, true)?;
+    changing.fill(-1)?;
+    let empty = changing.grouped_rows(None, 5, 3, true)?;
+    assert_eq!(empty.offsets().read()?, [0, 0, 0, 0]);
+    assert_eq!(first.offsets().read()?, [0, 2, 4, 5]);
+    assert_eq!(first.members().read()?, [0, 2, 1, 4, 3]);
+    drop(first);
+    drop(empty);
+    changing.fill(-1)?;
+    let before = d.stats();
+    let recycled = changing.grouped_rows(None, 5, 3, true)?;
+    assert_eq!(recycled.offsets().read()?, [0, 0, 0, 0]);
+    assert_eq!(recycled.members().read()?, [0; 5]);
+    assert_eq!(d.stats().allocations, before.allocations);
+    assert!(d.stats().scratch_hits >= before.scratch_hits + 2);
+
     let none = d.upload(&[-3, -1])?.grouped_rows(None, 2, 1, true)?;
     assert_eq!(none.offsets().read()?, [0, 0]);
     assert_eq!(none.active(), 0);

@@ -71,9 +71,9 @@ pub(super) struct Pool {
     bytes: usize,
     entries: usize,
 }
-/// Leave room for several checked kernels' immutable code, shape tables
-/// and scratch buffers in one timestep. The byte budget still takes priority.
-pub const DEFAULT_SCRATCH_ENTRIES: usize = 128;
+/// A batched queue solve can interleave over 170 immutable images,
+/// shape tables and workspaces. The byte limit remains independent.
+pub const DEFAULT_SCRATCH_ENTRIES: usize = 256;
 
 impl Default for Pool {
     fn default() -> Self {

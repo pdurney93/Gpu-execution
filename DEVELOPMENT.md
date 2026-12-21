@@ -3776,3 +3776,15 @@ The 1,024,000-cell structured Richards control also passed. Setup fell
 from 145.94 s to 43.07 s, solve from 195.512 / 193.572 / 1.941 s to
 174.080 / 171.127 / 2.953 s. All 8 Newton iterations, 122 Krylov
 iterations, 164 matvecs, heads, water table and boundary fluxes matched.
+
+### Reuse grouped queue storage
+
+On the same calibrated 16 s FP64 local pulse, retaining up to 256
+scratch entries instead of 128 reduced warmed allocations from 2,355
+to 632 and uploads from 646 (4,317,208 bytes) to one (208 bytes).
+The byte cap stays at 256 MiB. Wall / CPU / summed wait was
+21.454 / 33.077 / 21.137 s. Each remaining pair of allocations was
+tied to rebuilding the grouping index. Lease offsets and members from
+the scratch pool too, clear inactive rows and retain old leases for
+live readers. CPU and software Vulkan tests cover invalidation, empty
+groups and allocation-free recycling after the last reader drops.
