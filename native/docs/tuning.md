@@ -57,7 +57,13 @@ the 32-way addition order. Indirect launches keep their prepared grids.
 Checked programs keep their validation and instruction schedules.
 
 The `checked` family calibrates the shared FP64 evaluator using a
-reversed gather, conditional arithmetic and staged stores. It measures
+reversed gather, conditional arithmetic and staged stores. A winning
+width must also beat the generic launch on a loop with eight or sixteen
+iterations per worker. Only that width goes through the second search.
+Both outputs must match Rust CPU bit for bit. If the budget expires
+before confirmation, the entry is left for a later calibration.
+The profile reports times for the first workload. Calibration counts
+the extra check in `extended_confirmations`. The search measures
 31, 10,003, 100,003 and 524,287 workers. The last size keeps the sample
 inside one register window. Larger launches choose a width per active
 window, including the final partial window. Only linear workgroups with

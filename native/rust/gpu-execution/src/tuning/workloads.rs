@@ -133,6 +133,15 @@ impl Case {
                 .device_local_heap_bytes
                 .is_none_or(|limit| bytes <= limit / 16)
     }
+    pub fn checked_loop(self, d: &Device) -> Result<Box<dyn Sample>> {
+        if self.key.family != Family::Checked {
+            return Err("expected a checked calibration case".into());
+        }
+        let mut sample = CheckedFields::new(d, self.count)?;
+        sample.iterative = true;
+        Ok(Box::new(sample))
+    }
+
     pub fn create(self, d: &Device) -> Result<Box<dyn Sample>> {
         if self.key.family == Family::Checked {
             return Ok(Box::new(CheckedFields::new(d, self.count)?));
@@ -166,6 +175,7 @@ use super::Trial as Sample;
 // divergence, ownership checks, staged publication and completion reads.
 // A reversed gather has a non-divisible tail and an odd midpoint.
 struct CheckedFields {
+    iterative: bool,
     input: Buffer<f64>,
     output: Buffer<f64>,
 }
@@ -177,6 +187,7 @@ impl CheckedFields {
             values.push(f64::from(input(i)) + 1.0 / 4_294_967_296.);
         }
         Ok(Self {
+            iterative: false,
             input: d.upload(&values)?,
             output: d.zeros(n)?,
         })
@@ -209,7 +220,39 @@ impl Sample for CheckedFields {
             [END, 0, 0, 0],
         ];
         static PROGRAM: Program<'static> = Program::new(5, CODE.as_flattened(), &[1., 0.5]);
-        PROGRAM.execute(
+        // Confirm a winning width with unequal loop trip counts. This
+        // uses the same evaluator and bindings, but spends more time in
+        // arithmetic and divergent control flow than in the initial gather.
+        // After k iterations the answer is b + abs(a-b) / 2^k.
+        const LOOP: &[[u32; execution_ir::WORDS]] = &[
+            [TID, 0, 0, 0],
+            [SIZE, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [I_SUB, 1, 1, 2],
+            [I_SUB, 1, 1, 0],
+            [LOAD, 3, 0, 0],
+            [LOAD, 1, 0, 1],
+            [GT, 4, 3, 1],
+            [BRANCH_ZERO, 11, 4, 0],
+            [LITERAL, 4, 1, 0],
+            [JUMP, 12, 0, 0],
+            [LITERAL, 4, 2, 0],
+            [SUB, 3, 3, 1],
+            [ABS, 3, 3, 0],
+            [LITERAL, 2, 3, 0],
+            [MUL, 3, 3, 2],
+            [ADD, 3, 1, 3],
+            [LITERAL, 2, 0, 0],
+            [I_SUB, 4, 4, 2],
+            [BRANCH_ZERO, 21, 4, 0],
+            [JUMP, 12, 0, 0],
+            [STORE, 3, 1, 0],
+            [END, 0, 0, 0],
+        ];
+        static ITERATIVE: Program<'static> =
+            Program::new(5, LOOP.as_flattened(), &[1., 16., 8., 0.5]);
+        let program = if self.iterative { &ITERATIVE } else { &PROGRAM };
+        program.execute(
             d,
             self.input.len(),
             &mut [
@@ -228,6 +271,36 @@ impl Sample for CheckedFields {
         }
         Ok(bits)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn checked_loop_matches_both_trip_counts() -> Result<()> {
+    check_loop(&Device::cpu())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn checked_loop_on_device() -> Result<()> {
+    let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+    check_loop(&Device::open(target)?)
+}
+
+#[cfg(test)]
+fn check_loop(d: &Device) -> Result<()> {
+    let n = 259;
+    let mut sample = CheckedFields::new(d, n)?;
+    sample.iterative = true;
+    sample.clear()?;
+    sample.run(d)?;
+    let values = sample.input.read()?;
+    for (i, bits) in sample.bits()?.into_iter().enumerate() {
+        let (a, b) = (values[i], values[n - 1 - i]);
+        let divisor = if a > b { 65536. } else { 256. };
+        assert_eq!(bits, (b + (a - b).abs() / divisor).to_bits());
+    }
+    Ok(())
 }
 
 struct ScalarReads<T: crate::Element> {

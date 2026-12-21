@@ -319,6 +319,36 @@ impl Search<'_> {
         }
         Ok(Some(elapsed))
     }
+    fn built_in(&mut self, case: Case, confirm: Option<Strategy>) -> Result<Option<Choice>> {
+        type Factory = fn(Case, &Device) -> Result<Box<dyn Trial>>;
+        let (make, alternatives): (Factory, Vec<Strategy>) = match confirm {
+            Some(strategy) => (Case::checked_loop, vec![strategy]),
+            None => (
+                Case::create,
+                candidates(case.key, self.hardware, self.options.exhaustive),
+            ),
+        };
+        let cpu = Device::cpu();
+        let mut reference = make(case, &cpu)?;
+        reference.clear()?;
+        reference.run(&cpu)?;
+        let expected = reference.bits()?;
+        drop(reference);
+        if self.expired() {
+            return Ok(None);
+        }
+        self.device.set_strategy(Some(Strategy::default()))?;
+        let mut sample = make(case, self.device)?;
+        self.search(
+            sample.as_mut(),
+            &expected,
+            case.key,
+            case.workers,
+            repeats(case),
+            alternatives,
+        )
+    }
+
     fn search(
         &mut self,
         trial: &mut dyn Trial,
@@ -326,6 +356,7 @@ impl Search<'_> {
         key: Workload,
         workers: usize,
         reps: usize,
+        alternatives: Vec<Strategy>,
     ) -> Result<Option<Choice>> {
         let d = self.device;
         d.set_strategy(Some(Strategy::default()))?;
@@ -347,7 +378,7 @@ impl Search<'_> {
             strategy: Strategy::default(),
             max_abs_error: 0.,
         };
-        for strategy in candidates(key, self.hardware, self.options.exhaustive) {
+        for strategy in alternatives {
             if self.expired() {
                 return Ok(None);
             }
@@ -529,25 +560,28 @@ impl Device {
                 budget_exhausted = true;
                 break;
             }
-            let cpu = Device::cpu();
-            let mut reference = case.create(&cpu)?;
-            reference.clear()?;
-            reference.run(&cpu)?;
-            let expected = reference.bits()?;
-            drop(reference);
-            d.set_strategy(Some(Strategy::default()))?;
-            let mut sample = case.create(&d)?;
-            let Some(choice) = search.search(
-                sample.as_mut(),
-                &expected,
-                case.key,
-                case.workers,
-                repeats(case),
-            )?
-            else {
+            let Some(mut choice) = search.built_in(case, None)? else {
                 budget_exhausted = true;
                 break;
             };
+            // A family profile also controls long, branch-heavy checked
+            // kernels. Do not promote a gather-only speedup to every program.
+            if case.key.family == Family::Checked && choice.strategy != Strategy::default() {
+                if search.expired() {
+                    budget_exhausted = true;
+                    break;
+                }
+                let Some(confirm) = search.built_in(case, Some(choice.strategy))? else {
+                    budget_exhausted = true;
+                    break;
+                };
+                search.extended_confirmations += 1;
+                if confirm.strategy != choice.strategy {
+                    search.reverted += 1;
+                    choice.strategy = Strategy::default();
+                    choice.selected_s = choice.baseline_s;
+                }
+            }
             trials.push(choice);
         }
         if !trials.is_empty() {
@@ -615,7 +649,14 @@ impl Device {
             extended_confirmations: 0,
             reverted: 0,
         };
-        if let Some(choice) = search.search(&mut sample, &expected, key, workers, 1)? {
+        if let Some(choice) = search.search(
+            &mut sample,
+            &expected,
+            key,
+            workers,
+            1,
+            candidates(key, &state.profile.hardware, options.exhaustive),
+        )? {
             let trace = record.lock().map_err(|_| "invalid calibration trace")?;
             for entry in trace.iter() {
                 if *entry != (key, workers) {
@@ -723,7 +764,39 @@ pub fn devices() -> Vec<Adapter> {
 
 #[cfg(test)]
 mod tests {
-    use super::confirmation_repeats;
+    use super::*;
+
+    #[test]
+    #[ignore = "requires explicit Vulkan calibration hardware"]
+    fn confirm_checked_width_on_device() -> Result<()> {
+        let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+        let device = Device::open(target)?;
+        let profile = device.tuning_profile()?.profile;
+        let options = Options::default();
+        let case = Case::new(Family::Checked, Precision::F64, 1);
+        let mut search = Search {
+            device: &device,
+            hardware: &profile.hardware,
+            options: &options,
+            start: Instant::now(),
+            rejected: 0,
+            extended_confirmations: 0,
+            reverted: 0,
+        };
+        let width = Strategy::linear(256, 1);
+        if width.validate(&profile.hardware.limits).is_err() || !case.fits(&profile.hardware) {
+            return Ok(());
+        }
+        let result = search
+            .built_in(case, Some(width))?
+            .ok_or("incomplete checked confirmation")?;
+        assert_eq!(search.rejected, 0);
+        assert_eq!(result.tested, 2);
+        assert!(result.strategy == width || result.strategy == Strategy::default());
+        assert_eq!(result.max_abs_error, 0.);
+        println!("confirmed checked comparison {result:?}");
+        Ok(())
+    }
     #[test]
     fn extend_only_short_repeatable_windows() {
         assert_eq!(confirmation_repeats(1, 0.0001), None);

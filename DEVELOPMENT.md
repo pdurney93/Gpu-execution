@@ -2935,3 +2935,20 @@ matched their Warp CPU references over five accepted steps. Rust state
 matched exactly and maximum Mesa state error was 8.33e-17. Both water
 residuals were zero. Dynamic scheduling cost 2,035 Mesa dispatches
 versus 1,493 sparse on this case. Keep schedule selection explicit.
+
+### Confirm checked tuning on a divergent loop
+
+At 3d063ab the 100,003-worker gather favored 256 threads. For the
+100,000-cell FP64 Hancock solve that profile changed 48 checked plans.
+Adjusted llvmpipe seconds were 1.824 generic, 1.977 checked-only, 1.987
+fully calibrated and 2.155 forced to 64. All passed the same numerical
+checks. The earlier 256-thread result did not generalize.
+
+Require a material win on a second checked program with eight or
+sixteen iterations before publishing a nondefault width. Reuse the
+existing search, CPU oracle, reverse-order confirmation and budget.
+The new loop matched its analytical result on CPU and llvmpipe.
+The explicit 100,003-worker challenge kept 128 over 256. Separately,
+fresh checked calibration took 2.50 s, selected 128 in the initial
+search at all four sizes and reused all four entries on reload. These
+are software measurements. Physical adapter calibration remains open.
