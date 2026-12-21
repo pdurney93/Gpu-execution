@@ -83,14 +83,14 @@ pub(super) fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'
             .into_pyobject(py)?
             .to_owned()
             .into_any(),
-        "i32" => cast!(i32),
-        "u32" => cast!(u32),
-        "i64" => cast!(i64),
-        "i16" => cast!(i16),
-        "u16" => cast!(u16),
-        "u8" => cast!(u8),
-        "f32" => cast!(f32),
-        "f64" => cast!(f64),
+        "i32" | "int32" => cast!(i32),
+        "u32" | "uint32" => cast!(u32),
+        "i64" | "int64" => cast!(i64),
+        "i16" | "int16" => cast!(i16),
+        "u16" | "uint16" => cast!(u16),
+        "u8" | "uint8" => cast!(u8),
+        "f32" | "float32" => cast!(f32),
+        "f64" | "float64" => cast!(f64),
         _ => return Err(value_error("unknown scalar type")),
     })
 }

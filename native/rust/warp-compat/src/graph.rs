@@ -58,13 +58,26 @@ fn append(device: &str, op: Op) -> PyResult<()> {
 fn no_capture() -> PyErr {
     value_error("no active graph capture")
 }
+fn condition_target(py: Python<'_>, condition: &Py<Array>, operation: &str) -> PyResult<String> {
+    let test = condition.bind(py).try_borrow()?;
+    // Other views can change the active storage type between replays.
+    if test.dtype_name != "int32"
+        || test.size() != 1
+        || matches!(*test.data()?, Storage::Annotation)
+    {
+        return Err(value_error(format!(
+            "{operation} requires a one-element int32 array"
+        )));
+    }
+    Ok(test.target.clone())
+}
+
 fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
     let array = condition.bind(py).try_borrow()?;
-    array.import_view(py)?;
+    array.prepare(py)?;
     let storage = array.data()?;
     match &*storage {
         Storage::I32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
-        Storage::U32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
         _ => Err(value_error("expected one int32 condition")),
     }
 }
@@ -233,15 +246,7 @@ fn capture_if(
     args: &Bound<'_, PyTuple>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<()> {
-    let target = {
-        let test = condition.bind(py).try_borrow()?;
-        if !matches!(*test.data()?, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
-            return Err(value_error(
-                "capture_if requires a one-element integer array",
-            ));
-        }
-        test.target.clone()
-    };
+    let target = condition_target(py, &condition, "capture_if")?;
     if active() {
         let yes = record_branch(&target, on_true, args, kwargs)?;
         let no = record_branch(&target, on_false, args, kwargs)?;
@@ -273,15 +278,7 @@ fn capture_while(
     if stream.is_some() {
         return Err(unsupported("explicit CUDA streams are unavailable"));
     }
-    let target = {
-        let test = condition.bind(py).try_borrow()?;
-        if !matches!(*test.data()?, Storage::I32(_) | Storage::U32(_)) || test.size() != 1 {
-            return Err(value_error(
-                "capture_while requires a one-element integer array",
-            ));
-        }
-        test.target.clone()
-    };
+    let target = condition_target(py, &condition, "capture_while")?;
     let args = PyTuple::empty(py);
     if active() {
         let body = record_branch(&target, Some(while_body), &args, kwargs)?;
@@ -334,9 +331,13 @@ pub fn copy_bound(
 }
 pub fn fill(dest: &Bound<'_, Array>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
     if active() {
-        let target = dest.try_borrow()?.target.clone();
-        let stored = value.cloned().map(Bound::unbind);
-        return append(&target, Op::Fill(dest.clone().unbind(), stored));
+        let array = dest.try_borrow()?;
+        // Capture by value, including mutable zero-dimensional NumPy inputs.
+        let stored = match value {
+            Some(x) => Some(binding::scalar(base(&array.dtype_name), x)?.unbind()),
+            None => None,
+        };
+        return append(&array.target, Op::Fill(dest.clone().unbind(), stored));
     }
     let mut a = dest.try_borrow_mut()?;
     match value {

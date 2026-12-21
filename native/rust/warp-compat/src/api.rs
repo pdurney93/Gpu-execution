@@ -36,6 +36,10 @@ fn full(
     dtype: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Array> {
+    // Resolve the exact scalar class before allocating. warp_dtype maps
+    // plain Python int and float to Warp defaults and preserves typed scalars.
+    let value_type = value.get_type();
+    let dtype = dtype.or(Some(value_type.as_any()));
     let mut a = empty(py, shape, dtype, device, false)?;
     a.fill_(value)?;
     Ok(a)
@@ -47,13 +51,10 @@ fn ones(
     dtype: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Array> {
-    full(
-        py,
-        shape,
-        &1i32.into_pyobject(py)?.into_any(),
-        dtype,
-        device,
-    )
+    // ones has a fixed float32 default, independent of its fill value.
+    let mut a = empty(py, shape, dtype, device, false)?;
+    a.fill_(&1i32.into_pyobject(py)?.into_any())?;
+    Ok(a)
 }
 
 #[pyfunction]

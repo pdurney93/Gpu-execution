@@ -73,10 +73,10 @@ fn prepare<'a>(
     plan: &'a mut gpu_execution::IndirectPlan,
 ) -> PyResult<(&'a Device, &'a Device)> {
     let condition = test.bind(py).try_borrow()?;
+    condition.prepare(py)?;
     let storage = condition.data()?;
     match &*storage {
         Storage::I32(b) => plan.update(b),
-        Storage::U32(b) => plan.update(b),
         _ => return Err(value_error("expected integer condition")),
     }
     .map_err(value_error)
