@@ -13,6 +13,7 @@ mod expression;
 mod memory;
 mod numeric;
 mod outline;
+mod regions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Shape {

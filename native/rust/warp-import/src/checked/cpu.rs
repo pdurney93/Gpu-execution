@@ -9,7 +9,7 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
     let (ops, _) = code.as_chunks::<WORDS>();
     // Bound generated source and compiler work. Keep the ordinary
     // interpreter for tiny wrappers and unusually large kernels.
-    if !(64..=QUANTUM as usize).contains(&ops.len()) || registers > 256 {
+    if !(64..=4 * QUANTUM as usize).contains(&ops.len()) || registers > 256 {
         return (String::new(), "");
     }
     let mut leaders = vec![false; ops.len() + 1];
@@ -24,6 +24,14 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
             leaders[i + 1] = true;
         }
         packets += usize::from(floating_atomic(op));
+    }
+    if ops.len() > QUANTUM as usize {
+        // Reduction packet boundaries are observable. Keep their original
+        // evaluator for multi-quantum programs until separately qualified.
+        if packets > 0 {
+            return (String::new(), "");
+        }
+        return super::regions::render(ops, registers, constants, &leaders);
     }
     bounded &= packets < PACKET;
     leaders[ops.len()] = true;
@@ -73,7 +81,7 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
 // Match only adjacent lanes in the same basic block. Keep the original
 // PCs and budget for interpreter re-entry. Physical registers may be
 // reused after their last read, so the base must remain unchanged.
-fn record_len(ops: &[[u32; WORDS]], constants: &[f64]) -> usize {
+pub(super) fn record_len(ops: &[[u32; WORDS]], constants: &[f64]) -> usize {
     let [op, first, slot, index] = ops[0];
     if !matches!(op, LOAD | STORE) || (op == LOAD && first == index) {
         return 1;
@@ -110,7 +118,7 @@ fn record_len(ops: &[[u32; WORDS]], constants: &[f64]) -> usize {
     count
 }
 
-fn record(body: &mut String, ops: &[[u32; WORDS]]) {
+pub(super) fn record(body: &mut String, ops: &[[u32; WORDS]]) {
     let [op, _, array, index] = ops[0];
     let slot = array as usize * HEADER;
     let width = ops.len() / 3 + 1;
@@ -149,7 +157,7 @@ fn record(body: &mut String, ops: &[[u32; WORDS]]) {
     }
 }
 
-fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
+pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
     let dst = format!("r[{}]", u64::from(d) + 1);
     let x = format!("r[{}]", u64::from(a) + 1);
     let y = format!("r[{}]", u64::from(b) + 1);
@@ -161,6 +169,37 @@ fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WORDS]) {
         NEG => format!("-{x}"),
         ABS => format!("{x}.abs()"),
         SQRT => format!("{x}.sqrt()"),
+        LOG => format!("gpu_execution::math::log64({x})"),
+        EXP => format!("gpu_execution::math::exp64({x})"),
+        POW => format!("gpu_execution::math::pow64({x},{y})"),
+        INT | BYTE | SHORT | USHORT => {
+            let cast = match op {
+                BYTE => "u8",
+                SHORT => "i16",
+                USHORT => "u16",
+                _ => "i32",
+            };
+            format!("{{if !(-2147483648.0..2147483648.0).contains(&{x}){{return 6;}} {x} as i32 as {cast} as f64}}")
+        }
+        I_DIV | I_MOD => {
+            let checked = if op == I_DIV {
+                "checked_div"
+            } else {
+                "checked_rem"
+            };
+            format!("{{if !(-2147483648.0..2147483648.0).contains(&{x}) || !(-2147483648.0..2147483648.0).contains(&{y}){{return 6;}}
+                       match ({x} as i32).{checked}({y} as i32){{Some(v)=>v as f64,None=>return 6}}}}")
+        }
+        LANE_GET | LANE_SET => {
+            let (base, width) = (a / 256 + 1, a % 256);
+            writeln!(body,"{{let lane={y};if !(lane>=0. && lane<{width}f64 && lane==lane.floor()){{return 2;}}").unwrap();
+            if op == LANE_GET {
+                writeln!(body, "{dst}=r[{base}+lane as usize];}}").unwrap();
+            } else {
+                writeln!(body, "r[{base}+lane as usize]={dst};}}").unwrap();
+            }
+            return;
+        }
         FLOOR => format!("{x}.floor()"),
         FINITE => format!("f64::from({x}.is_finite())"),
         IS_NAN => format!("f64::from({x}.is_nan())"),

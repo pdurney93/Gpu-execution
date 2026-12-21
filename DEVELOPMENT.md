@@ -3054,3 +3054,29 @@ Process CPU times were 6.794, 4.809 and 4.193 s. Run queue waits were
 0.024, 0.015 and 0.020 s. Hybrid selected dense in the second storm.
 Each ended with a 1.02e-10 m³ residual and 12916.67 m³ rain. These
 controls qualify the original schedules only.
+
+### Compiled control flow for large numerical kernels
+
+The original 103,680-cell flat packed case now reaches physical convergence
+through the bridge. The first complete profile identified the 8,827
+instruction boundary Jacobian action as the main CPU cost. Lowering
+forward edges into labelled Rust blocks across bounded functions retains
+staged output, worker ownership, checked integer division, vector bounds,
+and the original instruction watchdog. Budget tails and unsupported
+individual operations may still enter the evaluator. Multi-quantum
+floating-point atomic programs retain the prior path.
+
+| Converted flat CPU | Wall s | Process CPU s | Boundary Jacobian s | Selected boundary s |
+|---|---:|---:|---:|---:|
+| Profile before | 22.084 | 21.590 | 11.927 | 2.372 |
+| Profile after | 7.967 | 7.923 | 2.600 | 0.544 |
+| After without launch timing | 8.109 | 8.018 | — | — |
+
+All used 113 Krylov iterations, seven packed levels and red-black
+vertical lines. Max head, water-table and boundary flux differences
+were zero. Steady balance was 3.55e-15 m³/day. The 126-kernel release
+build took 212 s versus 159 s before. This includes intervening CPU
+binding changes and shared host load. Prolongation still took 1.34 s
+in interpreted execution. The large-program regression passed on CPU
+and software Vulkan including late out-of-bounds and overlapping writes.
+Only CPU uses the new regions.

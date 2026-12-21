@@ -636,9 +636,50 @@ def repeated_calls(left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float
         v=tree8(v,left,0)-tree8(v,right,1)
     result[index[i]+1-1]=v
 "#);
+    // Cross both the native region boundary and a scheduler tick. Check
+    // a loop backedge, early return and a late failure after staged writes.
+    source.push_str(
+        r#"
+@wp.kernel
+def long_path(index:wp.array(dtype=int), out:wp.array(dtype=wp.float64), repetitions:int):
+    i=wp.tid()
+    if i==0:
+        return
+    value=wp.float64(i)
+    for k in range(repetitions):
+"#,
+    );
+    for divisor in 1..=340 {
+        writeln!(source,"        if (i+k)%{divisor}==0:\n            value+=wp.float64({divisor})\n        else:\n            value-=wp.float64(1.)").unwrap();
+    }
+    source.push_str("    out[index[i]+1-1]=value\n");
     source
 }
+#[test]
+fn large_checked_program_uses_compiled_control_flow() {
+    let kernel = named_record(&shared_source(), "long_path").unwrap();
+    assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
+}
 const VERIFY_RECORDS: &str = r#"
+expected=np.zeros(9)
+for i in range(1,9):
+    expected[i]=i
+    for k in range(3):
+        for divisor in range(1,341):
+            expected[i]+=divisor if (i+k)%divisor==0 else -1
+dst=wp.zeros(9,dtype=wp.float64)
+ids=np.arange(9,dtype=np.int32)
+wp.launch(long_path,9,inputs=[wp.array(ids),dst,3])
+np.testing.assert_array_equal(dst.numpy(),expected)
+for invalid in (1,9):
+    ids[-1]=invalid
+    try:
+        wp.launch(long_path,9,inputs=[wp.array(ids),dst,2])
+    except (ValueError,RuntimeError):
+        pass
+    else:
+        raise AssertionError("accepted invalid destination")
+    np.testing.assert_array_equal(dst.numpy(),expected)
 assert project.execution_mode=="standard"
 weights=wp.array(np.array([2.,-1.]),dtype=wp.float64)
 basis=wp.array(np.arange(51,dtype=np.float64).reshape(3,17),dtype=wp.float64)
