@@ -4,6 +4,7 @@
 use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
+mod grid;
 #[doc(hidden)]
 pub use cpu::CpuWorker;
 mod machine;
@@ -288,7 +289,19 @@ fn dispatch_bounded(
             });
         }
     }
+    // Bound cursor progress by real bound storage, never an untrusted scalar.
+    let grid = plan.grid.map(|cursor| {
+        let limit = table
+            .as_chunks::<HEADER>()
+            .0
+            .iter()
+            .map(|header| header[1])
+            .max()
+            .unwrap_or(0);
+        (cursor, limit)
+    });
     let mut job = Job {
+        grid,
         device,
         total: n,
         active,
@@ -320,6 +333,7 @@ fn dispatch_bounded(
     Ok(())
 }
 struct Job<'a> {
+    grid: Option<(grid::Grid, u32)>,
     device: &'a Device,
     total: usize,
     active: usize,
@@ -361,7 +375,19 @@ impl Job<'_> {
         for worker in 0..self.total {
             self.registers.host_mut().fill(0.0);
             let mut status = 1;
-            for _ in 0..MAX_TICKS {
+            let mut tick = 0;
+            let mut prior = 0;
+            loop {
+                if tick == MAX_TICKS {
+                    let Some((grid, limit)) = self.grid else {
+                        break;
+                    };
+                    if !grid.advance(self.registers.host(), 1, 0, &mut prior, limit) {
+                        break;
+                    }
+                    tick = 0;
+                }
+                tick += 1;
                 let mut state = CpuWorker {
                     worker,
                     code: self.code,
@@ -432,8 +458,25 @@ impl Job<'_> {
             // batch, so the reduction order and instruction cap stay fixed.
             let mut tick = 0;
             let mut batch = 1;
-            while tick < MAX_TICKS {
-                if tick != 0 || first != 0 {
+            let mut prior = Vec::new();
+            let mut initial = true;
+            loop {
+                if tick == MAX_TICKS {
+                    let Some((grid, limit)) = self.grid else {
+                        break;
+                    };
+                    // A slow-path snapshot only after the original watchdog
+                    // would have aborted. Retain owners, packets and registers.
+                    let snapshot = self.registers.read()?;
+                    prior.resize(self.active, 0);
+                    for (lane, last) in prior.iter_mut().enumerate() {
+                        if !grid.advance(&snapshot, self.active, lane, last, limit) {
+                            return Err(failed(1));
+                        }
+                    }
+                    tick = 0;
+                }
+                if !initial || first != 0 {
                     report.fill(0)?;
                 }
                 let steps = batch.min(MAX_TICKS - tick);
@@ -458,12 +501,13 @@ impl Job<'_> {
                         first as u32,
                         self.packet as u32,
                         part as u32,
-                        if tick == 0 && part == 0 { clear_len } else { 0 },
+                        if initial && part == 0 { clear_len } else { 0 },
                         u32::from(part + 1 == steps),
                         extended,
                     );
                     device.submitted();
                 }
+                initial = false;
                 let result = report.read()?;
                 if result[1] != expected {
                     return Err("incomplete checked dispatch".into());

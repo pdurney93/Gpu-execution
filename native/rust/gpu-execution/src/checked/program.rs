@@ -14,6 +14,7 @@ pub struct Program<'a> {
     pub(super) code: &'a [u32],
     pub(super) constants: &'a [f64],
     pub(super) cpu: Option<super::cpu::Kernel>,
+    grid_stride: bool,
     verified: OnceLock<Verification>,
 }
 pub(super) struct Verification {
@@ -21,6 +22,7 @@ pub(super) struct Verification {
     pub(super) folds: Vec<bool>,
     pub(super) packet_slots: usize,
     pub(super) extended: bool,
+    pub(super) grid: Option<super::grid::Grid>,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -30,6 +32,7 @@ impl<'a> Program<'a> {
             code,
             constants,
             cpu: None,
+            grid_stride: false,
             verified: OnceLock::new(),
         }
     }
@@ -44,6 +47,11 @@ impl<'a> Program<'a> {
     #[doc(hidden)]
     pub const fn with_cpu(mut self, kernel: super::cpu::Kernel) -> Self {
         self.cpu = Some(kernel);
+        self
+    }
+    #[doc(hidden)]
+    pub const fn with_grid_stride(mut self) -> Self {
+        self.grid_stride = true;
         self
     }
     pub fn execute(&self, device: &Device, n: usize, bindings: &mut [Binding<'_>]) -> Result<()> {
@@ -68,7 +76,10 @@ impl<'a> Program<'a> {
             let mut extended = false;
             for inst in self.code.as_chunks::<WORDS>().0 {
                 use execution_ir::op;
-                extended |= matches!(inst[0], op::LOG | op::LOG2 | op::POW | op::ACOS | op::EXP);
+                extended |= matches!(
+                    inst[0],
+                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP
+                );
                 if execution_ir::floating_atomic(inst[0]) {
                     folds[inst[2] as usize] = true;
                     packets = true;
@@ -85,6 +96,11 @@ impl<'a> Program<'a> {
                     0
                 },
                 extended,
+                grid: if self.grid_stride {
+                    super::grid::Grid::recognize(self.code.as_chunks::<WORDS>().0)
+                } else {
+                    None
+                },
             });
         }
         let plan = self

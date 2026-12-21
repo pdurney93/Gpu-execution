@@ -105,6 +105,8 @@ operations!(
     U_SHR,
     LOG2,
     ACOS,
+    POW32,
+    I_FETCH_INC,
 );
 
 pub const PACKET: usize = 8;
@@ -175,8 +177,8 @@ pub fn verify(
                 let count = a & 255;
                 d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
             }
-            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR
-            | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
+            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_FETCH_INC
+            | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;
@@ -198,7 +200,7 @@ pub fn verify(
                     }
             }
             MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS => d < registers && a < registers,
-            ADD..=I_SHR | U_AND..=U_SHR => d < registers && a < registers && b < registers,
+            ADD..=I_SHR | U_AND..=U_SHR | POW32 => d < registers && a < registers && b < registers,
             _ => false,
         };
         if !valid {
@@ -243,6 +245,8 @@ mod tests {
             [LOAD, 0, 3, 0],
             [STORE, 0, 3, 0],
             [I_ATOMIC_ADD, 0, 3, 0],
+            [I_FETCH_INC, 0, 3, 0],
+            [POW32, 0, 1, 2],
             [I_ATOMIC_MAX, 0, 3, 0],
             [LOAD, 0, 4, 0],
             [I_ATOMIC_ADD, 0, 0, 0],

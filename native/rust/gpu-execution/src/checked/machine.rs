@@ -136,6 +136,15 @@ macro_rules! evaluator {
                         }
                     } else { error = 6i32; }
                     regs[target] = value;
+                } else if inst == op::POW32 {
+                    if extended {
+                        let x = regs[lane + (a + 1usize) * count] as f32;
+                        let y = regs[lane + (b + 1usize) * count] as f32;
+                        let value = crate::math::pow32_rounded(x,y);
+                        regs[target] = value as f64;
+                    } else {
+                        error = 7i32;
+                    }
                 } else if inst == op::ACOS || inst == op::LOG2 {
                     let x = regs[lane + (a + 1usize) * count];
                     if !extended {
@@ -369,6 +378,15 @@ macro_rules! evaluator {
                                     }
                                 } else {
                                     regs[target] = fetch(input, bind[base] as usize, local);
+                                }
+                            } else if inst == op::I_FETCH_INC {
+                                // The isolated counter lives in the transactional
+                                // atomic bank. A wrap aborts before publication.
+                                let old=tags[offset].fetch_add(1i32);
+                                if old == 2147483647i32 {
+                                    error=6i32;
+                                } else {
+                                    regs[target]=old as f64;
                                 }
                             } else if inst == op::STORE {
                                 error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);

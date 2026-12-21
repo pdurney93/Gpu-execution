@@ -66,7 +66,50 @@ pub(super) enum Forward {
     Integer(i32),
     Copy(usize),
     Sum(usize, usize),
+    Reserve { paired: bool },
 }
+// Recognize a returned unit reservation in the portable host branch.
+// Only the two forms below map to an isolated checked int32 counter.
+// No native text is emitted, built or executed.
+fn reservation(
+    f: &ast::StmtFunctionDef,
+    text: &str,
+    alias: Option<Ty>,
+    types: &Aliases,
+) -> Option<Forward> {
+    let args = &f.args.args;
+    let array = &args.first()?.def;
+    if parameter(array.annotation.as_deref()?, alias, types).ok()? != ("i32", 1) {
+        return None;
+    }
+    let field = array.arg.as_str();
+    if args.len() == 1 {
+        return (host_return(text)? == format!("wp::atomic_add({field}.data, 1)"))
+            .then_some(Forward::Reserve { paired: false });
+    }
+    let [_, flag] = args.as_slice() else {
+        return None;
+    };
+    if dtype(flag.def.annotation.as_deref()?, alias, types).ok()? != "bool" {
+        return None;
+    }
+    let (decl, body) = text.trim().split_once('\n')?;
+    let (pointer, init) = decl.strip_prefix("int* ")?.split_once(" = ")?;
+    if pointer.is_empty()
+        || !pointer
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        || pointer.as_bytes()[0].is_ascii_digit()
+        || pointer == field
+        || pointer == flag.def.arg.as_str()
+        || init != format!("{field}.data + ({} ? 0 : 1);", flag.def.arg)
+    {
+        return None;
+    }
+    (host_return(body)? == format!("wp::atomic_add({pointer}, 1)"))
+        .then_some(Forward::Reserve { paired: true })
+}
+
 pub(super) fn classify(
     f: &ast::StmtFunctionDef,
     d: &ast::ExprCall,
@@ -88,8 +131,13 @@ pub(super) fn classify(
             return Err(unsupported);
         }
     }
-    let value = host_return(source).ok_or(&unsupported)?;
     let ty = dtype(f.returns.as_deref().ok_or(&unsupported)?, alias, types)?;
+    if ty == "i32" {
+        if let Some(op) = reservation(f, source, alias, types) {
+            return Ok((op, ty));
+        }
+    }
+    let value = host_return(source).ok_or(&unsupported)?;
     let args = &f.args.args;
     if args.is_empty() && ty == "bool" && matches!(value, "true" | "false") {
         return Ok((Forward::Bool(value == "true"), ty));
@@ -145,6 +193,9 @@ pub(super) fn lower(
     }
     Ok((
         match op {
+            Forward::Reserve { .. } => {
+                return Err("returned counter reservations require checked execution".into())
+            }
             Forward::Bool(x) => x.to_string(),
             Forward::Integer(i) => format!("{i}i32"),
             Forward::Copy(i) => format!("{{{code}intrinsic_{i}}}"),

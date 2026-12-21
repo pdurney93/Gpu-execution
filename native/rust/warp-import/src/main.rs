@@ -21,6 +21,7 @@ const USAGE:&str="warp-import inventory PATH REPORT.json [--build cpu|vulkan|bot
 fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
     let mut generated=String::from("// Automatically translated. Retain the licences and notices of the source files.\n#![forbid(unsafe_code)]\n");
     let mut rows = vec![];
+    let mut variants = 0;
     let (mut count, mut ok, mut failed_files) = (0, 0, 0);
     for path in sources(root)? {
         let file = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -36,6 +37,7 @@ fn scan(root: &Path, strict: bool, output: Option<&Path>) -> Result<()> {
         let findings = match audit_path(&path, &file, env::var("WARP_FLOAT").ok().as_deref()) {
             Ok(f) => {
                 let mut entries = f.findings;
+                variants += f.overloads.len();
                 for alt in f.overloads {
                     let mut entry = alt.finding;
                     entry.name = format!("{}[{}={}]", entry.name, alt.parameter, alt.class);
@@ -124,7 +126,11 @@ rocm = ["gpu-execution/rocm"]
             println!("{row}");
         }
     }
-    println!("Translated {ok} of {count} discovered Warp kernels, {} unsupported, {failed_files} file errors",count-ok);
+    if variants == 0 {
+        println!("Translated {ok} of {count} discovered Warp kernels, {} unsupported, {failed_files} file errors",count-ok);
+    } else {
+        println!("Translated {ok} of {count} entries ({} definitions plus {variants} record overloads), {} unsupported, {failed_files} file errors",count-variants,count-ok);
+    }
     if strict && (count != ok || failed_files != 0 || count == 0) {
         return Err("incomplete Warp coverage".into());
     }

@@ -41,6 +41,32 @@ def visit(source:Any,out:wp.array(dtype=int)):
     i=wp.tid()
     out[i]=resolve(i,source)
 
+@wp.func_native("""
+    int* slot = nums.data + (front ? 0 : 1);
+    return wp::atomic_add(slot, 1);
+""")
+def reserve(nums:wp.array(dtype=int),front:bool)->int:
+    pass
+
+@wp.kernel
+def split_queue(nums:wp.array(dtype=int), ids:wp.array(dtype=int), norms:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    left=i%2==0
+    pos=reserve(nums,left)
+    if not left:
+        pos=ids.shape[0]-1-pos
+    ids[pos]=i
+    q=wp.vec2d(wp.float64(3.),wp.float64(4.))
+    norms[i]=wp.length(q)+wp.length_sq(q)+wp.float64(wp.pow(wp.float32(4.),wp.float32(0.5)))
+
+@wp.kernel
+def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int, stall:int):
+    worker=wp.tid()
+    for index in range(worker,order.shape[0],stride):
+        dst[order[index]+1-1]=index
+        while stall==index:
+            dst[order[index]+1-1]=0
+
 def configured(bits):
     return wp.float64 if bits==64 else wp.float32
 WP_FLOAT=configured(32)
@@ -696,6 +722,45 @@ fn large_checked_program_uses_compiled_control_flow() {
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
 const VERIFY_RECORDS: &str = r#"
+counts=wp.zeros(2,dtype=wp.int32)
+ids=wp.zeros(19,dtype=wp.int32)
+norms=wp.zeros(19,dtype=wp.float64)
+wp.launch(split_queue,19,inputs=[counts,ids,norms])
+np.testing.assert_array_equal(counts.numpy(),[10,9])
+np.testing.assert_array_equal(np.sort(ids.numpy()[:10]),np.arange(0,19,2))
+np.testing.assert_array_equal(np.sort(ids.numpy()[10:]),np.arange(1,19,2))
+np.testing.assert_array_equal(norms.numpy(),np.full(19,32.))
+prior=ids.numpy().copy()
+for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.int32)):
+    bad=wp.array(initial)
+    try:
+        wp.launch(split_queue,19,inputs=[bad,ids,norms])
+    except (RuntimeError,ValueError):
+        pass
+    else:
+        raise AssertionError("invalid reservation was accepted")
+    np.testing.assert_array_equal(ids.numpy(),prior)
+    np.testing.assert_array_equal(bad.numpy(),initial)
+
+# One logical worker must make progress through a real allocation.
+assert strided_queue.execution_mode=="checked_parallel"
+nwork=300007
+order=np.arange(nwork-1,-1,-1,dtype=np.int32)
+work=wp.array(order)
+result=wp.zeros(nwork,dtype=wp.int32)
+wp.launch(strided_queue,1,inputs=[work,result,1,-1])
+np.testing.assert_array_equal(result.numpy(),order)
+for stride,stall in ((0,-1),(1,0)):
+    result.fill_(-3)
+    try:
+        wp.launch(strided_queue,1,inputs=[work,result,stride,stall])
+    except (RuntimeError,ValueError) as exc:
+        if stall==0:
+            assert "instruction limit" in str(exc)
+    else:
+        raise AssertionError("accepted stalled or zero-stride work")
+    np.testing.assert_array_equal(result.numpy(),np.full(nwork,-3))
+
 indices=wp.array(np.arange(13,dtype=np.int32))
 slots=wp.zeros(13,dtype=wp.int32)
 wp.launch(visit,13,inputs=[indices,slots])

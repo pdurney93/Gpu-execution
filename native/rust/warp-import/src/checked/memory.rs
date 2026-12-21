@@ -85,6 +85,21 @@ impl Builder {
         }
         Ok(())
     }
+    pub(super) fn reserve_one(&mut self, a: Array, indices: &[Number]) -> Result<Number> {
+        let at = self.offset(a, indices)?;
+        let spec = &mut self.storage[a.slot as usize];
+        if a.ty != "i32"
+            || a.width != 1
+            || self.loaded.contains(&a.slot)
+            || spec.access == Access::Update
+        {
+            return Err("a reservation needs an isolated int32 counter".into());
+        }
+        spec.access = Access::AtomicI32;
+        let old = self.scalar("i32");
+        self.emit(Code::I_FETCH_INC, old.base, a.slot, at.base);
+        Ok(old)
+    }
     pub(super) fn atomic(
         &mut self,
         op: Code,

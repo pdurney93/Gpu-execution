@@ -117,6 +117,14 @@ impl Builder {
             use intrinsics::Forward;
             let (op, _) = intrinsics::classify(f, declaration, self.alias, &module.types)?;
             let number = match op {
+                Forward::Reserve { paired } => {
+                    let at = if paired {
+                        self.unary(Code::NOT, values[1].number()?.scalar()?, "i32")
+                    } else {
+                        self.int(0)
+                    };
+                    self.reserve_one(values[0].array()?, &[at])?
+                }
                 Forward::Bool(true) if s.span_helper => {
                     // The final hidden scalar selects the original host batch
                     // or one item per device worker. Keep the loop, branches,
@@ -357,6 +365,13 @@ impl Builder {
             for v in &args[1..args.len() - 1] {
                 indices.push(v.number()?.index()?);
             }
+            if op == "atomic_add"
+                && output.ty == "i32"
+                && c.args.last().and_then(crate::symbols::integer) == Some(1)
+                && args.last().unwrap().number()?.shape == Shape::scalar("i32")
+            {
+                return self.reserve_one(output, &indices).map(Value::Number);
+            }
             let code = match (output.ty, op) {
                 ("f64", "atomic_add") => Code::F_ATOMIC_ADD,
                 ("f64", "atomic_max") => Code::F_ATOMIC_MAX,
@@ -378,6 +393,11 @@ impl Builder {
     }
     fn builtin(&mut self, op: &str, args: &[Number]) -> Result<Number> {
         match (op, args) {
+            ("length", [x]) => {
+                let square = self.vector_op("dot", *x, *x)?;
+                Ok(self.unary(Code::SQRT, square, x.shape.ty))
+            }
+            ("length_sq", [x]) => self.vector_op("dot", *x, *x),
             ("dot" | "outer" | "cross", [x, y]) => self.vector_op(op, *x, *y),
             ("cw_mul" | "cw_div", [x, y])
                 if x.shape == y.shape && matches!(x.shape.ty, "f64" | "f32") =>
@@ -406,6 +426,7 @@ impl Builder {
             }
             ("max", [x, y]) => self.calc(Code::MAX, *x, *y),
             ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
+            ("pow", [x, y]) if x.shape.ty == "f32" => self.calc(Code::POW32, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),
             ("isfinite" | "isnan", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 let (test, combine) = if op == "isfinite" {

@@ -208,6 +208,7 @@ fn storage_op(op: Code) -> bool {
             | Code::F_ATOMIC_MIN
             | Code::F_ATOMIC_MAX
             | Code::I_ATOMIC_OR
+            | Code::I_FETCH_INC
             | Code::I_ATOMIC_ADD
             | Code::I_ATOMIC_MAX
             | Code::SIZE
@@ -473,6 +474,7 @@ impl Builder {
         name: &str,
         args: &mut [Argument],
         selection: Option<&compaction::Append>,
+        grid_stride: bool,
     ) -> Result<(String, bool)> {
         self.limit()?;
         let (code, registers, window) = execution_ir::specialize(
@@ -605,6 +607,11 @@ impl Builder {
             }
         }
         let (cpu, attach) = cpu::render(&code, registers, &self.constants);
+        let grid = if grid_stride {
+            ".with_grid_stride()"
+        } else {
+            ""
+        };
         let mut select = self.single_item_program(code.len(), window, &constants)?;
         if select.is_empty() {
             select.push_str("let program=&PROGRAM;\n");
@@ -614,7 +621,7 @@ impl Builder {
             None => String::new(),
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        let generated = format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        let generated = format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
         Ok((generated, !cpu.is_empty()))
     }
 }
@@ -701,7 +708,9 @@ fn lower<'a>(
     b.emit(Code::END, 0, 0, 0);
     b.link_returns(scope.routines)?;
     b.prune(&mut args)?;
-    let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection)?;
+    let grid_stride = matches!(f.body.last(),Some(Stmt::For(stmt)) if
+        matches!(&*stmt.iter,Expr::Call(call) if ident(&call.func)==Some("range") && call.args.len()==3));
+    let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection, grid_stride)?;
     let mut requires_empty = None;
     for arg in &args {
         if arg.ty == "i64" {

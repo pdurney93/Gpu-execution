@@ -128,16 +128,16 @@ fn operands(code: Code) -> [Operand; 3] {
         BRANCH_ZERO => [Immediate, Read, Immediate],
         TID | LITERAL | SIZE => [Write, Immediate, Immediate],
         BOUNDS => [Read, Immediate, Immediate],
-        LOAD => [Write, Immediate, Read],
+        LOAD | I_FETCH_INC => [Write, Immediate, Read],
         STORE | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN
         | F_ATOMIC_MAX => [Read, Immediate, Read],
         LANE_GET => [Write, Lanes, Read],
         LANE_SET => [Read, Lanes, Read],
         MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
         | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS => [Write, Read, Immediate],
-        ADD | SUB | MUL | DIV | POW | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD | I_SUB
-        | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR | U_AND | U_OR | U_XOR
-        | U_SHL | U_SHR => [Write, Read, Read],
+        ADD | SUB | MUL | DIV | POW | POW32 | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
+        | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR | U_AND | U_OR
+        | U_XOR | U_SHL | U_SHR => [Write, Read, Read],
     }
 }
 

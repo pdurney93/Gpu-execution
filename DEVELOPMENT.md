@@ -3090,3 +3090,32 @@ code and declaring source. Rebinding checks the exact record class.
 Both bridges passed valid and lookalike-record tests. The first FloodWarp
 build translated 10 of 15 additional FV2 variants. The original tile
 schedule reached begin_sources and rejected its missing binary32 power.
+
+### Verified work-list execution
+
+The checked IR can now return an isolated int32 unit reservation and
+lower binary32 power and vector lengths. Only the recognized host
+reservation grammar is accepted for native declarations. The importer
+never executes a native snippet. FV2 now has 22 primary kernels and
+15 record overloads translated. The CUDA-only tile ballot is unsupported.
+
+The final three-argument range of a checked kernel may distribute more
+than one watchdog interval of work per worker. Continue only on a
+recognized range test and increasing integer cursor, positive stride and
+a bound no greater than the largest bound allocation. All active lanes
+must pass. Retain staging, ownership and packet order. The device reads
+the register window only at this slow-path check. All 89 core checks
+passed. Both release bridges passed a 300,007-item queue, stalled loop,
+zero stride, overflow and short counter rollback.
+
+* The original 35 by 13 Hancock dense, tiles and hybrid schedules
+  matched converted CPU exactly. The 100,000-cell tiles and hybrid
+  controls now also matched exactly. The latter used 0.465 and 0.489
+  process CPU seconds for three simulated seconds, with 0.104 and
+  0.132 s of scheduling wait. Both still use single-worker lists.
+* The 103,680-cell sloping steady case passed through the seven-level
+  packed CPU bridge. Zero head, boundary and water-table differences.
+  Eight Newton and 90 Krylov iterations, balance −1.78e-9 m³/day.
+  Setup took 17.63 s. The profile measured 43.58 s wall, 36.85 s CPU
+  and 6.73 s run-queue wait under load. The largest launch times were
+  13.80 s in interior_action_cpu and 8.01 s in evaluate_sides.

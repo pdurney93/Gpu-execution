@@ -171,6 +171,7 @@ pub(super) fn instruction(body: &mut String, pc: usize, [op, d, a, b]: [u32; WOR
         SQRT => format!("{x}.sqrt()"),
         LOG => format!("gpu_execution::math::log64({x})"),
         EXP => format!("gpu_execution::math::exp64({x})"),
+        POW32 => format!("gpu_execution::math::pow32_rounded({x} as f32,{y} as f32) as f64"),
         POW => format!("gpu_execution::math::pow64({x},{y})"),
         INT | BYTE | SHORT | USHORT => {
             let cast = match op {
