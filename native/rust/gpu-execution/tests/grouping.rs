@@ -103,3 +103,54 @@ fn device_reverse_index() -> Result<()> {
     assert_ne!(target, Target::Cpu);
     exercise(&Device::open(target)?)
 }
+
+#[gpu_execution::kernel]
+fn accumulate(
+    i: usize,
+    ids: &[i32],
+    input: &[f64],
+    #[group_rows(ids, None, true, false)] out: &mut [f64],
+) {
+    if input[i] < 0.0f64 {
+        return;
+    }
+    out[ids[i] as usize] += input[i];
+}
+
+fn check_returns(d: &Device) -> Result<()> {
+    let input = d.upload(&[-1.0f64, 7.0, 1.0, -1.0, 4.0])?;
+    let cases: &[(&[i32], &[f64])] = &[
+        (&[0, 0], &[7.0]),
+        (&[0, 0, 1, 1, 1], &[7.0, 5.0]),
+        (&[-1, -1], &[0.0]),
+    ];
+    for &(keys, expected) in cases {
+        let ids = d.upload(keys)?;
+        let mut output = d.zeros(expected.len())?;
+        // Exclude index construction so even a masked launch can be checked.
+        let rows = ids.grouped_rows(None, keys.len(), expected.len(), true)?;
+        let before = d.stats().dispatches;
+        accumulate(d, keys.len(), &ids, &input, &mut output)?;
+        if d.target() != Target::Cpu {
+            assert_eq!(
+                d.stats().dispatches - before,
+                usize::from(rows.active() > 0)
+            );
+        }
+        assert_eq!(output.read()?, expected, "keys={keys:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn grouped_return_skips_only_current_member() -> Result<()> {
+    check_returns(&Device::cpu())
+}
+
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn device_grouped_return_skips_only_current_member() -> Result<()> {
+    let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+    assert_ne!(target, Target::Cpu);
+    check_returns(&Device::open(target)?)
+}

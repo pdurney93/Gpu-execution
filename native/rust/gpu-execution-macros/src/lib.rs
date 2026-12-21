@@ -1285,6 +1285,8 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
     let mut device_body = block.clone();
     let mut returns = DeviceReturn {
         ordered,
+        grouped: grouping.is_some(),
+        in_loop: false,
         error: None,
         branches: 0,
         exits: false,
@@ -1389,6 +1391,14 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 __gpu_element(#(#coords,)* #(#host),*);
             }
         };
+        // One invocation owns the row. CubeCL has no continue or labelled
+        // break, so give a returning member its own single-pass loop.
+        // A break then falls through to the next member of this row.
+        let member = if returns.exits {
+            quote! { loop { #device_body break; } }
+        } else {
+            quote! { #(#body)* }
+        };
         (
             quote! {
                 let __gpu_row=ABSOLUTE_POS;
@@ -1398,7 +1408,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                     for __gpu_entry in __gpu_start..__gpu_end{
                         let __gpu_pos=__gpu_ids[__gpu_entry as usize] as usize;
                         #(let #indices=#coords;)*
-                        #(#body)*
+                        #member
                     }
                 }
             },
@@ -1670,6 +1680,8 @@ pub fn import_warp(input: TokenStream) -> TokenStream {
 // Rust return remains inside the per-element host function.
 struct DeviceReturn {
     ordered: bool,
+    grouped: bool,
+    in_loop: bool,
     branches: usize,
     exits: bool,
     error: Option<Error>,
@@ -1684,11 +1696,47 @@ impl syn::visit_mut::VisitMut for DeviceReturn {
                     expr,
                     "use a per-item guard instead of return inside ordered kernels",
                 ));
+            } else if self.grouped && self.in_loop {
+                self.error = Some(Error::new_spanned(
+                    expr,
+                    "return inside a grouped kernel loop is unsupported. Use a per-member guard",
+                ));
+            } else if self.grouped {
+                *expr = syn::parse_quote!(break);
             } else {
                 *expr = syn::parse_quote!(terminate!());
             }
         } else {
+            let in_loop = self.in_loop;
+            self.in_loop |= matches!(
+                expr,
+                syn::Expr::Loop(_) | syn::Expr::While(_) | syn::Expr::ForLoop(_)
+            );
             syn::visit_mut::visit_expr_mut(self, expr);
+            self.in_loop = in_loop;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn grouped_return_cannot_target_an_inner_loop() {
+        let kernel = syn::parse_quote! {
+            fn visit(i: usize, keys: &[i32], #[group_rows(keys, None, false, false)] y: &mut [i32]) {
+                for j in 0..i {
+                    if j > 3 {
+                        return;
+                    }
+                }
+                y[keys[i] as usize] += 1;
+            }
+        };
+        let error = expand(kernel, false, false, false).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("return inside a grouped kernel loop"));
     }
 }
