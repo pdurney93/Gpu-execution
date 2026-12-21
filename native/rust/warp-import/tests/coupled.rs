@@ -198,6 +198,12 @@ fn exchange_controls() {
     verify("controls");
 }
 
+#[test]
+#[ignore = "requires SHANZ native exchange configuration, RichardsWarp, FloodWarp and Warp CPU"]
+fn native_workflow_checkpoint() {
+    verify("workflow");
+}
+
 fn verify(group: &str) {
     let sh = fs::canonicalize(env::var_os("SHANZ_ROOT").unwrap()).unwrap();
     let rw = fs::canonicalize(env::var_os("RICHARDSWARP_ROOT").unwrap()).unwrap();
@@ -209,11 +215,39 @@ fn verify(group: &str) {
     let output = fs::canonicalize(output).unwrap();
     let device = env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
-    // All three controls use the same immutable registry. Only share it
+    // All controls use the same immutable registry. Only share it
     // inside this test process, never by trusting a pre-existing file.
     static EXTENSION: OnceLock<PathBuf> = OnceLock::new();
     let extension =
         EXTENSION.get_or_init(|| build_extension(&output, &sh, &rw, &fw, backend, group));
+    if group == "workflow" {
+        let directory = output.join("native-exchange");
+        fs::create_dir(&directory).unwrap();
+        let config = match env::var_os("SHANZ_EXCHANGE_CONFIG") {
+            Some(path) => fs::canonicalize(path).unwrap(),
+            None => sh.join("examples/native_fv1/exchange.json"),
+        };
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/shanz_native.py");
+        for phase in ["reference", "cpu", "stop", "resume"] {
+            let (python, paths) = if phase == "reference" {
+                ("WARP_REFERENCE_PYTHON", vec![&sh, &rw, &fw])
+            } else {
+                ("WARP_TEST_PYTHON", vec![extension, &sh, &rw, &fw])
+            };
+            let status = Command::new(env::var_os(python).unwrap())
+                .arg("-B")
+                .arg(&script)
+                .arg(phase)
+                .arg(&config)
+                .env("GPU_EXECUTION_DEVICE", "cpu")
+                .env("PYTHONPATH", common::python_path(paths))
+                .current_dir(&directory)
+                .status()
+                .unwrap();
+            assert!(status.success(), "native exchange failed during {phase}");
+        }
+        return;
+    }
     let mut labels = vec!["reference", "cpu"];
     if device != "cpu" {
         labels.push(device.as_str());
@@ -283,6 +317,7 @@ fn build_extension(
         "nmpfa_preconditioner",
         "nmpfa_session",
         "nmpfa_temporal",
+        "surface_trajectory",
         "nonlinear_accuracy",
         "storage_history_error",
         "temporal_error",

@@ -3868,3 +3868,17 @@ optional-tag branch regressed million-cell sparse Hancock CPU service from
 peak memory on tiles and hybrid. Hybrid allocations fell from 72 to 36 and
 wall / CPU / wait to 1.083 / 1.074 / .009 s. All five schedules matched
 the existing Warp controls exactly. Journal and 12 checked tests passed.
+
+### SHANZ native exchange and checkpoint
+
+Included Richards surface trajectory kernels in the shared coupled
+registry. Ran upstream SHANZ native_fv1/exchange.json on Warp CPU and
+the converted debug CPU extension. All 16 intervals, 64 native steps
+(one BE and 63 BDF2), 208 surface steps, 1,616 Krylov iterations and
+final fields and exchange volumes matched. Restart in a new process
+after five intervals reproduced diagnostics and fields exactly.
+Analytical max stage / pressure errors 2.779e-7 / 2.779e-6 m,
+maximum independent water discrepancy 8.882e-16 m³ and cumulative
+coupled defect −2.960e-16 m³. CPU-only upstream device selection,
+six groundwater cells, no interval rejections. This is a workflow
+correctness control. Its wall time includes setup, checks and file I/O.

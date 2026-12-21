@@ -183,6 +183,15 @@ stage-two inputs, or `--large` for million-cell PCG. These strict controls
 can return nonzero even when heads agree. The former has two outstanding
 near-cancelling water-budget differences. The latter exceeds the
 residual-history limit. Both preserve JSON evidence for failed comparisons.
+The SHANZ suite also runs the published `examples/native_fv1/exchange.json`
+through the original `native_run.run` entry point. Its device validator
+only accepts CPU and CUDA, so the native exchange workflow compares
+Warp CPU and converted CPU. It verifies the packed solver, the two-storage
+analytical solution, interval and step histories, independent water balance
+and exact checkpoint continuation after five intervals in a fresh process.
+The four reports in `native-exchange/` include setup, audits and file I/O.
+Use `SHANZ_EXCHANGE_CONFIG` for a separate copy of the original JSON when
+testing a sparse checkout. Other coupled controls exercise Vulkan.
 Cold SHANZ pipelines may consume the original time budget. The suite uses
 a separate warm-up model and records any deadline failure there.
 
