@@ -26,6 +26,9 @@ struct Capture {
 thread_local! {
     static RECORD: RefCell<Option<Capture>>=const {RefCell::new(None)};
 }
+pub fn capturing(target: &str) -> bool {
+    RECORD.with_borrow(|capture| capture.as_ref().is_some_and(|v| v.target == target))
+}
 pub fn active() -> bool {
     let current = RECORD.take();
     let yes = current.is_some();

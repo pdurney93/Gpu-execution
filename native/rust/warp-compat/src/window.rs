@@ -6,6 +6,8 @@ use pyo3::types::{PySlice, PySliceMethods};
 
 pub(super) struct Window {
     root: Array,
+    // Keep allocation-relative byte intervals across lane packing and
+    // reinterpretation. Strides remain in the current view's records.
     start: usize,
     steps: Option<Vec<usize>>,
     span: usize,
@@ -40,7 +42,9 @@ impl Array {
         let (root, start, span) = if let Some(view) = &self.window {
             (&view.root, view.start, view.span)
         } else {
-            (self, 0, self.size())
+            // Opaque records have no reinterpretation or slicing API.
+            let bytes = element_bytes(&self.dtype_name).unwrap_or(1);
+            (self, 0, self.size().saturating_mul(bytes))
         };
         Interval {
             owner: Rc::as_ptr(&root.storage) as usize,
@@ -55,6 +59,23 @@ impl Array {
             }
         }
         dense(&self.dims)
+    }
+    fn root_with_scalar_type(&self, name: &str) -> PyResult<Self> {
+        let mut root = self.reshaped(self.dims.clone())?;
+        let bytes = self
+            .size()
+            .checked_mul(element_bytes(&self.dtype_name)?)
+            .ok_or_else(too_large)?;
+        let scalar = element_bytes(base(name))?;
+        if !bytes.is_multiple_of(scalar) {
+            return Err(value_error(
+                "allocation cannot be reinterpreted at the requested scalar size",
+            ));
+        }
+        root.dtype_name = base(name).to_owned();
+        root.dims = vec![bytes / scalar];
+        array_size(&root.dims)?;
+        Ok(root)
     }
     fn rectangle(
         &self,
@@ -74,19 +95,25 @@ impl Array {
         } else {
             (self, 0)
         };
-        let mut root = parent.reshaped(parent.dims.clone())?;
-        root.dtype_name = self.dtype_name.clone();
-        let mut start = base.checked_add(offset).ok_or_else(too_large)?;
+        let root = parent.root_with_scalar_type(&self.dtype_name)?;
+        let capacity = root
+            .size()
+            .checked_mul(element_bytes(&root.dtype_name)?)
+            .ok_or_else(too_large)?;
+        let bytes = element_bytes(&self.dtype_name)?;
+        let delta = offset.checked_mul(bytes).ok_or_else(too_large)?;
+        let mut start = base.checked_add(delta).ok_or_else(too_large)?;
         let mut span = 0usize;
         if shape.contains(&0) {
-            start = start.min(root.size());
+            start = start.min(capacity);
         } else {
             span = 1;
             for (&dim, &step) in shape.iter().zip(&steps) {
                 let delta = (dim - 1).checked_mul(step).ok_or_else(too_large)?;
                 span = span.checked_add(delta).ok_or_else(too_large)?;
             }
-            if start > root.size() || span > root.size() - start {
+            span = span.checked_mul(bytes).ok_or_else(too_large)?;
+            if start > capacity || span > capacity - start {
                 return Err(value_error("view exceeds allocation"));
             }
         }
@@ -200,7 +227,7 @@ impl Window {
             strides.push(bytes / width(&child.dtype_name));
         }
         let root = self.root.numpy(py)?.call_method0("ravel")?;
-        let offset = self.start.checked_mul(bytes).ok_or_else(too_large)?;
+        let offset = self.start;
         py.import("numpy")?.getattr("ndarray")?.call1((
             child.numpy_shape(py)?,
             base(&child.dtype_name),
@@ -212,14 +239,18 @@ impl Window {
     pub fn transfer(&self, py: Python<'_>, child: &Array, store: bool) -> PyResult<()> {
         self.root.import_view(py)?;
         let lanes = width(&child.dtype_name);
-        let n = child.size() * lanes;
+        let n = child.size().checked_mul(lanes).ok_or_else(too_large)?;
         if n == 0 {
             return Ok(());
         }
-        let offset = self.start * lanes;
+        let scalar = element_bytes(base(&child.dtype_name))?;
+        if !self.start.is_multiple_of(scalar) {
+            return Err(value_error("misaligned view offset"));
+        }
+        let offset = self.start / scalar;
         let layout = if let Some(steps) = &self.steps {
             Some(
-                gpu_execution::StridedLayout::new(&child.dims, steps, self.start, lanes)
+                gpu_execution::StridedLayout::at_scalar_offset(&child.dims, steps, offset, lanes)
                     .map_err(value_error)?,
             )
         } else {
@@ -262,8 +293,10 @@ impl Window {
         Ok(())
     }
     pub fn retyped(&self, ty: &str) -> PyResult<Rc<Self>> {
-        let mut root = self.root.reshaped(self.root.dims.clone())?;
-        root.dtype_name = ty.to_owned();
+        let root = self.root.root_with_scalar_type(ty)?;
+        if !self.start.is_multiple_of(element_bytes(base(ty))?) {
+            return Err(value_error("misaligned view offset"));
+        }
         Ok(Rc::new(Self {
             root,
             start: self.start,

@@ -15,6 +15,18 @@ pub struct StridedLayout {
 }
 impl StridedLayout {
     pub fn new(shape: &[usize], strides: &[usize], start: usize, lanes: usize) -> Result<Self> {
+        let offset = start.checked_mul(lanes).ok_or("view start overflow")?;
+        Self::at_scalar_offset(shape, strides, offset, lanes)
+    }
+
+    /// Record strides with a scalar start allow a vector view of a slice
+    /// beginning partway through the backing array's first record.
+    pub fn at_scalar_offset(
+        shape: &[usize],
+        strides: &[usize],
+        offset: usize,
+        lanes: usize,
+    ) -> Result<Self> {
         if shape.len() != strides.len()
             || !(1..=3).contains(&shape.len())
             || !(1..=execution_ir::MAX_RECORD_WIDTH).contains(&lanes)
@@ -35,7 +47,6 @@ impl StridedLayout {
             steps[axis] = step;
             order[axis] = (step, dim);
         }
-        let offset = start.checked_mul(lanes).ok_or("view start overflow")?;
         let mut span = 0;
         if count != 0 {
             // Increasing stride must always jump over the entire group

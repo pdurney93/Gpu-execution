@@ -1748,12 +1748,33 @@ if wp.get_device().is_cpu:
 ids.zero_()
 wp.copy(ids,saved_ids)
 np.testing.assert_array_equal(ids.numpy(),expected_ids)
-try:
-    ids.view(dtype=wp.int32)
-except ValueError:
-    pass
-else:
-    raise AssertionError("accepted unequal element widths")
+components=ids.view(dtype=wp.int32)
+assert components.shape==(61,2) and components.strides==(8,4)
+np.testing.assert_array_equal(components.numpy(),expected_ids)
+np.testing.assert_array_equal(components.view(wp.vec2i).numpy(),expected_ids)
+storage=wp.array(np.arange(17,dtype=np.float64))
+section=storage[1:16].reshape((5,3))
+triples=section.view(wp.vec3d)
+assert triples.shape==(5,) and triples.strides==(24,) and triples.ptr==section.ptr
+assert triples[1:].ptr==storage[4:].ptr
+assert storage[1:4].view(wp.vec3d).shape==(1,)
+assert not wp.get_device().is_capturing
+every_other=triples[::2]
+with wp.ScopedCapture() as packed_views:
+    assert wp.get_device().is_capturing
+    every_other.zero_()
+assert not wp.get_device().is_capturing
+wp.capture_launch(packed_views.graph)
+expected=np.arange(17,dtype=np.float64)
+expected[1:16].reshape(5,3)[::2]=0.
+np.testing.assert_array_equal(storage.numpy(),expected)
+np.testing.assert_array_equal(triples.view(wp.float64).numpy(),expected[1:16].reshape(5,3))
+for invalid in (section,storage[1:11:2]):
+    try:
+        invalid.view(wp.vec2d)
+        raise AssertionError("incompatible vector shape accepted")
+    except ValueError:
+        pass
 @wp.kernel
 def update_rows(x:wp.array(dtype=wp.float64),y:wp.array(dtype=wp.float64)):
     i=wp.tid()

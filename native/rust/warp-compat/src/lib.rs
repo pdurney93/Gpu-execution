@@ -169,6 +169,10 @@ impl DeviceInfo {
         self.alias == "cuda:0"
     }
     #[getter]
+    fn is_capturing(&self) -> bool {
+        graph::capturing(&self.alias)
+    }
+    #[getter]
     fn is_cpu(&self) -> bool {
         self.alias == "cpu"
     }
@@ -764,10 +768,30 @@ impl Array {
     }
     fn view(&self, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
         let name = dtype_name(dtype.py(), Some(dtype))?;
-        if element_bytes(&name)? != element_bytes(&self.dtype_name)? {
-            return Err(value_error("view requires equal element sizes"));
-        }
         let mut result = self.reshaped(self.dims.clone())?;
+        if element_bytes(&name)? != element_bytes(&self.dtype_name)? {
+            let (old, new) = (width(&self.dtype_name), width(&name));
+            if !self.is_contiguous()
+                || element_bytes(base(&name))? != element_bytes(base(&self.dtype_name))?
+            {
+                return Err(value_error(
+                    "vector views require contiguous lanes of the same scalar size",
+                ));
+            }
+            if old == 1 && new > 1 && result.dims.last() == Some(&new) {
+                result.dims.pop();
+                if result.dims.is_empty() {
+                    result.dims.push(1);
+                }
+            } else if new == 1 && old > 1 && result.dims.len() < 3 {
+                result.dims.push(old);
+            } else {
+                return Err(value_error(
+                    "incompatible lane count or unsupported view rank",
+                ));
+            }
+            array_size(&result.dims)?;
+        }
         if let Some(view) = &self.window {
             result.window = Some(view.retyped(&name)?);
         }
