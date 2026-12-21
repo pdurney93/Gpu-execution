@@ -3045,8 +3045,8 @@ seconds exclude warm-up. Short controls stop before rain begins.
 
 | Cells | Simulated s | Steps / rejects | Dense | Sparse | Dynamic | Tiles | Hybrid |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| 100000 | 3 | 5 / 0 | 0.0237 | 0.0378 | 0.0308 | 0.0115 | 0.0125 |
-| 1000000 | 3 | 5 / 0 | 0.245 | 0.245 | 0.294 | 0.094 | 0.103 |
+| 100000 | 3 | 5 / 1 | 0.0237 | 0.0378 | 0.0308 | 0.0115 | 0.0125 |
+| 1000000 | 3 | 5 / 1 | 0.245 | 0.245 | 0.294 | 0.094 | 0.103 |
 | 100000 | 480 | 662 / 1 | 6.818 | — | — | 4.824 | 4.214 |
 
 All seven storm fingerprints matched across dense, tiles and hybrid.

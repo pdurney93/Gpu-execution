@@ -132,6 +132,7 @@ def run(device, label):
     scope = ("480 seconds with three storms, infiltration and recovery" if storms else
              "Three seconds of adaptive Hancock flow with reservoir inflow and an open outlet")
     report = dict(device=device, scenario=scenario, level="model", trace=trace,
+                  steps=steps, rejected_cfl_trials=rejected, duration_s=intervals[-1][0],
                   scope=scope, fingerprints=fingerprints,
                   precision=solver.numerical_precision(), construction_and_upload_s=built-start,
                   warmup_and_restore_s=ready-built, warmup_compilation_s=warm["compilation_seconds"],
