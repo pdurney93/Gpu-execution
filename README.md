@@ -19,6 +19,22 @@ checks for revision `8be14a4d`.
 The [parallel work plan](PARALLEL_WORK_PLAN.md) separates native Rust solver
 development from the standalone Vulkan platform and Warp frontend.
 
+## Standalone distribution
+
+The default Cargo members are the five platform crates. To extract the
+committed sources without the historical solver crates, model tests or
+fixtures, use Bash, Git, tar and Cargo. Choose a new directory.
+
+```sh
+bash platform/export.sh ../gpu-platform
+cd ../gpu-platform
+cargo run --locked -p gpu-execution --example affine -- cpu
+```
+
+Follow the [standalone guide](platform/README.md) for the native Rust
+API, Python extension, Vulkan selection and tests. In the full checkout
+`--workspace` also includes the historical crates.
+
 ## Run the examples
 
 Run from the checkout root with stable Rust, Cargo and a system linker.
