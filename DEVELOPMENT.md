@@ -3435,3 +3435,22 @@ and 3 timed allocations with peak tracked memory of 497,158,212 bytes.
 All three fields were bit identical to the Warp control. Advance used
 15.92 s and Riemann 11.36 s in the synchronized profile. The faster
 original Warp CPU control still took approximately 6.71 CPU seconds.
+
+### Branch-heavy native CPU paths
+
+Recover local scopes for forward branches instead of nesting every
+label at entry. Reject jumps into inner loops and cap simultaneous
+scope depth. The same ownership tag implementation now guards typed
+uint8 flags, int32 counts and FP64 updates in one transaction. CPU and
+software Vulkan extension tests cover bit shifts, a 513-element mixed
+work list, rollback and prior checked workflows. A separate compiler
+test covers crossing exits and 144 disjoint conditionals.
+
+The 1M channel's 3 s tiles / hybrid control passed with synchronized
+profiling. Process CPU fell from 4.032 / 4.381 to 2.894 / 3.681 s.
+Wall moved from 4.033 / 4.434 to 3.673 / 4.523 s, including 0.779 /
+0.842 s of scheduler wait. The longer 1,048,576-cell narrow channel
+tiles case used 4.529 CPU s (previous 9.171), 5.490 wall and 0.961
+wait. Dense uniform rain regressed from 1.422 to 1.915 CPU s across
+unprofiled and profiled controls. All ten raster schedules passed.
+Local pulse, front, opening and basin rain matched all three fields.

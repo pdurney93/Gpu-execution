@@ -68,6 +68,22 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
             dst[order[index]+1-1]=0
 
 @wp.kernel
+def classify_entries(ids:wp.array(dtype=int), flags:wp.array(dtype=wp.uint8),
+                     counts:wp.array(dtype=int), values:wp.array(dtype=wp.float64),
+                     peak:wp.array(dtype=wp.float64), stride:int, shift:int):
+    for slot in range(wp.tid(),ids.shape[0],stride):
+        key=ids[slot]
+        code=(1<<shift) ^ (key & 3)
+        if key%3==0:
+            counts[key]=counts[key]+code
+            flags[key]=wp.uint8(code)
+        else:
+            counts[key]=counts[key]-code
+            flags[key]=wp.uint8(1)
+        values[key]+=wp.float64(counts[key])+wp.float64(flags[key])
+        wp.atomic_max(peak,0,values[key])
+
+@wp.kernel
 def gather_balance(ids:wp.array(dtype=int), data:wp.array(dtype=wp.float64),
                    total:wp.array(dtype=wp.float64), output:wp.array(dtype=wp.float64),
                    rounds:int, bad:int):
@@ -1035,6 +1051,37 @@ for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.in
         raise AssertionError("invalid reservation was accepted")
     np.testing.assert_array_equal(ids.numpy(),prior)
     np.testing.assert_array_equal(bad.numpy(),initial)
+
+def verify_classification():
+    n=513
+    ids=np.arange(n-1,-1,-1,dtype=np.int32)
+    order=wp.array(ids.copy())
+    flags=wp.zeros(n,dtype=wp.uint8)
+    counts=wp.zeros(n,dtype=wp.int32)
+    values=wp.zeros(n,dtype=wp.float64)
+    peak=wp.zeros(1,dtype=wp.float64)
+    args=[order,flags,counts,values,peak,1,3]
+    wp.start_kernel_trace()
+    wp.launch(classify_entries,1,inputs=args)
+    sample,=wp.stop_kernel_trace()
+    if sample["backend"]=="cpu":
+        assert sample["execution_path"]=="compiled_cpu_sparse",sample
+    keys=np.arange(n,dtype=np.int32)
+    bits=8^(keys&3)
+    expect=np.where(keys%3==0,bits,-bits)
+    byte=np.where(keys%3==0,bits,1)
+    results=(byte,expect,expect+byte,[(expect+byte).max()])
+    ids[-1]=n
+    order.assign(ids)
+    try:
+        wp.launch(classify_entries,1,inputs=args)
+        raise AssertionError("late invalid classification accepted")
+    except ValueError:
+        pass
+    for field,expected in zip(args[1:5],results):
+        np.testing.assert_array_equal(field.numpy(),expected)
+
+verify_classification()
 
 def verify_gather_balance():
     n=1031

@@ -51,18 +51,29 @@ fn step(
         BOUNDS => writeln!(body, "if !({dst}>=0. && {dst}<shape{a}[{}] as f64 && {dst}=={dst}.floor()){{return 2;}}", 4 + b),
         LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
             writeln!(body,"if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
+            let ty=args.get(a as usize)?.ty;
             match op{
-                LOAD=>writeln!(body,"{dst}=match s{a}.read({index} as usize,owner){{Some(x)=>x,None=>return 4}};"),
-                STORE=>writeln!(body,"if !s{a}.write({index} as usize,owner,{dst}){{return 3;}}"),
+                LOAD=>writeln!(body,"{dst}=match s{a}.read({index} as usize,owner){{Some(x)=>x as f64,None=>return 4}};"),
+                STORE=>{
+                    if ty!="f64"{
+                        let bounds=match ty{"u8"=>"0.0..256.0","i32"=>"-2147483648.0..2147483648.0",_=>return None};
+                        writeln!(body,"if !({bounds}).contains(&{dst}) || {dst}!={dst}.floor(){{return 6;}}").unwrap();
+                    }
+                    writeln!(body,"if !s{a}.write({index} as usize,owner,{dst} as {ty}){{return 3;}}")
+                }
+                _ if ty!="f64"=>return None,
                 _=>{
                     let token=match op{F_ATOMIC_ADD=>execution_ir::SUM,F_ATOMIC_MIN=>execution_ir::MINIMUM,_=>execution_ir::MAXIMUM};
                     writeln!(body,"if !s{a}.reduce({index} as usize,{token},{dst}){{return 5;}}")
                 }
             }
         }
-        I_AND|I_OR|I_XOR=>{
+        I_AND|I_OR|I_XOR|I_SHL|I_SHR=>{
             let left=format!("r[{}]",a+1);
-            let combine=match op{I_AND=>'&',I_OR=>'|',_=>'^'};
+            let combine=match op{I_AND=>"&",I_OR=>"|",I_XOR=>"^",I_SHL=>"<<",_=>">>"};
+            if matches!(op,I_SHL|I_SHR) {
+                writeln!(body,"if !(0.0..32.0).contains(&{index}){{return 6;}}").unwrap();
+            }
             writeln!(body,"if !(-2147483648.0..2147483648.0).contains(&{left}) || !(-2147483648.0..2147483648.0).contains(&{index}){{return 6;}}
                 {dst}=(({left} as i32){combine}({index} as i32)) as f64;")
         }
@@ -113,7 +124,11 @@ pub(super) fn render(
     grid_stride: bool,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
-    if ops.len() > 2048 || registers > 64 || args.len() != storage.len() || ops.last()?[0] != END {
+    if ops.len() > QUANTUM as usize
+        || registers > 96
+        || args.len() != storage.len()
+        || ops.last()?[0] != END
+    {
         return None;
     }
     let flow = Flow::new(ops)?;
@@ -133,8 +148,12 @@ pub(super) fn render(
     }
     // Limit compile cost to multi-output structured programs. Do not
     // replace the lower-overhead verifier for a single owned row.
-    let sparse =
-        !grid_stride && output_count >= 2 && ops.len() >= 64 && reductions < execution_ir::PACKET;
+    let sparse = output_count >= 2
+        && ops.len() >= 64
+        && (!grid_stride || range.is_some() && (1..execution_ir::PACKET).contains(&reductions));
+    if !sparse && (!flow.has_loops() || registers > 64) {
+        return None;
+    }
     if !sparse && (ops.len() > 1024 || range.is_none() && !(64..=512).contains(&ops.len())) {
         return None;
     }
@@ -165,9 +184,10 @@ pub(super) fn render(
         }
         let mutable = match layout.access {
             Access::Update
-                if match range {
-                    Some(_) => matches!(ty, "f64" | "i32"),
-                    None => ty == "f64" && (dest.is_none() || sparse),
+                if match (sparse, range) {
+                    (true, _) => matches!(ty, "f64" | "u8" | "i32"),
+                    (false, Some(_)) => matches!(ty, "f64" | "i32"),
+                    (false, None) => ty == "f64" && dest.is_none(),
                 } =>
             {
                 dest = Some(slot);
@@ -178,16 +198,9 @@ pub(super) fn render(
                 .unwrap();
                 if sparse || range.is_some() {
                     let (workspace, output) = if sparse {
-                        ("SparseStorage", "SparseOutput<'_>")
+                        ("SparseStorage", "SparseOutput")
                     } else {
-                        (
-                            "UndoStorage",
-                            if ty == "i32" {
-                                "Journal<'_,i32>"
-                            } else {
-                                "Journal<'_,f64>"
-                            },
-                        )
+                        ("UndoStorage", "Journal")
                     };
                     writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
                     writeln!(stage,"let mut log{slot}=gpu_execution::checked::{workspace}::new(device,v_{id}.len())?;
@@ -196,7 +209,7 @@ pub(super) fn render(
                     write!(values, "&mut pending{slot},shape{slot},").unwrap();
                     write!(
                         params,
-                        "s{slot}:&mut gpu_execution::checked::{output},shape{slot}:[u32;{HEADER}],"
+                        "s{slot}:&mut gpu_execution::checked::{output}<'_,{ty}>,shape{slot}:[u32;{HEADER}],"
                     )
                     .unwrap();
                     write!(limit, ".max(s{slot}.len())").unwrap();
@@ -270,11 +283,13 @@ pub(super) fn render(
     };
     let mut body = String::new();
     let mut prelude = String::new();
+    if range.is_some() {
+        guard.push_str(" && n==1");
+    }
     let route = if sparse {
         prelude.push_str("let owner=worker as i32+1;");
         "sparse"
     } else if range.is_some() {
-        guard.push_str(" && n==1");
         "range"
     } else {
         write!(
@@ -312,7 +327,7 @@ pub(super) fn render(
     // program's worth of reductions. Either limit can end a tick.
     // Bound both conservatively and retry if this proof runs out.
     let fuel = if sparse {
-        execution_ir::MAX_TICKS / 2 - 1
+        execution_ir::MAX_TICKS / (1 + reductions.div_ceil(execution_ir::PACKET)) - 1
     } else {
         QUANTUM as usize / ops.len() - 1
     };
@@ -321,7 +336,7 @@ pub(super) fn render(
         "
     {shared}
     if device.target()==gpu_execution::Target::Cpu && ({aliases}) && n>0 && n<{max} {guard} {{
-        #[allow(unreachable_code,unused_variables,unused_assignments,clippy::all)]
+        #[allow(unreachable_code,unused_variables,unused_mut,unused_assignments,clippy::all)]
         fn compiled_rows(n:usize,{params})->i32 {{
             {prepare}
             'workers: for worker in 0..n {{

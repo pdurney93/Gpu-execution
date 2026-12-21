@@ -101,22 +101,22 @@ impl<T: Copy> Drop for Journal<'_, T> {
         }
     }
 }
-/// A sparse FP64 output uses the same reader and writer tags as a
+/// A sparse typed output uses the same reader and writer tags as a
 /// regular checked launch. Initialize tags and save values only where
 /// a worker accesses the output. Scratch allocation remains bounded.
 #[doc(hidden)]
-pub struct SparseStorage {
-    undo: UndoStorage<f64>,
+pub struct SparseStorage<T: Element = f64> {
+    undo: UndoStorage<T>,
     tags: Buffer<i32>,
 }
-impl SparseStorage {
+impl<T: Element> SparseStorage<T> {
     pub fn new(device: &Device, len: usize) -> Result<Self> {
         Ok(Self {
             undo: UndoStorage::new(device, len)?,
             tags: device.scratch_empty(len)?,
         })
     }
-    pub fn begin<'a>(&'a mut self, data: &'a mut [f64]) -> SparseOutput<'a> {
+    pub fn begin<'a>(&'a mut self, data: &'a mut [T]) -> SparseOutput<'a, T> {
         SparseOutput {
             journal: self.undo.begin(data),
             tags: self.tags.host_mut(),
@@ -124,11 +124,11 @@ impl SparseStorage {
     }
 }
 #[doc(hidden)]
-pub struct SparseOutput<'a> {
-    journal: Journal<'a, f64>,
+pub struct SparseOutput<'a, T: Copy = f64> {
+    journal: Journal<'a, T>,
     tags: &'a mut [i32],
 }
-impl SparseOutput<'_> {
+impl<T: Copy> SparseOutput<'_, T> {
     pub fn len(&self) -> usize {
         self.journal.len()
     }
@@ -145,7 +145,7 @@ impl SparseOutput<'_> {
         }
     }
     #[inline]
-    pub fn read(&mut self, i: usize, owner: i32) -> Option<f64> {
+    pub fn read(&mut self, i: usize, owner: i32) -> Option<T> {
         self.prepare(i);
         if super::machine::cpu::claim_read(self.tags, i, owner) != 0 {
             return None;
@@ -153,10 +153,16 @@ impl SparseOutput<'_> {
         Some(self.journal.data[i])
     }
     #[inline]
-    pub fn write(&mut self, i: usize, owner: i32, value: f64) -> bool {
+    pub fn write(&mut self, i: usize, owner: i32, value: T) -> bool {
         self.prepare(i);
-        super::machine::cpu::checked_store(self.tags, i, owner, 0, value, self.journal.data) == 0
+        if super::machine::cpu::claim_write(self.tags, i, owner) != 0 {
+            return false;
+        }
+        self.journal.data[i] = value;
+        true
     }
+}
+impl SparseOutput<'_, f64> {
     // Only the same reduction may access this location. No ordinary
     // read can observe a partial sum. Workers and contributions execute
     // in packet order, so direct accumulation preserves host rounding.

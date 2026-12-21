@@ -34,15 +34,27 @@ macro_rules! evaluator {
 
         $(#[$attr])*
         #[inline]
+        pub(in crate::checked) fn claim_write(
+            tags: &mut [Atomic<i32>], offset: usize, owner: i32
+        ) -> i32 {
+            let prior = tags[offset].fetch_max(owner);
+            // Only the sole reader can upgrade its own tag. A
+            // failed claimant exits without touching the value.
+            let mut error = 0i32;
+            if prior != crate::checked::machine::UNTOUCHED && prior != -owner && prior != owner {
+                error = if prior <= 0i32 { 4i32 } else { 3i32 };
+            }
+            error
+        }
+
+        $(#[$attr])*
+        #[inline]
         pub(in crate::checked) fn checked_store(
             tags: &mut [Atomic<i32>], offset: usize, owner: i32,
             kind: u32, src: f64, staged: &mut [f64]
         ) -> i32 {
-            let mut error = 0i32;
-            let prior = tags[offset].fetch_max(owner);
-            // Only the sole reader can upgrade its own tag. A
-            // failed claimant exits without touching the value.
-            if prior == crate::checked::machine::UNTOUCHED || prior == -owner || prior == owner {
+            let mut error = claim_write(tags, offset, owner);
+            if error == 0i32 {
                 let mut value = src;
                 if kind == 1u32 {
                     let mut narrowed = value as f32;
@@ -62,10 +74,6 @@ macro_rules! evaluator {
                     }
                 }
                 staged[offset] = value;
-            } else if prior <= 0i32 {
-                error = 4i32;
-            } else {
-                error = 3i32;
             }
             error
         }
