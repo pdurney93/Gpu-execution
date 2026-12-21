@@ -31,6 +31,7 @@ from external import SHIFT as OFFSET
 import warp as wp
 import numpy as np
 import weakref
+import sys
 wp.init()
 Stack=wp.types.vector(length=32,dtype=wp.int32)
 @wp.func
@@ -495,6 +496,42 @@ if wp.get_device().is_cpu:
     external[0]=81.
     wp.capture_launch(mirror_graph.graph)
     assert owned.numpy()[0]==9.
+# Keep descendants and buffer exports live. The last anonymous
+# edit must reach Rust even if its originating view has disappeared.
+temporary=wp.zeros(4097,dtype=wp.float64,device="cpu")
+backup=wp.zeros_like(temporary)
+visible=temporary.numpy()
+tail=visible[1::2]
+handle=memoryview(visible)
+owner=weakref.ref(visible.base)
+del visible
+tail[0]=31.
+wp.copy(backup,temporary)
+assert backup.numpy()[1]==31.
+temporary.fill_(17.)
+assert tail[-1]==17. and handle[0]==17.
+del tail
+handle[2]=71.
+wp.copy(backup,temporary)
+assert backup.numpy()[2]==71.
+temporary.fill_(23.)
+assert handle[3]==23.
+handle[0]=43.
+handle.release()
+del handle
+wp.copy(backup,temporary)
+assert backup.numpy()[0]==43.
+if sys.implementation.name=="cpython" and hasattr(sys,"abiflags") and "t" not in sys.abiflags:
+    assert owner() is None
+temporary.numpy()[5]=29.
+wp.copy(backup,temporary)
+assert backup.numpy()[5]==29.
+host=np.arange(4097,dtype=np.float64)
+external_large=wp.array(host,device="cpu",copy=False)
+for value in (71.,93.):
+    host[3]=value
+    wp.copy(backup,external_large)
+    assert backup.numpy()[3]==value
 readonly=external.view()
 readonly.flags.writeable=False
 for source in (readonly,external[::2]):

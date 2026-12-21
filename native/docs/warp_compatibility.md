@@ -143,7 +143,10 @@ Use trusted projects for differential tests.
   C-contiguous input via a synchronized mirror. A dtype conversion can
   allocate separate storage. Use one shared array for overlapping writes.
   General strided device slicing remains unsupported. An escaped writable CPU NumPy view requires
-  reconciliation at operation boundaries. Device `.numpy()` calls return
+  reconciliation at operation boundaries. On GIL-enabled CPython, the
+  bridge can release a large privately allocated CPU mirror after
+  importing the final edits, once no exported NumPy view or buffer owns
+  it. User-supplied storage stays attached. Device `.numpy()` calls return
   independent host copies.
 * On Vulkan a [calibrated profile](tuning.md) can pair repeated reads
   of a one-element int32 array followed by a one-element float32 or

@@ -443,16 +443,16 @@ impl StoragePlan {
         // staging, including through a window or a captured command.
         for &(i, _) in &writers {
             let writer = args[i].extract::<PyRef<'_, Array>>()?;
-            let Some(a) = writer.host_mirror() else {
+            let Some(a) = writer.host_mirror(args[i].py()) else {
                 continue;
             };
             let py = args[i].py();
             for &j in &plan.arrays {
                 let other = args[j].extract::<PyRef<'_, Array>>()?;
-                let Some(b) = other.host_mirror() else {
+                let Some(b) = other.host_mirror(py) else {
                     continue;
                 };
-                if !std::ptr::eq(a, b)
+                if a.as_ptr() != b.as_ptr()
                     && py
                         .import("numpy")?
                         .call_method1("shares_memory", (a.bind(py), b.bind(py)))?

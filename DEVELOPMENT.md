@@ -3967,3 +3967,19 @@ in the warmed software Vulkan slope, no ordered execution. Solve
 165.51 s, 232.12 process CPU, 181.47 summed runnable wait across 11
 threads, same numerical checks. Compare the committed route separately
 from elapsed time under this load.
+
+### Temporary NumPy mirrors
+
+After importing edits, release a large private owning mirror on
+GIL-enabled CPython only when no external reference remains. A live
+slice or buffer keeps its owner. Never retire user-supplied copy=False
+storage. No borrowed pointer crosses calls. CPU and software Vulkan
+host suites exercised dropped temporaries, edits through descendants,
+memoryview exports, copy=False aliasing and captured operations.
+
+Paired million-cell V-FCG, three CPU workers and a 200² warm-up.
+Retained / released wall 12.925 / 9.062 s, CPU 19.078 / 15.611,
+summed runnable wait 3.712 / 1.955, VM steal sample 5.66% / 3.92%.
+The 3,369 stencil calls took 6.136 / 4.147 s. Eight outer iterations,
+112 cycles, identical final heads. Different load from the earlier
+7.627 s run. Compare these paired observations within their context.

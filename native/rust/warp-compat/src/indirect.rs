@@ -24,7 +24,7 @@ fn collect(py: Python<'_>, plan: &[Op], sizes: &mut Vec<usize>) -> PyResult<bool
                     };
                     // A window may need a staging copy, and overlapping
                     // arguments require a snapshot. Stay on the normal path.
-                    if array.window.is_some() || array.host_view.get().is_some() {
+                    if array.window.is_some() || array.host_view.active() {
                         return Ok(false);
                     }
                     let area = array.interval();
@@ -103,7 +103,7 @@ pub(super) fn conditional(
         let condition = test.bind(py).try_borrow()?;
         let device = open(&condition.target)?;
         if condition.window.is_some()
-            || condition.host_view.get().is_some()
+            || condition.host_view.active()
             || !matches!(
                 device.target(),
                 Target::Arc | Target::VulkanSoftware | Target::Vulkan | Target::VulkanIndex(_)

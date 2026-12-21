@@ -5,6 +5,7 @@
 mod api;
 mod binding;
 mod graph;
+mod mirror;
 #[cfg(feature = "vulkan")]
 mod readback;
 mod records;
@@ -317,7 +318,7 @@ impl Storage {
 #[pyclass(name = "array", unsendable, weakref)]
 struct Array {
     window: Option<Rc<window::Window>>,
-    host_view: Rc<std::cell::OnceCell<Py<PyAny>>>,
+    host_view: Rc<mirror::Mirror>,
     storage: Rc<RefCell<Storage>>,
     dims: Vec<usize>,
     dtype_name: String,
@@ -338,9 +339,6 @@ fn typed<T: bytemuck::Pod>(value: &Bound<'_, PyAny>) -> PyResult<Vec<T>> {
 }
 fn too_large() -> PyErr {
     value_error("stride overflow")
-}
-fn view_error(_: Py<PyAny>) -> PyErr {
-    value_error("host view already initialized")
 }
 fn alias_error<E>(_: E) -> PyErr {
     value_error("array is already bound for a conflicting access")
@@ -402,11 +400,12 @@ impl Array {
         if let Some(view) = &self.window {
             return view.transfer(py, self, false);
         }
-        let Some(view) = self.host_view.get() else {
+        let Some(view) = self.host_view.get(py) else {
             return Ok(());
         };
-        let data = view.bind(py);
-        self.replace_values(data)
+        self.replace_values(view.bind(py))?;
+        self.host_view.imported(py, view);
+        Ok(())
     }
     fn replace_values(&self, data: &Bound<'_, PyAny>) -> PyResult<()> {
         // Snapshot before borrowing the destination. Even a non-contiguous
@@ -448,7 +447,7 @@ impl Array {
         if let Some(view) = &self.window {
             return view.transfer(py, self, true);
         }
-        if let Some(view) = self.host_view.get() {
+        if let Some(view) = self.host_view.get(py) {
             py.import("numpy")?.call_method1(
                 "copyto",
                 (
@@ -693,7 +692,7 @@ impl Array {
                 // pointer into Python memory survives a Rust call boundary.
                 let view = array.call_method0("view")?;
                 let result = Self::allocate(py, dims, ty, target, Some(&view), true)?;
-                result.host_view.set(view.unbind()).map_err(view_error)?;
+                result.host_view.set(view.unbind(), false)?;
                 return Ok(result);
             }
         }
@@ -834,7 +833,7 @@ impl Array {
         if self.target != "cpu" {
             return self.snapshot(py);
         }
-        if let Some(v) = self.host_view.get() {
+        if let Some(v) = self.host_view.get(py) {
             return v
                 .bind(py)
                 .call_method0("ravel")?
@@ -842,7 +841,17 @@ impl Array {
                 .call_method1("reshape", (self.numpy_shape(py)?,));
         }
         let v = self.snapshot(py)?;
-        self.host_view.set(v.clone().unbind()).map_err(view_error)?;
+        if self.size() >= 4096 && mirror::can_retire(py).unwrap_or(false) {
+            // Removing an intermediate view must never hide a retained
+            // subview. A fresh owning ndarray has no other backing object.
+            let owner = v.call_method0("copy")?;
+            if owner.getattr("flags")?.getattr("owndata")?.is_truthy()? {
+                let exported = owner.call_method0("view")?;
+                self.host_view.set(owner.unbind(), true)?;
+                return Ok(exported);
+            }
+        }
+        self.host_view.set(v.clone().unbind(), false)?;
         Ok(v)
     }
     #[pyo3(name = "zero_")]
