@@ -5125,6 +5125,7 @@ dependencies = [
  "execution-ir",
  "rustpython-ast",
  "rustpython-parser",
+ "serde",
  "serde_json",
  "syn 2.0.119",
  "tempfile",

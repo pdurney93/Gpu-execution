@@ -45,9 +45,6 @@ fn main() {
             for path in warp_import::sources(&path).expect("reading kernel sources") {
                 watch(&path);
                 let text = fs::read_to_string(&path).expect("reading Warp source");
-                if !text.contains("kernel") {
-                    continue;
-                }
                 let entries = warp_import::audit_with_sum_order(
                     &path,
                     &text,
@@ -68,7 +65,7 @@ fn main() {
                 for finding in findings {
                     match finding.result {
                         Ok(t) => {
-                            kernels.insert(t.rust.clone(), t);
+                            kernels.entry(t.binding_key()).or_insert(t);
                         }
                         Err(reason) => {
                             skipped += 1;
@@ -108,13 +105,14 @@ fn main() {
     let mut dispatch = String::new();
     let mut parameters = String::new();
     let mut signatures = String::new();
-    for (id, (code, kernel)) in kernels.iter().enumerate() {
+    for (id, (key, kernel)) in kernels.iter().enumerate() {
+        let code = &kernel.rust;
         writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
-        writeln!(registry, "{code:?} => Some({id}),").unwrap();
+        writeln!(registry, "{key:?} => Some({id}),").unwrap();
         writeln!(
             stamps,
             "{id}=>Some({:?}),",
-            warp_import::translation_id(code)
+            warp_import::translation_id(key)
         )
         .unwrap();
         if kernel.checked {
@@ -302,7 +300,7 @@ fn main() {
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
         #[allow(clippy::match_single_binding)]
-        fn compiled_id(rust:&str)->Option<usize> {{match rust {{ {registry} _=>None }} }}
+        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }} }}
         #[allow(unused_variables,clippy::match_single_binding)]
         fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan)->PyResult<()> {{
             match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}

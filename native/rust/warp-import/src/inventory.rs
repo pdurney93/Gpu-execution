@@ -416,8 +416,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
                         if t.ordered {
                             inv.ordered.insert(f.line);
                         }
-                        inv.stamps
-                            .insert(f.line, warp_import::translation_id(&t.rust));
+                        inv.stamps.insert(f.line, t.translation_id());
                     }
                     inv.kinds.insert(f.line, f.kind);
                     inv.status.insert(f.line, f.result.err());

@@ -13,7 +13,8 @@ def verify(target):
         result = wp.zeros((1,1,2), dtype=wp.int32, device=target)
         wp.launch(module.rotate3,(1,1,2), inputs=[fields,result,0], device=target)
         actual = result.numpy().ravel().tolist()
-        print(module.__name__, 'expected', expected, 'got', actual, 'PASS' if actual == expected else 'FAIL')
+        np.testing.assert_array_equal(actual, expected, err_msg=module.__name__)
+        print(module.__name__, 'got', actual)
     for kernel in (case.atomic_where, case.atomic_ifexp):
         rows = wp.zeros(2, dtype=wp.int32, device=target)
         total = wp.zeros(1, dtype=wp.float64, device=target)

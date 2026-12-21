@@ -1085,8 +1085,8 @@ impl Kernel {
     }
 }
 
-// Re-translate each distinct module once. Equality of generated code
-// includes resolved constants, helper bodies, argument types and layouts.
+// Re-translate each distinct module once. Equality of the binding key
+// includes resolved constants, helper bodies, argument paths, types and layouts.
 // Do not key by function name, line number or modification time alone.
 type Registry = HashMap<String, Result<usize, String>>;
 #[derive(Clone)]
@@ -1172,7 +1172,7 @@ fn inspect_kernel(
         let mut variants: HashMap<String, Vec<RecordChoice>> = HashMap::new();
         for record in linked.overloads {
             let compiled = match record.finding.result {
-                Ok(t) => compiled_id(&t.rust)
+                Ok(t) => compiled_id(&t.binding_key())
                     .ok_or_else(|| "record overload changed, rebuild the extension".to_string()),
                 Err(e) => Err(e),
             };
@@ -1188,7 +1188,7 @@ fn inspect_kernel(
         }
         for f in linked.findings {
             let status = match f.result {
-                Ok(t) => match compiled_id(&t.rust) {
+                Ok(t) => match compiled_id(&t.binding_key()) {
                     Some(id) => Ok(id),
                     None if built != precision => Err("WP_FLOAT differs from this build, rebuild with the application's precision".into()),
                     None => Err("source is new or changed, rebuild this project's extension".into()),

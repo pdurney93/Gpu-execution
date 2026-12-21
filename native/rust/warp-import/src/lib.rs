@@ -73,7 +73,7 @@ pub fn build_backend(device: &str) -> Result<&'static str> {
 type Ty = &'static str;
 
 /// Portable change detector for reports. The dispatch registry still compares
-/// the entire generated source, never just this non-cryptographic checksum.
+/// the full binding identity, never just this non-cryptographic checksum.
 pub fn translation_id(code: &str) -> String {
     let mut stamp = 0xcbf29ce484222325u64;
     for b in code.bytes() {
@@ -84,7 +84,7 @@ pub fn translation_id(code: &str) -> String {
 }
 
 /// Typed binding policy shared by the standalone Rust and Python backends.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Layout {
     Direct,
     Shaped {
@@ -101,7 +101,7 @@ pub enum Layout {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Argument {
     /// Zero denotes a scalar. Array rank excludes vector components.
     pub rank: usize,
@@ -144,7 +144,7 @@ fn wrapper_args(args: &[Argument]) -> (String, String) {
     (parameters, inputs)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct Translation {
     pub parameters: Vec<String>,
     pub single: bool,
@@ -174,6 +174,20 @@ pub struct Translation {
 }
 
 impl Translation {
+    /// Exact key for bridge registration and lookup. Flattened records can
+    /// produce identical Rust despite reading different fields. Serialize
+    /// the entire translation, including argument paths, launch constraints
+    /// and alternate specializations. Keep this structure free of unordered
+    /// maps so separate builds produce the same key.
+    pub fn binding_key(&self) -> String {
+        serde_json::to_string(self).expect("translation contains only JSON-compatible values")
+    }
+
+    /// Report the same identity used by the compiled registry.
+    pub fn translation_id(&self) -> String {
+        translation_id(&self.binding_key())
+    }
+
     /// Precision of the typed bindings. Accumulators internal to a
     /// particular algorithm may be wider than its storage type.
     pub fn precision(&self) -> &'static str {
