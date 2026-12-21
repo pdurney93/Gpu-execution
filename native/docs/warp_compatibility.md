@@ -497,3 +497,13 @@ host solves using only device fills or copies. It preserves the upstream
 assertions and compares per-step heads, package rates, face transfers,
 storage, geometry, time intervals and cell residuals with Warp CPU.
 The FAS scenario exercises an experimental upstream solver.
+
+## Nested field regression
+
+The checked binding test in `audits/2026-12-22/checks/bridge/stale.py`
+now exercises each build order and a fresh-process edit. On Linux with
+CPython 3.12 the two kernels returned the original Warp 1.17 CPU results
+`[21, 10]` and `[203, 101]` in both orders. The CPU trace reported
+`checked_cpu_interpreter` and Mesa llvmpipe (LLVM 19.1.7) reported
+`checked_device_interpreter`. Each trace matched the corresponding inventory
+ID. Both backends rejected the single-module edit before dispatch.

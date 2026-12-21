@@ -68,3 +68,22 @@ cache location, set `GPU_EXECUTION_CACHE`. By default the directory is
 `$XDG_CACHE_HOME/gpu-execution-warp` or `~/.cache/gpu-execution-warp`.
 Entries persist until removed. Use a fresh cache after changing toolchains
 or system build configuration. The wheel and Rust crates are AGPL-3.0-only.
+
+## Run an unchanged upstream example
+
+Point `wave` at the original `warp/examples/core/example_wave.py` from
+NVIDIA Warp v1.17.0. Keep that checkout outside the package search path.
+The loader resolves this entry script automatically. No generated
+extension directory or changes to the numerical source are needed.
+
+```sh
+wave=/absolute/path/to/warp/examples/core/example_wave.py
+GPU_EXECUTION_DEVICE=cpu python -B "$wave" --device cpu --stage-path None --num-frames 1
+GPU_EXECUTION_DEVICE=vulkan-software python -B "$wave" --device vulkan-software --stage-path None --num-frames 1
+```
+
+Both commands ran in fresh processes on Linux with CPython 3.12 and the
+installed wheel, including a second run from the cache. Software Vulkan
+used Mesa llvmpipe. These are headless launch checks. For full-field
+comparisons use the workspace's `platform/wave.py` harness and set
+`GPU_EXECUTION_SOURCES="$wave"` for the translated run.
