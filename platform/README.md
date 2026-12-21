@@ -124,3 +124,26 @@ the output directory's `profile/`. To reuse it, set
 `GPU_EXECUTION_TUNING_DIR` to that absolute path for matching builds.
 This check qualifies a specific workload and device. Other workloads
 and drivers need separate verification.
+
+## Resident interaction benchmark
+
+```sh
+cargo run --locked -p gpu-execution --example interactions -- cpu 1025 10
+cargo run --locked -p gpu-execution --features vulkan --example interactions -- vulkan-software 1025 10
+```
+
+Each particle accumulates a 3D spring force from every other particle.
+The anisotropic stiffness matrix couples adjacent coordinates. The native
+Rust kernel performs a quadratic number of pair evaluations and writes
+one FP32 vector per particle. A separate linear-time integer computation
+checks every component using the position sum. It also checks that total
+internal force vanishes. The input range of 2 to 16,384 particles keeps
+every partial sum exactly representable.
+
+The last argument counts warm launches. The first launch includes first-use
+shader costs. The warm batch must use one synchronization with no host
+transfers. The final readback and verification occur outside the batch.
+JSON reports timing, transfers, dispatches and peak logical buffer bytes.
+For performance measurements add `--release` before `--example` and
+record the adapter and build profile. Compilation with Cargo precedes the
+reported end-to-end interval.
