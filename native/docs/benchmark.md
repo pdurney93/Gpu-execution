@@ -317,3 +317,23 @@ The TSV separates construction and upload, warm-up and state restoration,
 and synchronized solution time. Warm-up compilation is already included in
 the warm-up interval. End-to-end time runs from channel construction through
 the measured solve and excludes output comparison and diagnostic replay.
+
+### Per-kernel execution costs
+
+Use `wp.start_kernel_trace(device, timing=True)` on the compatibility
+bridge for a separate diagnostic replay after restoring the initial
+state. Call `wp.stop_kernel_trace()` in a finally block. Each row reports
+the number of launches, launches with one logical worker, and the sum
+of synchronized execution times in `synchronized_wall_s`. Timing begins
+after host argument validation. Waiting after each call changes submission
+overlap. Use an independent solve with a final fence for comparisons.
+The ordinary trace leaves timing disabled.
+
+`execution_path` distinguishes `compiled_cpu`, `compiled_device`,
+`checked_cpu_blocks`, `checked_cpu_interpreter`,
+`checked_device_interpreter` and `ordered`. Compiled checked blocks
+share bounds and ownership checks and may invoke the evaluator for
+individual instructions or resume. Each checked accelerator launch runs
+an interpreter inside a compiled shader. Single-worker launches can
+occur on any of these paths. Device results require the adapter and
+software flags alongside these timings.

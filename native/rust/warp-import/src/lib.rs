@@ -149,8 +149,11 @@ pub struct Translation {
     pub single: bool,
     /// Logical invocations execute in increasing order to preserve atomic results.
     pub ordered: bool,
-    /// Parallel worker interpreter with dynamic bounds and ownership checks.
+    /// Parallel execution with dynamic bounds and ownership checks.
     pub checked: bool,
+    /// The host has generated arithmetic blocks for this program. They
+    /// may still enter the checked evaluator for an instruction or resume.
+    pub checked_cpu_blocks: bool,
     /// Read-after-write hazards and any safe in-place specializations.
     pub aliases: Vec<(usize, usize, Option<String>)>,
     /// One direct dispatch with all array extents checked at binding time.
@@ -1938,6 +1941,7 @@ impl Compiler<'_> {
             single: self.single,
             ordered: self.ordered,
             checked: false,
+            checked_cpu_blocks: false,
             aliases: vec![],
             requires_empty,
             tile_width,

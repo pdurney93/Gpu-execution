@@ -472,7 +472,7 @@ impl Builder {
         name: &str,
         args: &mut [Argument],
         selection: Option<&compaction::Append>,
-    ) -> Result<String> {
+    ) -> Result<(String, bool)> {
         self.limit()?;
         let (code, registers, window) = execution_ir::specialize(
             &self.instructions,
@@ -613,7 +613,8 @@ impl Builder {
             None => String::new(),
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        Ok(format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n"))
+        let generated = format!("#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        Ok((generated, !cpu.is_empty()))
     }
 }
 pub(super) fn compile<'a>(
@@ -699,7 +700,7 @@ fn lower<'a>(
     b.emit(Code::END, 0, 0, 0);
     b.link_returns(scope.routines)?;
     b.prune(&mut args)?;
-    let rust = b.render(&name, &mut args, selection)?;
+    let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection)?;
     let mut requires_empty = None;
     for arg in &args {
         if arg.ty == "i64" {
@@ -711,6 +712,7 @@ fn lower<'a>(
         single: false,
         ordered: false,
         checked: true,
+        checked_cpu_blocks,
         aliases: vec![],
         indirect: false,
         requires_empty,

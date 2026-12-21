@@ -16,6 +16,7 @@ pub(crate) struct Field {
     pub output: bool,
 }
 pub(crate) struct Signature {
+    pub cpu_blocks: [bool; 2],
     #[cfg_attr(not(feature = "vulkan"), allow(dead_code))]
     pub indirect: bool,
     pub precision: [&'static str; 2],
@@ -332,7 +333,14 @@ impl Contract {
         flat: &[Bound<'_, PyAny>],
         plan: &StoragePlan,
     ) -> PyResult<()> {
+        let sample = trace::begin(self, dims);
         execute(self.id, &self.device, dims, flat, plan)?;
+        let elapsed = if let Some(started) = sample {
+            self.device.synchronize().map_err(value_error)?;
+            Some(started.elapsed())
+        } else {
+            None
+        };
         let specialization = if self.schema.generic.is_none() {
             "fixed"
         } else if self.fp32 {
@@ -345,6 +353,8 @@ impl Contract {
             dims,
             self.schema.precision[usize::from(self.fp32)],
             specialization,
+            self.schema.cpu_blocks[usize::from(self.fp32)],
+            elapsed,
         );
         Ok(())
     }

@@ -2968,3 +2968,35 @@ fell from 606 to 473 ms on 100,000 cells and 6.98 to 6.11 s on one
 million. Both FP64 states matched Warp CPU exactly. All seven restart
 outputs remained bitwise identical. The checked bridge tests include
 multiple writers, an out-of-range row and repeated writes by one worker.
+
+## Production solver qualification from 74e849b
+
+Verified dev heads before running. Use pdurney93/DarcyWarp
+`56359d689cfb3d30b9c66357e9f8bade69c1c899` for native comparisons.
+Its last two changes select the multilayer line V-cycle and default native
+CPU workflows. Retain Lincoln's 10ce6ae corpus for translation regression.
+The RichardsWarp, floodwarp and SHANZ dev revisions still match the
+Starting point table. No physical adapter is available here.
+
+Original RichardsWarp `validation/nmpfa_reuse/measure.py`, default Warp
+CPU with one pinned worker, selected packed red-black vertical lines.
+Seven levels run from 5,184 to four columns, eight from 25,600 to four.
+The reference reported no compiler events. Each row is one solve or
+the sum of fixed intervals. Setup is separate. All physical gates passed.
+
+| Case | Cells | Setup s | Solve wall s | Process CPU s | Newton | Krylov |
+|---|---:|---:|---:|---:|---:|---:|
+| Slope steady | 103680 | 2.70 | 5.242 | 5.231 | 8 | 90 |
+| Flat steady | 103680 | 0.38 | 4.731 | 4.704 | 8 | 113 |
+| Seasonal, four BE steps | 103680 | 2.35 | 17.253 | 17.219 | 26 | 270 |
+| Pumping, 20 steps including 18 BDF2 | 103680 | 2.70 | 57.111 | 57.005 | 105 | 682 |
+| Slope steady | 1024000 | 25.07 | 67.082 | 66.987 | 8 | 122 |
+
+The largest absolute transient budget defect was 4.43e-6 m³ or less.
+No rejected steps. At 1,024,000 cells operator and multigrid application
+took 16.42 and 14.39 s. These figures establish local Warp controls only.
+
+Extended bridge evidence with the actual execution path, single-worker
+counts and optional synchronized timings. Checked Rust blocks can still
+resume the interpreter. Seven importer tests and the isolated CPU and
+software Vulkan release bridge checks passed, including rollback.

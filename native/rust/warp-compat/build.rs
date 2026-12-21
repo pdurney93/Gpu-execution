@@ -122,6 +122,11 @@ fn main() {
         if let Some(key) = &kernel.requires_empty {
             writeln!(empty, "{id}=>Some({key:?}),").unwrap();
         }
+        let blocks = kernel.checked_cpu_blocks;
+        let alt_blocks = kernel
+            .float32
+            .as_ref()
+            .map_or(blocks, |t| t.checked_cpu_blocks);
         let rank = kernel.rank;
         let count = kernel.arity;
         let default = kernel.precision();
@@ -134,7 +139,7 @@ fn main() {
         for (src, dst, entry) in &kernel.aliases {
             aliases.push((*src, *dst, entry.is_some()));
         }
-        write!(signatures,"{id}=>Some(&binding::Signature{{aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
+        write!(signatures,"{id}=>Some(&binding::Signature{{cpu_blocks:[{blocks},{alt_blocks}],aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }

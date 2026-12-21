@@ -4,6 +4,7 @@
 //! The caller synchronizes and validates numerical results separately.
 use super::*;
 use pyo3::types::PyDict;
+use std::time::{Duration, Instant};
 
 struct Record {
     module: String,
@@ -13,10 +14,14 @@ struct Record {
     precision: &'static str,
     specialization: &'static str,
     launches: usize,
+    single_worker_launches: usize,
+    cpu_blocks: bool,
+    elapsed: Duration,
 }
 struct Trace {
     target: String,
     records: Vec<Record>,
+    timing: bool,
 }
 thread_local! {
     static TRACE:RefCell<Option<Trace>>=const {RefCell::new(None)};
@@ -30,17 +35,33 @@ pub(super) fn active() -> bool {
     enabled
 }
 
+// Timing is deliberately opt-in. Waiting after each submission perturbs
+// pipelining, so these samples belong in a separate diagnostic run.
+pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
+    TRACE.with_borrow(|saved| {
+        let trace = saved.as_ref()?;
+        if trace.timing && trace.target == contract.target && !dims.contains(&0) {
+            Some(Instant::now())
+        } else {
+            None
+        }
+    })
+}
+
 pub(super) fn record(
     contract: &binding::Contract,
     dims: &[usize],
     precision: &'static str,
     specialization: &'static str,
+    cpu_blocks: bool,
+    elapsed: Option<Duration>,
 ) {
     let (id, module, key) = (contract.id, contract.module.as_str(), contract.key.as_str());
     let Some(mut trace) = TRACE.take() else {
         return;
     };
     if trace.target == contract.target && !dims.contains(&0) {
+        let single = usize::from(dims.iter().all(|&n| n == 1));
         let mut found = false;
         for item in &mut trace.records {
             if item.id == id
@@ -50,6 +71,8 @@ pub(super) fn record(
                 && item.source == contract.source_path
             {
                 item.launches += 1;
+                item.single_worker_launches += single;
+                item.elapsed += elapsed.unwrap_or_default();
                 found = true;
                 break;
             }
@@ -60,6 +83,9 @@ pub(super) fn record(
                 name: key.into(),
                 id,
                 launches: 1,
+                single_worker_launches: single,
+                cpu_blocks,
+                elapsed: elapsed.unwrap_or_default(),
                 source: contract.source_path.clone(),
                 precision,
                 specialization,
@@ -69,16 +95,20 @@ pub(super) fn record(
     TRACE.set(Some(trace));
 }
 
-#[pyfunction(signature=(device=None))]
-fn start_kernel_trace(device: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
+#[pyfunction(signature=(device=None, *, timing=false))]
+fn start_kernel_trace(device: Option<&Bound<'_, PyAny>>, timing: bool) -> PyResult<()> {
     let target = device_name(device)?;
-    open(&target)?;
+    let device = open(&target)?;
     if let Some(previous) = TRACE.take() {
         TRACE.set(Some(previous));
         return Err(value_error("a kernel trace is already active"));
     }
+    if timing {
+        device.synchronize().map_err(value_error)?;
+    }
     TRACE.set(Some(Trace {
         target,
+        timing,
         records: Vec::new(),
     }));
     Ok(())
@@ -142,7 +172,21 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         if let Some(name) = super::requires_empty(item.id) {
             row.set_item("requires_empty", name)?;
         }
-        row.set_item("execution_mode", super::execution_mode(item.id))?;
+        let mode = super::execution_mode(item.id);
+        let path = match (mode, device.target()) {
+            ("ordered", _) => "ordered",
+            ("checked_parallel", Target::Cpu) if item.cpu_blocks => "checked_cpu_blocks",
+            ("checked_parallel", Target::Cpu) => "checked_cpu_interpreter",
+            ("checked_parallel", _) => "checked_device_interpreter",
+            (_, Target::Cpu) => "compiled_cpu",
+            _ => "compiled_device",
+        };
+        row.set_item("execution_mode", mode)?;
+        row.set_item("execution_path", path)?;
+        row.set_item("single_worker_launches", item.single_worker_launches)?;
+        if trace.timing {
+            row.set_item("synchronized_wall_s", item.elapsed.as_secs_f64())?;
+        }
         row.set_item("launches", item.launches)?;
         out.push(row.unbind());
     }

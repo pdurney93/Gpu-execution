@@ -1356,7 +1356,16 @@ assert packed_words.execution_mode in ("standard","checked_parallel")
 np.testing.assert_array_equal(high.numpy(),(original >> 28)[::-1])
 np.testing.assert_array_equal(roundtrip.numpy(),original[::-1])
 assert indexed_lane.execution_mode=="checked_parallel"
+wp.start_kernel_trace(timing=True)
+wp.launch(indexed_lane,1,inputs=[wp.vec3d(1.,2.,3.),rev,array])
 wp.launch(indexed_lane,n,inputs=[wp.vec3d(1.,2.,3.),rev,array])
+sample,=wp.stop_kernel_trace()
+assert sample["launches"]==2 and sample["single_worker_launches"]==1
+assert sample["synchronized_wall_s"]>0
+if sample["backend"]=="cpu":
+    assert sample["execution_path"] in ("checked_cpu_interpreter","checked_cpu_blocks")
+else:
+    assert sample["execution_path"]=="checked_device_interpreter"
 ix=np.arange(n)
 np.testing.assert_array_equal(array.numpy(),np.where((ix%2==0)!=(ix>67),1.+ix%3,-1.)[::-1])
 command=wp.launch(alias_values,n,inputs=[array,array,rev,0],record_cmd=True)
@@ -1540,12 +1549,14 @@ fn dynamic_records_and_rollback() {
     .unwrap();
     let device = std::env::var("DW_TEST_DEVICE").unwrap_or("cpu".into());
     let backend = warp_import::build_backend(&device).unwrap();
-    let build = Command::new(env!("CARGO_BIN_EXE_warp-import"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_warp-import"));
+    let build = command
         .arg("build")
         .arg(&script)
         .arg(&ext)
         .arg(backend)
         .arg("--strict")
+        .args((!cfg!(debug_assertions)).then_some("--release"))
         .env("WARP_FLOAT", "f64")
         .env("WARP_ORDERED", "0")
         .env("WARP_CHECKED", "1")
