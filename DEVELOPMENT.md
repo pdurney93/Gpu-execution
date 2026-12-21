@@ -3009,3 +3009,29 @@ launch coverage. All 31 translation checks passed. Both release bridges
 completed a 17-worker projection on two coefficients and rejected a
 negative or oversized span with unchanged output. A separate terrain
 setup failure in the checked donor search remains open.
+
+### Million-cell V-FCG control
+
+Personal DarcyWarp dev, `bench_cpu.make_case` 1000 by 1000, seed 42,
+unchanged initial heads, FP64, six levels and hclose 1e-4 m. Every path
+passed the upstream physical audit with eight outer iterations and
+112 cycles. The Warp and translated paths used a separate 100 by 100
+warm-up. The native rows are standalone CLI timings. CPU and sampled
+wait in those rows include process startup and I/O. Build settings differ
+between the two Rust workspaces. No claim of a difference between them.
+
+| Method | Solve wall s | CPU s | Run queue s | Max head difference m |
+|---|---:|---:|---:|---:|
+| Original Warp CPU | 13.129 | 13.11 | 0.017 | reference |
+| Fork native Rust, 4 workers | 2.537 | 7.816 | 0.028 | 0 |
+| Workspace native Rust, 4 workers | 2.378 | 6.916 | 0.059 | 0 |
+| Workspace native software Vulkan | 12.032 | 28.976 | 0.629 | 7.84e-11 |
+| Converted Rust CPU, profiled before | 21.805 | 21.760 | 0.045 | 0 |
+| Converted Rust CPU, profiled after | 19.503 | 19.407 | 0.096 | 0 |
+
+All nine converted kernels executed as compiled Rust. Dot and coarsest
+PCG are single-worker kernels. The 3,369 matrix-free stencil launches
+fell from 14.65 to 12.14 s after moving CPU slice binding, length
+resolution and output cache invalidation out of the element loop.
+The converted CPU loop is still serial. VM steal across all vCPUs
+is diagnostic only and cannot be subtracted from an individual solve.

@@ -163,6 +163,8 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
     let mut args_init = vec![];
     let mut args = vec![];
     let mut host = vec![];
+    let mut host_scalars = vec![];
+    let mut host_slices = vec![];
     let mut cpu_batch = None;
     let mut tile_width = None;
     let mut partial_tile = false;
@@ -195,6 +197,8 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             continue;
         }
         params.push(quote!(#ident: #ty));
+        let local = format_ident!("__gpu_host_{}", host.len());
+        host.push(local.clone());
         let scalar = if let Type::Reference(reference) = &*ty {
             let Type::Slice(slice) = &*reference.elem else {
                 return Err(Error::new_spanned(ty, "expected a slice"));
@@ -1065,9 +1069,9 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             if mutability.is_some() {
                 invalidate.push(quote!(#ident.invalidate();));
                 output = true;
-                host.push(quote!(#ident.host_mut()));
+                host_slices.push(quote!(let #local = #ident.host_mut();));
             } else {
-                host.push(quote!(#ident.host()));
+                host_slices.push(quote!(let #local = #ident.host();));
             }
             gpu.push(quote!(#ident.arg()));
             scalar
@@ -1174,7 +1178,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 args.push(quote!(#ident: #ty));
                 quote!(#ident)
             };
-            host.push(value.clone());
+            host_scalars.push(quote!(let #local = #value;));
             if batch.is_some() {
                 gpu.push(quote!(1i32));
             } else {
@@ -1495,6 +1499,11 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             #[allow(clippy::too_many_arguments)]
             fn __gpu_element(#(#indices: usize,)* #(#params),*) #block
             #(let #axes = #axis_values;)*
+            // Resolve lengths before borrowing writable storage. During a
+            // synchronous launch the slices cannot be rebound or resized.
+            // host_mut invalidates cached proofs once for the whole loop.
+            #(#host_scalars)*
+            #(#host_slices)*
             #cpu_loop
             __gpu_device.submitted();
             Ok(())
