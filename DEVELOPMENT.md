@@ -3132,3 +3132,39 @@ and 6.906 s process CPU (previously 7.967 and 7.923). All 113 Krylov
 iterations, heads, water table and boundary fluxes matched Warp CPU.
 A first run measured 0.036 s for prolongation but had no comparison
 because flat Warp reports omit the terrain range.
+
+**Hancock scheduling controls.** Include the original tile and hybrid
+modules in the adaptive restart build. Original and converted FP64
+1250 by 800 channels, three simulated seconds, five accepted steps.
+Wall / process CPU / observed run-queue wait, seconds.
+
+| Layout | Warp CPU | Converted CPU |
+| --- | --- | --- |
+| tiles | 0.094 / 0.094 / 0 | 3.839 / 3.838 / 0.0005 |
+| hybrid | 0.103 / 0.103 / 0.0001 | 5.352 / 5.351 / 0.0009 |
+| sparse | 0.245 / 0.245 / 0.0001 | 6.794 / 6.500 / 0.294 |
+| dynamic | 0.294 / 0.294 / 0.0001 | 10.822 / 10.766 / 0.056 |
+
+Zero differences. In a separate synchronised tile profile, prediction
+and acceptance took 0.706 and 0.674 process CPU seconds. The host
+chooses a one-worker stride. Those checked work lists are still expensive.
+
+**Original quadtree controls only.** In the upstream checkout run
+`python -m benchmarks.floodplain_crest --device cpu --all-phases --methods explicit auto subcycled packed diagonal --output NEW`
+and `python -m benchmarks.floodplain_switching --device cpu --methods explicit auto packed --output OTHER`.
+Wall / process CPU seconds, 304,552 cells. The first three rows each
+span 900 simulated seconds. The last spans eight intervals, 3,600 s.
+
+| Regime | explicit | auto | subcycled | packed | diagonal |
+| --- | --- | --- | --- | --- | --- |
+| base | 6.74 / 6.71 | 6.45 / 6.40 | 23.59 / 23.53 | 23.68 / 23.63 | 22.79 / 22.71 |
+| minor | 190.44 / 189.26 | 33.60 / 33.50 | 49.41 / 49.24 | 39.79 / 39.56 | 32.64 / 32.58 |
+| crest | 400.80 / 394.34 | 90.64 / 80.91 | 115.20 / 114.61 | 72.48 / 72.33 | 60.15 / 59.89 |
+| wetting and drying | 341.26 / 337.22 | 119.43 / 113.32 | — | 139.48 / 138.01 | — |
+
+Crest automatic and explicit had 9.75 and 6.46 s run-queue delay,
+191 and 3,203 steps, and a final maximum depth difference of 0.01426 m.
+Each final crest balance residual was below 8e-7 m³. Switching ended
+0.001347 m from explicit in maximum depth with a 1.20e-7 m³ residual.
+These differences reflect distinct algorithms and schedules. Backend
+comparisons must keep the same method.

@@ -311,6 +311,8 @@ fn adaptive_restart() {
         "fv1_cfl",
         "fv2_diagnostics",
         "hancock_structures",
+        "hancock_tiles",
+        "hancock_hybrid",
         "_swe_readback",
     ] {
         build.arg("--also").arg(package.join(format!("{name}.py")));
