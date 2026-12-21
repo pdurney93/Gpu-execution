@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod api;
 mod binding;
+mod context;
 mod graph;
 mod mirror;
 #[cfg(feature = "vulkan")]
@@ -59,7 +60,7 @@ fn open(name: &str) -> PyResult<Device> {
 fn device_name(device: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
     let name = match device {
         Some(v) => v.str()?.to_str()?.to_owned(),
-        None => std::env::var("GPU_EXECUTION_DEVICE").unwrap_or_else(|_| "cpu".into()),
+        None => context::default_device(),
     };
     Ok(if name == "cuda" {
         "cuda:0".into()
@@ -613,6 +614,37 @@ impl Array {
 
 #[pymethods]
 impl Array {
+    #[classmethod]
+    fn __class_getitem__(
+        _cls: &Bound<'_, pyo3::types::PyType>,
+        params: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let py = params.py();
+        let (dtype, ndim) = if let Ok(pair) = params.cast::<PyTuple>() {
+            if pair.len() != 2 {
+                return Err(value_error(
+                    "expected wp.array[dtype] or wp.array[dtype, ndim]",
+                ));
+            }
+            let mut rank = pair.get_item(1)?;
+            let typing = py.import("typing")?;
+            if typing
+                .call_method1("get_origin", (&rank,))?
+                .is(typing.getattr("Literal")?)
+            {
+                let args = typing.call_method1("get_args", (&rank,))?;
+                if args.len()? != 1 {
+                    return Err(value_error("expected one literal dimension count"));
+                }
+                rank = args.get_item(0)?;
+            }
+            (pair.get_item(0)?, rank.extract::<usize>()?)
+        } else {
+            (params.clone(), 1)
+        };
+        Self::new(py, None, Some(&dtype), None, Some(ndim), None, false, true)
+    }
+
     #[new]
     #[allow(clippy::too_many_arguments)]
     #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true))]
@@ -1335,6 +1367,7 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
+    context::register(m)?;
     utils::register(m)?;
     trace::register(m)?;
     let np = m.py().import("numpy")?;

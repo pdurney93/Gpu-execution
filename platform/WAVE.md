@@ -48,3 +48,26 @@ On Linux x86-64 with Rust 1.100.1 (debug build), the native CPU fields
 matched the Warp CPU reference byte for byte at all three checkpoints.
 Injecting a 0.01 error into one grid 1 value at frame 100 caused
 `compare` to report that field and exit unsuccessfully.
+
+## Translated CPU
+
+Use the same paths and reference snapshots as above. A separate Python
+process runs the generated extension. The numerical kernels compile to
+the standard Rust pathway and the original Python application code
+manages the arrays and launches.
+
+```sh
+cargo build --locked -p warp-import
+importer=${CARGO_TARGET_DIR:-target}/debug/warp-import
+WARP_CHECKED=1 WARP_ORDERED=0 "$importer" build "$source_file" "$work/extension" cpu --strict
+PYTHONPATH="$work/extension" "$py" -B platform/wave.py translated "$source_file" "$work/translated" cpu
+"$py" platform/wave.py compare "$work/reference" "$work/translated"
+```
+
+All three kernels used the standard execution pathway in the Linux CPU
+run. All nine field comparisons were byte-identical. Device counters
+reported 9,900 dispatches and three allocations with 327,680 bytes peak
+logical storage. The Python module supports the `warp.render` import,
+but constructing a USD renderer raises `NotImplementedError`.
+`ScopedTimer` measures host time in milliseconds without synchronizing
+device work. `ScopedDevice` overrides the default on the current thread.
