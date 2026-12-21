@@ -1,0 +1,50 @@
+# Headless wave comparison
+
+Use two separate virtual environments. Install `warp-lang==1.17.0` and
+`numpy==2.3.5` in the reference environment, and only `numpy==2.3.5` in
+the candidate environment. Define `ref` and `py` as the absolute paths to
+their Python interpreters. Run from the repository root.
+
+```sh
+unset PYTHONPATH
+work=$(mktemp -d)
+source_file=$("$ref" -c 'from pathlib import Path; import warp; print(Path(warp.__file__).parent / "examples/core/example_wave.py")')
+"$ref" -B platform/wave.py reference "$source_file" "$work/reference"
+mkdir "$work/cpu"
+cargo run --locked -p gpu-execution --example wave -- cpu "$work/cpu" 1 100 300
+"$py" platform/wave.py compare "$work/reference" "$work/cpu"
+```
+
+The native Rust example also runs without Python or the reference
+package. Use `cargo run --locked -p gpu-execution --example wave -- cpu`
+for a single frame without writing files. An optional output directory
+must already exist and snapshots must be new. Each little-endian FP32
+file contains grid 0, grid 1 and then all XYZ vertices, in row-major
+order. The two grids represent consecutive time levels.
+
+The Python driver checks the source digest against NVIDIA Warp v1.17.0
+(commit `f4c57f26f1e3936a89afd283e39fcabf6d548dc7`), then calls the
+original `Example(stage_path=None)`, `step()` and `render()`. No Python
+numerical source changes are made. The example skips rendering when
+the stage path is unset. Rendering is unqualified.
+
+Each frame advances 16 integration substeps on 128 × 128 points. Frames
+1, 100 and 300 correspond to 16, 1,600 and 4,800 substeps. The complete
+run covers five simulated seconds and 9,900 kernel launches. Check all
+81,920 FP32 components per snapshot. Require finite, nonzero displacement,
+exact horizontal coordinates and exact agreement between mesh heights
+and grid 0. Reject maximum absolute or RMS errors above the bounds
+below, expressed in simulation units relative to an imposed amplitude
+of 0.5. Report the relative L2 error separately. The moving source adds
+energy, so the height norm need not be constant.
+
+| Frame | Maximum absolute | RMS |
+| --- | ---: | ---: |
+| 1 | 0.00001 | 0.000001 |
+| 100 | 0.001 | 0.0001 |
+| 300 | 0.003 | 0.0003 |
+
+On Linux x86-64 with Rust 1.100.1 (debug build), the native CPU fields
+matched the Warp CPU reference byte for byte at all three checkpoints.
+Injecting a 0.01 error into one grid 1 value at frame 100 caused
+`compare` to report that field and exit unsuccessfully.

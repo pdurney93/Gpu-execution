@@ -134,3 +134,15 @@ included. Imports are relative and package initialisers are local. The
 CPU routing loop adapts the kinematic scheme to the shared volume ledger.
 Source modules retain their original notices. No external executable,
 datasets, trained models or validation binaries are bundled.
+
+## NVIDIA Warp wave example
+
+[wave.rs](rust/gpu-execution/examples/wave.rs) adapts NVIDIA Warp 1.17.0
+[warp/examples/core/example_wave.py](https://github.com/NVIDIA/warp/blob/f4c57f26f1e3936a89afd283e39fcabf6d548dc7/warp/examples/core/example_wave.py),
+Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+The upstream file is [Apache-2.0](third_party_licenses/NVIDIA-Warp-Apache-2.0.txt).
+The Rust adaptation uses the AGPL-3.0-only workspace licence. It uses
+typed resident buffers, inlines clamped stencil reads, updates interleaved
+vertices and emits field snapshots in place of USD output. The original
+Python file and the separately installed reference binaries are test
+inputs and are not included in this distribution.
