@@ -63,6 +63,15 @@ impl<'a> Program<'a> {
     /// the original schedule. Larger widths and direct compilation are
     /// requests subject to verification and transactional retry.
     pub fn with_queue(self, width: usize, compile: bool) -> Result<Self> {
+        let mode = if compile {
+            super::QueueShader::Compact
+        } else {
+            super::QueueShader::Disabled
+        };
+        self.with_queue_shader(width, mode)
+    }
+    /// Choose a size budget for direct expansion of verified queues.
+    pub fn with_queue_shader(self, width: usize, compile: super::QueueShader) -> Result<Self> {
         let mut program = self.with_grid_stride();
         // Recheck queue eligibility even if a previous call already
         // verified the program using the original schedule.

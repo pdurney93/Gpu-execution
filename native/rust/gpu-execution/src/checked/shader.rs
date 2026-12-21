@@ -12,8 +12,15 @@ use execution_ir::{op::*, Grid, Queue, WORDS};
 
 type Inst = [u32; WORDS];
 
+// A mask and a column of finite extrema per active lane. This covers
+// solver controls without depending on native 64-bit atomic floating
+// point features. Larger keys always retry the original schedule.
+const KEYS: usize = 32;
+
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 pub(super) struct Plan {
+    large: bool,
+    reduction: Option<usize>,
     prefix: Vec<Inst>,
     body: Vec<Vec<Inst>>,
     slots: usize,
@@ -26,19 +33,28 @@ pub(super) struct Plan {
 impl Plan {
     pub(super) fn new(code: &[u32], slots: u32, queue: Queue) -> Option<Self> {
         let (ops, _) = code.as_chunks::<WORDS>();
-        if queue.grouped || slots > 48 || ops.len() > 640 || ops.len() < 24 {
+        if queue.grouped || slots > 48 || ops.len() > 4096 || ops.len() < 24 {
             return None;
         }
         let cursor = Grid::recognize(ops)?;
         let head = ops[ops.len() - 2][1] as usize;
         let first = head + 5;
         let end = ops.len() - 3;
+        let mut reduction = None;
         let mut boundaries = std::collections::BTreeSet::from([first, end]);
-        for (pc, &[op, d, ..]) in ops[..end].iter().enumerate() {
+        for (pc, &[op, d, a, _]) in ops[..end].iter().enumerate() {
             match op {
                 TID | LITERAL | MOV | SIZE | BOUNDS | LOAD | STORE | NEG | ABS | SQRT | FINITE
                 | NOT | ADD | SUB | MUL | DIV | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
-                | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | F_ATOMIC_MIN | F_ATOMIC_MAX => {}
+                | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | BYTE | INT | FLOAT => {}
+                F_ATOMIC_MIN | F_ATOMIC_MAX => {
+                    if let Some(slot) = reduction {
+                        if slot != a as usize {
+                            return None;
+                        }
+                    }
+                    reduction = Some(a as usize);
+                }
                 BRANCH_ZERO | JUMP if pc >= head && pc < first => {}
                 BRANCH_ZERO | JUMP if pc >= first && (pc + 1..=end).contains(&(d as usize)) => {
                     boundaries.insert(pc + 1);
@@ -47,7 +63,7 @@ impl Plan {
                 _ => return None,
             }
         }
-        if boundaries.len() > 32 {
+        if boundaries.len() > 768 {
             return None;
         }
         let boundaries: Vec<_> = boundaries.into_iter().collect();
@@ -61,6 +77,8 @@ impl Plan {
             body.push(block);
         }
         Some(Self {
+            large: ops.len() > 640 || boundaries.len() > 32,
+            reduction,
             prefix: ops[..head].to_vec(),
             body,
             slots: slots as usize,
@@ -69,6 +87,13 @@ impl Plan {
             bound: cursor.bound - 1,
             step: cursor.stride - 1,
         })
+    }
+    pub(super) fn enabled(&self, mode: super::QueueShader) -> bool {
+        match mode {
+            super::QueueShader::Disabled => false,
+            super::QueueShader::Compact => !self.large,
+            super::QueueShader::Large => true,
+        }
     }
     pub(super) fn run(
         &self,
@@ -81,7 +106,15 @@ impl Plan {
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected a device queue")?;
         let bind = device.resident(table)?;
-        let report = device.scratch(2, 0i32)?;
+        let report = device.scratch(3, 0i32)?;
+        let capacity = if self.reduction.is_some() {
+            (KEYS + 1)
+                .checked_mul(count)
+                .ok_or("queue reduction size overflow")?
+        } else {
+            1
+        };
+        let partials = device.scratch_empty::<f64>(capacity)?;
         let launch = device.plan_launch(
             count,
             &[count],
@@ -101,6 +134,7 @@ impl Plan {
             input.arg(),
             staged.arg(),
             tags.arg(),
+            partials.arg(),
             report.arg(),
             count as u32,
             self.clone(),
@@ -110,8 +144,96 @@ impl Plan {
         if status[1] != count as i32 {
             return Err("incomplete compiled queue".into());
         }
+        if status[0] == 0 && status[2] != 0 {
+            let slot = self.reduction.ok_or("unexpected reduction in a queue")?;
+            let base = slot * execution_ir::HEADER;
+            merge::launch(
+                &gpu.client,
+                CubeCount::Static(1, 1, 1),
+                CubeDim::new_1d(KEYS as u32),
+                partials.arg(),
+                tags.arg(),
+                staged.arg(),
+                count as u32,
+                table[base + 2],
+                table[base + 1],
+            );
+            device.submitted();
+        }
         Ok(status[0])
     }
+}
+
+// Each invocation owns one key. No staged element is read before all
+// workers have successfully claimed the same reduction operator.
+#[cube(launch)]
+fn merge(partials: &[f64], tags: &[i32], staged: &mut [f64], count: u32, base: u32, length: u32) {
+    let key = ABSOLUTE_POS;
+    if key < length as usize && key < KEYS {
+        let pos = base as usize + key;
+        let token = tags[pos];
+        if token == execution_ir::MINIMUM || token == execution_ir::MAXIMUM {
+            let bit = 1u32 << (key as u32);
+            let mut value = staged[pos];
+            for lane in 0usize..count as usize {
+                if (partials[lane] as u32 & bit) != 0u32 {
+                    let other = partials[(key + 1usize) * count as usize + lane];
+                    if token == execution_ir::MINIMUM {
+                        value = value.min(other);
+                    } else {
+                        value = value.max(other);
+                    }
+                }
+            }
+            staged[pos] = value;
+        }
+    }
+}
+
+#[cube]
+fn contribute(
+    tags: &mut [Atomic<i32>],
+    partials: &mut [f64],
+    report: &mut [Atomic<i32>],
+    count: u32,
+    owner: i32,
+    base: u32,
+    length: u32,
+    index: f64,
+    value: f64,
+    token: i32,
+) -> i32 {
+    let mut result = 5i32;
+    if index >= 0.0f64
+        && index < KEYS as f64
+        && index < length as f64
+        && index.floor() == index
+        && value.abs() <= f64::MAX
+        && value != 0.0f64
+    {
+        let key = index as usize;
+        let tag = tags[base as usize + key].fetch_max(token);
+        if tag == crate::checked::machine::UNTOUCHED || tag == token {
+            let lane = (owner - 1i32) as usize;
+            let mask = partials[lane] as u32;
+            let bit = 1u32 << (key as u32);
+            let offset = (key + 1usize) * count as usize + lane;
+            let mut next = value;
+            if (mask & bit) != 0u32 {
+                let prior = partials[offset];
+                if token == execution_ir::MINIMUM {
+                    next = prior.min(value);
+                } else {
+                    next = prior.max(value);
+                }
+            }
+            partials[offset] = next;
+            partials[lane] = (mask | bit) as f64;
+            report[2].fetch_max(1i32);
+            result = 0i32;
+        }
+    }
+    -result
 }
 
 // A compile-time instruction selects one branch during expansion.
@@ -125,6 +247,9 @@ fn block(
     staged: &mut [f64],
     tags: &mut [Atomic<i32>],
     owner: i32,
+    partials: &mut [f64],
+    report: &mut [Atomic<i32>],
+    count: u32,
     #[comptime] ops: Vec<Inst>,
 ) -> i32 {
     let mut target = 0i32;
@@ -193,14 +318,48 @@ fn block(
                 target = -2i32;
             }
         } else if comptime!(op == F_ATOMIC_MIN || op == F_ATOMIC_MAX) {
-            // If a guarded reduction is actually reached, retry the
-            // original packet schedule before publishing any writes.
-            target = -5i32;
+            if target == 0i32 {
+                let base = comptime!(a * 8);
+                let token = comptime!(if op == F_ATOMIC_MIN {
+                    execution_ir::MINIMUM
+                } else {
+                    execution_ir::MAXIMUM
+                });
+                target = contribute(
+                    tags,
+                    partials,
+                    report,
+                    count,
+                    owner,
+                    bind[base + 2usize],
+                    bind[base + 1usize],
+                    r[b],
+                    r[d],
+                    token,
+                );
+            }
         } else {
             let x = r[a];
             let y = r[comptime!(if op < ADD { 0 } else { b })];
             if comptime!(op == MOV) {
                 r[d] = x;
+            } else if comptime!(op == BYTE || op == INT) {
+                if x >= -2147483648.0f64 && x < 2147483648.0f64 {
+                    let bits = x as i32;
+                    if comptime!(op == BYTE) {
+                        r[d] = (bits & 255i32) as f64;
+                    } else {
+                        r[d] = bits as f64;
+                    }
+                } else {
+                    target = -6i32;
+                }
+            } else if comptime!(op == FLOAT) {
+                let mut narrowed = x as f32;
+                if narrowed.is_nan() {
+                    narrowed = f32::NAN;
+                }
+                r[d] = narrowed as f64;
             } else if comptime!(op == NEG) {
                 r[d] = -x;
             } else if comptime!(op == ABS) {
@@ -272,6 +431,7 @@ fn direct(
     input: &[f64],
     staged: &mut [f64],
     tags: &mut [Atomic<i32>],
+    partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
     #[comptime] plan: Plan,
@@ -279,6 +439,9 @@ fn direct(
     let lane = ABSOLUTE_POS;
     if lane < count as usize {
         let owner = lane as i32 + 1i32;
+        if comptime!(plan.reduction.is_some()) {
+            partials[lane] = 0.0f64;
+        }
         let mut r = Array::<f64>::new(comptime!(plan.slots));
         #[unroll]
         for i in 0..comptime!(plan.slots) {
@@ -291,6 +454,9 @@ fn direct(
             staged,
             tags,
             owner,
+            partials,
+            report,
+            count,
             comptime!(plan.prefix.clone()),
         );
         let index = comptime!(plan.index);
@@ -313,6 +479,9 @@ fn direct(
                         staged,
                         tags,
                         owner,
+                        partials,
+                        report,
+                        count,
                         comptime!(plan.body[j].clone()),
                     );
                     if result < 0i32 {
@@ -359,7 +528,7 @@ mod tests {
             [LT, 5, 2, 3],
             [JUMP, 10, 0, 0],
             [GT, 5, 2, 3],
-            [BRANCH_ZERO, 25, 5, 0],
+            [BRANCH_ZERO, 26, 5, 0],
             [LOAD, 6, 1, 2],
             [BOUNDS, 6, 2, 0],
             [LOAD, 7, 2, 6],
@@ -370,8 +539,9 @@ mod tests {
             [NEG, 7, 7, 0],
             [STORE, 7, 2, 6],
             [GT, 8, 7, 9],
-            [BRANCH_ZERO, 23, 8, 0],
-            [F_ATOMIC_MAX, 7, 3, 0],
+            [BRANCH_ZERO, 24, 8, 0],
+            [LOAD, 8, 5, 0],
+            [F_ATOMIC_MAX, 7, 3, 8],
             [I_ADD, 2, 2, 1],
             [JUMP, 6, 0, 0],
             [END, 0, 0, 0],
@@ -383,16 +553,17 @@ mod tests {
         for x in &mut expected {
             *x = if *x > 0.0 { *x * 2.0 } else { -*x };
         }
-        for trial in 0..4 {
+        for trial in 0..5 {
             let mut output = device.upload(&original)?;
-            let mut peak = device.upload(&[0f64])?;
-            let threshold = if trial == 1 { 511. } else { 5000. };
-            if trial == 2 {
+            let mut peak = device.upload(&[0f64; 33])?;
+            let key = if trial == 2 { 32 } else { 31 };
+            let threshold = if matches!(trial, 1 | 2) { 1. } else { 5000. };
+            if trial == 3 {
                 indices[512] = indices[0];
                 expected[512] *= 2.;
                 expected[0] = original[0];
             }
-            if trial == 3 {
+            if trial == 4 {
                 indices[512] = 513;
             }
             let map = device.upload(&indices)?;
@@ -405,18 +576,23 @@ mod tests {
                     Binding::Update(&mut output, 1, 1),
                     Binding::Update(&mut peak, 1, 1),
                     Binding::Scalar(threshold),
+                    Binding::Scalar(key as f64),
                 ],
             );
             let route = take_compiled_path();
-            if trial == 3 {
+            if trial == 4 {
                 assert!(result.is_err());
                 assert_eq!(output.read()?, original);
             } else {
                 result?;
                 assert_eq!(output.read()?, expected);
             }
-            assert_eq!(peak.read()?, [if trial == 1 { 512. } else { 0. }]);
-            if trial == 0 {
+            let mut maxima = [0.; 33];
+            if matches!(trial, 1 | 2) {
+                maxima[key] = 512.;
+            }
+            assert_eq!(peak.read()?, maxima);
+            if trial < 2 {
                 assert_eq!(route, Some(CompiledPath::DirectQueue(17)));
             } else {
                 assert_eq!(route, None);

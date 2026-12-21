@@ -3668,3 +3668,28 @@ indirect writes across 64-bit proof words and bypassed latches.
 iterations. Flat took 7.004 / 6.995 / 0.008 s. All field and iteration
 differences were zero. This change targets setup. The leading remaining
 solve costs were seed_action, finish_sides and boundary_action.
+
+### Direct device queues with FP64 extrema
+
+Compiled queues can fold finite nonzero minima and maxima into 32 keys
+in one FP64 binding, with per-lane scratch, a live mask and checked tags.
+Keep the original schedule for failed guards and the original order for
+sums. On software Vulkan the 513-element, 17-worker transaction test
+passed, including key 31, key 32 retry, overlapping output and late
+out-of-bounds rollback.
+
+16 s local FP64 Hancock pulse, width 256, synchronized profiling on
+software Vulkan. The compact and large shader settings both matched Warp
+(maximum absolute field difference below 7e-15). The large shader
+compiled all 150 predictor launches and reduced their cumulative time
+from 6.02 to 1.73 s. The grouped faces still used interpretation (8.36 s).
+
+| Expansion | Warm-up s | Solve wall / CPU / summed wait s | Dispatch / sync | H2D / D2H bytes |
+|---|---:|---:|---:|---:|
+| Compact | 2.439 | 20.973 / 36.330 / 16.192 | 44,649 / 4,790 | 2,957,176 / 25,192 |
+| Large | 82.531 | 21.540 / 30.101 / 30.296 | 33,474 / 3,629 | 1,240,624 / 18,804 |
+
+Concurrent wait overlaps. These runs show fewer dispatches and transfers,
+with no demonstrated whole-solve wall time gain. Keep large compilation
+explicit (`GPU_EXECUTION_QUEUE_SHADER=large`). Retain the compact budget
+for `1`. Physical Vulkan remains untested.

@@ -5,6 +5,7 @@ use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
 mod grid;
+pub use grid::QueueShader;
 mod journal;
 #[doc(hidden)]
 pub use cpu::CpuWorker;
@@ -192,7 +193,7 @@ fn attempt(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
     limit: usize,
-    queue: Option<(usize, usize, bool)>,
+    queue: Option<(usize, usize, QueueShader)>,
 ) -> Result<i32> {
     let n = match queue {
         None => logical,
@@ -407,7 +408,7 @@ fn attempt(
     // until every dispatched worker reports completion.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
-        (Some((_, _, true)), Some(shader)) => {
+        (Some((_, _, mode)), Some(shader)) if shader.enabled(mode) => {
             Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
         }
         _ => None,
