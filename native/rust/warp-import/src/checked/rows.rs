@@ -33,6 +33,78 @@ fn shared_owners(input: &Argument, args: &[Argument]) -> Vec<usize> {
     choices
 }
 
+// The serial CPU worker order gives integer atomics a unique
+// linearization. The journal includes counters and masks, so an error
+// in any later worker also rolls back successful reservations.
+fn integer_atomic(body: &mut String, [op, d, a, b]: [u32; WORDS], ty: &str) -> Option<()> {
+    let index = format!("r[{}]", b + 1);
+    let dst = format!("r[{}]", d + 1);
+    writeln!(
+        body,
+        "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}"
+    )
+    .unwrap();
+    writeln!(body, "{{ let pos={index} as usize; let old=s{a}[pos];").unwrap();
+    if op == I_FETCH_INC && ty == "i32" {
+        writeln!(body,"s{a}[pos]=match old.checked_add(1){{Some(next)=>next,None=>return 6}}; {dst}=old as f64;").unwrap();
+    } else {
+        writeln!(body,"if !(-2147483648.0..2147483648.0).contains(&{dst}) || {dst}!={dst}.floor(){{return 6;}} let v={dst} as i32;").unwrap();
+        let combine = match (op, ty) {
+            (I_ATOMIC_ADD, "i32") => "match old.checked_add(v){Some(next)=>next,None=>return 6}",
+            (I_ATOMIC_MAX, "i32") => "old.max(v)",
+            (I_ATOMIC_OR, "u32") => "old | (v as u32)",
+            (I_ATOMIC_OR, "i32") => "old | v",
+            _ => return None,
+        };
+        writeln!(body, "s{a}[pos]={combine};").unwrap();
+    }
+    writeln!(body, "}}").unwrap();
+    Some(())
+}
+
+fn unsigned(body: &mut String, [op, d, a, b]: [u32; WORDS]) -> Option<()> {
+    let x = format!("r[{}]", a + 1);
+    let dst = format!("r[{}]", d + 1);
+    let bounds = if op == U_CAST {
+        "-2147483648.0..2147483648.0"
+    } else {
+        "0.0..4294967296.0"
+    };
+    writeln!(
+        body,
+        "if !({bounds}).contains(&{x}) || {x}!={x}.floor(){{return 6;}}"
+    )
+    .unwrap();
+    match op {
+        U_CAST => writeln!(body, "{dst}={x} as i32 as u32 as f64;"),
+        U_TO_INT => writeln!(body, "{dst}={x} as u32 as i32 as f64;"),
+        _ => {
+            let y = format!("r[{}]", b + 1);
+            let bounds = if matches!(op, U_SHL | U_SHR) {
+                "0.0..32.0"
+            } else {
+                "0.0..4294967296.0"
+            };
+            let combine = match op {
+                U_AND => "&",
+                U_OR => "|",
+                U_XOR => "^",
+                U_SHL => "<<",
+                U_SHR => ">>",
+                _ => return None,
+            };
+            writeln!(
+                body,
+                "if !({bounds}).contains(&{y}) || {y}!={y}.floor(){{return 6;}}"
+            )
+            .unwrap();
+            writeln!(body, "{dst}=(({x} as u32){combine}({y} as u32)) as f64;")
+        }
+    }
+    .unwrap();
+    Some(())
+}
+
 fn step(
     body: &mut String,
     inst: [u32; WORDS],
@@ -49,9 +121,14 @@ fn step(
         LITERAL => writeln!(body, "{dst}=f64::from_bits({});", constants.get(a as usize)?.to_bits()),
         SIZE => writeln!(body, "{dst}=shape{a}[{}] as f64;", 4 + b),
         BOUNDS => writeln!(body, "if !({dst}>=0. && {dst}<shape{a}[{}] as f64 && {dst}=={dst}.floor()){{return 2;}}", 4 + b),
-        // A verified trailing scalar selects the host branch of a
-        // batched loop. Scalar bindings contain exactly one element.
-        LOAD if a as usize==args.len()=>writeln!(body,"if {index}!=0.0{{return 2;}} {dst}=1f64;"),
+        // Hidden scalars describe each launch's extents and host predicate.
+        LOAD if a as usize>=args.len()=>{
+            let slot=a as usize-args.len();
+            writeln!(body,"if {index}!=0.0{{return 2;}} {dst}=hidden[{slot}];")
+        }
+        I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | I_FETCH_INC if sparse=>
+            return integer_atomic(body,inst,args.get(a as usize)?.ty),
+        U_CAST..=U_SHR=>return unsigned(body,inst),
         LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
             writeln!(body,"if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             let ty=args.get(a as usize)?.ty;
@@ -59,7 +136,7 @@ fn step(
                 LOAD=>writeln!(body,"{dst}=match s{a}.read({index} as usize,owner){{Some(x)=>x as f64,None=>return 4}};"),
                 STORE=>{
                     if ty!="f64"{
-                        let bounds=match ty{"u8"=>"0.0..256.0","i32"=>"-2147483648.0..2147483648.0",_=>return None};
+                        let bounds=match ty{"u8"=>"0.0..256.0","u16"=>"0.0..65536.0","i32"=>"-2147483648.0..2147483648.0",_=>return None};
                         writeln!(body,"if !({bounds}).contains(&{dst}) || {dst}!={dst}.floor(){{return 6;}}").unwrap();
                     }
                     writeln!(body,"if !s{a}.write({index} as usize,owner,{dst} as {ty}){{return 3;}}")
@@ -125,12 +202,14 @@ pub(super) fn render(
     args: &[Argument],
     storage: &[Layout],
     grid_stride: bool,
+    rank: usize,
     host_batch: bool,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
+    let hidden = rank.checked_sub(1)? + usize::from(host_batch);
     if ops.len() > QUANTUM as usize
         || registers > 96
-        || args.len() + usize::from(host_batch) != storage.len()
+        || args.len() + hidden != storage.len()
         || ops.last()?[0] != END
     {
         return None;
@@ -144,18 +223,22 @@ pub(super) fn render(
     };
     let mut output_count = 0;
     let mut reductions = 0;
+    let mut masks = false;
     for entry in storage {
         output_count += usize::from(entry.access == Access::Update);
     }
     for inst in ops {
         reductions += usize::from(execution_ir::floating_atomic(inst[0]));
+        masks |= matches!(inst[0], U_CAST..=U_SHR);
     }
     // Limit compile cost to multi-output structured programs. Do not
     // replace the lower-overhead verifier for a single owned row.
     let sparse = output_count >= 2
-        && ops.len() >= 64
+        // Unsigned masks would otherwise require instruction dispatch
+        // even in small programs.
+        && (ops.len() >= 64 || masks)
         && (host_batch || !grid_stride || range.is_some() && reductions > 0);
-    if host_batch && !sparse {
+    if hidden > 0 && !sparse {
         return None;
     }
     if !sparse && (!flow.has_loops() || registers > 64) {
@@ -173,16 +256,26 @@ pub(super) fn render(
     let mut readers = String::new();
     let mut outputs = String::new();
     let mut prepare = String::new();
-    if host_batch {
-        // The final hidden scalar is true only on the CPU. Preserve
-        // the original batch and the launch extent, including tails.
-        let flag = args.len();
-        if storage[flag].rank != 0 || storage[flag].access != Access::Input {
-            return None;
-        }
-    }
     let mut params = String::new();
     let mut values = String::new();
+    if hidden > 0 {
+        // The trailing immutable scalars are exactly the launch
+        // extents followed by the optional verified CPU predicate.
+        for layout in &storage[args.len()..] {
+            if layout.rank != 0 || layout.access != Access::Input || layout.width != 1 {
+                return None;
+            }
+        }
+        write!(params, "hidden:[f64;{hidden}],").unwrap();
+        values.push('[');
+        for axis in 1..rank {
+            write!(values, "dim[{axis}] as f64,").unwrap();
+        }
+        if host_batch {
+            values.push_str("1.0,");
+        }
+        values.push_str("],");
+    }
     let mut checks = String::new();
     for (slot, (arg, layout)) in args.iter().zip(storage).enumerate() {
         let (id, ty, rank, width) = (&arg.name, arg.ty, arg.rank, arg.width);
@@ -200,7 +293,7 @@ pub(super) fn render(
         let mutable = match layout.access {
             Access::Update
                 if match (sparse, range) {
-                    (true, _) => matches!(ty, "f64" | "u8" | "i32"),
+                    (true, _) => matches!(ty, "f64" | "u8" | "u16" | "i32"),
                     (false, Some(_)) => matches!(ty, "f64" | "i32"),
                     (false, None) => ty == "f64" && dest.is_none(),
                 } =>
@@ -239,6 +332,23 @@ pub(super) fn render(
                 writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
                 write!(values, "pending{slot}.host_mut(),shape{slot},").unwrap();
                 "mut "
+            }
+            Access::AtomicI32 | Access::AtomicBits if sparse && width == 1 => {
+                let atomic_type = match layout.access {
+                    Access::AtomicBits => "u32",
+                    _ => "i32",
+                };
+                if ty != atomic_type {
+                    return None;
+                }
+                writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},1,n)?;").unwrap();
+                writeln!(stage,"let mut log{slot}=gpu_execution::checked::UndoStorage::new(device,v_{id}.len())?;
+                    let mut pending{slot}=log{slot}.begin(v_{id}.host_mut());").unwrap();
+                writeln!(publish, "pending{slot}.commit();").unwrap();
+                write!(values, "&mut pending{slot},shape{slot},").unwrap();
+                write!(params,"s{slot}:&mut gpu_execution::checked::Journal<'_,{ty}>,shape{slot}:[u32;{HEADER}],").unwrap();
+                write!(limit, ".max(s{slot}.len())").unwrap();
+                continue;
             }
             Access::Input => {
                 let owners = if sparse {

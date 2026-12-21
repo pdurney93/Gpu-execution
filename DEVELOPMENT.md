@@ -3572,3 +3572,29 @@ hybrid for both hosts, Warp 0.123 / 0.123 / <0.001 s and converted
 1.844 / 1.813 / 0.031 s (wall / CPU / runnable wait). CPU demand
 varied even between equivalent schedules on this shared machine.
 The end-to-end physical qualification command remains untested here.
+
+### Typed multidimensional CPU launches
+
+Read the trailing extents on every launch. Compile unsigned masks and
+typed uint16 writes, including integer atomic counters and bit sets.
+Use a separate undo journal for the isolated atomic bindings. A new
+3D regression checks two shapes of 105 items, bit 31, late invalid
+scatter, restoration of all four outputs and the committed route.
+The initial 59-operation example exposed a small-program cutoff that
+kept mask operations interpreted. The regression now passes.
+
+On the 103,680-cell packed slope, evaluate_sides and sample used typed
+sparse Rust in all 18 calls each. Synchronized time fell from 6.651 to
+1.501 s and 2.950 to 0.526 s respectively. The immediately preceding
+checked-block build had substantial scheduler delay. Whole-solve
+results are individual profiled observations in seconds.
+
+| Case | Previous wall / CPU / summed wait | New wall / CPU / summed wait | Newton / Krylov |
+|---|---:|---:|---:|
+| Slope | 28.018 / 24.987 / 3.031 | 14.540 / 14.361 / 0.179 | 8 / 90 |
+| Flat | 9.696 / 9.635 / 0.061 | 7.326 / 7.052 / 0.274 | 8 / 113 |
+
+Both retained the upstream packed hierarchy, red-black lines and exact
+heads, water tables, boundary fluxes and iteration histories. The best
+previous flat run was 7.04 s. The largest remaining slope launch cost
+was interior_action_cpu, 3.05 s over 114 calls.

@@ -464,6 +464,16 @@ def unpack(word:wp.uint32):
     return int(word >> wp.uint32(28)), int(word & wp.uint32(268435455))
 
 @wp.kernel
+def masked_volume(codes:wp.array3d(dtype=wp.uint16), order:wp.array(dtype=int),
+                  out:wp.array(dtype=int), count:wp.array(dtype=int), bits:wp.array(dtype=wp.uint32)):
+    i,j,k=wp.tid()
+    row=(i*codes.shape[1]+j)*codes.shape[2]+k
+    codes[i,j,k]=wp.uint16(65535-row)
+    wp.atomic_add(count,0,1)
+    wp.atomic_or(bits,row//32,wp.uint32(1)<<wp.uint32(row%32))
+    out[order[row]]=int(codes[i,j,k])-65535
+
+@wp.kernel
 def bitset(indices:wp.array(dtype=wp.int32), words:wp.array(dtype=wp.uint32)):
     i=wp.tid()
     k=indices[i]
@@ -1715,6 +1725,36 @@ for indices in ([],[6,1,4,2,0]):
         pass
     np.testing.assert_array_equal(owners.numpy(),expected)
     np.testing.assert_array_equal(total.numpy(),[expected_sum])
+# Same program and item count, different hidden extents. Losing the
+# final scatter must restore both atomic bindings and every typed field.
+for shape in ((3,5,7),(5,7,3)):
+    size=int(np.prod(shape))
+    codes=wp.zeros(shape,dtype=wp.uint16)
+    output=wp.zeros(size,dtype=int)
+    tally=wp.array([2],dtype=int)
+    bits=wp.zeros(4,dtype=wp.uint32)
+    arrays=[codes,output,tally,bits]
+    reverse=np.arange(size,dtype=np.int32)[::-1].copy()
+    reverse[-1]=size
+    before=[a.numpy().copy() for a in arrays]
+    try:
+        wp.launch(masked_volume,shape,inputs=[codes,wp.array(reverse,dtype=int),output,tally,bits])
+        raise AssertionError("invalid final scatter accepted")
+    except (ValueError,RuntimeError):
+        pass
+    for field,old in zip(arrays,before):
+        np.testing.assert_array_equal(field.numpy(),old)
+    reverse[-1]=0
+    wp.start_kernel_trace()
+    wp.launch(masked_volume,shape,inputs=[codes,wp.array(reverse,dtype=int),output,tally,bits])
+    volume,=wp.stop_kernel_trace()
+    if volume["backend"]=="cpu":
+        assert volume["execution_path"]=="compiled_cpu_sparse",volume
+    np.testing.assert_array_equal(codes.numpy(),(65535-np.arange(size)).reshape(shape))
+    np.testing.assert_array_equal(output.numpy(),-reverse)
+    np.testing.assert_array_equal(tally.numpy(),[size+2])
+    np.testing.assert_array_equal(bits.numpy(),[2**32-1]*3+[511])
+
 assert switched_count.execution_mode=="standard"
 out = wp.zeros(37,dtype=int)
 counter = wp.array([5],dtype=int)
