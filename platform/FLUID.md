@@ -64,3 +64,10 @@ headless CLI also completed one CPU frame. These measurements used an
 active development checkout. A release certificate requires clean
 revision metadata. The driver writes the actual path for each kernel
 to `trace.json` and emits each field's numerical errors separately.
+
+After the general guarded-neighbour change in `012c991`, the same traced
+CPU test retained exact agreement across all 884,736 checked values.
+Divergence took the compiled path, bringing the total to 4,160 compiled
+calls and 40 checked block calls for advection. Tracked peak allocation
+fell from 4,063,552 to 3,145,928 bytes and the allocation count from
+15 to 11. These counters exclude Python, compiler and process overhead.
