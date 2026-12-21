@@ -1976,6 +1976,7 @@ name = "gpu-execution"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cc",
  "cubecl",
  "execution-ir",
  "gpu-execution-macros",

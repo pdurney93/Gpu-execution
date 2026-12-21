@@ -154,6 +154,17 @@ impl Builder {
         Ok(yes_falls || no_falls)
     }
     fn for_loop(&mut self, s: &mut Frame<'_>, f: &ast::StmtFor) -> Result<()> {
+        if !matches!(&*f.iter, Expr::Call(c) if ident(&c.func) == Some("range")) {
+            let (state, next) = match self.expr(s, &f.iter)? {
+                Value::GridQuery(state) => (state, Code::HASH_GRID_QUERY_NEXT),
+                Value::MeshAabbQuery(state) => (state, Code::MESH_AABB_QUERY_NEXT),
+                _ => return Err("expected range() or a supported Warp query iterator".into()),
+            };
+            if !f.orelse.is_empty() || ident(&f.target).is_none() {
+                return Err("expected a plain hash-grid query loop".into());
+            }
+            return self.native_query_loop(s, f, state, next);
+        }
         let Expr::Call(c) = &*f.iter else {
             return Err("expected range()".into());
         };
@@ -204,6 +215,33 @@ impl Builder {
         if self.host_flag && s.span_loop.is_some_and(|span| std::ptr::eq(span, f)) {
             self.span_latch = Some((self.instructions.len(), exit + 1 - head as usize));
         }
+        self.emit(Code::JUMP, head, 0, 0);
+        self.patch(exit);
+        self.join(labels.exits);
+        s.defined = before;
+        s.forget(&f.body);
+        Ok(())
+    }
+    fn native_query_loop(
+        &mut self,
+        s: &mut Frame<'_>,
+        f: &ast::StmtFor,
+        state: Number,
+        next: Code,
+    ) -> Result<()> {
+        let index = self.scalar("i32");
+        let before = s.defined.clone();
+        let head = self.instructions.len() as u32;
+        self.emit(next, index.base, state.base, 0);
+        let zero = self.int(0);
+        let valid = self.calc(Code::GE, index, zero)?;
+        let exit = self.jump(Code::BRANCH_ZERO, valid.base);
+        self.save(s, &f.target, &Value::Number(index))?;
+        s.forget(&f.body);
+        s.loops.push(Loop::default());
+        self.block(s, &f.body)?;
+        let labels = s.loops.pop().unwrap();
+        self.join(labels.continues);
         self.emit(Code::JUMP, head, 0, 0);
         self.patch(exit);
         self.join(labels.exits);

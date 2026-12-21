@@ -28,6 +28,17 @@ fn source(id: &mut u64, path: &Path) {
     }
 }
 fn main() {
+    if env::var_os("CARGO_FEATURE_WARP").is_some() {
+        println!("cargo:rerun-if-changed=warp_spatial.cpp");
+        println!("cargo:rerun-if-changed=warp-native");
+        cc::Build::new()
+            .cpp(true)
+            .file("warp_spatial.cpp")
+            .include("warp-native")
+            .flag_if_supported("-std=c++17")
+            .warnings(false)
+            .compile("warp_spatial");
+    }
     if env::var_os("CARGO_FEATURE_VULKAN").is_none() {
         return;
     }

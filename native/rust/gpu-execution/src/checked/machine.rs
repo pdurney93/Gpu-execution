@@ -99,6 +99,8 @@ macro_rules! evaluator {
             let mut error = 0i32;
             let mut work = 0u32;
             let mut pending = queued;
+            #[cfg(feature = "warp")]
+            let mut spatial_handles = Vec::new();
             while pc >= 0i32
                 && error == 0i32
                 && work < budget
@@ -111,7 +113,19 @@ macro_rules! evaluator {
                 let b = code[start + 3usize] as usize;
                 let mut target = lane;
                 if inst != op::END && inst != op::JUMP && inst != op::BRANCH_ZERO {
-                    target = lane + (d + 1usize) * count;
+                    let output = if matches!(
+                        inst,
+                        op::MESH_EVAL_POSITION
+                            | op::MESH_QUERY_POINT
+                            | op::MESH_QUERY_RAY
+                            | op::VOLUME_WORLD_TO_INDEX
+                            | op::VOLUME_SAMPLE_GRAD_F
+                    ) {
+                        d >> 8
+                    } else {
+                        d
+                    };
+                    target = lane + (output + 1usize) * count;
                 }
                 pc += 1i32;
                 work += 1u32;
@@ -362,6 +376,206 @@ macro_rules! evaluator {
                     let next = pcg(regs[target] as u32);
                     regs[target] = next as f64;
                     regs[lane + (b + 1usize) * count] = ((next >> 8) as f64) / 16777216.0f64;
+                } else if inst == op::MESH_EVAL_POSITION {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let handle = regs[lane + input * count] as u64;
+                        let face = regs[lane + (input + 1usize) * count] as i32;
+                        let u = regs[target] as f32;
+                        let v = regs[target + count] as f32;
+                        let point = crate::warp_spatial::mesh_eval_position(handle, face, u, v);
+                        for component in 0..3 {
+                            regs[target + component * count] = f64::from(point[component]);
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::HASH_GRID_POINT_ID {
+                    #[cfg(feature = "warp")]
+                    {
+                        let handle = regs[lane + (a + 1usize) * count] as u64;
+                        let sorted_index = regs[lane + (b + 1usize) * count] as i32;
+                        regs[target] = crate::warp_spatial::hash_grid_point_id(handle, sorted_index) as f64;
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::HASH_GRID_QUERY_NEW {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let handle = regs[lane + (input + 0usize) * count] as u64;
+                        let point = [
+                            regs[lane + (input + 1usize) * count] as f32,
+                            regs[lane + (input + 2usize) * count] as f32,
+                            regs[lane + (input + 3usize) * count] as f32,
+                        ];
+                        let radius = regs[lane + (input + 4usize) * count] as f32;
+                        let cursor = crate::warp_spatial::hash_grid_query_new(handle, point, radius);
+                        if cursor == 0 {
+                            error = 7i32;
+                        } else {
+                            spatial_handles.push((cursor, 0u8));
+                            regs[target] = cursor as f64;
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::HASH_GRID_QUERY_NEXT {
+                    #[cfg(feature = "warp")]
+                    {
+                        let cursor = regs[lane + (a + 1usize) * count] as usize;
+                        regs[target] = crate::warp_spatial::hash_grid_query_next(cursor) as f64;
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::MESH_AABB_QUERY_NEW {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let handle = regs[lane + (input + 0usize) * count] as u64;
+                        let lower = [
+                            regs[lane + (input + 1usize) * count] as f32,
+                            regs[lane + (input + 2usize) * count] as f32,
+                            regs[lane + (input + 3usize) * count] as f32,
+                        ];
+                        let upper = [
+                            regs[lane + (input + 4usize) * count] as f32,
+                            regs[lane + (input + 5usize) * count] as f32,
+                            regs[lane + (input + 6usize) * count] as f32,
+                        ];
+                        let cursor = crate::warp_spatial::mesh_query_aabb_new(handle, lower, upper);
+                        if cursor == 0 {
+                            error = 7i32;
+                        } else {
+                            spatial_handles.push((cursor, 1u8));
+                            regs[target] = cursor as f64;
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::MESH_AABB_QUERY_NEXT {
+                    #[cfg(feature = "warp")]
+                    {
+                        let cursor = regs[lane + (a + 1usize) * count] as usize;
+                        regs[target] = crate::warp_spatial::mesh_query_aabb_next(cursor) as f64;
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::MESH_QUERY_POINT {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let id = regs[lane + input * count] as u64;
+                        let point = [
+                            regs[lane + (input + 1) * count] as f32,
+                            regs[lane + (input + 2) * count] as f32,
+                            regs[lane + (input + 3) * count] as f32,
+                        ];
+                        let max_dist = regs[lane + (input + 4) * count] as f32;
+                        let result = crate::warp_spatial::mesh_query_point(id, point, max_dist);
+                        for component in 0..5 {
+                            regs[target + component * count] = f64::from(result[component]);
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::MESH_QUERY_RAY {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let id = regs[lane + input * count] as u64;
+                        let origin = [
+                            regs[lane + (input + 1) * count] as f32,
+                            regs[lane + (input + 2) * count] as f32,
+                            regs[lane + (input + 3) * count] as f32,
+                        ];
+                        let direction = [
+                            regs[lane + (input + 4) * count] as f32,
+                            regs[lane + (input + 5) * count] as f32,
+                            regs[lane + (input + 6) * count] as f32,
+                        ];
+                        let max_t = regs[lane + (input + 7) * count] as f32;
+                        let result = crate::warp_spatial::mesh_query_ray(id, origin, direction, max_t);
+                        for component in 0..9 {
+                            regs[target + component * count] = f64::from(result[component]);
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::VOLUME_WORLD_TO_INDEX {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let id = regs[lane + input * count] as u64;
+                        let point = [
+                            regs[lane + (input + 1) * count] as f32,
+                            regs[lane + (input + 2) * count] as f32,
+                            regs[lane + (input + 3) * count] as f32,
+                        ];
+                        let result = crate::warp_spatial::volume_world_to_index(id, point);
+                        for component in 0..3 {
+                            regs[target + component * count] = f64::from(result[component]);
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::VOLUME_SAMPLE_GRAD_F {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let id = regs[lane + input * count] as u64;
+                        let point = [
+                            regs[lane + (input + 1) * count] as f32,
+                            regs[lane + (input + 2) * count] as f32,
+                            regs[lane + (input + 3) * count] as f32,
+                        ];
+                        let mode = regs[lane + (input + 4) * count] as i32;
+                        let result = crate::warp_spatial::volume_sample_grad_f(id, point, mode);
+                        for component in 0..4 {
+                            regs[target + component * count] = f64::from(result[component]);
+                        }
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
+                } else if inst == op::INTERSECT_TRI_TRI {
+                    #[cfg(feature = "warp")]
+                    {
+                        let input = a >> 8;
+                        let mut vertices = [0.0f32; 18];
+                        for component in 0..18 {
+                            vertices[component] = regs[lane + (input + component) * count] as f32;
+                        }
+                        let mut first = [0.0f32; 9];
+                        let mut second = [0.0f32; 9];
+                        first.copy_from_slice(&vertices[..9]);
+                        second.copy_from_slice(&vertices[9..]);
+                        regs[target] = crate::warp_spatial::intersect_tri_tri(first, second) as f64;
+                    }
+                    #[cfg(not(feature = "warp"))]
+                    {
+                        error = 7i32;
+                    }
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
                     let index = regs[lane + (b + 1usize) * count];
                     let width = a % 256usize;
@@ -497,6 +711,14 @@ macro_rules! evaluator {
             regs[lane] = pc as f64;
             if pc >= 0i32 && error == 0i32 {
                 error = 1i32;
+            }
+            #[cfg(feature = "warp")]
+            for (handle, kind) in spatial_handles {
+                if kind == 0 {
+                    crate::warp_spatial::hash_grid_query_free(handle);
+                } else {
+                    crate::warp_spatial::mesh_query_aabb_free(handle);
+                }
             }
             error
         }

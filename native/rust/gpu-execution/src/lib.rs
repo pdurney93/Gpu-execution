@@ -22,11 +22,14 @@ pub mod checked;
 mod grouping;
 pub use grouping::GroupedRows;
 pub mod math;
-pub mod noise;
 mod memory;
+pub mod noise;
 #[doc(hidden)]
 pub mod point;
 mod strided;
+#[doc(hidden)]
+#[cfg(feature = "warp")]
+pub mod warp_spatial;
 pub use memory::{DeviceStats, ScratchStats, DEFAULT_SCRATCH_ENTRIES};
 pub use strided::StridedLayout;
 pub mod reduction;

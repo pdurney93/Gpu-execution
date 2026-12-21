@@ -375,7 +375,12 @@ impl Builder {
             }
             return Ok(Value::Number(self.constructor(s, shape, &c.args)?));
         }
-        let Some(op) = warp(&c.func) else {
+        let op = if matches!(name.as_str(), "min" | "max" | "abs") {
+            Some(name.as_str())
+        } else {
+            warp(&c.func)
+        };
+        let Some(op) = op else {
             return Err(format!("unresolved call {name}"));
         };
         if op == "lower_bound" {
@@ -390,6 +395,344 @@ impl Builder {
                 );
             }
             return self.lower_bound(array, target).map(Value::Number);
+        }
+        if op == "mesh_eval_position" {
+            let [mesh, face, u, v] = c.args.as_slice() else {
+                return Err(
+                    "wp.mesh_eval_position expects a mesh handle, face, and two coordinates".into(),
+                );
+            };
+            let mesh = self.expr(s, mesh)?.number()?.scalar()?;
+            if !matches!(mesh.shape.ty, "u64" | "i64") {
+                return Err("wp.mesh_eval_position expects a 64-bit mesh handle".into());
+            }
+            let face = self.expr(s, face)?.number()?.index()?;
+            let u = self.expr(s, u)?.number()?.scalar()?;
+            let v = self.expr(s, v)?.number()?.scalar()?;
+            if !matches!(u.shape.ty, "f32" | "f64") || u.shape.ty != v.shape.ty {
+                return Err(
+                    "wp.mesh_eval_position expects matching float barycentric coordinates".into(),
+                );
+            }
+            let input = self.alloc(Shape::vector("f64", 2));
+            let mesh = self.cast("f64", mesh)?;
+            let face = self.cast("f64", face)?;
+            self.copy(input.component(0), mesh)?;
+            self.copy(input.component(1), face)?;
+            let out = self.alloc(Shape::vector("f32", 3));
+            let u = self.cast("f32", u)?;
+            let v = self.cast("f32", v)?;
+            self.copy(out.component(0), u)?;
+            self.copy(out.component(1), v)?;
+            self.emit(
+                Code::MESH_EVAL_POSITION,
+                execution_ir::lanes(out.base, 3)?,
+                execution_ir::lanes(input.base, 2)?,
+                0,
+            );
+            return Ok(Value::Number(out));
+        }
+        if op == "mesh_query_point_sign_normal" {
+            let [mesh, point, max_dist] = c.args.as_slice() else {
+                return Err(
+                    "wp.mesh_query_point_sign_normal expects a handle, point, and distance".into(),
+                );
+            };
+            let mesh = self.expr(s, mesh)?.number()?.scalar()?;
+            let point = self.expr(s, point)?.number()?;
+            let max_dist = self.expr(s, max_dist)?.number()?.scalar()?;
+            if !matches!(mesh.shape.ty, "u64" | "i64")
+                || point.shape.rows != 3
+                || point.shape.cols != 1
+                || !matches!(point.shape.ty, "f32" | "f64")
+                || point.shape.ty != max_dist.shape.ty
+            {
+                return Err("invalid mesh point query arguments".into());
+            }
+            let input = self.alloc(Shape::vector("f64", 5));
+            let mesh = self.cast("f64", mesh)?;
+            self.copy(input.component(0), mesh)?;
+            for component in 0..3 {
+                let value = self.cast("f64", point.component(component))?;
+                self.copy(input.component(component + 1), value)?;
+            }
+            let max_dist = self.cast("f64", max_dist)?;
+            self.copy(input.component(4), max_dist)?;
+            let out = self.alloc(Shape::vector("f32", 5));
+            self.emit(
+                Code::MESH_QUERY_POINT,
+                execution_ir::lanes(out.base, 5)?,
+                execution_ir::lanes(input.base, 5)?,
+                0,
+            );
+            let result = self.cast("bool", out.component(0))?;
+            let sign = out.component(1);
+            let face = self.cast("i32", out.component(2))?;
+            let u = out.component(3);
+            let v = out.component(4);
+            return Ok(Value::Native(BTreeMap::from([
+                ("result".into(), Value::Number(result)),
+                ("sign".into(), Value::Number(sign)),
+                ("face".into(), Value::Number(face)),
+                ("u".into(), Value::Number(u)),
+                ("v".into(), Value::Number(v)),
+            ])));
+        }
+        if op == "mesh_query_ray" {
+            let [mesh, origin, direction, max_t] = c.args.as_slice() else {
+                return Err(
+                    "wp.mesh_query_ray expects a handle, origin, direction, and max distance"
+                        .into(),
+                );
+            };
+            let mesh = self.expr(s, mesh)?.number()?.scalar()?;
+            let origin = self.expr(s, origin)?.number()?;
+            let direction = self.expr(s, direction)?.number()?;
+            let max_t = self.expr(s, max_t)?.number()?.scalar()?;
+            if !matches!(mesh.shape.ty, "u64" | "i64")
+                || origin.shape.rows != 3
+                || direction.shape != origin.shape
+                || !matches!(origin.shape.ty, "f32" | "f64")
+                || origin.shape.ty != max_t.shape.ty
+            {
+                return Err("invalid mesh ray query arguments".into());
+            }
+            let input = self.alloc(Shape::vector("f64", 8));
+            let mesh = self.cast("f64", mesh)?;
+            self.copy(input.component(0), mesh)?;
+            for component in 0..3 {
+                let a = self.cast("f64", origin.component(component))?;
+                let b = self.cast("f64", direction.component(component))?;
+                self.copy(input.component(component + 1), a)?;
+                self.copy(input.component(component + 4), b)?;
+            }
+            let max_t = self.cast("f64", max_t)?;
+            self.copy(input.component(7), max_t)?;
+            let out = self.alloc(Shape::vector("f32", 9));
+            self.emit(
+                Code::MESH_QUERY_RAY,
+                execution_ir::lanes(out.base, 9)?,
+                execution_ir::lanes(input.base, 8)?,
+                0,
+            );
+            let result = self.cast("bool", out.component(0))?;
+            let normal = Number {
+                shape: Shape::vector("f32", 3),
+                base: out.base + 6,
+                known: None,
+            };
+            return Ok(Value::Native(BTreeMap::from([
+                ("result".into(), Value::Number(result)),
+                ("sign".into(), Value::Number(out.component(1))),
+                (
+                    "face".into(),
+                    Value::Number(self.cast("i32", out.component(2))?),
+                ),
+                ("t".into(), Value::Number(out.component(3))),
+                ("u".into(), Value::Number(out.component(4))),
+                ("v".into(), Value::Number(out.component(5))),
+                ("normal".into(), Value::Number(normal)),
+            ])));
+        }
+        if op == "volume_world_to_index" {
+            let [volume, point] = c.args.as_slice() else {
+                return Err("wp.volume_world_to_index expects a volume handle and point".into());
+            };
+            let volume = self.expr(s, volume)?.number()?.scalar()?;
+            let point = self.expr(s, point)?.number()?;
+            if !matches!(volume.shape.ty, "u64" | "i64")
+                || point.shape.rows != 3
+                || point.shape.cols != 1
+                || !matches!(point.shape.ty, "f32" | "f64")
+            {
+                return Err("invalid volume world-to-index arguments".into());
+            }
+            let input = self.alloc(Shape::vector("f64", 4));
+            let volume = self.cast("f64", volume)?;
+            self.copy(input.component(0), volume)?;
+            for component in 0..3 {
+                let value = self.cast("f64", point.component(component))?;
+                self.copy(input.component(component + 1), value)?;
+            }
+            let out = self.alloc(Shape::vector("f32", 3));
+            self.emit(
+                Code::VOLUME_WORLD_TO_INDEX,
+                execution_ir::lanes(out.base, 3)?,
+                execution_ir::lanes(input.base, 4)?,
+                0,
+            );
+            return Ok(Value::Number(out));
+        }
+        if op == "volume_sample_grad_f" {
+            let [volume, point, mode, gradient] = c.args.as_slice() else {
+                return Err(
+                    "wp.volume_sample_grad_f expects a volume, point, mode, and gradient output"
+                        .into(),
+                );
+            };
+            let volume = self.expr(s, volume)?.number()?.scalar()?;
+            let point = self.expr(s, point)?.number()?;
+            let mode = match qualified(mode).as_deref() {
+                Some("wp.Volume.LINEAR") => self.int(1),
+                Some("wp.Volume.CLOSEST") => self.int(0),
+                _ => self.expr(s, mode)?.number()?.index()?,
+            };
+            let target = ident(gradient).ok_or("volume gradient output must be a local vector")?;
+            let Some(Value::Number(target)) = s.locals.get(target).cloned() else {
+                return Err("volume gradient output must be a local vector".into());
+            };
+            if !matches!(volume.shape.ty, "u64" | "i64")
+                || point.shape.rows != 3
+                || point.shape.cols != 1
+                || point.shape.ty != "f32"
+                || target.shape != Shape::vector("f32", 3)
+            {
+                return Err("invalid volume sample gradient arguments".into());
+            }
+            let input = self.alloc(Shape::vector("f64", 5));
+            let volume = self.cast("f64", volume)?;
+            self.copy(input.component(0), volume)?;
+            for component in 0..3 {
+                let value = self.cast("f64", point.component(component))?;
+                self.copy(input.component(component + 1), value)?;
+            }
+            let mode = self.cast("f64", mode)?;
+            self.copy(input.component(4), mode)?;
+            let out = self.alloc(Shape::vector("f32", 4));
+            self.emit(
+                Code::VOLUME_SAMPLE_GRAD_F,
+                execution_ir::lanes(out.base, 4)?,
+                execution_ir::lanes(input.base, 5)?,
+                0,
+            );
+            let sample = out.component(0);
+            let gradient = Number {
+                shape: Shape::vector("f32", 3),
+                base: out.base + 1,
+                known: None,
+            };
+            self.copy(target, gradient)?;
+            return Ok(Value::Number(sample));
+        }
+        if op == "intersect_tri_tri" {
+            if c.args.len() != 6 {
+                return Err("wp.intersect_tri_tri expects six triangle vertices".into());
+            }
+            let input = self.alloc(Shape::vector("f32", 18));
+            for (vertex, arg) in c.args.iter().enumerate() {
+                let value = self.expr(s, arg)?.number()?;
+                if value.shape != Shape::vector("f32", 3) {
+                    return Err("wp.intersect_tri_tri expects six vec3f vertices".into());
+                }
+                for component in 0..3 {
+                    self.copy(
+                        input.component((vertex * 3 + component) as u32),
+                        value.component(component as u32),
+                    )?;
+                }
+            }
+            let out = self.scalar("i32");
+            self.emit(
+                Code::INTERSECT_TRI_TRI,
+                out.base,
+                execution_ir::lanes(input.base, 18)?,
+                0,
+            );
+            return Ok(Value::Number(out));
+        }
+        if op == "mesh_query_aabb" {
+            let [mesh, lower, upper] = c.args.as_slice() else {
+                return Err("wp.mesh_query_aabb expects a mesh handle and two bounds".into());
+            };
+            let mesh = self.expr(s, mesh)?.number()?.scalar()?;
+            let lower = self.expr(s, lower)?.number()?;
+            let upper = self.expr(s, upper)?.number()?;
+            if !matches!(mesh.shape.ty, "u64" | "i64")
+                || lower.shape != Shape::vector("f32", 3)
+                || upper.shape != lower.shape
+            {
+                return Err("invalid mesh AABB query arguments".into());
+            }
+            let input = self.alloc(Shape::vector("f64", 7));
+            let mesh = self.cast("f64", mesh)?;
+            self.copy(input.component(0), mesh)?;
+            for component in 0..3 {
+                let lo = self.cast("f64", lower.component(component))?;
+                let hi = self.cast("f64", upper.component(component))?;
+                self.copy(input.component(component + 1), lo)?;
+                self.copy(input.component(component + 4), hi)?;
+            }
+            let state = self.scalar("u64");
+            self.emit(
+                Code::MESH_AABB_QUERY_NEW,
+                state.base,
+                execution_ir::lanes(input.base, 7)?,
+                0,
+            );
+            return Ok(Value::MeshAabbQuery(state));
+        }
+        if op == "hash_grid_point_id" {
+            let [grid, sorted_index] = c.args.as_slice() else {
+                return Err("wp.hash_grid_point_id expects a grid handle and sorted index".into());
+            };
+            let grid = self.expr(s, grid)?.number()?.scalar()?;
+            if !matches!(grid.shape.ty, "u64" | "i64") {
+                return Err("wp.hash_grid_point_id expects a 64-bit grid handle".into());
+            }
+            let sorted_index = self.expr(s, sorted_index)?.number()?.index()?;
+            let out = self.scalar("i32");
+            self.emit(
+                Code::HASH_GRID_POINT_ID,
+                out.base,
+                grid.base,
+                sorted_index.base,
+            );
+            return Ok(Value::Number(out));
+        }
+        if op == "hash_grid_query" {
+            if !(c.args.len() == 3 || c.args.len() == 4) {
+                return Err(
+                    "wp.hash_grid_query expects a handle, position, radius, and optional group"
+                        .into(),
+                );
+            }
+            if c.args.len() == 4 {
+                return Err(
+                    "grouped hash-grid queries are not supported by the checked CPU ABI".into(),
+                );
+            }
+            let grid = self.expr(s, &c.args[0])?.number()?.scalar()?;
+            if !matches!(grid.shape.ty, "u64" | "i64") {
+                return Err("wp.hash_grid_query expects a 64-bit grid handle".into());
+            }
+            let point = self.expr(s, &c.args[1])?.number()?;
+            if point.shape.rows != 3
+                || point.shape.cols != 1
+                || !matches!(point.shape.ty, "f32" | "f64")
+            {
+                return Err("wp.hash_grid_query expects a three-component float position".into());
+            }
+            let radius = self.expr(s, &c.args[2])?.number()?.scalar()?;
+            if !matches!(radius.shape.ty, "f32" | "f64") || point.shape.ty != radius.shape.ty {
+                return Err("wp.hash_grid_query expects a matching float radius".into());
+            }
+            let packed = self.alloc(Shape::vector("f64", 5));
+            let grid = self.cast("f64", grid)?;
+            self.copy(packed.component(0), grid)?;
+            for component in 0..3 {
+                let value = self.cast("f64", point.component(component))?;
+                self.copy(packed.component(component + 1), value)?;
+            }
+            let radius = self.cast("f64", radius)?;
+            self.copy(packed.component(4), radius)?;
+            let state = self.scalar("u64");
+            self.emit(
+                Code::HASH_GRID_QUERY_NEW,
+                state.base,
+                execution_ir::lanes(packed.base, 5)?,
+                0,
+            );
+            return Ok(Value::GridQuery(state));
         }
         if op == "atomic_cas" {
             let [array, index, expected, replacement] = c.args.as_slice() else {

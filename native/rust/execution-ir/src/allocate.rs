@@ -121,6 +121,8 @@ enum Operand {
     Write,
     ReadWrite,
     Lanes,
+    WriteLanes,
+    ReadWriteLanes,
     Immediate,
 }
 fn operands(code: Code) -> [Operand; 3] {
@@ -144,6 +146,16 @@ fn operands(code: Code) -> [Operand; 3] {
         LANE_SET => [Read, Lanes, Read],
         MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
         | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN => [Write, Read, Immediate],
+        MESH_EVAL_POSITION => [ReadWriteLanes, Lanes, Immediate],
+        HASH_GRID_POINT_ID => [Write, Read, Read],
+        HASH_GRID_QUERY_NEW => [Write, Lanes, Immediate],
+        HASH_GRID_QUERY_NEXT => [Write, Read, Immediate],
+        MESH_QUERY_POINT | MESH_QUERY_RAY | VOLUME_WORLD_TO_INDEX | VOLUME_SAMPLE_GRAD_F => {
+            [WriteLanes, Lanes, Immediate]
+        }
+        INTERSECT_TRI_TRI => [Write, Lanes, Immediate],
+        MESH_AABB_QUERY_NEW => [Write, Lanes, Immediate],
+        MESH_AABB_QUERY_NEXT => [Write, Read, Immediate],
         ADD | SUB | MUL | DIV | POW | POW32 | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
         | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR | U_AND | U_OR
         | U_XOR | U_SHL | U_SHR => [Write, Read, Read],
@@ -225,6 +237,18 @@ pub fn allocate(
                         r.fixed = true;
                     }
                 }
+                Operand::WriteLanes => {
+                    let first = (value >> 8) as usize;
+                    for r in &mut ranges[first..first + (value & 255) as usize] {
+                        r.fixed = true;
+                    }
+                }
+                Operand::ReadWriteLanes => {
+                    let first = (value >> 8) as usize;
+                    for r in &mut ranges[first..first + (value & 255) as usize] {
+                        r.fixed = true;
+                    }
+                }
                 Operand::Immediate => {}
             }
         }
@@ -235,6 +259,8 @@ pub fn allocate(
             *value = match kind {
                 Operand::Read | Operand::Write | Operand::ReadWrite => slots[*value as usize],
                 Operand::Lanes => lanes(slots[(*value >> 8) as usize], *value & 255)?,
+                Operand::WriteLanes => lanes(slots[(*value >> 8) as usize], *value & 255)?,
+                Operand::ReadWriteLanes => lanes(slots[(*value >> 8) as usize], *value & 255)?,
                 Operand::Immediate => *value,
             }
         }

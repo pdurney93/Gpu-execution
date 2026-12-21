@@ -95,6 +95,9 @@ enum Value<'a> {
     Object(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Tuple(Vec<Self>),
     Tile(Tile),
+    GridQuery(Number),
+    MeshAabbQuery(Number),
+    Native(BTreeMap<String, Self>),
     Void,
 }
 #[derive(Clone)]
@@ -119,7 +122,7 @@ impl<'a> Value<'a> {
         }
     }
     fn field(&self, key: &str) -> Result<Self> {
-        if let Self::Object(_, fields) | Self::Row(_, fields) = self {
+        if let Self::Object(_, fields) | Self::Row(_, fields) | Self::Native(fields) = self {
             if let Some(v) = fields.get(key) {
                 return Ok(v.clone());
             }
@@ -331,6 +334,23 @@ impl Builder {
                 Value::Tuple(result)
             }
             Value::Tile(tile) => Value::Tile(tile.clone()),
+            Value::GridQuery(state) => {
+                let out = self.scalar("u64");
+                self.copy(out, *state)?;
+                Value::GridQuery(out)
+            }
+            Value::MeshAabbQuery(state) => {
+                let out = self.scalar("u64");
+                self.copy(out, *state)?;
+                Value::MeshAabbQuery(out)
+            }
+            Value::Native(fields) => {
+                let mut result = BTreeMap::new();
+                for (key, value) in fields {
+                    result.insert(key.clone(), self.duplicate(value, false)?);
+                }
+                Value::Native(result)
+            }
             Value::Array(a) => Value::Array(*a),
             Value::Unbound(shape, rank) => Value::Unbound(*shape, *rank),
             Value::Void => Value::Void,
@@ -353,6 +373,13 @@ impl Builder {
                 }
             }
             (Value::Array(a), Value::Array(b)) if a.slot == b.slot => {}
+            (Value::GridQuery(x), Value::GridQuery(y)) => self.copy(*x, *y)?,
+            (Value::MeshAabbQuery(x), Value::MeshAabbQuery(y)) => self.copy(*x, *y)?,
+            (Value::Native(fields), Value::Native(other)) if fields.len() == other.len() => {
+                for (key, value) in fields {
+                    self.assign(value, other.get(key).ok_or("missing native record field")?)?;
+                }
+            }
             (Value::Void, Value::Void) => {}
             _ => return Err("incompatible value or storage rebinding".into()),
         }

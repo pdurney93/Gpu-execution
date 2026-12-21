@@ -114,6 +114,53 @@ fn checked_lower_bound_handles_runtime_array_values() {
 }
 
 #[test]
+fn checked_mesh_position_uses_the_cpu_spatial_abi() {
+    let source = "@wp.kernel\ndef evaluate(mesh: wp.uint64, faces: wp.array[int], uv: wp.array[wp.vec2], out: wp.array[wp.vec3]):\n    i = wp.tid()\n    p = wp.mesh_eval_position(mesh, faces[i], uv[i][0], uv[i][1])\n    out[i] = p\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    let translation = report.findings[0].result.as_ref().unwrap();
+    assert!(translation.checked);
+    assert!(translation.rust.contains("checked::Program"));
+}
+
+#[test]
+fn checked_hash_grid_point_ids_use_the_cpu_spatial_abi() {
+    let source = "@wp.kernel\ndef reorder(grid: wp.uint64, out: wp.array[int]):\n    i = wp.tid()\n    out[i] = wp.hash_grid_point_id(grid, i)\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(report.findings[0].result.as_ref().unwrap().checked);
+}
+
+#[test]
+fn checked_hash_grid_queries_advance_native_cursors() {
+    let source = "@wp.kernel\ndef count_neighbors(grid: wp.uint64, points: wp.array[wp.vec3], out: wp.array[int]):\n    i = wp.tid()\n    query = wp.hash_grid_query(grid, points[i], 1.0)\n    count = 0\n    for j in query:\n        count += 1\n    out[i] = count\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(report.findings[0].result.as_ref().unwrap().checked);
+}
+
+#[test]
 fn checked_static_tile_transpose_lowers_array_accesses() {
     let source = "@wp.kernel\ndef transpose(x: wp.array2d[wp.vec2f], y: wp.array2d[wp.vec2f]):\n    i, j = wp.tid()\n    tile = wp.tile_load(x, shape=(2, 2), offset=(i * 2, j * 2), storage=\"shared\")\n    transposed = wp.tile_transpose(tile)\n    wp.tile_store(y, transposed, offset=(j * 2, i * 2))\n";
     let report = audit_modes(

@@ -66,7 +66,7 @@ fn conservative(code: &[Instruction], registers: usize) -> Vec<bool> {
         {
             match kind {
                 Operand::Read => pending.push(value),
-                Operand::Lanes => {
+                Operand::Lanes | Operand::ReadWriteLanes => {
                     let first = (value >> 8) as usize;
                     live[first..first + (value & 255) as usize].fill(true);
                 }
@@ -129,9 +129,13 @@ fn dead_copies(code: &[Instruction], registers: usize) -> Vec<bool> {
                         Operand::Write => live[value as usize] = false,
                         Operand::Read => live[value as usize] = true,
                         Operand::ReadWrite => live[value as usize] = true,
-                        Operand::Lanes => {
+                        Operand::Lanes | Operand::ReadWriteLanes => {
                             let first = (value >> 8) as usize;
                             live[first..first + (value & 255) as usize].fill(true);
+                        }
+                        Operand::WriteLanes => {
+                            let first = (value >> 8) as usize;
+                            live[first..first + (value & 255) as usize].fill(false);
                         }
                         Operand::Immediate => {}
                     }

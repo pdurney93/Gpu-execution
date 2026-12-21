@@ -59,6 +59,22 @@ fn masks([op, d, a, b]: Inst) -> Option<(Mask, Mask)> {
                 }
                 reads |= (bit(width)? - 1).checked_shl(field >> 8)?;
             }
+            Operand::WriteLanes => {
+                let width = field & 255;
+                if width == 0 {
+                    return None;
+                }
+                writes |= (bit(width)? - 1).checked_shl(field >> 8)?;
+            }
+            Operand::ReadWriteLanes => {
+                let width = field & 255;
+                if width == 0 {
+                    return None;
+                }
+                let lanes = (bit(width)? - 1).checked_shl(field >> 8)?;
+                reads |= lanes;
+                writes |= lanes;
+            }
             Operand::Immediate => {}
         }
     }

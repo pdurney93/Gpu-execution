@@ -124,6 +124,17 @@ operations!(
     POW32,
     I_FETCH_INC,
     SIN,
+    MESH_EVAL_POSITION,
+    HASH_GRID_POINT_ID,
+    HASH_GRID_QUERY_NEW,
+    HASH_GRID_QUERY_NEXT,
+    MESH_QUERY_POINT,
+    MESH_QUERY_RAY,
+    VOLUME_WORLD_TO_INDEX,
+    VOLUME_SAMPLE_GRAD_F,
+    INTERSECT_TRI_TRI,
+    MESH_AABB_QUERY_NEW,
+    MESH_AABB_QUERY_NEXT,
 );
 
 pub const PACKET: usize = 8;
@@ -232,6 +243,60 @@ pub fn verify(
                     }
             }
             MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN => d < registers && a < registers,
+            MESH_EVAL_POSITION => {
+                let output_width = d & 255;
+                let input_width = a & 255;
+                output_width == 3
+                    && input_width == 2
+                    && (d >> 8)
+                        .checked_add(output_width)
+                        .is_some_and(|end| end <= registers)
+                    && (a >> 8)
+                        .checked_add(input_width)
+                        .is_some_and(|end| end <= registers)
+            }
+            HASH_GRID_POINT_ID => d < registers && a < registers && b < registers,
+            HASH_GRID_QUERY_NEW => {
+                d < registers
+                    && (a & 255) == 5
+                    && (a >> 8).checked_add(5).is_some_and(|end| end <= registers)
+            }
+            HASH_GRID_QUERY_NEXT => d < registers && a < registers,
+            MESH_QUERY_POINT => {
+                d & 255 == 5
+                    && a & 255 == 5
+                    && (d >> 8).checked_add(5).is_some_and(|end| end <= registers)
+                    && (a >> 8).checked_add(5).is_some_and(|end| end <= registers)
+            }
+            MESH_QUERY_RAY => {
+                d & 255 == 9
+                    && a & 255 == 8
+                    && (d >> 8).checked_add(9).is_some_and(|end| end <= registers)
+                    && (a >> 8).checked_add(8).is_some_and(|end| end <= registers)
+            }
+            VOLUME_WORLD_TO_INDEX => {
+                d & 255 == 3
+                    && a & 255 == 4
+                    && (d >> 8).checked_add(3).is_some_and(|end| end <= registers)
+                    && (a >> 8).checked_add(4).is_some_and(|end| end <= registers)
+            }
+            VOLUME_SAMPLE_GRAD_F => {
+                d & 255 == 4
+                    && a & 255 == 5
+                    && (d >> 8).checked_add(4).is_some_and(|end| end <= registers)
+                    && (a >> 8).checked_add(5).is_some_and(|end| end <= registers)
+            }
+            INTERSECT_TRI_TRI => {
+                d < registers
+                    && a & 255 == 18
+                    && (a >> 8).checked_add(18).is_some_and(|end| end <= registers)
+            }
+            MESH_AABB_QUERY_NEW => {
+                d < registers
+                    && a & 255 == 7
+                    && (a >> 8).checked_add(7).is_some_and(|end| end <= registers)
+            }
+            MESH_AABB_QUERY_NEXT => d < registers && a < registers,
             ADD..=I_SHR | U_AND..=U_SHR | POW32 => d < registers && a < registers && b < registers,
             _ => false,
         };
