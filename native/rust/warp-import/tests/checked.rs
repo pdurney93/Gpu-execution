@@ -851,9 +851,13 @@ fn large_checked_program_uses_compiled_control_flow() {
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
 #[test]
-fn large_multidimensional_workers_use_bounded_structured_control_flow() {
+fn large_workers_use_bounded_structured_control_flow() {
     let original = shared_source();
     let start = original.rfind("@wp.kernel").unwrap();
+    let scalar = original[start..].replace("wp.atomic_add(sums,i,value)", "value+=wp.float64(k)");
+    let indirect = named_record(&scalar, "long_path").unwrap();
+    assert!(indirect.rust.contains("fn compiled_rows("));
+    assert!(indirect.rust.contains("submitted_sparse"));
     let source = original[start..]
         .replace("i=wp.tid()", "i,j=wp.tid()")
         .replace("out[index[i]+1-1]", "out[index[i]+j]");

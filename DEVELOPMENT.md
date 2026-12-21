@@ -3844,3 +3844,27 @@ In dynamic mode the 12 schedule_faces calls used 0.793 CPU s vs
 fell from 84 to 12, peak tracked storage from 808 to 676 MB. An
 earlier contended run took 5.079 s with 2.781 s of measured wait.
 A substantial gap to the upstream tile and hybrid schedules remains.
+
+### Large CPU loop bodies and single-worker journals
+
+Compile verified one-dimensional and multidimensional loops up to five
+instruction quanta and 1,024 boundaries, still checking depth, watchdog,
+indexing and output ownership. Packed 103,680-cell FP64 Richards controls
+on one logical CPU, wall / CPU / scheduler wait in seconds.
+
+| Case | Earlier blocks | Wider compiled rows |
+|---|---:|---:|
+| Sloping steady | 9.180 / 9.115 / .065 | 6.344 / 6.291 / .053 |
+| Flat steady | 8.195 / 8.027 / .168 | 3.886 / 3.867 / .019 |
+
+Separate synchronized slope profile, boundary_action 1.896 → .187 s,
+boundary_from_selection .599 → .043 s. Both became compiled sparse rows.
+Heads, water tables, fluxes and iteration counts matched Warp exactly.
+
+Skip ownership tags only on non-reduction outputs of statically guarded
+one-worker ranges. Preserve undo and reject any other owner. A dynamic
+optional-tag branch regressed million-cell sparse Hancock CPU service from
+1.824 to 2.348 s and was discarded. Static selection saved 60 MB of tracked
+peak memory on tiles and hybrid. Hybrid allocations fell from 72 to 36 and
+wall / CPU / wait to 1.083 / 1.074 / .009 s. All five schedules matched
+the existing Warp controls exactly. Journal and 12 checked tests passed.

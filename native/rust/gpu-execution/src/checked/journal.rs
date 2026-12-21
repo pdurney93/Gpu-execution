@@ -58,6 +58,26 @@ impl<T: Copy> Journal<'_, T> {
     }
 }
 impl<T: Copy> Journal<'_, T> {
+    // Generated single-worker ranges may use this interface on
+    // non-reduction outputs. There are no peer claims. Keep the
+    // original owner check and the undo log on the first store.
+    #[inline]
+    pub fn read(&self, i: usize, owner: i32) -> Option<T> {
+        if owner == 1 {
+            self.data.get(i).copied()
+        } else {
+            None
+        }
+    }
+    #[inline]
+    pub fn write(&mut self, i: usize, owner: i32, value: T) -> bool {
+        if owner != 1 || i >= self.len() {
+            return false;
+        }
+        self[i] = value;
+        true
+    }
+
     #[inline]
     fn save(&mut self, i: usize) -> Option<std::ops::Range<usize>> {
         let block = i / BLOCK;
@@ -201,7 +221,11 @@ mod tests {
                 touched: &mut flags,
                 committed: false,
             };
-            log[1] = 7;
+            assert_eq!(log.read(0, 1), Some(3));
+            assert_eq!(log.read(0, 2), None);
+            assert!(!log.write(1, 2, 11));
+            assert!(!log.write(log.len(), 1, 11));
+            assert!(log.write(1, 1, 7));
             log[1] += 2;
             log[BLOCK - 1] = 4;
             log[BLOCK * 3] = -5;

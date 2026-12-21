@@ -38,7 +38,7 @@ impl Flow {
                 return None;
             }
         }
-        if labels.len() > 768 || loops.len() > 24 {
+        if labels.len() > 1024 || loops.len() > 24 {
             return None;
         }
         for &(start, end) in &loops {

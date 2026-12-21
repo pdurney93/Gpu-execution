@@ -229,11 +229,11 @@ pub(super) fn render(
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
     let hidden = rank.checked_sub(1)? + usize::from(host_batch);
-    // Bound the amount of code handed to LLVM. Large structured
-    // programs are eligible only for independent multidimensional
-    // workers with no grid-stride or packet suspension.
+    // Bound LLVM input size, control flow depth and generated registers
+    // independently. Long workers of any rank still require a verified
+    // structured loop with no grid-stride or packet suspension.
     let large = ops.len() > QUANTUM as usize;
-    if ops.len() > 4 * QUANTUM as usize
+    if ops.len() > 5 * QUANTUM as usize
         || registers > 192
         || args.len() + hidden != storage.len()
         || ops.last()?[0] != END
@@ -248,7 +248,8 @@ pub(super) fn render(
         None
     };
     let mut output_count = 0;
-    let mut reductions = 0;
+    let mut reductions = 0usize;
+    let mut folds = vec![false; storage.len()];
     let mut masks = false;
     let mut integer_atomics = false;
     for entry in storage {
@@ -256,7 +257,10 @@ pub(super) fn render(
         integer_atomics |= matches!(entry.access, Access::AtomicI32 | Access::AtomicBits);
     }
     for inst in ops {
-        reductions += usize::from(execution_ir::floating_atomic(inst[0]));
+        if execution_ir::floating_atomic(inst[0]) {
+            reductions += 1;
+            folds[inst[2] as usize] = true;
+        }
         masks |= matches!(inst[0], U_CAST..=U_SHR);
     }
     let nested = if grid_stride && reductions == 0 && !host_batch {
@@ -264,17 +268,17 @@ pub(super) fn render(
     } else {
         None
     };
-    if large && (rank == 1 || grid_stride || reductions != 0 || !flow.has_loops()) {
+    if large && (grid_stride || host_batch || reductions != 0 || !flow.has_loops()) {
         return None;
     }
     if registers > 96 && nested.is_none() && !large {
         return None;
     }
-    // Flattened multidimensional workers can share a row. Keep a tag
-    // per element even with a single output in multidimensional stencils.
+    // Flattened multidimensional workers and long indirect stencils
+    // can share a row. Retain ownership even with just one output.
     // Atomic masks and reservation counters need no independent row
     // output. Use the existing undo journal for their serial ordering.
-    let sparse = (integer_atomics || output_count >= 2 || rank > 1 && output_count == 1 && ops.len() >= 256)
+    let sparse = (integer_atomics || output_count >= 2 || (rank > 1 || large) && output_count == 1 && ops.len() >= 256)
         // Unsigned masks would otherwise require instruction dispatch
         // even in small programs.
         && (ops.len() >= 64 || masks || selection.is_some())
@@ -347,7 +351,11 @@ pub(super) fn render(
                 )
                 .unwrap();
                 if sparse || range.is_some() {
-                    let (workspace, output) = if sparse {
+                    // The range guard below requires exactly one logical
+                    // worker. Ordinary outputs need rollback, but have
+                    // no possible peer conflicts. Keep tags for any
+                    // binding with a reduction, even on the same worker.
+                    let (workspace, output) = if sparse && (range.is_none() || folds[slot]) {
                         ("SparseStorage", "SparseOutput")
                     } else {
                         ("UndoStorage", "Journal")
