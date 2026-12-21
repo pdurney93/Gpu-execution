@@ -229,7 +229,7 @@ pub(super) fn render(
     let (ops, _) = code.as_chunks::<WORDS>();
     let hidden = rank.checked_sub(1)? + usize::from(host_batch);
     if ops.len() > QUANTUM as usize
-        || registers > 96
+        || registers > 192
         || args.len() + hidden != storage.len()
         || ops.last()?[0] != END
     {
@@ -252,14 +252,22 @@ pub(super) fn render(
         reductions += usize::from(execution_ir::floating_atomic(inst[0]));
         masks |= matches!(inst[0], U_CAST..=U_SHR);
     }
+    let nested = if grid_stride && reductions == 0 && !host_batch {
+        flow.nested_range(ops)
+    } else {
+        None
+    };
+    if registers > 96 && nested.is_none() {
+        return None;
+    }
     // Limit compile cost to multi-output structured programs. Do not
     // replace the lower-overhead verifier for a single owned row.
     let sparse = output_count >= 2
         // Unsigned masks would otherwise require instruction dispatch
         // even in small programs.
         && (ops.len() >= 64 || masks)
-        && (host_batch || !grid_stride || range.is_some() && reductions > 0);
-    if hidden > 0 && !sparse {
+        && (host_batch || !grid_stride || nested.is_some() || range.is_some() && reductions > 0);
+    if (hidden > 0 || nested.is_some()) && !sparse {
         return None;
     }
     if !sparse && (!flow.has_loops() || registers > 64) {
@@ -457,6 +465,14 @@ pub(super) fn render(
     // trailing extents. The optional host flag is exactly one.
     inputs.resize(storage.len(), true);
     let signed = Signed::analyze(ops, constants, &inputs);
+    // Every pass is shorter than half a watchdog window. The
+    // verified final latch advances a positive integral stride and
+    // cannot be skipped on a backedge. No reduction packets intervene.
+    let nested_fuel = execution_ir::MAX_TICKS / 2 - 1;
+    if nested.is_some() {
+        prelude.push_str("let mut passes_left=0usize;");
+    }
+
     for (pc, &inst) in ops.iter().enumerate() {
         // A read of any mutable binding would also require tracking
         // readers, even if this worker never writes the same element.
@@ -473,6 +489,22 @@ pub(super) fn render(
             }
         } else if !sparse && inst[0] == LOAD && inst[2] as usize == slot {
             return None;
+        }
+        if let Some((head, grid)) = nested {
+            if pc == head {
+                let (index, bound, step) = (grid.index, grid.bound, grid.stride);
+                writeln!(body,"if !(r[{step}]>=1. && r[{step}]<=i32::MAX as f64 && r[{step}]==r[{step}].floor()
+                    && r[{index}]>=0. && r[{index}]<=i32::MAX as f64 && r[{index}]==r[{index}].floor()
+                    && r[{bound}]>=0. && r[{bound}]<=({limit}) as f64 && r[{bound}]==r[{bound}].floor()){{return 1;}}
+                    passes_left=(r[{bound}] as usize).saturating_sub(r[{index}] as usize).div_ceil(r[{step}] as usize);").unwrap();
+            }
+            if pc == ops.len() - 2 {
+                writeln!(
+                    body,
+                    "if passes_left==0{{return 1;}} passes_left-=1; fuel={nested_fuel}usize;"
+                )
+                .unwrap();
+            }
         }
         if !flow.at(&mut body, pc, inst) && !signed[pc].lower(&mut body, inst, constants) {
             step(
@@ -491,7 +523,9 @@ pub(super) fn render(
     // Each traversal costs at most one program length and one
     // program's worth of reductions. Either limit can end a tick.
     // Bound both conservatively and retry if this proof runs out.
-    let fuel = if sparse {
+    let fuel = if nested.is_some() {
+        nested_fuel
+    } else if sparse {
         execution_ir::MAX_TICKS / (1 + reductions.div_ceil(execution_ir::PACKET)) - 1
     } else {
         QUANTUM as usize / ops.len() - 1

@@ -170,7 +170,7 @@ def compare(folder, report, g, fields):
     report["source_digest"] = source_digest()
     assert report["source_digest"] == ref["source_digest"], "upstream source changed since reference"
     report["reference_revision"] = ref["revision"]
-    for launch in report["trace"]:
+    for launch in report["setup_trace"] + report["trace"]:
         assert launch["source_commit"] == ref["revision"], "reference and bridge revision differ"
     report["iteration_differences"] = []
     for i, (a, b) in enumerate(zip(report["intervals"], ref["intervals"], strict=True)):
@@ -210,8 +210,16 @@ def run(args, report):
     start = time.perf_counter()
     wp.init()
     dev = wp.get_device(device)
-    g, system, session, dt = prepare(args.case, dev)
-    wp.synchronize_device(dev)
+    wp.start_kernel_trace(device, timing=args.profile)
+    try:
+        timer = Measurement()
+        g, system, session, dt = prepare(args.case, dev)
+        wp.synchronize_device(dev)
+        report["setup_timing"] = timer.finish(device)
+    finally:
+        report["setup_trace"] = wp.stop_kernel_trace()
+    assert report["setup_trace"] and all(t["execution_mode"] in ("standard", "checked_parallel") and
+                                         t["completed"] and t["device"] == device for t in report["setup_trace"])
     pc = session.newton.preconditioner
     assert pc.coarse_operator == "packed" and pc.smoothing_relaxation == "red_black_lines"
     columns = [int(level.columns) for level in pc.levels]

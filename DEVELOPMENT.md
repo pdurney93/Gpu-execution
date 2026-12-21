@@ -3645,3 +3645,26 @@ face volumes matched exactly. Warp wall / CPU / runnable wait took
 A second control loaded the original Warp checkpoint at 300 s directly
 on converted CPU, again with all final fields identical. These dry
 intervals establish neither wet routing nor full-event qualification.
+
+### Bounded nested CPU loops and packed setup
+
+The remaining signed-index CPU controls matched Warp fields and iteration
+counts. Pumping (20 steps, 18 BDF2) took 126.906 / 124.194 / 2.713 s
+wall / process CPU / runnable wait with maximum water defect 4.424e-6 m³
+or less. The eight-level 1,024,000-cell solve took 195.512 / 193.572 /
+1.941 s. Both exclude construction.
+
+Profile setup separately, including completion, device and revision
+checks. Compile a verified positive-stride outer range with nested loops
+into transactional sparse Rust. Check the extent against real storage,
+bound the inner work per pass, require an immutable cursor until the
+latch, and retry the original schedule on failed guards. Tests include
+indirect writes across 64-bit proof words and bypassed latches.
+
+103,680-cell sloping setup fell from 17.941 / 15.660 / 2.279 s to
+9.331 / 8.486 / 0.836 s. The side search changed from checked blocks
+(12.165 s) to compiled sparse (2.678 s). The profiled full solve took
+16.047 / 14.172 / 1.876 s with the same seven levels and 90 Krylov
+iterations. Flat took 7.004 / 6.995 / 0.008 s. All field and iteration
+differences were zero. This change targets setup. The leading remaining
+solve costs were seed_action, finish_sides and boundary_action.

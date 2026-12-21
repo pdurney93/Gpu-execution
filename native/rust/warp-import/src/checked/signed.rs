@@ -8,11 +8,21 @@ use std::fmt::Write;
 type Inst = [u32; WORDS];
 
 #[derive(Clone, Copy, Default)]
-pub(super) struct Signed(u128);
+pub(super) struct Signed([u64; 3]);
 
 impl Signed {
     pub fn has(self, slot: u32) -> bool {
-        self.0 & (1u128 << slot) != 0
+        self.0[slot as usize / 64] & (1u64 << (slot % 64)) != 0
+    }
+
+    fn set(&mut self, slot: u32, known: bool) {
+        let word = &mut self.0[slot as usize / 64];
+        let bit = 1u64 << (slot % 64);
+        if known {
+            *word |= bit;
+        } else {
+            *word &= !bit;
+        }
     }
 
     fn result(self, [op, _, a, b]: Inst, constants: &[f64], inputs: &[bool]) -> bool {
@@ -43,27 +53,31 @@ impl Signed {
 
     fn transfer(self, inst: Inst, constants: &[f64], inputs: &[bool]) -> Self {
         let [op, d, a, _] = inst;
+        let mut out = self;
         match op {
             BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR | F_ATOMIC_ADD
-            | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP | BRANCH_ZERO | END => self,
+            | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP | BRANCH_ZERO | END => {}
             LANE_SET => {
-                let mask = ((1u128 << (a & 255)) - 1) << (a >> 8);
-                Self(self.0 & !mask)
+                for lane in 0..(a & 255) {
+                    out.set((a >> 8) + lane, false);
+                }
             }
-            _ if self.result(inst, constants, inputs) => Self(self.0 | (1u128 << d)),
-            _ => Self(self.0 & !(1u128 << d)),
+            _ => out.set(d, self.result(inst, constants, inputs)),
         }
+        out
     }
 
-    // Only called on verified programs with at most 96 registers.
+    // Only called on verified programs with at most 192 registers.
     // Each PC can lose each bit at most once, including on backedges.
     pub fn analyze(ops: &[Inst], constants: &[f64], inputs: &[bool]) -> Vec<Self> {
         let mut entries = vec![None; ops.len()];
         // Both register files start at zero on every worker.
-        let mut pending = vec![(0, Self(u128::MAX))];
+        let mut pending = vec![(0, Self([u64::MAX; 3]))];
         while let Some((pc, mut incoming)) = pending.pop() {
             if let Some(Self(prior)) = entries[pc] {
-                incoming.0 &= prior;
+                for (word, mask) in incoming.0.iter_mut().zip(prior) {
+                    *word &= mask;
+                }
                 if incoming.0 == prior {
                     continue;
                 }
@@ -136,6 +150,20 @@ impl Signed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_ranges_cross_register_mask_words() {
+        let ops = [
+            [LANE_SET, 0, (63 << 8) | 2, 1],
+            [LANE_SET, 0, (127 << 8) | 2, 1],
+            [LOAD, 191, 0, 1],
+            [END, 0, 0, 0],
+        ];
+        let exit = Signed::analyze(&ops, &[], &[false])[3];
+        for slot in 0..192 {
+            assert_eq!(exit.has(slot), !matches!(slot, 63 | 64 | 127 | 128 | 191));
+        }
+    }
 
     #[test]
     fn lose_index_proof_at_merge_backedge_and_indirect_lane_write() {

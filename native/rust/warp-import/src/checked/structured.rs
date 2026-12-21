@@ -38,7 +38,7 @@ impl Flow {
                 return None;
             }
         }
-        if labels.len() > 512 || loops.len() > 6 {
+        if labels.len() > 512 || loops.len() > 16 {
             return None;
         }
         for &(start, end) in &loops {
@@ -100,16 +100,46 @@ impl Flow {
         let [(head, end)] = self.loops.as_slice() else {
             return None;
         };
+        self.prove_range(ops, *head, *end)
+    }
+
+    /// Nested loops need a separate budget for each bounded outer pass.
+    /// Do not admit backedges outside the final grid-stride loop.
+    pub(super) fn nested_range(&self, ops: &[[u32; WORDS]]) -> Option<(usize, execution_ir::Grid)> {
+        let &(head, end) = self.loops.last()?;
+        if self.loops.len() < 2 || self.labels.contains_key(&(end - 1)) {
+            return None;
+        }
+        for &(inner, tail) in &self.loops[..self.loops.len() - 1] {
+            if inner < head + 5 || tail > end - 2 {
+                return None;
+            }
+        }
+        self.prove_range(ops, head, end)
+    }
+
+    fn prove_range(
+        &self,
+        ops: &[[u32; WORDS]],
+        head: usize,
+        end: usize,
+    ) -> Option<(usize, execution_ir::Grid)> {
         // A jump directly to the header could bypass the runtime
         // bounds guard emitted immediately before the loop.
-        if *end + 1 != ops.len() || self.labels.contains_key(head) {
+        if end + 1 != ops.len() || self.labels.contains_key(&head) {
             return None;
         }
         let grid = execution_ir::Grid::recognize(ops)?;
-        for &[op, d, ..] in &ops[*head..end - 2] {
-            // Writes through a dynamic lane can change several registers.
+        for &[op, d, a, _] in &ops[head..end - 2] {
             if op == LANE_SET {
-                return None;
+                let first = (a >> 8) as usize + 1;
+                let slots = first..first + (a & 255) as usize;
+                for cursor in [grid.index, grid.bound, grid.stride] {
+                    if slots.contains(&cursor) {
+                        return None;
+                    }
+                }
+                continue;
             }
             if !matches!(op, BRANCH_ZERO | JUMP | STORE | BOUNDS | END)
                 && [grid.index, grid.bound, grid.stride].contains(&(d as usize + 1))
@@ -121,7 +151,7 @@ impl Flow {
                 return None;
             }
         }
-        Some((*head, grid))
+        Some((head, grid))
     }
 
     pub(super) fn at(&self, out: &mut String, pc: usize, inst: [u32; WORDS]) -> bool {
@@ -169,6 +199,35 @@ impl Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nested_grid_requires_a_stable_cursor_and_mandatory_latch() {
+        let mut ops = [
+            [BRANCH_ZERO, 3, 4, 0],
+            [LT, 5, 2, 3],
+            [JUMP, 4, 0, 0],
+            [GT, 5, 2, 3],
+            [BRANCH_ZERO, 10, 5, 0],
+            [BRANCH_ZERO, 8, 6, 0],
+            [LANE_SET, 6, (7 << 8) | 3, 0],
+            [JUMP, 5, 0, 0],
+            [I_ADD, 2, 2, 1],
+            [JUMP, 0, 0, 0],
+            [END, 0, 0, 0],
+        ];
+        let flow = Flow::new(&ops).unwrap();
+        assert!(flow.unit_range(&ops).is_none());
+        assert!(flow.nested_range(&ops).is_some());
+        for base in 0..=3 {
+            ops[6][2] = (base << 8) | 2;
+            assert!(flow.nested_range(&ops).is_none());
+        }
+        ops[6] = [MOV, 3, 7, 0];
+        assert!(flow.nested_range(&ops).is_none());
+        ops[6] = [MOV, 6, 7, 0];
+        ops[5][1] = 9;
+        assert!(Flow::new(&ops).unwrap().nested_range(&ops).is_none());
+    }
+
     #[test]
     fn bounded_exit_scopes() {
         let mut ops = Vec::new();
