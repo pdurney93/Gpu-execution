@@ -38,3 +38,18 @@ and both signed integer endpoints. Other noise dimensions, stateful
 random draws and gradient propagation require separate implementations.
 The checks cover headless numerical graph replay. They do not qualify
 Matplotlib rendering or native Vulkan command buffer reuse.
+
+## Software Vulkan
+
+```sh
+"$importer" build "$source_file" "$work/vk-ext" vulkan --strict
+PYTHONPATH="$work/vk-ext" "$py" -B platform/graph_capture.py "$source_file" "$work/reference" --device vulkan-software
+```
+
+Mesa llvmpipe (LLVM 19.1.7, 256 bits) matched the CPU oracle exactly
+at all three checkpoints. The initial Vulkan test used the regular
+`warp-compat/build.rs` and rustc with cached Cargo dependencies.
+Both kernels ran in standard mode. The 17,000 launches and additional
+array clears accounted for 18,001 dispatches. Device counters reported
+nine synchronizations, 1,024 bytes uploaded, 199,680 bytes read back
+and 66,560 bytes peak logical storage. No physical GPU was tested.

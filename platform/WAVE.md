@@ -71,3 +71,31 @@ logical storage. The Python module supports the `warp.render` import,
 but constructing a USD renderer raises `NotImplementedError`.
 `ScopedTimer` measures host time in milliseconds without synchronizing
 device work. `ScopedDevice` overrides the default on the current thread.
+
+## Software Vulkan
+
+Use the same `source_file`, `py`, `importer` and `work` as above.
+
+```sh
+mkdir "$work/native-vk"
+cargo run --locked -p gpu-execution --example wave --features vulkan -- vulkan-software "$work/native-vk" 1 100 300
+"$py" platform/wave.py compare "$work/reference" "$work/native-vk"
+WARP_CHECKED=1 WARP_ORDERED=0 "$importer" build "$source_file" "$work/vk-ext" vulkan --strict
+PYTHONPATH="$work/vk-ext" "$py" -B platform/wave.py translated "$source_file" "$work/translated-vk" vulkan-software
+"$py" platform/wave.py compare "$work/reference" "$work/translated-vk"
+```
+
+The native and translated runs on Mesa llvmpipe (LLVM 19.1.7, 256 bits)
+both matched all reference bytes at the three checkpoints. The initial
+Vulkan checks linked cached Cargo dependencies directly with rustc. The
+Python extension used the regular `warp-compat/build.rs` translations.
+The software adapter ran 9,900 kernel launches and 9,902 dispatches
+including initialization. On both routes, one upload transferred 196,608
+bytes, the nine reads transferred 983,040 bytes and device counters
+showed nine synchronizations and 327,680 bytes peak logical storage.
+
+To generate versioned validation evidence on a clean checkout, see
+[the core inventory instructions](core-compatibility.md). Use a clean
+Warp git source tree and add `--trace-against "$work/reference"` to the
+translated command. The fresh output directory will include
+`comparison.json` for `platform/warp_core.py --evidence`.
