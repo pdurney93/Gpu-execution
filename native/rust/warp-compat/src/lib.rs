@@ -405,19 +405,40 @@ impl Array {
         self.replace_values(data)
     }
     fn replace_values(&self, data: &Bound<'_, PyAny>) -> PyResult<()> {
-        match &mut *self.data_mut()? {
-            Storage::F64(b) => b.write(&typed::<f64>(data)?),
-            Storage::F32(b) => b.write(&typed::<f32>(data)?),
-            Storage::I32(b) => b.write(&typed::<i32>(data)?),
-            Storage::I64(b) => b.write(&typed::<i64>(data)?),
-            Storage::U32(b) => b.write(&typed::<u32>(data)?),
-            Storage::I16(b) => b.write(&typed::<i16>(data)?),
-            Storage::U16(b) => b.write(&typed::<u16>(data)?),
-            Storage::U8(b) => b.write(&typed::<u8>(data)?),
-            Storage::Records(_) => return Err(unsupported("expected a plain numerical array")),
-            Storage::Annotation => return Err(value_error("annotation has no array data")),
+        // Snapshot before borrowing the destination. Even a non-contiguous
+        // source (or a view of this output) is now immutable C-order bytes.
+        // Copy unaligned bytes into native storage without an intermediate
+        // typed Vec. host_mut also invalidates cached index proofs.
+        let packed = data.call_method0("tobytes")?;
+        let bytes = packed.cast::<PyBytes>()?.as_bytes();
+        fn replace<T: gpu_execution::Element + bytemuck::Pod>(
+            b: &mut gpu_execution::Buffer<T>,
+            bytes: &[u8],
+        ) -> PyResult<()> {
+            if b.len().checked_mul(size_of::<T>()) != Some(bytes.len()) {
+                return Err(value_error("buffer length mismatch"));
+            }
+            if b.device().target() == Target::Cpu {
+                bytemuck::cast_slice_mut(b.host_mut()).copy_from_slice(bytes);
+                Ok(())
+            } else {
+                let mut host = vec![T::zeroed(); b.len()];
+                bytemuck::cast_slice_mut(&mut host).copy_from_slice(bytes);
+                b.write(&host).map_err(value_error)
+            }
         }
-        .map_err(value_error)
+        match &mut *self.data_mut()? {
+            Storage::F64(b) => replace(b, bytes),
+            Storage::F32(b) => replace(b, bytes),
+            Storage::I32(b) => replace(b, bytes),
+            Storage::I64(b) => replace(b, bytes),
+            Storage::U32(b) => replace(b, bytes),
+            Storage::I16(b) => replace(b, bytes),
+            Storage::U16(b) => replace(b, bytes),
+            Storage::U8(b) => replace(b, bytes),
+            Storage::Records(_) => Err(unsupported("expected a plain numerical array")),
+            Storage::Annotation => Err(value_error("annotation has no array data")),
+        }
     }
     fn export_view(&self, py: Python<'_>) -> PyResult<()> {
         if let Some(view) = &self.window {
@@ -448,12 +469,14 @@ impl Array {
                 .call_method1("reshape", (self.numpy_shape(py)?,));
         }
         macro_rules! read {
-            ($buf:expr) => {
-                numpy.call1((
-                    PyByteArray::new(py, bytemuck::cast_slice(&$buf.read().map_err(value_error)?)),
-                    base(&self.dtype_name),
-                ))?
-            };
+            ($buf:expr) => {{
+                let data = if $buf.device().target() == Target::Cpu {
+                    PyByteArray::new(py, bytemuck::cast_slice($buf.host()))
+                } else {
+                    PyByteArray::new(py, bytemuck::cast_slice(&$buf.read().map_err(value_error)?))
+                };
+                numpy.call1((data, base(&self.dtype_name)))?
+            }};
         }
         let array = match &*storage {
             Storage::F64(b) => read!(b),

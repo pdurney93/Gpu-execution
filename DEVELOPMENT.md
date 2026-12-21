@@ -3186,3 +3186,15 @@ Zero head, water-table and boundary-flux differences, eight Newton
 and 90 Krylov iterations. Remaining costs include evaluate_sides
 (5.16 s, compiled checked blocks) and boundary_action (2.90 s,
 instruction execution). No physical GPU measurement.
+
+**Host view traffic.** The converted 1M V-FCG stencil repeatedly imports
+the fine inverse after a NumPy view escapes. Copy an immutable C-order
+snapshot straight into CPU storage after checking the exact byte count.
+Export from borrowed host storage. This preserves mutation visibility,
+index proof invalidation and noncontiguous source handling. No Python
+pointer is retained. The isolated host suite and both checked bridges
+passed. Same serial driver, warm 200-square input, same million-cell
+initial heads. The stencil fell from 12.42 to 7.75 s, total solve from
+19.78 to 13.61 s (19.75 to 13.59 CPU, 0.035 to 0.021 s run-queue
+delay). All heads match exactly. The isolated stencil timings varied
+with load, so use the full solve for comparison.
