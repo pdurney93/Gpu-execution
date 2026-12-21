@@ -71,3 +71,18 @@ fn scalar_sine_and_exponential_translate() {
     .unwrap();
     assert!(report.findings[0].result.is_ok());
 }
+
+#[test]
+fn checked_scalar_tile_reduction_uses_atomic_lane_contributions() {
+    let source = "@wp.kernel\ndef reduce(x: wp.array[float], y: wp.array[float]):\n    i = wp.tid()\n    value = wp.tile_sum(wp.tile(x[i]))\n    wp.tile_atomic_add(y, value)\n";
+    let report = audit_modes(
+        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+        source,
+        None,
+        None,
+        Some("0"),
+        Some("1"),
+    )
+    .unwrap();
+    assert!(report.findings[0].result.as_ref().is_ok_and(|t| t.checked));
+}

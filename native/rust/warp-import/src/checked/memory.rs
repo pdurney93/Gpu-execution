@@ -120,8 +120,8 @@ impl Builder {
     ) -> Result<()> {
         let at = self.offset(a, indices)?;
         let spec = &mut self.storage[a.slot as usize];
-        if a.ty == "f64"
-            && x.shape == Shape::vector("f64", a.width)
+        if matches!(a.ty, "f64" | "f32")
+            && x.shape == Shape::vector(a.ty, a.width)
             && execution_ir::floating_atomic(op as u32)
         {
             spec.access = Access::Update;

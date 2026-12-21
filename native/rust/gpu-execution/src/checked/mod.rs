@@ -392,8 +392,8 @@ fn attempt(
             }
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, logical)?,
         };
-        if plan.folds[index] && shape[7] != 0 {
-            return Err("floating reductions need FP64 storage".into());
+        if plan.folds[index] && shape[7] > 1 {
+            return Err("floating reductions need FP32 or FP64 storage".into());
         }
         if spec.access == Access::Update {
             shape[2] = size(&mut staged_len, shape[1] as usize)?;
@@ -413,7 +413,7 @@ fn attempt(
             || (layouts[input].access != Access::Input
                 && !matches!(bindings[input], Binding::SharedUpdate(..)))
             || !matches!(bindings[output], Binding::Update(..))
-            || (plan.folds[input] && writer[7] != 0)
+            || (plan.folds[input] && writer[7] > 1)
             || layouts[input].rank != layouts[output].rank
             || layouts[input].width != layouts[output].width
             || (!matches!(

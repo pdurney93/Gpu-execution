@@ -936,6 +936,7 @@ fn window_initialization(d: &Device) -> Result<()> {
 
 fn exercise(d: &Device) -> Result<()> {
     sine_and_exponential(d)?;
+    f32_atomic_sum(d)?;
     delayed_packets(d)?;
     packed_words(d)?;
     retained_inputs(d)?;
@@ -951,6 +952,27 @@ fn exercise(d: &Device) -> Result<()> {
     exceptional(d)?;
     errors(d)?;
     window_initialization(d)?;
+    Ok(())
+}
+
+fn f32_atomic_sum(d: &Device) -> Result<()> {
+    let mut sum = d.zeros::<f32>(1)?;
+    let code = [
+        [LITERAL, 0, 0, 0],
+        [LITERAL, 1, 1, 0],
+        [F_ATOMIC_ADD, 0, 0, 1],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    execute(
+        d,
+        8,
+        2,
+        &code,
+        &[1.0, 0.0],
+        &mut [Binding::Update(&mut sum, 1, 1)],
+    )?;
+    assert_eq!(sum.read()?, [8.0]);
     Ok(())
 }
 
