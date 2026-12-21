@@ -3264,3 +3264,24 @@ Parse a bounded numerical subset of native declarations to checked IR.
 No native source is passed to a compiler. Reject unknown syntax and
 overlapping restricted bindings. CPU and software Vulkan tests exercised
 the counted loop, both record choices, bad indices and rollback.
+
+### Guarded launches and work lists
+
+Prefer checked parallel lowering when a direct constant store would
+restrict a thread-indexed program to one invocation, or a scalar
+length guard needs an absent array. Missing checked arrays bind as
+zero-length buffers. Any access aborts before publication. An
+independently indexed read-only mask is nullable only under the proven
+length guard. The four global and four local implicit controls now
+execute through the original driver on CPU. Every final depth and
+momentum field matched Warp exactly. Global pulse used 147 explicit
+steps. Local pulse used 15 pressure steps and 150 substeps. Both
+rejected one trial. Peak absolute budget residual was 1.46e-10 m³.
+
+The compiled CPU range path verifies one final unit-stride induction,
+storage bound, one worker, disjoint bindings and typed writes. A retry
+retains the full checked path. Tests include 300,007 entries, duplicate
+indices, late failure and zero stride on CPU and software Vulkan. The
+1M channel (3 s simulated) matched Warp exactly. Full-copy staging gave
+mixed tile / hybrid loop wall times of 3.68 / 3.64 vs 3.28 / 4.88 s
+before. Investigate sparse rollback before drawing conclusions.

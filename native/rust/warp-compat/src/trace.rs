@@ -3,6 +3,7 @@
 //! invocations. A command merely recorded during capture is not a launch.
 //! The caller synchronizes and validates numerical results separately.
 use super::*;
+use gpu_execution::checked::CompiledPath;
 use pyo3::types::PyDict;
 use std::time::{Duration, Instant};
 
@@ -16,7 +17,7 @@ struct Record {
     launches: usize,
     single_worker_launches: usize,
     cpu_blocks: bool,
-    rows: bool,
+    compiled: Option<CompiledPath>,
     elapsed: Duration,
 }
 struct Trace {
@@ -39,7 +40,7 @@ pub(super) fn active() -> bool {
 // Timing is deliberately opt-in. Waiting after each submission perturbs
 // pipelining, so these samples belong in a separate diagnostic run.
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
-    gpu_execution::checked::take_rows();
+    gpu_execution::checked::take_compiled_path();
     TRACE.with_borrow(|saved| {
         let trace = saved.as_ref()?;
         if trace.timing && trace.target == contract.target && !dims.contains(&0) {
@@ -63,13 +64,13 @@ pub(super) fn record(
         return;
     };
     if trace.target == contract.target && !dims.contains(&0) {
-        let rows = gpu_execution::checked::take_rows();
+        let compiled = gpu_execution::checked::take_compiled_path();
         let single = usize::from(dims.iter().all(|&n| n == 1));
         let mut found = false;
         for item in &mut trace.records {
             if item.id == id
                 && item.module == module
-                && item.rows == rows
+                && item.compiled == compiled
                 && item.name == key
                 && item.specialization == specialization
                 && item.source == contract.source_path
@@ -89,7 +90,7 @@ pub(super) fn record(
                 launches: 1,
                 single_worker_launches: single,
                 cpu_blocks,
-                rows,
+                compiled,
                 elapsed: elapsed.unwrap_or_default(),
                 source: contract.source_path.clone(),
                 precision,
@@ -180,7 +181,12 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         let mode = super::execution_mode(item.id);
         let path = match (mode, device.target()) {
             ("ordered", _) => "ordered",
-            ("checked_parallel", Target::Cpu) if item.rows => "compiled_cpu_rows",
+            ("checked_parallel", Target::Cpu) if item.compiled == Some(CompiledPath::Rows) => {
+                "compiled_cpu_rows"
+            }
+            ("checked_parallel", Target::Cpu) if item.compiled == Some(CompiledPath::Range) => {
+                "compiled_cpu_range"
+            }
             ("checked_parallel", Target::Cpu) if item.cpu_blocks => "checked_cpu_blocks",
             ("checked_parallel", Target::Cpu) => "checked_cpu_interpreter",
             ("checked_parallel", _) => "checked_device_interpreter",

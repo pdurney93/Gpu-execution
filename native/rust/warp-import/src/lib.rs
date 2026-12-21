@@ -838,7 +838,24 @@ impl Compiler<'_> {
     }
     fn lower(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let direct = self.direct(f);
-        if !self.allow_checked || direct.is_ok() {
+        // A constant store can force the direct entry point to one
+        // worker even when the program explicitly uses thread identity.
+        // Likewise a length-guarded slot can require a zero-sized binding,
+        // which the fixed minimum on a scalar entry point cannot accept.
+        let mut limited = false;
+        if let Ok(entry) = &direct {
+            if entry.single
+                && entry.tile_width.is_none()
+                && entry.fixed_tile.is_none()
+                && !self.checked_single
+            {
+                limited = !serial::candidate(f);
+                for name in &self.lengths {
+                    limited |= self.slots.contains_key(name);
+                }
+            }
+        }
+        if !self.allow_checked || (direct.is_ok() && !limited) {
             return direct;
         }
         let mut checked = Compiler {
@@ -854,6 +871,7 @@ impl Compiler<'_> {
         };
         match checked.precisions(f) {
             Ok(t) => Ok(t),
+            Err(_) if direct.is_ok() => direct,
             Err(e) => Err(format!(
                 "{} (checked parallel translation failed with {e})",
                 direct.unwrap_err()
@@ -1814,7 +1832,21 @@ impl Compiler<'_> {
                 } else {
                     "independent"
                 };
-                arg.layout = Layout::Shaped { rank: ndim };
+                // A neighbour mask can be shorter than the face or
+                // edge launch. Its independent dimension checks still
+                // apply. Only permit a null binding when every read is
+                // dominated by a test of this buffer's leading length.
+                arg.layout = if ndim == 1
+                    && arg.width == 1
+                    && !arg.writable
+                    && policy == "independent"
+                    && self.all_reads_guarded.get(&arg.name) == Some(&true)
+                    && !self.required_lengths.contains_key(&arg.name)
+                {
+                    Layout::Optional
+                } else {
+                    Layout::Shaped { rank: ndim }
+                };
                 format!("#[{policy}({ndim})] ")
             } else if rank == 1
                 && slots.is_none()

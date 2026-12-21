@@ -37,7 +37,7 @@ impl Flow {
                 return None;
             }
         }
-        if labels.len() > 48 || loops.is_empty() || loops.len() > 6 {
+        if labels.len() > 64 || loops.is_empty() || loops.len() > 6 {
             return None;
         }
         for &(start, end) in &loops {
@@ -51,6 +51,34 @@ impl Flow {
             }
         }
         Some(Self { loops, labels })
+    }
+
+    /// Prove a single final induction update and immutable step/bound
+    /// throughout the loop. A forward exit may skip the latch and finish.
+    pub(super) fn unit_range(&self, ops: &[[u32; WORDS]]) -> Option<(usize, execution_ir::Grid)> {
+        let [(head, end)] = self.loops.as_slice() else {
+            return None;
+        };
+        if *end + 1 != ops.len() {
+            return None;
+        }
+        let grid = execution_ir::Grid::recognize(ops)?;
+        for &[op, d, ..] in &ops[*head..end - 2] {
+            // Writes through a dynamic lane can change several registers.
+            if op == LANE_SET {
+                return None;
+            }
+            if !matches!(op, BRANCH_ZERO | JUMP | STORE | BOUNDS | END)
+                && [grid.index, grid.bound, grid.stride].contains(&(d as usize + 1))
+            {
+                return None;
+            }
+            // The only path back must pass the increment.
+            if matches!(op, JUMP | BRANCH_ZERO) && d as usize == end - 1 {
+                return None;
+            }
+        }
+        Some((*head, grid))
     }
 
     // Open a label immediately inside its innermost enclosing loop.

@@ -2,13 +2,21 @@
 //! Compile compact, nested gather loops to a Rust function with typed
 //! slice arguments. One worker may update only its own output row. The
 //! row test is dynamic so even a bad indirect index cannot affect a peer.
+//! A single-worker, storage-bounded range can instead read and update
+//! several typed bindings in program order.
 //! Unsupported traces restart through the full checked implementation
 //! using the original buffers. No result is committed speculatively.
 use super::{cpu, structured::Flow, Argument};
 use execution_ir::{op::*, Access, Layout, HEADER, QUANTUM, WORDS};
 use std::fmt::Write;
 
-fn step(body: &mut String, inst: [u32; WORDS], constants: &[f64]) -> Option<()> {
+fn step(
+    body: &mut String,
+    inst: [u32; WORDS],
+    constants: &[f64],
+    args: &[Argument],
+    range: bool,
+) -> Option<()> {
     let [op, d, a, b] = inst;
     let dst = format!("r[{}]", d + 1);
     let index = format!("r[{}]", b + 1);
@@ -22,7 +30,14 @@ fn step(body: &mut String, inst: [u32; WORDS], constants: &[f64]) -> Option<()> 
             if op == LOAD {
                 writeln!(body, "{dst}=s{a}[{index} as usize] as f64;")
             } else {
-                writeln!(body, "{{let pos={index} as usize; if pos<start || pos>=end{{return 3;}} s{a}[pos]={dst};}}")
+                if !range {
+                    writeln!(body,"if ({index} as usize)<start || ({index} as usize)>=end{{return 3;}}").unwrap();
+                }
+                let ty=args.get(a as usize)?.ty;
+                if ty=="i32" {
+                    writeln!(body,"if !(-2147483648.0..2147483648.0).contains(&{dst}) || {dst}!={dst}.floor(){{return 6;}}").unwrap();
+                }
+                writeln!(body,"s{a}[{index} as usize]={dst} as {ty};")
             }
         }
         LANE_GET => {
@@ -46,18 +61,26 @@ pub(super) fn render(
     constants: &[f64],
     args: &[Argument],
     storage: &[Layout],
+    grid_stride: bool,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
-    if !(64..=512).contains(&ops.len())
-        || registers > 64
-        || args.len() != storage.len()
-        || ops.last()?[0] != END
-    {
+    if ops.len() > 1024 || registers > 64 || args.len() != storage.len() || ops.last()?[0] != END {
         return None;
     }
     let flow = Flow::new(ops)?;
     execution_ir::verify(code, registers, constants.len(), storage).ok()?;
+    let range = if grid_stride {
+        flow.unit_range(ops)
+    } else {
+        None
+    };
+    if range.is_none() && !(64..=512).contains(&ops.len()) {
+        return None;
+    }
     let mut dest = None;
+    let mut stage = String::new();
+    let mut publish = String::new();
+    let mut limit = "0usize".to_owned();
     let mut guard = String::new();
     let mut params = String::new();
     let mut values = String::new();
@@ -76,10 +99,21 @@ pub(super) fn render(
             return None;
         }
         let mutable = match layout.access {
-            Access::Update if ty == "f64" && dest.is_none() => {
-                dest = Some((slot, id));
+            Access::Update
+                if match range {
+                    Some(_) => matches!(ty, "f64" | "i32"),
+                    None => ty == "f64" && dest.is_none(),
+                } =>
+            {
+                dest = Some(slot);
+                writeln!(stage, "let mut pending{slot}=v_{id}.scratch_copy()?;").unwrap();
+                writeln!(
+                    publish,
+                    "v_{id}.copy_from(&pending{slot},0,0,pending{slot}.len())?;"
+                )
+                .unwrap();
                 writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
-                write!(values, "pending.host_mut(),shape{slot},").unwrap();
+                write!(values, "pending{slot}.host_mut(),shape{slot},").unwrap();
                 "mut "
             }
             Access::Input => {
@@ -90,22 +124,48 @@ pub(super) fn render(
             }
             _ => return None,
         };
+        write!(limit, ".max(s{slot}.len())").unwrap();
         write!(
             params,
             "s{slot}:&{mutable}[{ty}],shape{slot}:[u32;{HEADER}],"
         )
         .unwrap();
     }
-    let (slot, id) = dest?;
+    let slot = dest?;
     let mut body = String::new();
+    let mut prelude = String::new();
+    let route = if range.is_some() {
+        guard.push_str(" && n==1");
+        "range"
+    } else {
+        write!(
+            prelude,
+            "let rows=shape{slot}[4] as usize;
+            if rows<n || s{slot}.len()%rows!=0 {{return 2;}}
+            let width=s{slot}.len()/rows;
+            let start=worker*width;
+            let end=start+width;"
+        )
+        .unwrap();
+        "rows"
+    };
     for (pc, &inst) in ops.iter().enumerate() {
         // A read of any mutable binding would also require tracking
         // readers, even if this worker never writes the same element.
-        if inst[0] == LOAD && inst[2] as usize == slot {
+        if let Some((head, grid)) = range {
+            if pc == head {
+                // The verified latch consumes one unit of fuel. Each pass
+                // fits into a quantum. The slow path handles other strides.
+                let (index, bound, stride) = (grid.index, grid.bound, grid.stride);
+                writeln!(body,"if !(r[{stride}]==1. && r[{index}]>=0. && r[{index}]==r[{index}].floor() &&
+                    r[{index}]<=r[{bound}] && r[{bound}]==r[{bound}].floor() && r[{bound}]<=({limit}) as f64){{return 1;}}
+                    fuel=(r[{bound}]-r[{index}]) as usize;").unwrap();
+            }
+        } else if inst[0] == LOAD && inst[2] as usize == slot {
             return None;
         }
         if !flow.at(&mut body, pc, inst) {
-            step(&mut body, inst, constants)?;
+            step(&mut body, inst, constants, args, range.is_some())?;
         }
     }
     let slots = registers + 1;
@@ -115,12 +175,8 @@ pub(super) fn render(
     if device.target()==gpu_execution::Target::Cpu && aliases.is_empty() && n>0 && n<{max} {guard} {{
         #[allow(unreachable_code,unused_variables,unused_assignments,clippy::all)]
         fn compiled_rows(n:usize,{params})->i32 {{
-            let rows=shape{slot}[4] as usize;
-            if rows<n || s{slot}.len()%rows!=0 {{return 2;}}
-            let width=s{slot}.len()/rows;
             'workers: for worker in 0..n {{
-                let start=worker*width;
-                let end=start+width;
+                {prelude}
                 let mut r=[0f64;{slots}];
                 let mut fuel={fuel}usize;
                 {body}
@@ -128,10 +184,10 @@ pub(super) fn render(
             0
         }}
         {checks}
-        let mut pending=v_{id}.scratch_copy()?;
+        {stage}
         if compiled_rows(n,{values})==0 {{
-            v_{id}.copy_from(&pending,0,0,pending.len())?;
-            gpu_execution::checked::submitted_rows(device);
+            {publish}
+            gpu_execution::checked::submitted_{route}(device);
             return Ok(());
         }}
     }}\n"))

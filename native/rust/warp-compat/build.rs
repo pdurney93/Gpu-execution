@@ -172,7 +172,6 @@ fn main() {
             let nullable = !selectors.is_empty()
                 || (kernel.generic != Some(a.position)
                     && ((kernel.checked
-                        && a.field.is_some()
                         && a.record_column().is_none()
                         && (1..=3).contains(&a.rank))
                         || (matches!(a.layout, warp_import::Layout::Optional) && a.rank == 1)));

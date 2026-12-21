@@ -68,6 +68,30 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
             dst[order[index]+1-1]=0
 
 @wp.kernel
+def process_list(order:wp.array(dtype=int), totals:wp.array(dtype=wp.float64),
+                 visits:wp.array(dtype=int), stop:int, stride:int):
+    worker=wp.tid()
+    for index in range(worker,stop,stride):
+        j=order[index]
+        if j>=0:
+            totals[j]+=wp.float64(index+1)
+            visits[j]+=1
+
+@wp.kernel
+def leader_and_grid(flags:wp.array(dtype=int), out:wp.array(dtype=int)):
+    i=wp.tid()
+    if i==0:
+        flags[1]=3
+    out[i]=i+1
+
+@wp.kernel
+def optional_tables(gate:wp.array(dtype=int), extra:wp.array(dtype=int), out:wp.array(dtype=int)):
+    out[0]=9
+    if gate.shape[0]!=0:
+        extra[1]=7
+        gate[0]=2
+
+@wp.kernel
 def matrix_gather(x:wp.array(dtype=wp.float64), row:wp.array(dtype=int),
                   nodes:wp.array2d(dtype=wp.vec3i), weights:wp.array2d(dtype=wp.vec3d),
                   y:wp.array2d(dtype=wp.float64)):
@@ -945,6 +969,26 @@ for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.in
     np.testing.assert_array_equal(ids.numpy(),prior)
     np.testing.assert_array_equal(bad.numpy(),initial)
 
+flags=wp.zeros(2,dtype=int)
+by_worker=wp.zeros(9,dtype=int)
+wp.launch(leader_and_grid,9,inputs=[flags,by_worker])
+np.testing.assert_array_equal(flags.numpy(),[0,3])
+np.testing.assert_array_equal(by_worker.numpy(),np.arange(1,10))
+answer=wp.zeros(1,dtype=int)
+cmd=wp.launch(optional_tables,1,inputs=[None,None,answer],record_cmd=True)
+cmd.launch()
+np.testing.assert_array_equal(answer.numpy(),[9])
+answer.fill_(13)
+try:
+    wp.launch(optional_tables,1,inputs=[flags,None,answer])
+    raise AssertionError("unguarded null write")
+except ValueError:
+    pass
+np.testing.assert_array_equal(answer.numpy(),[13])
+wp.launch(optional_tables,1,inputs=[flags,by_worker,answer])
+np.testing.assert_array_equal(flags.numpy(),[2,3])
+assert by_worker.numpy()[1]==7
+
 # One logical worker must make progress through a real allocation.
 assert strided_queue.execution_mode=="checked_parallel"
 nwork=300007
@@ -953,6 +997,34 @@ work=wp.array(order)
 result=wp.zeros(nwork,dtype=wp.int32)
 wp.launch(strided_queue,1,inputs=[work,result,1,-1])
 np.testing.assert_array_equal(result.numpy(),order)
+# Multiple destinations, repeated indices and a late failure must retain
+# the same program order and atomic publication as the checked path.
+acc=wp.zeros(nwork,dtype=wp.float64)
+result.zero_()
+repeated=order.copy()
+repeated[-1]=repeated[-2]
+queue=wp.array(repeated)
+wp.start_kernel_trace()
+wp.launch(process_list,1,inputs=[queue,acc,result,nwork,1])
+sample,=wp.stop_kernel_trace()
+if sample["backend"]=="cpu":
+    assert sample["execution_path"]=="compiled_cpu_range",sample
+expected=np.arange(nwork,0,-1,dtype=np.float64)
+expected[0]=0.
+expected[1]+=nwork
+np.testing.assert_array_equal(acc.numpy(),expected)
+counts=np.ones(nwork,dtype=np.int32)
+counts[0]=0
+counts[1]=2
+np.testing.assert_array_equal(result.numpy(),counts)
+for stop,stride in ((nwork+1,1),(nwork,0)):
+    try:
+        wp.launch(process_list,1,inputs=[queue,acc,result,stop,stride])
+        raise AssertionError("invalid work range")
+    except (RuntimeError,ValueError):
+        pass
+    np.testing.assert_array_equal(acc.numpy(),expected)
+    np.testing.assert_array_equal(result.numpy(),counts)
 for stride,stall in ((0,-1),(1,0)):
     result.fill_(-3)
     try:

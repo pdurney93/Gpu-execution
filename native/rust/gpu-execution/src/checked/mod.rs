@@ -18,17 +18,32 @@ pub use storage::{Array, Binding};
 // The optional compatibility layer traces the actual launch on this
 // thread. A speculative row run that retries must never be reported as
 // a success. This flag carries no buffers or execution policy.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompiledPath {
+    Rows,
+    Range,
+}
 thread_local! {
-    static ROWS:std::cell::Cell<bool>=const {std::cell::Cell::new(false)};
+    static COMPILED:std::cell::Cell<Option<CompiledPath>>=const {std::cell::Cell::new(None)};
 }
 #[doc(hidden)]
 pub fn submitted_rows(device: &Device) {
-    ROWS.set(true);
+    COMPILED.set(Some(CompiledPath::Rows));
     device.submitted();
 }
 #[doc(hidden)]
+pub fn submitted_range(device: &Device) {
+    COMPILED.set(Some(CompiledPath::Range));
+    device.submitted();
+}
+#[doc(hidden)]
+pub fn take_compiled_path() -> Option<CompiledPath> {
+    COMPILED.take()
+}
+#[doc(hidden)]
 pub fn take_rows() -> bool {
-    ROWS.replace(false)
+    take_compiled_path() == Some(CompiledPath::Rows)
 }
 
 // Keep one register bank on the serial host. On a GPU, dispatch a

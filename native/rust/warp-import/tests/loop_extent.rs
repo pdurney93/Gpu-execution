@@ -95,3 +95,25 @@ def rows(table:wp.array2d(dtype=int),one:int,two:int):
         }
     }
 }
+
+#[test]
+fn null_neighbour_requires_every_read_to_be_guarded() {
+    let source = r#"import warp as wp
+@wp.func
+def test_mask(xs:wp.array(dtype=wp.uint8), j:int):
+    if xs.shape[0]!=0 and j>=0:
+        return xs[j]!=wp.uint8(0)
+    return False
+@wp.kernel
+def choose(xs:wp.array(dtype=wp.uint8), out:wp.array(dtype=int)):
+    i=wp.tid()
+    if test_mask(xs,i-1):
+        out[i]=1
+"#;
+    let safe = translate(source, "choose").unwrap();
+    assert_eq!(safe.arguments[0].layout, Layout::Optional);
+    assert!(safe.rust.contains("#[independent(1)] v_xs"));
+    let required = source.replace("out[i]=1", "out[i]=int(xs[i+1])");
+    let other = translate(&required, "choose").unwrap();
+    assert_ne!(other.arguments[0].layout, Layout::Optional);
+}
