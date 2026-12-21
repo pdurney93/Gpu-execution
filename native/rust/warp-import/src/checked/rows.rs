@@ -106,6 +106,16 @@ pub(super) fn render(
                 } =>
             {
                 dest = Some(slot);
+                if range.is_some() {
+                    writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
+                    writeln!(stage,"let mut log{slot}=gpu_execution::checked::UndoStorage::new(device,v_{id}.len())?;
+                        let mut pending{slot}=log{slot}.begin(v_{id}.host_mut());").unwrap();
+                    writeln!(publish, "pending{slot}.commit();").unwrap();
+                    write!(values, "&mut pending{slot},shape{slot},").unwrap();
+                    write!(params,"s{slot}:&mut gpu_execution::checked::Journal<'_,{ty}>,shape{slot}:[u32;{HEADER}],").unwrap();
+                    write!(limit, ".max(s{slot}.len())").unwrap();
+                    continue;
+                }
                 writeln!(stage, "let mut pending{slot}=v_{id}.scratch_copy()?;").unwrap();
                 writeln!(
                     publish,

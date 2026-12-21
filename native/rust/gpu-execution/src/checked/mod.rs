@@ -5,8 +5,11 @@ use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
 mod grid;
+mod journal;
 #[doc(hidden)]
 pub use cpu::CpuWorker;
+#[doc(hidden)]
+pub use journal::{Journal, UndoStorage};
 mod machine;
 mod packets;
 mod program;

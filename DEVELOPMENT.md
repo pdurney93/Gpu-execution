@@ -3297,3 +3297,16 @@ interpreter (4.081 s) to compiled CPU blocks (0.972 s, 150 calls).
 Full pulse loop wall / CPU / scheduler wait went from 10.548 / 10.127 /
 0.420 to 7.229 / 7.002 / 0.227 s. Fields and switch counts matched.
 The new binary also used block-level undo for eligible range kernels.
+
+For irregular single-worker writes, borrow each destination exclusively
+and save 128-element blocks on first write. Drop restores touched blocks
+on any error. No per-write allocation. Scratch capacity is still linear.
+On the serial 1M controls (five accepted steps, three simulated seconds),
+tiles wall / process CPU / scheduler wait went from 5.200 / 5.144 / 0.056
+to 4.033 / 4.032 / 0.001 s and hybrid from 6.825 / 6.769 / 0.057 to
+4.434 / 4.381 / 0.054 s. These compare pre-range execution with compiled
+ranges plus undo, not the journal alone. The sum of begin_sources,
+end_sources and accept_hancock in separate synchronized profiles fell
+from 2.025 to 0.515 CPU seconds for tiles and 2.377 to 0.548 for hybrid.
+All compared FP64 fields matched. Excluded the overlapping trials with
+2.97 s and 5.75 s of scheduler delay. Host variability is substantial.
