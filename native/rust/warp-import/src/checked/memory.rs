@@ -75,7 +75,9 @@ impl Builder {
     }
     pub(super) fn load_index(&mut self, a: Array, index: Number) -> Result<Number> {
         if a.rank != 1 || index.shape != Shape::scalar("i32") {
-            return Err("checked scalar lookup expects a one-dimensional array and int32 index".into());
+            return Err(
+                "checked scalar lookup expects a one-dimensional array and int32 index".into(),
+            );
         }
         let offset = self.offset(a, &[index])?;
         self.load(a, offset)
@@ -117,6 +119,62 @@ impl Builder {
         let old = self.scalar("i32");
         self.emit(Code::I_FETCH_INC, old.base, a.slot, at.base);
         Ok(old)
+    }
+    pub(super) fn atomic_load(&mut self, a: Array, indices: &[Number]) -> Result<Number> {
+        if a.ty != "i32" || a.width != 1 {
+            return Err("atomic read requires an isolated int32 array".into());
+        }
+        let at = self.offset(a, indices)?;
+        self.storage[a.slot as usize].access = Access::AtomicI32;
+        let value = self.scalar("i32");
+        self.emit(Code::I_ATOMIC_LOAD, value.base, a.slot, at.base);
+        Ok(value)
+    }
+    pub(super) fn atomic_cas(
+        &mut self,
+        a: Array,
+        index: Number,
+        expected: Number,
+        replacement: Number,
+    ) -> Result<Number> {
+        if a.ty != "i32"
+            || a.width != 1
+            || a.rank != 1
+            || index.known != Some(0)
+            || expected.shape != Shape::scalar("i32")
+            || replacement.shape != Shape::scalar("i32")
+        {
+            return Err(
+                "checked atomic_cas requires a scalar int32 array at constant index zero".into(),
+            );
+        }
+        self.storage[a.slot as usize].access = Access::AtomicI32;
+        let prior = self.scalar("i32");
+        self.copy(prior, expected)?;
+        self.emit(Code::I_ATOMIC_CAS, prior.base, a.slot, replacement.base);
+        Ok(prior)
+    }
+    pub(super) fn atomic_exchange(
+        &mut self,
+        a: Array,
+        index: Number,
+        value: Number,
+    ) -> Result<Number> {
+        if a.ty != "i32"
+            || a.width != 1
+            || a.rank != 1
+            || index.known != Some(0)
+            || value.shape != Shape::scalar("i32")
+        {
+            return Err(
+                "checked atomic_exch requires a scalar int32 array at constant index zero".into(),
+            );
+        }
+        self.storage[a.slot as usize].access = Access::AtomicI32;
+        let prior = self.scalar("i32");
+        self.copy(prior, value)?;
+        self.emit(Code::I_ATOMIC_EXCH, prior.base, a.slot, value.base);
+        Ok(prior)
     }
     pub(super) fn atomic(
         &mut self,

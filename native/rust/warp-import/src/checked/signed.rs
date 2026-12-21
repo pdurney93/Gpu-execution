@@ -56,8 +56,9 @@ impl Signed {
         let [op, d, a, _] = inst;
         let mut out = self;
         match op {
-            BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR | F_ATOMIC_ADD
-            | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP | BRANCH_ZERO | END => {}
+            BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD | I_ATOMIC_CAS
+            | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP
+            | BRANCH_ZERO | END => {}
             LANE_SET => {
                 for lane in 0..(a & 255) {
                     out.set((a >> 8) + lane, false);

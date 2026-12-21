@@ -385,9 +385,35 @@ impl Builder {
             let array = self.expr(s, array)?.array()?;
             let target = self.expr(s, target)?.number()?;
             if array.rank != 1 || array.width != 1 || array.ty != target.shape.ty {
-                return Err("wp.lower_bound expects a matching one-dimensional scalar array".into());
+                return Err(
+                    "wp.lower_bound expects a matching one-dimensional scalar array".into(),
+                );
             }
             return self.lower_bound(array, target).map(Value::Number);
+        }
+        if op == "atomic_cas" {
+            let [array, index, expected, replacement] = c.args.as_slice() else {
+                return Err(
+                    "checked atomic_cas expects an array, index, compare value, and replacement"
+                        .into(),
+                );
+            };
+            let array = self.expr(s, array)?.array()?;
+            let index = self.expr(s, index)?.number()?.index()?;
+            let expected = self.expr(s, expected)?.number()?;
+            let replacement = self.expr(s, replacement)?.number()?;
+            return self
+                .atomic_cas(array, index, expected, replacement)
+                .map(Value::Number);
+        }
+        if op == "atomic_exch" {
+            let [array, index, value] = c.args.as_slice() else {
+                return Err("checked atomic_exch expects an array, index, and replacement".into());
+            };
+            let array = self.expr(s, array)?.array()?;
+            let index = self.expr(s, index)?.number()?.index()?;
+            let value = self.expr(s, value)?.number()?;
+            return self.atomic_exchange(array, index, value).map(Value::Number);
         }
         if op == "tile_atomic_add" {
             let [array, sum] = c.args.as_slice() else {
@@ -426,6 +452,12 @@ impl Builder {
             {
                 return self.reserve_one(output, &indices).map(Value::Number);
             }
+            if op == "atomic_add"
+                && output.ty == "i32"
+                && args.last().unwrap().number()?.known == Some(0)
+            {
+                return self.atomic_load(output, &indices).map(Value::Number);
+            }
             let code = match (output.ty, op) {
                 ("f64", "atomic_add") => Code::F_ATOMIC_ADD,
                 ("f64", "atomic_max") => Code::F_ATOMIC_MAX,
@@ -435,7 +467,8 @@ impl Builder {
                 ("i32", "atomic_max") => Code::I_ATOMIC_MAX,
                 _ => return Err(format!("unsupported checked {} {op}", output.ty)),
             };
-            self.atomic(code, output, &indices, args.last().unwrap().number()?)?;
+            let value = args.last().unwrap().number()?;
+            self.atomic(code, output, &indices, value)?;
             return Ok(Value::Void);
         }
         let mut values = vec![];

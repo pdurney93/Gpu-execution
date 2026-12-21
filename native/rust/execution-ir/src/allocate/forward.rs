@@ -128,6 +128,7 @@ fn dead_copies(code: &[Instruction], registers: usize) -> Vec<bool> {
                     match role {
                         Operand::Write => live[value as usize] = false,
                         Operand::Read => live[value as usize] = true,
+                        Operand::ReadWrite => live[value as usize] = true,
                         Operand::Lanes => {
                             let first = (value >> 8) as usize;
                             live[first..first + (value & 255) as usize].fill(true);

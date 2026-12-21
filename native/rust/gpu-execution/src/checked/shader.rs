@@ -260,7 +260,9 @@ fn integer_update(
     #[comptime] d: usize,
 ) -> i32 {
     let mut error = 0i32;
-    if comptime!(op == I_FETCH_INC) {
+    if comptime!(op == I_ATOMIC_LOAD) {
+        r[d] = tags[offset].load() as f64;
+    } else if comptime!(op == I_FETCH_INC) {
         let prior = tags[offset].fetch_add(1i32);
         if prior == i32::MAX {
             error = -6i32;
@@ -410,6 +412,9 @@ fn block(
             op == LOAD
                 || op == STORE
                 || op == I_FETCH_INC
+                || op == I_ATOMIC_LOAD
+                || op == I_ATOMIC_CAS
+                || op == I_ATOMIC_EXCH
                 || op == I_ATOMIC_ADD
                 || op == I_ATOMIC_OR
                 || op == I_ATOMIC_MAX

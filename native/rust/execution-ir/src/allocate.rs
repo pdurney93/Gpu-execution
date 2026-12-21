@@ -119,6 +119,7 @@ impl Range {
 enum Operand {
     Read,
     Write,
+    ReadWrite,
     Lanes,
     Immediate,
 }
@@ -130,7 +131,9 @@ fn operands(code: Code) -> [Operand; 3] {
         BRANCH_ZERO => [Immediate, Read, Immediate],
         TID | LITERAL | SIZE => [Write, Immediate, Immediate],
         BOUNDS => [Read, Immediate, Immediate],
-        LOAD | I_FETCH_INC => [Write, Immediate, Read],
+        LOAD | I_FETCH_INC | I_ATOMIC_LOAD => [Write, Immediate, Read],
+        I_ATOMIC_CAS => [ReadWrite, Immediate, Read],
+        I_ATOMIC_EXCH => [ReadWrite, Immediate, Read],
         STORE | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN
         | F_ATOMIC_MAX => [Read, Immediate, Read],
         LANE_GET => [Write, Lanes, Read],
@@ -208,6 +211,10 @@ pub fn allocate(
                 Operand::Read | Operand::Write => {
                     ranges[value as usize].use_at(pc, at[pc], matches!(kind, Operand::Write))
                 }
+                Operand::ReadWrite => {
+                    ranges[value as usize].use_at(pc, at[pc], false);
+                    ranges[value as usize].use_at(pc, at[pc], true);
+                }
                 Operand::Lanes => {
                     let first = (value >> 8) as usize;
                     for r in &mut ranges[first..first + (value & 255) as usize] {
@@ -222,7 +229,7 @@ pub fn allocate(
     for (ins, word) in code.iter().zip(words.as_chunks_mut::<{ super::WORDS }>().0) {
         for (kind, value) in operands(ins.code).into_iter().zip(&mut word[1..]) {
             *value = match kind {
-                Operand::Read | Operand::Write => slots[*value as usize],
+                Operand::Read | Operand::Write | Operand::ReadWrite => slots[*value as usize],
                 Operand::Lanes => lanes(slots[(*value >> 8) as usize], *value & 255)?,
                 Operand::Immediate => *value,
             }

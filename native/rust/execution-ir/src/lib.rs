@@ -58,6 +58,9 @@ operations!(
     STORE,
     I_ATOMIC_MAX,
     I_ATOMIC_ADD,
+    I_ATOMIC_LOAD,
+    I_ATOMIC_CAS,
+    I_ATOMIC_EXCH,
     LANE_GET,
     LANE_SET,
     JUMP,
@@ -187,8 +190,9 @@ pub fn verify(
                 let count = a & 255;
                 d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
             }
-            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_FETCH_INC
-            | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
+            BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD
+            | I_FETCH_INC | I_ATOMIC_CAS | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD
+            | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;
@@ -202,6 +206,9 @@ pub fn verify(
                             b < registers
                                 && matches!(layout.access, Access::AtomicI32 | Access::AtomicBits)
                         }
+                        I_ATOMIC_LOAD => b < registers && layout.access == Access::AtomicI32,
+                        I_ATOMIC_CAS => b < registers && layout.access == Access::AtomicI32,
+                        I_ATOMIC_EXCH => b < registers && layout.access == Access::AtomicI32,
                         STORE => b < registers && layout.access == Access::Update,
                         F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                             b < registers && layout.access == Access::Update

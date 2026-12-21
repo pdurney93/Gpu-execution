@@ -84,6 +84,9 @@ impl Structured {
                 | U_CAST..=U_SHR
                 | I_ATOMIC_OR
                 | I_ATOMIC_ADD
+                | I_ATOMIC_LOAD
+                | I_ATOMIC_CAS
+                | I_ATOMIC_EXCH
                 | I_ATOMIC_MAX
                 | I_FETCH_INC => {}
                 BRANCH_ZERO | JUMP => {

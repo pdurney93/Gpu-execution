@@ -48,6 +48,10 @@ fn masks([op, d, a, b]: Inst) -> Option<(Mask, Mask)> {
         match kind {
             Operand::Read => reads |= bit(field)?,
             Operand::Write => writes |= bit(field)?,
+            Operand::ReadWrite => {
+                reads |= bit(field)?;
+                writes |= bit(field)?;
+            }
             Operand::Lanes => {
                 let width = field & 255;
                 if width == 0 {
@@ -98,7 +102,15 @@ fn independent(
         let [op, d, a, _] = inst;
         if matches!(
             op,
-            END | TID | I_FETCH_INC | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD
+            END | TID
+                | I_FETCH_INC
+                | I_ATOMIC_ADD
+                | I_ATOMIC_LOAD
+                | I_ATOMIC_CAS
+                | I_ATOMIC_EXCH
+                | I_ATOMIC_MAX
+                | I_ATOMIC_OR
+                | F_ATOMIC_ADD
         ) || op == LOAD && a as usize == step
             || matches!(op, BRANCH_ZERO | JUMP) && !(body..=latch).contains(&(d as usize))
         {

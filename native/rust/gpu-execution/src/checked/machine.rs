@@ -394,6 +394,15 @@ macro_rules! evaluator {
                                 } else {
                                     regs[target] = fetch(input, bind[base] as usize, local);
                                 }
+                            } else if inst == op::I_ATOMIC_LOAD {
+                                regs[target] = atomic_load(tags, offset) as f64;
+                            } else if inst == op::I_ATOMIC_CAS {
+                                let expected = regs[target] as i32;
+                                let replacement = regs[lane + (b + 1usize) * count] as i32;
+                                regs[target] = atomic_cas(tags, offset, expected, replacement) as f64;
+                            } else if inst == op::I_ATOMIC_EXCH {
+                                let replacement = regs[lane + (b + 1usize) * count] as i32;
+                                regs[target] = atomic_exchange(tags, offset, replacement) as f64;
                             } else if inst == op::I_FETCH_INC {
                                 // The isolated counter lives in the transactional
                                 // atomic bank. A wrap aborts before publication.
@@ -472,6 +481,30 @@ pub(super) mod cpu {
     // lease on the tag bank for the whole launch. Use that storage
     // directly, retaining device fetch semantics and the prior value.
     pub(in crate::checked) type Atomic<T> = T;
+    pub(in crate::checked) fn atomic_load(tags: &mut [Atomic<i32>], offset: usize) -> i32 {
+        tags[offset]
+    }
+    pub(in crate::checked) fn atomic_cas(
+        tags: &mut [Atomic<i32>],
+        offset: usize,
+        expected: i32,
+        replacement: i32,
+    ) -> i32 {
+        let prior = tags[offset];
+        if prior == expected {
+            tags[offset] = replacement;
+        }
+        prior
+    }
+    pub(in crate::checked) fn atomic_exchange(
+        tags: &mut [Atomic<i32>],
+        offset: usize,
+        value: i32,
+    ) -> i32 {
+        let prior = tags[offset];
+        tags[offset] = value;
+        prior
+    }
 
     trait Fetch {
         fn fetch_max(&mut self, value: i32) -> i32;
@@ -506,6 +539,18 @@ pub(super) use cpu::run;
 pub(super) mod gpu {
     use cubecl::prelude::*;
     use execution_ir::op;
+    #[cube]
+    fn atomic_load(tags: &mut [Atomic<i32>], offset: usize) -> i32 {
+        tags[offset].load()
+    }
+    #[cube]
+    fn atomic_cas(tags: &mut [Atomic<i32>], offset: usize, expected: i32, replacement: i32) -> i32 {
+        tags[offset].compare_exchange_weak(expected, replacement)
+    }
+    #[cube]
+    fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
+        tags[offset].exchange(value)
+    }
     #[cube]
     fn fetch(input: &[f64], offset: usize, index: usize) -> f64 {
         input[offset + index]

@@ -211,25 +211,33 @@ impl Builder {
         s.forget(&f.body);
         Ok(())
     }
-    fn while_loop(&mut self, s: &mut Frame<'_>, w: &ast::StmtWhile) -> Result<()> {
+    fn while_loop(&mut self, s: &mut Frame<'_>, w: &ast::StmtWhile) -> Result<bool> {
         if !w.orelse.is_empty() {
             return Err("while with else is unsupported".into());
         }
         s.forget(&w.body);
         let before = s.defined.clone();
         let head = self.instructions.len() as u32;
-        let test = self.condition(s, &w.test)?;
-        let exit = self.jump(Code::BRANCH_ZERO, test.base);
+        let always = matches!(&*w.test, Expr::Constant(c) if c.value == ast::Constant::Bool(true));
+        let exit = if always {
+            None
+        } else {
+            let test = self.condition(s, &w.test)?;
+            Some(self.jump(Code::BRANCH_ZERO, test.base))
+        };
         s.loops.push(Loop::default());
         self.block(s, &w.body)?;
         let labels = s.loops.pop().unwrap();
         self.join(labels.continues);
         self.emit(Code::JUMP, head, 0, 0);
-        self.patch(exit);
+        if let Some(exit) = exit {
+            self.patch(exit);
+        }
+        let falls = !always || !labels.exits.is_empty();
         self.join(labels.exits);
         s.defined = before;
         s.forget(&w.body);
-        Ok(())
+        Ok(falls)
     }
     fn block<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
         s.nesting += 1;
@@ -304,7 +312,11 @@ impl Builder {
                     }
                 }
                 Stmt::For(f) => self.for_loop(s, f)?,
-                Stmt::While(w) => self.while_loop(s, w)?,
+                Stmt::While(w) => {
+                    if !self.while_loop(s, w)? {
+                        return Ok(false);
+                    }
+                }
                 Stmt::Continue(_) | Stmt::Break(_) => {
                     let labels = s.loops.last_mut().ok_or("loop control outside a loop")?;
                     let pc = self.jump(Code::JUMP, 0);
