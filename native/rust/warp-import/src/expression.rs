@@ -906,15 +906,20 @@ impl Compiler<'_> {
                 match (warp(&c.func), c.args.as_slice()) {
                     (Some(selector @ ("where" | "select")), [test, a, b]) => {
                         let (cond, ct) = self.expr(test)?;
-                        let (mut x, t) = self.expr(a)?;
-                        let (mut y, u) = self.expr(b)?;
+                        let (x, t) = self.expr(a)?;
+                        let (y, u) = self.expr(b)?;
                         if ct != "bool" || t != u {
                             return Err("select requires a bool and matching alternatives".into());
                         }
-                        if selector == "select" {
-                            std::mem::swap(&mut x, &mut y);
-                        }
-                        Ok((conditional(&cond, &x, &y, t), t))
+                        // Calls evaluate every argument once, left to right.
+                        // Only a Python IfExp may skip the unselected arm.
+                        let (yes, no) = if selector == "select" {
+                            ("choice_b", "choice_a")
+                        } else {
+                            ("choice_a", "choice_b")
+                        };
+                        let result = conditional("choice_test", yes, no, t);
+                        Ok((format!("{{let choice_test={cond};let choice_a={x};let choice_b={y};{result}}}"), t))
                     }
                     (Some("clamp"), [x, lo, hi]) => {
                         let (v, t) = self.expr(x)?;
