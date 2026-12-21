@@ -95,6 +95,7 @@ def report(directory):
                 "confined_pcg-*.json", "confined_kcycle-*.json", "unconfined_picard_kcycle-*.json",
                 "npf_fgmres_*.json", "solute_*.json", "fv1_*.json", "fv2-restart-*.json",
                 "fv1-native-*.json", "hancock-structures-*.json",
+                "hancock-channel-*.json",
                 "receipts-*.json", "sfr2-waves-*.json", "sfr-history-*.json",
                 "sfr-extra-*.json", "npf-history-*.json", "exchange-controls-*.json",
                 "packed_cycle_*.json", "krylov_*.json", "lines-*.json", "test_*.json",
@@ -128,6 +129,8 @@ def report(directory):
                     row["scope"] = data["scope"]
                 if "settings" in data:
                     row["settings"] = data["settings"]
+                elif "precision" in data and isinstance(data["precision"], dict):
+                    row["settings"] = data["precision"]
                 if "runs" in data or "cases" in data:
                     row["run"] = index
                 if "cases" in data:
@@ -157,6 +160,18 @@ def report(directory):
                     if isinstance(stats, dict) and stats.get("peak_bytes") is not None:
                         row["peak_engine_bytes"] = stats["peak_bytes"]
                         break
+                # A channel receipt has a single measured solve. Keep
+                # setup and high-water marks separate from its counters.
+                if "runs" in data and len(items) == 1:
+                    for field in ("construction_and_upload_s", "warmup_and_restore_s",
+                                  "warmup_compilation_s", "process_maxrss"):
+                        if field in data:
+                            row.setdefault(field, data[field])
+                    if "end_to_end_s" in data:
+                        row.setdefault("seconds", {}).setdefault("end_to_end", data["end_to_end_s"])
+                    peak = data.get("counters", {}).get("peak_bytes")
+                    if peak is not None:
+                        row.setdefault("peak_engine_bytes", peak)
                 yield row
 
 

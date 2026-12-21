@@ -303,3 +303,10 @@ and process CPU nanoseconds, and available device counters by kernel.
 Its extra waits affect scheduling. Use `runs[0].solve_timing` for
 whole-solver comparisons. `WARP_HANCOCK_MANNING=fp32_power` exercises
 the upstream mixed mode with the same strict field comparisons.
+
+The channel appears in `matched-methods.csv` with the grid and precision.
+`solve-times.json` includes rejected CFL trials alongside accepted steps.
+The TSV separates construction and upload, warm-up and state restoration,
+and synchronized solution time. Warm-up compilation is already included in
+the warm-up interval. End-to-end time runs from channel construction through
+the measured solve and excludes output comparison and diagnostic replay.

@@ -173,6 +173,12 @@ if $models; then
         verify_model groundwater_scale.py extension "$DARCYWARP_ROOT" 1000 1000 || failed=1
     fi
     "$WARP_TEST_PYTHON" -B "$root/native/tests/host_timing.py" "$WARP_RESULTS" > "$out/solve-times.json"
+    jq -e --arg id "$device" '
+        [.[] | select(.case | startswith("hancock-channel-"))] |
+        (map(.method) | sort) == (["Warp CPU","Rust CPU",$id] | sort) and
+        all(.[]; .validated and .interval == "solve" and .iterations > 0 and
+                .wall_s > 0 and .process_cpu_s >= 0 and .construction_and_upload_s >= 0)
+    ' "$out/solve-times.json" >/dev/null || { echo "Incomplete Hancock channel timings" >&2; exit 1; }
     jq -r -f "$root/native/tests/matched-methods.jq" "$out/solve-times.json" > "$out/matched-methods.csv"
     jq -r -f "$root/native/tests/solve-times.jq" "$out/solve-times.json" \
         | tee "$out/solve-times.tsv"

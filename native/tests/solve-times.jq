@@ -10,9 +10,9 @@
 ["allocations","dispatches","validation_dispatches","synchronizations",
  "paired_readbacks","h2d_bytes","d2h_bytes","d2d_bytes"] as $counts |
 ($fields + ($phases | map(. + "_s")) + ["layout_construction_s","layout_initialization_s"] +
-    ($counts | map("reported_" + .)),
+    ($counts | map("reported_" + .)) + ["warmup_and_restore_s", "warmup_compilation_s"],
  (.[] as $row |
     ($row.counters // $row.stats) as $stats |
     ($fields | map($row[.])) + ($phases | map($row.seconds[.])) +
     [$row.layout_setup.construction_s,$row.layout_setup.initialization_s] +
-    ($counts | map($stats[.])))) | @tsv
+    ($counts | map($stats[.])) + [$row.warmup_and_restore_s, $row.warmup_compilation_s])) | @tsv

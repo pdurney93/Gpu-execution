@@ -2855,3 +2855,27 @@ rose from 1,024,838,392 to 1,034,939,552. Rust allocations fell from
 276 to 132 and adjusted time from 7.13 to 6.72 s. Peak host RSS rose
 from 1,549,244 to 1,635,372 KiB. The benefit on Mesa is allocation and
 transfer volume only. Elapsed estimates were 14.41 and 15.51 s.
+
+### Include Hancock in the model comparison tables
+
+Add the original channel to the paired method table with its grid and
+precision. Report setup, warm-up, compilation, measured CPU service,
+estimated contention, rejected trials and workflow memory independently.
+Require a validated timing from all three backends in model acceptance.
+A warm-up compilation is part of warm-up time. The diagnostic replay
+remains outside the solve interval.
+
+Discarded a further integer and literal specialization. The million-cell
+Rust control increased from 6.72 to 7.03 s. Grouping compiled forward
+branches also gave inconsistent timings across sizes and increased code
+generation. Neither experiment changed the execution path.
+
+Clean engine e139210 passed the default, feature, isolated bridge and
+software Vulkan acceptance runs. At the four dev revisions listed under
+Starting point above, the inventory compiled and Vulkan type-checked
+1,220/1,388 definitions. Traces cover 337 dispatched kernels, 332 with
+shader evidence and 300 observed in passing model comparisons. Counts
+overlap. No ordered launches or failed comparisons were observed in
+this selection. The report check preserved every existing measurement
+and produced 475 intervals in 159 matched rows, including the channel.
+The two single-solve temporal reports now include their workflow RSS.

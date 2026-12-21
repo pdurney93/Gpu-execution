@@ -71,7 +71,8 @@ def run(device, label):
     fields.update(solver.get_cumulative_face_volumes())
     errors = {}
     run_info = dict(layout="dense", solve_timing=timing, duration_s=3., steps=stats["steps"],
-                    counters=counts, compilation_s=stats["compilation_seconds"],
+                    rejected=int(stats["rejected_cfl_trials"]), counters=counts,
+                    compilation_s=stats["compilation_seconds"],
                     graph_capture_s=stats["graph_capture_seconds"])
     report = dict(device=device, scenario=scenario, level="model", trace=trace,
                   scope="Three seconds of adaptive Hancock flow with reservoir inflow and an open outlet",
