@@ -9,7 +9,15 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
     let (ops, _) = code.as_chunks::<WORDS>();
     // Bound generated source and compiler work. Keep the ordinary
     // interpreter for tiny wrappers and unusually large kernels.
-    if !(64..=4 * QUANTUM as usize).contains(&ops.len()) || registers > 256 {
+    // Split regions bound the size of each individual Rust function.
+    // Allow longer low-register programs within the previous worst-case
+    // instruction x register budget. Source length remains bounded.
+    const WINDOW: usize = QUANTUM as usize;
+    const REGISTER_BUDGET: usize = 4 * WINDOW * 256;
+    if !(64..=8 * WINDOW).contains(&ops.len())
+        || registers > 256
+        || ops.len() * registers as usize > REGISTER_BUDGET
+    {
         return (String::new(), "");
     }
     let mut leaders = vec![false; ops.len() + 1];

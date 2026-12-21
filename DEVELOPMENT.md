@@ -3240,3 +3240,15 @@ builds. Seasonal used four backward Euler steps. Pumping accepted 20
 steps with 18 BDF2, a forcing restart, no rejections and maximum absolute
 independent water defect 4.43e-6 m³ or less. The million case used eight
 packed levels. Full software and physical Vulkan solves remain open.
+
+**Bounded large-program compilation.** Weight the existing per-program
+compiler ceiling by both register count and instruction length, with
+an absolute limit of eight quanta. Keep reduction packets and the
+runtime watchdog unchanged. In the 103,680-cell slope control all
+114 boundary_action launches moved from interpreted instructions to
+compiled Rust blocks. Time for this operation dropped from 2.90 to
+1.49 s. The full run was essentially unchanged at 23.53 / 23.04 s
+wall / CPU vs 23.30 / 22.65 s. Build took 214 vs 207 s. All fields and
+iteration counts matched. Retained for interpreter coverage. No
+end-to-end speedup established. The largest remaining cost was
+evaluate_sides (6.04 s).
