@@ -12,7 +12,9 @@ pub fn abs_i32(x: i32) -> i32 {
 
 #[inline]
 pub fn acos64(x: f64) -> f64 {
-    x.acos()
+    // Warp 1.17 native/builtin.h uses fmin(fmax(x, -1), 1), including
+    // fmax's numeric result for a single NaN. Rust clamp preserves NaN.
+    x.max(-1.0).min(1.0).acos()
 }
 #[inline]
 pub fn log64(x: f64) -> f64 {
@@ -55,9 +57,10 @@ mod expanded {
     #[cube]
     pub fn acos64(x: f64) -> f64 {
         let a = x.abs();
-        let mut result = x;
-        if a > 1.0f64 {
-            result = f64::NAN;
+        // Outside the domain, including NaN, match Warp CPU endpoints.
+        let mut result = 3.141592653589793f64;
+        if x > 1.0f64 {
+            result = 0.0f64;
         }
         if a <= 1.0f64 {
             let mut t = ((1.0f64 - a) / (1.0f64 + a)).sqrt();

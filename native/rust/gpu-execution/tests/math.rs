@@ -73,6 +73,8 @@ fn exercise(device: &Device) -> Result<()> {
         0.,
         1.,
         1.0001,
+        1. + f64::EPSILON,
+        f64::NEG_INFINITY,
         1. - f64::EPSILON / 2.,
         -1. + f64::EPSILON / 2.,
         f64::INFINITY,
@@ -89,7 +91,14 @@ fn exercise(device: &Device) -> Result<()> {
         &mut angles_out,
     )?;
     for (v, value) in angles_out.read()?.into_iter().zip(domain) {
-        let relative = compare(v, value.acos(), "acos", value, 0.);
+        let expected = if value.is_nan() || value < -1. {
+            std::f64::consts::PI
+        } else if value > 1. {
+            0.
+        } else {
+            value.acos()
+        };
+        let relative = compare(v, expected, "acos", value, 0.);
         assert!(relative <= 2e-15, "acos({value}) relative error {relative}");
     }
     let bases = [0.45f64, 0.1, 1.25, 0.12345, 1.00000003, -2., -3., -4., 0.];
