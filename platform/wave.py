@@ -63,6 +63,8 @@ def simulate(args):
         require(getattr(wp, "__implementation__", "").startswith("gpu-execution"),
                 "expected compiled gpu-execution extension")
     trace = not reference and args.trace_against is not None
+    require(not (trace and args.single_step), "inventory traces require original frame scheduling")
+    unit = "step" if args.single_step else "frame"
     module = load_example(args.source, trace=trace)
     args.output.mkdir()
     with wp.ScopedDevice(args.device) as device:
@@ -72,6 +74,9 @@ def simulate(args):
         arrays = (app.sim_grid0, app.sim_grid1, app.sim_verts)
         require(all(str(a.device) == args.device for a in arrays), "array on unexpected device")
         require(app.sim_substeps == 16, "unexpected frame definition")
+        if args.single_step:
+            # Change only the frequency of the mesh update. Preserve sim_dt.
+            app.sim_substeps = 1
         if trace:
             wp.start_kernel_trace(args.device)
         start = time.perf_counter()
@@ -81,15 +86,15 @@ def simulate(args):
             if frame in BOUNDS:
                 fields = (app.sim_grid0.numpy(), app.sim_grid1.numpy(), app.sim_verts.numpy())
                 validate_fields(fields)
-                with (args.output / f"frame-{frame}.f32").open("xb") as snapshot:
+                with (args.output / f"{unit}-{frame}.f32").open("xb") as snapshot:
                     for field in fields:
                         field.astype("<f4", copy=False).tofile(snapshot)
-                print(f"Frame {frame}, elapsed {time.perf_counter() - start:.4f} s")
+                print(f"{unit} {frame}, elapsed {time.perf_counter() - start:.4f} s")
         if trace:
             records = wp.stop_kernel_trace()
         if not reference:
             launches = wp.launch_count()
-            require(launches == max(BOUNDS) * 33, f"unexpected launch count {launches}")
+            require(launches == max(BOUNDS) * (2 * app.sim_substeps + 1), f"unexpected launch count {launches}")
             print("Execution modes", module.wave_displace.execution_mode,
                   module.wave_solve.execution_mode, module.grid_update.execution_mode)
             print("Device statistics", wp.device_stats())
@@ -117,8 +122,8 @@ def simulate(args):
         check_results(results)
 
 
-def read_snapshot(directory, frame):
-    path = directory / f"frame-{frame}.f32"
+def read_snapshot(directory, frame, unit):
+    path = directory / f"{unit}-{frame}.f32"
     require(path.stat().st_size == 5 * POINTS * 4, "incomplete or extra field data")
     raw = np.fromfile(path, dtype="<f4").astype(np.float32, copy=False)
     fields = raw[:POINTS], raw[POINTS:2 * POINTS], raw[2 * POINTS:].reshape(POINTS, 3)
@@ -126,18 +131,18 @@ def read_snapshot(directory, frame):
     return fields
 
 
-def compare_fields(reference_dir, candidate_dir):
+def compare_fields(reference_dir, candidate_dir, unit="frame"):
     results = []
     for frame, (abs_limit, rms_limit) in BOUNDS.items():
-        reference = read_snapshot(reference_dir, frame)
-        candidate = read_snapshot(candidate_dir, frame)
+        reference = read_snapshot(reference_dir, frame, unit)
+        candidate = read_snapshot(candidate_dir, frame, unit)
         for name, ref, actual in zip(("grid0", "grid1", "vertices"), reference, candidate, strict=True):
             diff = actual.astype(np.float64) - ref
             max_abs = float(np.max(np.abs(diff)))
             rms = float(np.sqrt(np.mean(diff ** 2)))
             rel_l2 = float(np.linalg.norm(diff) / np.linalg.norm(ref.astype(np.float64)))
             passed = max_abs <= abs_limit and rms <= rms_limit
-            result = dict(frame=frame, field=name, max_abs=max_abs, rms=rms,
+            result = dict(frame=frame, unit=unit, field=name, max_abs=max_abs, rms=rms,
                           rel_l2=rel_l2, minimum=float(actual.min()),
                           maximum=float(actual.max()), passed=passed)
             print(json.dumps(result))
@@ -151,7 +156,8 @@ def check_results(results):
 
 
 def compare(args):
-    check_results(compare_fields(args.reference, args.candidate))
+    unit = "step" if args.single_step else "frame"
+    check_results(compare_fields(args.reference, args.candidate, unit))
 
 
 def main():
@@ -159,6 +165,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("reference", "translated"):
         run = commands.add_parser(name)
+        run.add_argument("--single-step", action="store_true",
+                         help="update the mesh after each integration step")
         run.add_argument("source", type=Path)
         run.add_argument("output", type=Path)
         run.set_defaults(handler=simulate, device="cpu")
@@ -167,6 +175,7 @@ def main():
             run.add_argument("--trace-against", type=Path, metavar="REFERENCE",
                              help="record sequence evidence against trusted Warp CPU snapshots")
     comparison = commands.add_parser("compare")
+    comparison.add_argument("--single-step", action="store_true")
     comparison.add_argument("reference", type=Path)
     comparison.add_argument("candidate", type=Path)
     comparison.set_defaults(handler=compare)

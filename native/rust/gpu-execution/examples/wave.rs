@@ -71,7 +71,13 @@ fn update(i: usize, heights: &[f32], #[vectors(3)] vertices: &mut [f32]) {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let mut args = env::args().skip(1);
+    let mut args = env::args().skip(1).peekable();
+    let (substeps, unit) = if args.peek().map(String::as_str) == Some("--single-step") {
+        args.next();
+        (1, "step")
+    } else {
+        (SUBSTEPS, "frame")
+    };
     let target = args.next().unwrap_or("cpu".into());
     let device = Device::open(target.parse()?)?;
     let output = args.next();
@@ -103,7 +109,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut frame = 0;
     for checkpoint in frames {
         while frame < checkpoint {
-            for _ in 0..SUBSTEPS {
+            for _ in 0..substeps {
                 let cx = WIDTH as f64 / 2.0 + time.sin() * WIDTH as f64 / 3.0;
                 let cy = HEIGHT as f64 / 2.0 + time.cos() * HEIGHT as f64 / 3.0;
                 displace(
@@ -140,7 +146,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let old = grid1.read()?;
         let xyz = mesh.read()?;
         let mut snapshot = if let Some(dir) = &output {
-            let path = std::path::Path::new(dir).join(format!("frame-{frame}.f32"));
+            let path = std::path::Path::new(dir).join(format!("{unit}-{frame}.f32"));
             Some(BufWriter::new(File::create_new(path)?))
         } else {
             None
@@ -170,7 +176,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err("missing displacement".into());
         }
         println!(
-            "{} frame {frame}, time {time:.6}, sum(h²) {norm:.9}, {} launches, {:?}",
+            "{} {unit} {frame}, time {time:.6}, sum(h²) {norm:.9}, {} launches, {:?}",
             device.adapter(),
             device.launches(),
             device.stats()

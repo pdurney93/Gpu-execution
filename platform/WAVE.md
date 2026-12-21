@@ -99,3 +99,29 @@ To generate versioned validation evidence on a clean checkout, see
 Warp git source tree and add `--trace-against "$work/reference"` to the
 translated command. The fresh output directory will include
 `comparison.json` for `platform/warp_core.py --evidence`.
+
+## Individual integration timesteps
+
+The default example produces one mesh every 16 timesteps. To check
+exactly 1, 100 and 300 integration timesteps separately, set
+`--single-step` in each driver. This supplementary host configuration
+sets `app.sim_substeps = 1` after construction, keeping the original
+`sim_dt` of 1/960 second. It changes mesh update frequency only. These
+snapshots use the `step-` prefix and cannot be submitted as default
+frame validation traces.
+
+```sh
+"$ref" -B platform/wave.py reference --single-step "$source_file" "$work/steps"
+for device in cpu vulkan-software; do
+    mkdir "$work/rust-$device"
+    cargo run --locked -p gpu-execution --example wave --features vulkan -- --single-step "$device" "$work/rust-$device" 1 100 300
+    PYTHONPATH="$work/vk-ext" "$py" -B platform/wave.py translated --single-step "$source_file" "$work/python-$device" "$device"
+    for route in rust python; do
+        "$py" platform/wave.py compare --single-step "$work/steps" "$work/$route-$device"
+    done
+done
+```
+
+At each timestep above all four candidates matched all Warp CPU
+reference bytes. The longer default run retains the original frame
+schedule through integration timestep 4,800.
