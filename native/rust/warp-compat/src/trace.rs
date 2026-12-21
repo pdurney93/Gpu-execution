@@ -18,6 +18,7 @@ struct Record {
     single_worker_launches: usize,
     cpu_blocks: bool,
     compiled: Option<CompiledPath>,
+    retry: Option<gpu_execution::checked::DeviceRetry>,
     elapsed: Duration,
 }
 struct Trace {
@@ -41,6 +42,7 @@ pub(super) fn active() -> bool {
 // pipelining, so these samples belong in a separate diagnostic run.
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
     gpu_execution::checked::take_compiled_path();
+    gpu_execution::checked::take_device_retry();
     TRACE.with_borrow(|saved| {
         let trace = saved.as_ref()?;
         if trace.timing && trace.target == contract.target && !dims.contains(&0) {
@@ -65,6 +67,7 @@ pub(super) fn record(
     };
     if trace.target == contract.target && !dims.contains(&0) {
         let compiled = gpu_execution::checked::take_compiled_path();
+        let retry = gpu_execution::checked::take_device_retry();
         let single = usize::from(
             dims.iter().all(|&n| n == 1)
                 && !matches!(
@@ -77,6 +80,7 @@ pub(super) fn record(
             if item.id == id
                 && item.module == module
                 && item.compiled == compiled
+                && item.retry == retry
                 && item.name == key
                 && item.specialization == specialization
                 && item.source == contract.source_path
@@ -97,6 +101,7 @@ pub(super) fn record(
                 single_worker_launches: single,
                 cpu_blocks,
                 compiled,
+                retry,
                 elapsed: elapsed.unwrap_or_default(),
                 source: contract.source_path.clone(),
                 precision,
@@ -187,6 +192,10 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         let mode = super::execution_mode(item.id);
         if let Some(CompiledPath::Queue(width) | CompiledPath::DirectQueue(width)) = item.compiled {
             row.set_item("queue_workers", width)?;
+        }
+        if let Some(retry) = item.retry {
+            row.set_item("retry_from", retry.schedule)?;
+            row.set_item("retry_reason", retry.reason)?;
         }
         let path = match (mode, device.target()) {
             ("checked_parallel", _)

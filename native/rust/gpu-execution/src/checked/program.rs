@@ -15,7 +15,7 @@ pub struct Program<'a> {
     pub(super) constants: &'a [f64],
     pub(super) cpu: Option<super::cpu::Kernel>,
     grid_stride: bool,
-    pub(super) structured_shader: Option<bool>,
+    pub(super) structured_shader: StructuredPolicy,
     pub(super) settings: Option<super::grid::Settings>,
     verified: OnceLock<Verification>,
 }
@@ -31,6 +31,49 @@ pub(super) struct Verification {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) structured: Option<super::shader::Structured>,
 }
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(any(feature = "vulkan", feature = "cuda", feature = "rocm")),
+    allow(dead_code)
+)]
+pub(super) enum StructuredPolicy {
+    Environment,
+    Tuned,
+    Fixed(super::ShaderBudget),
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+fn structured_setting_error(_: String) -> String {
+    "GPU_EXECUTION_STRUCTURED_SHADER must be 0, 1, large or auto".into()
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+impl StructuredPolicy {
+    pub(super) fn resolve(self, device: &Device, n: usize) -> Result<super::ShaderBudget> {
+        use super::ShaderBudget;
+        const KEY: &str = "GPU_EXECUTION_STRUCTURED_SHADER";
+        match self {
+            Self::Fixed(value) => return Ok(value),
+            Self::Tuned => {}
+            Self::Environment => match std::env::var(KEY).as_deref() {
+                Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
+                Ok("auto") => {}
+                Ok(value) => {
+                    return ShaderBudget::parse(KEY, value).map_err(structured_setting_error)
+                }
+                Err(_) => return Err("invalid GPU_EXECUTION_STRUCTURED_SHADER".into()),
+            },
+        }
+        #[cfg(feature = "vulkan")]
+        if device.tuned_gather(n, false) {
+            return Ok(ShaderBudget::Compact);
+        }
+        #[cfg(not(feature = "vulkan"))]
+        let _ = (device, n);
+        Ok(ShaderBudget::Disabled)
+    }
+}
+
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
         Self {
@@ -40,7 +83,7 @@ impl<'a> Program<'a> {
             constants,
             cpu: None,
             grid_stride: false,
-            structured_shader: None,
+            structured_shader: StructuredPolicy::Environment,
             settings: None,
             verified: OnceLock::new(),
         }
@@ -65,10 +108,26 @@ impl<'a> Program<'a> {
     }
     /// Override direct expansion of small verified loops. The dispatcher
     /// still checks eligibility, ownership, bounds and completion.
-    pub const fn with_structured_shader(mut self, enabled: bool) -> Self {
-        self.structured_shader = Some(enabled);
+    pub const fn with_structured_shader(self, enabled: bool) -> Self {
+        self.with_structured_shader_budget(if enabled {
+            super::ShaderBudget::Compact
+        } else {
+            super::ShaderBudget::Disabled
+        })
+    }
+    /// Large nested shaders require explicit opt-in. A small program
+    /// always keeps the compact instruction budget.
+    pub const fn with_structured_shader_budget(mut self, budget: super::ShaderBudget) -> Self {
+        self.structured_shader = StructuredPolicy::Fixed(budget);
         self
     }
+    /// Use only persisted, validated compact gather choices for
+    /// this launch size. Missing entries keep the original schedule.
+    pub const fn with_tuned_structured_shader(mut self) -> Self {
+        self.structured_shader = StructuredPolicy::Tuned;
+        self
+    }
+
     /// Override the environment for this program. A width of one keeps
     /// the original schedule. Larger widths and direct compilation are
     /// requests subject to verification and transactional retry.

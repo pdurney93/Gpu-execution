@@ -4,11 +4,25 @@ pub(super) use execution_ir::Grid;
 /// Direct shader expansion can cost more than a short solve. Use
 /// large shaders only when repeated launches can amortize compilation.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub enum QueueShader {
+pub enum ShaderBudget {
     #[default]
     Disabled,
     Compact,
     Large,
+}
+
+// Preserve the original queue API.
+pub use ShaderBudget as QueueShader;
+
+impl ShaderBudget {
+    pub(super) fn parse(key: &str, value: &str) -> super::Result<Self> {
+        match value {
+            "0" => Ok(Self::Disabled),
+            "1" => Ok(Self::Compact),
+            "large" => Ok(Self::Large),
+            _ => Err(format!("{key} must be 0, 1 or large")),
+        }
+    }
 }
 
 // The queue length lives in device storage. Expand a bounded number
@@ -17,6 +31,10 @@ pub enum QueueShader {
 #[derive(Clone, Copy)]
 pub(super) struct Settings {
     pub width: usize,
+    #[cfg_attr(
+        not(any(feature = "vulkan", feature = "cuda", feature = "rocm")),
+        allow(dead_code)
+    )]
     pub compile: QueueShader,
     #[cfg(any(feature = "vulkan", feature = "rocm", feature = "cuda"))]
     pub lanes: Option<u32>,
@@ -92,12 +110,15 @@ impl Settings {
                 .get(),
             _ => return Err("invalid GPU_EXECUTION_QUEUE_WIDTH".into()),
         };
-        let compile = match std::env::var("GPU_EXECUTION_QUEUE_SHADER").as_deref() {
-            Err(std::env::VarError::NotPresent) if width == 0 => QueueShader::Compact,
-            Err(std::env::VarError::NotPresent) | Ok("0") => QueueShader::Disabled,
-            Ok("1") => QueueShader::Compact,
-            Ok("large") => QueueShader::Large,
-            _ => return Err("GPU_EXECUTION_QUEUE_SHADER must be 0, 1 or large".into()),
+        let default = if width == 0 {
+            QueueShader::Compact
+        } else {
+            QueueShader::Disabled
+        };
+        let compile = match std::env::var("GPU_EXECUTION_QUEUE_SHADER") {
+            Err(std::env::VarError::NotPresent) => default,
+            Ok(value) => ShaderBudget::parse("GPU_EXECUTION_QUEUE_SHADER", &value)?,
+            _ => return Err("invalid GPU_EXECUTION_QUEUE_SHADER".into()),
         };
         if width == 0 {
             // Automatic selection never opts into large shader expansion.

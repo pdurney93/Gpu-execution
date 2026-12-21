@@ -32,6 +32,7 @@ gpu-execution tune --device vulkan:0 --family stencil2d --precision f64 --size l
 gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
 gpu-execution tune --device vulkan:0 --family readback
 gpu-execution tune --device vulkan:0 --family checked --precision f64
+gpu-execution tune --device vulkan:0 --family structured_gather --size medium
 gpu-execution tune --device vulkan:0 --family compiled_queue --size medium
 gpu-execution tune --device vulkan:0 --family work_queue --size medium
 gpu-execution tune --device vulkan:0 --reset
@@ -76,6 +77,20 @@ device handle is rejected before staging because checked completion
 requires a direct launch. The Python tuning interface accepts
 `family="checked"` with `precision="f64"` for the evaluator, including
 programs that convert narrower input storage.
+
+The FP64 `structured_gather` family compares the checked evaluator
+against compiled nested loops with linear workgroups. Each row reads
+two indirect triples and applies dynamically indexed weights. All
+results must agree bit for bit with an independent Rust loop. Trials
+include packing, staging and the status check. The generic path wins
+ties. Use `GPU_EXECUTION_STRUCTURED_SHADER=auto` or
+`Program::with_tuned_structured_shader()` to use a winning profile
+on eligible compact loops. The key uses the flattened launch size.
+No matching entry, disabled tuning or a fixed workgroup override keeps
+the original evaluator. Explicit `0`, `1` and `large` select the
+compiler budget independently of profile selection. Larger shaders
+are excluded from automatic selection. Confirm the committed path in
+the application trace (`compiled_device_structured`).
 
 Two FP64 work-list families jointly calibrate physical workgroup size
 and parallel workers per direction. `compiled_queue` uses the compact

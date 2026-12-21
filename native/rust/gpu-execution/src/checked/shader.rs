@@ -248,6 +248,100 @@ fn contribute(
     -result
 }
 
+// Only verified atomic-only bindings can reach this path. Their
+// words live in a private part of the tag buffer until the final
+// status check. Return a negative status on conversion or wrap.
+#[cube]
+fn integer_update(
+    tags: &mut [Atomic<i32>],
+    offset: usize,
+    r: &mut Array<f64>,
+    #[comptime] op: u32,
+    #[comptime] d: usize,
+) -> i32 {
+    let mut error = 0i32;
+    if comptime!(op == I_FETCH_INC) {
+        let prior = tags[offset].fetch_add(1i32);
+        if prior == i32::MAX {
+            error = -6i32;
+        } else {
+            r[d] = prior as f64;
+        }
+    } else {
+        let value = r[d];
+        if value >= -2147483648.0f64 && value < 2147483648.0f64 && value == value.floor() {
+            if comptime!(op == I_ATOMIC_OR) {
+                tags[offset].fetch_or(value as i32);
+            } else if comptime!(op == I_ATOMIC_MAX) {
+                tags[offset].fetch_max(value as i32);
+            } else {
+                let prior = tags[offset].fetch_add(value as i32);
+                let sum = prior as f64 + value;
+                if sum < -2147483648.0f64 || sum >= 2147483648.0f64 {
+                    error = -6i32;
+                }
+            }
+        } else {
+            error = -6i32;
+        }
+    }
+    error
+}
+
+// Match checked integer conversion even for bit 31. Unsigned words
+// are exactly representable in the FP64 bank. Guard shifts before
+// emitting a native operation with a dynamic count.
+#[cube]
+fn unsigned_word(r: &mut Array<f64>, #[comptime] inst: Inst) -> i32 {
+    let op = comptime!(inst[0]);
+    let d = comptime!(inst[1] as usize);
+    let x = r[comptime!(inst[2] as usize)];
+    let mut value = 0.0f64;
+    let mut error = 0i32;
+    if comptime!(op == U_CAST) {
+        if x >= -2147483648.0f64 && x < 2147483648.0f64 && x == x.floor() {
+            value = x;
+            if x < 0.0f64 {
+                value += 4294967296.0f64;
+            }
+        } else {
+            error = -6i32;
+        }
+    } else if x >= 0.0f64 && x < 4294967296.0f64 && x == x.floor() {
+        if comptime!(op == U_TO_INT) {
+            value = x;
+            if x >= 2147483648.0f64 {
+                value -= 4294967296.0f64;
+            }
+        } else {
+            let y = r[comptime!(inst[3] as usize)];
+            if y >= 0.0f64 && y < 4294967296.0f64 && y == y.floor() {
+                let left = x as u32;
+                let right = y as u32;
+                if comptime!(op == U_AND) {
+                    value = (left & right) as f64;
+                } else if comptime!(op == U_OR) {
+                    value = (left | right) as f64;
+                } else if comptime!(op == U_XOR) {
+                    value = (left ^ right) as f64;
+                } else if right >= 32u32 {
+                    error = -6i32;
+                } else if comptime!(op == U_SHL) {
+                    value = (left << right) as f64;
+                } else {
+                    value = (left >> right) as f64;
+                }
+            } else {
+                error = -6i32;
+            }
+        }
+    } else {
+        error = -6i32;
+    }
+    r[d] = value;
+    error
+}
+
 // A compile-time instruction selects one branch during expansion.
 // The only dynamic branches left are the original conditions and
 // validation guards. The owner can never refer to a reserved tag.
@@ -303,7 +397,18 @@ fn block(
             } else {
                 target = -2i32;
             }
-        } else if comptime!(op == LOAD || op == STORE) {
+        } else if comptime!(op >= U_CAST && op <= U_SHR) {
+            if target == 0i32 {
+                target = unsigned_word(r, comptime!(ops[i]));
+            }
+        } else if comptime!(
+            op == LOAD
+                || op == STORE
+                || op == I_FETCH_INC
+                || op == I_ATOMIC_ADD
+                || op == I_ATOMIC_OR
+                || op == I_ATOMIC_MAX
+        ) {
             let index = r[b];
             let base = comptime!(a * 8);
             // A failed ownership claim may have changed a tag. This worker
@@ -330,11 +435,13 @@ fn block(
                             target = -error;
                         }
                     }
-                } else {
+                } else if comptime!(op == STORE) {
                     let error = checked_store(tags, pos, owner, bind[base + 7usize], r[d], staged);
                     if error != 0i32 {
                         target = -error;
                     }
+                } else {
+                    target = integer_update(tags, pos, r, op, d);
                 }
             } else {
                 target = -2i32;
@@ -365,11 +472,15 @@ fn block(
             let y = r[comptime!(if op < ADD { 0 } else { b })];
             if comptime!(op == MOV) {
                 r[d] = x;
-            } else if comptime!(op == BYTE || op == INT) {
+            } else if comptime!(op == BYTE || op == INT || op == SHORT || op == USHORT) {
                 if x >= -2147483648.0f64 && x < 2147483648.0f64 {
                     let bits = x as i32;
                     if comptime!(op == BYTE) {
                         r[d] = (bits & 255i32) as f64;
+                    } else if comptime!(op == USHORT) {
+                        r[d] = (bits & 65535i32) as f64;
+                    } else if comptime!(op == SHORT) {
+                        r[d] = (((bits & 65535i32) ^ 32768i32) - 32768i32) as f64;
                     } else {
                         r[d] = bits as f64;
                     }
@@ -426,6 +537,18 @@ fn block(
                     let right = y as i32;
                     if comptime!(op == I_AND) {
                         r[d] = (left & right) as f64;
+                    } else if comptime!(op == I_OR) {
+                        r[d] = (left | right) as f64;
+                    } else if comptime!(op == I_XOR) {
+                        r[d] = (left ^ right) as f64;
+                    } else if comptime!(op == I_SHL || op == I_SHR) {
+                        if right < 0i32 || right >= 32i32 {
+                            target = -6i32;
+                        } else if comptime!(op == I_SHL) {
+                            r[d] = (left << right) as f64;
+                        } else {
+                            r[d] = (left >> right) as f64;
+                        }
                     } else if right == 0i32 || (left == i32::MIN && right == -1i32) {
                         target = -6i32;
                     } else if comptime!(op == I_DIV) {

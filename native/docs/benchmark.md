@@ -509,8 +509,18 @@ keep their existing routes. A successful trial records
 `compiled_device_structured`. If a worker needs more than one
 instruction quantum, or a check fails, the engine discards staged
 changes and retries the checked schedule on the same device.
+Traces retain `retry_from` and `retry_reason` for discarded attempts.
 Device errors propagate. Compare complete warmed solves with the
 option off and on before choosing a setting for physical hardware.
+
+With `GPU_EXECUTION_STRUCTURED_SHADER=auto`, only a winning compact
+`structured_gather` profile can request this route. Explicit `large`
+or `Program::with_structured_shader_budget(ShaderBudget::Large)` also
+allows programs up to 2,560 instructions, 96 registers, eight loops
+and 320 boundaries. Only these larger shaders use the extended
+eight-quantum execution budget. Compile time can dominate short runs.
+Integer masks, shifts and reservation counters use the same checked
+arithmetic and staged storage as the compact path.
 
 ### Production hardware qualification
 
@@ -523,8 +533,9 @@ native/tests/accept-vulkan.sh vulkan:0 --calibrate --production
 ```
 
 This first verifies the adapter and native tests. Combining release
-calibration with production requests automatic work-list widths unless
-overridden. Check `profile.json` for the queue families. Missing entries
+calibration with production requests automatic work-list widths and
+compact gather selection unless overridden. Check `profile.json` for
+the queue and structured gather families. Missing entries
 preserve the original schedule. The suite then runs the
 personal V-FCG control, four packed RichardsWarp controls, FP64
 Hancock regimes and all five channel schedules on 400×250 and

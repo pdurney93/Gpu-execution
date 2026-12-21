@@ -18,6 +18,7 @@ struct Section {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::checked) struct Structured {
     slots: usize,
+    large: bool,
     sections: Vec<Section>,
     finish: i32,
 }
@@ -28,8 +29,8 @@ impl Structured {
     pub(in crate::checked) fn new(code: &[u32], slots: u32) -> Option<Self> {
         let (ops, tail) = code.as_chunks::<WORDS>();
         if !tail.is_empty()
-            || slots > 48
-            || !(32..=320).contains(&ops.len())
+            || slots > 96
+            || !(32..=2560).contains(&ops.len())
             || ops.last()?[0] != END
         {
             return None;
@@ -39,16 +40,58 @@ impl Structured {
         let mut loops = Vec::new();
         for (pc, &[op, d, ..]) in ops[..finish].iter().enumerate() {
             match op {
-                TID | LITERAL | MOV | SIZE | BOUNDS | LOAD | STORE | NEG | ABS | SQRT | FINITE
-                | NOT | ADD | SUB | MUL | DIV | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
-                | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | BYTE | INT | FLOAT | LANE_GET => {}
+                TID
+                | LITERAL
+                | MOV
+                | SIZE
+                | BOUNDS
+                | LOAD
+                | STORE
+                | NEG
+                | ABS
+                | SQRT
+                | FINITE
+                | NOT
+                | ADD
+                | SUB
+                | MUL
+                | DIV
+                | MIN
+                | MAX
+                | EQ
+                | NE
+                | LT
+                | LE
+                | GT
+                | GE
+                | I_ADD
+                | I_SUB
+                | I_MUL
+                | I_DIV
+                | I_MOD
+                | I_AND
+                | I_OR
+                | I_XOR
+                | I_SHL
+                | I_SHR
+                | BYTE
+                | INT
+                | SHORT
+                | USHORT
+                | FLOAT
+                | LANE_GET
+                | U_CAST..=U_SHR
+                | I_ATOMIC_OR
+                | I_ATOMIC_ADD
+                | I_ATOMIC_MAX
+                | I_FETCH_INC => {}
                 BRANCH_ZERO | JUMP => {
                     let dest = d as usize;
                     if dest > finish || dest == pc {
                         return None;
                     }
                     if dest < pc {
-                        if op != JUMP || loops.len() >= 4 {
+                        if op != JUMP || loops.len() >= 8 {
                             return None;
                         }
                         loops.push((dest, pc));
@@ -59,7 +102,7 @@ impl Structured {
                 _ => return None,
             }
         }
-        if loops.is_empty() || starts.len() > 40 {
+        if loops.is_empty() || starts.len() > 320 {
             return None;
         }
         for &(head, last) in &loops {
@@ -73,6 +116,7 @@ impl Structured {
                 }
             }
         }
+        let large = slots > 48 || ops.len() > 320 || loops.len() > 4 || starts.len() > 40;
         let starts: Vec<_> = starts.into_iter().collect();
         let mut sections = Vec::new();
         for pair in starts.windows(2) {
@@ -106,11 +150,20 @@ impl Structured {
         }
         Some(Self {
             slots: slots as usize,
+            large,
             sections,
             finish: (finish + 1) as i32,
         })
     }
 
+    pub(in crate::checked) fn enabled(&self, mode: crate::checked::ShaderBudget) -> bool {
+        use crate::checked::ShaderBudget;
+        match mode {
+            ShaderBudget::Disabled => false,
+            ShaderBudget::Compact => !self.large,
+            ShaderBudget::Large => true,
+        }
+    }
     pub(in crate::checked) fn run(
         &self,
         device: &Device,
@@ -131,7 +184,7 @@ impl Structured {
             &[n],
             Kernel {
                 id: 0,
-                family: Family::Irregular,
+                family: Family::StructuredGather,
                 precision: Precision::F64,
                 multiple: false,
                 tiled: false,
@@ -246,7 +299,13 @@ fn execute(
             r[i] = 0.0f64;
         }
         let mut fuel = Array::<u32>::new(1usize);
-        fuel[0usize] = execution_ir::QUANTUM;
+        // The large route can contain several nested sweeps. Bound
+        // even this opt-in trial well below the scheduler watchdog.
+        fuel[0usize] = comptime!(if plan.large {
+            8 * execution_ir::QUANTUM
+        } else {
+            execution_ir::QUANTUM
+        });
         let result = region(
             &mut r,
             &mut fuel,
@@ -350,6 +409,14 @@ mod tests {
                 ],
             );
             let path = take_compiled_path();
+            let retry = crate::checked::take_device_retry();
+            if passes == 200 {
+                let retry = retry.expect("budget must discard the trial");
+                assert_eq!(retry.schedule, "structured_shader");
+                assert_eq!(retry.reason, "instruction budget");
+            } else if !invalid {
+                assert!(retry.is_none());
+            }
             if invalid {
                 assert!(result.is_err());
                 assert_eq!(out.read()?, [-1.; 19]);
@@ -370,6 +437,112 @@ mod tests {
                 path,
                 (passes == 3).then_some(CompiledPath::DeviceStructured)
             );
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn reservations_masks_and_late_integer_failure() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+        assert_ne!(target, crate::Target::Cpu);
+        let device = Device::open(target)?;
+        // Reserve one list slot and update a packed mask twice. Include
+        // bit 31, a partial final word, signed casts and a late bad shift.
+        const CODE: [[u32; WORDS]; 33] = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LITERAL, 2, 1, 0],
+            [LITERAL, 3, 2, 0],
+            [LITERAL, 4, 3, 0],
+            [I_DIV, 5, 0, 3],
+            [I_MOD, 6, 0, 3],
+            [LOAD, 7, 0, 0],
+            [MOV, 8, 1, 0],
+            [U_CAST, 9, 2, 0],
+            [I_FETCH_INC, 10, 1, 1],
+            [BOUNDS, 10, 2, 0],
+            [STORE, 0, 2, 10],
+            [LT, 11, 8, 4],
+            [BRANCH_ZERO, 27, 11, 0],
+            [U_CAST, 12, 7, 0],
+            [U_SHL, 13, 9, 12],
+            [U_TO_INT, 14, 13, 0],
+            [I_ATOMIC_OR, 14, 3, 5],
+            [I_ATOMIC_ADD, 2, 4, 1],
+            [I_ATOMIC_MAX, 0, 5, 1],
+            [I_SHL, 15, 2, 6],
+            [I_XOR, 16, 15, 14],
+            [USHORT, 17, 15, 0],
+            [SHORT, 18, 17, 0],
+            [I_ADD, 8, 8, 2],
+            [JUMP, 13, 0, 0],
+            [U_CAST, 19, 14, 0],
+            [U_SHR, 20, 19, 12],
+            [I_OR, 21, 16, 18],
+            [I_ADD, 22, 21, 20],
+            [STORE, 22, 6, 0],
+            [END, 0, 0, 0],
+        ];
+        let code = CODE.as_flattened();
+        let policy = Structured::new(code, 52).unwrap();
+        assert!(!policy.enabled(ShaderBudget::Compact));
+        assert!(policy.enabled(ShaderBudget::Large));
+        let program = Program::new(52, code, &[0., 1., 32., 2.])
+            .with_structured_shader_budget(ShaderBudget::Large);
+        let expected: Vec<i32> = (0..35).collect();
+        for (start, last) in [(0, 2), (0, 32), (i32::MAX, 2), (1, 2)] {
+            let mut shifts = Vec::new();
+            let mut signed = Vec::new();
+            for &index in &expected {
+                shifts.push(index % 32);
+                signed.push((1i32 << (index % 32)) as i16 as i32 + 1);
+            }
+            shifts[34] = last;
+            let input = device.upload(&shifts)?;
+            let mut count = device.upload(&[start])?;
+            let mut records = device.upload(&[-1i32; 35])?;
+            let mut bits = device.upload(&[0u32, 8])?;
+            let mut total = device.upload(&[3i32])?;
+            let mut peak = device.upload(&[-1i32])?;
+            let mut output = device.upload(&[-2i32; 35])?;
+            take_compiled_path();
+            let result = program.execute(
+                &device,
+                35,
+                &mut [
+                    Binding::Input(&input, 1, 1),
+                    Binding::Atomic(&mut count, 1),
+                    Binding::Update(&mut records, 1, 1),
+                    Binding::AtomicBits(&mut bits, 1),
+                    Binding::Atomic(&mut total, 1),
+                    Binding::Atomic(&mut peak, 1),
+                    Binding::Update(&mut output, 1, 1),
+                ],
+            );
+            let path = take_compiled_path();
+            if start == 0 && last == 2 {
+                result?;
+                assert_eq!(path, Some(CompiledPath::DeviceStructured));
+                let mut list = records.read()?;
+                list.sort_unstable();
+                assert_eq!(list, expected);
+                assert_eq!(output.read()?, signed);
+                assert_eq!(count.read()?, [35]);
+                assert_eq!(bits.read()?, [u32::MAX, 15]);
+                assert_eq!(total.read()?, [73]);
+                assert_eq!(peak.read()?, [34]);
+            } else {
+                assert!(result.is_err());
+                assert_eq!(path, None);
+                assert_eq!(count.read()?, [start]);
+                assert_eq!(records.read()?, [-1; 35]);
+                assert_eq!(bits.read()?, [0, 8]);
+                assert_eq!(total.read()?, [3]);
+                assert_eq!(peak.read()?, [-1]);
+                assert_eq!(output.read()?, [-2; 35]);
+            }
         }
         Ok(())
     }

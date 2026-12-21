@@ -56,6 +56,7 @@ impl Options {
                 Graph,
                 Readback,
                 Checked,
+                StructuredGather,
                 CompiledQueue,
                 WorkQueue,
                 Iterative,
@@ -70,13 +71,17 @@ impl Options {
             ] {
                 // Checked dispatches are bounded worker windows, even
                 // for a larger logical launch.
-                if matches!(family, Checked | CompiledQueue | WorkQueue) && scale == 3 {
+                if matches!(
+                    family,
+                    Checked | StructuredGather | CompiledQueue | WorkQueue
+                ) && scale == 3
+                {
                     continue;
                 }
-                // A single original worker processing a million records
-                // can exceed the ordinary budget even before confirmation.
+                // Large interpreted baselines can exceed the ordinary
+                // budget even before confirmation. Keep explicit requests.
                 if scale == 2
-                    && matches!(family, CompiledQueue | WorkQueue)
+                    && matches!(family, StructuredGather | CompiledQueue | WorkQueue)
                     && self.family.is_none()
                     && !self.exhaustive
                 {
@@ -113,6 +118,7 @@ impl Options {
                             | Graph
                             | Readback
                             | Checked
+                            | StructuredGather
                             | CompiledQueue
                             | WorkQueue
                     )
@@ -131,8 +137,10 @@ impl Options {
                     if !hardware.fp64 && matches!(precision, Precision::F64 | Precision::Mixed) {
                         continue;
                     }
-                    if matches!(family, Checked | CompiledQueue | WorkQueue)
-                        && precision != Precision::F64
+                    if matches!(
+                        family,
+                        Checked | StructuredGather | CompiledQueue | WorkQueue
+                    ) && precision != Precision::F64
                     {
                         continue;
                     }
@@ -245,7 +253,11 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     if min == max && min != 0 && min < 64 {
         set.push(Strategy::linear(min, 1));
     }
-    if !matches!(key.family, Family::Atomic | Family::Checked) && key.size != Size::Tiny {
+    if !matches!(
+        key.family,
+        Family::Atomic | Family::Checked | Family::StructuredGather
+    ) && key.size != Size::Tiny
+    {
         set.push(Strategy::linear(128, 2));
         if exhaustive {
             set.extend([Strategy::linear(64, 4), Strategy::linear(256, 2)]);
@@ -279,7 +291,11 @@ fn repeats(case: Case) -> usize {
     }
     if matches!(
         case.key.family,
-        Family::Atomic | Family::Graph | Family::CompiledQueue | Family::WorkQueue
+        Family::Atomic
+            | Family::Graph
+            | Family::StructuredGather
+            | Family::CompiledQueue
+            | Family::WorkQueue
     ) {
         return 1;
     }

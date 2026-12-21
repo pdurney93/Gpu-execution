@@ -3882,3 +3882,31 @@ maximum independent water discrepancy 8.882e-16 m³ and cumulative
 coupled defect −2.960e-16 m³. CPU-only upstream device selection,
 six groundwater cells, no interval rejections. This is a workflow
 correctness control. Its wall time includes setup, checks and file I/O.
+
+### Measured nested gather selection
+
+The release production runner now opts into compact gather profiles
+with --calibrate. Ordinary execution still requires an explicit auto
+or manual setting. Calibration runs a verified six-neighbor FP64
+gather, checks every bit against Rust and rejects a direct trial if
+it retried. Extended the compiler to checked shifts, atomic integer
+updates and reservation counters. Traces record discarded trials.
+Three software Vulkan tests covered nested gathers, tail lanes, masks,
+bad shifts, out-of-range records, counter overflow and rollback.
+16 non-device Vulkan library tests passed.
+
+On llvmpipe the release CLI selected 256 lanes at 100,003 rows,
+generic / selected synchronized wall .137 / .021 s, process CPU
+.120 / .021, summed runnable wait .309 / .057. The release bridge
+under different load selected 64 and reused the profile on a second
+request. Zero numerical differences. No physical defaults inferred.
+
+Same-build warmed packed Richards slope, 103,680 cells, compact
+shader disabled / forced. Setup 115.08 / 114.82 s, warm-up
+374.95 / 290.82. Measured profile wall 185.34 / 143.95, CPU
+284.78 / 220.86, summed wait 184.62 / 137.91 s. Wait overlaps.
+The 114 interior actions ran in 43.72 / 10.10 s. Both used 34,336
+dispatches and 9,184 syncs. Allocations 615 / 555, H2D 304,704 /
+142,464 bytes, D2H 2,513,764 bytes each. Same iteration histories,
+maximum head error 1.78e-15 m, flux error 7.11e-17 and water defect
+−1.77618e-9. Larger compiler budgets remain manual.

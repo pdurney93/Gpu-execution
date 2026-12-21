@@ -5,7 +5,7 @@ use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
 mod grid;
-pub use grid::QueueShader;
+pub use grid::{QueueShader, ShaderBudget};
 mod journal;
 #[doc(hidden)]
 pub use cpu::CpuWorker;
@@ -35,8 +35,34 @@ pub enum CompiledPath {
     Rows,
     Range,
 }
+/// Evidence that a speculative device schedule was discarded. These
+/// reasons describe the trial, not the outcome of the original schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceRetry {
+    pub schedule: &'static str,
+    pub reason: &'static str,
+}
+
 thread_local! {
+    static RETRY:std::cell::Cell<Option<DeviceRetry>>=const {std::cell::Cell::new(None)};
     static COMPILED:std::cell::Cell<Option<CompiledPath>>=const {std::cell::Cell::new(None)};
+}
+/// Consume the retry, if any, for this thread's latest checked launch.
+pub fn take_device_retry() -> Option<DeviceRetry> {
+    RETRY.take()
+}
+
+fn discarded(schedule: &'static str, status: i32) {
+    let reason = match status {
+        1 => "instruction budget",
+        2 => "index check",
+        3 => "write conflict",
+        4 => "read and write conflict",
+        5 => "reduction guard",
+        6 => "integer validation",
+        _ => "execution guard",
+    };
+    RETRY.set(Some(DeviceRetry { schedule, reason }));
 }
 #[doc(hidden)]
 pub fn submitted_stencil() {
@@ -140,6 +166,7 @@ fn dispatch(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
 ) -> Result<()> {
+    RETRY.set(None);
     let limit = u32::MAX as usize / size_of::<f64>();
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let limit = device
@@ -188,6 +215,7 @@ fn dispatch_bounded(
                         }
                         return Ok(());
                     }
+                    discarded("expanded_queue", status);
                     // Overlapping iteration footprints can be legal for
                     // the original worker. Discard the whole trial before
                     // rerunning that schedule. Driver errors propagate.
@@ -196,31 +224,24 @@ fn dispatch_bounded(
         }
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    if device.target() != crate::Target::Cpu
-        && n != 0
-        && aliases.is_empty()
-        && program.verify(bindings)?.structured.is_some()
-    {
-        let enabled = match program.structured_shader {
-            Some(value) => value,
-            None => match std::env::var("GPU_EXECUTION_STRUCTURED_SHADER").as_deref() {
-                Ok("1") => true,
-                Err(std::env::VarError::NotPresent) | Ok("0") => false,
-                _ => return Err("GPU_EXECUTION_STRUCTURED_SHADER must be 0 or 1".into()),
-            },
-        };
-        if enabled
-            && attempt(
-                program,
-                device,
-                n,
-                bindings,
-                aliases,
-                limit,
-                Schedule::Structured,
-            )? == 0
-        {
-            return Ok(());
+    if device.target() != crate::Target::Cpu && n != 0 && aliases.is_empty() {
+        if let Some(plan) = &program.verify(bindings)?.structured {
+            let mode = program.structured_shader.resolve(device, n)?;
+            if plan.enabled(mode) {
+                let status = attempt(
+                    program,
+                    device,
+                    n,
+                    bindings,
+                    aliases,
+                    limit,
+                    Schedule::Structured,
+                )?;
+                if status == 0 {
+                    return Ok(());
+                }
+                discarded("structured_shader", status);
+            }
         }
     }
     let status = attempt(

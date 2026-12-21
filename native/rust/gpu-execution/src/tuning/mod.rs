@@ -4,6 +4,8 @@
 #[cfg(feature = "vulkan")]
 mod calibrate;
 #[cfg(feature = "vulkan")]
+mod gather;
+#[cfg(feature = "vulkan")]
 mod queue;
 #[cfg(feature = "vulkan")]
 pub mod timing;
@@ -37,6 +39,7 @@ pub enum Family {
     Sparse,
     GatherScatter,
     Checked,
+    StructuredGather,
     CompiledQueue,
     WorkQueue,
     Atomic,
@@ -361,6 +364,34 @@ impl Device {
         }
         strategy.batch as usize
     }
+    /// A validated non-default geometry opts in to the compact shader.
+    /// Never treat an application-wide workgroup override as evidence
+    /// for a schedule change. Only calibration uses a disposable override.
+    pub(crate) fn tuned_gather(&self, n: usize, calibration: bool) -> bool {
+        let (Some(policy), None) = (&self.0.policy, &self.1) else {
+            return false;
+        };
+        let Ok(state) = policy.state.read() else {
+            return false;
+        };
+        if !state.enabled || n == 0 || n > i32::MAX as usize {
+            return false;
+        }
+        let key = Workload {
+            family: Family::StructuredGather,
+            precision: Precision::F64,
+            rank: 1,
+            size: Size::of(n),
+            kernel: None,
+        };
+        match state.fixed {
+            Some(fixed) => calibration && fixed != Strategy::default(),
+            None => {
+                matches!(state.choices.get(&key), Some(choice) if *choice != Strategy::default())
+            }
+        }
+    }
+
     /// The live device-side list length is intentionally left on the
     /// accelerator. Size the queue from the largest bound record count.
     pub(crate) fn tuned_queue(

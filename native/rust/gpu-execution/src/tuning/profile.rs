@@ -180,7 +180,7 @@ impl Profile {
                 || (key.rank < 3 && c.strategy.group[2] > 1)
                 || (key.rank < 2 && c.strategy.group[1] > 1)
                 || (key.family == Family::Atomic && c.strategy.items > 1)
-                || (key.family == Family::Checked
+                || (matches!(key.family, Family::Checked | Family::StructuredGather)
                     && (key.kernel.is_some()
                         || key.rank != 1
                         || key.precision != Precision::F64
@@ -427,17 +427,20 @@ mod tests {
     fn checked_profiles_only_change_linear_workgroup_width() {
         let card = card();
         let mut profile = Profile::empty(card.clone());
-        let mut entry = sample();
-        entry.workload.family = Family::Checked;
-        entry.workload.rank = 1;
-        entry.strategy = Strategy::linear(64, 1);
-        profile.choices.push(entry);
-        assert!(profile.index(&card).is_ok());
-        profile.choices[0].strategy = Strategy::linear(64, 2);
-        assert!(profile.index(&card).is_err());
-        profile.choices[0].strategy = Strategy::linear(64, 1);
-        profile.choices[0].workload.precision = Precision::F32;
-        assert!(profile.index(&card).is_err());
+        for family in [Family::Checked, Family::StructuredGather] {
+            let mut entry = sample();
+            entry.workload.family = family;
+            entry.workload.rank = 1;
+            entry.strategy = Strategy::linear(64, 1);
+            profile.choices.push(entry);
+            assert!(profile.index(&card).is_ok());
+            profile.choices[0].strategy = Strategy::linear(64, 2);
+            assert!(profile.index(&card).is_err());
+            profile.choices[0].strategy = Strategy::linear(64, 1);
+            profile.choices[0].workload.precision = Precision::F32;
+            assert!(profile.index(&card).is_err());
+            profile.choices.clear();
+        }
     }
     #[test]
     fn queue_profiles_require_bounded_linear_groups() {

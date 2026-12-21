@@ -134,18 +134,22 @@ if $production; then
     mkdir "$out/production"
     richards=(flat slope seasonal pumping)
     if $large; then richards+=(million); fi
-    # Only opt into queue profiles for explicitly calibrated release runs.
+    # Only opt into experimental dispatch profiles for explicitly calibrated release runs.
     # Production extensions always use the release compiler fingerprint.
     queue_width=${GPU_EXECUTION_QUEUE_WIDTH:-1}
-    if $calibrate && [[ $profile == release && -z ${GPU_EXECUTION_QUEUE_WIDTH+x} ]]; then
-        queue_width=auto
+    structured_shader=${GPU_EXECUTION_STRUCTURED_SHADER:-0}
+    if $calibrate && [[ $profile == release ]]; then
+        if [[ -z ${GPU_EXECUTION_QUEUE_WIDTH+x} ]]; then queue_width=auto; fi
+        if [[ -z ${GPU_EXECUTION_STRUCTURED_SHADER+x} ]]; then structured_shader=auto; fi
     fi
     printf '%s\n' "$queue_width" > "$out/production/queue-width.txt"
+    printf '%s\n' "$structured_shader" > "$out/production/structured-shader.txt"
     production_case() {
         local suite=$1
         shift
         WARP_RESULTS="$out/production" WARP_HANCOCK_MANNING=fp64 WARP_HANCOCK_WARMUP="${WARP_HANCOCK_WARMUP:-1}" \
-            GPU_EXECUTION_QUEUE_WIDTH="$queue_width" WARP_RICHARDS_WARMUP="${WARP_RICHARDS_WARMUP:-1}" \
+            GPU_EXECUTION_QUEUE_WIDTH="$queue_width" GPU_EXECUTION_STRUCTURED_SHADER="$structured_shader" \
+            WARP_RICHARDS_WARMUP="${WARP_RICHARDS_WARMUP:-1}" \
             "$root/native/tests/$suite.sh" "$device" "$@" 2>&1 \
             | tee "$out/production/$suite.log" || production_failed=1
     }
