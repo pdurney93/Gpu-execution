@@ -3397,3 +3397,26 @@ and a conflict that must leave all data unchanged. The real 8 s
 diagonal warm-up restored the original state after five substeps and
 63 pressure iterations. The 120 s crest checkpoint passed the same
 method comparison. The wider local extension builds 81/81 definitions.
+
+### Compiled sparse CPU updates
+
+Generate typed Rust loops for bounded, multi-output FP64 programs with
+indirect stores and floating reductions. Reuse the checked ownership
+rules on touched blocks and restore every modified buffer on failure.
+The original checked implementation handles unsupported control flow,
+aliasing and exhausted loop budgets. CPU and software Vulkan tests
+exercise non-power-of-two gathers, multiple reductions, late invalid
+indices and conflicting access.
+
+On the same 900 s compact baseflow, Riemann time fell from 33.77 to
+12.00 s. Whole-loop process CPU fell from 87.16 to 65.29 s, wall from
+88.17 to 78.21 s despite 12.92 s of scheduler wait. Allocations fell
+from 19 to 12 and peak tracked bytes from 594,973,688 to 555,759,248.
+All three fields still matched exactly. Advance remained on compiled
+blocks because its read-only base and optional stage output alias.
+
+The full 16 s local pulse on software Vulkan took 224.11 s (154.49
+process CPU, 560,980 dispatches, 168,744 syncs). All step counts and
+the water budget passed. **Strict field comparison failed** with
+maximum depth error 7.88e-14 m and momentum errors 1.29e-12 and
+1.13e-12. The original tolerance remains in force.

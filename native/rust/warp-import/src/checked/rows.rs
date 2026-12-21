@@ -3,7 +3,8 @@
 //! slice arguments. One worker may update only its own output row. The
 //! row test is dynamic so even a bad indirect index cannot affect a peer.
 //! A single-worker, storage-bounded range can instead read and update
-//! several typed bindings in program order.
+//! several typed bindings in program order. Multi-output loops use
+//! per-element ownership tags and a block journal on touched buffers.
 //! Unsupported traces restart through the full checked implementation
 //! using the original buffers. No result is committed speculatively.
 use super::{cpu, structured::Flow, Argument};
@@ -16,6 +17,7 @@ fn step(
     constants: &[f64],
     args: &[Argument],
     range: bool,
+    sparse: bool,
 ) -> Option<()> {
     let [op, d, a, b] = inst;
     let dst = format!("r[{}]", d + 1);
@@ -25,6 +27,23 @@ fn step(
         LITERAL => writeln!(body, "{dst}=f64::from_bits({});", constants.get(a as usize)?.to_bits()),
         SIZE => writeln!(body, "{dst}=shape{a}[{}] as f64;", 4 + b),
         BOUNDS => writeln!(body, "if !({dst}>=0. && {dst}<shape{a}[{}] as f64 && {dst}=={dst}.floor()){{return 2;}}", 4 + b),
+        LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
+            writeln!(body,"if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
+            match op{
+                LOAD=>writeln!(body,"{dst}=match s{a}.read({index} as usize,owner){{Some(x)=>x,None=>return 4}};"),
+                STORE=>writeln!(body,"if !s{a}.write({index} as usize,owner,{dst}){{return 3;}}"),
+                _=>{
+                    let token=match op{F_ATOMIC_ADD=>execution_ir::SUM,F_ATOMIC_MIN=>execution_ir::MINIMUM,_=>execution_ir::MAXIMUM};
+                    writeln!(body,"if !s{a}.reduce({index} as usize,{token},{dst}){{return 5;}}")
+                }
+            }
+        }
+        I_AND|I_OR|I_XOR=>{
+            let left=format!("r[{}]",a+1);
+            let combine=match op{I_AND=>'&',I_OR=>'|',_=>'^'};
+            writeln!(body,"if !(-2147483648.0..2147483648.0).contains(&{left}) || !(-2147483648.0..2147483648.0).contains(&{index}){{return 6;}}
+                {dst}=(({left} as i32){combine}({index} as i32)) as f64;")
+        }
         LOAD | STORE => {
             writeln!(body, "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}}").unwrap();
             if op == LOAD {
@@ -64,7 +83,7 @@ pub(super) fn render(
     grid_stride: bool,
 ) -> Option<String> {
     let (ops, _) = code.as_chunks::<WORDS>();
-    if ops.len() > 1024 || registers > 64 || args.len() != storage.len() || ops.last()?[0] != END {
+    if ops.len() > 2048 || registers > 64 || args.len() != storage.len() || ops.last()?[0] != END {
         return None;
     }
     let flow = Flow::new(ops)?;
@@ -74,7 +93,19 @@ pub(super) fn render(
     } else {
         None
     };
-    if range.is_none() && !(64..=512).contains(&ops.len()) {
+    let mut outputs = 0;
+    let mut reductions = 0;
+    for entry in storage {
+        outputs += usize::from(entry.access == Access::Update);
+    }
+    for inst in ops {
+        reductions += usize::from(execution_ir::floating_atomic(inst[0]));
+    }
+    // Limit compile cost to multi-output structured programs. Do not
+    // replace the lower-overhead verifier for a single owned row.
+    let sparse =
+        !grid_stride && outputs >= 2 && ops.len() >= 64 && reductions < execution_ir::PACKET;
+    if !sparse && (ops.len() > 1024 || range.is_none() && !(64..=512).contains(&ops.len())) {
         return None;
     }
     let mut dest = None;
@@ -102,17 +133,33 @@ pub(super) fn render(
             Access::Update
                 if match range {
                     Some(_) => matches!(ty, "f64" | "i32"),
-                    None => ty == "f64" && dest.is_none(),
+                    None => ty == "f64" && (dest.is_none() || sparse),
                 } =>
             {
                 dest = Some(slot);
-                if range.is_some() {
+                if sparse || range.is_some() {
+                    let (workspace, output) = if sparse {
+                        ("SparseStorage", "SparseOutput<'_>")
+                    } else {
+                        (
+                            "UndoStorage",
+                            if ty == "i32" {
+                                "Journal<'_,i32>"
+                            } else {
+                                "Journal<'_,f64>"
+                            },
+                        )
+                    };
                     writeln!(checks,"let shape{slot}=gpu_execution::checked::Array::describe(&*v_{id},device,{rank},{width},n)?;").unwrap();
-                    writeln!(stage,"let mut log{slot}=gpu_execution::checked::UndoStorage::new(device,v_{id}.len())?;
+                    writeln!(stage,"let mut log{slot}=gpu_execution::checked::{workspace}::new(device,v_{id}.len())?;
                         let mut pending{slot}=log{slot}.begin(v_{id}.host_mut());").unwrap();
                     writeln!(publish, "pending{slot}.commit();").unwrap();
                     write!(values, "&mut pending{slot},shape{slot},").unwrap();
-                    write!(params,"s{slot}:&mut gpu_execution::checked::Journal<'_,{ty}>,shape{slot}:[u32;{HEADER}],").unwrap();
+                    write!(
+                        params,
+                        "s{slot}:&mut gpu_execution::checked::{output},shape{slot}:[u32;{HEADER}],"
+                    )
+                    .unwrap();
                     write!(limit, ".max(s{slot}.len())").unwrap();
                     continue;
                 }
@@ -144,7 +191,10 @@ pub(super) fn render(
     let slot = dest?;
     let mut body = String::new();
     let mut prelude = String::new();
-    let route = if range.is_some() {
+    let route = if sparse {
+        prelude.push_str("let owner=worker as i32+1;");
+        "sparse"
+    } else if range.is_some() {
         guard.push_str(" && n==1");
         "range"
     } else {
@@ -171,15 +221,22 @@ pub(super) fn render(
                     r[{index}]<=r[{bound}] && r[{bound}]==r[{bound}].floor() && r[{bound}]<=({limit}) as f64){{return 1;}}
                     fuel=(r[{bound}]-r[{index}]) as usize;").unwrap();
             }
-        } else if inst[0] == LOAD && inst[2] as usize == slot {
+        } else if !sparse && inst[0] == LOAD && inst[2] as usize == slot {
             return None;
         }
         if !flow.at(&mut body, pc, inst) {
-            step(&mut body, inst, constants, args, range.is_some())?;
+            step(&mut body, inst, constants, args, range.is_some(), sparse)?;
         }
     }
     let slots = registers + 1;
-    let fuel = QUANTUM as usize / ops.len() - 1;
+    // Each traversal costs at most one program length and one
+    // program's worth of reductions. Either limit can end a tick.
+    // Bound both conservatively and retry if this proof runs out.
+    let fuel = if sparse {
+        execution_ir::MAX_TICKS / 2 - 1
+    } else {
+        QUANTUM as usize / ops.len() - 1
+    };
     let max = execution_ir::MAXIMUM;
     Some(format!("
     if device.target()==gpu_execution::Target::Cpu && aliases.is_empty() && n>0 && n<{max} {guard} {{

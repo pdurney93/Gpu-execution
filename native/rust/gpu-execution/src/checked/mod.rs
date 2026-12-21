@@ -9,7 +9,7 @@ mod journal;
 #[doc(hidden)]
 pub use cpu::CpuWorker;
 #[doc(hidden)]
-pub use journal::{Journal, UndoStorage};
+pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
 mod machine;
 mod packets;
 mod program;
@@ -24,6 +24,7 @@ pub use storage::{Array, Binding};
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompiledPath {
+    Sparse,
     Stencil,
     Rows,
     Range,
@@ -39,6 +40,11 @@ pub fn submitted_stencil() {
 #[doc(hidden)]
 pub fn submitted_rows(device: &Device) {
     COMPILED.set(Some(CompiledPath::Rows));
+    device.submitted();
+}
+#[doc(hidden)]
+pub fn submitted_sparse(device: &Device) {
+    COMPILED.set(Some(CompiledPath::Sparse));
     device.submitted();
 }
 #[doc(hidden)]
@@ -59,7 +65,7 @@ pub fn take_rows() -> bool {
 // bounded set of workers at a time. Tags, reductions and staged output
 // remain live across these dispatches until the entire launch validates.
 const BANK_SLOTS: usize = 32 * 1024 * 1024 / size_of::<f64>();
-const MAX_TICKS: usize = 1024;
+const MAX_TICKS: usize = execution_ir::MAX_TICKS;
 // A nonempty packet encodes the zero-based tick and its widest lane.
 // Zero means no packet. Widths 1..=PACKET fit in one stride.
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]

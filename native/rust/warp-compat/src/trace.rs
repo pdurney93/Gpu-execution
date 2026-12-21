@@ -181,6 +181,9 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         let mode = super::execution_mode(item.id);
         let path = match (mode, device.target()) {
             ("ordered", _) => "ordered",
+            (_, Target::Cpu) if item.compiled == Some(CompiledPath::Sparse) => {
+                "compiled_cpu_sparse"
+            }
             (_, Target::Cpu) if item.compiled == Some(CompiledPath::Stencil) => {
                 "compiled_cpu_stencil"
             }

@@ -28,6 +28,8 @@ pub const MAX_RECORD_WIDTH: usize = 32;
 pub const WORDS: usize = 4;
 pub const HEADER: usize = 8;
 pub const QUANTUM: u32 = 4096;
+/// Maximum ticks per worker without a proven grid-stride extension.
+pub const MAX_TICKS: usize = 1024;
 
 // Four words per instruction. The compiler and both backends use the
 // same discriminants. Operands denoting registers are checked before any

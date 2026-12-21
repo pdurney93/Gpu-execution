@@ -37,7 +37,7 @@ impl Flow {
                 return None;
             }
         }
-        if labels.len() > 64 || loops.is_empty() || loops.len() > 6 {
+        if labels.len() > 112 || loops.is_empty() || loops.len() > 6 {
             return None;
         }
         for &(start, end) in &loops {

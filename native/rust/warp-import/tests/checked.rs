@@ -68,6 +68,25 @@ def strided_queue(order:wp.array(dtype=int), dst:wp.array(dtype=int), stride:int
             dst[order[index]+1-1]=0
 
 @wp.kernel
+def gather_balance(ids:wp.array(dtype=int), data:wp.array(dtype=wp.float64),
+                   total:wp.array(dtype=wp.float64), output:wp.array(dtype=wp.float64),
+                   rounds:int, bad:int):
+    i=wp.tid()
+    j=ids[i]
+    v=output[j]+total[3]
+    for k in range(rounds):
+        if k&1==0:
+            v+=wp.float64(0.25)*data[(j+k)%data.shape[0]]
+        else:
+            v-=wp.float64(0.5)*data[(j+k)%data.shape[0]]
+    output[j]=v
+    wp.atomic_add(total,0,v)
+    wp.atomic_min(total,1,v)
+    wp.atomic_max(total,2,v)
+    if bad==i:
+        output[0]=output[j]
+
+@wp.kernel
 def successive_writes(ids:wp.array(dtype=int),left:wp.array(dtype=wp.float64),right:wp.array(dtype=wp.float64)):
     i=wp.tid()
     j=ids[i]+1-1
@@ -1016,6 +1035,43 @@ for initial in (np.array([2147483647,0],dtype=np.int32),np.array([0],dtype=np.in
         raise AssertionError("invalid reservation was accepted")
     np.testing.assert_array_equal(ids.numpy(),prior)
     np.testing.assert_array_equal(bad.numpy(),initial)
+
+def verify_gather_balance():
+    n=1031
+    ids=np.arange(n-1,-1,-1,dtype=np.int32)
+    data=np.arange(n,dtype=np.float64)-300.
+    outputs=wp.array(data.copy())
+    budget=wp.array(np.array([0.,1.e9,-1.e9,7.]))
+    expected=data+7.
+    for k in range(7):
+        expected+=np.roll(data,-k)*(.25 if k%2==0 else -.5)
+    inputs=[wp.array(ids.copy()),wp.array(data.copy()),budget,outputs,7,-1]
+    wp.start_kernel_trace()
+    wp.launch(gather_balance,n,inputs=inputs)
+    row,=wp.stop_kernel_trace()
+    if row["backend"]=="cpu":
+        assert row["execution_path"]=="compiled_cpu_sparse",row
+    actual=[expected.sum(),expected.min(),expected.max(),7.]
+    np.testing.assert_array_equal(outputs.numpy(),expected)
+    np.testing.assert_array_equal(budget.numpy(),actual)
+    for invalid in (42, n-1):
+        # An early store conflicts with a later worker, or a late
+        # invalid read must restore all partial writes and reductions.
+        if invalid==42:
+            inputs[-1]=invalid
+        else:
+            inputs[-1]=-1
+            ids[-1]=n
+            inputs[0].assign(ids)
+        try:
+            wp.launch(gather_balance,n,inputs=inputs)
+            raise AssertionError("invalid sparse access was published")
+        except ValueError:
+            pass
+        np.testing.assert_array_equal(outputs.numpy(),expected)
+        np.testing.assert_array_equal(budget.numpy(),actual)
+
+verify_gather_balance()
 
 def verify_shared_update():
     size=17
