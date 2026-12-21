@@ -78,12 +78,17 @@ def _private_directory(path):
 
 
 def _compile():
+    mode = os.environ.get("GPU_EXECUTION_GPU_ONLY", "0")
+    if mode not in ("0", "1"):
+        raise ImportError("GPU_EXECUTION_GPU_ONLY must be 0 or 1")
+    device = os.environ.get("GPU_EXECUTION_DEVICE", "cpu")
+    if mode == "1" and device in ("cpu", "vulkan-software"):
+        raise ImportError("GPU-only mode requires GPU_EXECUTION_DEVICE=vulkan:N or arc")
     binary = shutil.which(os.environ.get("GPU_EXECUTION_IMPORTER", "warp-import"))
     if not binary:
         raise ImportError("Build warp-import and set GPU_EXECUTION_IMPORTER to its executable")
     importer = Path(binary).resolve(strict=True)
     paths = _roots()
-    device = os.environ.get("GPU_EXECUTION_DEVICE", "cpu")
     if device == "cpu":
         options = ["cpu"]
     elif device in ("arc", "vulkan-software") or (

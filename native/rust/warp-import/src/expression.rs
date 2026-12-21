@@ -34,6 +34,18 @@ fn operator(op: Op, ty: Ty) -> Result<&'static str> {
     }
 }
 
+fn power(base: &str, exponent: &str, ty: Ty, widening: bool) -> Result<(String, Ty)> {
+    let code = match ty {
+        "f64" => format!("::gpu_execution::math::pow64({base},{exponent})"),
+        "f32" if widening => {
+            format!("::gpu_execution::math::pow32_rounded({base},{exponent})")
+        }
+        "f32" => format!("::gpu_execution::math::pow32({base},{exponent})"),
+        _ => return Err("expected floating point power".into()),
+    };
+    Ok((code, ty))
+}
+
 impl Compiler<'_> {
     // Warp uses the scalar's truth value in control flow. Keep explicit
     // boolean argument types (for example wp.where) separate from this rule.
@@ -684,6 +696,9 @@ impl Compiler<'_> {
                         "mixed {t} and {u} arithmetic requires an explicit cast"
                     ));
                 }
+                if b.op == Op::Pow {
+                    return power(&left, &right, t, widening);
+                }
                 let left = self.effects.sums.observe(&b.left, b.op, &b.right, t, left);
                 let right = self.effects.sums.observe(&b.right, b.op, &b.left, t, right);
                 Ok((format!("({left} {} {right})", operator(b.op, t)?), t))
@@ -1038,18 +1053,7 @@ impl Compiler<'_> {
                         if t != u {
                             return Err("power requires matching floating point types".into());
                         }
-                        match t {
-                            "f64" => Ok((
-                                format!("::gpu_execution::math::pow64({value},{exponent})"),
-                                t,
-                            )),
-                            "f32" if widening => Ok((
-                                format!("::gpu_execution::math::pow32_rounded({value},{exponent})"),
-                                t,
-                            )),
-                            "f32" => Ok((format!("({value}).powf({exponent})"), t)),
-                            _ => Err("expected floating point power".into()),
-                        }
+                        power(&value, &exponent, t, widening)
                     }
                     (Some(method @ ("sin" | "cos")), [x]) => {
                         let (v, t) = self.expr(x)?;

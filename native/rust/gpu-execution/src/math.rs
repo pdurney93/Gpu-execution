@@ -29,8 +29,12 @@ pub fn exp64(x: f64) -> f64 {
     x.exp()
 }
 #[inline]
-pub fn pow32_rounded(x: f32, y: f32) -> f32 {
+pub fn pow32(x: f32, y: f32) -> f32 {
     x.powf(y)
+}
+#[inline]
+pub fn pow32_rounded(x: f32, y: f32) -> f32 {
+    pow32(x, y)
 }
 #[inline]
 pub fn pow64(x: f64, y: f64) -> f64 {
@@ -236,6 +240,49 @@ mod expanded {
         result
     }
 
+    // GLSL Pow is undefined for negative bases and for zero raised to
+    // a nonpositive exponent. Handle those cases before calling it.
+    #[cube]
+    pub fn pow32(x: f32, y: f32) -> f32 {
+        let magnitude = x.abs();
+        let mut result = x;
+        if !result.is_nan() {
+            result = f32::NAN;
+        }
+        if y == 0.0f32 || x == 1.0f32 {
+            result = 1.0f32;
+        } else if !x.is_nan() && !y.is_nan() {
+            if y.abs() == f32::INFINITY {
+                if magnitude == 1.0f32 {
+                    result = 1.0f32;
+                } else if (magnitude > 1.0f32 && y > 0.0f32) || (magnitude < 1.0f32 && y < 0.0f32) {
+                    result = f32::INFINITY;
+                } else {
+                    result = 0.0f32;
+                }
+            } else {
+                let integer = y == y.floor();
+                let half = 0.5f32 * y;
+                let odd = integer && half != half.floor();
+                if magnitude == 0.0f32 || magnitude == f32::INFINITY {
+                    if (magnitude == 0.0f32 && y > 0.0f32)
+                        || (magnitude == f32::INFINITY && y < 0.0f32)
+                    {
+                        result = 0.0f32;
+                    } else {
+                        result = f32::INFINITY;
+                    }
+                } else if x > 0.0f32 || integer {
+                    result = magnitude.powf(y);
+                }
+                if odd && (x < 0.0f32 || (x == 0.0f32 && 1.0f32 / x < 0.0f32)) {
+                    result = -result;
+                }
+            }
+        }
+        result
+    }
+
     // A wider consumer can retain every bit of device powf error.
     // Inputs and output are still binary32. Use the existing binary64
     // approximation internally only for an explicit widening context.
@@ -264,6 +311,10 @@ pub mod log2_64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod exp64 {
     pub use super::expanded::exp64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod pow32 {
+    pub use super::expanded::pow32::*;
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod pow32_rounded {

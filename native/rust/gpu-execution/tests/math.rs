@@ -45,12 +45,34 @@ def small_float(x:wp.array(dtype=wp.float32),out:wp.array(dtype=wp.float32)):
 );
 
 warp_source!(
+    power_operator,
+    r#"
+@wp.kernel(module="portable_math")
+def power_operator(x:wp.array[float], y:wp.array[float], out:wp.array[float]):
+    i=wp.tid()
+    out[i]=x[i] ** y[i]
+"#
+);
+
+warp_source!(
     mixed_power,
     r#"
 @wp.kernel
 def mixed_power(x:wp.array(dtype=wp.float64), y:wp.array(dtype=wp.float32), out:wp.array(dtype=wp.float64)):
     i=wp.tid()
     out[i]=wp.float64(wp.pow(wp.float32(x[i]),y[i]))
+"#
+);
+
+warp_source!(
+    cross_products,
+    r#"
+@wp.kernel
+def cross_products(x:wp.array[wp.vec3], y:wp.array[wp.vec3], out:wp.array[wp.vec3]):
+    i=wp.tid()
+    a=x[i]
+    b=y[i]
+    out[i]=wp.cross(a,wp.cross(a,b))
 "#
 );
 
@@ -127,6 +149,49 @@ fn exercise(device: &Device) -> Result<()> {
         let reference = x.powf(1.5) + x.ln() + x.log2() + x.exp() + x.floor() + x.ceil();
         assert!((v - reference).abs() < 4. * f32::EPSILON * reference.abs().max(1.));
     }
+    let bases = [
+        -2.0f32,
+        -2.,
+        -2.,
+        -0.,
+        -0.,
+        0.,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        1.,
+    ];
+    let exponents = [3., 2., 0.5, 3., -3., 0., -3., 0., f32::NAN];
+    let mut out = device.empty(bases.len())?;
+    power_operator(
+        device,
+        bases.len(),
+        &device.upload(&bases)?,
+        &device.upload(&exponents)?,
+        &mut out,
+    )?;
+    for ((x, y), actual) in bases.into_iter().zip(exponents).zip(out.read()?) {
+        let expected = x.powf(y);
+        if expected.is_finite() && expected != 0. {
+            assert!((actual - expected).abs() < 4. * f32::EPSILON * expected.abs());
+        } else {
+            compare(
+                f64::from(actual),
+                f64::from(expected),
+                "**",
+                f64::from(x),
+                f64::from(y),
+            );
+        }
+    }
+    let mut cross_out = device.empty(3)?;
+    cross_products(
+        device,
+        1,
+        &device.upload(&[1.0f32, 0., 0.])?,
+        &device.upload(&[1.0f32, 2., 3.])?,
+        &mut cross_out,
+    )?;
+    assert_eq!(cross_out.read()?, [0., -2., -3.]);
     let mut x = vec![
         0.,
         -0.,

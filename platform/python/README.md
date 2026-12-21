@@ -35,6 +35,26 @@ GPU_EXECUTION_DEVICE=vulkan:0 python platform/affine.py vulkan:0
 GPU_EXECUTION_DEVICE=vulkan-software python platform/affine.py vulkan-software
 ```
 
+## Require a physical GPU
+
+Set both variables before importing Warp and keep them set for the process.
+The affine example uses the configured device when called without arguments.
+
+```sh
+GPU_EXECUTION_GPU_ONLY=1 GPU_EXECUTION_DEVICE=vulkan:0 python platform/affine.py
+```
+
+The installed loader requires an indexed physical Vulkan adapter or `arc`
+in this mode. The Rust extension rejects CPU and software Vulkan requests,
+including explicit device scopes and allocations. `wp.get_devices()` lists
+only physical adapters. Host orchestration, compilation and explicit host
+readback still use the CPU. Omit the flag or set it to `0` for normal
+device selection. Rebuild the importer and extension after this change.
+
+Run `python platform/test_gpu_only.py` to check loader selection. Set
+`GPU_ONLY_EXTENSION` to a directory containing the compiled `warp.so` or
+`warp.pyd` to include binding checks without launching kernels.
+
 ## Source selection and caching
 
 The first import compiles supported kernels defined in the entry script

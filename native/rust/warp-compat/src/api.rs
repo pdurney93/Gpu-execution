@@ -489,6 +489,25 @@ fn scratch_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static
     ]))
 }
 
+#[pyclass(module = "warp")]
+struct Config;
+
+#[pymethods]
+impl Config {
+    #[getter]
+    fn enable_backward(&self) -> bool {
+        false
+    }
+
+    #[setter]
+    fn set_enable_backward(&mut self, enabled: bool) -> PyResult<()> {
+        if enabled {
+            return Err(unsupported("backward kernels are unavailable"));
+        }
+        Ok(())
+    }
+}
+
 /// Only the supported forward, default-precision configuration is accepted.
 #[pyfunction]
 fn set_module_options(options: HashMap<String, bool>) -> PyResult<()> {
@@ -639,11 +658,13 @@ fn synchronize_stream(stream_or_device: Option<&Bound<'_, PyAny>>) -> PyResult<(
     synchronize_device(stream_or_device)
 }
 #[pyfunction]
-fn get_devices() -> Vec<DeviceInfo> {
-    #[allow(unused_mut)]
-    let mut devices = vec![DeviceInfo {
-        alias: "cpu".to_owned(),
-    }];
+fn get_devices() -> PyResult<Vec<DeviceInfo>> {
+    let mut devices = Vec::new();
+    if !gpu_only()? {
+        devices.push(DeviceInfo {
+            alias: "cpu".to_owned(),
+        });
+    }
     #[cfg(feature = "vulkan")]
     for adapter in gpu_execution::vulkan_adapters() {
         if !adapter.software() {
@@ -652,7 +673,7 @@ fn get_devices() -> Vec<DeviceInfo> {
             });
         }
     }
-    devices
+    Ok(devices)
 }
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let np = m.py().import("numpy")?;
@@ -668,6 +689,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_cuda_available, m)?)?;
     m.add_function(wrap_pyfunction!(synchronize_stream, m)?)?;
     m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
+    m.add("config", Config)?;
     for name in [
         "int64", "uint64", "int8", "int16", "uint8", "uint16", "nan", "inf",
     ] {

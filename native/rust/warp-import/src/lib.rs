@@ -1026,6 +1026,8 @@ impl Compiler<'_> {
                         if v.value == Constant::Bool(false) => {}
                     (Some("grid_stride"), Expr::Constant(v))
                         if matches!(v.value, Constant::Bool(_)) => {}
+                    (Some("module"), Expr::Constant(v)) if matches!(&v.value, Constant::Str(name) if !name.is_empty()) =>
+                        {}
                     _ => return Err("only forward kernels are supported".into()),
                 }
             }

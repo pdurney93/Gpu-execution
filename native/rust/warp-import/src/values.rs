@@ -88,6 +88,7 @@ impl Field {
 }
 fn arity(e: &Expr) -> Option<usize> {
     match e {
+        Expr::Call(c) if warp(&c.func) == Some("cross") => Some(3),
         Expr::Call(c) => Some(vector(warp(&c.func)?)?.0),
         Expr::Tuple(t) => Some(t.elts.len()),
         _ => None,
@@ -396,6 +397,14 @@ impl Compiler<'_> {
             }
             Expr::Tuple(t) if t.elts.len() == count => self.expr(&t.elts[part]),
             Expr::Call(c) => {
+                if warp(&c.func) == Some("cross") {
+                    let prior = self.pure;
+                    self.pure = true;
+                    let result = self.cross_product(c, count);
+                    self.pure = prior;
+                    let (bindings, ty) = result?;
+                    return Ok((format!("{{{bindings} __gpu_tuple_{part}}}"), ty));
+                }
                 if warp(&c.func) == Some("lerp") {
                     let [a, b, weight] = c.args.as_slice() else {
                         return Err("lerp requires two vectors and a scalar weight".into());
@@ -646,6 +655,10 @@ impl Compiler<'_> {
         }
         let mut code = String::new();
         if let Expr::Call(call) = value {
+            if warp(&call.func) == Some("cross") {
+                let (code, ty) = self.cross_product(call, count)?;
+                return Ok((code, vec![Field::scalar(ty); 3]));
+            }
             if let Some(key) = qualified(&call.func) {
                 if self.module().has_helper(&key) {
                     let mut fields = vec![Field::default(); count];
@@ -706,6 +719,35 @@ impl Compiler<'_> {
             fields.push(Field::scalar(t));
         }
         Ok((code, fields))
+    }
+
+    fn cross_product(&mut self, call: &ast::ExprCall, count: usize) -> Result<(String, Ty)> {
+        let [left, right] = call.args.as_slice() else {
+            return Err("cross requires two vec3 operands".into());
+        };
+        if count != 3
+            || !call.keywords.is_empty()
+            || self.width(left) != Some(3)
+            || self.width(right) != Some(3)
+        {
+            return Err("cross requires two vec3 operands".into());
+        }
+        let (left, left_types) = self.bind_product(left, 3)?;
+        let (right, right_types) = self.bind_product(right, 3)?;
+        let ty = left_types[0];
+        if !matches!(ty, "f32" | "f64") || left_types != [ty; 3] || right_types != [ty; 3] {
+            return Err("cross requires matching floating-point vectors".into());
+        }
+        // Bind the complete operands before computing the result. The
+        // tuple scopes isolate temporary names in a nested cross product.
+        let code = format!(
+            "let (cross_a0,cross_a1,cross_a2)={{{left}(__gpu_tuple_0,__gpu_tuple_1,__gpu_tuple_2)}};\n\
+             let (cross_b0,cross_b1,cross_b2)={{{right}(__gpu_tuple_0,__gpu_tuple_1,__gpu_tuple_2)}};\n\
+             let __gpu_tuple_0=cross_a1*cross_b2-cross_a2*cross_b1;\n\
+             let __gpu_tuple_1=cross_a2*cross_b0-cross_a0*cross_b2;\n\
+             let __gpu_tuple_2=cross_a0*cross_b1-cross_a1*cross_b0;\n"
+        );
+        Ok((code, ty))
     }
 
     pub fn product(

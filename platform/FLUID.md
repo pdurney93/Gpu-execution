@@ -71,3 +71,10 @@ Divergence took the compiled path, bringing the total to 4,160 compiled
 calls and 40 checked block calls for advection. Tracked peak allocation
 fell from 4,063,552 to 3,145,928 bytes and the allocation count from
 15 to 11. These counters exclude Python, compiler and process overhead.
+
+The subsequent Mesa llvmpipe run (Mesa 25.0.7, LLVM 19.1.7) used compiled
+Vulkan kernels for all 4,200 logical launches, including advection.
+All 21 field comparisons passed. The largest absolute difference was
+`5.61e-45` in frame 1 divergence. The run recorded 4,287 dispatches
+including auxiliary work and 1,179,648 bytes of peak logical storage
+across seven allocations.

@@ -39,7 +39,24 @@ fn unsupported(text: impl Into<String>) -> PyErr {
 }
 
 static DEVICES: OnceLock<Mutex<HashMap<String, Device>>> = OnceLock::new();
+fn gpu_only() -> PyResult<bool> {
+    match std::env::var("GPU_EXECUTION_GPU_ONLY") {
+        Err(std::env::VarError::NotPresent) => Ok(false),
+        Ok(mode) if mode == "0" => Ok(false),
+        Ok(mode) if mode == "1" => Ok(true),
+        _ => Err(value_error("GPU_EXECUTION_GPU_ONLY must be 0 or 1")),
+    }
+}
+
+fn check_device(name: &str) -> PyResult<()> {
+    if gpu_only()? && matches!(name, "cpu" | "vulkan-software") {
+        return Err(value_error(format!("GPU-only mode rejects device {name}")));
+    }
+    Ok(())
+}
+
 fn open(name: &str) -> PyResult<Device> {
+    check_device(name)?;
     let mut devices = DEVICES
         .get_or_init(Default::default)
         .lock()
@@ -62,6 +79,7 @@ fn device_name(device: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
         Some(v) => v.str()?.to_str()?.to_owned(),
         None => context::default_device(),
     };
+    check_device(&name)?;
     Ok(if name == "cuda" {
         "cuda:0".into()
     } else {
@@ -1320,15 +1338,21 @@ impl Decorator {
         decorate(function)
     }
 }
-#[pyfunction(signature=(function=None,*,enable_backward=false,grid_stride=None))]
+#[pyfunction(signature=(function=None,*,enable_backward=false,grid_stride=None,module=None))]
 fn kernel(
     py: Python<'_>,
     function: Option<&Bound<'_, PyAny>>,
     enable_backward: bool,
     grid_stride: Option<bool>,
+    module: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
     // Both modes map to a full launch with one logical thread per element.
     let _ = grid_stride;
+    // Ahead-of-time compilation groups kernels by source identity.
+    // Warp's native module name does not change a supported kernel's launch.
+    if module == Some("") {
+        return Err(value_error("kernel module name must be nonempty"));
+    }
     if enable_backward {
         return Err(unsupported("backward kernels are unavailable"));
     }
