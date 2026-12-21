@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Run unmodified upstream FP64 controls in separate reference and converted hosts.
+set -euo pipefail
+umask 077
+device=${1:-cpu}
+if (( $# )); then shift; fi
+case "$device" in
+    cpu) backend=cpu ;;
+    vulkan-software) backend=vulkan ;;
+    *) [[ $device =~ ^vulkan:[0-9]+$ ]] || { echo "Choose cpu, vulkan:N or vulkan-software" >&2; exit 2; }
+       backend=vulkan ;;
+esac
+if (( !$# )); then set -- localized broad_patch channel rain floodplain pulse front opening basin_rain; fi
+raster=()
+connected=()
+for name in "$@"; do
+    case "$name" in
+        localized|broad_patch|channel|rain|floodplain) raster+=("$name") ;;
+        pulse|front|opening|basin_rain) connected+=("$name") ;;
+        *) echo "Unknown Hancock control $name" >&2; exit 2 ;;
+    esac
+done
+: "${WARP_REFERENCE_PYTHON:?set the Warp CPU interpreter}"
+: "${WARP_TEST_PYTHON:?set the converted host interpreter}"
+root=$(cd "${FLOODWARP_ROOT:?set the floodwarp checkout}" && pwd -P)
+base=${WARP_RESULTS:-${TMPDIR:-/tmp}}
+mkdir -p -- "$base"
+out=$(mktemp -d "$(cd "$base" && pwd -P)/hancock-regimes.XXXXXXXX")
+echo "Results in $out"
+cd "$(dirname "$0")/../.."
+tests=$PWD/native/tests
+git rev-parse HEAD > "$out/engine.txt"
+git -C "$root" rev-parse HEAD > "$out/upstream.txt"
+rustc -Vv > "$out/rustc.txt"
+export WARP_FLOAT=f64 WARP_CHECKED=1 WARP_ORDERED=0
+export WARP_IMPORT_ROOTS=$root/src/floodwarp
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+unset PYTHONOPTIMIZE
+pkg=$WARP_IMPORT_ROOTS
+modules=(fv1_plus_kernels full_swe_kernels fv1_cfl fv2_diagnostics hancock_structures
+         _swe_readback hancock_tiles hancock_hybrid)
+if (( ${#connected[@]} )); then
+    modules+=(hancock_pressure hancock_local _surface_pressure _transport_core/backend/warp_vector
+              _transport_core/transport/warp_multigrid)
+fi
+extra=()
+for name in "${modules[@]}"; do extra+=(--also "$pkg/$name.py"); done
+cargo build --release --locked -p warp-import
+bin=$(cargo metadata --format-version 1 --no-deps --locked | jq -er .target_directory)
+{ time "$bin/release/warp-import" build "$pkg/fv2_kernels.py" "$out/extension" "$backend" \
+       --release "${extra[@]}"; } 2>&1 | tee "$out/build.log"
+cd "$out"
+paths=$root/src:$root:$tests
+run_schedule() {
+    PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu \
+        "$WARP_REFERENCE_PYTHON" -B "$tests/hancock_regimes.py" "$out" reference "$@"
+    PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device \
+        "$WARP_TEST_PYTHON" -B "$tests/hancock_regimes.py" "$out" "$device" "$@"
+}
+if (( ${#raster[@]} )); then
+    for schedule in default tiles; do run_schedule "$schedule" "${raster[@]}"; done
+fi
+if (( ${#connected[@]} )); then
+    for schedule in default global local; do run_schedule "$schedule" "${connected[@]}"; done
+fi

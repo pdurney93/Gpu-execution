@@ -3328,3 +3328,37 @@ scheduler wait. Warp CPU used 0.465 s wall and 0.296 CPU with 0.175 s
 wait. The depth and momentum arrays are identical across all three
 pulse policies. Timing samples include different host availability.
 No physical GPU qualification.
+
+### Hancock regimes
+
+Use `native/tests/hancock-regimes.sh cpu pulse channel` with
+FLOODWARP_ROOT, WARP_REFERENCE_PYTHON and WARP_TEST_PYTHON. Omit the
+case list for all nine inputs. The two interpreters are isolated. The
+device can also be vulkan-software or vulkan:N. Set WARP_HANCOCK_PROFILE=1
+only for a separate synchronized launch profile. The official Hancock
+constructor calls this method fv1_hancock. Require that upstream method
+and the actual selected schedule, time horizon and switching counts.
+The runner preloads modules before measuring CPU contention and retains
+the solver's loop_seconds separately.
+
+Earlier dense and tile controls matched all ten original checkpoint
+fingerprints. Times below are full upstream loop seconds on this shared
+host before compiled CPU range and rollback changes. Use the saved JSON
+for contention and memory. Avoid selecting a layout from these alone.
+
+| Case | Cells | Warp dense / tiles | Converted CPU dense / tiles |
+| --- | ---: | ---: | ---: |
+| localized | 524288 | 2.031 / 0.125 | 35.781 / 12.064 |
+| broad_patch | 524288 | 2.486 / 0.392 | 26.691 / 13.580 |
+| channel | 1048576 | 1.185 / 0.078 | 19.549 / 12.072 |
+| rain | 131072 | 0.204 / 0.160 | 1.423 / 5.021 |
+| floodplain | 131072 | 0.991 / 0.921 | 4.763 / 14.889 |
+
+After compiled regions, sparse rollback and stencil dispatch, local
+pulse / front / opening / basin_rain took 3.012 / 2.794 / 1.711 / 7.568
+s, down from 8.425 / 8.771 / 4.068 / 13.228. Corresponding later
+process CPU times were 2.972 / 2.792 / 1.710 / 7.473 s, scheduler
+wait 0.040 / 0.002 / 0.001 / 0.096 s. All three final fields matched
+Warp exactly. Global basin rain took 6.752 s for 170 pressure steps
+with two rejected trials. Default, local and global pulse also passed
+through the packaged runner. No physical adapter tested.
