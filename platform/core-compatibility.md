@@ -1,0 +1,48 @@
+# Warp core compatibility matrix
+
+Use Python 3.10+ and the Rust importer. The script reads the original source
+without loading Warp, CUDA, or any package imported by the examples.
+
+```sh
+git clone --depth 1 --branch v1.17.0 https://github.com/NVIDIA/warp.git ../warp117
+cargo build --locked -p warp-import
+python3 platform/warp_core.py ../warp117/warp/examples/core core.json
+```
+
+Supply `--importer PATH` if Cargo uses a different target directory. Each
+run requires a new output path. The script checks a digest of the exact
+21 filenames and contents at [v1.17.0](https://github.com/NVIDIA/warp/tree/f4c57f26f1e3936a89afd283e39fcabf6d548dc7/warp/examples/core).
+Python's AST independently locates the 50 decorated functions in 19 files.
+Two host-only files stay in the list. Missing or extra definitions, parse
+errors and failed builds fail the run. Add `--strict` to require translation
+of all 50 definitions as well.
+
+At engine revision `afe620ee91d35e85c79dcc9e15e9ffef5ec11452`, the importer
+discovered and parsed all 50. Translation succeeded for 0. The first
+diagnostics requested explicit types for 47 kernels and rejected three FFT
+decorators as forward-only. The baseline and new scans enable checked
+translation, disable ordered execution, and unset float aliases and
+additional import roots.
+
+## Reading the matrix
+
+* `translations` counts the selected lowering per primary definition.
+  A checked translation can later run compiled blocks or an interpreter.
+  The recorded `runs[].execution_path` identifies the actual route.
+  Record overloads and precision variants never increase the denominator.
+* A null stage is unknown. A translated kernel resolved its argument
+  types. Explicit type diagnostics indicate failed resolution. Other
+  failures leave that stage unknown.
+* Add `--build both` to build generated Rust for CPU and type-check the
+  Vulkan host code with Cargo. A failed aggregate build leaves individual
+  outcomes unknown. No shader or numerical result follows from Cargo alone.
+* Add `--evidence RUN.json ...` for revision-matched schema 3 comparisons.
+  Use a clean Warp source checkout, and import the example modules as
+  `core.example_*` to match the inventory root. Enable tracing only around
+  the launches being validated. The importer joins by module, kernel,
+  translation ID, precision, specialization and mode. Compare isolated
+  kernels, sequences and full simulations separately. A sequence pass
+  does not certify each individual kernel.
+* A kernel trace cannot establish API coverage or an unmodified host
+  workflow. These stages remain null until qualified independently.
+  Numerical and rendering tests require their own evidence.
