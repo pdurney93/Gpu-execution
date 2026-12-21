@@ -12,12 +12,14 @@ case "$device" in
        backend=vulkan ;;
 esac
 if (( !$# )); then set -- localized broad_patch channel rain floodplain pulse front opening basin_rain; fi
+orton=false
 channels=false
 raster=()
 connected=()
 for name in "$@"; do
     case "$name" in
         channels) channels=true ;;
+        orton) orton=true ;;
         localized|broad_patch|channel|rain|floodplain) raster+=("$name") ;;
         pulse|front|opening|basin_rain) connected+=("$name") ;;
         *) echo "Unknown Hancock control $name" >&2; exit 2 ;;
@@ -25,6 +27,13 @@ for name in "$@"; do
 done
 : "${WARP_REFERENCE_PYTHON:?set the Warp CPU interpreter}"
 : "${WARP_TEST_PYTHON:?set the converted host interpreter}"
+if $orton; then
+    release=$(cd "${WARP_ORTON_DIRECTORY:?set the extracted Orton Bradley v0.1.0 directory}" && pwd -P)
+    [[ -f $release/inputs/manifest.json && -f $release/outputs/orton_bradley_dem_5m.tif ]] || {
+        echo "Incomplete public Orton Bradley release" >&2
+        exit 2
+    }
+fi
 root=$(cd "${FLOODWARP_ROOT:?set the floodwarp checkout}" && pwd -P)
 base=${WARP_RESULTS:-${TMPDIR:-/tmp}}
 mkdir -p -- "$base"
@@ -81,5 +90,21 @@ if $channels; then
                 "$WARP_TEST_PYTHON" -B "$tests/hancock_channel.py" "$device" "$device" || failed=1
         done
     done
+fi
+if $orton; then
+    mkdir "$out/orton"
+    # Upstream final_catchment_qualification selects FP32 Manning
+    # depth power with FP64 state, predictor and flux for this method.
+    options=(--source "$out/orton/inputs.npz" --layout "${WARP_ORTON_LAYOUT:-dense}"
+        --start "${WARP_ORTON_START:-0}" --seconds "${WARP_ORTON_SECONDS:-600}")
+    if PYTHONPATH=$paths GPU_EXECUTION_DEVICE=cpu \
+        "$WARP_REFERENCE_PYTHON" -B -u "$tests/orton_hancock.py" "$out/orton" reference \
+        --directory "$release" "${options[@]}"; then
+        PYTHONPATH=$out/extension:$paths GPU_EXECUTION_DEVICE=$device \
+            "$WARP_TEST_PYTHON" -B -u "$tests/orton_hancock.py" "$out/orton" "$device" \
+            "${options[@]}" || failed=1
+    else
+        failed=1
+    fi
 fi
 exit "$failed"

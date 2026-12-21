@@ -143,7 +143,9 @@ if $production; then
     }
     production_case personal-vfcg
     production_case richards-packed "${richards[@]}"
-    production_case hancock-regimes localized broad_patch channel rain floodplain pulse front opening basin_rain channels
+    regimes=(localized broad_patch channel rain floodplain pulse front opening basin_rain channels)
+    if [[ -n ${WARP_ORTON_DIRECTORY:-} ]]; then regimes+=(orton); fi
+    production_case hancock-regimes "${regimes[@]}"
     production_case hancock-leaf base/explicit minor/subcycled crest/packed crest/diagonal switch/auto
 fi
 if $models; then

@@ -502,3 +502,35 @@ full original duration. Inspect new_routes_after_warmup for additional
 cold paths and warmup for separate measurements. Kernel routes do not
 uniquely identify every driver compilation. Compare like-for-like
 profiles and retain failed controls when interpreting these results.
+
+### Public Orton Bradley storm
+
+Use an extracted [v0.1.0 release](https://github.com/Lincoln-Environmental/floodwarp/releases/tag/v0.1.0)
+verified against its published SHA256SUMS. Retain the accompanying
+data licence and notices. The reference interpreter needs FloodWarp's
+raster extra. Both interpreters use the upstream validation and examples
+packages from the dev checkout. No model data are distributed here.
+
+```sh
+export WARP_ORTON_DIRECTORY=/path/to/orton_bradley_v0.1.0
+native/tests/hancock-regimes.sh cpu orton
+```
+
+This also joins --production when WARP_ORTON_DIRECTORY is set. The
+public release loader checks the forcing and rebuilds the dry 5 m
+state. The original geometry and forcing checks prepare the 10 m
+qualification domain. The upstream Hancock method uses FP64 fields,
+faces and predictor with FP32 Manning depth power. WARP_ORTON_LAYOUT
+defaults to dense. Separate runs may select sparse or tiles.
+
+The default measures **the opening 600 seconds only**. The 48-hour
+storm is followed by recession through 72 hours. Set WARP_ORTON_SECONDS
+to 259200 for that complete run. Set WARP_ORTON_START to measure a
+later window, for example 87300 with a 600-second duration. Both
+parameters must be multiples of 300 seconds. Warp CPU advances from
+the original start to create the common input checkpoint. Only the
+converted host reloads it. For windows of at least two intervals the
+converted host also saves and reloads its own state after the first
+300 seconds. Compare the uninterrupted original against the resumed
+trajectory. Timings separate preparation, warm-up, setup, prior
+advancement, checkpoint loading, restart and each solve interval.

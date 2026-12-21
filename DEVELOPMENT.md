@@ -3627,3 +3627,21 @@ Different contention and CPU throughput apply to individual runs.
 | Dynamic | .416 / .416 / .000 | 5.566 / 5.041 / .524 | 2.976 / 2.975 / .000 |
 | Tiles | .125 / .125 / .000 | 2.086 / 2.053 / .034 | 1.959 / 1.959 / .000 |
 | Hybrid | .123 / .123 / .000 | 1.844 / 1.813 / .031 | 1.212 / 1.212 / .000 |
+
+### Full-domain Orton Bradley input and restart
+
+Verified the FloodWarp v0.1.0 archive against its release checksums.
+Upstream release_initial, geometry and forcing_check prepared the
+562×422 grid with 140,417 active cells and 111 stage faces. Use the
+final qualification Hancock method, including mixed Manning power.
+The similarly named Purau installation example is a small LI/FV1 crop.
+The other prepared Purau catchment and stage line are separate inputs.
+
+For the opening 600 s, all 7,046.923 m³ of rain infiltrated and the
+water balance residual was zero. The Warp CPU control ran continuously.
+Converted CPU reloaded at 300 s. State, maxima, infiltration and both
+face volumes matched exactly. Warp wall / CPU / runnable wait took
+13.710 / 13.697 / 0.013 s, converted 38.880 / 38.627 / 0.254 s.
+A second control loaded the original Warp checkpoint at 300 s directly
+on converted CPU, again with all final fields identical. These dry
+intervals establish neither wet routing nor full-event qualification.
