@@ -15,6 +15,7 @@ pub struct Program<'a> {
     pub(super) constants: &'a [f64],
     pub(super) cpu: Option<super::cpu::Kernel>,
     grid_stride: bool,
+    pub(super) structured_shader: Option<bool>,
     pub(super) settings: Option<super::grid::Settings>,
     verified: OnceLock<Verification>,
 }
@@ -27,6 +28,8 @@ pub(super) struct Verification {
     pub(super) queue: Option<execution_ir::Queue>,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) shader: Option<super::shader::Plan>,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) structured: Option<super::shader::Structured>,
 }
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
@@ -37,6 +40,7 @@ impl<'a> Program<'a> {
             constants,
             cpu: None,
             grid_stride: false,
+            structured_shader: None,
             settings: None,
             verified: OnceLock::new(),
         }
@@ -57,6 +61,12 @@ impl<'a> Program<'a> {
     #[doc(hidden)]
     pub const fn with_grid_stride(mut self) -> Self {
         self.grid_stride = true;
+        self
+    }
+    /// Override direct expansion of small verified loops. The dispatcher
+    /// still checks eligibility, ownership, bounds and completion.
+    pub const fn with_structured_shader(mut self, enabled: bool) -> Self {
+        self.structured_shader = Some(enabled);
         self
     }
     /// Override the environment for this program. A width of one keeps
@@ -144,6 +154,12 @@ impl<'a> Program<'a> {
                         super::shader::Plan::new(self.code, self.registers, candidate)
                     }
                     None => None,
+                },
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                structured: if !self.grid_stride && !packets {
+                    super::shader::Structured::new(self.code, self.registers)
+                } else {
+                    None
                 },
                 layouts,
                 folds,

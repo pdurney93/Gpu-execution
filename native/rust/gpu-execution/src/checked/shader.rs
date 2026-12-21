@@ -10,6 +10,9 @@ use crate::tuning::{Family, Kernel, Precision};
 use cubecl::prelude::*;
 use execution_ir::{op::*, Grid, Queue, WORDS};
 
+mod structured;
+pub(super) use structured::Structured;
+
 type Inst = [u32; WORDS];
 
 // A mask and a column of finite extrema per active lane. This covers
@@ -289,6 +292,16 @@ fn block(
                 if !(index >= 0.0f64 && index < length && index == index.floor()) {
                     target = -2i32;
                 }
+            }
+        } else if comptime!(op == LANE_GET) {
+            let index = r[b];
+            let width = comptime!(a % 256);
+            if index >= 0.0f64 && index < width as f64 && index.floor() == index {
+                let source = comptime!(a / 256) + index as usize;
+                let value = r[source];
+                r[d] = value;
+            } else {
+                target = -2i32;
             }
         } else if comptime!(op == LOAD || op == STORE) {
             let index = r[b];

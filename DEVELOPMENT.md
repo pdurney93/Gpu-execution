@@ -3788,3 +3788,29 @@ tied to rebuilding the grouping index. Lease offsets and members from
 the scratch pool too, clear inactive rows and retain old leases for
 live readers. CPU and software Vulkan tests cover invalidation, empty
 groups and allocation-free recycling after the last reader drops.
+
+### Compile nested gathers on the device
+
+The opt-in structured CubeCL path expands verified control flow and
+dynamic vector reads. It retains ownership tags, checks indices, counts
+completions and bounds dynamic work. If the trial exhausts its budget
+or reports an invalid operation, abandon its private outputs before
+retrying the original schedule on that device. Tests covered partial
+groups, branches, nested loops, budget exhaustion and a late bad index.
+
+On software Vulkan the packed 103,680-cell sloping solve ran all 114
+interior Jacobian actions through compiled_device_structured. Their
+synchronized time was 14.240 s vs 55.488 s interpreted on a previous
+build. Solve wall / process CPU / summed runnable wait was
+173.018 / 218.549 / 225.880 s vs 257.439 / 337.790 / 298.389 s. Builds
+and concurrent load differed. Both matched Warp iterations, head and
+water table within 1.78e-15 m and boundary flux within 7.12e-17. The
+dominant interpreted launch is now evaluate_sides (49.532 s).
+
+Recalibration with the grouped storage change selected widths 4,096
+and 2,048 for compiled and grouped queues respectively. The FP64 pulse
+used 40 allocations, one 208-byte upload and 30,797 dispatches. Maximum
+field error was 3.13e-15. Wall / CPU / summed wait was 43.234 / 39.865 /
+95.291 s under competing builds. This establishes an allocation saving
+only. Different widths and contention preclude attributing elapsed
+time to the storage change.

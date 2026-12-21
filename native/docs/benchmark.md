@@ -490,6 +490,19 @@ owner discards the trial and runs the original schedule before
 publication. Summation retains the original packet order. Software Vulkan testing does not
 establish the best settings for a physical device.
 
+Set `GPU_EXECUTION_STRUCTURED_SHADER=1` to compile small, nested
+non-queue gather loops directly on the accelerator. A Rust
+`Program::with_structured_shader(true)` or `false` overrides this
+setting. This option is off by default. It accepts verified programs
+of 32–320 instructions with up to 48 registers, four natural loops
+and 40 block boundaries. Aliases, reductions and grid-stride loops
+keep their existing routes. A successful trial records
+`compiled_device_structured`. If a worker needs more than one
+instruction quantum, or a check fails, the engine discards staged
+changes and retries the checked schedule on the same device.
+Device errors propagate. Compare complete warmed solves with the
+option off and on before choosing a setting for physical hardware.
+
 ### Production hardware qualification
 
 From the engine checkout, set the absolute paths described above for

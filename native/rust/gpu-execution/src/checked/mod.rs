@@ -29,6 +29,7 @@ pub use storage::{Array, Binding};
 pub enum CompiledPath {
     Queue(usize),
     DirectQueue(usize),
+    DeviceStructured,
     Sparse,
     Stencil,
     Rows,
@@ -178,7 +179,7 @@ fn dispatch_bounded(
                     settings
                 };
                 if settings.width > 1 {
-                    let trial = Some((queue.step, settings));
+                    let trial = Schedule::Queue(queue.step, settings);
                     let status = attempt(program, device, n, bindings, aliases, limit, trial)?;
                     if status == 0 {
                         #[cfg(feature = "vulkan")]
@@ -194,12 +195,56 @@ fn dispatch_bounded(
             }
         }
     }
-    let status = attempt(program, device, n, bindings, aliases, limit, None)?;
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    if device.target() != crate::Target::Cpu
+        && n != 0
+        && aliases.is_empty()
+        && program.verify(bindings)?.structured.is_some()
+    {
+        let enabled = match program.structured_shader {
+            Some(value) => value,
+            None => match std::env::var("GPU_EXECUTION_STRUCTURED_SHADER").as_deref() {
+                Ok("1") => true,
+                Err(std::env::VarError::NotPresent) | Ok("0") => false,
+                _ => return Err("GPU_EXECUTION_STRUCTURED_SHADER must be 0 or 1".into()),
+            },
+        };
+        if enabled
+            && attempt(
+                program,
+                device,
+                n,
+                bindings,
+                aliases,
+                limit,
+                Schedule::Structured,
+            )? == 0
+        {
+            return Ok(());
+        }
+    }
+    let status = attempt(
+        program,
+        device,
+        n,
+        bindings,
+        aliases,
+        limit,
+        Schedule::Original,
+    )?;
     if status == 0 {
         Ok(())
     } else {
         Err(failed(status))
     }
+}
+
+#[derive(Clone, Copy)]
+enum Schedule {
+    Original,
+    Queue(usize, grid::Settings),
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    Structured,
 }
 
 fn attempt(
@@ -209,8 +254,12 @@ fn attempt(
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
     limit: usize,
-    queue: Option<(usize, grid::Settings)>,
+    schedule: Schedule,
 ) -> Result<i32> {
+    let queue = match schedule {
+        Schedule::Queue(slot, settings) => Some((slot, settings)),
+        _ => None,
+    };
     let n = match queue {
         None => logical,
         Some((_, settings)) => logical
@@ -426,6 +475,13 @@ fn attempt(
     // until every dispatched worker reports completion.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
+        (None, _) if matches!(schedule, Schedule::Structured) => {
+            let shader = plan
+                .structured
+                .as_ref()
+                .ok_or("missing structured shader")?;
+            Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
+        }
         (Some((_, settings)), Some(shader)) if shader.enabled(settings.compile) => {
             Some(shader.run(
                 device,
@@ -442,7 +498,12 @@ fn attempt(
     #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
     let direct: Option<i32> = None;
     let (status, route) = if let Some(result) = direct {
-        (result, CompiledPath::DirectQueue(n))
+        let path = if queue.is_some() {
+            CompiledPath::DirectQueue(n)
+        } else {
+            CompiledPath::DeviceStructured
+        };
+        (result, path)
     } else {
         let mut registers = device.scratch_empty::<f64>(register_count)?;
         let mut job = Job {
@@ -487,7 +548,7 @@ fn attempt(
             _ => {}
         }
     }
-    if queue.is_some() {
+    if !matches!(schedule, Schedule::Original) {
         COMPILED.set(Some(route));
     }
     Ok(0)

@@ -194,6 +194,9 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
             {
                 "compiled_device_queue"
             }
+            ("checked_parallel", _) if item.compiled == Some(CompiledPath::DeviceStructured) => {
+                "compiled_device_structured"
+            }
             ("checked_parallel", _) if matches!(item.compiled, Some(CompiledPath::Queue(_))) => {
                 "checked_device_queue_interpreter"
             }
