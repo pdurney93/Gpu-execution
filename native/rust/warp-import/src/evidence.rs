@@ -29,15 +29,15 @@ fn revision(data: &Value, key: &str) -> Result<()> {
     }
     Ok(())
 }
-fn check_run(inv: &Value, trace: &Value, device: &str) -> Result<()> {
+fn dispatched(inv: &Value, trace: &Value, device: &str) -> Result<bool> {
     if trace
         .get("cpu_reference_sums")
         .is_some_and(|flag| flag != false)
     {
         return Err("input-order CPU reference sums cannot certify production execution".into());
     }
-    if trace["schema"] != 3 || trace["completed"] != true || trace["device"] != device {
-        return Err("expected a completed schema 3 launch on the reported device".into());
+    if trace["schema"] != 3 || trace["device"] != device {
+        return Err("expected a schema 3 launch on the reported device".into());
     }
     for key in ["engine_commit", "source_commit"] {
         revision(inv, key)?;
@@ -55,10 +55,19 @@ fn check_run(inv: &Value, trace: &Value, device: &str) -> Result<()> {
     if backend == "vulkan" {
         field(trace, "driver")?;
     }
-    if !matches!(trace["launches"].as_u64(),Some(n) if n>0) {
-        return Err("expected a nonempty dispatch".into());
+    if trace["outcome"] == "skipped" {
+        if trace["completed"] != false
+            || trace["launches"] != 0
+            || !matches!(trace["skipped_launches"].as_u64(), Some(n) if n > 0)
+        {
+            return Err("inconsistent skipped launch".into());
+        }
+        return Ok(false);
     }
-    Ok(())
+    if trace["completed"] != true || !matches!(trace["launches"].as_u64(),Some(n) if n>0) {
+        return Err("expected a completed nonempty dispatch".into());
+    }
+    Ok(true)
 }
 fn combine(state: &mut Value, passed: Option<bool>) {
     if let Some(result) = passed {
@@ -113,12 +122,16 @@ fn attach(inv: &mut Value, report: &Value) -> Result<usize> {
         _ => return Err("expected a boolean or null validation result".into()),
     };
     let mut matched = 0;
+    let mut skipped = false;
     for trace in rows {
         let module = field(trace, "module")?;
         let Some(relative) = module.strip_prefix(&format!("{package}.")) else {
             continue;
         };
-        check_run(inv, trace, device)?;
+        if !dispatched(inv, trace, device)? {
+            skipped = true;
+            continue;
+        }
         let file = format!("{}.py", relative.replace('.', "/"));
         let name = field(trace, "name")?;
         let stamp = field(trace, "translation_id")?;
@@ -180,6 +193,9 @@ fn attach(inv: &mut Value, report: &Value) -> Result<usize> {
             note_run(&mut child["status"], &run, level, outcome)?;
         }
         matched += 1;
+    }
+    if matched == 0 && skipped {
+        return Err("comparison contains only skipped launches for this package".into());
     }
     Ok(matched)
 }
@@ -381,6 +397,33 @@ mod tests {
         );
         assert!(child["specializations"]["fp64"]["status"]["validated"].is_null());
         assert_eq!(inv["results_by_target"][0]["record_class"], "Mapping");
+    }
+    #[test]
+    fn skipped_launches_cannot_certify_dispatch() {
+        let mut log = record("vulkan-software", "sequence", Some(true));
+        let mut skipped = log["trace"][0].clone();
+        skipped["outcome"] = json!("skipped");
+        skipped["completed"] = json!(false);
+        skipped["launches"] = json!(0);
+        skipped["skipped_launches"] = json!(3);
+        log["trace"].as_array_mut().unwrap().push(skipped);
+        let mut inv = inventory();
+        assert_eq!(attach(&mut inv, &log).unwrap(), 1);
+        summarize(&mut inv).unwrap();
+        assert_eq!(
+            inv["definitions"][0]["status"]["runs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(inv["results_by_target"][0]["launches"], 2);
+
+        log["trace"].as_array_mut().unwrap().remove(0);
+        assert!(attach(&mut inventory(), &log).is_err());
+        log["trace"][0]["launches"] = json!(1);
+        log["trace"][0]["completed"] = json!(true);
+        assert!(attach(&mut inventory(), &log).is_err());
     }
     #[test]
     fn reject_stale_ambiguous_or_unexecuted_evidence() {
