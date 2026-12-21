@@ -3718,3 +3718,31 @@ load differ. All three kept exactly the Warp fields and iteration counts.
 The sloping solve changed seed_action from 3.152 to .157 s, finish_sides
 from 2.428 to .423 s and face_coefficients from 1.141 to .142 s.
 Boundary actions still used checked blocks (2.122 s).
+
+### Packed software Vulkan and wet Orton continuation
+
+Both 103,680-cell steady solves passed on llvmpipe with the original
+seven-level packed red-black line hierarchy, matching Newton, Krylov
+and matvec counts. Maximum head and water table errors were 1.78e-15 m,
+boundary flux error at most 7.12e-17. Synchronized profiles include
+first use. Flat took 100.19 s with 237 interpreted calls (43.15 s)
+and 8,198 direct calls (56.19 s). Slope took 257.44 s, 337.79 CPU,
+298.39 summed runnable wait, with 406 interpreted calls (219.94 s)
+and 7,000 direct calls (35.95 s). The top slope costs were evaluate_sides
+(55.66 s) and interior_action_cpu (55.49 s). The latter ran on Vulkan
+because upstream selects that kernel on a non-CUDA device.
+
+The hardware runner now retains an independently checked disposable
+Richards solve before reconstructing the model. Flat passed twice
+in that process. Warm solve wall / CPU / summed wait took
+68.24 / 55.65 / 113.46 s, with 113 Krylov iterations. These
+contention-affected diagnostics do not measure physical GPU speed.
+
+At 43,500 s the continuous upstream Orton storm had 162.500 m³ stored.
+Converted CPU loaded that checkpoint and restarted again at 43,800 s.
+At 44,100 s all five arrays matched exactly, including both face
+volumes. Both hosts accepted 1,171 steps and rejected 947 CFL trials.
+Storage reached 633.966 m³ with residual 4.24e-11 m³ and zero outlet
+flow. Wall / CPU / runnable wait were 73.729 / 70.578 / 3.151 s for
+Warp CPU and 176.524 / 149.275 / 27.244 s for converted CPU, excluding
+prior advancement, restart and setup. This qualifies a wet interval only.

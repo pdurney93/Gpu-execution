@@ -49,6 +49,7 @@ cd "$out"
 paths=$root:$root/validation/nmpfa_reuse:$tests
 options=()
 if [[ ${WARP_PROFILE:-0} == 1 ]]; then options+=(--profile); fi
+if [[ ${WARP_RICHARDS_WARMUP:-0} == 1 ]]; then options+=(--warmup); fi
 failed=0
 for scenario in "$@"; do
     ref="$out/warp-$scenario"
@@ -58,6 +59,8 @@ for scenario in "$@"; do
         "$tests/richards_packed.py" "$scenario" "$device" "$out/$scenario" --reference "$ref" \
         "${options[@]}" | tee "$scenario.log" || { failed=1; continue; }
     jq '{status,method,active_cells,coarse_operator,smoother,hierarchy_columns,max_errors,
+        warmed,warmup_s,setup_wall,matched_iterations,full_run_s,
+        wait_s:([.intervals[].solve_timing.scheduler_wait_s]|add),
         wall_s:([.intervals[].solve_timing.wall_s]|add),
         cpu_s:([.intervals[].solve_timing.process_cpu_s]|add)}' "$out/$scenario/result.json"
 done

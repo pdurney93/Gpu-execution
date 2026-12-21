@@ -7,6 +7,7 @@ The operators, nonlinear solver, time integration, inputs and water-table
 calculation are imported from the upstream checkout.
 """
 import argparse
+import gc
 import hashlib
 import json
 import os
@@ -202,7 +203,7 @@ def compare(folder, report, g, fields):
     assert max(errors["head"], errors["water_table"]) <= 1.e-7, errors
 
 
-def run(args, report):
+def solve(args, report):
     case, size, scheme, steps = CASES[args.case]
     if not hasattr(wp, "device_stats"):
         raise RuntimeError("converted solve needs the generated extension")
@@ -210,12 +211,14 @@ def run(args, report):
     start = time.perf_counter()
     wp.init()
     dev = wp.get_device(device)
+    report["before_setup"] = wp.device_stats(device)
     wp.start_kernel_trace(device, timing=args.profile)
     try:
         timer = Measurement()
         g, system, session, dt = prepare(args.case, dev)
         wp.synchronize_device(dev)
         report["setup_timing"] = timer.finish(device)
+        report["after_setup"] = wp.device_stats(device)
     finally:
         report["setup_trace"] = wp.stop_kernel_trace()
     assert report["setup_trace"] and all(t["execution_mode"] in ("standard", "checked_parallel") and
@@ -257,8 +260,32 @@ def run(args, report):
     assert {"relax", "prolong", "restrict"} <= active, active
     report["packed_kernels"] = sorted(active)
     report["device_stats"] = wp.device_stats(device)
+    validation_start = time.perf_counter()
     compare(args.reference, report, g, fields)
+    report["validation_s"] = time.perf_counter()-validation_start
     report["status"] = "solved"
+
+
+def run(args, report):
+    start = time.perf_counter()
+    if args.warmup:
+        # Exercise every steady or transient specialization on a disposable
+        # session. Keep the device and its pipelines. Never carry a head,
+        # nonlinear history or Krylov workspace into the measured run.
+        warmup = dict(status="failed")
+        report["warmup"] = warmup
+        solve(args, warmup)
+        gc.collect()
+        wp.synchronize_device(args.method)
+        report["warmup_s"] = time.perf_counter()-start
+    report["warmed"] = args.warmup
+    solve(args, report)
+    if args.warmup:
+        assert report["hierarchy_columns"] == warmup["hierarchy_columns"]
+        for first, second in zip(warmup["intervals"], report["intervals"], strict=True):
+            for key in ("newton", "krylov", "matvecs", "accepted", "rejected", "bdf2"):
+                assert first[key] == second[key], key
+    report["full_run_s"] = time.perf_counter()-start
 
 
 if __name__ == "__main__":
@@ -268,6 +295,7 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--reference", type=Path)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--warmup", action="store_true", help="validate a disposable full converted solve first")
     options = parser.parse_args()
     if options.method != "reference" and options.reference is None:
         parser.error("converted runs require --reference")

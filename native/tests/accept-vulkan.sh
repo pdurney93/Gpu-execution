@@ -138,6 +138,7 @@ if $production; then
         local suite=$1
         shift
         WARP_RESULTS="$out/production" WARP_HANCOCK_MANNING=fp64 WARP_HANCOCK_WARMUP="${WARP_HANCOCK_WARMUP:-1}" \
+            WARP_RICHARDS_WARMUP="${WARP_RICHARDS_WARMUP:-1}" \
             "$root/native/tests/$suite.sh" "$device" "$@" 2>&1 \
             | tee "$out/production/$suite.log" || production_failed=1
     }

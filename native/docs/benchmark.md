@@ -346,13 +346,13 @@ after host argument validation. Waiting after each call changes submission
 overlap. Use an independent solve with a final fence for comparisons.
 The ordinary trace leaves timing disabled.
 
-`execution_path` distinguishes `compiled_cpu`, `compiled_device`,
-`checked_cpu_blocks`, `checked_cpu_interpreter`,
-`checked_device_interpreter` and `ordered`. Compiled checked blocks
-share bounds and ownership checks and may invoke the evaluator for
-individual instructions or resume. Each checked accelerator launch runs
-an interpreter inside a compiled shader. Single-worker launches can
-occur on any of these paths. Device results require the adapter and
+`execution_path` distinguishes `compiled_cpu` and `compiled_device`
+from specialized paths such as `compiled_cpu_sparse` and
+`compiled_device_queue`. The `checked_cpu_blocks` path may invoke the
+evaluator for individual instructions or resume. Interpreter paths
+include `checked_cpu_interpreter`, `checked_device_interpreter` and
+`checked_device_queue_interpreter`. Check `ordered` separately from
+the count of launches with a single logical worker. Device results require the adapter and
 software flags alongside these timings.
 
 ### Full packed RichardsWarp controls
@@ -377,8 +377,9 @@ the selected coarse operator, hierarchy, smoother, endpoint mobility,
 accepted and rejected steps, BDF2 use, storage, exterior volume, heads,
 water table and boundary flux. Inspect `matched_iterations` before using
 a time as a matched comparison. A nonzero exit or failed result is not
-qualification. The accelerated command is a validation target. The
-full cases have been tested on CPU only.
+qualification. All five cases have run on CPU. The flat and sloping
+103,680-cell steady cases have also passed on software Vulkan.
+Physical Vulkan is still a validation target.
 
 The build log separates source translation from the release build.
 Each case records construction, synchronised solve intervals, per-step
@@ -387,6 +388,13 @@ Host runs are pinned to one available logical CPU. Warp compiler events
 are recorded by the upstream runner. The optional profiling mode waits
 after every converted kernel and changes overlap. Keep it separate from
 throughput runs. The first device run may include pipeline preparation.
+Set `WARP_RICHARDS_WARMUP=1` to validate a disposable complete solve,
+release its model, then reconstruct from the original state on the same
+device. The hardware production runner requests this by default. The
+`warmup` record carries cold construction and solve timings, including
+first pipeline use. The main intervals cover the newly constructed solve.
+`full_run_s` includes both runs and validation. Use the counter snapshots
+around each phase to separate device costs. Peak memory is cumulative.
 
 ### Production Hancock controls
 
@@ -542,3 +550,13 @@ converted host also saves and reloads its own state after the first
 300 seconds. Compare the uninterrupted original against the resumed
 trajectory. Timings separate preparation, warm-up, setup, prior
 advancement, checkpoint loading, restart and each solve interval.
+
+Reproduce the first wet restart control on the original 10 m domain with
+
+```sh
+WARP_ORTON_START=43500 WARP_ORTON_SECONDS=600 native/tests/hancock-regimes.sh cpu orton
+```
+
+The original host must advance through 43,500 s before this window.
+It includes wetting and rejected CFL trials. Boundary outflow is still
+zero at its end. Use a later window to test the outlet response.
