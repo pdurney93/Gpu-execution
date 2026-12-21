@@ -365,7 +365,8 @@ fn input(i: usize) -> f32 {
 }
 
 macro_rules! fields {
-    ($module:ident,$ty:ident) => {
+    ($module:ident, $ty:ident, $zero:literal, $eighth:literal, $half:literal,
+     $one:literal, $three_halves:literal) => {
         mod $module {
             use super::*;
             #[kernel]
@@ -438,24 +439,26 @@ macro_rules! fields {
             fn axpy(i: usize, a: &[$ty], b: &[$ty], out: &mut [$ty], alpha: $ty) {
                 out[i] = a[i] + b[i] * alpha;
             }
+            // Use literals of the same precision as the array. Casting
+            // f32 constants makes the f64 launch a mixed-precision key.
             #[kernel]
             #[launch_family(Nonlinear)]
             fn piecewise(i: usize, a: &[$ty], out: &mut [$ty]) {
                 let v = a[i];
                 let mut z = v * v;
-                if v < (0.0f32 as $ty) {
+                if v < $zero {
                     z = v * z;
-                    if v < -(1.0f32 as $ty) {
-                        z += (0.125f32 as $ty);
+                    if v < -$one {
+                        z += $eighth;
                     }
-                } else if v > (1.5f32 as $ty) {
-                    z = 0.5f32 as $ty;
-                } else if v > (0.5f32 as $ty) {
+                } else if v > $three_halves {
+                    z = $half;
+                } else if v > $half {
                     z -= v;
-                } else if v > (0.125f32 as $ty) {
+                } else if v > $eighth {
                     z += v;
-                } else if v == (0.0f32 as $ty) {
-                    z = 1.0f32 as $ty;
+                } else if v == $zero {
+                    z = $one;
                 }
                 out[i] = z;
             }
@@ -588,8 +591,8 @@ macro_rules! fields {
         }
     };
 }
-fields!(single, f32);
-fields!(double, f64);
+fields!(single, f32, 0.0f32, 0.125f32, 0.5f32, 1.0f32, 1.5f32);
+fields!(double, f64, 0.0f64, 0.125f64, 0.5f64, 1.0f64, 1.5f64);
 
 #[kernel]
 fn promote(i: usize, x: &[f32], out: &mut [f64]) {

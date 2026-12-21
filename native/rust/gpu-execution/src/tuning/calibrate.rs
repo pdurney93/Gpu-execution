@@ -390,14 +390,29 @@ impl Search<'_> {
         }
         self.device.set_strategy(Some(Strategy::default()))?;
         let mut sample = make(case, self.device)?;
-        self.search(
+        let result = self.search(
             sample.as_mut(),
             &expected,
             case.key,
             case.workers,
             repeats(case),
             alternatives,
-        )
+        )?;
+        if let Some(choice) = &result {
+            if choice.strategy != Strategy::default() {
+                // The search forces a strategy, bypassing the ordinary
+                // lookup. Replay through the actual key before saving it.
+                let d = self.device;
+                install_trial_choice(d, choice)?;
+                prepare(d, sample.as_mut())?;
+                let before = d.adjusted_launches();
+                execute(d, sample.as_mut(), 1)?;
+                if d.adjusted_launches() == before || !matches(sample.as_ref(), &expected) {
+                    return Err(format!("profile replay failed for {:?}", choice.workload));
+                }
+            }
+        }
+        Ok(result)
     }
 
     fn search(
@@ -498,6 +513,20 @@ impl Search<'_> {
         Ok(Some(best))
     }
 }
+
+// Only the disposable calibration session sees this isolated profile.
+// Subsequent search trials set their own override before executing.
+fn install_trial_choice(d: &Device, choice: &Choice) -> Result<()> {
+    let Ok(mut state) = d.policy()?.state.write() else {
+        return Err("unavailable launch policy".into());
+    };
+    let mut profile = super::Profile::empty(state.profile.hardware.clone());
+    profile.choices.push(choice.clone());
+    state.apply(profile, "trial")?;
+    state.fixed = None;
+    Ok(())
+}
+
 fn reusable(choices: &[Choice], key: Workload, exhaustive: bool) -> bool {
     choices
         .iter()
@@ -816,6 +845,60 @@ pub fn devices() -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires explicit Vulkan calibration hardware"]
+    fn family_profiles_reach_real_workloads() -> Result<()> {
+        let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+        let device = Device::open(target)?;
+        let profile = device.tuning_profile()?.profile;
+        let options = Options {
+            exhaustive: true,
+            ..Default::default()
+        };
+        device.policy()?.state.write().unwrap().enabled = true;
+        let mut families = std::collections::BTreeSet::new();
+        let mut tested = std::collections::BTreeSet::new();
+        let mut missed = Vec::new();
+        for case in options.cases(&profile.hardware, false) {
+            let key = case.key;
+            families.insert((key.family, key.precision));
+            let size = match key.family {
+                Family::Readback | Family::PairTail | Family::SumTail => Size::Tiny,
+                _ => Size::Small,
+            };
+            if Size::of(case.count) != size {
+                continue;
+            }
+            // Force a non-default winner independent of timing noise. Never
+            // write the synthetic choice to the user's profile. Apply only
+            // this one key so an unrelated adjustment cannot hide a miss.
+            let strategy = candidates(key, &profile.hardware, false)[0];
+            assert_ne!(strategy, Strategy::default());
+            let choice = Choice {
+                workload: key,
+                strategy,
+                elements: case.workers,
+                baseline_s: 2.0,
+                selected_s: 1.0,
+                tested: 2,
+                exhaustive: false,
+                max_abs_error: 0.0,
+            };
+            install_trial_choice(&device, &choice)?;
+            let mut expected = None;
+            comparison(case, &Device::cpu(), true, &mut expected)?;
+            let run = comparison(case, &device, profile.hardware.software, &mut expected)?;
+            tested.insert((key.family, key.precision));
+            println!("{key:?} adjusted {}/{}", run.adjusted_launches, run.repeats);
+            if run.adjusted_launches != run.repeats {
+                missed.push(key);
+            }
+        }
+        assert_eq!(tested, families);
+        assert!(missed.is_empty(), "profile replay failures: {missed:?}");
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires explicit Vulkan calibration hardware"]
