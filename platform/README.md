@@ -77,3 +77,32 @@ historical attributions in `native/THIRD_PARTY_NOTICES.md` and the licences
 in `native/third_party_licenses`. Some notices concern components outside
 this distribution. No NVIDIA Warp binary, CUDA toolkit or external model
 source is bundled. Respect the licence of every input you convert.
+
+## Hardware qualification
+
+Use Python 3.10+ and a new output directory. Run once per reported
+adapter. This script needs only the Python standard library. It builds
+the release CLI by default. Use `--debug` for development or
+`--executable /path/to/gpu-execution` for a prebuilt Vulkan CLI.
+
+```sh
+python3 platform/qualify.py vulkan:0 outputs/card0
+python3 platform/qualify.py vulkan-software outputs/mesa --debug
+```
+
+The script enumerates adapters, calibrates the medium elementwise
+workload, reloads an isolated profile and compares generic and selected
+Vulkan strategies with Rust CPU in separate benchmark stages. It checks
+integer and FP32 data plus FP64 and mixed precision when supported.
+The numerical check compares every output bit. The script also checks
+dispatch counts and whether non-default choices reached each timed
+launch. Only successful runs write `passed.json`. Raw device,
+calibration, profile and benchmark JSON remain available after failure.
+Use `--seconds 180` for a longer per-stage budget.
+
+The report includes device limits and any reported heap capacity.
+Neither measures current free memory. The isolated cache lives under
+the output directory's `profile/`. To reuse it, set
+`GPU_EXECUTION_TUNING_DIR` to that absolute path for matching builds.
+This check qualifies a specific workload and device. Other workloads
+and drivers need separate verification.
