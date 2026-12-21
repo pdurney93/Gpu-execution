@@ -53,12 +53,6 @@ impl Builder {
         self.calc(Code::I_ADD, base, offset)
     }
     fn load(&mut self, a: Array, index: Number) -> Result<Number> {
-        if matches!(
-            self.storage[a.slot as usize].access,
-            Access::AtomicI32 | Access::AtomicBits
-        ) {
-            return Err("atomic target also read".into());
-        }
         self.loaded.insert(a.slot);
         if a.ty == "i32" && a.width == 1 && a.rank == 1 {
             self.read_slots
@@ -90,10 +84,17 @@ impl Builder {
             ));
         }
         let spec = &mut self.storage[a.slot as usize];
-        if matches!(spec.access, Access::AtomicI32 | Access::AtomicBits) {
-            return Err("atomic target also assigned".into());
+        if spec.access == Access::AtomicI32 {
+            if a.ty != "i32" || a.width != 1 || a.rank != 1 {
+                return Err(
+                    "ordinary writes to atomic storage require a scalar int32 array".into(),
+                );
+            }
+        } else if spec.access == Access::AtomicBits {
+            return Err("atomic bit storage cannot be assigned".into());
+        } else {
+            spec.access = Access::Update;
         }
-        spec.access = Access::Update;
         for i in 0..a.width {
             let at = self.component_offset(index, i)?;
             self.emit(Code::STORE, x.base + i, a.slot, at.base);

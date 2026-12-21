@@ -1027,22 +1027,28 @@ fn integer_atomic_exchange(d: &Device) -> Result<()> {
         [STORE, 3, 1, 4],
         [I_ATOMIC_LOAD, 5, 0, 0],
         [STORE, 5, 1, 0],
+        [LITERAL, 6, 3, 0], // increment 3
+        [LOAD, 5, 0, 0],
+        [ADD, 5, 5, 6],
+        [STORE, 5, 0, 0],
+        [I_ATOMIC_LOAD, 5, 0, 0],
+        [STORE, 5, 1, 0],
         [END, 0, 0, 0],
     ]
     .concat();
     execute(
         d,
         1,
-        6,
+        7,
         &code,
-        &[0., 1., 2.],
+        &[0., 1., 2., 3.],
         &mut [
             Binding::Atomic(&mut state, 1),
             Binding::Update(&mut result, 1, 1),
         ],
     )?;
-    assert_eq!(result.read()?, [2, 1]);
-    assert_eq!(state.read()?, [2]);
+    assert_eq!(result.read()?, [5, 1]);
+    assert_eq!(state.read()?, [5]);
     Ok(())
 }
 

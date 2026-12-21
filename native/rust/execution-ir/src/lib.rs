@@ -200,7 +200,11 @@ pub fn verify(
                     && match op {
                         BOUNDS | SIZE => b < layout.rank,
                         LOAD => {
-                            b < registers && matches!(layout.access, Access::Update | Access::Input)
+                            b < registers
+                                && matches!(
+                                    layout.access,
+                                    Access::Update | Access::Input | Access::AtomicI32
+                                )
                         }
                         I_ATOMIC_OR => {
                             b < registers
@@ -209,7 +213,10 @@ pub fn verify(
                         I_ATOMIC_LOAD => b < registers && layout.access == Access::AtomicI32,
                         I_ATOMIC_CAS => b < registers && layout.access == Access::AtomicI32,
                         I_ATOMIC_EXCH => b < registers && layout.access == Access::AtomicI32,
-                        STORE => b < registers && layout.access == Access::Update,
+                        STORE => {
+                            b < registers
+                                && matches!(layout.access, Access::Update | Access::AtomicI32)
+                        }
                         F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                             b < registers && layout.access == Access::Update
                         }

@@ -437,6 +437,8 @@ fn block(
                     let kind = bind[base + 3usize];
                     if kind == 0u32 {
                         r[d] = input[bind[base] as usize + local];
+                    } else if kind == 2u32 {
+                        r[d] = tags[pos].load() as f64;
                     } else {
                         let mut error = 0i32;
                         if kind != crate::checked::STAGED_INPUT {
@@ -449,9 +451,22 @@ fn block(
                         }
                     }
                 } else if comptime!(op == STORE) {
-                    let error = checked_store(tags, pos, owner, bind[base + 7usize], r[d], staged);
-                    if error != 0i32 {
-                        target = -error;
+                    if bind[base + 3usize] == 2u32 {
+                        let value = r[d];
+                        if value >= -2147483648.0f64
+                            && value < 2147483648.0f64
+                            && value == value.floor()
+                        {
+                            tags[pos].store(value as i32);
+                        } else {
+                            target = -6i32;
+                        }
+                    } else {
+                        let error =
+                            checked_store(tags, pos, owner, bind[base + 7usize], r[d], staged);
+                        if error != 0i32 {
+                            target = -error;
+                        }
                     }
                 } else {
                     target = integer_update(tags, pos, r, op, d);

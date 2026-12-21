@@ -388,7 +388,9 @@ macro_rules! evaluator {
                             let offset = bind[base + 2usize] as usize + local;
                             if inst == op::LOAD {
                                 let kind = bind[base + 3usize];
-                                if kind != 0u32 {
+                                if kind == 2u32 {
+                                    regs[target] = atomic_load(tags, offset) as f64;
+                                } else if kind != 0u32 {
                                     if kind != crate::checked::STAGED_INPUT {
                                         error = claim_read(tags,offset,owner);
                                     }
@@ -417,7 +419,16 @@ macro_rules! evaluator {
                                     regs[target]=old as f64;
                                 }
                             } else if inst == op::STORE {
-                                error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);
+                                if bind[base + 3usize] == 2u32 {
+                                    let value = regs[target];
+                                    if value >= -2147483648.0f64 && value < 2147483648.0f64 && value == value.floor() {
+                                        atomic_store(tags, offset, value as i32);
+                                    } else {
+                                        error = 6i32;
+                                    }
+                                } else {
+                                    error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);
+                                }
                             } else if inst == op::F_ATOMIC_ADD
                                 || inst == op::F_ATOMIC_MIN
                                 || inst == op::F_ATOMIC_MAX
@@ -488,6 +499,9 @@ pub(super) mod cpu {
     pub(in crate::checked) fn atomic_load(tags: &mut [Atomic<i32>], offset: usize) -> i32 {
         tags[offset]
     }
+    pub(in crate::checked) fn atomic_store(tags: &mut [Atomic<i32>], offset: usize, value: i32) {
+        tags[offset] = value;
+    }
     pub(in crate::checked) fn atomic_cas(
         tags: &mut [Atomic<i32>],
         offset: usize,
@@ -546,6 +560,10 @@ pub(super) mod gpu {
     #[cube]
     fn atomic_load(tags: &mut [Atomic<i32>], offset: usize) -> i32 {
         tags[offset].load()
+    }
+    #[cube]
+    fn atomic_store(tags: &mut [Atomic<i32>], offset: usize, value: i32) {
+        tags[offset].store(value)
     }
     #[cube]
     fn atomic_cas(tags: &mut [Atomic<i32>], offset: usize, expected: i32, replacement: i32) -> i32 {
