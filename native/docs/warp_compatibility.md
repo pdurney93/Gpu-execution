@@ -250,14 +250,22 @@ Use trusted projects for differential tests.
   without a separate validation dispatch. Mutable bindings are packed
   directly into staged storage. Only a successful launch publishes it.
 
-  Per-worker storage is reused serially on CPU. For 64 to 4,096
+  The CPU borrows immutable FP64 buffers for the duration of a checked
+  launch. Other input types still use a converted snapshot. A reader
+  aliased to an output always sees the staged owner. Per-worker storage
+  is reused serially on CPU. For 64 to 4,096
   instructions and at most 256 private slots, the importer emits Rust
   blocks that share the interpreter's memory checks and can resume at
   branches. Generic instructions remain available for every program.
   Device code can simplify a proven one-item span while retaining CPU
-  batching. GPU register banks
-  are bounded to 32 MiB including program counters and pending FP64
-  reductions. Ownership checks cover the full launch across banks.
+  batching. GPU register banks target 32 MiB including program counters
+  and pending FP64 reductions, with room for at least one worker.
+  Forward-only programs of at most 4,096 instructions can reserve fewer
+  reduction slots using the longest path through the program. The worker
+  grouping and reduction order stay fixed. Full windows with at most 128
+  rows clear their own registers in the first dispatch. Partial windows
+  and wider banks use a separate fill. Ownership checks cover the full
+  launch across windows.
   A guarded int64 counter can be bound only when empty. Nonempty
   counters, unsupported operations and programs exceeding instruction
   or memory limits fail before publishing staged writes.

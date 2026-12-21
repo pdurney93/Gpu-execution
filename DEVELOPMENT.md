@@ -2879,3 +2879,22 @@ overlap. No ordered launches or failed comparisons were observed in
 this selection. The report check preserved every existing measurement
 and produced 475 intervals in 159 matched rows, including the channel.
 The two single-solve temporal reports now include their workflow RSS.
+
+### Shrink checked storage and clear full windows in the first dispatch
+
+CPU workers borrow disjoint FP64 inputs. Aliases continue through the
+owner's staged, tagged memory. The device allocates the maximum reachable
+packet width for bounded forward programs without changing the worker
+window. Full windows of at most 128 rows clear their own interleaved
+registers before use. Partial windows retain a parallel fill because
+the packet base may be unaligned to the last stride.
+
+Against e139210 with tuning off, peak Rust process RSS for the original
+million-cell channel fell from 1,635,936 to 1,472,064 KiB. Allocations
+fell from 132 to 84. Estimated CPU solve time moved from 7.28 to 6.96 s.
+Mesa dispatches fell from 2,485 to 2,041. Waits held at 511 and timings
+were close (14.97 and 14.91 s). At 100,000 cells Mesa used 1,201 versus
+1,261 dispatches and 240,472,540 versus 248,386,092 peak engine bytes.
+CPU and software Vulkan passed the release checked tests, including a
+stale bank with two full windows and a three-lane tail. All seven
+restart outputs matched their earlier backend results bit for bit.

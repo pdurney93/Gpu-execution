@@ -903,6 +903,37 @@ fn packed_words(d: &Device) -> Result<()> {
     Ok(())
 }
 
+// Two full windows and a tail of three. The full bank has 64 lanes,
+// so the packet base is unaligned for that tail. Start with stale
+// storage and change a register that the next window reads at entry.
+fn window_initialization(d: &Device) -> Result<()> {
+    let n = 131;
+    let mut values = d.upload(&vec![-1.0f64; n])?;
+    let mut total = d.upload(&[0.0f64])?;
+    let code = [
+        [TID, 0, 0, 0],
+        [STORE, 1, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [F_ATOMIC_ADD, 1, 1, 2],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let program = Program::new(3, &code, &[1.]).with_window_registers(65518);
+    d.trim_scratch();
+    drop(d.scratch(64 * 7, 7.0f64)?);
+    program.execute(
+        d,
+        n,
+        &mut [
+            Binding::Update(&mut values, 1, 1),
+            Binding::Update(&mut total, 1, 1),
+        ],
+    )?;
+    assert_eq!(values.read()?, vec![0.; n]);
+    assert_eq!(total.read()?, [n as f64]);
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
     delayed_packets(d)?;
     packed_words(d)?;
@@ -918,6 +949,7 @@ fn exercise(d: &Device) -> Result<()> {
     resume(d)?;
     exceptional(d)?;
     errors(d)?;
+    window_initialization(d)?;
     Ok(())
 }
 #[test]

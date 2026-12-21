@@ -7,6 +7,10 @@ use execution_ir::{Access, Layout, HEADER};
 #[doc(hidden)]
 pub trait Array: sealed::Supported {
     fn describe(&self, device: &Device, rank: u32, width: u32, n: usize) -> Result<[u32; HEADER]>;
+    /// Only ordinary FP64 inputs on the same host device can be borrowed.
+    fn host_input(&self) -> Option<&[f64]> {
+        None
+    }
     fn snapshot(&self, target: &mut Buffer<f64>, start: usize);
     fn commit(&mut self, source: &Buffer<f64>, start: usize);
 }
@@ -47,9 +51,10 @@ fn describe<T: crate::Element>(
     Ok(entry)
 }
 macro_rules! array {
-    ($ty:ty,$kind:literal) => {
+    ($ty:ty,$kind:literal $(,$direct:item)?) => {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
+            $($direct)?
             fn describe(
                 &self,
                 device: &Device,
@@ -109,7 +114,17 @@ macro_rules! array {
         }
     };
 }
-array!(f64, 0);
+array!(
+    f64,
+    0,
+    fn host_input(&self) -> Option<&[f64]> {
+        match &self.storage {
+            crate::Storage::Cpu(values) => Some(values),
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            _ => None,
+        }
+    }
+);
 array!(f32, 1);
 array!(i32, 2);
 array!(u8, 3);

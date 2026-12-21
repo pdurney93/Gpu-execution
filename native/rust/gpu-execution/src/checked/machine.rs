@@ -12,7 +12,7 @@
 pub(super) const UNTOUCHED: i32 = -2147483647;
 
 macro_rules! evaluator {
-    ($(#[$attr:meta])* ; $(#[$special:meta])*) => {
+    ($item:ty; $(#[$attr:meta])* ; $(#[$special:meta])*) => {
         $(#[$attr])*
         #[inline]
         pub(in crate::checked) fn claim_read(tags: &mut [Atomic<i32>], offset: usize, owner: i32) -> i32 {
@@ -78,7 +78,7 @@ macro_rules! evaluator {
             packet: usize,
             code: &[u32],
             bind: &[u32],
-            input: &[f64],
+            input: &[$item],
             staged: &mut [f64],
             regs: &mut [f64],
             tags: &mut [Atomic<i32>],
@@ -324,7 +324,7 @@ macro_rules! evaluator {
                 } else if inst == op::TID {
                     regs[target] = (first + lane) as f64;
                 } else if inst == op::LITERAL {
-                    regs[target] = input[a];
+                    regs[target] = fetch(input, 0usize, a);
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
                     let index = regs[lane + (b + 1usize) * count];
                     let width = a % 256usize;
@@ -368,7 +368,7 @@ macro_rules! evaluator {
                                         regs[target] = staged[offset];
                                     }
                                 } else {
-                                    regs[target] = input[bind[base] as usize + local];
+                                    regs[target] = fetch(input, bind[base] as usize, local);
                                 }
                             } else if inst == op::STORE {
                                 error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);
@@ -462,14 +462,22 @@ pub(super) mod cpu {
             prior
         }
     }
-    evaluator!(;);
+    #[inline]
+    fn fetch(input: &[&[f64]], view: usize, index: usize) -> f64 {
+        input[view][index]
+    }
+    evaluator!(&[f64]; ;);
 }
 pub(super) use cpu::run;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod gpu {
     use cubecl::prelude::*;
     use execution_ir::op;
-    evaluator!(#[cube]; #[comptime]);
+    #[cube]
+    fn fetch(input: &[f64], offset: usize, index: usize) -> f64 {
+        input[offset + index]
+    }
+    evaluator!(f64; #[cube]; #[comptime]);
     #[cube(launch)]
     pub(crate) fn tick(
         code: &[u32],
@@ -483,11 +491,20 @@ mod gpu {
         first: u32,
         packet: u32,
         part: u32,
+        clear_len: u32,
         last: u32,
         #[comptime] extended: bool,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
+            // Only a complete worker window can reset in place. All
+            // rows, including the packet count and data, then have
+            // stride n. A lane never touches another lane's registers.
+            let mut index = lane;
+            while index < clear_len as usize {
+                regs[index] = 0.0f64;
+                index += n as usize;
+            }
             let base = part as i32 * crate::checked::PACKET_STRIDE;
             let mut paused = false;
             if packet > 0u32 && part > 0u32 {

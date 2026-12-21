@@ -10,7 +10,7 @@ pub struct CpuWorker<'a> {
     pub(super) worker: usize,
     pub(super) code: &'a [u32],
     pub(super) table: &'a [u32],
-    pub(super) input: &'a [f64],
+    pub(super) input: &'a [&'a [f64]],
     pub(super) staged: &'a mut [f64],
     pub(super) tags: &'a mut [Atomic<i32>],
     pub(super) packet: usize,
@@ -24,7 +24,7 @@ impl CpuWorker<'_> {
     }
     #[inline]
     pub fn literal(&self, slot: usize) -> f64 {
-        self.input[slot]
+        self.input[0][slot]
     }
     #[inline]
     pub fn extent(&self, offset: usize) -> f64 {
@@ -44,7 +44,7 @@ impl CpuWorker<'_> {
     pub fn read(&mut self, base: usize, index: f64) -> Result<f64, i32> {
         let local = self.local(base, index)?;
         if self.table[base + 3] == 0 {
-            return Ok(self.input[self.table[base] as usize + local]);
+            return Ok(self.input[self.table[base] as usize][local]);
         }
         let offset = self.table[base + 2] as usize + local;
         if self.table[base + 3] != super::STAGED_INPUT {

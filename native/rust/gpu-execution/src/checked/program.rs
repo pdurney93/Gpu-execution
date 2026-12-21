@@ -19,7 +19,7 @@ pub struct Program<'a> {
 pub(super) struct Verification {
     pub(super) layouts: Vec<Layout>,
     pub(super) folds: Vec<bool>,
-    pub(super) packets: bool,
+    pub(super) packet_slots: usize,
     pub(super) extended: bool,
 }
 impl<'a> Program<'a> {
@@ -79,7 +79,11 @@ impl<'a> Program<'a> {
             let _ = self.verified.set(Verification {
                 layouts,
                 folds,
-                packets,
+                packet_slots: if packets {
+                    packet_bound(self.code.as_chunks::<WORDS>().0)
+                } else {
+                    0
+                },
                 extended,
             });
         }
@@ -98,5 +102,48 @@ impl<'a> Program<'a> {
             }
         }
         Ok(plan)
+    }
+}
+
+// Called after verification. Jump targets are in range and the final
+// instruction is END. A forward-only program visits each instruction at
+// most once. Count the longest path, retaining room for a full packet on
+// backedges or if analysis would cost more than one quantum of storage.
+fn packet_bound(code: &[[u32; WORDS]]) -> usize {
+    use execution_ir::{floating_atomic, op, PACKET, QUANTUM};
+    if code.len() > QUANTUM as usize {
+        return PACKET;
+    }
+    let mut widths = vec![0usize; code.len()];
+    for (pc, &[inst, d, _, _]) in code.iter().enumerate().rev() {
+        let dest = d as usize;
+        widths[pc] = match inst {
+            op::END => 0,
+            op::JUMP | op::BRANCH_ZERO if dest <= pc => return PACKET,
+            op::JUMP => widths[dest],
+            op::BRANCH_ZERO => widths[dest].max(widths[pc + 1]),
+            _ => widths[pc + 1] + usize::from(floating_atomic(inst)),
+        };
+    }
+    // Keep the normal packet path even if a reduction is unreachable.
+    widths[0].clamp(1, PACKET)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packet_bound;
+    use execution_ir::{op::*, PACKET};
+
+    #[test]
+    fn capacity_follows_the_longer_arm_and_retains_the_full_loop_packet() {
+        let add = [F_ATOMIC_ADD, 0, 0, 0];
+        let end = [END, 0, 0, 0];
+        let mut arms = [[BRANCH_ZERO, 3, 0, 0], add, [JUMP, 5, 0, 0], add, add, end];
+        assert_eq!(packet_bound(&arms), 2);
+        arms[2][1] = 0;
+        assert_eq!(packet_bound(&arms), PACKET);
+        let mut long = vec![add; PACKET + 2];
+        long.push(end);
+        assert_eq!(packet_bound(&long), PACKET);
     }
 }

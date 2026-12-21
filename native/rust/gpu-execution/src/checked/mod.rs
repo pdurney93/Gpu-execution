@@ -113,7 +113,10 @@ fn dispatch_bounded(
     let layouts = &plan.layouts;
     let (registers, code, constants) = (program.registers, program.code, program.constants);
     device.require(true, 7)?;
-    let extra = if !plan.packets {
+    // The original worker window fixes reduction grouping and remains
+    // unchanged. Only shrink the backing storage for a verified device
+    // program. Host callbacks retain their full one-worker packet.
+    let extra = if plan.packet_slots == 0 {
         0
     } else {
         1 + 2 * execution_ir::PACKET
@@ -131,12 +134,17 @@ fn dispatch_bounded(
     let mut register_count = active
         .checked_mul(registers as usize + 1)
         .ok_or("register size overflow")?;
-    let packet = if !plan.packets {
+    let packet = if plan.packet_slots == 0 {
         0
     } else {
         let base = register_count;
+        let reserved = if device.target() == crate::Target::Cpu {
+            extra
+        } else {
+            1 + 2 * plan.packet_slots
+        };
         let extra = active
-            .checked_mul(extra)
+            .checked_mul(reserved)
             .ok_or("atomic packet size overflow")?;
         size(&mut register_count, extra)?;
         base
@@ -206,13 +214,16 @@ fn dispatch_bounded(
     // length for ownership tags and the grouped reduction workspace.
     let mut tag_len = staged_len;
     let mut bank_len = staged_len;
+    let host = device.target() == crate::Target::Cpu;
     for (arg, header) in bindings.iter().zip(headers) {
         match arg {
             Binding::Alias(..) if header[3] != 1 => {
                 return Err("checked alias has no writable owner".into());
             }
-            Binding::Input(..) if header[3] == 0 => {
-                place_input(header, &mut source_len, &mut bank_len, limit)?;
+            Binding::Input(x, ..) if header[3] == 0 => {
+                if !host || x.host_input().is_none() {
+                    place_input(header, &mut source_len, &mut bank_len, limit)?;
+                }
             }
             Binding::Atomic(..) | Binding::AtomicBits(..) => {
                 header[2] = size(&mut tag_len, header[1] as usize)?;
@@ -224,7 +235,7 @@ fn dispatch_bounded(
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
-    let mut registers = device.scratch(register_count, 0f64)?;
+    let mut registers = device.scratch_empty::<f64>(register_count)?;
     if !prefix.is_empty() {
         match &mut inputs.storage {
             crate::Storage::Cpu(slice) => slice[..prefix.len()].copy_from_slice(&prefix),
@@ -241,10 +252,34 @@ fn dispatch_bounded(
             Binding::Scalar(_) | Binding::Alias(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
+            Binding::Input(x, ..) if host && x.host_input().is_some() => {}
             Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out),
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
+        }
+    }
+    // A host read header selects a slice. Slot zero holds the literal
+    // pool. All accesses to writable aliases still use the staged owner.
+    let mut views = Vec::new();
+    if host {
+        let packed = inputs.host();
+        views.push(packed);
+        for (arg, header) in bindings.iter().zip(table.as_chunks_mut::<HEADER>().0) {
+            if header[3] != 0 {
+                continue;
+            }
+            let direct = match arg {
+                Binding::Input(x, ..) => x.host_input(),
+                _ => None,
+            };
+            let start = header[0] as usize;
+            let len = header[1] as usize;
+            header[0] = u32::try_from(views.len()).map_err(|_| "too many input views")?;
+            views.push(match direct {
+                Some(values) => values,
+                None => &packed[start..start + len],
+            });
         }
     }
     let mut job = Job {
@@ -253,6 +288,8 @@ fn dispatch_bounded(
         active,
         code,
         table: &table,
+        host_inputs: &views,
+        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         input: &inputs,
         staged: &mut staged,
         registers: &mut registers,
@@ -261,7 +298,7 @@ fn dispatch_bounded(
         staged_len,
         packet,
     };
-    job.run(program.cpu, plan.extended)?;
+    job.run(program.cpu, plan.extended, plan.packet_slots)?;
     for (arg, header) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
@@ -282,6 +319,8 @@ struct Job<'a> {
     active: usize,
     code: &'a [u32],
     table: &'a [u32],
+    host_inputs: &'a [&'a [f64]],
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     input: &'a Buffer<f64>,
     staged: &'a mut Buffer<f64>,
     registers: &'a mut Buffer<f64>,
@@ -303,22 +342,25 @@ fn failed(status: i32) -> String {
     .into()
 }
 impl Job<'_> {
-    fn run(&mut self, compiled: Option<cpu::Kernel>, _extended: bool) -> Result<()> {
+    fn run(
+        &mut self,
+        compiled: Option<cpu::Kernel>,
+        _extended: bool,
+        _packet_slots: usize,
+    ) -> Result<()> {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if self.device.accelerator().is_some() {
-            return self.run_device(_extended);
+            return self.run_device(_extended, _packet_slots);
         }
         for worker in 0..self.total {
-            if worker != 0 {
-                self.registers.host_mut().fill(0.0);
-            }
+            self.registers.host_mut().fill(0.0);
             let mut status = 1;
             for _ in 0..MAX_TICKS {
                 let mut state = CpuWorker {
                     worker,
                     code: self.code,
                     table: self.table,
-                    input: self.input.host(),
+                    input: self.host_inputs,
                     staged: self.staged.host_mut(),
                     tags: self.tags.host_mut(),
                     packet: self.packet,
@@ -344,7 +386,7 @@ impl Job<'_> {
         Ok(())
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    fn run_device(&mut self, extended: bool) -> Result<()> {
+    fn run_device(&mut self, extended: bool, packet_slots: usize) -> Result<()> {
         use crate::{accelerator::count, LANES};
         use cubecl::prelude::CubeDim;
         let device = self.device;
@@ -355,9 +397,14 @@ impl Job<'_> {
         let capacity = self.active;
         for first in (0..self.total).step_by(capacity) {
             self.active = capacity.min(self.total - first);
-            if first != 0 {
+            // A short final window may have an unaligned packet base.
+            // Keep a parallel fill there and for wide register files.
+            let clear_len = if self.active == capacity && self.registers.len() / capacity <= 128 {
+                self.registers.len() as u32
+            } else {
                 self.registers.fill(0.)?;
-            }
+                0
+            };
             let mut status = 1;
             // Probe short programs first. Long-running workers share one
             // completion count and sticky error across several ticks.
@@ -391,6 +438,7 @@ impl Job<'_> {
                         first as u32,
                         self.packet as u32,
                         part as u32,
+                        if tick == 0 && part == 0 { clear_len } else { 0 },
                         u32::from(part + 1 == steps),
                         extended,
                     );
@@ -404,7 +452,11 @@ impl Job<'_> {
                 if self.packet > 0 && result[2] != 0 {
                     let part = result[2] / PACKET_STRIDE;
                     let width = result[2] % PACKET_STRIDE;
-                    if width <= 0 || part < 0 || part as usize >= steps {
+                    if width <= 0
+                        || width as usize > packet_slots
+                        || part < 0
+                        || part as usize >= steps
+                    {
                         return Err("invalid checked packet report".into());
                     }
                     if status <= 1 {
@@ -435,10 +487,47 @@ mod tests {
     use super::{dispatch_bounded, op::*, Binding, Device, Program, Result};
 
     #[test]
+    fn direct_host_reads_share_neither_scalar_storage_nor_writable_aliases() -> Result<()> {
+        let device = Device::cpu();
+        let input = device.upload(&[0.125f64, 2.25, -9.0])?;
+        let mut out = device.upload(&[8f64, 9.])?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LOAD, 2, 0, 0],
+            [STORE, 2, 3, 0],
+            [LOAD, 3, 2, 0],
+            [LOAD, 4, 1, 1],
+            [ADD, 5, 3, 4],
+            [STORE, 5, 3, 0],
+            [END, 0, 0, 0],
+        ]
+        .concat();
+        // Two slots fit the literal and scalar. The three-element input
+        // only fits by borrowing. The alias must see the staged store.
+        dispatch_bounded(
+            &Program::new(6, &code, &[0.]),
+            &device,
+            2,
+            &mut [
+                Binding::Input(&input, 1, 1),
+                Binding::Scalar(0.5),
+                Binding::Alias(1, 1),
+                Binding::Update(&mut out, 1, 1),
+            ],
+            &[(2, 3)],
+            2,
+        )?;
+        assert_eq!(out.read()?, [0.625, 2.75]);
+        assert_eq!(input.read()?, [0.125, 2.25, -9.0]);
+        Ok(())
+    }
+
+    #[test]
     fn read_only_tail_keeps_tags_and_publication_separate() -> Result<()> {
         let device = Device::cpu();
         let first = device.upload(&[10i32, 20, 30])?;
-        let second = device.upload(&[1.0f64, 2.])?;
+        let second = device.upload(&[1.0f32, 2.])?;
         let third = device.upload(&[3i32])?;
         let mut out = device.upload(&[8f64, 9.])?;
         let mut count = device.upload(&[0i32])?;
