@@ -3910,3 +3910,35 @@ dispatches and 9,184 syncs. Allocations 615 / 555, H2D 304,704 /
 142,464 bytes, D2H 2,513,764 bytes each. Same iteration histories,
 maximum head error 1.78e-15 m, flux error 7.11e-17 and water defect
 −1.77618e-9. Larger compiler budgets remain manual.
+
+### Signed zero and production checks
+
+Keep negative zero literals out of the signed integer register bank.
+Later floating consumers can observe the sign. Added a dataflow test.
+A separate experiment lowering signed loads, comparisons, shifts and
+casts together regressed paired million-cell dynamic, sparse and hybrid
+Hancock CPU service (1.796 → 1.902, 1.545 → 1.622 and .957 → 1.032 s).
+Discarded that change.
+
+The saved mixed-power pulse first diverged in the end_sources drag
+update. All 28 differing cells and only those cells had glibc powf
+one binary32 step away from the nearest result. Checked the actual
+binary32 inputs at 70 decimal digits. Maximum errors .501456 ULP for
+libm and .499994 ULP for the other rounding. Replaying drag and water
+exchange with each result reproduced both momenta exactly in all 28.
+The complete mixed comparison still fails. No tolerance change.
+
+The remaining packed controls for 767b69d matched Warp fields and
+iteration counts. Single-core solve seconds, wall / CPU / wait.
+
+| Case | Warp CPU | Wider compiled rows |
+|---|---:|---:|
+| Seasonal | 17.000 / 16.967 / .033 | 16.710 / 16.618 / .092 |
+| Pumping | 56.984 / 56.878 / .106 | 54.712 / 54.521 / .191 |
+| 1,024,000 slope | 67.080 / 66.985 / .095 | 104.773 / 103.224 / 1.549 |
+
+With explicit large shaders the warmed packed slope on llvmpipe
+took 83.401 / 136.468 / 78.067 s, 33,400 dispatches and 8,734 syncs.
+Setup 130.13 s and disposable warm-up 255.57 s. Compared with compact,
+evaluate_sides 45.64 → 6.35 s and sample 16.47 → 2.29 s. Same fields,
+fluxes and counts within the preceding limits. Contention differed.

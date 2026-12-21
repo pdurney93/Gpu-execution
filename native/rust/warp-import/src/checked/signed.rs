@@ -42,7 +42,8 @@ impl Signed {
             | I_DIV..=I_SHR => true,
             LITERAL => {
                 let value = constants[a as usize];
-                value == value as i32 as f64
+                // A mixed consumer can observe the sign of a zero literal.
+                value.to_bits() == (value as i32 as f64).to_bits()
             }
             MOV => self.has(a),
             LOAD => inputs[a as usize],
@@ -150,6 +151,17 @@ impl Signed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mixed_uses_preserve_negative_zero() {
+        let mut body = String::new();
+        let bits = Signed([u64::MAX; 3]);
+        assert!(!bits.lower(&mut body, [LITERAL, 1, 0, 0], &[-0.]));
+        assert!(body.is_empty());
+        let ops = [[LITERAL, 1, 0, 0], [MOV, 2, 1, 0], [END, 0, 0, 0]];
+        assert!(!Signed::analyze(&ops, &[-0.], &[])[2].has(2));
+        assert!(Signed::analyze(&ops, &[0.], &[])[2].has(2));
+    }
 
     #[test]
     fn lane_ranges_cross_register_mask_words() {
