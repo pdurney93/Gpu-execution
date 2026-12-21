@@ -8,8 +8,18 @@ impl Frame<'_> {
     // Form aliases once, in unconditional code, never on just one branch
     // or across an iteration boundary. Numeric members remain values.
     fn bind_array(&mut self, target: &Expr, source: Array) -> Result<()> {
+        if let Some(name) = ident(target) {
+            let name = checked_name(name)?;
+            if self.nesting != 1 || self.locals.contains_key(name) {
+                return Err("an array alias requires a fresh unconditional name".into());
+            }
+            // Reuse the descriptor itself, so reads and writes have
+            // exactly the same ownership and bounds as the original.
+            self.local(name, Value::Array(source));
+            return Ok(());
+        }
         let Expr::Attribute(attr) = target else {
-            return Err("only local record fields can bind arrays".into());
+            return Err("only locals and local record fields can bind arrays".into());
         };
         let root = ident(&attr.value).ok_or("expected a local record")?;
         if self.nesting != 1 || !self.defined.contains(root) {
@@ -223,10 +233,51 @@ impl Builder {
     }
     fn statements<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<bool> {
         let mut facts = guards::Facts::<()>::default();
-        for stmt in stmts {
+        for (position, stmt) in stmts.iter().enumerate() {
             self.limit()?;
             match stmt {
                 Stmt::Assign(a) if a.targets.len() == 1 => {
+                    if let Some((alias, cond, yes, no)) = symbols::named_choice(a) {
+                        if let (Some(Value::Object(a, left)), Some(Value::Object(b, right))) =
+                            (s.locals.get(yes), s.locals.get(no))
+                        {
+                            let tail = &stmts[position + 1..];
+                            // Neither buffers nor references can be selected
+                            // with scalar arithmetic. Select a continuation
+                            // once, keeping each branch's original bindings.
+                            if self.depth != 0
+                                || s.nesting != 1
+                                || !std::ptr::eq(*a, *b)
+                                || !s.defined.contains(yes)
+                                || !s.defined.contains(no)
+                                || left
+                                    .values()
+                                    .chain(right.values())
+                                    .any(|v| !matches!(v, Value::Array(_)))
+                                || s.locals.contains_key(alias)
+                                || flow::Effects::of(tail).rebinds(alias)
+                                || s.effects.rebinds("wp")
+                                || s.defined.contains("wp")
+                            {
+                                return Err("record selection requires two matching array-only inputs and a fresh local".into());
+                            }
+                            let alias = checked_name(alias)?;
+                            let choice = self.condition(s, cond)?;
+                            let otherwise = self.jump(Code::BRANCH_ZERO, choice.base);
+                            let locals = s.locals.clone();
+                            let defined = s.defined.clone();
+                            s.local(alias, s.locals[yes].clone());
+                            let yes_falls = self.block(s, tail)?;
+                            let end = self.jump(Code::JUMP, 0);
+                            self.patch(otherwise);
+                            s.locals = locals;
+                            s.defined = defined;
+                            s.local(alias, s.locals[no].clone());
+                            let no_falls = self.block(s, tail)?;
+                            self.patch(end);
+                            return Ok(yes_falls || no_falls);
+                        }
+                    }
                     let value = self.expr(s, &a.value)?;
                     self.save(s, &a.targets[0], &value)?;
                 }

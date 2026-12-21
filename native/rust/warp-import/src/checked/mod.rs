@@ -11,6 +11,7 @@ mod control;
 mod cpu;
 mod expression;
 mod memory;
+mod native_loop;
 mod numeric;
 mod outline;
 mod regions;
@@ -189,6 +190,7 @@ impl<'a> Frame<'a> {
 struct Builder {
     share: bool,
     host_flag: bool,
+    restricted_pointers: bool,
     span_latch: Option<(usize, usize)>,
     rank: usize,
     instructions: Vec<Instruction>,
@@ -488,6 +490,9 @@ impl Builder {
         let mut bindings = String::new();
         let mut checks = String::new();
         let mut staged = String::new();
+        if self.restricted_pointers {
+            checks.push_str(r#"if !aliases.is_empty(){return Err("native restrict bindings must be disjoint".into());}"#);
+        }
         if selection.is_some() {
             checks.push_str("if !aliases.is_empty(){return Err(\"checked append does not support aliased arrays\".into());}\ngpu_execution::launch_size(&[n])?;\nlet mut flags=device.scratch(n,0i32)?;\n");
         }

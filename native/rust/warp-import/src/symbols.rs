@@ -154,6 +154,31 @@ fn module_integer(e: &Expr, integers: &HashMap<String, i32>) -> Option<i32> {
         _ => integer(e),
     }
 }
+// Evaluate Python true division only inside a statically declared
+// module-level precision cast. Never apply these rules to kernel integer
+// division, eager calls, or arithmetic with runtime parameters.
+fn literal_ratio(expr: &Expr) -> Option<f64> {
+    let Expr::BinOp(b) = expr else {
+        return None;
+    };
+    if b.op != ast::Operator::Div {
+        return None;
+    }
+    fn operand(expr: &Expr) -> Option<f64> {
+        match decimal(expr) {
+            Some(x) if x.is_finite() => Some(x),
+            None => integer(expr).map(f64::from),
+            _ => None,
+        }
+    }
+    let numerator = operand(&b.left)?;
+    let denominator = operand(&b.right)?;
+    if denominator == 0.0 {
+        return None;
+    }
+    let result = numerator / denominator;
+    result.is_finite().then_some(result)
+}
 pub(super) fn decimal(e: &Expr) -> Option<f64> {
     match e {
         Expr::Constant(a) => {
@@ -480,6 +505,7 @@ impl<'a> Symbols<'a> {
                         }
                         if let Ok(t) = dtype(&c.func, alias, &table.types) {
                             if let Some(x) = decimal(&c.args[0])
+                                .or(literal_ratio(&c.args[0]))
                                 .or(finfo(&c.args[0], &numpy))
                                 .or_else(|| widened_single(&c.args[0], &numpy, builtin_float))
                             {
@@ -1241,6 +1267,24 @@ impl ast::Visitor for Fields<'_> {
     }
 }
 
+// An unconditional choice of two named formal records can forward
+// fields through either one. Type and lifetime checks occur in lowering.
+pub(super) fn named_choice(assignment: &ast::StmtAssign) -> Option<(&str, &Expr, &str, &str)> {
+    let [target] = assignment.targets.as_slice() else {
+        return None;
+    };
+    let Expr::Call(call) = &*assignment.value else {
+        return None;
+    };
+    if warp(&call.func) != Some("where") || !call.keywords.is_empty() {
+        return None;
+    }
+    let [cond, yes, no] = call.args.as_slice() else {
+        return None;
+    };
+    Some((ident(target)?, cond, ident(yes)?, ident(no)?))
+}
+
 // Trace only fields reachable from the specific argument. Avoid counting
 // unused fields and avoid exponential recursion through shared helpers.
 fn used_fields<'a>(
@@ -1260,8 +1304,24 @@ fn used_fields<'a>(
         used: HashSet::new(),
         calls: HashSet::new(),
     };
-    for stmt in stmts {
+    for (pos, stmt) in stmts.iter().enumerate() {
         fields.visit_stmt(stmt.clone());
+        if let Stmt::Assign(a) = stmt {
+            if let Some((alias, _, yes, no)) = named_choice(a) {
+                if owner == yes || owner == no {
+                    let mut selected = Fields {
+                        owner: alias,
+                        used: HashSet::new(),
+                        calls: HashSet::new(),
+                    };
+                    for next in &stmts[pos + 1..] {
+                        selected.visit_stmt(next.clone());
+                    }
+                    fields.used.extend(selected.used);
+                    fields.calls.extend(selected.calls);
+                }
+            }
+        }
     }
     for (callee, formal, prefix) in fields.calls {
         let (unit, key) = if let Some((index, original)) = scope.imported.get(&callee) {

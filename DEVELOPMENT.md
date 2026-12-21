@@ -3252,3 +3252,15 @@ wall / CPU vs 23.30 / 22.65 s. Build took 214 vs 207 s. All fields and
 iteration counts matched. Retained for interpreter coverage. No
 end-to-end speedup established. The largest remaining cost was
 evaluate_sides (6.04 s).
+
+### Hancock pressure and local switching prerequisites
+
+The pressure, local switching, surface pressure, vector and multigrid
+modules at floodwarp 702f1b1e now translate 54/54 definitions together
+(previously seven gaps). This is source coverage. Runtime trials found
+additional host binding and launch restrictions. Lower literal ratios,
+static integers, unconditional array aliases and an array-record choice.
+Parse a bounded numerical subset of native declarations to checked IR.
+No native source is passed to a compiler. Reject unknown syntax and
+overlapping restricted bindings. CPU and software Vulkan tests exercised
+the counted loop, both record choices, bad indices and rollback.

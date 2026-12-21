@@ -114,6 +114,10 @@ impl Builder {
             return Err(symbols::mismatch(name, candidates, call));
         };
         if let Some(declaration) = intrinsics::declaration(f) {
+            if f.returns.is_none() {
+                self.native_loop(f, declaration, &values)?;
+                return Ok(Value::Void);
+            }
             use intrinsics::Forward;
             let (op, _) = intrinsics::classify(f, declaration, self.alias, &module.types)?;
             let number = match op {
@@ -319,6 +323,23 @@ impl Builder {
         }
         if !c.keywords.is_empty() {
             return Err(format!("unsupported keyword argument to {name}"));
+        }
+        if warp(&c.func) == Some("static") {
+            let [arg] = c.args.as_slice() else {
+                return Err("wp.static requires one literal or module integer".into());
+            };
+            if let Some(value) = symbols::integer(arg) {
+                return Ok(Value::Number(self.int(value)));
+            }
+            if let Some(key) = qualified(arg) {
+                let root = key.split('.').next().ok_or("invalid constant")?;
+                if !s.defined.contains(root) && !s.effects.rebinds(root) {
+                    if let Some(&value) = s.integers.get(&key) {
+                        return Ok(Value::Number(self.int(value)));
+                    }
+                }
+            }
+            return Err("wp.static requires a compile-time integer".into());
         }
         if let Some((class, m)) = s.module.structure(&name) {
             if !c.args.is_empty() {

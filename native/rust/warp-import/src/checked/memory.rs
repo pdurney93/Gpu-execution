@@ -9,7 +9,7 @@ pub(super) enum Place<'a> {
     Cell(Array, Number),
 }
 impl Builder {
-    fn size(&mut self, a: Array, axis: u32) -> Result<Number> {
+    pub(super) fn size(&mut self, a: Array, axis: u32) -> Result<Number> {
         if axis >= a.rank {
             return Err("axis outside array shape".into());
         }

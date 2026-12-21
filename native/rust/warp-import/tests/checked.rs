@@ -750,7 +750,111 @@ fn large_checked_program_uses_compiled_control_flow() {
     let kernel = named_record(&shared_source(), "long_path").unwrap();
     assert!(kernel.checked && kernel.checked_cpu_blocks && kernel.rust.contains("fn region_0("));
 }
+const LOOP_FIXTURE: &str = r#"
+_SCALE=wp.constant(wp.float64(2.0 / 3.0))
+_RING=3
+
+@wp.func_native("""
+    const double* __restrict__ u = input_a.data;
+    double* __restrict__ v = output_b.data;
+    const int n = input_a.shape.dims[0];
+    for (int t = lo; t < hi; ++t) {
+        double acc = 0.0;
+        if (t > 0) acc += u[t-1];
+        if (t+1 < n) acc += u[t+1];
+        const double residual = acc - 2.0 * u[t];
+        v[t] = v[t] + damping * residual;
+    }
+""")
+def linear_section(lo:int,hi:int,input_a:wp.array(dtype=wp.float64),
+                   output_b:wp.array(dtype=wp.float64),damping:wp.float64): ...
+
+@wp.kernel
+def apply_sections(data:wp.array(dtype=wp.float64),result:wp.array(dtype=wp.float64),size:int):
+    first=wp.tid()*3
+    linear_section(first,wp.min(first+3,size),data,result,_SCALE)
+
+@wp.struct
+class PlaneChoice:
+    values:wp.array(dtype=wp.float64)
+
+@wp.kernel
+def select_plane(a:PlaneChoice,b:PlaneChoice,weights:wp.array(dtype=wp.float64)):
+    i=wp.tid()
+    table=wp.where(i%2==0,a,b)
+    for j in range(wp.static(_RING)):
+        table.values[i]+=weights[j]
+
+@wp.kernel
+def borrow_field(a:PlaneChoice,order:wp.array(dtype=wp.int32)):
+    i=wp.tid()
+    out=a.values
+    out[order[i]]+=wp.float64(2.)
+"#;
+
+#[test]
+fn native_sections_reject_unrecognised_code_and_dynamic_constants() {
+    assert!(
+        named_record(LOOP_FIXTURE, "apply_sections")
+            .unwrap()
+            .checked
+    );
+    for (before, after) in [
+        ("++t", "t++"),
+        ("t+1 < n", "t++ < n"),
+        ("u[t-1]", "invoke(u[t-1])"),
+        ("acc += u[t-1];", "acc += u[t-1]; extra();"),
+        ("v[t] =", "v[t+1] ="),
+        ("v[t] =", "u[t] ="),
+        ("2.0 / 3.0", "2.0 / 0.0"),
+    ] {
+        assert!(
+            named_record(&LOOP_FIXTURE.replace(before, after), "apply_sections").is_err(),
+            "{after}"
+        );
+    }
+    assert!(named_record(
+        &LOOP_FIXTURE.replace("wp.static(_RING)", "wp.static(i)"),
+        "select_plane"
+    )
+    .is_err());
+    assert!(named_record(
+        &LOOP_FIXTURE.replace("out=a.values", "if i>0:\n        out=a.values"),
+        "borrow_field"
+    )
+    .is_err());
+}
+
 const VERIFY_RECORDS: &str = r#"
+def verify_restricted_loops():
+    raw=np.arange(8,dtype=np.float64)
+    source=wp.array(raw)
+    target=wp.array(raw.copy())
+    wp.launch(apply_sections,3,inputs=[source,target,8])
+    expected=raw.copy()
+    expected[0]+=2./3.
+    expected[-1]-=(2./3.)*8.
+    np.testing.assert_array_equal(target.numpy(),expected)
+    for inputs in ([source,target,9],[source,source,8]):
+        try:
+            wp.launch(apply_sections,3,inputs=inputs)
+            raise AssertionError("invalid restricted loop succeeded")
+        except ValueError:
+            pass
+    np.testing.assert_array_equal(target.numpy(),expected)
+    np.testing.assert_array_equal(source.numpy(),raw)
+    a,b=PlaneChoice(),PlaneChoice()
+    a.values=wp.zeros(8,dtype=wp.float64)
+    b.values=wp.zeros(8,dtype=wp.float64)
+    wp.launch(select_plane,8,inputs=[a,b,source])
+    np.testing.assert_array_equal(a.values.numpy(),[3.,0.]*4)
+    np.testing.assert_array_equal(b.values.numpy(),[0.,3.]*4)
+    reverse=wp.array(np.arange(7,-1,-1,dtype=np.int32))
+    wp.launch(borrow_field,8,inputs=[b,reverse])
+    np.testing.assert_array_equal(b.values.numpy(),[2.,5.]*4)
+
+verify_restricted_loops()
+
 # Owned rows take the structured Rust loop. A permutation must retry
 # through full ownership tracking. A collision or a late invalid gather
 # must not publish even the earlier valid rows.
@@ -1827,7 +1931,7 @@ fn dynamic_records_and_rollback() {
     fs::write(
         &script,
         format!(
-            "{SOURCE}\n{INDEX_APPEND}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}\n{COLUMNS}\n{CHECK_COLUMNS}"
+            "{SOURCE}\n{LOOP_FIXTURE}\n{INDEX_APPEND}\n{PARTIALS}\n{COLUMN}\n{programs}\n{DRIVER}\n{REDUCTIONS}\n{VERIFY_RECORDS}\n{COLUMNS}\n{CHECK_COLUMNS}"
         ),
     )
     .unwrap();
