@@ -5,11 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 command -v cargo >/dev/null || { echo 'Cargo is required' >&2; exit 1; }
-command -v python3 >/dev/null || { echo 'Python 3 is required' >&2; exit 1; }
-python3 -c 'import numpy, mpmath' || {
-    echo 'Install NumPy and mpmath for numerical regression tests' >&2
-    exit 1
-}
+command -v python3 >/dev/null || { echo 'Python 3.10+ with venv and pip is required' >&2; exit 1; }
 
 cargo test --locked \
     -p execution-ir -p gpu-execution -p gpu-execution-macros \
@@ -19,9 +15,44 @@ DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
     --features vulkan,spatial \
     --test checked --test grouping --test resident_geometry -- --ignored --nocapture
 
-for suite in test_accept.py test_execution_evidence.py test_gpu_only.py test_loader.py test_native_grid.py; do
-    echo "Running platform/$suite"
-    env -u DW_TEST_DEVICE python3 "platform/$suite"
+cargo build --locked -p warp-import
+target_dir=$(cargo metadata --locked --no-deps --format-version=1 |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
+importer="$target_dir/debug/warp-import"
+[[ -x "$importer" ]] || { echo "Missing warp-import at $importer" >&2; exit 1; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 -m venv "$work/venv"
+python="$work/venv/bin/python"
+"$python" -m pip install --disable-pip-version-check numpy mpmath
+"$python" -m pip install --disable-pip-version-check --no-deps ./platform/python
+"$python" -c 'import importlib.metadata as m; assert m.version("gpu-execution-warp") == "0.1.0"; assert not any(d.metadata["Name"].lower() == "warp-lang" for d in m.distributions() if d.metadata["Name"])'
+
+export GPU_EXECUTION_IMPORTER="$importer"
+export GPU_EXECUTION_CACHE="$work/loader-cache"
+mkdir -m 700 "$GPU_EXECUTION_CACHE"
+unset PYTHONPATH GPU_EXECUTION_SOURCES WARP_IMPORT_ROOTS WARP_FLOAT
+unset DW_TEST_DEVICE GPU_ONLY_EXTENSION GPU_EXECUTION_GPU_ONLY
+
+for suite in test_accept.py test_execution_evidence.py; do
+    echo "Running platform/$suite in the isolated candidate environment"
+    "$python" -B "platform/$suite" -v
 done
+"$python" -B platform/test_gpu_only.py -v GPUOnly.test_loader GPUOnly.test_backend_selection
+
+# These are substantive installed-bridge runs, not optional device skips.
+GPU_EXECUTION_DEVICE=cpu DW_TEST_DEVICE=cpu \
+    "$python" -B platform/test_loader.py
+GPU_EXECUTION_DEVICE=cpu DW_TEST_DEVICE=cpu \
+    "$python" -B platform/test_native_grid.py -v
+GPU_EXECUTION_DEVICE=vulkan-software DW_TEST_DEVICE=vulkan-software \
+    "$python" -B platform/test_native_grid.py -v
+
+# Provision the compiled binding used by the GPU-only policy test. This test
+# rejects CPU/software selections and does not dispatch a physical GPU kernel.
+"$importer" build platform/affine.py "$work/gpu-only" vulkan --strict
+GPU_ONLY_EXTENSION="$work/gpu-only" \
+    "$python" -B platform/test_gpu_only.py -v
 
 bash platform/check-rust.sh
