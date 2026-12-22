@@ -11,7 +11,7 @@ fn cell_keys(i: usize, xyz: &[f32], keys: &mut [i32], scale: f32, nx: i32, ny: i
     let z = xyz[i * 3usize + 2usize] * scale;
     // Limit cell roundoff. Invalid keys fail the grouping validation before
     // an index is published. A double-width cell leaves a half-cell margin.
-    let mut key = -1i32;
+    let mut key = 0i32 - 1i32;
     if x.abs() <= 1048576.0f32 && y.abs() <= 1048576.0f32 && z.abs() <= 1048576.0f32 {
         let cx = ((x.floor() as i32) % nx + nx) % nx;
         let cy = ((y.floor() as i32) % ny + ny) % ny;
@@ -34,7 +34,7 @@ fn nearest_ids(
     let x = xyz[i * 3usize];
     let y = xyz[i * 3usize + 1usize];
     let z = xyz[i * 3usize + 2usize];
-    let mut best = -1i32;
+    let mut best = 0i32 - 1i32;
     let mut distance = radius_sq;
     for k in 0..27 {
         let a = (k as i32) % 3i32;
