@@ -67,10 +67,15 @@ fn sample_code() -> Vec<u32> {
         [LITERAL, 2, 3, 0],
         [LITERAL, 3, 4, 0],
         [LITERAL, 4, 2, 0],
-        [VOLUME_SAMPLE_GRAD_F, execution_ir::lanes(5, 4).unwrap(), 5, 0],
+        [
+            VOLUME_SAMPLE_GRAD_F,
+            execution_ir::lanes(5, 4).unwrap(),
+            execution_ir::lanes(0, 5).unwrap(),
+            0,
+        ],
     ];
     for i in 0..4 {
-        code.push([LITERAL, 9, 3 + i, 0]);
+        code.push([LITERAL, 9, 5 + i, 0]);
         code.push([STORE, 5 + i, 1, 9]);
     }
     code.push([END, 0, 0, 0]);
@@ -89,7 +94,7 @@ fn sample(
         1,
         10,
         &sample_code(),
-        &[0., point[0], mode, point[1], point[2]],
+        &[0., point[0], mode, point[1], point[2], 0., 1., 2., 3.],
         &mut [Binding::Resource(id), Binding::Update(output, 1, 1)],
     )
 }
@@ -106,10 +111,15 @@ fn world_to_index(
         [LITERAL, 1, 1, 0],
         [LITERAL, 2, 3, 0],
         [LITERAL, 3, 4, 0],
-        [VOLUME_WORLD_TO_INDEX, execution_ir::lanes(5, 3).unwrap(), 5, 0],
+        [
+            VOLUME_WORLD_TO_INDEX,
+            execution_ir::lanes(5, 3).unwrap(),
+            execution_ir::lanes(0, 4).unwrap(),
+            0,
+        ],
     ];
     for i in 0..3 {
-        code.push([LITERAL, 9, 3 + i, 0]);
+        code.push([LITERAL, 9, 5 + i, 0]);
         code.push([STORE, 5 + i, 1, 9]);
     }
     code.push([END, 0, 0, 0]);
@@ -118,7 +128,7 @@ fn world_to_index(
         1,
         10,
         &code.concat(),
-        &[0., point[0], 0., point[1], point[2]],
+        &[0., point[0], 0., point[1], point[2], 0., 1., 2.],
         &mut [Binding::Resource(id), Binding::Update(output, 1, 1)],
     )
 }
@@ -149,21 +159,47 @@ fn negative_cells_and_lifetime() -> Result<()> {
     Ok(())
 }
 
+fn check_nested(d: &Device, id: u64) -> Result<()> {
+    let mut output = d.upload(&[-99.0f64; 4])?;
+    sample(d, id, &mut output, [0.5, 0.5, 0.5], 1.)?;
+    assert_eq!(output.read()?, [0.875, 1.75, 1.75, 1.75]);
+    sample(d, id, &mut output, [1., 1., 1.], 1.)?;
+    assert_eq!(output.read()?, [7., -7., -7., -7.]);
+    sample(d, id, &mut output, [1., 1., 1.], 0.)?;
+    assert_eq!(output.read()?, [7., 0., 0., 0.]);
+    sample(d, id, &mut output, [-1., -1., -1.], 1.)?;
+    assert_eq!(output.read()?, [1., 0., 0., 0.]);
+    let mut mapped = d.upload(&[-99.0f64; 3])?;
+    world_to_index(d, id, &mut mapped, [4., 5., 6.])?;
+    assert_eq!(mapped.read()?, [3., 3., 3.]);
+    Ok(())
+}
+
+#[test]
+fn nested_cpu_sampling_matches_analytical_values() -> Result<()> {
+    let d = Device::cpu();
+    let volume = gpu_execution::warp_spatial::Resource::volume(&nested_grid())?;
+    check_nested(&d, volume.id())
+}
+
 #[test]
 #[ignore = "requires a selected accelerator"]
-fn nested_leaf_sampling_and_inverse_transform() -> Result<()> {
+fn nested_device_sampling_matches_cpu_and_analysis() -> Result<()> {
     let d = device()?;
+    assert!(Resident::volume(&d, &nested_grid()[..832]).is_err());
     let volume = Resident::volume(&d, &nested_grid())?;
-    let mut output = d.upload(&[-99.0f64; 4])?;
-    sample(&d, volume.id(), &mut output, [0.5, 0.5, 0.5], 1.)?;
-    assert_eq!(output.read()?, [0.875, 0.875, 0.875, 0.875]);
-    sample(&d, volume.id(), &mut output, [1., 1., 1.], 1.)?;
-    assert_eq!(output.read()?, [7., 0., 0., 0.]);
-    sample(&d, volume.id(), &mut output, [1., 1., 1.], 0.)?;
-    assert_eq!(output.read()?, [7., 0., 0., 0.]);
-    let mut mapped = d.upload(&[-99.0f64; 3])?;
-    world_to_index(&d, volume.id(), &mut mapped, [4., 5., 6.])?;
-    assert_eq!(mapped.read()?, [3., 3., 3.]);
+    check_nested(&d, volume.id())?;
+    let cpu = Device::cpu();
+    let reference = gpu_execution::warp_spatial::Resource::volume(&nested_grid())?;
+    for point in [[0.5, 0.5, 0.5], [1., 1., 1.], [-1., -1., -1.]] {
+        for mode in [0., 1.] {
+            let mut actual = d.upload(&[-99.0f64; 4])?;
+            let mut expected = cpu.upload(&[-99.0f64; 4])?;
+            sample(&d, volume.id(), &mut actual, point, mode)?;
+            sample(&cpu, reference.id(), &mut expected, point, mode)?;
+            assert_eq!(actual.read()?, expected.read()?, "{point:?} mode {mode}");
+        }
+    }
     Ok(())
 }
 
