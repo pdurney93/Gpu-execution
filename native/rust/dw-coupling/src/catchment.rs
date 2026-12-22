@@ -134,12 +134,14 @@ impl Catchment {
         let mut flux = vec![0.; n];
         let mut bottom = vec![0.; n];
         let thickness = soil.dz_m.iter().sum::<f64>();
-        let elevation: Vec<_> = (0..total)
-            .map(|i| {
-                let k = i / n;
-                self.bed_m[i % n] - soil.dz_m[..k].iter().sum::<f64>() - 0.5 * soil.dz_m[k]
-            })
-            .collect();
+        let mut elevation = Vec::with_capacity(total);
+        let mut cumulative = 0.;
+        for &layer in &soil.dz_m {
+            for &bed in &self.bed_m {
+                elevation.push(bed - cumulative - 0.5 * layer);
+            }
+            cumulative += layer;
+        }
         for i in 0..n {
             let added = self.rain_m_s[i] * dt;
             rain[i] = added * self.grid.area();
