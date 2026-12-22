@@ -124,8 +124,7 @@ fn finite_supply_and_both_contact_switches() {
         assert!(solved.to_surface_m3[0] >= -volume);
         assert!((solved.to_surface_m3[0] + 0.25 * (expected - h) - leakage).abs() < 1e-10);
         if (h >= 2.) != (expected >= 2.) {
-            let preactivated = h < 2. && volume >= 0.25 * (2. - h);
-            assert_eq!(solved.active_set_iterations, if preactivated { 1 } else { 2 });
+            assert_eq!(solved.active_set_iterations, 2);
         }
     }
 }
