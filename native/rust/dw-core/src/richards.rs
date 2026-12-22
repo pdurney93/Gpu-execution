@@ -17,6 +17,8 @@ pub enum Bottom<'a> {
 pub struct Soil<'a> {
     /// Cell widths along x, y and (positive downward) depth.
     pub widths: [&'a [f64]; 3],
+    /// Optional cell-centre elevations in m. Omission preserves a flat grid.
+    pub elevation: Option<&'a [f64]>,
     pub theta_r: &'a [f64],
     pub theta_s: &'a [f64],
     /// van Genuchten alpha in 1/m.
@@ -72,6 +74,11 @@ impl Soil<'_> {
                     .iter()
                     .all(|d| d.iter().all(|v| v.is_finite() && *v > 0.)),
             "invalid Richards grid"
+        );
+        ensure!(
+            self.elevation
+                .is_none_or(|z| z.len() == count && z.iter().all(|v| v.is_finite())),
+            "invalid Richards cell-centre elevations"
         );
         ensure!(
             max_iterations > 0
@@ -195,7 +202,13 @@ impl Soil<'_> {
                 let j = i + stride;
                 let (di, dj) = (widths[idx], widths[idx + 1]);
                 let weight = 2. * (volume / di) * dt / (di / m.k + dj / properties[j].k);
-                let drop = if d == 2 { 0.5 * (di + dj) } else { 0. };
+                let drop = if d == 2 {
+                    0.5 * (di + dj)
+                } else if let Some(elevation) = self.elevation {
+                    elevation[i] - elevation[j]
+                } else {
+                    0.
+                };
                 *face = weight * (pressure[i] - pressure[j] + drop);
                 diagonal[i] += weight;
                 diagonal[j] += weight;
@@ -338,13 +351,14 @@ mod tests {
     ) -> Soil<'a> {
         Soil {
             widths,
-            top_flux,
-            bottom,
+            elevation: None,
             theta_r: &parameters[0],
             theta_s: &parameters[1],
             alpha: &parameters[2],
             n: &parameters[3],
             ks: &parameters[4],
+            top_flux,
+            bottom,
         }
     }
 
