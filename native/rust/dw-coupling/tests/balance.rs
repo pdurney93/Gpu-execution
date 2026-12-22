@@ -111,17 +111,10 @@ fn contact(volume: &f64) -> Contact<'_> {
     }
 }
 
-fn check_single_cell(
-    a: &Aquifer,
-    previous: f64,
-    recharge: f64,
-    predictor: f64,
-    solved: &Solution,
-) {
+fn check_single_cell(a: &Aquifer, previous: f64, recharge: f64, predictor: f64, solved: &Solution) {
     let area = 1.;
-    let old_groundwater = a.specific_yield
-        * (previous.clamp(a.bottom_m[0], a.top_m[0]) - a.bottom_m[0])
-        * area;
+    let old_groundwater =
+        a.specific_yield * (previous.clamp(a.bottom_m[0], a.top_m[0]) - a.bottom_m[0]) * area;
     let groundwater_change = solved.groundwater_storage_m3[0] - old_groundwater;
     let surface_change = solved.surface_storage_m3[0] - predictor;
     let residual = groundwater_change + surface_change - recharge;
@@ -143,7 +136,14 @@ fn finite_supply_and_both_contact_switches() {
     ] {
         let a = aquifer();
         let solved = a
-            .solve(CELL, 86400., &[h], &[leakage], Some(contact(&volume)), &mut Cpu)
+            .solve(
+                CELL,
+                86400.,
+                &[h],
+                &[leakage],
+                Some(contact(&volume)),
+                &mut Cpu,
+            )
             .unwrap();
         assert!((solved.head_m[0] - expected).abs() < 1e-10);
         assert!(solved.to_surface_m3[0] >= -volume);
@@ -159,7 +159,14 @@ fn finite_supply_and_both_contact_switches() {
 fn wet_to_dry_solution_cannot_accept_the_wet_equation() {
     let a = aquifer();
     let solved = a
-        .solve(CELL, 86400., &[2.1], &[-0.15], Some(contact(&0.1)), &mut Cpu)
+        .solve(
+            CELL,
+            86400.,
+            &[2.1],
+            &[-0.15],
+            Some(contact(&0.1)),
+            &mut Cpu,
+        )
         .unwrap();
     assert!((solved.head_m[0] - 1.9).abs() < 1e-10);
     check_single_cell(&a, 2.1, -0.15, 0.1, &solved);
@@ -170,7 +177,14 @@ fn negative_recharge_does_not_reactivate_an_invalid_wet_state() {
     let mut a = aquifer();
     a.top_m = vec![2.];
     let solved = a
-        .solve(CELL, 3600., &[1.9], &[-0.011], Some(contact(&0.026)), &mut Cpu)
+        .solve(
+            CELL,
+            3600.,
+            &[1.9],
+            &[-0.011],
+            Some(contact(&0.026)),
+            &mut Cpu,
+        )
         .unwrap();
     assert!((solved.head_m[0] - 1.96).abs() < 1e-10);
     check_single_cell(&a, 1.9, -0.011, 0.026, &solved);
@@ -227,8 +241,11 @@ fn contact_activates_at_and_above_available_storage() {
     ] {
         let solved = a
             .solve(CELL, 3600., &[1.9], &[0.], Some(contact(&volume)), &mut Cpu)
-            .unwrap();
-        assert!((solved.head_m[0] - expected_head).abs() < 1e-10, "supply {volume}");
+            .unwrap_or_else(|error| panic!("supply {volume}: {error}"));
+        assert!(
+            (solved.head_m[0] - expected_head).abs() < 1e-10,
+            "supply {volume}"
+        );
         let infiltrated = volume.min(0.025);
         assert!(
             (solved.to_surface_m3[0] + infiltrated).abs() < 1e-10,
@@ -243,7 +260,14 @@ fn recharge_is_included_in_capacity_recovery() {
     let mut a = aquifer();
     a.top_m = vec![2.];
     let solved = a
-        .solve(CELL, 3600., &[1.9], &[0.002], Some(contact(&0.024)), &mut Cpu)
+        .solve(
+            CELL,
+            3600.,
+            &[1.9],
+            &[0.002],
+            Some(contact(&0.024)),
+            &mut Cpu,
+        )
         .unwrap();
     assert!((solved.head_m[0] - 2.001).abs() < 1e-10);
     check_single_cell(&a, 1.9, 0.002, 0.024, &solved);
@@ -266,7 +290,10 @@ fn adjacent_float_supplies_have_continuous_analytical_results() {
         let solved = a
             .solve(CELL, 3600., &[1.9], &[0.], Some(contact(&supply)), &mut Cpu)
             .unwrap();
-        assert!((solved.head_m[0] - expected).abs() < 1e-12, "supply {supply:e}");
+        assert!(
+            (solved.head_m[0] - expected).abs() < 1e-12,
+            "supply {supply:e}"
+        );
         check_single_cell(&a, 1.9, 0., supply, &solved);
     }
 }
@@ -288,8 +315,174 @@ fn capacity_recovery_scales_with_area_and_specific_yield() {
     let solved = a
         .solve(grid, 3600., &[1.9], &[0.], Some(contact(&0.2)), &mut Cpu)
         .unwrap();
+    let initial_groundwater: f64 = 0.5 * 4. * 1.9;
+    let final_groundwater: f64 = 0.5 * 4. * 2.;
+    assert!((initial_groundwater - 3.8).abs() < 1e-14);
+    assert!((final_groundwater - initial_groundwater - 0.2).abs() < 1e-14);
     assert!((solved.head_m[0] - 2.).abs() < 1e-10);
-    assert!((solved.groundwater_storage_m3[0] - 1.).abs() < 1e-10);
+    assert!((solved.groundwater_storage_m3[0] - final_groundwater).abs() < 1e-10);
+    assert!((solved.to_surface_m3[0] + 0.2).abs() < 1e-12);
     assert_eq!(solved.surface_storage_m3[0], 0.);
     assert!(solved.max_cell_conservation_error_m3 < 1e-9);
+}
+
+fn two_cell_reference(conductivity: f64) -> [f64; 2] {
+    // Independent scalar bisection of cell 1's combined groundwater and
+    // surface inventory. Global conservation gives h2 = 4.6 - h1.
+    let defect = |h1: f64| {
+        let h2 = 4.6 - h1;
+        let lateral = 2. * conductivity * h1 * h2 / (h1 + h2) * (h2 - h1);
+        1.25 * h1 - 2. - 0.625 - lateral
+    };
+    let mut low = 2.;
+    let mut high = 2.3;
+    assert!(defect(low) < 0. && defect(high) > 0.);
+    for _ in 0..200 {
+        let middle = 0.5 * (low + high);
+        if defect(middle) < 0. {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    let h1 = 0.5 * (low + high);
+    [h1, 4.6 - h1]
+}
+
+#[test]
+fn two_cell_contact_matches_independent_solution_over_conductivity_sweep() {
+    for conductivity in [
+        1e-12, 1e-8, 1e-5, 1e-3, 0.01, 0.1, 0.5, 1., 2., 4., 10., 100., 1e3, 1e4,
+    ] {
+        let a = Aquifer {
+            bottom_m: vec![0.; 2],
+            top_m: vec![5.; 2],
+            conductivity_m_day: vec![conductivity; 2],
+            specific_yield: 0.25,
+            boundaries: vec![],
+        };
+        let mask = [true; 2];
+        let bed = [2.; 2];
+        let predictor = [0.1, 0.5];
+        let contact = Contact {
+            mask: &mask,
+            bed_m: &bed,
+            predictor_m3: &predictor,
+        };
+        let solved = a
+            .solve(
+                Grid {
+                    rows: 1,
+                    cols: 2,
+                    dx_m: 1.,
+                },
+                86400.,
+                &[2.1, 2.5],
+                &[0.; 2],
+                Some(contact),
+                &mut Cpu,
+            )
+            .unwrap_or_else(|error| panic!("K={conductivity:e}: {error}"));
+        let expected = two_cell_reference(conductivity);
+        for i in 0..2 {
+            assert!(
+                (solved.head_m[i] - expected[i]).abs() < 1e-9,
+                "K={conductivity:e}, cell {i}: got {}, expected {}; residual {:e}",
+                solved.head_m[i],
+                expected[i],
+                solved.conservation_error_m3[i]
+            );
+            let initial = 0.25 * [2.1, 2.5][i] + predictor[i];
+            let final_inventory = solved.groundwater_storage_m3[i] + solved.surface_storage_m3[i];
+            let lateral = if i == 0 {
+                2. * conductivity * expected[0] * expected[1] / 4.6 * (expected[1] - expected[0])
+            } else {
+                -2. * conductivity * expected[0] * expected[1] / 4.6 * (expected[1] - expected[0])
+            };
+            assert!((final_inventory - initial - lateral).abs() < 1e-9);
+        }
+        assert!((solved.head_m.iter().sum::<f64>() - 4.6).abs() < 1e-12);
+        assert!(solved.max_cell_conservation_error_m3 < 1e-9);
+    }
+}
+
+#[test]
+fn stationary_contact_cell_does_not_block_another_cells_transition() {
+    let a = Aquifer {
+        bottom_m: vec![0.; 2],
+        top_m: vec![5.; 2],
+        conductivity_m_day: vec![1e-12; 2],
+        specific_yield: 0.25,
+        boundaries: vec![],
+    };
+    let mask = [true; 2];
+    let bed = [2.; 2];
+    let predictor = [0.1; 2];
+    let solved = a
+        .solve(
+            Grid {
+                rows: 1,
+                cols: 2,
+                dx_m: 1.,
+            },
+            86400.,
+            &[1., 2.1],
+            &[0., -0.15],
+            Some(Contact {
+                mask: &mask,
+                bed_m: &bed,
+                predictor_m3: &predictor,
+            }),
+            &mut Cpu,
+        )
+        .unwrap();
+    assert!((solved.head_m[0] - 1.4).abs() < 1e-9);
+    assert!((solved.head_m[1] - 1.9).abs() < 1e-9);
+    assert!(solved.active_set_iterations >= 2);
+}
+
+#[test]
+fn contact_recovery_does_not_hide_sparse_backend_failures() {
+    use dw_core::sparse::{Controls, Report, System};
+    struct Failure;
+    impl SparseBackend for Failure {
+        fn solve_sparse(&mut self, _: System<'_>, _: Controls) -> dw_core::Result<Report> {
+            Err("injected device allocation failure".into())
+        }
+    }
+    let a = aquifer();
+    let error = a
+        .solve(
+            CELL,
+            86400.,
+            &[1.9],
+            &[0.],
+            Some(contact(&0.026)),
+            &mut Failure,
+        )
+        .unwrap_err();
+    assert_eq!(error, "injected device allocation failure");
+
+    struct ZeroCorrection;
+    impl SparseBackend for ZeroCorrection {
+        fn solve_sparse(&mut self, _: System<'_>, _: Controls) -> dw_core::Result<Report> {
+            Ok(Report {
+                x: vec![0.],
+                initial_residual: 1.,
+                residual: 1.,
+                iterations: 1,
+            })
+        }
+    }
+    let error = a
+        .solve(
+            CELL,
+            86400.,
+            &[1.9],
+            &[0.],
+            Some(contact(&0.026)),
+            &mut ZeroCorrection,
+        )
+        .unwrap_err();
+    assert_eq!(error, "zero Newton step before physical acceptance");
 }
