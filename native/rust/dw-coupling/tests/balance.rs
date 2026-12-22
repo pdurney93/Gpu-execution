@@ -165,3 +165,30 @@ fn river_disconnects_drain_shuts_off_and_duplicate_wells_keep_order() {
         assert!((x - y).abs() < 1e-12);
     }
 }
+
+#[test]
+fn contact_activates_at_and_above_available_storage() {
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    for (volume, expected_head) in [
+        (0.024, 1.996),
+        (0.025, 2.),
+        (0.026, 2.001),
+        (0.100, 2.075),
+    ] {
+        let surface = Contact {
+            mask: &[true],
+            bed_m: &[2.],
+            predictor_m3: &[volume],
+        };
+        let solved = a
+            .solve(CELL, 3600., &[1.9], &[0.], Some(surface), &mut Cpu)
+            .unwrap();
+        assert!((solved.head_m[0] - expected_head).abs() < 1e-10, "supply {volume}");
+        let infiltrated = volume.min(0.025);
+        assert!(
+            (solved.to_surface_m3[0] + infiltrated).abs() < 1e-10,
+            "incorrect volume split for supply {volume}"
+        );
+    }
+}
