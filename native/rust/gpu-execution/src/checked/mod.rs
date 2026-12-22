@@ -206,7 +206,14 @@ fn dispatch_bounded(
         return Err("spatial queries require the spatial feature".into());
     }
     if program.verify(bindings)?.spatial && device.target() != crate::Target::Cpu {
-        return Err("spatial queries require a CPU resource and cannot run on this accelerator".into());
+        let mut cursors = 0;
+        for inst in program.code.chunks_exact(execution_ir::WORDS) {
+            if inst[0] == op::HASH_GRID_QUERY_NEW { cursors += 1; }
+            if (op::MESH_QUERY_POINT..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]) {
+                return Err("unsupported device geometry operation".into());
+            }
+        }
+        if cursors > 1 { return Err("multiple device grid cursors are unsupported".into()); }
     }
     // A queue uses one worker or one group per logical direction. A
     // per-launch scalar override changes only its induction variable.
@@ -363,12 +370,24 @@ fn attempt(
         size(&mut register_count, extra)?;
         base
     };
+    if plan.spatial && device.target() != crate::Target::Cpu {
+        size(&mut register_count, active * 12)?;
+    }
     if register_count > i32::MAX as usize {
         return Err("register bank exceeds int32".into());
     }
+    let mut geometries = Vec::new();
     let mut prefix = constants.to_vec();
     for (slot, arg) in bindings.iter().enumerate() {
-        if let Binding::Scalar(v) = arg {
+        if let Binding::Resource(id) = arg {
+            if device.target() == crate::Target::Cpu {
+                if *id > (1u64 << 53) { return Err("invalid CPU resource token".into()); }
+                prefix.push(*id as f64);
+            } else {
+                geometries.push((prefix.len(),crate::resident::lookup(device,*id)?));
+                prefix.push(0.);
+            }
+        } else if let Binding::Scalar(v) = arg {
             prefix.push(match queue {
                 Some((step, settings)) if slot == step => settings.width as f64,
                 _ => *v,
@@ -381,7 +400,7 @@ fn attempt(
     let mut table = Vec::with_capacity(bindings.len() * HEADER);
     for (index, (arg, spec)) in bindings.iter().zip(layouts).enumerate() {
         let mut shape = match arg {
-            Binding::Scalar(_) => {
+            Binding::Scalar(_) | Binding::Resource(_) => {
                 let offset = size(&mut scalar, 1)?;
                 table.extend([offset, 1, 0, 0, 0, 0, 0, 0]);
                 continue;
@@ -455,7 +474,22 @@ fn attempt(
             _ => {}
         }
     }
+    let mut directory = Vec::new();
+    for (slot,bank) in &geometries {
+        prefix[*slot] = size(&mut source_len,bank.len())? as f64;
+        directory.push(prefix[*slot]);
+    }
+    if plan.spatial && !host {
+        directory.push(geometries.len() as f64);
+        size(&mut source_len,directory.len())?;
+    }
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
+    for (slot,bank) in &geometries {
+        inputs.copy_from(bank, prefix[*slot] as usize, 0, bank.len())?;
+    }
+    if !directory.is_empty() {
+        inputs.copy_from(&device.upload(&directory)?,source_len-directory.len(),0,directory.len())?;
+    }
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     // Reserve the tail for a bounded transactional diagnostic journal.
     // Pairs grow backwards from the final word (the reservation counter).
@@ -478,7 +512,7 @@ fn attempt(
     for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
-            Binding::Scalar(_) | Binding::Alias(..) | Binding::SharedUpdate(..) => {}
+            Binding::Scalar(_) | Binding::Resource(_) | Binding::Alias(..) | Binding::SharedUpdate(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}
@@ -560,7 +594,6 @@ fn attempt(
         let mut job = Job {
             grid,
             device,
-            #[cfg(feature = "spatial")]
             uses_spatial: plan.spatial,
             total: n,
             active,
@@ -625,7 +658,6 @@ fn attempt(
     Ok(0)
 }
 struct Job<'a> {
-    #[cfg(feature = "spatial")]
     uses_spatial: bool,
     grid: Option<(grid::Grid, u32)>,
     device: &'a Device,
@@ -822,6 +854,7 @@ impl Job<'_> {
                         if initial && part == 0 { clear_len } else { 0 },
                         u32::from(part + 1 == steps),
                         extended,
+                        self.uses_spatial,
                     );
                     device.submitted();
                 }

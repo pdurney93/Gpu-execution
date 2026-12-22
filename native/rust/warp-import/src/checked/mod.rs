@@ -610,7 +610,9 @@ impl Builder {
                 a.layout = Layout::Optional;
             }
             let id = &a.name;
-            if a.ty == "u64" {
+            let resource = a.ty == "u64" && self.instructions.iter().any(|inst|
+                (Code::MESH_EVAL_POSITION as u32..=Code::MESH_AABB_QUERY_NEXT as u32).contains(&(inst.code as u32)));
+            if a.ty == "u64" && !resource {
                 // The scalar bank can represent every integer only through 2^53.
                 writeln!(checks, r#"if v_{id} > (1u64 << 53) {{return Err("uint64 exceeds exact checked scalar range".into());}}"#).unwrap();
             }
@@ -675,6 +677,7 @@ impl Builder {
                 Access::Input if !a.array && a.ty == "bool" => {
                     format!("Scalar(v_{id} as u8 as f64)")
                 }
+                Access::Input if resource => format!("Resource(v_{id})"),
                 Access::Input if !a.array => format!("Scalar(v_{id} as f64)"),
                 Access::Input => {
                     let (rank, width) = (a.rank, a.width);

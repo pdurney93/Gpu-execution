@@ -93,6 +93,7 @@ macro_rules! evaluator {
             budget: u32,
             queued: usize,
             $(#[$special])* extended: bool,
+            $(#[$special])* geometry: bool,
         ) -> i32 {
             let owner = (first + lane) as i32 + 1i32;
             let mut pc = regs[lane] as i32;
@@ -379,7 +380,9 @@ macro_rules! evaluator {
                     regs[target] = next as f64;
                     regs[lane + (b + 1usize) * count] = ((next >> 8) as f64) / 16777216.0f64;
                 } else if inst >= op::MESH_EVAL_POSITION && inst <= op::MESH_AABB_QUERY_NEXT {
-                    error = spatial(inst, a, b, regs, target);
+                    if geometry {
+                        error = spatial(inst, a, b, regs, target, input, lane, count);
+                    } else { error = 7i32; }
                 } else if inst == op::LANE_GET || inst == op::LANE_SET {
                     let index = regs[lane + (b + 1usize) * count];
                     let width = a % 256usize;
@@ -554,7 +557,18 @@ pub(super) mod cpu {
         tags[offset] = value;
         prior
     }
-    use crate::warp_spatial::spatial;
+    fn spatial(
+        inst: u32,
+        a: usize,
+        b: usize,
+        regs: &mut [f64],
+        target: usize,
+        _input: &[&[f64]],
+        _lane: usize,
+        _count: usize,
+    ) -> i32 {
+        crate::warp_spatial::spatial(inst, a, b, regs, target)
+    }
     pub(in crate::checked) fn pcg(state: u32) -> u32 {
         let b = state.wrapping_mul(747796405).wrapping_add(2891336453);
         let c = ((b >> ((b >> 28) + 4)) ^ b).wrapping_mul(277803737);
@@ -617,8 +631,128 @@ pub(super) mod gpu {
         tags[offset].exchange(value)
     }
     #[cube]
-    fn spatial(_inst: u32, _a: usize, _b: usize, _regs: &mut [f64], _target: usize) -> i32 {
-        7i32
+    // A single cursor per worker survives interpreter tick boundaries.
+    // The verifier refuses programs with multiple cursor construction sites.
+    #[cube]
+    fn spatial(
+        inst: u32,
+        a: usize,
+        b: usize,
+        regs: &mut [f64],
+        target: usize,
+        input: &[f64],
+        lane: usize,
+        count: usize,
+    ) -> i32 {
+        let scratch = regs.len() - count * 12usize + lane;
+        let mut first = lane + (1usize + (a >> 8usize)) * count;
+        if inst == op::HASH_GRID_POINT_ID || inst == op::HASH_GRID_QUERY_NEXT {
+            first = lane + (1usize + a) * count;
+        }
+        let handle = regs[first];
+        let mut error = 8i32;
+        let last = input.len() - 1usize;
+        let mut valid = false;
+        for j in 0..input[last] as usize {
+            if handle == input[last - 1usize - j] {
+                valid = true;
+            }
+        }
+        if valid
+            && handle >= 0.0f64
+            && handle == handle.floor()
+            && handle + 7.0f64 <= input.len() as f64
+        {
+            let start = handle as usize;
+            let kind = input[start];
+            let n = input[start + 1usize] as usize;
+            let data = start + 7usize;
+            if kind == 1.0f64 {
+                let nx = input[start + 2usize] as i32;
+                let ny = input[start + 3usize] as i32;
+                let nz = input[start + 4usize] as i32;
+                let inv = input[start + 5usize] as f32;
+                let ids = data + input[start + 6usize] as usize;
+                if inst == op::HASH_GRID_POINT_ID {
+                    let id = regs[lane + (1usize + b) * count];
+                    if id >= 0.0f64 && id < n as f64 && id == id.floor() {
+                        regs[target] = input[ids + id as usize];
+                        error = 0i32;
+                    }
+                } else if inst == op::HASH_GRID_QUERY_NEW {
+                    let radius = regs[first + 4usize * count] as f32;
+                    if radius >= 0.0f32 {
+                        error = 0i32;
+                        #[unroll]
+                        for axis in 0..3usize {
+                            let p = regs[first + (1usize + axis) * count] as f32;
+                            let lo = ((p - radius) * inv).floor();
+                            let hi = ((p + radius) * inv).floor();
+                            if lo > -1048576.0f32 && hi < 1073741824.0f32 {
+                                let span = input[start + 2usize + axis] as i32;
+                                regs[scratch + axis * count] = (lo as i32 + 1048576i32) as f64;
+                                regs[scratch + (3usize + axis) * count] =
+                                    ((hi as i32 - lo as i32 + 1i32).min(span)) as f64;
+                            } else {
+                                error = 8i32;
+                            }
+                        }
+                        regs[scratch + 6usize * count] = 0.0f64;
+                        regs[scratch + 7usize * count] = 0.0f64;
+                        regs[scratch + 8usize * count] = 0.0f64;
+                        regs[scratch + 9usize * count] = handle;
+                        regs[target] = handle;
+                    }
+                } else if inst == op::HASH_GRID_QUERY_NEXT
+                    && regs[scratch + 9usize * count] == handle
+                {
+                    let dx = regs[scratch + 3usize * count] as i32;
+                    let dy = regs[scratch + 4usize * count] as i32;
+                    let dz = regs[scratch + 5usize * count] as i32;
+                    let mut scan = regs[scratch + 6usize * count] as i32;
+                    let mut slot = regs[scratch + 7usize * count] as usize;
+                    let mut end = regs[scratch + 8usize * count] as usize;
+                    while slot == end && scan < dx * dy * dz {
+                        let x = (regs[scratch] as i32 + scan % dx) % nx;
+                        let y = (regs[scratch + count] as i32 + (scan / dx) % dy) % ny;
+                        let z = (regs[scratch + 2usize * count] as i32 + scan / (dx * dy)) % nz;
+                        let cell = data + ((z * ny + y) * nx + x) as usize;
+                        slot = input[cell] as usize;
+                        end = input[cell + 1usize] as usize;
+                        scan += 1i32;
+                    }
+                    regs[target] = -1.0f64;
+                    if slot < end {
+                        regs[target] = input[ids + slot];
+                        slot += 1usize;
+                    }
+                    regs[scratch + 6usize * count] = scan as f64;
+                    regs[scratch + 7usize * count] = slot as f64;
+                    regs[scratch + 8usize * count] = end as f64;
+                    error = 0i32;
+                }
+            } else if kind == 2.0f64 && inst == op::MESH_EVAL_POSITION {
+                let face = regs[first + count];
+                if face >= 0.0f64 && face == face.floor() && face < n as f64 {
+                    let tri = data + 3usize * (face as usize);
+                    let points = data + 3usize * n;
+                    let v0 = points + 3usize * (input[tri] as usize);
+                    let v1 = points + 3usize * (input[tri + 1usize] as usize);
+                    let v2 = points + 3usize * (input[tri + 2usize] as usize);
+                    let u = regs[target] as f32;
+                    let v = regs[target + count] as f32;
+                    #[unroll]
+                    for axis in 0..3usize {
+                        let p = input[v0 + axis] as f32 * u
+                            + input[v1 + axis] as f32 * v
+                            + input[v2 + axis] as f32 * (1.0f32 - u - v);
+                        regs[target + axis * count] = p as f64;
+                    }
+                    error = 0i32;
+                }
+            }
+        }
+        error
     }
     #[cube]
     fn pcg(state: u32) -> u32 {
@@ -651,6 +785,7 @@ pub(super) mod gpu {
         clear_len: u32,
         last: u32,
         #[comptime] extended: bool,
+        #[comptime] geometry: bool,
     ) {
         let lane = ABSOLUTE_POS;
         if lane < n as usize {
@@ -691,6 +826,7 @@ pub(super) mod gpu {
                     execution_ir::QUANTUM,
                     0usize,
                     extended,
+                    geometry,
                 );
                 if packet > 0u32 {
                     let width = regs[packet as usize + lane] as i32;

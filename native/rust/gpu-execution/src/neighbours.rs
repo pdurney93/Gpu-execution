@@ -23,9 +23,17 @@ fn cell_keys(i: usize, xyz: &[f32], keys: &mut [i32], scale: f32, nx: i32, ny: i
 
 #[kernel]
 fn nearest_ids(
-    i: usize, xyz: &[f32], keys: &[i32], #[range_input(offset_count)] offsets: &[i32],
-    members: &[i32], ids: &mut [i32], nx: i32, ny: i32, nz: i32,
-    radius_sq: f32, offset_count: i32,
+    i: usize,
+    xyz: &[f32],
+    keys: &[i32],
+    #[range_input(offset_count)] offsets: &[i32],
+    members: &[i32],
+    ids: &mut [i32],
+    nx: i32,
+    ny: i32,
+    nz: i32,
+    radius_sq: f32,
+    offset_count: i32,
 ) {
     let key = keys[i];
     let cx = key % nx;
@@ -86,8 +94,10 @@ impl NeighbourGrid {
         let cells = nx.checked_mul(ny).and_then(|xy| xy.checked_mul(nz));
         if dims.iter().any(|&n| n <= 0 || n > (i32::MAX - 1) / 2)
             || !matches!(cells, Some(1..=2147483646))
-            || !xyz.len().is_multiple_of(3) || xyz.len() > i32::MAX as usize
-            || radius <= 0.0 || !(radius * radius).is_normal()
+            || !xyz.len().is_multiple_of(3)
+            || xyz.len() > i32::MAX as usize
+            || radius <= 0.0
+            || !(radius * radius).is_normal()
         {
             return Err("invalid grid dimensions, point count or radius".into());
         }
@@ -99,10 +109,18 @@ impl NeighbourGrid {
             cell_keys(d, n, &points, &mut keys, 0.5 / radius, nx, ny, nz)?;
         }
         let rows = keys.grouped_rows(None, n, cells.unwrap() as usize, false)?;
-        Ok(Self { xyz: points, keys, rows, dims, radius })
+        Ok(Self {
+            xyz: points,
+            keys,
+            rows,
+            dims,
+            radius,
+        })
     }
 
-    pub fn point_count(&self) -> usize { self.keys.len() }
+    pub fn point_count(&self) -> usize {
+        self.keys.len()
+    }
 
     /// Inclusive radius, exclude self, break equal distances by original
     /// point ID. A missing neighbour is -1. No host readback during search.
@@ -111,9 +129,75 @@ impl NeighbourGrid {
         let n = self.point_count();
         d.require(false, 5)?;
         ids.check(d, n, true, "nearest point IDs")?;
-        if n == 0 { return Ok(()); }
+        if n == 0 {
+            return Ok(());
+        }
         let [nx, ny, nz] = self.dims;
-        nearest_ids(d, n, &self.xyz, &self.keys, self.rows.offsets(), self.rows.members(),
-            ids, nx, ny, nz, self.radius * self.radius, self.rows.offsets().len() as i32)
+        nearest_ids(
+            d,
+            n,
+            &self.xyz,
+            &self.keys,
+            self.rows.offsets(),
+            self.rows.members(),
+            ids,
+            nx,
+            ny,
+            nz,
+            self.radius * self.radius,
+            self.rows.offsets().len() as i32,
+        )
     }
+}
+
+/// Warp uses a 2^20 cell origin and full cell width, whereas nearest()
+/// uses a wider cell to protect its inclusive distance test from rounding.
+#[kernel]
+fn warp_keys(i: usize, xyz: &[f32], keys: &mut [i32], scale: f32, nx: i32, ny: i32, nz: i32) {
+    let x = (xyz[i * 3usize] * scale).floor();
+    let y = (xyz[i * 3usize + 1usize] * scale).floor();
+    let z = (xyz[i * 3usize + 2usize] * scale).floor();
+    let mut cell = nx - nx - 1i32;
+    if x > -1048576.0f32
+        && y > -1048576.0f32
+        && z > -1048576.0f32
+        && x < 1073741824.0f32
+        && y < 1073741824.0f32
+        && z < 1073741824.0f32
+    {
+        let cx = (x as i32 + 1048576i32) % nx;
+        let cy = (y as i32 + 1048576i32) % ny;
+        let cz = (z as i32 + 1048576i32) % nz;
+        cell = (cz * ny + cy) * nx + cx;
+    }
+    keys[i] = cell;
+}
+
+pub(crate) fn warp_cells(
+    xyz: &Buffer<f32>,
+    dims: [i32; 3],
+    width: f32,
+) -> Result<Arc<GroupedRows>> {
+    let [nx, ny, nz] = dims;
+    let cells = nx
+        .checked_mul(ny)
+        .and_then(|xy| xy.checked_mul(nz))
+        .unwrap_or(0);
+    if !xyz.len().is_multiple_of(3)
+        || xyz.len() > i32::MAX as usize
+        || dims.iter().any(|&n| n <= 0)
+        || !(1..=1073741824).contains(&cells)
+        || !width.is_finite()
+        || width <= 0.
+        || !width.recip().is_finite()
+    {
+        return Err("invalid grid width, dimensions or point count".into());
+    }
+    let n = xyz.len() / 3;
+    let device = xyz.device();
+    let mut keys = device.empty::<i32>(n)?;
+    if n > 0 {
+        warp_keys(device, n, xyz, &mut keys, width.recip(), nx, ny, nz)?;
+    }
+    keys.grouped_rows(None, n, cells as usize, false)
 }

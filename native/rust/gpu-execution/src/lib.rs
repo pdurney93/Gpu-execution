@@ -29,6 +29,7 @@ pub mod point;
 mod strided;
 pub mod warp_spatial;
 mod neighbours;
+pub mod resident;
 mod mesh;
 pub use mesh::mesh_positions;
 pub use neighbours::NeighbourGrid;

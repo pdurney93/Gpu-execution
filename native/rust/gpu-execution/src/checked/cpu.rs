@@ -69,6 +69,12 @@ impl CpuWorker<'_> {
             values.copy_from_slice(&input[first..first + N]);
         } else {
             let start = self.table[base + 2] as usize + first;
+            if kind == 2 {
+                for (lane, value) in values.iter_mut().enumerate() {
+                    *value = self.tags[start+lane] as f64;
+                }
+                return Ok(values);
+            }
             if kind != super::STAGED_INPUT {
                 for at in start..start + N {
                     let error = machine::cpu::claim_read(self.tags, at, self.worker as i32 + 1);
@@ -93,6 +99,11 @@ impl CpuWorker<'_> {
         };
         let start = self.table[base + 2] as usize + first;
         for (lane, value) in values.into_iter().enumerate() {
+            if self.table[base+3] == 2 {
+                if value != value as i32 as f64 { return 6; }
+                self.tags[start+lane] = value as i32;
+                continue;
+            }
             let error = machine::cpu::checked_store(
                 self.tags,
                 start + lane,
@@ -132,6 +143,7 @@ impl CpuWorker<'_> {
             self.tags,
             budget,
             self.queued,
+            true,
             true,
         )
     }
