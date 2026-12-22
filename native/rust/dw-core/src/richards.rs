@@ -203,22 +203,26 @@ impl Soil<'_> {
                 let (di, dj) = (widths[idx], widths[idx + 1]);
                 let weight = 2. * (volume / di) * dt / (di / m.k + dj / properties[j].k);
                 let geometric_drop = 0.5 * (di + dj);
-                let drop = if let Some(elevation) = self.elevation {
-                    let actual = elevation[i] - elevation[j];
-                    if d == 2 {
+                let actual = self.elevation.map(|elevation| elevation[i] - elevation[j]);
+                if d == 2 {
+                    if let Some(elevation) = self.elevation {
+                        // Subtracting nearby cell centres loses precision as
+                        // their common datum grows. Validate against the input
+                        // magnitudes, then use the exact grid spacing rather
+                        // than the datum-dependent difference in the flux.
                         let tolerance = 8.
                             * f64::EPSILON
-                            * actual.abs().max(geometric_drop).max(1.);
+                            * (elevation[i].abs() + elevation[j].abs() + geometric_drop).max(1.);
                         ensure!(
-                            (actual - geometric_drop).abs() <= tolerance,
+                            (actual.unwrap() - geometric_drop).abs() <= tolerance,
                             "inconsistent Richards vertical elevations and layer thickness"
                         );
                     }
-                    actual
-                } else if d == 2 {
+                }
+                let drop = if d == 2 {
                     geometric_drop
                 } else {
-                    0.
+                    actual.unwrap_or(0.)
                 };
                 *face = weight * (pressure[i] - pressure[j] + drop);
                 diagonal[i] += weight;
@@ -427,14 +431,49 @@ mod tests {
         );
         let invalid = [1., 0.];
         s.elevation = Some(&invalid);
-        assert!(s
-            .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
-            .unwrap_err()
-            .contains("vertical elevations"));
+        let error = match s.advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu) {
+            Ok(_) => panic!("inconsistent vertical elevations were accepted"),
+            Err(error) => error,
+        };
+        assert!(error.contains("vertical elevations"));
         let valid = [1., 0.625];
         s.elevation = Some(&valid);
         assert!(s
             .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
             .is_ok());
+    }
+
+    #[test]
+    fn vertical_solution_is_invariant_under_rigid_datum_translation() {
+        let params = [0.05, 0.45, 1., 2., 1e-5].map(|v| vec![v; 2]);
+        let mut s = uniform(
+            [&[1.], &[1.], &[0.5, 0.25]],
+            &[0.],
+            Bottom::Flux(&[0.]),
+            &params,
+        );
+        let baseline = s
+            .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
+            .unwrap();
+        for datum in [100., 1000.] {
+            let valid = [datum + 1., datum + 0.625];
+            let mut shifted_s = uniform(
+                [&[1.], &[1.], &[0.5, 0.25]],
+                &[0.],
+                Bottom::Flux(&[0.]),
+                &params,
+            );
+            shifted_s.elevation = Some(&valid);
+            let shifted = shifted_s
+                .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
+                .unwrap();
+            assert_eq!(shifted.pressure, baseline.pressure);
+            assert_eq!(shifted.volumes, baseline.volumes);
+        }
+        let inconsistent = [1000. + 1., 1000. + 0.5];
+        s.elevation = Some(&inconsistent);
+        assert!(s
+            .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
+            .is_err());
     }
 }
