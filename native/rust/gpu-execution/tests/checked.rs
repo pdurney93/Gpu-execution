@@ -1191,3 +1191,28 @@ fn delayed_packets(d: &Device) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(feature = "spatial")]
+#[test]
+fn grid_cursor_survives_worker_resume_and_rejects_stale_owner() -> Result<()> {
+    let d = Device::cpu();
+    let grid = gpu_execution::warp_spatial::Resource::grid([4; 3], &[0.; 3], 1.)?;
+    let constants = [grid.id() as f64, 0., 1.];
+    let mut code = [
+        [LITERAL, 0, 0, 0], [LITERAL, 1, 1, 0], [LITERAL, 2, 1, 0],
+        [LITERAL, 3, 1, 0], [LITERAL, 4, 2, 0], [HASH_GRID_QUERY_NEW, 5, 5, 0],
+    ].concat();
+    for _ in 0..4097 {
+        code.extend([MOV, 1, 1, 0]);
+    }
+    code.extend([HASH_GRID_QUERY_NEXT, 6, 5, 0, STORE, 6, 0, 1, END, 0, 0, 0]);
+    let mut out = d.upload(&[-2i32])?;
+    execute(&d, 1, 7, &code, &constants, &mut [Binding::Update(&mut out, 1, 1)])?;
+    assert_eq!(out.read()?, [0]);
+    drop(grid);
+    out.fill(-2)?;
+    let err = execute(&d, 1, 7, &code, &constants, &mut [Binding::Update(&mut out, 1, 1)]).unwrap_err();
+    assert!(err.contains("stale"), "{err}");
+    assert_eq!(out.read()?, [-2]);
+    Ok(())
+}

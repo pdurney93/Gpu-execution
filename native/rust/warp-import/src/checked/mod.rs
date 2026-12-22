@@ -389,7 +389,7 @@ impl Builder {
         if !matches!(
             arg.ty,
             "f32" | "f64" | "i32" | "u8" | "u16" | "i16" | "u32" | "u64" | "bool" | "i64"
-        ) || arg.array && arg.ty == "bool"
+        ) || arg.array && matches!(arg.ty, "bool" | "u64")
             || !arg.array && arg.ty == "i64"
         {
             return Err(format!("unsupported checked parameter {}", arg.ty));
@@ -606,6 +606,10 @@ impl Builder {
                 a.layout = Layout::Optional;
             }
             let id = &a.name;
+            if a.ty == "u64" {
+                // The scalar bank can represent every integer only through 2^53.
+                writeln!(checks, r#"if v_{id} > (1u64 << 53) {{return Err("uint64 exceeds exact checked scalar range".into());}}"#).unwrap();
+            }
             a.writable = layout.access != Access::Input;
             if a.writable {
                 if layout.access == Access::Update && selection.is_none() {

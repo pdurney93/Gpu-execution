@@ -201,6 +201,13 @@ fn dispatch_bounded(
     limit: usize,
 ) -> Result<()> {
     crate::launch_size(&[n])?;
+    #[cfg(not(feature = "spatial"))]
+    if program.verify(bindings)?.spatial {
+        return Err("spatial queries require the spatial feature".into());
+    }
+    if program.verify(bindings)?.spatial && device.target() != crate::Target::Cpu {
+        return Err("spatial queries require a CPU resource and cannot run on this accelerator".into());
+    }
     // A queue uses one worker or one group per logical direction. A
     // per-launch scalar override changes only its induction variable.
     if device.target() != crate::Target::Cpu && (1..=4).contains(&n) && aliases.is_empty() {
@@ -547,6 +554,8 @@ fn attempt(
         let mut job = Job {
             grid,
             device,
+            #[cfg(feature = "spatial")]
+            uses_spatial: plan.spatial,
             total: n,
             active,
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -592,6 +601,8 @@ fn attempt(
     Ok(0)
 }
 struct Job<'a> {
+    #[cfg(feature = "spatial")]
+    uses_spatial: bool,
     grid: Option<(grid::Grid, u32)>,
     device: &'a Device,
     total: usize,
@@ -618,6 +629,8 @@ fn failed(status: i32) -> String {
         4 => "cross-worker read and write conflict",
         5 => "incompatible concurrent updates of a checked reduction",
         6 => "invalid integer conversion or arithmetic",
+        7 => "unsupported checked operation",
+        8 => "invalid, stale or incompatible spatial resource or cursor",
         _ => "invalid checked program status",
     }
     .into()
@@ -634,6 +647,10 @@ impl Job<'_> {
             return self.run_device(_extended, _packet_slots);
         }
         for worker in 0..self.total {
+            #[cfg(feature = "spatial")]
+            let _cursor_scope = if self.uses_spatial {
+                Some(crate::warp_spatial::Worker::enter()?)
+            } else { None };
             self.registers.host_mut().fill(0.0);
             let mut status = 1;
             let mut tick = 0;

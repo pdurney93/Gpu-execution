@@ -185,23 +185,26 @@ fn checked_static_tile_transpose_lowers_array_accesses() {
 #[test]
 fn checked_static_vec2f_fft_lowers_a_butterfly_network() {
     let source = "@wp.kernel\ndef fft(x: wp.array2d[wp.vec2f], y: wp.array2d[wp.vec2f]):\n    i = wp.tid()\n    tile = wp.tile_load(x, shape=(1, 8), offset=(i, 0))\n    wp.tile_fft(tile)\n    wp.tile_store(y, tile, offset=(i, 0))\n";
-    let report = audit_modes(
-        &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
-        source,
-        None,
-        None,
-        Some("0"),
-        Some("1"),
-    )
-    .unwrap();
-    assert!(
-        report.findings[0]
-            .result
-            .as_ref()
-            .is_ok_and(|translation| translation.checked),
-        "{:?}",
-        report.findings[0].result
-    );
+    for shape in ["(1, 8)", "(3, 4)", "(2, 1)"] {
+        let source = source.replace("(1, 8)", shape);
+        let report = audit_modes(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/annotations.rs"),
+            &source,
+            None,
+            None,
+            Some("0"),
+            Some("1"),
+        )
+        .unwrap();
+        assert!(
+            report.findings[0]
+                .result
+                .as_ref()
+                .is_ok_and(|translation| translation.checked),
+            "{:?}",
+            report.findings[0].result
+        );
+    }
 }
 
 #[test]

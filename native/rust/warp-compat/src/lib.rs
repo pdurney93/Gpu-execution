@@ -11,6 +11,7 @@ mod mirror;
 mod readback;
 mod records;
 mod scalars;
+mod spatial;
 mod trace;
 #[cfg(feature = "vulkan")]
 mod tuning;
@@ -1412,6 +1413,8 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
+    m.add_class::<spatial::HashGrid>()?;
+    m.add_class::<spatial::Mesh>()?;
     context::register(m)?;
     utils::register(m)?;
     trace::register(m)?;

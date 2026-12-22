@@ -759,25 +759,7 @@ impl Builder {
             return self.atomic_exchange(array, index, value).map(Value::Number);
         }
         if op == "printf" {
-            let [Expr::Constant(format), value] = c.args.as_slice() else {
-                return Err(
-                    "checked printf expects one literal format string and one value".into(),
-                );
-            };
-            let ast::Constant::Str(format) = &format.value else {
-                return Err("checked printf expects a literal format string".into());
-            };
-            let format = match format.as_str() {
-                "Processed item: %d\n" => 0,
-                "Failed to enqueue item: %d\n" => 1,
-                _ => return Err("unsupported checked printf format".into()),
-            };
-            let value = self.expr(s, value)?.number()?;
-            if value.shape != Shape::scalar("i32") {
-                return Err("checked printf value must be a scalar int32".into());
-            }
-            self.emit(Code::PRINT_I32, value.base, format, 0);
-            return Ok(Value::Void);
+            return Err("wp.printf requires device diagnostic output, which is unsupported".into());
         }
         if op == "rand_init" {
             if !c.keywords.is_empty() || !(1..=2).contains(&c.args.len()) {
@@ -891,26 +873,29 @@ impl Builder {
             let Value::Tile(tile) = self.expr(s, expr)? else {
                 return Err("checked tile FFT expects a tile".into());
             };
-            let n = tile.values.len();
+            let n = tile.cols as usize;
             if !n.is_power_of_two()
                 || tile
                     .values
                     .iter()
                     .any(|v| v.shape != Shape::vector("f32", 2))
             {
-                return Err("checked tile FFT requires a power-of-two vec2f tile".into());
+                return Err("checked tile FFT requires a power-of-two vec2f row length".into());
             }
             let bits = n.trailing_zeros();
-            let mut values = vec![tile.values[0]; n];
-            for i in 0..n {
-                values[i.reverse_bits() >> (usize::BITS - bits)] = tile.values[i];
+            let mut values = Vec::with_capacity(tile.values.len());
+            for row in tile.values.chunks_exact(n) {
+                for i in 0..n {
+                    let source = if n == 1 { 0 } else { i.reverse_bits() >> (usize::BITS - bits) };
+                    values.push(row[source]);
+                }
             }
             let direction = if op == "tile_ifft" { 1.0 } else { -1.0 };
             let mut length = 2;
             while length <= n {
                 let half = length / 2;
-                let mut next = vec![values[0]; n];
-                for start in (0..n).step_by(length) {
+                let mut next = vec![values[0]; values.len()];
+                for start in (0..values.len()).step_by(length) {
                     for j in 0..half {
                         let even = values[start + j];
                         let odd = values[start + j + half];

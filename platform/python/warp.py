@@ -48,15 +48,24 @@ def _key(importer, paths, options):
         files.add(root / "Cargo.toml")
         files.update(root.glob("*.rs"))
         files.update((root / "src").rglob("*.rs"))
+    runtime = workspace / "native" / "rust" / "gpu-execution"
+    files.update(runtime.glob("*.cpp"))
+    files.update(path for path in (runtime / "warp-native").rglob("*") if path.is_file())
+    for config in ("config", "config.toml"):
+        path = workspace / ".cargo" / config
+        if path.is_file():
+            files.add(path)
     flags = {}
     for name, value in os.environ.items():
-        if name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "PYO3_")) or name in (
+        if name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_FEATURE_", "PYO3_", "CXX_", "CXXFLAGS_", "CC_", "CFLAGS_")) or name in (
+            "CC", "CXX", "CFLAGS", "CXXFLAGS", "AR", "ARFLAGS", "CARGO", "RUSTC_WRAPPER",
             "WARP_FLOAT", "WARP_ORDERED", "WARP_CHECKED", "WARP_IMPORT_ROOTS",
             "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN", "RUSTC",
         ):
             flags[name] = value
     metadata = {
-        "version": 1,
+        "version": 2,
+        "abi": sysconfig.get_config_var("SOABI"),
         "engine": inputs["engine"],
         "python": sys.implementation.cache_tag,
         "platform": sysconfig.get_platform(),

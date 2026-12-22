@@ -28,7 +28,7 @@ fn source(id: &mut u64, path: &Path) {
     }
 }
 fn main() {
-    if env::var_os("CARGO_FEATURE_WARP").is_some() {
+    if env::var_os("CARGO_FEATURE_SPATIAL").is_some() {
         println!("cargo:rerun-if-changed=warp_spatial.cpp");
         println!("cargo:rerun-if-changed=warp-native");
         cc::Build::new()

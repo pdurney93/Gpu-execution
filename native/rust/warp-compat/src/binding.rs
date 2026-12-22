@@ -86,6 +86,7 @@ pub(super) fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'
         "i32" | "int32" => cast!(i32),
         "u32" | "uint32" => cast!(u32),
         "i64" | "int64" => cast!(i64),
+        "u64" | "uint64" => cast!(u64),
         "i16" | "int16" => cast!(i16),
         "u16" | "uint16" => cast!(u16),
         "u8" | "uint8" => cast!(u8),

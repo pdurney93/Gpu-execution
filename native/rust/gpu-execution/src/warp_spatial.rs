@@ -1,116 +1,106 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! CPU calls into the Apache licensed Warp native spatial routines.
+//! Checked CPU geometry. Native addresses never enter the instruction stream.
+#[cfg(feature = "spatial")]
+use execution_ir::op;
 
-unsafe extern "C" {
-    fn warp_mesh_eval_position(id: u64, face: i32, u: f32, v: f32, out: *mut f32);
-    fn warp_hash_grid_point_id(id: u64, sorted_index: i32) -> i32;
-    fn warp_hash_grid_query_new(id: u64, point: *const f32, radius: f32) -> usize;
-    fn warp_hash_grid_query_next(handle: usize) -> i32;
-    fn warp_hash_grid_query_free(handle: usize);
-    fn warp_mesh_query_point(id: u64, point: *const f32, max_dist: f32, out: *mut f32);
-    fn warp_mesh_query_ray(
-        id: u64,
-        origin: *const f32,
-        direction: *const f32,
-        max_t: f32,
-        out: *mut f32,
-    );
-    fn warp_volume_world_to_index(id: u64, point: *const f32, out: *mut f32);
-    fn warp_volume_sample_grad_f(id: u64, point: *const f32, mode: i32, grad: *mut f32) -> f32;
-    fn warp_intersect_tri_tri(a: *const f32, b: *const f32) -> i32;
-    fn warp_mesh_query_aabb_new(id: u64, lower: *const f32, upper: *const f32) -> usize;
-    fn warp_mesh_query_aabb_next(handle: usize) -> i32;
-    fn warp_mesh_query_aabb_free(handle: usize);
+#[cfg(feature = "spatial")]
+mod native {
+    use std::{marker::PhantomData, rc::Rc};
+
+    unsafe extern "C" {
+        fn gx_grid(dims: *const i32, points: *const f32, n: i32, width: f32) -> u64;
+        fn gx_mesh(points: *const f32, n: i32, indices: *const i32, faces: i32) -> u64;
+        fn gx_release(id: u64);
+        fn gx_enter() -> bool;
+        fn gx_leave();
+        fn gx_query(op: i32, id: u64, p: *const f32, out: *mut f64) -> i32;
+    }
+
+    /// Owns the registry entry on the creating thread. IDs cannot be reused.
+    pub struct Resource(u64, PhantomData<Rc<()>>);
+    impl Resource {
+        fn owned(id: u64) -> crate::Result<Self> {
+            if id == 0 {
+                return Err("invalid geometry, grid dimensions or allocation failure".into());
+            }
+            Ok(Self(id, PhantomData))
+        }
+        pub fn id(&self) -> u64 { self.0 }
+
+        pub fn grid(dims: [i32; 3], points: &[f32], width: f32) -> crate::Result<Self> {
+            let n = triples(points.len())?;
+            // Both inputs are copied synchronously. Each position has three components.
+            Self::owned(unsafe { gx_grid(dims.as_ptr(), points.as_ptr(), n, width) })
+        }
+        pub fn mesh(points: &[f32], indices: &[i32]) -> crate::Result<Self> {
+            let n = triples(points.len())?;
+            let faces = triples(indices.len())?;
+            Self::owned(unsafe { gx_mesh(points.as_ptr(), n, indices.as_ptr(), faces) })
+        }
+    }
+    fn triples(len: usize) -> crate::Result<i32> {
+        if !len.is_multiple_of(3) {
+            return Err("expected triples".into());
+        }
+        i32::try_from(len / 3).map_err(|_| "too many triples".into())
+    }
+    impl Drop for Resource {
+        fn drop(&mut self) { unsafe { gx_release(self.0) } }
+    }
+
+    pub(crate) struct Worker(PhantomData<Rc<()>>);
+    impl Worker {
+        pub(crate) fn enter() -> crate::Result<Self> {
+            if !unsafe { gx_enter() } { return Err("cannot allocate query scope".into()); }
+            Ok(Self(PhantomData))
+        }
+    }
+    impl Drop for Worker {
+        fn drop(&mut self) { unsafe { gx_leave() } }
+    }
+    pub(super) fn query(op: i32, id: u64, input: &[f32; 18], output: &mut [f64; 9]) -> i32 {
+        // The ABI reads at most two triangles and writes at most nine components.
+        unsafe { gx_query(op, id, input.as_ptr(), output.as_mut_ptr()) }
+    }
 }
+#[cfg(feature = "spatial")]
+pub use native::Resource;
+#[cfg(feature = "spatial")]
+pub(crate) use native::Worker;
 
-/// Evaluate one triangle position from a Warp CPU mesh handle.
-///
-/// # Safety boundary
-/// Warp mesh IDs are process-local pointers. Callers must pass a live ID from
-/// the matching Warp runtime, as Warp's native CPU builtins require.
-pub fn mesh_eval_position(id: u64, face: i32, u: f32, v: f32) -> [f32; 3] {
-    let mut out = [0.0; 3];
-    // The handle follows Warp's native mesh ID contract and is read-only here.
-    unsafe { warp_mesh_eval_position(id, face, u, v, out.as_mut_ptr()) };
-    out
-}
+#[cfg(not(feature = "spatial"))]
+pub(crate) fn spatial(_: u32, _: usize, _: usize, _: &mut [f64], _: usize) -> i32 { 7 }
 
-/// Map a sorted hash-grid position to its original point index.
-pub fn hash_grid_point_id(id: u64, sorted_index: i32) -> i32 {
-    // The handle follows Warp's native hash-grid ID contract.
-    unsafe { warp_hash_grid_point_id(id, sorted_index) }
-}
-
-/// Begin a CPU hash-grid neighbor query and return its owned cursor handle.
-pub fn hash_grid_query_new(id: u64, point: [f32; 3], radius: f32) -> usize {
-    // The grid handle follows Warp's native hash-grid ID contract.
-    unsafe { warp_hash_grid_query_new(id, point.as_ptr(), radius) }
-}
-
-/// Advance a CPU hash-grid query. `-1` signals that the cursor is exhausted.
-pub fn hash_grid_query_next(handle: usize) -> i32 {
-    unsafe { warp_hash_grid_query_next(handle) }
-}
-
-/// Release a CPU hash-grid query cursor.
-pub fn hash_grid_query_free(handle: usize) {
-    unsafe { warp_hash_grid_query_free(handle) }
-}
-
-/// Query the nearest signed mesh point and return result, sign, face, u, v.
-pub fn mesh_query_point(id: u64, point: [f32; 3], max_dist: f32) -> [f32; 5] {
-    let mut out = [0.0; 5];
-    unsafe { warp_mesh_query_point(id, point.as_ptr(), max_dist, out.as_mut_ptr()) };
-    out
-}
-
-/// Query the nearest mesh ray hit and return result, sign, face, t, u, v, normal.
-pub fn mesh_query_ray(id: u64, origin: [f32; 3], direction: [f32; 3], max_t: f32) -> [f32; 9] {
-    let mut out = [0.0; 9];
-    unsafe {
-        warp_mesh_query_ray(
-            id,
-            origin.as_ptr(),
-            direction.as_ptr(),
-            max_t,
-            out.as_mut_ptr(),
-        )
+#[cfg(feature = "spatial")]
+pub(crate) fn spatial(inst: u32, a: usize, b: usize, regs: &mut [f64], target: usize) -> i32 {
+    // CPU stride is one. Slot zero holds the resumable program counter.
+    let first = 1 + (a >> 8);
+    let (kind, token, start, count, width) = match inst {
+        op::MESH_EVAL_POSITION => (0, regs[first], first + 1, 1, 3),
+        op::HASH_GRID_POINT_ID => (1, regs[a + 1], b + 1, 1, 1),
+        op::HASH_GRID_QUERY_NEW => (2, regs[first], first + 1, 4, 1),
+        op::HASH_GRID_QUERY_NEXT => (3, regs[a + 1], 0, 0, 1),
+        op::MESH_QUERY_POINT => (4, regs[first], first + 1, 4, 5),
+        op::MESH_QUERY_RAY => (5, regs[first], first + 1, 7, 9),
+        op::MESH_AABB_QUERY_NEW => (6, regs[first], first + 1, 6, 1),
+        op::MESH_AABB_QUERY_NEXT => (7, regs[a + 1], 0, 0, 1),
+        op::INTERSECT_TRI_TRI => (8, 0.0, first, 18, 1),
+        _ => return 7,
     };
-    out
-}
-
-/// Transform a world position into NanoVDB index coordinates.
-pub fn volume_world_to_index(id: u64, point: [f32; 3]) -> [f32; 3] {
-    let mut out = [0.0; 3];
-    unsafe { warp_volume_world_to_index(id, point.as_ptr(), out.as_mut_ptr()) };
-    out
-}
-
-/// Sample a NanoVDB float volume and its gradient.
-pub fn volume_sample_grad_f(id: u64, point: [f32; 3], mode: i32) -> [f32; 4] {
-    let mut out = [0.0; 4];
-    let value =
-        unsafe { warp_volume_sample_grad_f(id, point.as_ptr(), mode, out[1..].as_mut_ptr()) };
-    out[0] = value;
-    out
-}
-
-/// Intersect two triangles using Warp's native predicate.
-pub fn intersect_tri_tri(a: [f32; 9], b: [f32; 9]) -> i32 {
-    unsafe { warp_intersect_tri_tri(a.as_ptr(), b.as_ptr()) }
-}
-
-/// Begin a Warp mesh AABB face query.
-pub fn mesh_query_aabb_new(id: u64, lower: [f32; 3], upper: [f32; 3]) -> usize {
-    unsafe { warp_mesh_query_aabb_new(id, lower.as_ptr(), upper.as_ptr()) }
-}
-
-/// Advance a Warp mesh AABB face query. `-1` means exhausted.
-pub fn mesh_query_aabb_next(handle: usize) -> i32 {
-    unsafe { warp_mesh_query_aabb_next(handle) }
-}
-
-/// Release a Warp mesh AABB query cursor.
-pub fn mesh_query_aabb_free(handle: usize) {
-    unsafe { warp_mesh_query_aabb_free(handle) }
+    if !(0.0..=9007199254740991.0).contains(&token) || token.fract() != 0.0 {
+        return 8;
+    }
+    let mut input = [0.0f32; 18];
+    for i in 0..count { input[i] = regs[start + i] as f32; }
+    if (kind == 0 || kind == 1) && (input[0] as f64 != regs[start] || regs[start].fract() != 0.0) {
+        return 8;
+    }
+    if kind == 0 {
+        input[1] = regs[target] as f32;
+        input[2] = regs[target + 1] as f32;
+    }
+    let mut output = [0.0; 9];
+    let status = native::query(kind, token as u64, &input, &mut output);
+    if status == 0 { regs[target..target + width].copy_from_slice(&output[..width]); }
+    status
 }

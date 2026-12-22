@@ -24,6 +24,7 @@ pub(super) struct Verification {
     pub(super) folds: Vec<bool>,
     pub(super) packet_slots: usize,
     pub(super) extended: bool,
+    pub(super) spatial: bool,
     pub(super) grid: Option<super::grid::Grid>,
     pub(super) queue: Option<execution_ir::Queue>,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -197,8 +198,13 @@ impl<'a> Program<'a> {
             let mut folds = vec![false; layouts.len()];
             let mut packets = false;
             let mut extended = false;
+            let mut spatial = false;
             for inst in self.code.as_chunks::<WORDS>().0 {
                 use execution_ir::op;
+                if inst[0] == op::PRINT_I32 {
+                    return Err("checked printf is unsupported on this runtime".into());
+                }
+                spatial |= (op::MESH_EVAL_POSITION..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]);
                 extended |= matches!(
                     inst[0],
                     op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP | op::SIN
@@ -243,6 +249,7 @@ impl<'a> Program<'a> {
                     0
                 },
                 extended,
+                spatial,
                 grid: if self.grid_stride {
                     super::grid::Grid::recognize(self.code.as_chunks::<WORDS>().0)
                 } else {

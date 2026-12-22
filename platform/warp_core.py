@@ -93,6 +93,10 @@ def matrix(files, expected, inv):
         # Inventory uses cargo check for Vulkan. Only a successful Vulkan
         # launch can additionally establish compilation of a device shader.
         shader = status.get("shader_created")
+        completed = [run for run in status.get("runs") or []
+                     if run.get("completed") is True and run.get("launches", 0) > 0
+                     and run.get("outcome") != "skipped"]
+        vulkan = [run for run in completed if run.get("backend") == "vulkan"]
         rows.append({
             "file": file,
             "line": line,
@@ -106,6 +110,9 @@ def matrix(files, expected, inv):
             "record_overloads": item.get("record_overloads", []),
             "specializations": item.get("specializations", {}),
             **status,
+            "cpu_executed": any(run.get("backend") == "cpu" for run in completed) or None,
+            "software_vulkan_executed": any(run.get("software") is True for run in vulkan) or None,
+            "physical_vulkan_executed": any(run.get("software") is False for run in vulkan) or None,
         })
     for key in indexed:
         issues.append(f"unexpected inventory entry {key}")

@@ -148,6 +148,7 @@ name = "converted_kernels"
 gpu-execution = {{ path = {path} }}
 
 [features]
+spatial = ["gpu-execution/spatial"]
 vulkan = ["gpu-execution/vulkan"]
 cuda = ["gpu-execution/cuda"]
 rocm = ["gpu-execution/rocm"]

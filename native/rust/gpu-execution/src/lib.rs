@@ -27,8 +27,6 @@ pub mod noise;
 #[doc(hidden)]
 pub mod point;
 mod strided;
-#[doc(hidden)]
-#[cfg(feature = "warp")]
 pub mod warp_spatial;
 pub use memory::{DeviceStats, ScratchStats, DEFAULT_SCRATCH_ENTRIES};
 pub use strided::StridedLayout;
@@ -99,7 +97,21 @@ pub struct Device(
 );
 
 impl Device {
+    fn check_target(target: Target) -> Result<()> {
+        match std::env::var("GPU_EXECUTION_GPU_ONLY") {
+            Ok(mode) if mode == "1" => {
+                if matches!(target, Target::Cpu | Target::VulkanSoftware) {
+                    return Err(format!("GPU-only mode rejects device {target:?}"));
+                }
+            }
+            Ok(mode) if mode == "0" => {}
+            Err(std::env::VarError::NotPresent) => {}
+            _ => return Err("GPU_EXECUTION_GPU_ONLY must be 0 or 1".into()),
+        }
+        Ok(())
+    }
     pub fn open(target: Target) -> Result<Self> {
+        Self::check_target(target)?;
         if target == Target::Cpu {
             return Ok(Self::cpu());
         }
@@ -214,6 +226,7 @@ impl Device {
     }
     #[doc(hidden)]
     pub fn require(&self, double: bool, bindings: usize) -> Result<()> {
+        Self::check_target(self.target())?;
         let _ = (double, bindings);
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(a) = self.accelerator() {

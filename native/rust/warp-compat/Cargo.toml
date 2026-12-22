@@ -20,7 +20,7 @@ rocm = ["gpu-execution?/rocm"]
 [dependencies]
 serde_json = { version = "1", optional = true }
 bytemuck = { version = "1", optional = true }
-gpu-execution = { path = "../gpu-execution", optional = true, features = ["views", "parallel"] }
+gpu-execution = { path = "../gpu-execution", optional = true, features = ["views", "parallel", "spatial"] }
 pyo3 = { version = "0.29", features = ["extension-module","abi3-py310"], optional = true }
 warp-import = { path = "../warp-import", optional = true }
 
