@@ -52,9 +52,9 @@ fn uint64_is_a_recognized_scalar_annotation() {
 }
 
 #[test]
-fn uppercase_module_defaults_survive_guarded_host_reassignment() {
+fn guarded_host_reassignment_needs_specialization() {
     let source = "import math\nN_GRID = 16\nDX = 8.5 / (N_GRID - 1)\nDT = 0.95 * DX / math.sqrt(3.0)\nif __name__ == '__main__':\n    N_GRID = 32\n    DX = 8.5 / (N_GRID - 1)\n    DT = 0.95 * DX / math.sqrt(3.0)\n@wp.kernel\ndef scale(x: wp.array[float], y: wp.array[float]):\n    i = wp.tid()\n    y[i] = x[i] * (DT / DX)\n";
-    assert!(translate(source, "scale").is_ok());
+    assert!(translate(source, "scale").is_err());
 }
 
 #[test]

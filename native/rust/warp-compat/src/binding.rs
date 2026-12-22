@@ -63,6 +63,7 @@ pub(crate) struct Contract {
     pub device: Device,
     pub module: String,
     pub source_path: String,
+    globals: HashMap<String, warp_import::ScalarBinding>,
     pub key: String,
     schema: &'static Signature,
     constraints: Vec<Constraint>,
@@ -202,6 +203,7 @@ impl Contract {
                 block_dim = Some(width);
             }
         }
+        super::check_environment()?;
         let contract = Self {
             id,
             schema,
@@ -209,6 +211,8 @@ impl Contract {
             target,
             module: kernel.source_module.clone(),
             source_path: kernel.source_path.clone(),
+            globals: warp_import::scalar_bindings(std::path::Path::new(&kernel.source_path))
+                .map_err(value_error)?,
             key: kernel.key.clone(),
             constraints: kernel.constraints.clone(),
             record: kernel.record.clone(),
@@ -359,6 +363,22 @@ impl Contract {
         flat: &[Bound<'_, PyAny>],
         plan: &StoragePlan,
     ) -> PyResult<()> {
+        if !self.globals.is_empty() {
+            Python::attach(|py| -> PyResult<()> {
+                let module = py.import("sys")?.getattr("modules")?.get_item(&self.module)?;
+                for (name, binding) in &self.globals {
+                    let value = module.getattr(name.as_str())?;
+                    let matched = match *binding {
+                        warp_import::ScalarBinding::Int(k) => value.extract::<i32>()? == k,
+                        warp_import::ScalarBinding::Float(x) => value.extract::<f64>()?.to_bits() == x.to_bits(),
+                    };
+                    if !matched {
+                        return Err(value_error(format!("global {name} changed, rebuild with updated WARP_GLOBALS")));
+                    }
+                }
+                Ok(())
+            })?;
+        }
         let sample = trace::begin(self, dims);
         execute(self.id, &self.device, dims, flat, plan)?;
         let elapsed = if let Some(started) = sample {

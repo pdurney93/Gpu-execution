@@ -1207,11 +1207,19 @@ impl CompiledModule {
 }
 static MODULES: OnceLock<Mutex<HashMap<String, CompiledModule>>> = OnceLock::new();
 
+fn check_environment() -> PyResult<()> {
+    if std::env::var("WARP_GLOBALS").ok().as_deref() != option_env!("WARP_GLOBALS") {
+        return Err(value_error("WARP_GLOBALS changed, reload the matching extension in a new process"));
+    }
+    Ok(())
+}
+
 fn inspect_kernel(
     function: &Bound<'_, PyAny>,
     key: &str,
     choices: &mut Vec<RecordChoice>,
 ) -> Result<usize, String> {
+    check_environment().map_err(py_error)?;
     let code = function.getattr("__code__").map_err(py_error)?;
     let path = code
         .getattr("co_filename")

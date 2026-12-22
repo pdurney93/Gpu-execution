@@ -319,7 +319,7 @@ impl Imports {
         let mut scopes = Vec::with_capacity(self.files.len());
         for file in &self.files {
             let mut integers = HashMap::new();
-            let mut foreign = Symbols::collect(&file.ast, alias, &mut integers);
+            let mut foreign = Symbols::collect(&file.ast, alias, &mut integers, &HashMap::new());
             foreign.origin = Some(file.origin.clone());
             Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
             scopes.push(std::rc::Rc::new((foreign, integers)));

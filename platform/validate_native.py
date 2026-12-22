@@ -12,6 +12,18 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def revision(root):
+    # An export may itself be unpacked inside another Git checkout.
+    if (root / ".git").exists():
+        value = subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"],
+                                        cwd=root, text=True).strip()
+    else:
+        value = (root / "SOURCE_REVISION").read_text(encoding="ascii").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("invalid source revision")
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("device", help="cuda, cuda:0, rocm, arc or vulkan:N")
@@ -28,7 +40,7 @@ def main():
     manifest = ROOT / "Cargo.toml"
     if not manifest.is_file():
         parser.error("run from a complete repository checkout")
-    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    sha = revision(ROOT)
     print(f"revision={sha} device={args.device}", flush=True)
     if args.reference:
         cpu = dict(env, GPU_EXECUTION_GPU_ONLY="0", GPU_EXECUTION_DEVICE="cpu", DW_TEST_DEVICE="cpu")

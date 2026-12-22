@@ -131,6 +131,34 @@ def matrix(files, expected, inv):
     }
 
 
+
+def verify_launch(row, trace, engine, device, stats):
+    """Require one isolated completed launch for the exact inventory entry."""
+    if len(engine) != 40 or any(c not in "0123456789abcdef" for c in engine):
+        raise ValueError("unversioned or dirty engine")
+    software = device == 'vulkan-software'
+    backend = 'vulkan' if software or device == 'arc' else device.split(':')[0]
+    expected = dict(schema=3, engine_commit=engine, source_commit=SOURCE_COMMIT,
+                    device=device, backend=backend, software=software, outcome='completed',
+                    module='core.'+Path(row['file']).stem, name=row['name'],
+                    translation_id=row['translation_id'], skipped_launches=0, launches=1,
+                    specialization='fixed')
+    if not row['translation_id'] or not trace.get('adapter') or trace.get('completed') is not True:
+        raise ValueError("incomplete launch identity")
+    for key, value in expected.items():
+        if trace.get(key) != value or type(trace.get(key)) is not type(value):
+            raise ValueError(f"unexpected {key}: {trace.get(key)!r}, expected {value!r}")
+    if trace.get('cpu_reference_sums') or trace.get('retry_from'):
+        raise ValueError("unexpected fallback")
+    path = trace['execution_path']
+    if backend == 'cpu':
+        if not path.startswith(('compiled_cpu', 'checked_cpu')):
+            raise ValueError("expected CPU path")
+    elif (not path.startswith(('compiled_device', 'checked_device')) or
+          stats.get('dispatches', 0) <= 0 or not trace.get('driver')):
+        raise ValueError("missing device dispatch evidence")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("core", type=Path, help="Warp 1.17.0 warp/examples/core directory")

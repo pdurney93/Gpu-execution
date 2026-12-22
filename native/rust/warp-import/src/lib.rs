@@ -387,6 +387,40 @@ fn parse_module(source: &str, wp_float: Option<&str>) -> Result<(Option<Ty>, ast
     Ok((alias, ast))
 }
 
+/// Module-scoped numeric specializations for ahead-of-time compilation.
+/// Decimal strings avoid losing binary64 round-trip precision in JSON.
+#[derive(Clone, Copy, Debug)]
+pub enum ScalarBinding {
+    Int(i32),
+    Float(f64),
+}
+
+pub fn scalar_bindings(path: &std::path::Path) -> Result<HashMap<String, ScalarBinding>> {
+    let Some(raw) = std::env::var_os("WARP_GLOBALS") else {
+        return Ok(HashMap::new());
+    };
+    let mut modules: HashMap<String, HashMap<String, String>> =
+        serde_json::from_str(raw.to_str().ok_or("invalid WARP_GLOBALS encoding")?)
+            .map_err(|e| format!("invalid WARP_GLOBALS: {e}"))?;
+    let file = path.canonicalize().map_err(|e| e.to_string())?;
+    let mut result = HashMap::new();
+    for (name, value) in modules.remove(file.to_str().ok_or("invalid module path")?).unwrap_or_default() {
+        let scalar = if let Ok(k) = value.parse::<i32>() {
+            ScalarBinding::Int(k)
+        } else if value.contains(['.', 'e', 'E']) {
+            let x = value.parse::<f64>().map_err(|_| format!("invalid value for {name}"))?;
+            if !x.is_finite() {
+                return Err(format!("non-finite value for {name}"));
+            }
+            ScalarBinding::Float(x)
+        } else {
+            return Err(format!("expected i32 or floating point value for {name}"));
+        };
+        result.insert(name, scalar);
+    }
+    Ok(result)
+}
+
 fn audit_module(
     path: Option<&std::path::Path>,
     source: &str,
@@ -401,7 +435,8 @@ fn audit_module(
         Some(p) => Imports::read(p, &ast, roots)?,
         None => Imports::default(),
     };
-    let mut symbols = Symbols::collect(&ast, alias, &mut constants);
+    let bindings = path.map(scalar_bindings).transpose()?.unwrap_or_default();
+    let mut symbols = Symbols::collect(&ast, alias, &mut constants, &bindings);
     symbols.origin = path.map(std::path::Path::to_path_buf);
     imports.attach(&mut symbols, alias, &mut constants);
     let mut overloads = vec![];

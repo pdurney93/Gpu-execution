@@ -27,6 +27,7 @@ fn main() {
     };
     println!("cargo:rerun-if-env-changed=WARP_STRICT");
     let strict = env::var("WARP_STRICT").as_deref() == Ok("1");
+    println!("cargo:rerun-if-env-changed=WARP_GLOBALS");
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
     println!("cargo:rerun-if-env-changed=WARP_ORDERED");
     println!("cargo:rerun-if-env-changed=WARP_CHECKED");

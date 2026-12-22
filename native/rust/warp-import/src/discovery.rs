@@ -15,7 +15,7 @@ pub fn inputs(
     let (alias, body) = parse_module(source, precision)?;
     let imports = super::Imports::read(file, &body, roots)?;
     let mut constants = HashMap::new();
-    let mut symbols = Symbols::collect(&body, alias, &mut constants);
+    let mut symbols = Symbols::collect(&body, alias, &mut constants, &HashMap::new());
     symbols.origin = Some(file.to_path_buf());
     imports.attach(&mut symbols, alias, &mut constants);
     // With no prior translations, the registration pass finds every
