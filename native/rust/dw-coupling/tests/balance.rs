@@ -486,3 +486,59 @@ fn contact_recovery_does_not_hide_sparse_backend_failures() {
         .unwrap_err();
     assert_eq!(error, "zero Newton step before physical acceptance");
 }
+
+#[test]
+fn repeated_contact_steps_close_the_cumulative_inventory() {
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    let mut head = 1.9;
+    let mut surface = 0.;
+    let mut expected_total = 0.25 * head;
+    for step in 0..8 {
+        let rain = if step % 2 == 0 { 0.026 } else { 0. };
+        let recharge = if step % 2 == 1 { -0.011 } else { 0. };
+        let predictor = surface + rain;
+        let previous = [head];
+        let solved = a
+            .solve(
+                CELL,
+                3600.,
+                &previous,
+                &[recharge],
+                Some(contact(&predictor)),
+                &mut Cpu,
+            )
+            .unwrap_or_else(|error| {
+                panic!("step {step}, head {head}, surface {surface}: {error}")
+            });
+        expected_total += rain + recharge;
+        let actual_total = solved.groundwater_storage_m3[0] + solved.surface_storage_m3[0];
+        assert!((actual_total - expected_total).abs() < 1e-11, "step {step}");
+        head = solved.head_m[0];
+        surface = solved.surface_storage_m3[0];
+    }
+}
+
+#[test]
+fn sparse_convergence_failure_is_not_reclassified_as_contact_recovery() {
+    use dw_core::sparse::{Controls, Report, System};
+    struct Failure;
+    impl SparseBackend for Failure {
+        fn solve_sparse(&mut self, _: System<'_>, _: Controls) -> dw_core::Result<Report> {
+            Err("GMRES did not converge in 60 iterations, true residual 1e0 exceeds 1e-12".into())
+        }
+    }
+    let previous = [1.9];
+    let error = aquifer()
+        .solve(
+            CELL,
+            86400.,
+            &previous,
+            &[0.],
+            Some(contact(&0.026)),
+            &mut Failure,
+        )
+        .unwrap_err();
+    assert!(error.starts_with("GMRES did not converge"));
+    assert_eq!(previous, [1.9]);
+}
