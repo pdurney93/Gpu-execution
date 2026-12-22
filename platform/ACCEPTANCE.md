@@ -1,5 +1,7 @@
 # Isolated Warp acceptance
 
+The [7b15601 validation report](results/7b15601/validation.md) records all 50 isolated CPU and software Vulkan results, including the three resident spatial fixtures. Physical qualification is still open.
+
 Use a clean checkout, the normal Rust and Python extension build prerequisites, and a separate Python environment with NumPy for the candidate. From the repository root prepare the importer, reference interpreter and source checkout once.
 
 ```sh

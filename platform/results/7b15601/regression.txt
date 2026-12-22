@@ -1,0 +1,28 @@
+test allocate::forward::invalidation::reads_after_in_place_updates_use_the_new_value ... ok
+test allocate::lanes::tests::component_proofs_stop_at_unknown_writes_and_join_points ... ok
+test allocate::lanes::tests::follow_forward_jumps_and_keep_every_reaching_definition ... ok
+test allocate::queue::tests::changing_stride_must_only_repartition_iterations ... ok
+test grid::progress_needs_a_live_increasing_cursor_and_storage ... ok
+test allocate::lanes::tests::preserve_packet_order_and_invalid_component_failures ... ok
+test tests::invalid_storage_and_control_fail_even_in_dead_code ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test checked::cpu::tests::record_addresses_must_survive_register_reuse ... ok
+test checked::remapping_tests::pruning_keeps_storage_and_never_remaps_register_operands ... ok
+test checked::signed::tests::lane_ranges_cross_register_mask_words ... ok
+test checked::signed::tests::lose_index_proof_at_merge_backedge_and_indirect_lane_write ... ok
+test checked::signed::tests::mixed_uses_preserve_negative_zero ... ok
+test checked::structured::tests::bounded_exit_scopes ... ok
+test checked::structured::tests::nested_grid_requires_a_stable_cursor_and_mandatory_latch ... ok
+test intrinsics::host_grammar_rejects_side_effects_and_unmatched_directives ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test grid_cursor_survives_worker_resume_and_rejects_stale_owner ... ok
+test cpu ... ok
+test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 1.41s
+test gpu_only_rejects_host ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.03s
+test gpu_only_rejects_host ... ok
+test native_reference ... ok
+test result: ok. 2 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test triangle_separation ... ok
+test negative_cells_and_lifetime ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s

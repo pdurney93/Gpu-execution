@@ -1,6 +1,6 @@
 # GPU execution standalone source
 
-[Isolated acceptance suite](ACCEPTANCE.md) · [Measured results and remaining device limitations](results/8310d9c/validation.md)
+[Isolated acceptance suite](ACCEPTANCE.md) · [Measured results and remaining device limitations](results/7b15601/validation.md)
 
 Use a recent stable Rust toolchain, Cargo and a system linker. Run these
 commands at the workspace root. The native CPU build needs neither Python
