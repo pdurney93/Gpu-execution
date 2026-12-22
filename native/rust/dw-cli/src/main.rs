@@ -300,6 +300,11 @@ fn load(ar: &mut Archive, kind: CycleKind) -> Result<Input> {
             Ok(dt) => vec![dt; periods as usize],
             Err(_) => read(ar, "dt_days", &[periods as u64])?,
         };
+        if dt.iter().any(|d| !d.is_finite() || *d <= 0.)
+            || !dt.iter().sum::<f64>().is_finite()
+        {
+            return Err("invalid or nonfinite transient period duration".into());
+        }
         Some(Schedule {
             rates: read(ar, "recharge_rates", &[periods as u64])?,
             steps: dt.into_iter().map(|dt| Storage { dt, sy, ss }).collect(),
