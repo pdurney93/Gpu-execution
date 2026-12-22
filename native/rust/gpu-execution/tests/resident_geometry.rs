@@ -3,7 +3,7 @@
 use gpu_execution::{
     checked::{execute, op::*, Binding},
     resident::Resident,
-    Device, Result, Target,
+    Buffer, Device, Result, Target,
 };
 
 fn device() -> Result<Device> {
@@ -26,6 +26,103 @@ fn grid() -> Vec<u8> {
     data
 }
 
+fn nested_grid() -> Vec<u8> {
+    let (root, upper) = (736usize, 832usize);
+    let lower = upper + 270400;
+    let leaf = lower + 33856;
+    let size = leaf + 2144;
+    let mut data = vec![0; size];
+    data[..8].copy_from_slice(b"NanoVDB0");
+    data[32..40].copy_from_slice(&(size as u64).to_le_bytes());
+    data[636..640].copy_from_slice(&1u32.to_le_bytes());
+    data[696..704].copy_from_slice(&64u64.to_le_bytes());
+    data[760..764].copy_from_slice(&1u32.to_le_bytes());
+    data[764..768].copy_from_slice(&1f32.to_le_bytes());
+    // One root tile with an upper/lower/leaf chain at slot zero.
+    data[808..816].copy_from_slice(&((upper - root) as i64).to_le_bytes());
+    data[upper + 4128] = 1;
+    data[upper + 8256..upper + 8264]
+        .copy_from_slice(&((lower - upper) as i64).to_le_bytes());
+    data[lower + 544] = 1;
+    data[lower + 1088..lower + 1096]
+        .copy_from_slice(&((leaf - lower) as i64).to_le_bytes());
+    // The leaf value at (1, 1, 1) is seven; all other voxels are zero.
+    let value = leaf + 96 + 4 * 73;
+    data[value..value + 4].copy_from_slice(&7f32.to_le_bytes());
+    // Identity inverse transform with translation (1, 2, 3).
+    for offset in [332, 348, 364] {
+        data[offset..offset + 4].copy_from_slice(&1f32.to_le_bytes());
+    }
+    for (offset, value) in [(368, 1f32), (372, 2.), (376, 3.)] {
+        data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    data
+}
+
+fn sample_code() -> Vec<u32> {
+    let mut code = vec![
+        [LITERAL, 9, 0, 0],
+        [LOAD, 0, 0, 9],
+        [LITERAL, 1, 1, 0],
+        [LITERAL, 2, 3, 0],
+        [LITERAL, 3, 4, 0],
+        [LITERAL, 4, 2, 0],
+        [VOLUME_SAMPLE_GRAD_F, execution_ir::lanes(5, 4).unwrap(), 5, 0],
+    ];
+    for i in 0..4 {
+        code.push([LITERAL, 9, 3 + i, 0]);
+        code.push([STORE, 5 + i, 1, 9]);
+    }
+    code.push([END, 0, 0, 0]);
+    code.concat()
+}
+
+fn sample(
+    d: &Device,
+    id: u64,
+    output: &mut Buffer<f64>,
+    point: [f64; 3],
+    mode: f64,
+) -> Result<()> {
+    execute(
+        d,
+        1,
+        10,
+        &sample_code(),
+        &[0., point[0], mode, point[1], point[2]],
+        &mut [Binding::Resource(id), Binding::Update(output, 1, 1)],
+    )
+}
+
+fn world_to_index(
+    d: &Device,
+    id: u64,
+    output: &mut Buffer<f64>,
+    point: [f64; 3],
+) -> Result<()> {
+    let mut code = vec![
+        [LITERAL, 9, 0, 0],
+        [LOAD, 0, 0, 9],
+        [LITERAL, 1, 1, 0],
+        [LITERAL, 2, 3, 0],
+        [LITERAL, 3, 4, 0],
+        [VOLUME_WORLD_TO_INDEX, execution_ir::lanes(5, 3).unwrap(), 5, 0],
+    ];
+    for i in 0..3 {
+        code.push([LITERAL, 9, 3 + i, 0]);
+        code.push([STORE, 5 + i, 1, 9]);
+    }
+    code.push([END, 0, 0, 0]);
+    execute(
+        d,
+        1,
+        10,
+        &code.concat(),
+        &[0., point[0], 0., point[1], point[2]],
+        &mut [Binding::Resource(id), Binding::Update(output, 1, 1)],
+    )
+}
+
 #[test]
 #[ignore = "requires a selected accelerator"]
 fn negative_cells_and_lifetime() -> Result<()> {
@@ -36,31 +133,7 @@ fn negative_cells_and_lifetime() -> Result<()> {
     assert!(Resident::volume(&d, &data).is_err());
     let id = volume.id();
     let mut output = d.upload(&[-99.0f64; 4])?;
-    let mut code = vec![
-        [LITERAL, 9, 0, 0],
-        [LOAD, 0, 0, 9],
-        [LITERAL, 1, 1, 0],
-        [LITERAL, 2, 0, 0],
-        [LITERAL, 3, 0, 0],
-        [LITERAL, 4, 2, 0],
-        [VOLUME_SAMPLE_GRAD_F, execution_ir::lanes(5, 4)?, 5, 0],
-    ];
-    for i in 0..4 {
-        code.push([LITERAL, 9, 3 + i, 0]);
-        code.push([STORE, 5 + i, 1, 9]);
-    }
-    code.push([END, 0, 0, 0]);
-    let code = code.concat();
-    let run = |out: &mut gpu_execution::Buffer<f64>, id, x, mode| {
-        execute(
-            &d,
-            1,
-            10,
-            &code,
-            &[0., x, mode, 0., 1., 2., 3.],
-            &mut [Binding::Resource(id), Binding::Update(out, 1, 1)],
-        )
-    };
+    let run = |out: &mut Buffer<f64>, id, x, mode| sample(&d, id, out, [x, 0., 0.], mode);
     run(&mut output, id, -0.25, 1.)?;
     assert_eq!(output.read()?, [5., 4., 0., 0.]);
     run(&mut output, id, -0.5, 0.)?;
@@ -78,32 +151,75 @@ fn negative_cells_and_lifetime() -> Result<()> {
 
 #[test]
 #[ignore = "requires a selected accelerator"]
-fn triangle_separation() -> Result<()> {
+fn nested_leaf_sampling_and_inverse_transform() -> Result<()> {
     let d = device()?;
+    let volume = Resident::volume(&d, &nested_grid())?;
+    let mut output = d.upload(&[-99.0f64; 4])?;
+    sample(&d, volume.id(), &mut output, [0.5, 0.5, 0.5], 1.)?;
+    assert_eq!(output.read()?, [0.875, 0.875, 0.875, 0.875]);
+    sample(&d, volume.id(), &mut output, [1., 1., 1.], 1.)?;
+    assert_eq!(output.read()?, [7., 0., 0., 0.]);
+    sample(&d, volume.id(), &mut output, [1., 1., 1.], 0.)?;
+    assert_eq!(output.read()?, [7., 0., 0., 0.]);
+    let mut mapped = d.upload(&[-99.0f64; 3])?;
+    world_to_index(&d, volume.id(), &mut mapped, [4., 5., 6.])?;
+    assert_eq!(mapped.read()?, [3., 3., 3.]);
+    Ok(())
+}
+
+fn triangle_code() -> Vec<u32> {
     let mut code = (0..18).map(|i| [LITERAL, i, i, 0]).collect::<Vec<_>>();
     code.extend([
         [INTERSECT_TRI_TRI, 18, 18, 0],
         [STORE, 18, 0, 0],
         [END, 0, 0, 0],
     ]);
-    let code = code.concat();
+    code.concat()
+}
+
+fn intersects(d: &Device, other: [f64; 9]) -> Result<i32> {
+    let constants = [[0., 0., 0., 1., 0., 0., 0., 1., 0.], other].concat();
     let mut out = d.upload(&[-1i32])?;
+    execute(
+        d,
+        1,
+        19,
+        &triangle_code(),
+        &constants,
+        &mut [Binding::Update(&mut out, 1, 1)],
+    )?;
+    Ok(out.read()?[0])
+}
+
+#[test]
+#[ignore = "requires a selected accelerator"]
+fn triangle_separation() -> Result<()> {
+    let d = device()?;
     for (other, expected) in [
         ([0.25, 0.25, 0., 1., 0., 0., 0., 1., 0.], 1),
         ([0.75, 0.75, 0., 1., 0.75, 0., 0.75, 1., 0.], 0),
         ([0.25, 0.25, -1., 0.25, 0.25, 1., 1., 1., 0.], 1),
         ([0., 0., 1., 1., 0., 1., 0., 1., 1.], 0),
     ] {
-        let constants = [[0., 0., 0., 1., 0., 0., 0., 1., 0.], other].concat();
-        execute(
-            &d,
-            1,
-            19,
-            &code,
-            &constants,
-            &mut [Binding::Update(&mut out, 1, 1)],
-        )?;
-        assert_eq!(out.read()?, [expected]);
+        assert_eq!(intersects(&d, other)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a selected accelerator"]
+fn triangle_separation_matches_cpu() -> Result<()> {
+    let d = device()?;
+    let cpu = Device::cpu();
+    for other in [
+        [-3., -3., 0., -2., -3., 0., -3., -2., 0.],
+        [1., 0., 0., 1., 1., 0., 2., 0., 0.],
+        [0., 1., 0., -1., 1., 0., 0., 2., 0.],
+        [0., 0., 1., 1., 0., 1., 0., 1., 1.],
+        [-0.5, -0.5, 0., 0.5, -0.5, 0., -0.5, 0.5, 0.],
+        [0.25, 0.25, -2., 0.25, 0.25, 2., 2., 2., 0.],
+    ] {
+        assert_eq!(intersects(&d, other)?, intersects(&cpu, other)?, "{other:?}");
     }
     Ok(())
 }
