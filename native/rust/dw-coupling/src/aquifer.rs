@@ -8,6 +8,7 @@ use dw_core::{
     Result,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
@@ -135,6 +136,24 @@ pub struct Contact<'a> {
     pub predictor_m3: &'a [f64],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContactMode {
+    Dry,
+    SupplyLimited,
+    Wet,
+}
+
+fn contact_mode(head: f64, bed: f64) -> ContactMode {
+    let tolerance = 8. * f64::EPSILON * head.abs().max(bed.abs()).max(1.);
+    if (head - bed).abs() <= tolerance {
+        ContactMode::SupplyLimited
+    } else if head < bed {
+        ContactMode::Dry
+    } else {
+        ContactMode::Wet
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Solution {
     pub head_m: Vec<f64>,
@@ -142,6 +161,10 @@ pub struct Solution {
     pub to_surface_m3: Vec<f64>,
     /// One entry for every boundary in input order, positive into groundwater.
     pub boundary_m3: Vec<f64>,
+    pub groundwater_storage_m3: Vec<f64>,
+    pub surface_storage_m3: Vec<f64>,
+    pub conservation_error_m3: Vec<f64>,
+    pub max_cell_conservation_error_m3: f64,
     pub active_set_iterations: usize,
     pub newton_iterations: usize,
     pub max_cell_residual_m3: f64,
@@ -196,8 +219,8 @@ impl Aquifer {
             return Err("invalid groundwater timestep".into());
         }
         if let Some(c) = contact {
-            if c.mask.len() != n {
-                return Err("invalid contact mask".into());
+            if c.mask.len() != n || c.bed_m.len() != n || c.predictor_m3.len() != n {
+                return Err("invalid contact fields".into());
             }
             field(c.bed_m, n, "surface bed", f64::MIN)?;
             field(c.predictor_m3, n, "surface predictor", 0.)?;
@@ -227,8 +250,28 @@ impl Aquifer {
             initial_head: previous.to_vec(),
         };
         let mut guess = previous.to_vec();
+        let mut modes: Vec<_> = (0..n)
+            .map(|i| {
+                if contact.is_some_and(|c| c.mask[i]) {
+                    contact_mode(guess[i], contact.unwrap().bed_m[i])
+                } else {
+                    ContactMode::Dry
+                }
+            })
+            .collect();
+        let mut seen = HashSet::new();
         let mut newton_iterations = 0;
+        let mut recovering = false;
         for active_set_iterations in 1..=32 {
+            if let Some(c) = contact {
+                for i in 0..n {
+                    if c.mask[i]
+                        && !seen.insert((i, modes[i] as u8, guess[i].to_bits()))
+                    {
+                        return Err("contact active set cycled without progress".into());
+                    }
+                }
+            }
             let mut conductance = vec![0.; n];
             let mut stage = vec![0.; n];
             for (r, volume) in model.recharge.iter_mut().zip(recharge_m3) {
@@ -246,15 +289,14 @@ impl Aquifer {
             }
             for i in 0..n {
                 if let Some(c) = contact.filter(|c| c.mask[i]) {
-                    let remaining = self.specific_yield * area * (c.bed_m[i] - guess[i]).max(0.);
-                    // Do not attempt a dry solve when the available supply
-                    // reaches the contact storage. Its diagonal can vanish
-                    // at the top before the outer active-set switch occurs.
-                    if guess[i] >= c.bed_m[i] || c.predictor_m3[i] >= remaining {
-                        conductance[i] += area / dt;
-                        stage[i] += (area * c.bed_m[i] + c.predictor_m3[i]) / dt;
-                    } else {
-                        model.recharge[i] += c.predictor_m3[i] / (area * dt);
+                    match modes[i] {
+                        ContactMode::Dry => {
+                            model.recharge[i] += c.predictor_m3[i] / (area * dt);
+                        }
+                        ContactMode::SupplyLimited | ContactMode::Wet => {
+                            conductance[i] += area / dt;
+                            stage[i] += (area * c.bed_m[i] + c.predictor_m3[i]) / dt;
+                        }
                     }
                 }
                 if conductance[i] > 0. {
@@ -265,34 +307,69 @@ impl Aquifer {
                 conductance: &conductance,
                 stage: &stage,
             });
-            let solved = model
-                .solve_newton(
-                    &controls,
-                    Newton::default(),
-                    conditions,
-                    exchange,
-                    Some(&guess),
-                    device,
-                )?
-                .solution;
+            let solved = match model.solve_newton(
+                &controls,
+                Newton::default(),
+                conditions,
+                exchange,
+                Some(&guess),
+                device,
+            ) {
+                Ok(result) => result.solution,
+                Err(error) => {
+                    let Some(c) = contact else {
+                        return Err(error);
+                    };
+                    if recovering {
+                        return Err(error);
+                    }
+                    let mut changed = false;
+                    for i in 0..n {
+                        if c.mask[i] {
+                            let fallback = match modes[i] {
+                                ContactMode::Dry => ContactMode::SupplyLimited,
+                                ContactMode::SupplyLimited | ContactMode::Wet => ContactMode::Dry,
+                            };
+                            changed |= fallback != modes[i];
+                            modes[i] = fallback;
+                        }
+                    }
+                    if !changed {
+                        return Err(error);
+                    }
+                    recovering = true;
+                    continue;
+                }
+            };
+            recovering = false;
             newton_iterations += solved.outer_iterations;
             let head = solved.head;
-            let switched = self.boundaries.iter().any(|b| {
+            let boundary_switch = self.boundaries.iter().any(|b| {
                 let i = b.cell();
                 b.terms(guess[i]).1 != b.terms(head[i]).1
-            }) || contact.is_some_and(|c| {
-                (0..n).any(|i| c.mask[i] && (guess[i] >= c.bed_m[i]) != (head[i] >= c.bed_m[i]))
             });
-            if switched {
-                guess = head;
-                continue;
-            }
-            let mut to_surface_m3 = vec![0.; n];
+            let mut contact_switch = false;
             if let Some(c) = contact {
                 for i in 0..n {
                     if c.mask[i] {
-                        to_surface_m3[i] =
-                            area * (head[i] - c.bed_m[i]).max(0.) - c.predictor_m3[i];
+                        let next = contact_mode(head[i], c.bed_m[i]);
+                        contact_switch |= next != modes[i];
+                        modes[i] = next;
+                    }
+                }
+            }
+            if boundary_switch || contact_switch {
+                guess = head;
+                continue;
+            }
+
+            let mut to_surface_m3 = vec![0.; n];
+            let mut surface_storage_m3 = vec![0.; n];
+            if let Some(c) = contact {
+                for i in 0..n {
+                    if c.mask[i] {
+                        surface_storage_m3[i] = area * (head[i] - c.bed_m[i]).max(0.);
+                        to_surface_m3[i] = surface_storage_m3[i] - c.predictor_m3[i];
                     }
                 }
             }
@@ -300,11 +377,78 @@ impl Aquifer {
                 .boundaries
                 .iter()
                 .map(|b| b.receipt(&head, dt).1)
+                .collect::<Vec<_>>();
+            let mut external = vec![0.; n];
+            for b in &self.boundaries {
+                let (i, volume, _) = b.receipt(&head, dt);
+                external[i] += volume;
+            }
+            let mut lateral = vec![0.; n];
+            let floor = Controls::default().min_saturated_thickness;
+            let transmissivity: Vec<_> = (0..n)
+                .map(|i| {
+                    self.conductivity_m_day[i]
+                        * (head[i] - self.bottom_m[i])
+                            .clamp(floor, self.top_m[i] - self.bottom_m[i])
+                })
                 .collect();
+            for i in 0..n {
+                for j in [i + 1, i + grid.cols]
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(axis, j)| {
+                        (j < n && (axis == 1 || i % grid.cols + 1 < grid.cols)).then_some(j)
+                    })
+                {
+                    let weight = 2. / (1. / transmissivity[i] + 1. / transmissivity[j]);
+                    let volume = weight * (head[i] - head[j]) * dt;
+                    lateral[i] -= volume;
+                    lateral[j] += volume;
+                }
+            }
+            let groundwater_storage_m3: Vec<_> = (0..n)
+                .map(|i| self.inventory(i, head[i], area))
+                .collect();
+            let mut conservation_error_m3 = vec![0.; n];
+            let mut max_cell_conservation_error_m3 = 0_f64;
+            for i in 0..n {
+                if !surface_storage_m3[i].is_finite() || surface_storage_m3[i] < 0. {
+                    return Err(format!("negative surface water in cell {i}"));
+                }
+                let groundwater_change =
+                    groundwater_storage_m3[i] - self.inventory(i, previous[i], area);
+                let surface_change = if contact.is_some_and(|c| c.mask[i]) {
+                    to_surface_m3[i]
+                } else {
+                    0.
+                };
+                let scale = groundwater_change.abs()
+                    + surface_change.abs()
+                    + recharge_m3[i].abs()
+                    + external[i].abs()
+                    + lateral[i].abs();
+                let tolerance = 1e-9 * (1. + scale);
+                let residual = groundwater_change + surface_change
+                    - recharge_m3[i]
+                    - external[i]
+                    - lateral[i];
+                if !residual.is_finite() || residual.abs() > tolerance {
+                    return Err(format!(
+                        "cell {i} groundwater and surface conservation failed: {residual} m³ (tolerance {tolerance})"
+                    ));
+                }
+                conservation_error_m3[i] = residual;
+                max_cell_conservation_error_m3 =
+                    max_cell_conservation_error_m3.max(residual.abs());
+            }
             return Ok(Solution {
                 head_m: head,
                 to_surface_m3,
                 boundary_m3,
+                groundwater_storage_m3,
+                surface_storage_m3,
+                conservation_error_m3,
+                max_cell_conservation_error_m3,
                 active_set_iterations,
                 newton_iterations,
                 max_cell_residual_m3: solved.balance.max_cell_residual * dt,
