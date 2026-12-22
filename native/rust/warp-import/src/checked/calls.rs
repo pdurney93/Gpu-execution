@@ -759,7 +759,25 @@ impl Builder {
             return self.atomic_exchange(array, index, value).map(Value::Number);
         }
         if op == "printf" {
-            return Err("wp.printf requires device diagnostic output, which is unsupported".into());
+            let [Expr::Constant(fmt), arg] = c.args.as_slice() else {
+                return Err("expected printf(literal, int32)".into());
+            };
+            let Constant::Str(text) = &fmt.value else {
+                return Err("expected literal printf format".into());
+            };
+            if !c.keywords.is_empty() || text.len() > 256 || text.contains('\0')
+                || !text.contains("%d") || text.matches('%').count() != 1
+            {
+                return Err("printf supports one %d and at most 256 UTF-8 bytes".into());
+            }
+            let number = self.expr(s, arg)?.number()?;
+            if number.shape != Shape::scalar("i32") {
+                return Err("printf %d expects int32".into());
+            }
+            let offset = self.constants.len() as u32;
+            self.constants.extend(text.bytes().map(f64::from));
+            self.emit(Code::PRINT_I32, number.base, offset, text.len() as u32);
+            return Ok(Value::Void);
         }
         if op == "rand_init" {
             if !c.keywords.is_empty() || !(1..=2).contains(&c.args.len()) {

@@ -457,6 +457,12 @@ fn attempt(
     }
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
+    // Reserve the tail for a bounded transactional diagnostic journal.
+    // Pairs grow backwards from the final word (the reservation counter).
+    let journal = tag_len;
+    if !plan.formats.is_empty() {
+        size(&mut tag_len, 2 * DIAGNOSTIC_LIMIT + 1)?;
+    }
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
 
     if !prefix.is_empty() {
@@ -583,6 +589,24 @@ fn attempt(
     if status != 0 {
         return Ok(status);
     }
+    if !plan.formats.is_empty() {
+        let mut log = device.scratch_empty::<i32>(tag_len - journal)?;
+        log.copy_from(&tags, 0, journal, tag_len - journal)?;
+        let data = log.read()?;
+        let end = data.len() - 1;
+        let count = data[end].wrapping_sub(machine::UNTOUCHED) as usize;
+        if count > DIAGNOSTIC_LIMIT {
+            return Err("diagnostic overflow".into());
+        }
+        let mut output = String::new();
+        for i in 0..count {
+            let slot = end - 2 * (i + 1);
+            let format = plan.formats.get(&(data[slot] as u32)).ok_or("invalid diagnostic id")?;
+            output.push_str(&format.replace("%d", &data[slot + 1].to_string()));
+        }
+        use std::io::Write;
+        std::io::stdout().lock().write_all(output.as_bytes()).map_err(|e| e.to_string())?;
+    }
     for (arg, header) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
@@ -621,6 +645,7 @@ struct Job<'a> {
     staged_len: usize,
     packet: usize,
 }
+const DIAGNOSTIC_LIMIT: usize = 16384;
 fn failed(status: i32) -> String {
     match status {
         1 => "checked execution exceeded instruction limit",
@@ -630,6 +655,7 @@ fn failed(status: i32) -> String {
         5 => "incompatible concurrent updates of a checked reduction",
         6 => "invalid integer conversion or arithmetic",
         7 => "unsupported checked operation",
+        9 => "checked diagnostic journal full",
         8 => "invalid, stale or incompatible spatial resource or cursor",
         _ => "invalid checked program status",
     }

@@ -1199,19 +1199,39 @@ fn grid_cursor_survives_worker_resume_and_rejects_stale_owner() -> Result<()> {
     let grid = gpu_execution::warp_spatial::Resource::grid([4; 3], &[0.; 3], 1.)?;
     let constants = [grid.id() as f64, 0., 1.];
     let mut code = [
-        [LITERAL, 0, 0, 0], [LITERAL, 1, 1, 0], [LITERAL, 2, 1, 0],
-        [LITERAL, 3, 1, 0], [LITERAL, 4, 2, 0], [HASH_GRID_QUERY_NEW, 5, 5, 0],
-    ].concat();
+        [LITERAL, 0, 0, 0],
+        [LITERAL, 1, 1, 0],
+        [LITERAL, 2, 1, 0],
+        [LITERAL, 3, 1, 0],
+        [LITERAL, 4, 2, 0],
+        [HASH_GRID_QUERY_NEW, 5, 5, 0],
+    ]
+    .concat();
     for _ in 0..4097 {
         code.extend([MOV, 1, 1, 0]);
     }
     code.extend([HASH_GRID_QUERY_NEXT, 6, 5, 0, STORE, 6, 0, 1, END, 0, 0, 0]);
     let mut out = d.upload(&[-2i32])?;
-    execute(&d, 1, 7, &code, &constants, &mut [Binding::Update(&mut out, 1, 1)])?;
+    execute(
+        &d,
+        1,
+        7,
+        &code,
+        &constants,
+        &mut [Binding::Update(&mut out, 1, 1)],
+    )?;
     assert_eq!(out.read()?, [0]);
     drop(grid);
     out.fill(-2)?;
-    let err = execute(&d, 1, 7, &code, &constants, &mut [Binding::Update(&mut out, 1, 1)]).unwrap_err();
+    let err = execute(
+        &d,
+        1,
+        7,
+        &code,
+        &constants,
+        &mut [Binding::Update(&mut out, 1, 1)],
+    )
+    .unwrap_err();
     assert!(err.contains("stale"), "{err}");
     assert_eq!(out.read()?, [-2]);
     Ok(())
@@ -1220,7 +1240,9 @@ fn grid_cursor_survives_worker_resume_and_rejects_stale_owner() -> Result<()> {
 #[ignore = "uses mpmath and an explicit accelerator"]
 fn device_sine_range() -> Result<()> {
     let output = std::process::Command::new("python3")
-        .args(["-c", r#"
+        .args([
+            "-c",
+            r#"
 import mpmath as mp, math, random
 mp.mp.prec = 1400
 rng = random.Random(33)
@@ -1232,20 +1254,40 @@ xs.extend(math.ldexp(rng.random(), rng.randrange(-1073, 1025)) for _ in range(10
 for x in xs + [-x for x in xs]:
     print(x, float(mp.sin(x)) if x else x)
 print('NaN NaN\ninf NaN\n-inf NaN')
-"#]).output().unwrap();
+"#,
+        ])
+        .output()
+        .unwrap();
     assert!(output.status.success());
-    let pairs: Vec<f64> = std::str::from_utf8(&output.stdout).unwrap()
-        .split_whitespace().map(|s| s.parse().unwrap()).collect();
+    let pairs: Vec<f64> = std::str::from_utf8(&output.stdout)
+        .unwrap()
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect();
     let angles: Vec<_> = pairs.iter().step_by(2).copied().collect();
     let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
     assert_ne!(target, Target::Cpu);
     let device = Device::open(target)?;
     let input = device.upload(&angles)?;
     let mut out = device.zeros::<f64>(angles.len())?;
-    let code = [[TID,0,0,0],[LOAD,1,0,0],[SIN,2,1,0],[STORE,2,1,0],[END,0,0,0]];
-    execute(&device, angles.len(), 3, code.as_flattened(), &[], &mut [
-        Binding::Input(&input,1,1), Binding::Update(&mut out,1,1)
-    ])?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [SIN, 2, 1, 0],
+        [STORE, 2, 1, 0],
+        [END, 0, 0, 0],
+    ];
+    execute(
+        &device,
+        angles.len(),
+        3,
+        code.as_flattened(),
+        &[],
+        &mut [
+            Binding::Input(&input, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+        ],
+    )?;
     let (mut abs, mut rel, mut ulp) = (0.0f64, 0.0f64, 0u64);
     for (pair, value) in pairs.chunks_exact(2).zip(out.read()?) {
         let (x, expected) = (pair[0], pair[1]);

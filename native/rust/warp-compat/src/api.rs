@@ -735,6 +735,8 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
             )?;
         }
     }
+    m.add("transform", m.getattr("vec7f")?)?;
+    m.add("transformd", m.getattr("vec7d")?)?;
     m.add_function(wrap_pyfunction!(quat_rpy, m)?)?;
     for alias in ["quat", "quatf"] {
         m.add(alias, m.getattr("vec4f")?)?;

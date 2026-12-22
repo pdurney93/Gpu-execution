@@ -162,6 +162,30 @@ fn operands(code: Code) -> [Operand; 3] {
     }
 }
 
+// Every written operand invalidates previous copy and constant facts.
+// RNG_STEP writes two fields. Indirect lane writes may touch any component.
+fn writes(ins: &Instruction, mut invalidate: impl FnMut(usize)) {
+    for (kind, value) in operands(ins.code)
+        .into_iter()
+        .zip([ins.dest, ins.left, ins.right])
+    {
+        match kind {
+            Operand::Write | Operand::ReadWrite => invalidate(value as usize),
+            Operand::ReadWriteLanes | Operand::WriteLanes => {
+                for lane in 0..(value & 255) {
+                    invalidate(((value >> 8) + lane) as usize);
+                }
+            }
+            Operand::Lanes if ins.code == Code::LANE_SET => {
+                for lane in 0..(value & 255) {
+                    invalidate(((value >> 8) + lane) as usize);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 fn assign(ranges: &mut [Range], graph: &mut [Block]) -> (Vec<u32>, u32) {
     let mut slots = vec![0; ranges.len()];
     let mut next = 0;

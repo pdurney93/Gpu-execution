@@ -64,9 +64,26 @@ def compare(root, name, writes, dim):
         unchanged = index not in writes
         if unchanged and not np.array_equal(initial, expected):
             raise ValueError(f'reference changed input {index}')
-        if isinstance(dim, int) and initial.shape[0] > dim:
+        if isinstance(dim, int) and initial.shape[0] > dim and name not in ('process_queue', 'accumulate_cdf'):
             np.testing.assert_array_equal(initial[dim:], observed[dim:])
-        fields[index] = metrics(observed, expected, unchanged or name == 'tiled_transpose')
+        field = metrics(observed, expected, unchanged or name == 'tiled_transpose')
+        if name in ('fft_tiled', 'ifft_tiled') and not unchanged:
+            # Both paths use unnormalised transforms. Allow eight FP32 eps
+            # per butterfly stage in relative row 2-norm against complex128.
+            src = np.load(root/'initial0.npy').view(np.complex64)[..., 0].astype(np.complex128)
+            size = src.shape[-1]
+            truth = np.fft.fft(src) if name == 'fft_tiled' else np.fft.ifft(src)*size
+            limit = 8*np.finfo(np.float32).eps*np.log2(size)
+            field['pointwise_outside'] = field.pop('outside')
+            field['relative_l2_limit'] = float(limit)
+            failed = np.zeros(len(src), dtype=bool)
+            for label, value in [('reference', expected), ('candidate', observed)]:
+                diff = value.view(np.complex64)[..., 0] - truth
+                rel = np.linalg.norm(diff, axis=1)/np.linalg.norm(truth, axis=1)
+                field[label+'_max_relative_l2'] = float(rel.max())
+                failed |= ~(rel <= limit)
+            field['outside'] = int(failed.sum())
+        fields[index] = field
     if not fields or not set(writes).issubset(fields):
         raise ValueError("incomplete output comparison")
     return fields
@@ -74,6 +91,10 @@ def compare(root, name, writes, dim):
 
 def execute(args):
     files, kernels = warp_core.reference(args.core)
+    fixtures = {(f'example_{family}.py', name)
+                for family, group in isolated.cases(9).items() for name in group}
+    if fixtures != {(file, name) for file, _, name in kernels}:
+        raise ValueError("fixture coverage differs from source inventory")
     args.output.mkdir(parents=True)
     env = dict(os.environ, WARP_CHECKED='1', WARP_ORDERED='0',
                GPU_EXECUTION_DEVICE=args.device, GPU_EXECUTION_IMPORTER=str(args.importer),

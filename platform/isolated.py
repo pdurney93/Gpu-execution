@@ -35,8 +35,8 @@ def cases(n):
         'raymarch': {'draw': (221, [(0., 0., 3.), (0., 0., 0., 1.), *p, 'v'], [4])},
         'raycast': {'draw': (221, ['mesh', (0., 0., 2.), *p, 'v'], [4])},
         'sample_mesh': {
-            'compute_tri_areas': (2, ['points', 'faces', 'areas', 'z'], [2, 3]),
-            'compute_probability_distribution': (2, ['areas', 'total', 'probs'], [2]),
+            'compute_tri_areas': (2, ['points', 'faces', 'empty', 'z'], [2, 3]),
+            'compute_probability_distribution': (2, ['areas', 'total', 'empty'], [2]),
             'accumulate_cdf': (1, [2, 'probs'], [1]),
             'sample_mesh': (257, ['mesh', 'cdf', 42, 'v'], [3])},
         'alloc_tracker': {
@@ -51,12 +51,12 @@ def cases(n):
             'wave_solve': (221, ['a', 'a', *p, 2., 1., .125, .03125], [0]),
             'grid_update': (257, ['a', 'v'], [1])},
         'fluid': {
-            'advect': (p, ['u', 'u', 'f', 'f', .03125], [1, 3]),
-            'divergence': (p, ['u', 'f'], [1]),
-            'pressure_solve': (p, ['f', 'f', 'f'], [1]),
-            'pressure_apply': (p, ['f', 'u'], [1]),
-            'integrate': (p, ['u', 'f', .03125], [0]),
-            'init': (p, ['f', 'u', 6, (.5, .25)], [0, 1])},
+            'advect': ((256,128), ['velocity', 'velocity', 'field', 'field', .03125], [1, 3]),
+            'divergence': ((256,128), ['velocity', 'field'], [1]),
+            'pressure_solve': ((256,128), ['field', 'field', 'field'], [1]),
+            'pressure_apply': ((256,128), ['field', 'velocity'], [1]),
+            'integrate': ((256,128), ['velocity', 'field', .03125], [0, 1]),
+            'init': ((256,128), ['field', 'velocity', 6, (.5, .25)], [0, 1])},
         'graph_capture': {
             'slide': (257, ['a', .125], [0]),
             'fbm': (p, [123, .5, .25, 'a', 'a', 'f'], [5])},
@@ -105,7 +105,7 @@ def initial(key, n, rng):
         return np.array([3], np.int32)
     if key == 'z':
         return np.zeros(1, np.float32)
-    shapes = dict(m=(16,16,16), w=(259,2), v=(259, 3), a=(259,), f=(17, 13), u=(17, 13, 2),
+    shapes = dict(velocity=(256,128,2), field=(256,128), empty=(2,), m=(16,16,16), w=(259,2), v=(259, 3), a=(259,), f=(17, 13), u=(17, 13, 2),
                   h=(n,), s=(n,)*3, q=(n, n), g=(512, 512), c=(512, 512, 2),
                   b=(3, 512, 2), t=(32, 32, 2))
     return rng.uniform(0 if key in 'gh' else -1, 1, shapes[key]).astype(np.float32)
@@ -196,7 +196,7 @@ def run(core, dest, side, device, n):
                         dtype = wp.float32
                         if param in ('points', 'v'):
                             dtype = wp.vec3
-                        elif param in ('u', 'c', 't', 'b', 'w'):
+                        elif param in ('u', 'c', 't', 'b', 'w', 'velocity'):
                             dtype = wp.vec2
                         elif param in ('i', 'j', 'r', 'faces'):
                             dtype = wp.int32

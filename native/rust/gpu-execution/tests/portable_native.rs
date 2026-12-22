@@ -3,10 +3,11 @@ use gpu_execution::{kernel, reduction::Reduce, Device, NeighbourGrid, Result, Ta
 
 #[kernel]
 fn mix(i: usize, values: &[u64], mask: u64, out: &mut [u64]) {
-    out[i] = (values[i] ^ mask) >> 1u32;
+    out[i] = (values[i] ^ mask) >> 1u64;
 }
 
 fn integers(d: &Device) -> Result<()> {
+    word_sizes(d)?;
     let values = [0u64, 1, (1 << 53) + 1, (1 << 63) + 3, u64::MAX];
     let key = 0x8123456789abcdefu64;
     let input = d.upload(&values)?;
@@ -37,14 +38,18 @@ fn spatial(d: &Device) -> Result<()> {
     assert_eq!(checked.d2h_count, d.stats().d2h_count);
     assert_eq!(positions.read()?, [1., 1., 0., 0., 0., 0.]);
     faces.write(&[0, -1])?;
-    assert!(gpu_execution::mesh_positions(&vertices, &triangles, &faces, &uv, &mut positions).is_err());
+    assert!(
+        gpu_execution::mesh_positions(&vertices, &triangles, &faces, &uv, &mut positions).is_err()
+    );
     faces.write(&[0, 0])?;
     triangles.write(&[0, 1, 3])?;
-    assert!(gpu_execution::mesh_positions(&vertices, &triangles, &faces, &uv, &mut positions).is_err());
+    assert!(
+        gpu_execution::mesh_positions(&vertices, &triangles, &faces, &uv, &mut positions).is_err()
+    );
     assert_eq!(positions.read()?, [1., 1., 0., 0., 0., 0.]);
 
     let mut input = d.upload(&[
-        0f32,0.,0., -1.,0.,0., 1.,0.,0., 9.,0.,0., 9.,0.,0., 42.,0.,0.,
+        0f32, 0., 0., -1., 0., 0., 1., 0., 0., 9., 0., 0., 9., 0., 0., 42., 0., 0.,
     ])?;
     let grid = NeighbourGrid::build(&input, [1, 2, 3], 1.)?;
     input.fill(0.)?;
@@ -80,7 +85,9 @@ fn native_reference() -> Result<()> {
 #[test]
 #[ignore = "requires DW_TEST_DEVICE on physical hardware"]
 fn physical_spatial() -> Result<()> {
-    let target: Target = std::env::var("DW_TEST_DEVICE").expect("physical device").parse()?;
+    let target: Target = std::env::var("DW_TEST_DEVICE")
+        .expect("physical device")
+        .parse()?;
     assert!(!matches!(target, Target::Cpu | Target::VulkanSoftware));
     spatial(&Device::open(target)?)
 }
@@ -88,7 +95,9 @@ fn physical_spatial() -> Result<()> {
 #[test]
 #[ignore = "requires DW_TEST_DEVICE with uint64 arithmetic and storage"]
 fn physical_integers() -> Result<()> {
-    let target: Target = std::env::var("DW_TEST_DEVICE").expect("physical device").parse()?;
+    let target: Target = std::env::var("DW_TEST_DEVICE")
+        .expect("physical device")
+        .parse()?;
     assert!(!matches!(target, Target::Cpu | Target::VulkanSoftware));
     integers(&Device::open(target)?)
 }
@@ -105,7 +114,8 @@ fn gpu_only_rejects_host() {
         .args(["--exact", "gpu_only_rejects_host"])
         .env("GX_POLICY_CHILD", "1")
         .env("GPU_EXECUTION_GPU_ONLY", "1")
-        .status().unwrap();
+        .status()
+        .unwrap();
     assert!(status.success());
 }
 
@@ -113,7 +123,9 @@ fn gpu_only_rejects_host() {
 #[ignore = "synchronized physical-device benchmark"]
 fn benchmark_grid() -> Result<()> {
     use std::time::Instant;
-    let target: Target = std::env::var("DW_TEST_DEVICE").expect("physical device").parse()?;
+    let target: Target = std::env::var("DW_TEST_DEVICE")
+        .expect("physical device")
+        .parse()?;
     assert!(!matches!(target, Target::Cpu | Target::VulkanSoftware));
     let d = Device::open(target)?;
     // Pairs at distance 0.25 on a cubic lattice with spacing 2.
@@ -159,4 +171,72 @@ fn benchmark_grid() -> Result<()> {
         d.adapter(), built.d2h_bytes - initial.d2h_bytes, elapsed / 50,
         50. * n as f64 / elapsed.as_secs_f64(), after.peak_bytes);
     Ok(())
+}
+#[kernel]
+fn signed_mix(i: usize, input: &[i64], mask: i64, output: &mut [i64]) {
+    let x = input[i];
+    if x < 0i64 {
+        output[i] = (x ^ mask) >> 3i64;
+    } else {
+        output[i] = (x | mask) << 1i64;
+    }
+}
+
+fn word_sizes(d: &Device) -> Result<()> {
+    let words = [
+        0u64,
+        1,
+        1 << 32,
+        1 << 53,
+        (1 << 53) + 1,
+        1 << 63,
+        (1 << 63) + 1,
+        u64::MAX,
+    ];
+    let mask = (1i64 << 53) + 1;
+    for n in [
+        0, 1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 255, 256, 257, 1021, 100003,
+    ] {
+        let values: Vec<_> = words.iter().copied().cycle().take(n).collect();
+        let input = d.upload(&values)?;
+        let mut out = d.zeros::<u64>(n)?;
+        if n == 0 {
+            assert!(mix(d, n, &input, mask as u64, &mut out).is_err());
+            continue;
+        }
+        mix(d, n, &input, mask as u64, &mut out)?;
+        assert_eq!(
+            out.read()?,
+            values
+                .iter()
+                .map(|v| (v ^ mask as u64) >> 1)
+                .collect::<Vec<_>>()
+        );
+        let signed: Vec<_> = values.iter().map(|&v| v as i64).collect();
+        let input = d.upload(&signed)?;
+        let mut out = d.zeros::<i64>(n)?;
+        out.copy_from(&input, 0, 0, n)?;
+        assert_eq!(out.read()?, signed);
+        signed_mix(d, n, &input, mask, &mut out)?;
+        assert_eq!(
+            out.read()?,
+            signed
+                .iter()
+                .map(|&x| if x < 0 {
+                    (x ^ mask) >> 3
+                } else {
+                    (x | mask) << 1
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "development only, does not certify physical hardware"]
+fn software_vulkan() -> Result<()> {
+    let d = Device::open(Target::VulkanSoftware)?;
+    spatial(&d)?;
+    integers(&d)
 }

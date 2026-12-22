@@ -25,6 +25,7 @@ pub(super) struct Verification {
     pub(super) packet_slots: usize,
     pub(super) extended: bool,
     pub(super) spatial: bool,
+    pub(super) formats: std::collections::BTreeMap<u32, String>,
     pub(super) grid: Option<super::grid::Grid>,
     pub(super) queue: Option<execution_ir::Queue>,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -199,10 +200,21 @@ impl<'a> Program<'a> {
             let mut packets = false;
             let mut extended = false;
             let mut spatial = false;
+            let mut formats = std::collections::BTreeMap::new();
             for inst in self.code.as_chunks::<WORDS>().0 {
                 use execution_ir::op;
                 if inst[0] == op::PRINT_I32 {
-                    return Err("checked printf is unsupported on this runtime".into());
+                    let offset = inst[2] as usize;
+                    let bytes = &self.constants[offset..offset + inst[3] as usize];
+                    if bytes.iter().any(|&x| x == 0. || x != x as u8 as f64) {
+                        return Err("invalid diagnostic byte".into());
+                    }
+                    let text = String::from_utf8(bytes.iter().map(|&x| x as u8).collect())
+                        .map_err(|_| "expected a UTF-8 diagnostic")?;
+                    if !text.contains("%d") || text.matches('%').count() != 1
+                        || formats.insert(inst[2], text.clone()).is_some_and(|old| old != text) {
+                        return Err("invalid or ambiguous diagnostic format".into());
+                    }
                 }
                 spatial |= (op::MESH_EVAL_POSITION..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]);
                 extended |= matches!(
@@ -227,6 +239,7 @@ impl<'a> Program<'a> {
                 None
             };
             let _ = self.verified.set(Verification {
+                formats,
                 queue,
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 shader: match queue {

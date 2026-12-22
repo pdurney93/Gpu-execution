@@ -34,19 +34,12 @@ fn replace_reads(code: &mut [Instruction], registers: usize) {
             // Read all operands before updating any definitions, including
             // the index of an indirect vector assignment.
             let version = block.start + index + 1;
-            if matches!(roles[0], Operand::Write) {
-                defs[ins.dest as usize] = Definition {
+            super::writes(ins, |slot| {
+                defs[slot] = Definition {
                     version,
                     source: (ins.code == Code::MOV).then_some(ins.left),
                 };
-            } else if ins.code == Code::LANE_SET {
-                let first = (ins.left >> 8) as usize;
-                let last = first + (ins.left & 255) as usize;
-                defs[first..last].fill(Definition {
-                    version,
-                    source: None,
-                });
-            }
+            });
         }
     }
 }
@@ -65,7 +58,7 @@ fn conservative(code: &[Instruction], registers: usize) -> Vec<bool> {
             .zip([ins.dest, ins.left, ins.right])
         {
             match kind {
-                Operand::Read => pending.push(value),
+                Operand::Read | Operand::ReadWrite => pending.push(value),
                 Operand::Lanes | Operand::ReadWriteLanes => {
                     let first = (value >> 8) as usize;
                     live[first..first + (value & 255) as usize].fill(true);
@@ -219,4 +212,49 @@ pub fn optimize(
     let mut work = code.to_vec();
     compact(&mut work, registers as usize);
     allocate(&work, registers, literals, bindings)
+}
+
+#[cfg(test)]
+mod invalidation {
+    use super::*;
+    #[test]
+    fn reads_after_in_place_updates_use_the_new_value() {
+        use Code::*;
+        for (code, dest, right) in [
+            (I_ATOMIC_CAS, 1, 2),
+            (I_ATOMIC_EXCH, 1, 2),
+            (RNG_STEP, 1, 2),
+            (RNG_STEP, 2, 1),
+            (MESH_EVAL_POSITION, (1 << 8) | 3, 0),
+        ] {
+            let mut ops = [
+                Instruction {
+                    code: MOV,
+                    dest: 1,
+                    left: 0,
+                    right: 0,
+                },
+                Instruction {
+                    code,
+                    dest,
+                    left: 0,
+                    right,
+                },
+                Instruction {
+                    code: STORE,
+                    dest: 1,
+                    left: 0,
+                    right: 2,
+                },
+                Instruction {
+                    code: END,
+                    dest: 0,
+                    left: 0,
+                    right: 0,
+                },
+            ];
+            replace_reads(&mut ops, 4);
+            assert_eq!(ops[2].dest, 1, "{code:?}");
+        }
+    }
 }

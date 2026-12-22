@@ -32,6 +32,9 @@ fn direct_components(code: &mut [Instruction], registers: usize, literals: &[f64
                     known[base as usize..(base + width) as usize].fill(None);
                 }
             }
+            if ins.code != Code::MOV {
+                super::writes(ins, |slot| known[slot] = None);
+            }
             if matches!(operands(ins.code)[0], Operand::Write) {
                 known[ins.dest as usize] = match ins.code {
                     Code::LITERAL => {

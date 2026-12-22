@@ -357,7 +357,16 @@ macro_rules! evaluator {
                 } else if inst == op::LITERAL {
                     regs[target] = fetch(input, 0usize, a);
                 } else if inst == op::PRINT_I32 {
-                    error = 7i32;
+                    let end = tags.len() - 1usize;
+                    let prior = tags[end].fetch_add(1i32);
+                    let ticket = prior - crate::checked::machine::UNTOUCHED;
+                    if (ticket as usize) < crate::checked::DIAGNOSTIC_LIMIT {
+                        let slot = end - 2usize * (ticket as usize + 1usize);
+                        atomic_store(tags, slot, a as i32);
+                        atomic_store(tags, slot + 1usize, regs[target] as i32);
+                    } else {
+                        error = 9i32;
+                    }
                 } else if inst == op::RNG_INIT {
                     let seed = regs[lane + (a + 1usize) * count] as i32 as u32;
                     let offset = regs[lane + (b + 1usize) * count] as i32 as u32;

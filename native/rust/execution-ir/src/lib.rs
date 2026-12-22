@@ -200,7 +200,8 @@ pub fn verify(
             TID => d < registers,
             LITERAL => d < registers && (a as usize) < literals,
             JUMP => (d as usize) < steps,
-            PRINT_I32 => d < registers && a < 2,
+            PRINT_I32 => d < registers && (2..=256).contains(&b)
+                && (a as usize).checked_add(b as usize).is_some_and(|end| end <= literals),
             RNG_INIT => d < registers && a < registers && b < registers,
             RNG_INIT_ONE => d < registers && a < registers,
             RNG_STEP => d < registers && b < registers,

@@ -1388,6 +1388,27 @@ fn kernel(
     }
 }
 
+/// Checked tile operations run a whole tile in one logical invocation.
+/// An explicit trailing lane coordinate is therefore always zero.
+#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=256))]
+fn launch_tiled(
+    kernel: &Kernel,
+    dim: &Bound<'_, PyAny>,
+    inputs: Option<Vec<Bound<'_, PyAny>>>,
+    outputs: Option<Vec<Bound<'_, PyAny>>>,
+    device: Option<&Bound<'_, PyAny>>,
+    block_dim: usize,
+) -> PyResult<Option<graph::Launch>> {
+    let mut dims = shape(dim)?;
+    let id = *kernel.compiled.as_ref().map_err(|e| unsupported(e.clone()))?;
+    let schema = signature(id).ok_or_else(|| value_error("missing tile signature"))?;
+    if schema.rank == dims.len() + 1 {
+        dims.push(1);
+    }
+    let logical = pyo3::types::PyTuple::new(dim.py(), dims)?;
+    launch(kernel, logical.as_any(), inputs, outputs, device, Some(block_dim), false, false)
+}
+
 #[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false,record_cmd=false))]
 #[allow(clippy::too_many_arguments)]
 fn launch(
@@ -1454,6 +1475,7 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(init, m)?)?;
     m.add_function(wrap_pyfunction!(kernel, m)?)?;
     m.add_function(wrap_pyfunction!(launch, m)?)?;
+    m.add_function(wrap_pyfunction!(launch_tiled, m)?)?;
     m.add_function(wrap_pyfunction!(get_device, m)?)?;
     m.add_function(wrap_pyfunction!(launch_count, m)?)?;
     m.add_function(wrap_pyfunction!(zeros, m)?)?;

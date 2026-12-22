@@ -390,7 +390,7 @@ fn block(
             r[d] = state as f64;
             r[b] = (state >> 8) as f64 / 16777216.0f64;
         } else if comptime!(op == PRINT_I32) {
-            // Device printf is outside this checked shader's portable ABI.
+            target = -7i32;
         } else if comptime!(op == BRANCH_ZERO) {
             if target == 0i32 && r[a] == 0.0f64 {
                 target = d as i32;
