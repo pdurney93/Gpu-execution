@@ -35,7 +35,7 @@ pub enum Boundary {
 impl Boundary {
     fn cell(&self) -> usize {
         match *self {
-            Self::Well { cell, .. } | Self::Drain { cell, .. } | Self::River { cell, .. } => cell,
+            Self::Well { .. } | Self::Drain { .. } | Self::River { .. } => cell,
         }
     }
 
@@ -246,7 +246,11 @@ impl Aquifer {
             }
             for i in 0..n {
                 if let Some(c) = contact.filter(|c| c.mask[i]) {
-                    if guess[i] >= c.bed_m[i] {
+                    let remaining = self.specific_yield * area * (c.bed_m[i] - guess[i]).max(0.);
+                    // Do not attempt a dry solve when the available supply
+                    // reaches the contact storage. Its diagonal can vanish
+                    // at the top before the outer active-set switch occurs.
+                    if guess[i] >= c.bed_m[i] || c.predictor_m3[i] >= remaining {
                         conductance[i] += area / dt;
                         stage[i] += (area * c.bed_m[i] + c.predictor_m3[i]) / dt;
                     } else {
