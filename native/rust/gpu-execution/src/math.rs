@@ -195,26 +195,84 @@ mod expanded {
         result
     }
 
+    // Base 2^20 digits of 2/pi, preceded by four zeros for the
+    // integer digit and the three lower limbs of the significand.
+    // digit k (1-based) = floor(2/pi * 2^(20*k)) mod 2^20.
+    const DIGITS: [u32; 63] = [0,0,0,0,667544,224846,278866,654375,359711,341213,789942,169369,246841,16894,333370,777915,808475,468078,238628,905952,25746,977417,858401,851485,963019,76199,257672,144885,191412,296169,640770,439391,517139,627158,235573,211444,641093,1018813,1020547,729080,622589,918936,65266,987531,368806,860013,223212,993227,39796,1001023,420325,1042989,479867,706539,941847,736519,237432,676498,960191,745393,129237,854102,13060];
+
     #[cube]
     pub fn sin64(x: f64) -> f64 {
-        let turns = (x / 6.283185307179586f64 + 0.5f64).floor();
-        let mut r = x - turns * 6.283185307179586f64;
-        if r > 1.5707963267948966f64 {
-            r = 3.141592653589793f64 - r;
-        } else if r < -1.5707963267948966f64 {
-            r = -3.141592653589793f64 - r;
+        let mut r = x.abs();
+        let mut quadrant = 0i32;
+        if r >= 1.0f64 && r < f64::INFINITY {
+            // Payne-Hanek reduction. Normalize exactly by powers of two.
+            // Four limbs cover all 53 significant bits even when the
+            // leading limb is 1. Exponent <= 51 for finite binary64.
+            let mut table = Array::<f64>::new(63usize);
+            #[unroll]
+            for i in 0..63usize {
+                table[i] = comptime!(DIGITS[i] as f64);
+            }
+            let base = 1048576.0f64;
+            let mut exponent = 0usize;
+            while r >= base {
+                r /= base;
+                exponent += 1usize;
+            }
+            let a = r.floor();
+            r = (r - a) * base;
+            let b = r.floor();
+            r = (r - b) * base;
+            let c = r.floor();
+            let d = (r - c) * base;
+            // Only the units digit and seven fractional digits matter.
+            // Each dot product plus carry is an exact integer below 2^43.
+            // Balanced digits preserve tiny residuals near multiples of pi.
+            let mut carry = 0.0f64;
+            let mut fraction = 0.0f64;
+            for j in 0..8usize {
+                let k = exponent + 10usize - j;
+                let sum = carry + a * table[k] + b * table[k - 1usize]
+                    + c * table[k - 2usize] + d * table[k - 3usize];
+                carry = (sum / base + 0.5f64).floor();
+                let digit = sum - carry * base;
+                if j == 7usize {
+                    quadrant = (digit as i32) & 3i32;
+                } else {
+                    fraction = (digit + fraction) / base;
+                }
+            }
+            r = fraction * 1.5707963267948966f64;
         }
-        let square = r * r;
-        let mut term = r;
-        let mut result = r;
-        for i in 1..10 {
-            let k = i as f64;
-            term = -term * square / ((2.0f64 * k) * (2.0f64 * k + 1.0f64));
-            result = result + term;
+        let mut result = x;
+        if x.abs() == f64::INFINITY {
+            result = f64::NAN;
+        } else if x.abs() > 0.00000001f64 {
+            let mut offset = 1.0f64;
+            let mut term = r;
+            if (quadrant & 1i32) != 0i32 {
+                offset = 0.0f64;
+                term = 1.0f64;
+            }
+            let square = r * r;
+            result = term;
+            for i in 1..11 {
+                let k = 2.0f64 * (i as f64);
+                term = -term * square / (k * (k - 1.0f64 + 2.0f64 * offset));
+                result += term;
+            }
+            if result > 1.0f64 {
+                result = 1.0f64;
+            }
+            if quadrant >= 2i32 {
+                result = -result;
+            }
+            if x < 0.0f64 {
+                result = -result;
+            }
         }
         result
     }
-
     #[cube]
     pub fn pow64(x: f64, y: f64) -> f64 {
         let a = x.abs();

@@ -489,7 +489,17 @@ fn block(
                         }
                     }
                 } else {
-                    target = integer_update(tags, pos, r, op, d);
+                    if comptime!(op == I_ATOMIC_CAS) {
+                        // b is the replacement register, not an array index.
+                        let expected = r[d] as i32;
+                        let replacement = r[b] as i32;
+                        r[d] = tags[pos].compare_exchange_weak(expected, replacement) as f64;
+                    } else if comptime!(op == I_ATOMIC_EXCH) {
+                        let replacement = r[b] as i32;
+                        r[d] = tags[pos].exchange(replacement) as f64;
+                    } else {
+                        target = integer_update(tags, pos, r, op, d);
+                    }
                 }
             } else {
                 target = -2i32;

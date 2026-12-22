@@ -1216,3 +1216,55 @@ fn grid_cursor_survives_worker_resume_and_rejects_stale_owner() -> Result<()> {
     assert_eq!(out.read()?, [-2]);
     Ok(())
 }
+#[test]
+#[ignore = "uses mpmath and an explicit accelerator"]
+fn device_sine_range() -> Result<()> {
+    let output = std::process::Command::new("python3")
+        .args(["-c", r#"
+import mpmath as mp, math, random
+mp.mp.prec = 1400
+rng = random.Random(33)
+xs = [0., -0., 5e-324, 1e-12, 1e6, 1e9, 1e12, 1e15, 1e18, 1.7976931348623157e308]
+for i in range(1, 40):
+    y = math.pi*i/2
+    xs.extend([math.nextafter(y, 0), y, math.nextafter(y, math.inf)])
+xs.extend(math.ldexp(rng.random(), rng.randrange(-1073, 1025)) for _ in range(1024))
+for x in xs + [-x for x in xs]:
+    print(x, float(mp.sin(x)) if x else x)
+print('NaN NaN\ninf NaN\n-inf NaN')
+"#]).output().unwrap();
+    assert!(output.status.success());
+    let pairs: Vec<f64> = std::str::from_utf8(&output.stdout).unwrap()
+        .split_whitespace().map(|s| s.parse().unwrap()).collect();
+    let angles: Vec<_> = pairs.iter().step_by(2).copied().collect();
+    let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+    assert_ne!(target, Target::Cpu);
+    let device = Device::open(target)?;
+    let input = device.upload(&angles)?;
+    let mut out = device.zeros::<f64>(angles.len())?;
+    let code = [[TID,0,0,0],[LOAD,1,0,0],[SIN,2,1,0],[STORE,2,1,0],[END,0,0,0]];
+    execute(&device, angles.len(), 3, code.as_flattened(), &[], &mut [
+        Binding::Input(&input,1,1), Binding::Update(&mut out,1,1)
+    ])?;
+    let (mut abs, mut rel, mut ulp) = (0.0f64, 0.0f64, 0u64);
+    for (pair, value) in pairs.chunks_exact(2).zip(out.read()?) {
+        let (x, expected) = (pair[0], pair[1]);
+        if !x.is_finite() {
+            assert!(value.is_nan());
+            continue;
+        }
+        assert!(value.abs() <= 1., "sin({x}) = {value}");
+        if x == 0. {
+            assert_eq!(x.to_bits(), value.to_bits());
+        }
+        let error = (value - expected).abs();
+        abs = abs.max(error);
+        if expected.is_normal() {
+            rel = rel.max(error / expected.abs());
+        }
+        ulp = ulp.max(value.to_bits().abs_diff(expected.to_bits()));
+    }
+    println!("samples={} abs={abs:e} rel={rel:e} ulp={ulp}", angles.len());
+    assert!(ulp <= 5);
+    Ok(())
+}

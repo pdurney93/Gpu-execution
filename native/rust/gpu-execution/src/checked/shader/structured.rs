@@ -344,6 +344,81 @@ mod tests {
     use super::*;
     use crate::checked::{take_compiled_path, Binding, CompiledPath, Program};
 
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn contended_exchange_and_cas() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+        assert_ne!(target, crate::Target::Cpu);
+        let gpu = Device::open(target)?;
+        let cpu = Device::cpu();
+        for device in [&cpu, &gpu] {
+            for structured in [false, true] {
+                for (operation, initial, replacement) in [
+                    (I_ATOMIC_CAS, 0, -17),
+                    (I_ATOMIC_CAS, 42, -17),
+                    (I_ATOMIC_EXCH, -4, 0),
+                    (I_ATOMIC_EXCH, 0, 11),
+                    (I_ATOMIC_EXCH, 13, -19),
+                ] {
+                    let mut code = vec![[LITERAL, 1, 0, 0]; 32];
+                    code.extend([
+                        [TID, 0, 0, 0],
+                        [LITERAL, 2, 1, 0],
+                        [operation, 1, 1, 2],
+                        [STORE, 1, 2, 0],
+                        [BOUNDS, 0, 0, 0],
+                        [END, 0, 0, 0],
+                    ]);
+                    let constants = [0., replacement as f64];
+                    let mut program = Program::new(3, code.as_flattened(), &constants);
+                    if structured {
+                        program = program.with_structured_shader_budget(ShaderBudget::Large);
+                    }
+                    for n in [1usize, 33, 513] {
+                        let mut state = device.upload(&[initial])?;
+                        let mut result = device.upload(&vec![77i32; n])?;
+                        for size in [n - 1, n] {
+                            let bound = device.upload(&vec![0i32; size])?;
+                            take_compiled_path();
+                            let run = program.execute(device, n, &mut [
+                                Binding::Input(&bound, 1, 1),
+                                Binding::Atomic(&mut state, 1),
+                                Binding::Update(&mut result, 1, 1),
+                            ]);
+                            let path = take_compiled_path();
+                            if size < n {
+                                assert!(run.is_err());
+                                assert_eq!(state.read()?, [initial]);
+                                assert_eq!(result.read()?, vec![77; n]);
+                                continue;
+                            }
+                            run?;
+                            if structured && std::ptr::eq(device, &gpu) {
+                                assert_eq!(path, Some(CompiledPath::DeviceStructured));
+                            } else {
+                                assert_eq!(path, None);
+                            }
+                            let last = if operation == I_ATOMIC_CAS && initial != 0 {
+                                initial
+                            } else {
+                                replacement
+                            };
+                            assert_eq!(state.read()?, [last]);
+                            let mut expected = vec![last; n];
+                            expected[0] = initial;
+                            let mut observed = result.read()?;
+                            observed.sort();
+                            expected.sort();
+                            assert_eq!(observed, expected);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     // Each worker repeatedly gathers a triplet. Dynamic vector loads
     // and a sign-dependent branch run inside the inner loop.
     const NESTED: [[u32; WORDS]; 32] = [

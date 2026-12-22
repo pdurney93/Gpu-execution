@@ -598,6 +598,9 @@ pub(super) mod gpu {
     }
     #[cube]
     fn atomic_cas(tags: &mut [Atomic<i32>], offset: usize, expected: i32, replacement: i32) -> i32 {
+        // CubeCL 0.11.4 lowers this to OpAtomicCompareExchange on SPIR-V
+        // and atomicCAS on CUDA/HIP. Both are strong and return the old
+        // value. Retrying on equality would repeat a successful operation.
         tags[offset].compare_exchange_weak(expected, replacement)
     }
     #[cube]

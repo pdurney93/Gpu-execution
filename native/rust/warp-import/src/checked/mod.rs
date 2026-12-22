@@ -232,6 +232,9 @@ fn storage_op(op: Code) -> bool {
             | Code::F_ATOMIC_MIN
             | Code::F_ATOMIC_MAX
             | Code::I_ATOMIC_OR
+            | Code::I_ATOMIC_LOAD
+            | Code::I_ATOMIC_CAS
+            | Code::I_ATOMIC_EXCH
             | Code::I_FETCH_INC
             | Code::I_ATOMIC_ADD
             | Code::I_ATOMIC_MAX
@@ -891,4 +894,41 @@ fn lower<'a>(
         arguments: args,
         rust,
     })
+}
+
+#[cfg(test)]
+mod remapping_tests {
+    use super::*;
+
+    #[test]
+    fn pruning_keeps_storage_and_never_remaps_register_operands() {
+        for op in [
+            Code::LOAD, Code::STORE, Code::SIZE, Code::BOUNDS,
+            Code::I_ATOMIC_LOAD, Code::I_ATOMIC_CAS, Code::I_ATOMIC_EXCH,
+            Code::I_FETCH_INC, Code::I_ATOMIC_ADD, Code::I_ATOMIC_OR,
+            Code::I_ATOMIC_MAX, Code::F_ATOMIC_ADD, Code::F_ATOMIC_MIN,
+            Code::F_ATOMIC_MAX,
+        ] {
+            for slot in [1, 3] {
+                let mut builder = Builder::default();
+                let mut args = Vec::new();
+                for field in ["unused", "left", "padding", "right"] {
+                    args.push(Argument {
+                        position: 0, field: Some(field.into()), name: field.into(),
+                        rank: 1, width: 1, ty: "i32", array: true, writable: true,
+                        uniform: false, component: None, layout: Layout::Direct,
+                    });
+                    builder.storage.push(Storage {rank: 1, width: 1, access: Access::AtomicI32});
+                }
+                builder.emit(op, 3, slot, 1);
+                builder.emit(Code::I_ATOMIC_LOAD, 2, 4-slot, 0);
+                builder.prune(&mut args).unwrap();
+                assert_eq!(args.len(), 2);
+                let inst = &builder.instructions[0];
+                assert_eq!(args[inst.left as usize].name, if slot == 1 { "left" } else { "right" });
+                assert_eq!((inst.dest, inst.right), (3, 1));
+                assert_ne!(inst.left, builder.instructions[1].left);
+            }
+        }
+    }
 }
