@@ -202,10 +202,21 @@ impl Soil<'_> {
                 let j = i + stride;
                 let (di, dj) = (widths[idx], widths[idx + 1]);
                 let weight = 2. * (volume / di) * dt / (di / m.k + dj / properties[j].k);
-                let drop = if d == 2 {
-                    0.5 * (di + dj)
-                } else if let Some(elevation) = self.elevation {
-                    elevation[i] - elevation[j]
+                let geometric_drop = 0.5 * (di + dj);
+                let drop = if let Some(elevation) = self.elevation {
+                    let actual = elevation[i] - elevation[j];
+                    if d == 2 {
+                        let tolerance = 8.
+                            * f64::EPSILON
+                            * actual.abs().max(geometric_drop).max(1.);
+                        ensure!(
+                            (actual - geometric_drop).abs() <= tolerance,
+                            "inconsistent Richards vertical elevations and layer thickness"
+                        );
+                    }
+                    actual
+                } else if d == 2 {
+                    geometric_drop
                 } else {
                     0.
                 };
@@ -403,5 +414,25 @@ mod tests {
             assert!((pair[0] - 30. * k).abs() < 1e-14);
             assert!((pair[1] - 60. * k).abs() < 1e-14);
         }
+    }
+
+    #[test]
+    fn inconsistent_vertical_elevations_are_rejected() {
+        let params = [0.05, 0.45, 1., 2., 1e-5].map(|v| vec![v; 2]);
+        let mut s = uniform(
+            [&[1.], &[1.], &[0.5, 0.25]],
+            &[0.],
+            Bottom::Flux(&[0.]),
+            &params,
+        );
+        s.elevation = Some(&[1., 0.]);
+        assert!(s
+            .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
+            .unwrap_err()
+            .contains("vertical elevations"));
+        s.elevation = Some(&[1., 0.625]);
+        assert!(s
+            .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
+            .is_ok());
     }
 }
