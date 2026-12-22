@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use dw_core::sparse::{Cpu, SparseBackend};
 use dw_coupling::{
-    aquifer::{Aquifer, Boundary, Contact},
+    aquifer::{Aquifer, Boundary, Contact, Solution},
     transport::{Inflow, Interval, Outflow},
     Grid,
 };
@@ -103,6 +103,35 @@ const CELL: Grid = Grid {
     dx_m: 1.,
 };
 
+fn contact(volume: f64) -> Contact<'static> {
+    Contact {
+        mask: &[true],
+        bed_m: &[2.],
+        predictor_m3: &[volume],
+    }
+}
+
+fn check_single_cell(
+    a: &Aquifer,
+    previous: f64,
+    recharge: f64,
+    predictor: f64,
+    solved: &Solution,
+) {
+    let area = 1.;
+    let old_groundwater = a.specific_yield
+        * (previous.clamp(a.bottom_m[0], a.top_m[0]) - a.bottom_m[0])
+        * area;
+    let groundwater_change = solved.groundwater_storage_m3[0] - old_groundwater;
+    let surface_change = solved.surface_storage_m3[0] - predictor;
+    let residual = groundwater_change + surface_change - recharge;
+    assert!(solved.surface_storage_m3[0] >= 0.);
+    assert!((solved.to_surface_m3[0] - surface_change).abs() < 1e-12);
+    assert!(residual.abs() < 1e-9, "independent residual {residual}");
+    assert!((solved.conservation_error_m3[0] - residual).abs() < 1e-12);
+    assert!(solved.max_cell_conservation_error_m3 < 1e-9);
+}
+
 #[test]
 fn finite_supply_and_both_contact_switches() {
     // 1 m² cell, bed at 2 m. Storage uptake is 0.25 * change in head.
@@ -112,21 +141,39 @@ fn finite_supply_and_both_contact_switches() {
         (2.5, 0., 0., 2.1),
         (2.1, 0.1, -0.15, 1.9),
     ] {
-        let surface = Contact {
-            mask: &[true],
-            bed_m: &[2.],
-            predictor_m3: &[volume],
-        };
-        let solved = aquifer()
-            .solve(CELL, 86400., &[h], &[leakage], Some(surface), &mut Cpu)
+        let a = aquifer();
+        let solved = a
+            .solve(CELL, 86400., &[h], &[leakage], Some(contact(volume)), &mut Cpu)
             .unwrap();
         assert!((solved.head_m[0] - expected).abs() < 1e-10);
         assert!(solved.to_surface_m3[0] >= -volume);
         assert!((solved.to_surface_m3[0] + 0.25 * (expected - h) - leakage).abs() < 1e-10);
+        check_single_cell(&a, h, leakage, volume, &solved);
         if (h >= 2.) != (expected >= 2.) {
             assert_eq!(solved.active_set_iterations, 2);
         }
     }
+}
+
+#[test]
+fn wet_to_dry_solution_cannot_accept_the_wet_equation() {
+    let a = aquifer();
+    let solved = a
+        .solve(CELL, 86400., &[2.1], &[-0.15], Some(contact(0.1)), &mut Cpu)
+        .unwrap();
+    assert!((solved.head_m[0] - 1.9).abs() < 1e-10);
+    check_single_cell(&a, 2.1, -0.15, 0.1, &solved);
+}
+
+#[test]
+fn negative_recharge_does_not_reactivate_an_invalid_wet_state() {
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    let solved = a
+        .solve(CELL, 3600., &[1.9], &[-0.011], Some(contact(0.026)), &mut Cpu)
+        .unwrap();
+    assert!((solved.head_m[0] - 1.96).abs() < 1e-10);
+    check_single_cell(&a, 1.9, -0.011, 0.026, &solved);
 }
 
 #[test]
@@ -171,18 +218,15 @@ fn contact_activates_at_and_above_available_storage() {
     let mut a = aquifer();
     a.top_m = vec![2.];
     for (volume, expected_head) in [
+        (0.000, 1.900),
+        (0.010, 1.940),
         (0.024, 1.996),
-        (0.025, 2.),
+        (0.025, 2.000),
         (0.026, 2.001),
         (0.100, 2.075),
     ] {
-        let surface = Contact {
-            mask: &[true],
-            bed_m: &[2.],
-            predictor_m3: &[volume],
-        };
         let solved = a
-            .solve(CELL, 3600., &[1.9], &[0.], Some(surface), &mut Cpu)
+            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(volume)), &mut Cpu)
             .unwrap();
         assert!((solved.head_m[0] - expected_head).abs() < 1e-10, "supply {volume}");
         let infiltrated = volume.min(0.025);
@@ -190,5 +234,62 @@ fn contact_activates_at_and_above_available_storage() {
             (solved.to_surface_m3[0] + infiltrated).abs() < 1e-10,
             "incorrect volume split for supply {volume}"
         );
+        check_single_cell(&a, 1.9, 0., volume, &solved);
     }
+}
+
+#[test]
+fn recharge_is_included_in_capacity_recovery() {
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    let solved = a
+        .solve(CELL, 3600., &[1.9], &[0.002], Some(contact(0.024)), &mut Cpu)
+        .unwrap();
+    assert!((solved.head_m[0] - 2.001).abs() < 1e-10);
+    check_single_cell(&a, 1.9, 0.002, 0.024, &solved);
+}
+
+#[test]
+fn adjacent_float_supplies_have_continuous_analytical_results() {
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    for supply in [
+        f64::from_bits(0.025f64.to_bits() - 1),
+        0.025,
+        f64::from_bits(0.025f64.to_bits() + 1),
+    ] {
+        let expected = if supply <= 0.025 {
+            1.9 + supply / 0.25
+        } else {
+            2. + supply - 0.025
+        };
+        let solved = a
+            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(supply)), &mut Cpu)
+            .unwrap();
+        assert!((solved.head_m[0] - expected).abs() < 1e-12, "supply {supply:e}");
+        check_single_cell(&a, 1.9, 0., supply, &solved);
+    }
+}
+
+#[test]
+fn capacity_recovery_scales_with_area_and_specific_yield() {
+    let a = Aquifer {
+        bottom_m: vec![0.],
+        top_m: vec![2.],
+        conductivity_m_day: vec![1.],
+        specific_yield: 0.5,
+        boundaries: vec![],
+    };
+    let grid = Grid {
+        rows: 1,
+        cols: 1,
+        dx_m: 2.,
+    };
+    let solved = a
+        .solve(grid, 3600., &[1.9], &[0.], Some(contact(0.2)), &mut Cpu)
+        .unwrap();
+    assert!((solved.head_m[0] - 2.).abs() < 1e-10);
+    assert!((solved.groundwater_storage_m3[0] - 1.).abs() < 1e-10);
+    assert_eq!(solved.surface_storage_m3[0], 0.);
+    assert!(solved.max_cell_conservation_error_m3 < 1e-9);
 }
