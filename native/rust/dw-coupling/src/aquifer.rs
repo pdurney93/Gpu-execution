@@ -35,7 +35,7 @@ pub enum Boundary {
 impl Boundary {
     fn cell(&self) -> usize {
         match *self {
-            Self::Well { .. } | Self::Drain { .. } | Self::River { .. } => cell,
+            Self::Well { cell, .. } | Self::Drain { cell, .. } | Self::River { cell, .. } => cell,
         }
     }
 
