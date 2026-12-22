@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use dw_core::sparse::Cpu;
-use dw_coupling::catchment::Catchment;
+use dw_coupling::{catchment::Catchment, Grid};
 use std::collections::HashMap;
 
 #[test]
@@ -73,4 +73,41 @@ fn cap_infiltration_to_rain_plus_ponded_water() {
     assert!(c.state.surface_depth_m.iter().all(|&d| d == 0.));
     assert!((b.input_water_m3 - 63. * 1e-7 * 0.05).abs() < 1e-15);
     assert!((b.input_mass - 0.5 * b.input_water_m3).abs() < 1e-15);
+}
+
+#[test]
+fn sloping_hydrostatic_column_preserves_pressure() {
+    let mut c = Catchment::demo();
+    c.grid = Grid {
+        rows: 1,
+        cols: 2,
+        dx_m: 1.,
+    };
+    c.dt_s = 3600.;
+    c.bed_m = vec![2.5, 2.6];
+    c.manning_n = vec![0.035; 2];
+    c.rain_m_s = vec![0.; 2];
+    c.infiltration_m_s = vec![0.; 2];
+    c.contact = vec![false; 2];
+    c.soil.dz_m = vec![0.5];
+    c.aquifer.bottom_m = vec![0.; 2];
+    c.aquifer.top_m = vec![2.; 2];
+    c.aquifer.conductivity_m_day = vec![1.; 2];
+    c.state.surface_depth_m = vec![0.; 2];
+    c.state.groundwater_head_m = vec![1.6; 2];
+    c.state.flood_concentration = vec![2.; 2];
+    c.state.richards_concentration = vec![1.; 2];
+    c.state.groundwater_concentration = vec![0.; 2];
+    c.surface_discharge_m2_s = vec![0.; 4];
+    c.soil_pressure_head_m = vec![-0.65, -0.75];
+
+    let report = c.step(&mut Cpu).unwrap();
+    assert_eq!(report.soil_iterations, 0);
+    assert!(c
+        .soil_pressure_head_m
+        .iter()
+        .zip([-0.65, -0.75])
+        .all(|(actual, expected)| (actual - expected).abs() < 1e-12));
+    assert!(c.state.groundwater_head_m.iter().all(|h| *h == 1.6));
+    assert!(report.budget.max_cell_water_error_m3 < 1e-10);
 }
