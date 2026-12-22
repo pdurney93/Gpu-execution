@@ -425,12 +425,14 @@ mod tests {
             Bottom::Flux(&[0.]),
             &params,
         );
-        s.elevation = Some(&[1., 0.]);
+        let invalid = [1., 0.];
+        s.elevation = Some(&invalid);
         assert!(s
             .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
             .unwrap_err()
             .contains("vertical elevations"));
-        s.elevation = Some(&[1., 0.625]);
+        let valid = [1., 0.625];
+        s.elevation = Some(&valid);
         assert!(s
             .advance(&[-1., -1.], 60., 1e-14, 50, &mut sparse::Cpu)
             .is_ok());
