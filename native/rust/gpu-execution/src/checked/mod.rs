@@ -12,6 +12,8 @@ pub use cpu::CpuWorker;
 #[doc(hidden)]
 pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
 mod machine;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod geometry;
 mod packets;
 mod program;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -208,12 +210,11 @@ fn dispatch_bounded(
     if program.verify(bindings)?.spatial && device.target() != crate::Target::Cpu {
         let mut cursors = 0;
         for inst in program.code.chunks_exact(execution_ir::WORDS) {
-            if inst[0] == op::HASH_GRID_QUERY_NEW { cursors += 1; }
-            if inst[0] != op::MESH_QUERY_RAY && (op::MESH_QUERY_POINT..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]) {
-                return Err("unsupported device geometry operation".into());
+            if matches!(inst[0], op::HASH_GRID_QUERY_NEW | op::MESH_AABB_QUERY_NEW) {
+                cursors += 1;
             }
         }
-        if cursors > 1 { return Err("multiple device grid cursors are unsupported".into()); }
+        if cursors > 1 { return Err("multiple device spatial cursors are unsupported".into()); }
     }
     // A queue uses one worker or one group per logical direction. A
     // per-launch scalar override changes only its induction variable.

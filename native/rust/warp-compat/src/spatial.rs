@@ -248,7 +248,7 @@ pub(super) fn mesh_positions(
 /// Single-grid NanoVDB float volumes, uncompressed or ZIP compressed.
 #[pyclass(unsendable, module = "warp")]
 pub(super) struct Volume {
-    resource: Resource,
+    resource: Geometry,
 }
 
 fn decode_volume(py: Python<'_>, data: &[u8]) -> PyResult<Vec<u8>> {
@@ -327,10 +327,7 @@ impl Volume {
         file_or_buffer: &Bound<'_, PyAny>,
         device: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Self> {
-        if device_name(device)? != "cpu" {
-            return Err(unsupported("device NanoVDB sampling is unavailable"));
-        }
-        check_device("cpu")?;
+        let target = device_name(device)?;
         let data = if file_or_buffer.hasattr("read")? {
             file_or_buffer.call_method0("read")?
         } else {
@@ -339,7 +336,11 @@ impl Volume {
         let bytes = data.cast::<pyo3::types::PyBytes>()?;
         let grid = decode_volume(data.py(), bytes.as_bytes())?;
         Ok(Self {
-            resource: Resource::volume(&grid).map_err(value_error)?,
+            resource: if target == "cpu" {
+                Geometry::Cpu(Resource::volume(&grid).map_err(value_error)?)
+            } else {
+                Geometry::Device(Resident::volume(&open(&target)?, &grid).map_err(value_error)?)
+            },
         })
     }
 

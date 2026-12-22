@@ -93,3 +93,6 @@ pub(crate) fn lookup(device: &Device, id: u64) -> Result<Bank> {
     }
     Ok(bank)
 }
+
+#[path = "resident_volume.rs"]
+mod volume;

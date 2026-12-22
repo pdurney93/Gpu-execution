@@ -645,7 +645,7 @@ pub(super) mod gpu {
     ) -> i32 {
         let scratch = regs.len() - count * 12usize + lane;
         let mut first = lane + (1usize + (a >> 8usize)) * count;
-        if inst == op::HASH_GRID_POINT_ID || inst == op::HASH_GRID_QUERY_NEXT {
+        if inst == op::HASH_GRID_POINT_ID || inst == op::HASH_GRID_QUERY_NEXT || inst == op::MESH_AABB_QUERY_NEXT {
             first = lane + (1usize + a) * count;
         }
         let handle = regs[first];
@@ -657,7 +657,11 @@ pub(super) mod gpu {
                 valid = true;
             }
         }
-        if valid
+        if inst == op::INTERSECT_TRI_TRI {
+            let hit = crate::checked::geometry::intersects(regs, first, count);
+            regs[target] = hit;
+            error = 0i32;
+        } else if valid
             && handle >= 0.0f64
             && handle == handle.floor()
             && handle + 7.0f64 <= input.len() as f64
@@ -730,6 +734,23 @@ pub(super) mod gpu {
                     regs[scratch + 8usize * count] = end as f64;
                     error = 0i32;
                 }
+            } else if kind == 3.0f64 && (inst == op::VOLUME_WORLD_TO_INDEX || inst == op::VOLUME_SAMPLE_GRAD_F) {
+                error = crate::checked::geometry::volume(inst, input, start, regs, first, target, count);
+            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEW {
+                for k in 0..6usize {
+                    regs[scratch + k * count] = regs[first + (k + 1usize) * count];
+                }
+                regs[scratch + 6usize * count] = 0.0f64;
+                regs[scratch + 9usize * count] = handle;
+                regs[target] = handle;
+                error = 0i32;
+            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEXT && regs[scratch + 9usize * count] == handle {
+                let face = crate::checked::geometry::next_face(input, data, n, regs, scratch, count);
+                regs[target] = face;
+                error = 0i32;
+            } else if kind == 2.0f64 && inst == op::MESH_QUERY_POINT {
+                crate::checked::geometry::point(input, data, n, regs, first, target, count);
+                error = 0i32;
             } else if kind == 2.0f64 && inst == op::MESH_QUERY_RAY {
                 // Dominant-axis shear and shared edge tests as in Warp
                 // intersect_ray_tri_woop. Keep the winning hit in locals
