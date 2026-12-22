@@ -279,6 +279,7 @@ impl Window {
                 (Storage::F32(r), Storage::F32(s)) => copy!(r, s),
                 (Storage::I32(r), Storage::I32(s)) => copy!(r, s),
                 (Storage::I64(r), Storage::I64(s)) => copy!(r, s),
+                (Storage::U64(r), Storage::U64(s)) => copy!(r, s),
                 (Storage::U32(r), Storage::U32(s)) => copy!(r, s),
                 (Storage::I16(r), Storage::I16(s)) => copy!(r, s),
                 (Storage::U16(r), Storage::U16(s)) => copy!(r, s),

@@ -266,6 +266,7 @@ impl Contract {
             let expected = match ty {
                 "i32" => "int32",
                 "i64" => "int64",
+                "u64" => "uint64",
                 "u32" => "uint32",
                 "i16" => "int16",
                 "u16" => "uint16",

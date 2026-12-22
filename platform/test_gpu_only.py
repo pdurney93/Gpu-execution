@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+import tempfile
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parent
 
@@ -19,6 +20,10 @@ class GPUOnly(unittest.TestCase):
             ("vulkan:0", "true", "GPU_EXECUTION_GPU_ONLY must be"),
             ("vulkan:0", "1", "Build warp-import"),
             ("arc", "1", "Build warp-import"),
+            ("cuda", "1", "Build warp-import"),
+            ("cuda:0", "1", "Build warp-import"),
+            ("rocm", "1", "Build warp-import"),
+            ("cuda:1", "1", "Unsupported GPU_EXECUTION_DEVICE"),
             ("cpu", "0", "Build warp-import"),
         ]:
             with self.subTest(selector=selector, mode=mode):
@@ -32,6 +37,21 @@ class GPUOnly(unittest.TestCase):
                     env=env, capture_output=True, text=True)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("ImportError: " + expected, result.stderr)
+
+    def test_backend_selection(self):
+        loader = ROOT / "python" / "warp.py"
+        scope = {}
+        exec(compile(loader.read_text().rstrip().removesuffix("_load()"), str(loader), "exec"), scope)
+        for selector, backend in [("cuda", "cuda"), ("cuda:0", "cuda"), ("rocm", "rocm"),
+                                  ("arc", "vulkan"), ("vulkan:1", "vulkan")]:
+            with self.subTest(selector=selector), tempfile.TemporaryDirectory() as tmp:
+                env = dict(GPU_EXECUTION_DEVICE=selector, GPU_EXECUTION_GPU_ONLY="1",
+                           GPU_EXECUTION_IMPORTER=sys.executable, GPU_EXECUTION_PROFILE="release",
+                           GPU_EXECUTION_CACHE=str(Path(tmp) / "cache"), GPU_EXECUTION_SOURCES=str(loader))
+                with patch.dict(os.environ, env), patch.dict(scope, {"_key": Mock(side_effect=StopIteration)}):
+                    with self.assertRaises(StopIteration):
+                        scope["_compile"]()
+                    self.assertEqual(scope["_key"].call_args.args[2], [backend, "--release"])
 
     @unittest.skipUnless(os.environ.get("GPU_ONLY_EXTENSION"), "set GPU_ONLY_EXTENSION to extension directory")
     def test_extension(self):

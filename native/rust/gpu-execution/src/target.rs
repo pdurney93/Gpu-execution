@@ -35,7 +35,7 @@ impl FromStr for Target {
             "arc" => Ok(Self::Arc),
             "vulkan" => Ok(Self::Vulkan),
             "vulkan-software" => Ok(Self::VulkanSoftware),
-            "cuda" => Ok(Self::Cuda),
+            "cuda" | "cuda:0" => Ok(Self::Cuda),
             "rocm" => Ok(Self::Rocm),
             _ => Err(format!(
                 "unknown device {s}, expected cpu, arc, vulkan, vulkan:N, vulkan-software, cuda or rocm"

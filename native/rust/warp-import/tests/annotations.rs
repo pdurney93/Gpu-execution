@@ -262,3 +262,14 @@ fn checked_normalize_handles_float_vectors() {
     let translation = report.findings[0].result.as_ref().unwrap();
     assert!(translation.rust.contains("norm"));
 }
+
+#[test]
+fn native_uint64_arrays_avoid_float_registers() {
+    let source = "@wp.kernel\ndef mix(x: wp.array[wp.uint64], mask: wp.uint64, y: wp.array[wp.uint64]):\n    i = wp.tid()\n    y[i] = x[i] ^ mask\n";
+    let result = translate(source, "mix").unwrap();
+    assert!(!result.checked);
+    for argument in &result.arguments {
+        assert_eq!(argument.ty, "u64");
+    }
+    assert!(!result.rust.contains("as f64"));
+}

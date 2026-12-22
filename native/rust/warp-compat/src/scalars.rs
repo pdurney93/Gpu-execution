@@ -34,6 +34,7 @@ fn extreme<'py>(
         "int16" => select!(i16),
         "int32" => select!(i32),
         "int64" => select!(i64),
+        "uint64" => select!(u64),
         "uint8" => select!(u8),
         "uint16" => select!(u16),
         "uint32" => select!(u32),

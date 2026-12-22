@@ -1314,7 +1314,7 @@ impl<'a> Compiler<'a> {
         };
         if !matches!(
             ty,
-            "bool" | "i32" | "u8" | "u16" | "i16" | "u32" | "i64" | "f32" | "f64"
+            "bool" | "i32" | "u8" | "u16" | "i16" | "u32" | "i64" | "u64" | "f32" | "f64"
         ) {
             return Err("expected scalar loop return".into());
         }

@@ -16,7 +16,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
+const USAGE:&str="warp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
 
 /// List the files the Python bootstrap must fingerprint. Use the compiler's
 /// resolver rather than executing Python or guessing dependencies by filename.

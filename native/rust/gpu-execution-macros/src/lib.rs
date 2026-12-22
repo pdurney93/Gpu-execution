@@ -135,6 +135,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
     let mut hints = Hints::default();
     let double = uses_type(quote!(#f), "f64");
     let wide_integer = uses_type(quote!(#f), "i64");
+    let wide_unsigned = uses_type(quote!(#f), "u64");
     let signed_short = uses_type(quote!(#f), "i16");
     let short = uses_type(quote!(#f), "u16");
     let byte = uses_type(quote!(#f), "u8");
@@ -1234,11 +1235,11 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             }
             &ty
         };
-        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u32","u16","i16","u8"].iter().any(|s|t.path.is_ident(s)))
+        if !matches!(&**scalar, Type::Path(t) if ["f32","f64","i32","i64","u64","u32","u16","i16","u8"].iter().any(|s|t.path.is_ident(s)))
         {
             return Err(Error::new_spanned(
                 scalar,
-                "supported kernel types are f32, f64, i32, i64, u32, u16, i16, u8",
+                "supported kernel types are f32, f64, i32, i64, u64, u32, u16, i16, u8",
             ));
         }
     }
@@ -1590,6 +1591,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
             if #short && !__gpu_device.supports_u16(){return Err("kernel requires 16-bit unsigned storage and arithmetic".into());}
             if #byte && !__gpu_device.supports_u8(){return Err("kernel requires 8-bit unsigned storage and arithmetic".into());}
             if #wide_integer && !__gpu_device.supports_i64(){return Err("kernel requires signed 64-bit integers".into());}
+            if #wide_unsigned && !__gpu_device.supports_u64(){return Err("kernel requires unsigned 64-bit integers".into());}
             #validation
             if #single && __gpu_n != 1 {return Err("scalar kernel requires a single invocation".into());}
             #grouping

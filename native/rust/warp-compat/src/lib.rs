@@ -57,6 +57,7 @@ fn check_device(name: &str) -> PyResult<()> {
 }
 
 fn open(name: &str) -> PyResult<Device> {
+    let name = if name == "cuda" { "cuda:0" } else { name };
     check_device(name)?;
     let mut devices = DEVICES
         .get_or_init(Default::default)
@@ -218,6 +219,10 @@ impl DeviceInfo {
         Ok(open(&self.alias)?.supports_u8())
     }
     #[getter]
+    fn supports_uint64(&self) -> PyResult<bool> {
+        Ok(open(&self.alias)?.supports_u64())
+    }
+    #[getter]
     fn supports_int64(&self) -> PyResult<bool> {
         Ok(open(&self.alias)?.supports_i64())
     }
@@ -255,6 +260,7 @@ enum Storage {
     F32(Buffer<f32>),
     I32(Buffer<i32>),
     I64(Buffer<i64>),
+    U64(Buffer<u64>),
     U32(Buffer<u32>),
     I16(Buffer<i16>),
     U16(Buffer<u16>),
@@ -263,7 +269,7 @@ enum Storage {
 
 fn element_bytes(ty: &str) -> PyResult<usize> {
     let bytes = match base(ty) {
-        "float64" | "int64" => 8,
+        "float64" | "int64" | "uint64" => 8,
         "float32" | "int32" | "uint32" => 4,
         "uint16" | "int16" => 2,
         "uint8" => 1,
@@ -283,6 +289,7 @@ impl Storage {
             Self::F32(_) => "float32",
             Self::I32(_) => "int32",
             Self::I64(_) => "int64",
+            Self::U64(_) => "uint64",
             Self::U32(_) => "uint32",
             Self::I16(_) => "int16",
             Self::U16(_) => "uint16",
@@ -310,6 +317,7 @@ impl Storage {
                     "float32" => change!($value, $old, F32),
                     "int32" => change!($value, $old, I32),
                     "int64" => change!($value, $old, I64),
+                    "uint64" => change!($value, $old, U64),
                     "uint32" => change!($value, $old, U32),
                     "int16" => change!($value, $old, I16),
                     "uint16" => change!($value, $old, U16),
@@ -323,6 +331,7 @@ impl Storage {
             Self::F32(b) => bind!(b, F32),
             Self::I32(b) => bind!(b, I32),
             Self::I64(b) => bind!(b, I64),
+            Self::U64(b) => bind!(b, U64),
             Self::U32(b) => bind!(b, U32),
             Self::I16(b) => bind!(b, I16),
             Self::U16(b) => bind!(b, U16),
@@ -386,6 +395,7 @@ impl Array {
             Storage::F32(b) => b.reshape_records(&self.dims, lanes),
             Storage::I32(b) => b.reshape_records(&self.dims, lanes),
             Storage::I64(b) => b.reshape_records(&self.dims, lanes),
+            Storage::U64(b) => b.reshape_records(&self.dims, lanes),
             Storage::U32(b) => b.reshape_records(&self.dims, lanes),
             Storage::I16(b) => b.reshape_records(&self.dims, lanes),
             Storage::U16(b) => b.reshape_records(&self.dims, lanes),
@@ -455,6 +465,7 @@ impl Array {
             Storage::F32(b) => replace(b, bytes),
             Storage::I32(b) => replace(b, bytes),
             Storage::I64(b) => replace(b, bytes),
+            Storage::U64(b) => replace(b, bytes),
             Storage::U32(b) => replace(b, bytes),
             Storage::I16(b) => replace(b, bytes),
             Storage::U16(b) => replace(b, bytes),
@@ -506,6 +517,7 @@ impl Array {
             Storage::F32(b) => read!(b),
             Storage::I32(b) => read!(b),
             Storage::I64(b) => read!(b),
+            Storage::U64(b) => read!(b),
             Storage::U32(b) => read!(b),
             Storage::I16(b) => read!(b),
             Storage::U16(b) => read!(b),
@@ -614,6 +626,7 @@ impl Array {
             "float32" => allocate!(f32, F32),
             "int32" => allocate!(i32, I32),
             "int64" => allocate!(i64, I64),
+            "uint64" => allocate!(u64, U64),
             "uint32" => allocate!(u32, U32),
             "int16" => allocate!(i16, I16),
             "uint16" => allocate!(u16, U16),
@@ -942,6 +955,7 @@ impl Array {
             Storage::F32(b) => b.fill(0.),
             Storage::I32(b) => b.fill(0),
             Storage::I64(b) => b.fill(0),
+            Storage::U64(b) => b.fill(0),
             Storage::U32(b) => b.fill(0),
             Storage::I16(b) => b.fill(0),
             Storage::U16(b) => b.fill(0),
@@ -958,6 +972,7 @@ impl Array {
             Storage::F32(b) => b.fill(value.extract()?),
             Storage::I32(b) => b.fill(value.extract()?),
             Storage::I64(b) => b.fill(value.extract()?),
+            Storage::U64(b) => b.fill(value.extract()?),
             Storage::U32(b) => b.fill(value.extract()?),
             Storage::I16(b) => b.fill(value.extract()?),
             Storage::U16(b) => b.fill(value.extract()?),
@@ -1119,6 +1134,7 @@ fn copy(
         (Storage::F32(d), Storage::F32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I32(d), Storage::I32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I64(d), Storage::I64(s)) => transfer(d, s, dest_offset, src_offset, n),
+        (Storage::U64(d), Storage::U64(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U32(d), Storage::U32(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::I16(d), Storage::I16(s)) => transfer(d, s, dest_offset, src_offset, n),
         (Storage::U16(d), Storage::U16(s)) => transfer(d, s, dest_offset, src_offset, n),
@@ -1414,6 +1430,8 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
     m.add_class::<spatial::HashGrid>()?;
+    m.add_class::<spatial::NeighbourGrid>()?;
+    m.add_function(wrap_pyfunction!(spatial::mesh_positions, m)?)?;
     m.add_class::<spatial::Mesh>()?;
     context::register(m)?;
     utils::register(m)?;

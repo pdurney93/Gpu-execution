@@ -9,6 +9,7 @@ pub trait Record: Element + cubecl::prelude::Numeric {}
 pub trait Record: Element {}
 impl Record for i32 {}
 impl Record for i64 {}
+impl Record for u64 {}
 impl Record for u32 {}
 impl Record for f64 {}
 impl Record for f32 {}

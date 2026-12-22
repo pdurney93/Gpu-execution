@@ -16,6 +16,7 @@ pub struct Accelerator {
     pub driver: Option<String>,
     pub supports_f64: bool,
     pub supports_i64: bool,
+    pub supports_u64: bool,
     pub supports_u16: bool,
     pub supports_i16: bool,
     pub supports_u8: bool,
@@ -33,6 +34,7 @@ impl Accelerator {
         Ok(device)
     }
     pub(crate) fn open_compute(target: Target) -> Result<Self> {
+        crate::Device::check_target(target)?;
         let device = match target {
             Target::Cpu => return Err("use the host device for cpu".into()),
             Target::Cuda if !cfg!(feature = "cuda") => {
@@ -119,6 +121,7 @@ impl Accelerator {
         selected.storage_bindings = limits.max_storage_buffers_per_shader_stage as usize;
         selected.supports_f64 &= adapter.shader_float64;
         selected.supports_i64 &= adapter.shader_int64;
+        selected.supports_u64 &= adapter.shader_int64;
         let mut actual = adapter.clone();
         actual.limits.max_invocations = limits.max_compute_invocations_per_workgroup;
         actual.limits.workgroup_size = [
@@ -142,6 +145,9 @@ impl Accelerator {
         let integer = client.features().type_usage(ElemType::Int(IntKind::I64));
         let supports_i64 =
             integer.contains(TypeUsage::Arithmetic) && integer.contains(TypeUsage::Buffer);
+        let unsigned = client.features().type_usage(ElemType::UInt(UIntKind::U64));
+        let supports_u64 =
+            unsigned.contains(TypeUsage::Arithmetic) && unsigned.contains(TypeUsage::Buffer);
         let short = client.features().type_usage(ElemType::UInt(UIntKind::U16));
         let supports_u16 =
             short.contains(TypeUsage::Arithmetic) && short.contains(TypeUsage::Buffer);
@@ -168,6 +174,7 @@ impl Accelerator {
             driver,
             supports_f64,
             supports_i64,
+            supports_u64,
             supports_u16,
             supports_i16,
             supports_u8,

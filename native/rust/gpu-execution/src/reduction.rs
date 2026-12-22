@@ -79,6 +79,7 @@ macro_rules! impl_reduce {
 impl_reduce!(f64,blocks_f64,false,+=);
 impl_reduce!(f32,blocks_f32,false,+=);
 impl_reduce!(i64,blocks_i64,true,|=);
+impl_reduce!(u64,blocks_u64,true,|=);
 impl_reduce!(i32,blocks_i32,true,|=);
 impl_reduce!(u32,blocks_u32,true,|=);
 
@@ -92,6 +93,7 @@ impl<T: Reducible> Buffer<T> {
     /// Combine with one existing accumulator in a device-resident array.
     /// All other entries retain their prior values.
     pub fn reduce_at(&self, out: &mut Buffer<T>, slot: usize, op: Reduce) -> Result<()> {
+        crate::Device::check_target(self.device().target())?;
         if slot >= out.len() {
             return Err("accumulator index out of bounds".into());
         }

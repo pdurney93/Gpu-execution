@@ -75,6 +75,7 @@ impl Buffer<i32> {
         signed: bool,
     ) -> Result<Arc<GroupedRows>> {
         let d = self.device();
+        crate::Device::check_target(d.target())?;
         if n >= i32::MAX as usize || groups >= i32::MAX as usize {
             return Err("scatter dimensions exceed int32".into());
         }

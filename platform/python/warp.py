@@ -92,20 +92,24 @@ def _compile():
         raise ImportError("GPU_EXECUTION_GPU_ONLY must be 0 or 1")
     device = os.environ.get("GPU_EXECUTION_DEVICE", "cpu")
     if mode == "1" and device in ("cpu", "vulkan-software"):
-        raise ImportError("GPU-only mode requires GPU_EXECUTION_DEVICE=vulkan:N or arc")
-    binary = shutil.which(os.environ.get("GPU_EXECUTION_IMPORTER", "warp-import"))
-    if not binary:
-        raise ImportError("Build warp-import and set GPU_EXECUTION_IMPORTER to its executable")
-    importer = Path(binary).resolve(strict=True)
-    paths = _roots()
+        raise ImportError("GPU-only mode requires a physical GPU_EXECUTION_DEVICE (cuda, rocm, vulkan:N or arc)")
     if device == "cpu":
         options = ["cpu"]
+    elif device in ("cuda", "cuda:0"):
+        options = ["cuda"]
+    elif device == "rocm":
+        options = ["rocm"]
     elif device in ("arc", "vulkan-software") or (
         device.startswith("vulkan:") and device[7:].isascii() and device[7:].isdigit()
     ):
         options = ["vulkan"]
     else:
-        raise ImportError(f"Unsupported GPU_EXECUTION_DEVICE {device!r}, expected cpu, vulkan:N, arc or vulkan-software")
+        raise ImportError(f"Unsupported GPU_EXECUTION_DEVICE {device!r}, expected cpu, cuda, cuda:0, rocm, vulkan:N, arc or vulkan-software")
+    binary = shutil.which(os.environ.get("GPU_EXECUTION_IMPORTER", "warp-import"))
+    if not binary:
+        raise ImportError("Build warp-import and set GPU_EXECUTION_IMPORTER to its executable")
+    importer = Path(binary).resolve(strict=True)
+    paths = _roots()
     profile = os.environ.get("GPU_EXECUTION_PROFILE", "debug")
     if profile == "release":
         options.append("--release")

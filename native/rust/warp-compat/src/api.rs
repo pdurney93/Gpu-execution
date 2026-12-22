@@ -187,7 +187,7 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
                 }
             }
             for label in [
-                "float32", "float64", "int32", "int64", "uint8", "uint16", "int16", "uint32",
+                "float32", "float64", "int32", "int64", "uint64", "uint8", "uint16", "int16", "uint32",
                 "bool",
             ] {
                 if kind.is(&warp.getattr(label)?) {
@@ -672,6 +672,14 @@ fn get_devices() -> PyResult<Vec<DeviceInfo>> {
                 alias: adapter.selector,
             });
         }
+    }
+    #[cfg(feature = "cuda")]
+    if is_cuda_available() {
+        devices.push(DeviceInfo { alias: "cuda:0".into() });
+    }
+    #[cfg(feature = "rocm")]
+    if open("rocm").is_ok() {
+        devices.push(DeviceInfo { alias: "rocm".into() });
     }
     Ok(devices)
 }

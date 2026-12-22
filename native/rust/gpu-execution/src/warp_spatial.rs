@@ -28,11 +28,13 @@ mod native {
         pub fn id(&self) -> u64 { self.0 }
 
         pub fn grid(dims: [i32; 3], points: &[f32], width: f32) -> crate::Result<Self> {
+            crate::Device::check_target(crate::Target::Cpu)?;
             let n = triples(points.len())?;
             // Both inputs are copied synchronously. Each position has three components.
             Self::owned(unsafe { gx_grid(dims.as_ptr(), points.as_ptr(), n, width) })
         }
         pub fn mesh(points: &[f32], indices: &[i32]) -> crate::Result<Self> {
+            crate::Device::check_target(crate::Target::Cpu)?;
             let n = triples(points.len())?;
             let faces = triples(indices.len())?;
             Self::owned(unsafe { gx_mesh(points.as_ptr(), n, indices.as_ptr(), faces) })

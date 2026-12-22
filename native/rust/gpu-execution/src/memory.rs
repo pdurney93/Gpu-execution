@@ -300,6 +300,7 @@ impl<T: Element> Drop for Buffer<T> {
 
 impl<T: Element> Buffer<T> {
     pub fn fill(&mut self, value: T) -> Result<()> {
+        Device::check_target(self.owner.target())?;
         if self.is_empty() {
             return Ok(());
         }
@@ -352,6 +353,7 @@ impl<T: Element> Buffer<T> {
         const {
             assert!(size_of::<T>() == size_of::<U>() && align_of::<T>() == align_of::<U>());
         }
+        Device::check_target(self.owner.target())?;
         if !Arc::ptr_eq(&self.owner.0, &src.owner.0) {
             return Err("different device sessions".into());
         }
@@ -519,6 +521,7 @@ mod accelerated {
     device_ops!(f64, fill_f64, copy_f64);
     device_ops!(f32, fill_f32, copy_f32);
     device_ops!(i64, fill_i64, copy_i64);
+    device_ops!(u64, fill_u64, copy_u64);
     device_ops!(i32, fill_i32, copy_i32);
     device_ops!(u32, fill_u32, copy_u32);
     device_ops!(i16, fill_i16, copy_i16);

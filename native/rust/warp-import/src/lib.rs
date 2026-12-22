@@ -56,7 +56,7 @@ pub type Result<T> = std::result::Result<T, String>;
 pub fn build_backend(device: &str) -> Result<&'static str> {
     match device {
         "cpu" => Ok("cpu"),
-        "cuda" => Ok("cuda"),
+        "cuda" | "cuda:0" => Ok("cuda"),
         "rocm" => Ok("rocm"),
         "arc" | "vulkan" | "vulkan-software" => Ok("vulkan"),
         other => {
@@ -580,7 +580,7 @@ fn dtype(expr: &Expr, alias: Option<Ty>, aliases: &Aliases) -> Result<Ty> {
         (Some("int16"),_)=>Ok("i16"),
         (Some("uint16"),_)=>Ok("u16"),
         (Some("uint8"), _) => Ok("u8"),
-        _ => Err("use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint8, wp.uint16, wp.int16 or wp.uint32".into()),
+        _ => Err("use explicit wp.float64, wp.float32, wp.int32, wp.int64, wp.uint64, wp.uint8, wp.uint16, wp.int16 or wp.uint32".into()),
     }
 }
 
