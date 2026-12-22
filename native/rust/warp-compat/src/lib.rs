@@ -1462,6 +1462,7 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<spatial::NeighbourGrid>()?;
     m.add_function(wrap_pyfunction!(spatial::mesh_positions, m)?)?;
     m.add_class::<spatial::Mesh>()?;
+    m.add_class::<spatial::Volume>()?;
     context::register(m)?;
     utils::register(m)?;
     trace::register(m)?;

@@ -88,6 +88,13 @@ impl Builder {
                 a.ty, a.width, x.shape
             ));
         }
+        if a.ty == "i32" && a.rank == 1 && a.width == 1 {
+            self.constant_stores.entry(a.slot)
+                .and_modify(|value| {
+                    if *value != x.known { *value = None; }
+                })
+                .or_insert(x.known);
+        }
         let spec = &mut self.storage[a.slot as usize];
         if spec.access == Access::AtomicI32 {
             if a.ty != "i32"

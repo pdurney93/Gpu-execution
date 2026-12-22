@@ -144,3 +144,78 @@ pub(super) fn mesh_positions(
     }
     Ok(result)
 }
+
+/// Single-grid NanoVDB float volumes, uncompressed or ZIP compressed.
+#[pyclass(unsendable, module = "warp")]
+pub(super) struct Volume {
+    resource: Resource,
+}
+
+fn decode_volume(py: Python<'_>, data: &[u8]) -> PyResult<Vec<u8>> {
+    let invalid = || value_error("invalid or unsupported NanoVDB float grid");
+    let word = |i: usize| -> PyResult<u32> {
+        Ok(u32::from_le_bytes(data.get(i..i+4).ok_or_else(invalid)?.try_into().unwrap()))
+    };
+    if !matches!(data.get(..8), Some(b"NanoVDB0" | b"NanoVDB2"))
+        || word(8)? >> 21 != 32 || word(12)? & 65535 != 1
+        || word(20)? != 0 || word(28)? != 0 {
+        return Err(invalid());
+    }
+    let size = word(16)? as usize;
+    let offset = 192usize.checked_add(word(152)? as usize).ok_or_else(invalid)?;
+    let payload = data.get(offset..).ok_or_else(invalid)?;
+    if size > (1<<28) || payload.len() != word(24)? as usize {
+        return Err(invalid());
+    }
+    let mut output = Vec::new();
+    match word(12)? >> 16 {
+        0 => output.extend_from_slice(payload),
+        1 => {
+            let zlib = py.import("zlib")?;
+            let mut rest = payload;
+            while !rest.is_empty() {
+                let length = u64::from_le_bytes(rest.get(..8).ok_or_else(invalid)?.try_into().unwrap());
+                let len = usize::try_from(length).map_err(|_| invalid())?;
+                rest = &rest[8..];
+                let chunk = rest.get(..len).ok_or_else(invalid)?;
+                let stream = zlib.call_method0("decompressobj")?;
+                let bytes = stream.call_method1("decompress", (pyo3::types::PyBytes::new(py, chunk), size-output.len()+1))?;
+                if !stream.getattr("eof")?.is_truthy()? || stream.getattr("unused_data")?.is_truthy()? {
+                    return Err(invalid());
+                }
+                output.extend_from_slice(bytes.cast::<pyo3::types::PyBytes>()?.as_bytes());
+                if output.len() > size { return Err(invalid()); }
+                rest = &rest[len..];
+            }
+        }
+        _ => return Err(invalid()),
+    }
+    if output.len() != size { return Err(invalid()); }
+    Ok(output)
+}
+
+#[pymethods]
+impl Volume {
+    #[classattr]
+    const LINEAR: i32 = 1;
+    #[classattr]
+    const CLOSEST: i32 = 0;
+
+    #[staticmethod]
+    #[pyo3(signature=(file_or_buffer, device=None))]
+    fn load_from_nvdb(file_or_buffer: &Bound<'_, PyAny>, device: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        if device_name(device)? != "cpu" {
+            return Err(unsupported("device NanoVDB sampling is unavailable"));
+        }
+        check_device("cpu")?;
+        let data = if file_or_buffer.hasattr("read")? {
+            file_or_buffer.call_method0("read")?
+        } else { file_or_buffer.clone() };
+        let bytes = data.cast::<pyo3::types::PyBytes>()?;
+        let grid = decode_volume(data.py(), bytes.as_bytes())?;
+        Ok(Self { resource: Resource::volume(&grid).map_err(value_error)? })
+    }
+
+    #[getter]
+    fn id(&self) -> u64 { self.resource.id() }
+}

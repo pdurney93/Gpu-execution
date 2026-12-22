@@ -189,6 +189,12 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         row.set_item("device", &trace.target)?;
         row.set_item("adapter", device.adapter())?;
         row.set_item("driver", driver)?;
+        #[cfg(feature = "vulkan")]
+        if let Some(adapter) = device.vulkan_adapter() {
+            row.set_item("vendor_id", adapter.vendor_id)?;
+            row.set_item("device_id", adapter.device_id)?;
+            row.set_item("pci_bus_id", &adapter.pci_bus_id)?;
+        }
         row.set_item("software", device.target() == Target::VulkanSoftware)?;
         if cfg!(cpu_reference_sums) {
             row.set_item("cpu_reference_sums", true)?;

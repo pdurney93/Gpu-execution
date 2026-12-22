@@ -90,7 +90,9 @@ def compare(root, name, writes, dim):
 
 
 def execute(args):
-    files, kernels = warp_core.reference(args.core)
+    _, kernels = warp_core.reference(args.core)
+    if args.device == 'cuda':
+        args.device = 'cuda:0'
     fixtures = {(f'example_{family}.py', name)
                 for family, group in isolated.cases(9).items() for name in group}
     if fixtures != {(file, name) for file, _, name in kernels}:
@@ -106,7 +108,9 @@ def execute(args):
         dest = args.output/str(n)
         dest.mkdir()
         script = HERE/'isolated.py'
-        subprocess.run([args.reference, '-I', script, args.core, dest, 'reference', 'cpu', str(n)], check=True)
+        with (dest/'reference.log').open('w') as log:
+            subprocess.run([args.reference, '-I', script, args.core, dest, 'reference', 'cpu', str(n)],
+                           check=True, stdout=log)
         family = args.core/'example_fdtd_3d.py'
         if n:
             env['WARP_GLOBALS'] = json.dumps({str(family): {k: repr(v) for k, v in isolated.coefficients(n).items()}})
@@ -114,13 +118,15 @@ def execute(args):
                         '--importer', args.importer], env=env, check=True)
         sources = [args.core/f'example_{f}.py' for f in isolated.cases(n) if (f == 'fdtd_3d') == bool(n)]
         env['GPU_EXECUTION_SOURCES'] = os.pathsep.join(map(str, sources))
-        subprocess.run([sys.executable, '-B', script, args.core, dest, 'candidate', args.device, str(n)],
-                       env=env, check=True)
+        with (dest/'candidate.log').open('w') as log:
+            subprocess.run([sys.executable, '-B', script, args.core, dest, 'candidate', args.device, str(n)],
+                           env=env, check=True, stdout=log)
 
 
 
 def summarize(args):
     reports = {}
+    identity = None
     for n in (0, 9, 13, 17):
         dest = args.output/str(n)
         raw = dest/'inventory.json'
@@ -143,8 +149,30 @@ def summarize(args):
             try:
                 trace, = candidate['trace']
                 warp_core.verify_launch(row, trace, reports[n]['engine_commit'], args.device, candidate['stats'])
+                adapter = candidate['adapter']
+                if (trace['adapter'] != adapter['name'] or trace['software'] != adapter['software']
+                    or adapter['gpu_only'] != (args.device not in ('cpu','vulkan-software'))):
+                    raise ValueError("adapter or GPU-only enforcement mismatch")
+                current = (trace['engine_commit'], trace['backend'], trace['driver'], adapter)
+                if identity is not None and identity != current:
+                    raise ValueError("mixed adapters, drivers or engine versions")
+                identity = current
+                if ref['dim'] != candidate['dim'] or ref['writes'] != candidate['writes']:
+                    raise ValueError("incompatible replay")
+                if name == 'process_queue':
+                    logs = {}
+                    for side in ('reference', 'candidate'):
+                        logs[side] = [line for line in (dest/(side+'.log')).read_text().splitlines()
+                                      if line.startswith(('Processed item:', 'Failed to enqueue item:'))]
+                    row['diagnostics'] = logs
+                    if not logs['reference'] or logs['candidate'] != logs['reference']:
+                        raise ValueError("queue diagnostics differ")
                 fields = compare(dest/Path(file).stem/name, name, ref['writes'], ref['dim'])
                 row['fields'] = fields
+                row['cpu_compiled' if trace['backend']=='cpu' else 'gpu_host_compiled'] = True
+                row['execution_path'] = trace['execution_path']
+                row['adapter'] = trace['adapter']
+                row['dispatches'] = candidate['stats']['dispatches']
                 row['result'] = 'passed' if not any(f['outside'] for f in fields.values()) else 'failed'
             except Exception as exc:
                 row['result'] = 'error'
@@ -161,7 +189,7 @@ def summarize(args):
     report['translations'] = dict(warp_core.collections.Counter(r['translation_path'] for r in report['kernels']))
     (args.output/'matrix.json').write_text(json.dumps(report, indent=2, allow_nan=False))
     keys = ['file','line','name','source_sha256','translation_id','translation_path','cpu_compiled',
-            'vulkan_type_checked','result','diagnostic']
+            'gpu_host_compiled','execution_path','dispatches','adapter','result','diagnostic']
     with (args.output/'matrix.csv').open('w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=keys, extrasaction='ignore')
         writer.writeheader()

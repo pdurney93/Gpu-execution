@@ -214,6 +214,7 @@ struct Builder {
     storage: Vec<Storage>,
     loaded: HashSet<u32>,
     atomic_mutable: HashSet<u32>,
+    constant_stores: HashMap<u32, Option<i32>>,
     // Read-only control slots may share allocation with a counter.
     // A dynamic slot rules out this disjointness proof.
     read_slots: BTreeMap<u32, HashSet<Option<i32>>>,
@@ -864,6 +865,15 @@ fn lower<'a>(
     }
     b.emit(Code::END, 0, 0, 0);
     b.link_returns(scope.routines)?;
+    // Concurrent stores of one identical integer literal are idempotent.
+    // Use the transactional atomic bank only if no worker can read this
+    // binding and every store has the same statically known value.
+    for (&slot, value) in &b.constant_stores {
+        let spec = &mut b.storage[slot as usize];
+        if value.is_some() && spec.access == Access::Update && !b.loaded.contains(&slot) {
+            spec.access = Access::AtomicI32;
+        }
+    }
     b.prune(&mut args)?;
     let grid_stride = matches!(f.body.last(),Some(Stmt::For(stmt)) if
         matches!(&*stmt.iter,Expr::Call(call) if ident(&call.func)==Some("range") && call.args.len()==3));

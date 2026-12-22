@@ -10,6 +10,7 @@ mod native {
     unsafe extern "C" {
         fn gx_grid(dims: *const i32, points: *const f32, n: i32, width: f32) -> u64;
         fn gx_mesh(points: *const f32, n: i32, indices: *const i32, faces: i32) -> u64;
+        fn gx_volume(data: *const u8, length: usize) -> u64;
         fn gx_release(id: u64);
         fn gx_enter() -> bool;
         fn gx_leave();
@@ -32,6 +33,11 @@ mod native {
             let n = triples(points.len())?;
             // Both inputs are copied synchronously. Each position has three components.
             Self::owned(unsafe { gx_grid(dims.as_ptr(), points.as_ptr(), n, width) })
+        }
+        pub fn volume(bytes: &[u8]) -> crate::Result<Self> {
+            crate::Device::check_target(crate::Target::Cpu)?;
+            // The registry copies exactly length bytes before returning.
+            Self::owned(unsafe { gx_volume(bytes.as_ptr(), bytes.len()) })
         }
         pub fn mesh(points: &[f32], indices: &[i32]) -> crate::Result<Self> {
             crate::Device::check_target(crate::Target::Cpu)?;
@@ -86,6 +92,8 @@ pub(crate) fn spatial(inst: u32, a: usize, b: usize, regs: &mut [f64], target: u
         op::MESH_QUERY_RAY => (5, regs[first], first + 1, 7, 9),
         op::MESH_AABB_QUERY_NEW => (6, regs[first], first + 1, 6, 1),
         op::MESH_AABB_QUERY_NEXT => (7, regs[a + 1], 0, 0, 1),
+        op::VOLUME_WORLD_TO_INDEX => (9, regs[first], first + 1, 3, 3),
+        op::VOLUME_SAMPLE_GRAD_F => (10, regs[first], first + 1, 4, 4),
         op::INTERSECT_TRI_TRI => (8, 0.0, first, 18, 1),
         _ => return 7,
     };

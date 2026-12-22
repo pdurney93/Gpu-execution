@@ -275,7 +275,10 @@ pub(super) fn render(
     // independently. Long workers of any rank still require a verified
     // structured loop with no grid-stride or packet suspension.
     let large = ops.len() > QUANTUM as usize;
-    if ops.len() > 5 * QUANTUM as usize
+    // The row compiler does not implement spatial cursors or the diagnostic
+    // journal. Packed spatial outputs are lane descriptors, not scalar IDs.
+    if ops.iter().any(|i| i[0] == PRINT_I32 || (MESH_EVAL_POSITION..=MESH_AABB_QUERY_NEXT).contains(&i[0]))
+        || ops.len() > 5 * QUANTUM as usize
         || registers > 192
         || args.len() + hidden != storage.len()
         || ops.last()?[0] != END

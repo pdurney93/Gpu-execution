@@ -120,6 +120,11 @@ def run(core, dest, side, device, n):
     elif not hasattr(wp, 'start_kernel_trace'):
         raise RuntimeError('expected standalone candidate')
     wp.init()
+    if not ref:
+        info = wp.get_device(device)
+        adapter = dict(name=info.name, software=info.is_software, fp64=info.supports_fp64,
+                       int64=info.supports_int64, uint64=info.supports_uint64,
+                       gpu_only=os.environ.get('GPU_EXECUTION_GPU_ONLY') == '1')
     if ref:
         import warp.tests.unittest_utils
     # Imports used solely by the examples' host applications. No replacement
@@ -222,6 +227,20 @@ def run(core, dest, side, device, n):
                 wp.synchronize()
                 trace = [] if ref else wp.stop_kernel_trace()
                 tracing = False
+                if not ref and n and name == 'update_h':
+                    # A changed Python global must invalidate the compiled contract.
+                    original = module.DT
+                    try:
+                        module.DT *= 2
+                        try:
+                            wp.launch(kernel, dim=dim, inputs=args, device=device)
+                        except ValueError as exc:
+                            if 'global DT changed' not in str(exc):
+                                raise
+                        else:
+                            raise RuntimeError('stale specialization accepted')
+                    finally:
+                        module.DT = original
                 for j, param in enumerate(params):
                     if isinstance(param, str):
                         if param in ('grid', 'mesh', 'volume'):
@@ -232,7 +251,7 @@ def run(core, dest, side, device, n):
                 after = {} if ref else wp.device_stats(device)
                 stats = {k: after[k]-before[k] for k in before if k != 'peak_bytes'}
                 results[key] = dict(trace=trace, writes=writes, dim=dim, device=device,
-                                    stats=stats, process_peak_bytes=after.get('peak_bytes'))
+                                    stats=stats, adapter=None if ref else adapter, process_peak_bytes=after.get('peak_bytes'))
             except Exception:
                 results[key] = dict(error=traceback.format_exc())
                 if tracing:

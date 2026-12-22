@@ -164,6 +164,11 @@ impl Device {
     pub fn same_session(&self, other: &Device) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
+    #[cfg(feature = "vulkan")]
+    pub fn vulkan_adapter(&self) -> Option<&VulkanAdapter> {
+        self.accelerator()?.adapter.as_ref()
+    }
+
     pub fn adapter(&self) -> &str {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if let Some(a) = self.accelerator() {

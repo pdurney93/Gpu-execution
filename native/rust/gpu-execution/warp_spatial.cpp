@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 // Thin CPU ABI around the Apache-2.0 Warp native geometry operations.
+#define PNANOVDB_BUF_BOUNDS_CHECK
 #include "builtin.h"
 
 #include <cstdint>
@@ -121,6 +122,10 @@ static int warp_intersect_tri_tri(const float* a, const float* b) {
 
 namespace {
 struct Resource {
+    std::vector<uint64_t> volume;
+    pnanovdb_buf_t buffer() {
+        return pnanovdb_make_buf(reinterpret_cast<uint32_t*>(volume.data()), volume.size()*2);
+    }
     wp::HashGrid grid{};
     wp::Mesh mesh{};
     std::vector<int> ids, starts, ends, cells, indices;
@@ -179,6 +184,41 @@ bool valid_cell(float x) {
     return std::isfinite(x) && x > -1048576.f && x < 1073741824.f;
 }
 }
+// Use bounded PNanoVDB reads even at the final value address. The default
+// accessor dereferences a raw pointer and assumes a trusted grid.
+struct FloatGrid {
+    using ValueType = float;
+    pnanovdb_buf_t buf;
+    bool valid = true;
+    bool is_valid() const { return valid; }
+    void init_cache() {}
+    float read_single(pnanovdb_coord_t coord) {
+        auto address = pnanovdb_root_get_value_address(PNANOVDB_GRID_TYPE_FLOAT, buf,
+            wp::volume::get_root(buf), &coord);
+        if (address.byte_offset / 4 >= buf.size_in_words) valid = false;
+        return pnanovdb_read_float(buf, address);
+    }
+    float read_cache(pnanovdb_coord_t coord) { return read_single(coord); }
+};
+
+extern "C" uint64_t gx_volume(const uint8_t* data, size_t length) noexcept try {
+    if (length < 832 || length % 32 || length > (1u << 28)) return 0;
+    auto r = std::make_shared<Resource>();
+    r->volume.resize(length/8);
+    memcpy(r->volume.data(), data, length);
+    auto buf = r->buffer();
+    auto root = wp::volume::get_root(buf);
+    if ((r->volume[0] != 0x304244566f6e614eULL && r->volume[0] != 0x314244566f6e614eULL)
+        || wp::volume::get_grid_type(buf) != PNANOVDB_GRID_TYPE_FLOAT
+        || pnanovdb_grid_get_grid_size(buf, wp::volume::get_grid(buf)) != length
+        || root.address.byte_offset > length-64
+        || pnanovdb_root_get_tile_count(buf, root) > (length-root.address.byte_offset-64)/32)
+        return 0;
+    auto id = token();
+    if (id) resources.emplace(id, std::move(r));
+    return id;
+} catch (...) { return 0; }
+
 extern "C" uint64_t gx_grid(const int* dims, const float* points, int n, float width) noexcept try {
     if (!(width > 0) || !std::isfinite(width) || !std::isfinite(1.f/width) || n < 0) return 0;
     int count = 1;
@@ -267,7 +307,26 @@ extern "C" int gx_query(int op, uint64_t id, const float* p, double* out) noexce
     auto it = resources.find(id);
     if (it == resources.end()) return 8;
     auto r = it->second;
-    if (r->is_grid != (op == 1 || op == 2)) return 8;
+    if (op == 9 || op == 10) {
+        if (r->volume.empty()) return 8;
+        for (int i=0; i<3; ++i)
+            if (!std::isfinite(p[i]) || std::abs(p[i]) >= 2147483648.f) return 8;
+        auto buf = r->buffer();
+        if (op == 9) {
+            pnanovdb_vec3_t world{p[0], p[1], p[2]};
+            auto q = pnanovdb_grid_world_to_indexf(buf, wp::volume::get_grid(buf), &world);
+            out[0]=q.x; out[1]=q.y; out[2]=q.z;
+        } else {
+            if (p[3] != 0 && p[3] != 1) return 8;
+            FloatGrid accessor{buf};
+            wp::vec3 grad;
+            out[0] = wp::volume::volume_sample_grad(accessor, wp::vec3(p[0],p[1],p[2]), int(p[3]), grad);
+            if (!accessor.valid) return 8;
+            for (int i=0; i<3; ++i) out[i+1]=grad[i];
+        }
+        return 0;
+    }
+    if (!r->volume.empty() || r->is_grid != (op == 1 || op == 2)) return 8;
     auto grid = reinterpret_cast<uint64_t>(&r->grid);
     auto mesh = reinterpret_cast<uint64_t>(&r->mesh);
     if (op == 1) {
