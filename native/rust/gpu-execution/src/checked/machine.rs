@@ -730,6 +730,98 @@ pub(super) mod gpu {
                     regs[scratch + 8usize * count] = end as f64;
                     error = 0i32;
                 }
+            } else if kind == 2.0f64 && inst == op::MESH_QUERY_RAY {
+                // Dominant-axis shear and shared edge tests as in Warp
+                // intersect_ray_tri_woop. Keep the winning hit in locals
+                // because result registers can alias the input tuple.
+                let origin = first + count;
+                let dir = origin + 3usize * count;
+                let mut best = regs[dir + 3usize * count] as f32;
+                let mut z = 0usize;
+                for axis in 1..3usize {
+                    if regs[dir + axis * count].abs() > regs[dir + z * count].abs() {
+                        z = axis;
+                    }
+                }
+                let dz = regs[dir + z * count] as f32;
+                let mut x = (z + 1usize) % 3usize;
+                let mut y = (z + 2usize) % 3usize;
+                if dz < 0.0f32 {
+                    x = (z + 2usize) % 3usize;
+                    y = (z + 1usize) % 3usize;
+                }
+                let sx = regs[dir + x * count] as f32 / dz;
+                let sy = regs[dir + y * count] as f32 / dz;
+                let sz = 1.0f32 / dz;
+                let ox = regs[origin + x * count] as f32;
+                let oy = regs[origin + y * count] as f32;
+                let oz = regs[origin + z * count] as f32;
+                let mut det = 0.0f32;
+                let mut hit = 0usize;
+                let mut u = 0.0f32;
+                let mut v = 0.0f32;
+                let points = data + 3usize * n;
+                for face in 0..n {
+                    let tri = data + 3usize * face;
+                    let p = points + 3usize * (input[tri] as usize);
+                    let q = points + 3usize * (input[tri + 1usize] as usize);
+                    let r = points + 3usize * (input[tri + 2usize] as usize);
+                    let az = input[p + z] as f32 - oz;
+                    let bz = input[q + z] as f32 - oz;
+                    let cz = input[r + z] as f32 - oz;
+                    let ax = (input[p + x] as f32 - ox - sx * az) as f64;
+                    let ay = (input[p + y] as f32 - oy - sy * az) as f64;
+                    let bx = (input[q + x] as f32 - ox - sx * bz) as f64;
+                    let by = (input[q + y] as f32 - oy - sy * bz) as f64;
+                    let cx = (input[r + x] as f32 - ox - sx * cz) as f64;
+                    let cy = (input[r + y] as f32 - oy - sy * cz) as f64;
+                    let h = (cx * by - cy * bx) as f32;
+                    let i = (ax * cy - ay * cx) as f32;
+                    let j = (bx * ay - by * ax) as f32;
+                    let d = h + i + j;
+                    if d != 0.0f32 && (h.min(i).min(j) >= 0.0f32 || h.max(i).max(j) <= 0.0f32) {
+                        let t = (h * (sz * az) + i * (sz * bz) + j * (sz * cz)) / d;
+                        if t >= 0.0f32 && t < best {
+                            best = t;
+                            det = d;
+                            hit = face;
+                            u = h / d;
+                            v = i / d;
+                        }
+                    }
+                }
+                for k in 0..9usize {
+                    regs[target + k * count] = 0.0f64;
+                }
+                if det != 0.0f32 {
+                    regs[target] = 1.0f64;
+                    regs[target + count] = det as f64;
+                    regs[target + 2usize * count] = hit as f64;
+                    regs[target + 3usize * count] = best as f64;
+                    regs[target + 4usize * count] = u as f64;
+                    regs[target + 5usize * count] = v as f64;
+                    let tri = data + 3usize * hit;
+                    let p = points + 3usize * (input[tri] as usize);
+                    let q = points + 3usize * (input[tri + 1usize] as usize);
+                    let r = points + 3usize * (input[tri + 2usize] as usize);
+                    let mut norm = 0.0f32;
+                    #[unroll]
+                    for k in 0..3usize {
+                        let j = (k + 1usize) % 3usize;
+                        let l = (k + 2usize) % 3usize;
+                        let c = ((input[q+j]-input[p+j]) * (input[r+l]-input[p+l])
+                            - (input[q+l]-input[p+l]) * (input[r+j]-input[p+j])) as f32;
+                        norm += c * c;
+                        regs[target + (6usize + k) * count] = c as f64;
+                    }
+                    if norm > 0.0f32 {
+                        for k in 6..9usize {
+                            let idx = target + k * count;
+                            regs[idx] = regs[idx] / norm.sqrt() as f64;
+                        }
+                    }
+                }
+                error = 0i32;
             } else if kind == 2.0f64 && inst == op::MESH_EVAL_POSITION {
                 let face = regs[first + count];
                 if face >= 0.0f64 && face == face.floor() && face < n as f64 {

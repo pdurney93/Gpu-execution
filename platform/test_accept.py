@@ -25,8 +25,8 @@ class Acceptance(unittest.TestCase):
         self.assertEqual(metrics(data, bad)['outside'], 2)
 
     def test_launch_identity(self):
-        row = dict(file='a.py', name='f', translation_id='id')
-        trace = dict(schema=3, engine_commit='a'*40, source_commit=SOURCE_COMMIT,
+        row = dict(specializations={'fixed': {'precision':'fp32'}}, translation_path='standard_parallel', file='a.py', name='f', translation_id='id')
+        trace = dict(precision='fp32', execution_mode='standard', schema=3, engine_commit='a'*40, source_commit=SOURCE_COMMIT,
                      device='vulkan:1', backend='vulkan', software=False, outcome='completed',
                      module='core.a', name='f', translation_id='id', skipped_launches=0,
                      launches=1, specialization='fixed', completed=True, adapter='board',
@@ -37,7 +37,7 @@ class Acceptance(unittest.TestCase):
 
         validate()
         for key, value in dict(engine_commit='b'*40, source_commit='c'*40, device='vulkan:0',
-                               translation_id='other', software=True, completed=False, launches=0,
+                               translation_id='other', precision='fp64', execution_mode='ordered', software=True, completed=False, launches=0,
                                skipped_launches=1, backend='cpu', specialization='fp64',
                                execution_path='compiled_cpu', dispatches=0, outcome='skipped').items():
             with self.subTest(key=key), self.assertRaises(ValueError):

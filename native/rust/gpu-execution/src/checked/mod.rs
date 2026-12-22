@@ -209,7 +209,7 @@ fn dispatch_bounded(
         let mut cursors = 0;
         for inst in program.code.chunks_exact(execution_ir::WORDS) {
             if inst[0] == op::HASH_GRID_QUERY_NEW { cursors += 1; }
-            if (op::MESH_QUERY_POINT..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]) {
+            if inst[0] != op::MESH_QUERY_RAY && (op::MESH_QUERY_POINT..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]) {
                 return Err("unsupported device geometry operation".into());
             }
         }

@@ -142,7 +142,8 @@ def verify_launch(row, trace, engine, device, stats):
                     device=device, backend=backend, software=software, outcome='completed',
                     module='core.'+Path(row['file']).stem, name=row['name'],
                     translation_id=row['translation_id'], skipped_launches=0, launches=1,
-                    specialization='fixed')
+                    specialization='fixed', precision=row['specializations']['fixed']['precision'],
+                    execution_mode='checked_parallel' if row['translation_path']=='checked_parallel' else 'standard')
     if not row['translation_id'] or not trace.get('adapter') or trace.get('completed') is not True:
         raise ValueError("incomplete launch identity")
     for key, value in expected.items():
@@ -152,9 +153,12 @@ def verify_launch(row, trace, engine, device, stats):
         raise ValueError("unexpected fallback")
     path = trace['execution_path']
     if backend == 'cpu':
-        if not path.startswith(('compiled_cpu', 'checked_cpu')):
+        if path not in {'compiled_cpu', 'compiled_cpu_striped_dots', 'compiled_cpu_sparse',
+                        'compiled_cpu_stencil', 'compiled_cpu_rows', 'compiled_cpu_range',
+                        'checked_cpu_blocks', 'checked_cpu_interpreter'}:
             raise ValueError("expected CPU path")
-    elif (not path.startswith(('compiled_device', 'checked_device')) or
+    elif (path not in {'compiled_device', 'compiled_device_queue', 'compiled_device_structured',
+                       'compiled_device_stencil', 'checked_device_queue_interpreter', 'checked_device_interpreter'} or
           stats.get('dispatches', 0) <= 0 or not trace.get('driver')):
         raise ValueError("missing device dispatch evidence")
 

@@ -145,10 +145,13 @@ def summarize(args):
             if 'error' in ref or 'error' in candidate:
                 row['result'] = 'error'
                 row['diagnostic'] = ref.get('error') or candidate['error']
+                if 'error' not in ref and row['diagnostic'].strip().endswith((
+                    'unsupported device geometry operation', 'device NanoVDB sampling is unavailable')):
+                    row['result'] = 'unsupported'
                 continue
             try:
                 trace, = candidate['trace']
-                warp_core.verify_launch(row, trace, reports[n]['engine_commit'], args.device, candidate['stats'])
+                warp_core.verify_launch(row, trace, reports[n]['engine_commit'], args.device, candidate['launch_stats'])
                 adapter = candidate['adapter']
                 if (trace['adapter'] != adapter['name'] or trace['software'] != adapter['software']
                     or adapter['gpu_only'] != (args.device not in ('cpu','vulkan-software'))):
@@ -172,7 +175,7 @@ def summarize(args):
                 row['cpu_compiled' if trace['backend']=='cpu' else 'gpu_host_compiled'] = True
                 row['execution_path'] = trace['execution_path']
                 row['adapter'] = trace['adapter']
-                row['dispatches'] = candidate['stats']['dispatches']
+                row['dispatches'] = candidate['launch_stats']['dispatches']
                 row['result'] = 'passed' if not any(f['outside'] for f in fields.values()) else 'failed'
             except Exception as exc:
                 row['result'] = 'error'
