@@ -134,6 +134,12 @@ impl Catchment {
         let mut flux = vec![0.; n];
         let mut bottom = vec![0.; n];
         let thickness = soil.dz_m.iter().sum::<f64>();
+        let elevation: Vec<_> = (0..total)
+            .map(|i| {
+                let k = i / n;
+                self.bed_m[i % n] - soil.dz_m[..k].iter().sum::<f64>() - 0.5 * soil.dz_m[k]
+            })
+            .collect();
         for i in 0..n {
             let added = self.rain_m_s[i] * dt;
             rain[i] = added * self.grid.area();
@@ -157,6 +163,7 @@ impl Catchment {
         .advance(Some(device))?;
         let trial = Soil {
             widths: [&vec![dx; nx], &vec![dx; ny], &soil.dz_m],
+            elevation: Some(&elevation),
             theta_r: &vec![soil.theta_r; total],
             theta_s: &vec![soil.theta_s; total],
             alpha: &vec![soil.alpha_per_m; total],
