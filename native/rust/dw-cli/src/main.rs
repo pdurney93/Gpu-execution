@@ -69,6 +69,31 @@ struct Schedule {
     steps: Vec<Storage>,
 }
 
+#[derive(Default)]
+struct PeriodTotals {
+    duration: f64,
+    ghb_volume: f64,
+    inflow_volume: f64,
+    outflow_volume: f64,
+}
+
+impl PeriodTotals {
+    fn add(&mut self, days: f64, ghb_rate: f64, inflow: f64, outflow: f64) {
+        self.duration += days;
+        self.ghb_volume += ghb_rate * days;
+        self.inflow_volume += inflow * days;
+        self.outflow_volume += outflow * days;
+    }
+
+    fn means(&self) -> (f64, f64, f64) {
+        (
+            self.ghb_volume / self.duration,
+            self.inflow_volume / self.duration,
+            self.outflow_volume / self.duration,
+        )
+    }
+}
+
 fn scalar<T: npyz::Deserialize>(ar: &mut Archive, key: &str) -> Result<T> {
     read(ar, key, &[])?
         .pop()
@@ -467,10 +492,10 @@ fn main() -> Result<()> {
     let mut budget_ratio = 0_f64;
     let mut diagnostics = Vec::new();
     let mut band_solves = 0;
-    let mut ghb_sum = 0.;
+    let mut totals = PeriodTotals::default();
     let (mut cycles, mut outer, mut max_change, mut max_residual, mut rms) =
         (0, 0, 0_f64, 0_f64, 0_f64);
-    let (mut inflow, mut outflow, mut worst) = (0., 0., 0_f64);
+    let mut worst = 0_f64;
     let periods = schedule.as_ref().map_or(1, |s| s.rates.len());
     for p in 0..periods {
         let storage = schedule.as_ref().map(|s| {
@@ -494,15 +519,18 @@ fn main() -> Result<()> {
         outer += sol.outer_iterations;
         max_change = max_change.max(sol.max_change);
         let b = sol.balance;
+        totals.add(
+            storage.map_or(1., |s| s.dt),
+            b.ghb_rate,
+            b.inflow,
+            b.outflow,
+        );
         rms = rms.max(b.residual_rms);
         cell_residual = cell_residual.max(b.max_cell_residual);
         cell_ratio = cell_ratio.max(b.max_cell_ratio);
         component_ratio = component_ratio.max(b.max_component_ratio);
         budget_ratio = budget_ratio.max(b.budget_ratio);
         max_residual = max_residual.max(b.max_head_residual);
-        ghb_sum += b.ghb_rate;
-        inflow += b.inflow;
-        outflow += b.outflow;
         let discrepancy = imbalance(b.inflow, b.outflow);
         worst = worst.max(discrepancy.abs());
         if schedule.is_some() {
@@ -554,6 +582,7 @@ fn main() -> Result<()> {
     if let Some(file) = output {
         write_head(Path::new(&file), &shape, &head)?;
     }
+    let (mean_ghb_rate, mean_inflow, mean_outflow) = totals.means();
     println!(
         "{}",
         json!({
@@ -563,9 +592,9 @@ fn main() -> Result<()> {
             "solve_s":solve_s,"check_s":check_s,"write_s":t.elapsed().as_secs_f64(),"total_s":start.elapsed().as_secs_f64(),
             "outer_iterations":outer,"cycles":cycles,"band_solves":band_solves,
             "max_change":max_change,"max_head_error":error,
-            "ghb_cells":ghb_cells, "mean_ghb_rate":ghb_sum/periods as f64,
-            "mean_inflow":inflow/periods as f64,"mean_outflow":outflow/periods as f64,
-            "budget_discrepancy_pct":imbalance(inflow,outflow),"worst_abs_discrepancy_pct":worst,"max_residual_rms":rms,
+            "ghb_cells":ghb_cells, "mean_ghb_rate":mean_ghb_rate,
+            "mean_inflow":mean_inflow,"mean_outflow":mean_outflow,
+            "budget_discrepancy_pct":imbalance(totals.inflow_volume,totals.outflow_volume),"worst_abs_discrepancy_pct":worst,"max_residual_rms":rms,
             "flow_atol":controls.flow_atol,"flow_rtol":controls.flow_rtol,
             "max_cell_residual":cell_residual, "max_cell_ratio":cell_ratio,
             "max_component_ratio":component_ratio,"max_budget_ratio":budget_ratio,
@@ -621,5 +650,18 @@ mod tests {
             let mut incomplete = Archive::new(writer.finish().unwrap()).unwrap();
             assert!(load(&mut incomplete, CycleKind::V).is_err(), "{omitted}");
         }
+    }
+
+    #[test]
+    fn period_means_use_integrated_volumes() {
+        let mut totals = PeriodTotals::default();
+        totals.add(1., 0.01, 0.01, 0.);
+        totals.add(9., 0.00000552485, 0.00000552485, 0.);
+        let (ghb, inflow, outflow) = totals.means();
+        assert!((ghb - 0.001004972365).abs() < 1e-13);
+        assert!((inflow - 0.001004972365).abs() < 1e-13);
+        assert_eq!(outflow, 0.);
+        assert_eq!(totals.duration, 10.);
+        assert!((totals.inflow_volume - 0.01004972365).abs() < 1e-13);
     }
 }
