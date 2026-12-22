@@ -8,7 +8,7 @@ use dw_core::{
     Result,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
@@ -154,6 +154,27 @@ fn contact_mode(head: f64, bed: f64) -> ContactMode {
     }
 }
 
+/// Newton failures for which trying a different contact equation can be
+/// meaningful. Backend, sparse-solver, validation and corrupt-result errors
+/// deliberately do not belong to this classification. A singular Jacobian is
+/// considered separately below, and only with proof of a storage-bound crossing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContactRecovery {
+    LineSearchStalled,
+    IterationLimit,
+    SingularAtStorageCapacity,
+}
+
+fn contact_recovery(error: &str) -> Option<ContactRecovery> {
+    match error {
+        "Newton line search stalled" => Some(ContactRecovery::LineSearchStalled),
+        "Newton iteration limit reached before physical acceptance" => {
+            Some(ContactRecovery::IterationLimit)
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct Solution {
     pub head_m: Vec<f64>,
@@ -225,8 +246,34 @@ impl Aquifer {
             field(c.bed_m, n, "surface bed", f64::MIN)?;
             field(c.predictor_m3, n, "surface predictor", 0.)?;
         }
+        // Apply a stricter physical closure during Newton than the independent
+        // volume ledger requires. The absolute part includes only the resolved
+        // roundoff floor of the largest face flux; it is not a physical tolerance
+        // increase. The RMS gate must use the same scale or high-conductivity
+        // solves can stall at their representation floor after closure passes.
+        let head_scale = (0..n)
+            .map(|i| {
+                previous[i]
+                    .abs()
+                    .max(self.bottom_m[i].abs())
+                    .max(self.top_m[i].abs())
+            })
+            .fold(1_f64, f64::max);
+        let flow_scale = (0..n)
+            .map(|i| self.conductivity_m_day[i] * (self.top_m[i] - self.bottom_m[i]))
+            .fold(0_f64, f64::max)
+            * head_scale;
+        let flow_atol = 1e-12 / dt + 32. * f64::EPSILON * flow_scale;
+        let flow_rtol = 1e-14;
         let controls = Controls {
             hclose: 1e-10,
+            flow_atol,
+            flow_rtol,
+            ..Default::default()
+        };
+        let newton = Newton {
+            residual_rms_tolerance: flow_atol + flow_rtol * flow_scale,
+            head_equivalent_rms_tolerance: controls.hclose,
             ..Default::default()
         };
         let conditions = Conditions {
@@ -259,19 +306,41 @@ impl Aquifer {
                 }
             })
             .collect();
-        let mut seen = HashSet::new();
+        let contact_cells: Vec<_> = (0..n)
+            .filter(|&i| contact.is_some_and(|c| c.mask[i]))
+            .collect();
+        // A state is global: one stationary cell must not invalidate progress
+        // in another cell. Repeating a complete state is permitted while the
+        // coupled head is still changing at more than representation scale.
+        let mut active_states: HashMap<Vec<u8>, Vec<f64>> = HashMap::new();
         let mut newton_iterations = 0;
-        let mut recovering = false;
+        let mut recovery_attempts = 0;
+        let mut recovery_context: Option<String> = None;
         for active_set_iterations in 1..=32 {
-            if let Some(c) = contact {
-                for i in 0..n {
-                    if c.mask[i]
-                        && !seen.insert((i, modes[i] as u8, guess[i].to_bits()))
-                    {
-                        return Err("contact active set cycled without progress".into());
-                    }
+            let mut state: Vec<_> = modes.iter().map(|mode| *mode as u8).collect();
+            state.extend(
+                self.boundaries
+                    .iter()
+                    .map(|b| u8::from(b.terms(guess[b.cell()]).1 > 0.)),
+            );
+            if let Some(old_guess) = active_states.get(&state) {
+                let progressed = (0..n).any(|i| {
+                    let scale = guess[i]
+                        .abs()
+                        .max(old_guess[i].abs())
+                        .max(self.bottom_m[i].abs())
+                        .max(self.top_m[i].abs())
+                        .max(1.);
+                    (guess[i] - old_guess[i]).abs() > 32. * f64::EPSILON * scale
+                });
+                if !progressed {
+                    return Err(
+                        "surface, drain or river active set cycled without global head progress"
+                            .into(),
+                    );
                 }
             }
+            active_states.insert(state, guess.clone());
             let mut conductance = vec![0.; n];
             let mut stage = vec![0.; n];
             for (r, volume) in model.recharge.iter_mut().zip(recharge_m3) {
@@ -309,7 +378,7 @@ impl Aquifer {
             });
             let solved = match model.solve_newton(
                 &controls,
-                Newton::default(),
+                newton,
                 conditions,
                 exchange,
                 Some(&guess),
@@ -317,31 +386,47 @@ impl Aquifer {
             ) {
                 Ok(result) => result.solution,
                 Err(error) => {
-                    let Some(c) = contact else {
-                        return Err(error);
-                    };
-                    if recovering {
-                        return Err(error);
-                    }
-                    let mut changed = false;
-                    for i in 0..n {
-                        if c.mask[i] {
-                            let fallback = match modes[i] {
-                                ContactMode::Dry => ContactMode::SupplyLimited,
-                                ContactMode::SupplyLimited | ContactMode::Wet => ContactMode::Dry,
-                            };
-                            changed |= fallback != modes[i];
-                            modes[i] = fallback;
+                    let recovery = contact_recovery(&error).or_else(|| {
+                        if error != "missing or singular CSR diagonal" {
+                            return None;
                         }
-                    }
-                    if !changed {
+                        let c = contact?;
+                        let crosses_storage_bound = contact_cells.iter().any(|&i| {
+                            if modes[i] != ContactMode::Dry {
+                                return false;
+                            }
+                            let available = recharge_m3[i] + c.predictor_m3[i];
+                            let upward =
+                                self.specific_yield * area * (self.top_m[i] - previous[i]).max(0.);
+                            let downward = self.specific_yield
+                                * area
+                                * (previous[i] - self.bottom_m[i]).max(0.);
+                            (available > 0. && available > upward)
+                                || (available < 0. && -available > downward)
+                        });
+                        crosses_storage_bound.then_some(ContactRecovery::SingularAtStorageCapacity)
+                    });
+                    if recovery.is_none() || contact_cells.is_empty() {
                         return Err(error);
                     }
-                    recovering = true;
+                    recovery_context.get_or_insert_with(|| error.clone());
+                    if recovery_attempts >= 2 * contact_cells.len() {
+                        let first = recovery_context.unwrap();
+                        return Err(format!(
+                            "contact recovery exhausted after {recovery_attempts} cell-specific attempts; first Newton failure: {first}; last Newton failure: {error}"
+                        ));
+                    }
+                    // Change one equation at a time so an unrelated cell is
+                    // never used as an implicit retry or error suppressor.
+                    let i = contact_cells[recovery_attempts % contact_cells.len()];
+                    modes[i] = match modes[i] {
+                        ContactMode::Dry => ContactMode::SupplyLimited,
+                        ContactMode::SupplyLimited | ContactMode::Wet => ContactMode::Dry,
+                    };
+                    recovery_attempts += 1;
                     continue;
                 }
             };
-            recovering = false;
             newton_iterations += solved.outer_iterations;
             let head = solved.head;
             let boundary_switch = self.boundaries.iter().any(|b| {
@@ -406,9 +491,8 @@ impl Aquifer {
                     lateral[j] += volume;
                 }
             }
-            let groundwater_storage_m3: Vec<_> = (0..n)
-                .map(|i| self.inventory(i, head[i], area))
-                .collect();
+            let groundwater_storage_m3: Vec<_> =
+                (0..n).map(|i| self.inventory(i, head[i], area)).collect();
             let mut conservation_error_m3 = vec![0.; n];
             let mut max_cell_conservation_error_m3 = 0_f64;
             for i in 0..n {
@@ -428,18 +512,15 @@ impl Aquifer {
                     + external[i].abs()
                     + lateral[i].abs();
                 let tolerance = 1e-9 * (1. + scale);
-                let residual = groundwater_change + surface_change
-                    - recharge_m3[i]
-                    - external[i]
-                    - lateral[i];
+                let residual =
+                    groundwater_change + surface_change - recharge_m3[i] - external[i] - lateral[i];
                 if !residual.is_finite() || residual.abs() > tolerance {
                     return Err(format!(
                         "cell {i} groundwater and surface conservation failed: {residual} m³ (tolerance {tolerance})"
                     ));
                 }
                 conservation_error_m3[i] = residual;
-                max_cell_conservation_error_m3 =
-                    max_cell_conservation_error_m3.max(residual.abs());
+                max_cell_conservation_error_m3 = max_cell_conservation_error_m3.max(residual.abs());
             }
             return Ok(Solution {
                 head_m: head,
