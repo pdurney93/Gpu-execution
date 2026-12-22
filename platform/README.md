@@ -108,6 +108,31 @@ in `native/third_party_licenses`. Some notices concern components outside
 this distribution. No NVIDIA Warp binary, CUDA toolkit or external model
 source is bundled. Respect the licence of every input you convert.
 
+## Validation entry points
+
+Run scripts with Bash; no executable-bit or Git metadata is required by the
+standalone checks. The five-crate standalone path works in a full checkout,
+a detached worktree, and a source-only export containing `SOURCE_REVISION`.
+It never selects `dw-cli` or another hydrology package.
+
+```sh
+bash platform/check-standalone.sh   # five standalone crates, CPU and Mesa
+bash platform/check-hydrology.sh    # full-repository hydrology only
+bash platform/check-ci.sh           # combined repository and export checks
+bash platform/validate-export.sh    # fresh source-only export, then standalone
+```
+
+Prerequisites are a recent stable Rust toolchain, Cargo, a system linker,
+Python 3.10+, NumPy and mpmath. Software Vulkan checks additionally require
+a Vulkan loader and Mesa's Vulkan driver. These are software-adapter checks,
+not physical-GPU qualification. Full isolated acceptance also needs the
+pinned NVIDIA Warp 1.17.0 source and a separate reference environment with
+`warp-lang==1.17.0` and NumPy, as described in `ACCEPTANCE.md`.
+
+Physical qualification is independently selectable and enforced with
+`GPU_EXECUTION_GPU_ONLY=1`; see `validate_native.py` and `ACCEPTANCE.md`.
+No physical result is inferred from CPU or Mesa execution.
+
 ## Hardware qualification
 
 Use Python 3.10+ and a new output directory. Run once per reported
