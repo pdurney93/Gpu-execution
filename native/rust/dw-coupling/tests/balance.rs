@@ -103,11 +103,11 @@ const CELL: Grid = Grid {
     dx_m: 1.,
 };
 
-fn contact(volume: f64) -> Contact<'static> {
+fn contact(volume: &f64) -> Contact<'_> {
     Contact {
         mask: &[true],
         bed_m: &[2.],
-        predictor_m3: &[volume],
+        predictor_m3: std::slice::from_ref(volume),
     }
 }
 
@@ -143,7 +143,7 @@ fn finite_supply_and_both_contact_switches() {
     ] {
         let a = aquifer();
         let solved = a
-            .solve(CELL, 86400., &[h], &[leakage], Some(contact(volume)), &mut Cpu)
+            .solve(CELL, 86400., &[h], &[leakage], Some(contact(&volume)), &mut Cpu)
             .unwrap();
         assert!((solved.head_m[0] - expected).abs() < 1e-10);
         assert!(solved.to_surface_m3[0] >= -volume);
@@ -159,7 +159,7 @@ fn finite_supply_and_both_contact_switches() {
 fn wet_to_dry_solution_cannot_accept_the_wet_equation() {
     let a = aquifer();
     let solved = a
-        .solve(CELL, 86400., &[2.1], &[-0.15], Some(contact(0.1)), &mut Cpu)
+        .solve(CELL, 86400., &[2.1], &[-0.15], Some(contact(&0.1)), &mut Cpu)
         .unwrap();
     assert!((solved.head_m[0] - 1.9).abs() < 1e-10);
     check_single_cell(&a, 2.1, -0.15, 0.1, &solved);
@@ -170,7 +170,7 @@ fn negative_recharge_does_not_reactivate_an_invalid_wet_state() {
     let mut a = aquifer();
     a.top_m = vec![2.];
     let solved = a
-        .solve(CELL, 3600., &[1.9], &[-0.011], Some(contact(0.026)), &mut Cpu)
+        .solve(CELL, 3600., &[1.9], &[-0.011], Some(contact(&0.026)), &mut Cpu)
         .unwrap();
     assert!((solved.head_m[0] - 1.96).abs() < 1e-10);
     check_single_cell(&a, 1.9, -0.011, 0.026, &solved);
@@ -226,7 +226,7 @@ fn contact_activates_at_and_above_available_storage() {
         (0.100, 2.075),
     ] {
         let solved = a
-            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(volume)), &mut Cpu)
+            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(&volume)), &mut Cpu)
             .unwrap();
         assert!((solved.head_m[0] - expected_head).abs() < 1e-10, "supply {volume}");
         let infiltrated = volume.min(0.025);
@@ -243,7 +243,7 @@ fn recharge_is_included_in_capacity_recovery() {
     let mut a = aquifer();
     a.top_m = vec![2.];
     let solved = a
-        .solve(CELL, 3600., &[1.9], &[0.002], Some(contact(0.024)), &mut Cpu)
+        .solve(CELL, 3600., &[1.9], &[0.002], Some(contact(&0.024)), &mut Cpu)
         .unwrap();
     assert!((solved.head_m[0] - 2.001).abs() < 1e-10);
     check_single_cell(&a, 1.9, 0.002, 0.024, &solved);
@@ -264,7 +264,7 @@ fn adjacent_float_supplies_have_continuous_analytical_results() {
             2. + supply - 0.025
         };
         let solved = a
-            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(supply)), &mut Cpu)
+            .solve(CELL, 3600., &[1.9], &[0.], Some(contact(&supply)), &mut Cpu)
             .unwrap();
         assert!((solved.head_m[0] - expected).abs() < 1e-12, "supply {supply:e}");
         check_single_cell(&a, 1.9, 0., supply, &solved);
@@ -286,7 +286,7 @@ fn capacity_recovery_scales_with_area_and_specific_yield() {
         dx_m: 2.,
     };
     let solved = a
-        .solve(grid, 3600., &[1.9], &[0.], Some(contact(0.2)), &mut Cpu)
+        .solve(grid, 3600., &[1.9], &[0.], Some(contact(&0.2)), &mut Cpu)
         .unwrap();
     assert!((solved.head_m[0] - 2.).abs() < 1e-10);
     assert!((solved.groundwater_storage_m3[0] - 1.).abs() < 1e-10);
