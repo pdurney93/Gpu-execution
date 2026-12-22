@@ -630,7 +630,6 @@ pub(super) mod gpu {
     fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
         tags[offset].exchange(value)
     }
-    #[cube]
     // A single cursor per worker survives interpreter tick boundaries.
     // The verifier refuses programs with multiple cursor construction sites.
     #[cube]
