@@ -1,0 +1,9 @@
+{"frame": 1, "unit": "frame", "field": "grid0", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.5, "maximum": 0.0, "passed": true}
+{"frame": 1, "unit": "frame", "field": "grid1", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.5, "maximum": 0.0, "passed": true}
+{"frame": 1, "unit": "frame", "field": "vertices", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.5, "maximum": 12.699999809265137, "passed": true}
+{"frame": 100, "unit": "frame", "field": "grid0", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.9512009620666504, "maximum": 0.0, "passed": true}
+{"frame": 100, "unit": "frame", "field": "grid1", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.9514309167861938, "maximum": 0.0, "passed": true}
+{"frame": 100, "unit": "frame", "field": "vertices", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -0.9512009620666504, "maximum": 12.699999809265137, "passed": true}
+{"frame": 300, "unit": "frame", "field": "grid0", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -2.0474672317504883, "maximum": -3.5438838162774624e-42, "passed": true}
+{"frame": 300, "unit": "frame", "field": "grid1", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -2.0476126670837402, "maximum": -3.870386358465145e-42, "passed": true}
+{"frame": 300, "unit": "frame", "field": "vertices", "max_abs": 0.0, "rms": 0.0, "rel_l2": 0.0, "minimum": -2.0474672317504883, "maximum": 12.699999809265137, "passed": true}
