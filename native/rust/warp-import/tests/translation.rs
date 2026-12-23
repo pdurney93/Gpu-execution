@@ -989,3 +989,23 @@ def march(x:wp.array[wp.vec3], out:wp.array[float], n:int):
         .is_err());
     }
 }
+
+#[test]
+fn guarded_union_grid_emits_per_axis_cover_bounds() {
+    let guarded = r#"
+@wp.kernel
+def mix(qx: wp.array2d(dtype=wp.float64), qy: wp.array2d(dtype=wp.float64), bnd: wp.array2d(dtype=wp.int32)):
+    j, i = wp.tid()
+    if j < qx.shape[0]:
+        qx[j, i] = wp.float64(bnd[j, i])
+    if i < qy.shape[1]:
+        qy[j, i] = wp.float64(i)
+"#;
+    let t = warp_import::translate(guarded, "mix").unwrap();
+    assert_eq!(t.rust.matches("#[cover_bounds(").count(), 3, "{}", t.rust);
+
+    let unguarded = guarded.replace("    if i < qy.shape[1]:\n        qy[j, i] = wp.float64(i)", "    qy[j, i] = wp.float64(i)");
+    let t = warp_import::translate(&unguarded, "mix").unwrap();
+    assert!(t.rust.contains("#[covers(2)] v_qy"), "{}", t.rust);
+    assert!(t.rust.contains("cover_bounds(2,"), "{}", t.rust);
+}
