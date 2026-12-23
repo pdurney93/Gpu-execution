@@ -121,5 +121,5 @@ The software adapter reports device type CPU (`llvmpipe (LLVM 15.0.6, 256 bits)`
 
 - Mesa 22.3.6 lavapipe remains affected by the driver JIT defect above; software-Vulkan qualification is claimed specifically on Mesa 25.0.7 lavapipe.
 - No physical-GPU execution or hardware-specific result is claimed.
-- Full hydrology workspace tests, coupled-catchment tests, source-only export validation, and a fresh revision-tied 50-kernel acceptance matrix remain unexecuted in this environment. (`platform/check-standalone.sh` and its Python/native-grid suites have been executed.)
+- Hydrology tests, source-only export validation, fresh 50-kernel CPU and software-Vulkan matrices, and Wave sequences have since been executed at `b2cc7be` and passed; see [the fresh validation report](../../../../platform/results/b2cc7be/validation.md). Full application-scale hydrology workflows beyond those scripted suites and physical-GPU runs remain outside this evidence.
 - The branch still has no standalone Actions workflow. Public read access enabled the clean checkout; subsequent commits used the authorized repository integration.
