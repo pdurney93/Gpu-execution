@@ -13,7 +13,7 @@ cargo test --locked \
 
 DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
     --features vulkan,spatial \
-    --test checked --test grouping --test resident_geometry -- --ignored --nocapture
+    --test checked --test grouping --test resident_geometry --test multi_cursor -- --ignored --nocapture
 
 cargo build --locked -p warp-import
 target_dir=$(cargo metadata --locked --no-deps --format-version=1 |
