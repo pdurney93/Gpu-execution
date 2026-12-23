@@ -460,7 +460,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 }
                 if attr.path().is_ident("selected_lines") {
                     let parts = attr.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
                     )?;
                     if parts.len() != 2 || mutability.is_some() || indices.len() != 1 {
                         return Err(Error::new_spanned(
@@ -478,7 +478,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 }
                 if attr.path().is_ident("line_links") {
                     let parts = attr.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
                     )?;
                     if parts.len() != 3 || indices.len() != 1 {
                         return Err(Error::new_spanned(
