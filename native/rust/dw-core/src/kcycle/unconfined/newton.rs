@@ -6,6 +6,57 @@ use super::{
 };
 use crate::sparse::{self, SparseBackend};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewtonError {
+    /// Model, geometry, control or physical-balance validation failed.
+    Model(String),
+    /// The sparse backend rejected the solve or failed during execution.
+    Backend(String),
+    /// A backend returned a correction that cannot be used safely.
+    InvalidCorrection(String),
+    /// Newton's own line search failed to make nonlinear progress.
+    LineSearchStalled,
+    /// Newton's own nonlinear iteration budget was exhausted.
+    IterationLimit,
+}
+
+impl NewtonError {
+    /// Only these variants originate inside Newton's nonlinear control flow
+    /// and can justify trying a different contact equation. Sparse failures,
+    /// including identical message text, are never recoverable here.
+    pub fn recoverable_contact(&self) -> bool {
+        matches!(self, Self::LineSearchStalled | Self::IterationLimit)
+    }
+
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Model(message)
+            | Self::Backend(message)
+            | Self::InvalidCorrection(message) => message,
+            Self::LineSearchStalled => "Newton line search stalled".into(),
+            Self::IterationLimit => {
+                "Newton iteration limit reached before physical acceptance".into()
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for NewtonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Model(message)
+            | Self::Backend(message)
+            | Self::InvalidCorrection(message) => f.write_str(message),
+            Self::LineSearchStalled => f.write_str("Newton line search stalled"),
+            Self::IterationLimit => {
+                f.write_str("Newton iteration limit reached before physical acceptance")
+            }
+        }
+    }
+}
+
+impl std::error::Error for NewtonError {}
+
 #[derive(Clone, Copy)]
 pub struct Newton {
     pub max_iterations: usize,
@@ -184,8 +235,9 @@ impl Model {
         j
     }
 
-    /// A warm guess may change after a boundary switch. The storage history
-    /// always comes from the original model.initial_head.
+    /// Backwards-compatible string-error entry point for existing callers.
+    /// Contact recovery should use solve_newton_typed so backend failures
+    /// retain their provenance.
     #[allow(clippy::too_many_arguments)]
     pub fn solve_newton(
         &self,
@@ -196,29 +248,56 @@ impl Model {
         guess: Option<&[f64]>,
         backend: &mut dyn SparseBackend,
     ) -> Result<NewtonResult> {
-        options.validate()?;
-        ensure!(!c.confined, "Newton requires unconfined flow");
+        self.solve_newton_typed(c, options, conditions, exchange, guess, backend)
+            .map_err(NewtonError::into_message)
+    }
+
+    /// A warm guess may change after a boundary switch. The storage history
+    /// always comes from the original model.initial_head.
+    #[allow(clippy::too_many_arguments)]
+    pub fn solve_newton_typed(
+        &self,
+        c: &Controls,
+        options: Newton,
+        conditions: Conditions<'_>,
+        exchange: Option<Exchange<'_>>,
+        guess: Option<&[f64]>,
+        backend: &mut dyn SparseBackend,
+    ) -> std::result::Result<NewtonResult, NewtonError> {
+        options.validate().map_err(NewtonError::Model)?;
+        if c.confined {
+            return Err(NewtonError::Model("Newton requires unconfined flow".into()));
+        }
         let forcing = Forcing {
             conditions,
             exchange,
         };
-        let components = self.validate(c, forcing)?;
+        let components = self.validate(c, forcing).map_err(NewtonError::Model)?;
         let n = self.active.len();
-        ensure!(
-            n <= i32::MAX as usize / 5,
-            "2D Newton CSR exceeds int32 range"
-        );
+        if n > i32::MAX as usize / 5 {
+            return Err(NewtonError::Model(
+                "2D Newton CSR exceeds int32 range".into(),
+            ));
+        }
         let mut h = guess.unwrap_or(&self.initial_head).to_vec();
-        ensure!(h.len() == n, "wrong Newton initial guess length");
+        if h.len() != n {
+            return Err(NewtonError::Model(
+                "wrong Newton initial guess length".into(),
+            ));
+        }
         for i in 0..n {
             if self.active[i] == 0 {
                 h[i] = 0.;
             } else if self.fixed[i] != 0 {
                 h[i] = self.values[i];
             }
-            ensure!(valid_head(h[i]), "invalid Newton initial guess");
+            if !valid_head(h[i]) {
+                return Err(NewtonError::Model("invalid Newton initial guess".into()));
+            }
         }
-        let mut balance = self.balance(&h, c, &components, forcing)?;
+        let mut balance = self
+            .balance(&h, c, &components, forcing)
+            .map_err(NewtonError::Model)?;
         let mut before = None;
         let (mut backtracks, mut previous_backtracks, mut cycles) = (0, 0, 0);
         let mut max_change = 0.;
@@ -253,16 +332,24 @@ impl Model {
                 initial: &initial,
             };
             let linear = options.krylov(balance.residual_rms, before, previous_backtracks);
-            let result = backend.solve_sparse(system, linear)?;
-            ensure!(
-                result.x.len() == n
-                    && result.x.iter().all(|v| v.is_finite())
-                    && result.iterations <= linear.maximum_iterations,
-                "invalid Newton correction"
-            );
+            let result = backend
+                .solve_sparse(system, linear)
+                .map_err(NewtonError::Backend)?;
+            if result.x.len() != n
+                || !result.x.iter().all(|v| v.is_finite())
+                || result.iterations > linear.maximum_iterations
+            {
+                return Err(NewtonError::InvalidCorrection(
+                    "invalid Newton correction".into(),
+                ));
+            }
             cycles += result.iterations;
             let peak = result.x.iter().fold(0_f64, |p, x| p.max(x.abs()));
-            ensure!(peak > 0., "zero Newton step before physical acceptance");
+            if peak <= 0. {
+                return Err(NewtonError::InvalidCorrection(
+                    "zero Newton step before physical acceptance".into(),
+                ));
+            }
             let mut length = (options.max_head_change / peak).min(1.);
             let mut accepted = false;
             for attempt in 0..=options.max_backtracks {
@@ -292,9 +379,11 @@ impl Model {
                     break;
                 }
             }
-            ensure!(accepted, "Newton line search stalled");
+            if !accepted {
+                return Err(NewtonError::LineSearchStalled);
+            }
         }
-        Err("Newton iteration limit reached before physical acceptance".into())
+        Err(NewtonError::IterationLimit)
     }
 }
 
@@ -353,7 +442,8 @@ mod tests {
             let exact = (j.offsets[i] as usize..j.offsets[i + 1] as usize)
                 .map(|k| j.values[k] * v[j.columns[k] as usize])
                 .sum::<f64>();
-            assert!((exact + (plus[i] - minus[i]) / 2e-6).abs() < 1e-8);
+            let finite_difference = -(plus[i] - minus[i]) / 2e-6;
+            assert!((exact - finite_difference).abs() < 1e-8, "cell {i}: exact {exact:e}, finite difference {finite_difference:e}");
         }
         let result = model
             .solve_newton(
@@ -367,5 +457,21 @@ mod tests {
             .unwrap();
         assert!(result.solution.balance.accepted(&c));
         assert_eq!(result.solution.head[0], 2.);
+    }
+
+    #[test]
+    fn backend_error_text_cannot_become_contact_recovery() {
+        for message in [
+            "missing or singular CSR diagonal",
+            "Newton line search stalled",
+            "Newton iteration limit reached before physical acceptance",
+        ] {
+            let error = NewtonError::Backend(message.into());
+            assert!(!error.recoverable_contact());
+            assert_eq!(error.into_message(), message);
+        }
+        assert!(NewtonError::LineSearchStalled.recoverable_contact());
+        assert!(NewtonError::IterationLimit.recoverable_contact());
+        assert!(!NewtonError::InvalidCorrection("bad".into()).recoverable_contact());
     }
 }
