@@ -25,6 +25,7 @@ fn inputs(roots: &[String]) -> Result<()> {
     let import_roots = env::var("WARP_IMPORT_ROOTS").ok();
     let mut files = std::collections::BTreeSet::new();
     let mut has_kernels = false;
+    let mut parse_errors: Vec<String> = Vec::new();
     for root in roots {
         let root = Path::new(root)
             .canonicalize()
@@ -32,19 +33,30 @@ fn inputs(roots: &[String]) -> Result<()> {
         for path in sources(&root)? {
             let source =
                 fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let (registered, dependencies) = warp_import::discovery::inputs(
+            let (registered, dependencies) = match warp_import::discovery::inputs(
                 &path,
                 &source,
                 precision.as_deref(),
                 import_roots.as_deref(),
-            )
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+            ) {
+                Ok(found) => found,
+                Err(e) => {
+                    let message = format!("{}: {e}", path.display());
+                    eprintln!("warning: skipping unparsed module in input scan: {message}");
+                    parse_errors.push(message);
+                    files.insert(path);
+                    continue;
+                }
+            };
             has_kernels |= registered;
             files.insert(path);
             for dep in dependencies {
                 files.insert(dep.path);
             }
         }
+    }
+    if !has_kernels && !parse_errors.is_empty() {
+        return Err(parse_errors.join("; "));
     }
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()

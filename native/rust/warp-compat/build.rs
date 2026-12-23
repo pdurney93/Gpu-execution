@@ -41,6 +41,7 @@ fn main() {
     }
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
+    let mut unparsed = 0;
     if let Some(path) = env::var_os("WARP_SOURCES") {
         let translation_start = std::time::Instant::now();
         for path in env::split_paths(&path) {
@@ -48,7 +49,7 @@ fn main() {
             for path in warp_import::sources(&path).expect("reading kernel sources") {
                 watch(&path);
                 let text = fs::read_to_string(&path).expect("reading Warp source");
-                let entries = warp_import::audit_with_sum_order(
+                let entries = match warp_import::audit_with_sum_order(
                     &path,
                     &text,
                     env::var("WARP_FLOAT").ok().as_deref(),
@@ -56,8 +57,18 @@ fn main() {
                     env::var("WARP_ORDERED").ok().as_deref(),
                     env::var("WARP_CHECKED").ok().as_deref(),
                     order,
-                )
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                ) {
+                    Ok(entries) => entries,
+                    Err(reason) => {
+                        unparsed += 1;
+                        let reason = reason.replace(['\r', '\n'], " ");
+                        println!(
+                            "cargo:warning=skipping unparsed module {}: {reason}",
+                            path.display()
+                        );
+                        continue;
+                    }
+                };
                 for dep in entries.dependencies {
                     watch(&dep.path);
                 }
@@ -87,8 +98,8 @@ fn main() {
             }
         }
         assert!(
-            !strict || skipped == 0,
-            "incomplete Warp coverage, {skipped} unsupported definitions"
+            !strict || (skipped == 0 && unparsed == 0),
+            "incomplete Warp coverage, {skipped} unsupported definitions and {unparsed} unparsed modules"
         );
         assert!(
             !kernels.is_empty(),
@@ -98,7 +109,7 @@ fn main() {
             "cargo:warning=Source discovery and translation {:.6} s",
             translation_start.elapsed().as_secs_f64()
         );
-        println!("cargo:warning=Compiling {} distinct kernels, {skipped} unsupported definitions will raise on launch",kernels.len());
+        println!("cargo:warning=Compiling {} distinct kernels, {skipped} unsupported definitions and {unparsed} unparsed modules (their kernels raise on launch)",kernels.len());
     }
     let mut functions = String::new();
     let mut registry = String::new();

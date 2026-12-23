@@ -3,7 +3,7 @@
 //! follow sys.path, import hooks, wildcard imports or symlinks out of it.
 use super::*;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -90,6 +90,7 @@ impl Uses {
 pub(super) struct Imports {
     files: Vec<File>,
     roots: Vec<(usize, Bindings)>,
+    root_ast: Vec<Stmt>,
     pub dependencies: Vec<Dependency>,
 }
 
@@ -180,6 +181,7 @@ impl Imports {
         let mut visited = BTreeMap::new();
         visited.insert(file.clone(), None);
         graph.roots = graph.discover(&file, body, &packages, &mut visited, 0, HashSet::new())?;
+        graph.root_ast = body.to_vec();
         Ok(graph)
     }
 
@@ -316,15 +318,33 @@ impl Imports {
         alias: Option<Ty>,
         constants: &mut HashMap<String, i32>,
     ) {
+        let local_names: Vec<_> = self
+            .files
+            .iter()
+            .map(|file| module_attr::requested_names(&file.ast))
+            .collect();
+        let mut wanted: Vec<BTreeSet<String>> = local_names.clone();
+        for (file, names) in self.files.iter().zip(&local_names) {
+            for (unit, _) in &file.links {
+                wanted[*unit].extend(names.iter().cloned());
+            }
+        }
+        let root_names = module_attr::requested_names(&self.root_ast);
+        for (unit, _) in &self.roots {
+            wanted[*unit].extend(root_names.iter().cloned());
+        }
+
         let mut scopes = Vec::with_capacity(self.files.len());
-        for file in &self.files {
+        for (index, file) in self.files.iter().enumerate() {
             let mut integers = HashMap::new();
             let mut foreign = Symbols::collect(&file.ast, alias, &mut integers, &HashMap::new());
             foreign.origin = Some(file.origin.clone());
             Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
+            module_attr::resolve(&file.ast, &wanted[index], &mut foreign.types, &mut integers);
             scopes.push(std::rc::Rc::new((foreign, integers)));
         }
         Self::bind(&self.roots, &scopes, table, constants);
+        module_attr::resolve(&self.root_ast, &root_names, &mut table.types, constants);
     }
 
     fn bind<'a>(
