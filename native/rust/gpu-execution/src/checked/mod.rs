@@ -338,7 +338,9 @@ fn attempt(
     if window > 0x00ff_ffff {
         return Err("checked window exceeds register limit".into());
     }
-    let cursor_count = (window as usize).max(1);
+    // Each physical output register can retain one cursor token. A compact
+    // program's retained scheduling window is not part of its register bank.
+    let cursor_count = (registers as usize).max(1);
     let spatial_registers = if plan.spatial && device.target() != crate::Target::Cpu {
         cursor_count
             .checked_mul(12)
@@ -487,8 +489,8 @@ fn attempt(
         directory.push(prefix[*slot]);
     }
     if plan.spatial && !host {
-        // The evaluator uses the penultimate word for per-worker register
-        // cursor capacity and the final word to validate resource offsets.
+        // The evaluator uses the penultimate word for per-worker output-
+        // register cursor capacity and the final word to validate offsets.
         directory.push(cursor_count as f64);
         directory.push(geometries.len() as f64);
         size(&mut source_len, directory.len())?;
@@ -661,7 +663,7 @@ fn attempt(
         use std::io::Write;
         std::io::stdout()
             .lock()
-            .write_all(output.as_bytes())
+            .write_all(output)
             .map_err(|e| e.to_string())?;
     }
     for (arg, header) in bindings
@@ -976,11 +978,11 @@ mod tests {
             [TID, 0, 0, 0],
             [LITERAL, 1, 0, 0],
             [LOAD, 2, 0, 0],
-            [LOAD, 3, 1, 0],
-            [LOAD, 4, 2, 1],
-            [ADD, 5, 2, 3],
+            [STORE, 2, 3, 0],
+            [LOAD, 3, 2, 0],
+            [LOAD, 4, 1, 1],
+            [ADD, 5, 3, 4],
             [STORE, 5, 3, 0],
-            [I_ATOMIC_ADD, 4, 4, 1],
             [END, 0, 0, 0],
         ]
         .concat();
