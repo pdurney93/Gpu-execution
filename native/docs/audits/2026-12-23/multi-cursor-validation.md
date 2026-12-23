@@ -2,7 +2,7 @@
 
 ## Revision
 
-Implementation and tests end at `4201dd03107877048762e96d642f914ba88da492` on `standalone-gpu-platform`.
+Implementation and tests end at `de672db67d57580007086b2d2d6318a9174f8ad3` on `standalone-gpu-platform`.
 
 - `94c4fc00dc6220cd78968f741e784c2202e73363`: independent device cursor states.
 - `001e973872971aa81e52a91c10bd21f3c64926de`: checked cursor allocation and resource metadata.
@@ -20,6 +20,9 @@ Implementation and tests end at `4201dd03107877048762e96d642f914ba88da492` on `s
 - `a8a6b8c2311643ba193ef0d5b3351ae7bf657c39` and `8bed6a8f4fe4793f4dfe123054d3a93cd559d2c2`: size capacity from physical output registers rather than the retained scheduling window and restore unrelated dispatcher test lines after committed-diff review.
 - `ebd2af7c5ac24ad36189abf28b098291880ec792`: repeated-construction regression with three live cursor generations from one site.
 - `4201dd03107877048762e96d642f914ba88da492`: include the cursor-pool regression in standalone software-Vulkan qualification.
+- `e3d696e4d64185b4b5729b6892c6fd3079e1c7a1` and `741741a6777d5b3738641838d54fe8972b82f269`: use non-overlapping mutable output references so both cursor integration tests compile.
+- `fb8f075fdd76347258d81717bcc6fbe267f48d7f`: use the mutable Cube register bank required by cursor lookup.
+- `6d8c2857f66898232ebb18f43f15ef55c8605e8f` and `de672db67d57580007086b2d2d6318a9174f8ad3`: normalize selection-owned append reservations to update bindings and restore an unrelated importer baseline line after committed-diff review.
 
 ## Implementation boundary
 
@@ -56,19 +59,27 @@ A compact program's larger retained scheduling window remains relevant to worker
 
 ## Executed in the cloud session
 
+Initial source-only checks before the public checkout:
+
 - Rust 1.100.1 `rustfmt` checking of `cursor_pool.rs`; `bash -n` on the updated standalone script.
 - Host compilation and execution of the generated cursor-pool test instruction stream: 71 instructions, valid branch targets and register operands, one construction PC executed three times, and three distinct retained tokens.
 - Host simulation of the allocator: rejection by the former one-site pool, A/B/A alias retention, program-counter exclusion, monotonic token generation, and 160,000 seeded adversarial constructions across one to eight output registers with aliases, overwrites and numeric token coincidences.
 - Committed-patch review of the allocator, capacity metadata, new regression and standalone selection. Unrelated upload transcription changes were reverted; the net runtime changes are confined to cursor allocation and its comments/metadata.
-- Byte-for-byte identity of checked and committed sources: `cursor_pool.rs` blob `3ae9a3620aa5e3cda40c097f05d0a8027a366138` and `check-standalone.sh` blob `0754fd494b40a579b9179f66468d7247440a7856`. Final committed allocator and dispatcher blobs are `c6a65e1a43f244626861885901bc8ce9b294d5fe` and `f490c807b3661814fb614ec82107a0eb56516695`.
 
-These are source, simulation and test-IR checks, not compilation of the repository or numerical execution of the runtime.
+Revision-matched checks from a clean public Git checkout:
 
-## Not executed
+- Focused `cursor_pool` and `multi_cursor` CPU execution: 4 passed, 0 failed, 4 explicitly ignored accelerator tests.
+- Complete standalone CPU command from `platform/check-standalone.sh`: 159 passed, 0 failed, 48 explicitly ignored tests across `execution-ir`, `gpu-execution`, `gpu-execution-macros`, `warp-import`, and `warp-compat`.
+- `cargo check --locked -p gpu-execution --features vulkan,spatial` passed after the mutable-register signature repair.
+- The checked append regression passed with both `flags.compact_indices` and generated `compiled_rows`, followed by the complete standalone CPU result above.
+- An independent software-Vulkan `axis` device test passed, confirming that lavapipe can execute non-checked kernels in this environment.
+- The checked software-Vulkan suite was attempted but stopped with `incomplete checked dispatch`, not a numerical mismatch. A one-instruction checked kernel also reported zero completed lanes. The same minimal failure reproduced on historical revision `7b156011c61a8325690dcbc233fd3fe19448a15d`, so this environment's checked-dispatch failure is not attributed to the cursor changes. No checked Mesa or cursor-device pass is claimed.
 
-- Full Cargo workspace compilation or tests.
-- The new CPU oracle test, existing CPU/device integration tests, importer tests or cube compilation.
-- Software Vulkan/Mesa or physical-GPU cursor tests.
-- Standalone export, end-to-end validation, or a fresh 50-kernel acceptance matrix.
+Final committed source identities reviewed against the tested checkout: `machine.rs` blob `585b0214ce0ddfe57664518beed8cc1f4afaf3e8`, `multi_cursor.rs` blob `9abe2811a3f54fbbd59bf252fb86f81fe7fd6a7e`, `cursor_pool.rs` blob `34367bce0a8ad09da454683293f6fe731e30bc82`, and importer `checked/mod.rs` blob `fb040211937bd671903446c2136fedb5c4170153`. The standalone script remains blob `0754fd494b40a579b9179f66468d7247440a7856`.
 
-A direct Git checkout remains unavailable without a supported Git credential, and the branch has no standalone Actions workflow. Mesa software Vulkan is installed, but no exact revision-matched build exists. No CPU, Mesa, physical-GPU, or full-workspace pass is claimed for this revision.
+## Not executed or not qualified
+
+- No successful checked software-Vulkan/Mesa cursor run is claimed; that path remains unqualified in this environment.
+- No physical-GPU execution or hardware-specific result is claimed.
+- Full hydrology workspace tests, standalone Python validation, source export, end-to-end validation, and a fresh 50-kernel acceptance matrix remain unexecuted.
+- The branch still has no standalone Actions workflow. Public read access enabled the clean checkout; subsequent commits used the authorized repository integration.
