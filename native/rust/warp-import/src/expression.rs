@@ -302,6 +302,22 @@ impl Compiler<'_> {
     }
 
     fn subscript(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
+        let outer_flag = self.access_standard;
+        self.access_standard = false;
+        let result = self.subscript_impl(s, write);
+        let used_standard = self.access_standard;
+        self.access_standard = outer_flag;
+        if result.is_ok() && !used_standard {
+            if let Some(key) = self.reference(&s.value) {
+                if self.ranks.get(&key).is_some_and(|&r| r >= 2) {
+                    self.nonstandard_access.insert(key);
+                }
+            }
+        }
+        result
+    }
+
+    fn subscript_impl(&mut self, s: &ast::ExprSubscript, write: bool) -> Result<(String, Ty)> {
         if let Some(component) = self.component(s, write)? {
             return Ok(component);
         }
@@ -559,6 +575,31 @@ impl Compiler<'_> {
         let mut direct = axes.len() == self.indices.len();
         if write && !direct {
             return Err("a write must cover every launch axis".into());
+        }
+        if axes.len() == self.ranks.get(name).copied().unwrap_or(usize::MAX) {
+            self.access_standard = true;
+            let rank = self.ranks[name];
+            let slot = self
+                .access_bounds
+                .entry(name.to_owned())
+                .or_insert_with(|| vec![std::collections::BTreeSet::new(); rank]);
+            for (axis, expr) in axes.iter().enumerate() {
+                let aligned_axis = ident(expr).is_some()
+                    && self.indices.get(axis).map(String::as_str) == ident(expr);
+                let active: Vec<String> = self
+                    .active_shape_bounds
+                    .iter()
+                    .filter(|(a, _)| *a == axis)
+                    .map(|(_, b)| b.clone())
+                    .collect();
+                if aligned_axis && !active.is_empty() {
+                    for bound in active {
+                        slot[axis].insert(Some(bound));
+                    }
+                } else {
+                    slot[axis].insert(None);
+                }
+            }
         }
         let mut offset = String::new();
         for (axis, expr) in axes.iter().enumerate() {
