@@ -853,8 +853,8 @@ fn lower<'a>(
         } else if let Some((_, field)) = a.record_column() {
             let class = compiler.structures.get(key).ok_or("missing record type")?;
             if !matches!(scope.locals.get(key), Some(Value::Table(..))) {
-                return Err("missing record table".into());
-            };
+                scope.local(key, Value::Table(class, BTreeMap::new()));
+            }
             let Some(Value::Table(_, columns)) = scope.locals.get_mut(key) else {
                 return Err("missing record table".into());
             };
