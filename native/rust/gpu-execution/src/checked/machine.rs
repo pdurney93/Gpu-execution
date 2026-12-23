@@ -320,7 +320,7 @@ macro_rules! evaluator {
                                         error = 6i32;
                                     } else if inst == op::I_DIV {
                                         value = (left / right) as f64;
-                                    } else {
+                                    } else if inst == op::I_MOD {
                                         value = (left % right) as f64;
                                     }
                                 } else if inst == op::I_AND {
@@ -627,13 +627,14 @@ pub(super) mod gpu {
         tags[offset].compare_exchange_weak(expected, replacement)
     }
     #[cube]
-    fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
+    fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) {
         tags[offset].exchange(value)
     }
 
-    // State registers contain opaque tokens, never resource offsets. A slot
-    // is reclaimed only after no register other than the new destination can
-    // hold its token. Tokens themselves are monotonic and never recycled.
+    // State registers contain opaque tokens, never resource offsets. Only
+    // output rows can alias a cursor; the PC, packets and scratch cannot.
+    // A slot is reclaimed only after no other output register can hold its
+    // token. Tokens themselves are monotonic and never recycled.
     #[cube]
     fn claim_cursor(
         regs: &mut [f64],
@@ -645,14 +646,14 @@ pub(super) mod gpu {
         ignore_row: usize,
         token_base: f64,
     ) -> usize {
-        let rows = (base - lane) / count;
+        let rows = slots + 1usize;
         let mut slot = 0usize;
         while slot < slots {
             let at = base + slot * count * 12usize;
             if regs[at + 11usize * count] != 0.0f64 {
                 let token = regs[at + 10usize * count];
                 let mut referenced = false;
-                let mut row = 0usize;
+                let mut row = 1usize;
                 while row < rows {
                     if row != ignore_row && regs[row * count + lane] == token {
                         referenced = true;
@@ -713,7 +714,7 @@ pub(super) mod gpu {
     }
 
     // Cursor state survives interpreter tick boundaries. The resource
-    // directory carries the number of static construction sites.
+    // directory carries per-worker output-register cursor capacity.
     #[cube]
     fn spatial(
         inst: u32,
