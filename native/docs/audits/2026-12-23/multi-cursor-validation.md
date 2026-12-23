@@ -73,13 +73,53 @@ Revision-matched checks from a clean public Git checkout:
 - `cargo check --locked -p gpu-execution --features vulkan,spatial` passed after the mutable-register signature repair.
 - The checked append regression passed with both `flags.compact_indices` and generated `compiled_rows`, followed by the complete standalone CPU result above.
 - An independent software-Vulkan `axis` device test passed, confirming that lavapipe can execute non-checked kernels in this environment.
-- The checked software-Vulkan suite was attempted but stopped with `incomplete checked dispatch`, not a numerical mismatch. A one-instruction checked kernel also reported zero completed lanes. The same minimal failure reproduced on historical revision `7b156011c61a8325690dcbc233fd3fe19448a15d`, so this environment's checked-dispatch failure is not attributed to the cursor changes. No checked Mesa or cursor-device pass is claimed.
+- The checked software-Vulkan suite was initially attempted on system Mesa `22.3.6-1+deb12u2` and stopped with `incomplete checked dispatch`, not a numerical mismatch. A one-instruction checked kernel also reported zero completed lanes, and the same minimal failure reproduced on historical revision `7b156011c61a8325690dcbc233fd3fe19448a15d`. Root-cause isolation and the subsequent Mesa driver upgrade that resolved this failure are recorded below; no result is attributed to newer code by inference.
 
 Final committed source identities reviewed against the tested checkout: `machine.rs` blob `585b0214ce0ddfe57664518beed8cc1f4afaf3e8`, `multi_cursor.rs` blob `9abe2811a3f54fbbd59bf252fb86f81fe7fd6a7e`, `cursor_pool.rs` blob `34367bce0a8ad09da454683293f6fe731e30bc82`, and importer `checked/mod.rs` blob `fb040211937bd671903446c2136fedb5c4170153`. The standalone script remains blob `0754fd494b40a579b9179f66468d7247440a7856`.
 
+## Checked Vulkan dispatch root cause and resolution
+
+Environment follow-up at code revision `d326365be967c3e543e92d5ce2db29c23f9201d6` (crate and test source identical to the checkout above):
+
+### Root cause: Mesa 22.3.6 lavapipe JIT defect, not the checked evaluator or cursor pool
+
+On system Mesa `22.3.6-1+deb12u2` (Debian bookworm), the checked software-Vulkan dispatch failed with `incomplete checked dispatch: expected 4, got 0`. Isolation steps:
+
+1. The identical `tick` interpreter logic executed correctly on the CubeCL CPU backend (`cubecl/cpu`) with report `[0,4]`.
+2. The emitted SPIR-V binary (`module.spv`, `LocalSize 128 1 1`) passed Khronos `spirv-val --target-env vulkan1.3` with zero errors. Disassembly showed correct `END` (`pc = -1`) backedge phis, loop exit condition, and post-loop stores/atomics.
+3. The failure reproduced on **raw Vulkan** (`vkCreateShaderModule`, `vkCreateComputePipelines`, `vkCmdDispatch`, `vkQueueWaitIdle` via `libvulkan` directly), with CubeCL and wgpu completely removed.
+4. Failure boundary tracked lavapipe's SIMD chunk occupancy, not instruction semantics. At `n=4`, `LocalSize` 1, 2, 4, and 8 passed, while 16, 32, 64, 128, and 256 failed. At `LocalSize=128`, `n <= 120` failed and `n >= 121` passed—the exact point where the last 8-lane SIMD chunk becomes entirely masked out.
+5. A minimal 6 KB SPIR-V module containing only `END` plus one untaken `LOAD` branch failed on Mesa 22.3.6: lane 0 wrote `pc = -1` to `regs[0]`, proving loop and post-loop execution, yet `report[1]` remained 0. Replacing only that branch's `OpAtomicLoad` with `OpLoad`, or changing only its memory-semantics operand from 66 (`Acquire | UniformMemory`, emitted by CubeCL `Atomic::load()`) to 64 (`Relaxed | UniformMemory`), made it pass. Replacing the epilogue `report[1]` `OpAtomicIAdd` with non-atomic load/add/store did not fix it. This matches Mesa 22.3 llvmpipe's coroutine-based compute execution (`cs_co_variant` in `lp_state_cs.c`, LLVM 15 JIT) miscompiling the loop CFG when an Acquire `OpAtomicLoad` is present.
+
+### Resolution: driver upgrade only, zero repository code changes
+
+Installed official Debian bookworm-backports packages (all dependencies satisfied and `dpkg` configured cleanly):
+
+- `mesa-vulkan-drivers 25.0.7-2~bpo12+1`
+- `libdrm2`, `libdrm-amdgpu1`, `libdrm-common` `2.4.123-1~bpo12+1`
+
+System `/usr/lib/x86_64-linux-gnu/libvulkan_lvp.so` sha256 (`ec746632947ef2ccb20930a674f026176ad00cc61a7d0f01f285dfc7e4104024`) matches the extracted package library byte-for-byte. No kernel source, assertion, physical tolerance, execution backend, or `platform/check-standalone.sh` command was changed or weakened. The temporary `minimal_checked.rs` diagnostic and debug markers were removed; the working tree was clean at `d326365`. Cached `.deb` files are retained outside the repository (`/mnt/agents/temp/`) for sandbox re-provisioning.
+
+### Post-upgrade qualification at `d326365` (software Vulkan, not physical GPU)
+
+With Mesa 25 as the default system ICD and no `VK_ICD_FILENAMES` override (`XDG_RUNTIME_DIR` set to a mode-700 directory), `bash platform/check-standalone.sh` completed end-to-end with exit success:
+
+- Standalone Rust CPU suites: **159 passed, 0 failed, 48 explicitly ignored**.
+- Software-Vulkan ignored tests (`DW_TEST_DEVICE=vulkan-software`): **12 passed, 0 failed**:
+  - `checked`: 2 passed;
+  - `grouping`: 2 passed;
+  - `resident_geometry`: 4 passed;
+  - `multi_cursor`: 3 passed;
+  - `cursor_pool`: 1 passed.
+- Temporary single-instruction `[END]` checked Vulkan diagnostic passed on Mesa 25 (removed after verification; not committed).
+- Isolated Python suites all reported `OK` / pass: `test_accept.py` (4), `test_execution_evidence.py` (2), partial and full `test_gpu_only.py` (2 and 3), CPU `test_loader.py`, and `test_native_grid.py` on both `cpu` and `vulkan-software` (4/4 each, exercising compiled native grid extensions).
+- `platform/check-rust.sh` completed, including the standalone external consumer build and execution (`Converted affine on CPU / [1.0, 4.0, 7.0, 10.0]`).
+
+The software adapter reports device type CPU (`llvmpipe (LLVM 15.0.6, 256 bits)`, Mesa 25.0.7 lavapipe). These are **software Vulkan CPU-emulation results**, not physical-GPU results.
+
 ## Not executed or not qualified
 
-- No successful checked software-Vulkan/Mesa cursor run is claimed; that path remains unqualified in this environment.
+- Mesa 22.3.6 lavapipe remains affected by the driver JIT defect above; software-Vulkan qualification is claimed specifically on Mesa 25.0.7 lavapipe.
 - No physical-GPU execution or hardware-specific result is claimed.
-- Full hydrology workspace tests, standalone Python validation, source export, end-to-end validation, and a fresh 50-kernel acceptance matrix remain unexecuted.
+- Full hydrology workspace tests, coupled-catchment tests, source-only export validation, and a fresh revision-tied 50-kernel acceptance matrix remain unexecuted in this environment. (`platform/check-standalone.sh` and its Python/native-grid suites have been executed.)
 - The branch still has no standalone Actions workflow. Public read access enabled the clean checkout; subsequent commits used the authorized repository integration.
