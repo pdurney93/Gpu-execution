@@ -488,6 +488,42 @@ fn contact_recovery_does_not_hide_sparse_backend_failures() {
 }
 
 #[test]
+fn ambiguous_backend_messages_propagate_without_retry() {
+    use dw_core::sparse::{Controls, Report, System};
+    struct Failure {
+        message: &'static str,
+        calls: usize,
+    }
+    impl SparseBackend for Failure {
+        fn solve_sparse(&mut self, _: System<'_>, _: Controls) -> dw_core::Result<Report> {
+            self.calls += 1;
+            Err(self.message.into())
+        }
+    }
+    let mut a = aquifer();
+    a.top_m = vec![2.];
+    for message in [
+        "missing or singular CSR diagonal",
+        "Newton line search stalled",
+        "Newton iteration limit reached before physical acceptance",
+    ] {
+        let mut backend = Failure { message, calls: 0 };
+        let error = a
+            .solve(
+                CELL,
+                3600.,
+                &[1.9],
+                &[0.],
+                Some(contact(&0.026)),
+                &mut backend,
+            )
+            .unwrap_err();
+        assert_eq!(error, message);
+        assert_eq!(backend.calls, 1, "unexpected retry after {message}");
+    }
+}
+
+#[test]
 fn repeated_contact_steps_close_the_cumulative_inventory() {
     let mut a = aquifer();
     a.top_m = vec![2.];
