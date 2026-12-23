@@ -406,7 +406,7 @@ macro_rules! evaluator {
                             regs[target] = n;
                         } else {
                             let pos = regs[target];
-                            if !(pos >= 0.0f64 && pos < n as f64 && pos == pos.floor()) {
+                            if !(pos >= 0.0f64 && pos < n && pos == pos.floor()) {
                                 error = 2i32;
                             }
                         }
