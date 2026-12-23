@@ -148,6 +148,7 @@ fn execute_pool(d: &Device, id: u64, code: &[u32], outputs: &mut [Buffer<i32>; 6
     let by = d.upload(&coordinates(1, &second))?;
     let bz = d.upload(&coordinates(2, &second))?;
     let program = Program::new(50, code, &[0., 1.]).with_window_registers(67);
+    let [first_sum, first_count, second_sum, second_count, third_sum, third_count] = outputs;
     program.execute(
         d,
         3,
@@ -159,12 +160,12 @@ fn execute_pool(d: &Device, id: u64, code: &[u32], outputs: &mut [Buffer<i32>; 6
             Binding::Input(&bx, 1, 1),
             Binding::Input(&by, 1, 1),
             Binding::Input(&bz, 1, 1),
-            Binding::Update(&mut outputs[0], 1, 1),
-            Binding::Update(&mut outputs[1], 1, 1),
-            Binding::Update(&mut outputs[2], 1, 1),
-            Binding::Update(&mut outputs[3], 1, 1),
-            Binding::Update(&mut outputs[4], 1, 1),
-            Binding::Update(&mut outputs[5], 1, 1),
+            Binding::Update(first_sum, 1, 1),
+            Binding::Update(first_count, 1, 1),
+            Binding::Update(second_sum, 1, 1),
+            Binding::Update(second_count, 1, 1),
+            Binding::Update(third_sum, 1, 1),
+            Binding::Update(third_count, 1, 1),
         ],
     )
 }
