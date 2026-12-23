@@ -85,7 +85,9 @@ fn is_loop_input(a: &&syn::Attribute) -> bool {
     a.path().is_ident("loop_input")
 }
 fn is_shaped(a: &&syn::Attribute) -> bool {
-    a.path().is_ident("independent") || a.path().is_ident("covers")
+    a.path().is_ident("independent")
+        || a.path().is_ident("covers")
+        || a.path().is_ident("cover_bounds")
 }
 struct Segments {
     offsets: syn::Ident,
@@ -492,7 +494,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 if attr.path().is_ident("volume") {
                     checked_volume = true;
                     let parts = attr.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
                     )?;
                     if indices.len() != 1 || parts.len() != 3 || mutability.is_some() {
                         return Err(Error::new_spanned(
@@ -515,7 +517,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 if attr.path().is_ident("mapped_layers") {
                     checked_volume = true;
                     let parts = attr.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
                     )?;
                     if indices.len() != 1
                         || !(2..=3).contains(&parts.len())
@@ -550,7 +552,7 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 if attr.path().is_ident("column_grid") {
                     checked_volume = true;
                     let parts = attr.parse_args_with(
-                        syn::punctuated::Punctuated::<syn::Ident, syn::Token![,]>::parse_terminated,
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
                     )?;
                     if indices.len() != 1 || !(2..=3).contains(&parts.len()) {
                         return Err(Error::new_spanned(
@@ -1056,9 +1058,39 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 // Full rank, shape and allocation length are checked above.
                 checks.push(quote!(#ident.check(__gpu_device,0,false,stringify!(#ident))?;));
             } else if let Some(layout) = p.attrs.iter().find(is_shaped) {
-                let rank = layout
-                    .parse_args::<syn::LitInt>()?
-                    .base10_parse::<usize>()?;
+                let (rank, cover_bounds) = if layout.path().is_ident("cover_bounds") {
+                    let parts = layout.parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Expr, syn::Token![,]>::parse_terminated,
+                    )?;
+                    let Some(syn::Expr::Lit(first)) = parts.first() else {
+                        return Err(Error::new_spanned(layout, "cover_bounds expects rank and bound strings"));
+                    };
+                    let syn::Lit::Int(rank_lit) = &first.lit else {
+                        return Err(Error::new_spanned(layout, "cover_bounds rank must be an integer"));
+                    };
+                    let rank = rank_lit.base10_parse::<usize>()?;
+                    if parts.len() != rank + 1 {
+                        return Err(Error::new_spanned(layout, "cover_bounds expects one bound string per axis"));
+                    }
+                    let mut exprs = Vec::with_capacity(rank);
+                    for item in parts.iter().skip(1) {
+                        let syn::Expr::Lit(lit) = item else {
+                            return Err(Error::new_spanned(item, "cover_bounds bound must be a string literal"));
+                        };
+                        let syn::Lit::Str(text) = &lit.lit else {
+                            return Err(Error::new_spanned(item, "cover_bounds bound must be a string literal"));
+                        };
+                        exprs.push(syn::parse_str::<syn::Expr>(&text.value())?);
+                    }
+                    (rank, Some(exprs))
+                } else {
+                    (
+                        layout
+                            .parse_args::<syn::LitInt>()?
+                            .base10_parse::<usize>()?,
+                        None,
+                    )
+                };
                 if mutability.is_some() && layout.path().is_ident("independent") {
                     return Err(Error::new_spanned(
                         layout,
@@ -1071,6 +1103,20 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 });
                 if layout.path().is_ident("covers") {
                     checks.push(quote!(#ident.covers(&__gpu_shape)?;));
+                } else if let Some(bound_exprs) = cover_bounds {
+                    let axis_checks: Vec<_> = bound_exprs
+                        .iter()
+                        .enumerate()
+                        .map(|(axis, bound)| quote! {
+                            if (__gpu_dims[#axis] as i64) < ((__gpu_shape[#axis] as i64).min((#bound) as i64)) {
+                                return Err("array is smaller than the launch along an axis".into());
+                            }
+                        })
+                        .collect();
+                    checks.push(quote! {{
+                        let __gpu_dims = #ident.dimensions(#rank, &__gpu_shape)?;
+                        #(#axis_checks)*
+                    }});
                 }
             } else if let Some(test) = condition {
                 // Direct reads and writes share the same lane and extent.
