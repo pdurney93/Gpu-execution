@@ -26,6 +26,7 @@ mod interval;
 mod intrinsics;
 mod layer_map;
 mod loop_extents;
+mod module_attr;
 use imports::{qualified, Imports};
 pub use imports::{Audit, Dependency, RecordOverload};
 mod ordered;
@@ -832,6 +833,10 @@ struct Compiler<'a> {
     loop_ranges: HashMap<String, loop_extents::Extent>,
     loop_reads: HashMap<String, Option<loop_extents::Requirement>>,
     conditional_access: HashMap<String, Option<String>>,
+    active_shape_bounds: Vec<(usize, String)>,
+    access_bounds: HashMap<String, Vec<std::collections::BTreeSet<Option<String>>>>,
+    nonstandard_access: HashSet<String>,
+    access_standard: bool,
 }
 
 fn is_tid(e: &Expr) -> bool {
@@ -856,7 +861,68 @@ fn checked_name(s: &str) -> Result<&str> {
     Ok(s)
 }
 
+fn collect_shape_guards<'e>(
+    test: &'e Expr,
+    indices: &[String],
+    out: &mut Vec<(usize, &'e Expr)>,
+) {
+    match test {
+        Expr::BoolOp(b) if b.op == ast::BoolOp::And => {
+            for part in &b.values {
+                collect_shape_guards(part, indices, out);
+            }
+        }
+        Expr::Compare(c) if c.ops.as_slice() == [ast::CmpOp::Lt] && c.comparators.len() == 1 => {
+            if let Some(axis) = indices.iter().position(|i| Some(i.as_str()) == ident(&c.left)) {
+                // Only shape-derived bounds become size_* parameters.
+                let rhs = &c.comparators[0];
+                if let Expr::Subscript(sub) = rhs {
+                    if matches!(sub.value.as_ref(), Expr::Attribute(a) if a.attr.as_str() == "shape") {
+                        out.push((axis, rhs));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 impl Compiler<'_> {
+    fn shape_cover_bounds(&self, name: &str, rank: usize, policy: &str) -> Option<String> {
+        if policy != "covers"
+            || rank < 2
+            || self.indices.len() != rank
+            || self.nonstandard_access.contains(name)
+        {
+            return None;
+        }
+        let axes = self.access_bounds.get(name)?;
+        if axes.len() != rank {
+            return None;
+        }
+        let mut any_guarded = false;
+        let mut parts = Vec::with_capacity(rank);
+        for (d, set) in axes.iter().enumerate() {
+            if set.is_empty() || set.contains(&None) {
+                parts.push(format!("\"__gpu_shape[{d}]\""));
+            } else {
+                any_guarded = true;
+                let mut values: Vec<&str> = set.iter().filter_map(|v| v.as_deref()).collect();
+                values.sort_unstable();
+                values.dedup();
+                let mut expr = values[0].to_owned();
+                for next in &values[1..] {
+                    expr = format!("({expr}).max({next})");
+                }
+                parts.push(format!("\"{expr}\""));
+            }
+        }
+        if !any_guarded {
+            return None;
+        }
+        Some(format!("#[cover_bounds({rank}, {})] ", parts.join(", ")))
+    }
+
     fn local_declarations(&self) -> String {
         let mut code = String::new();
         // Parameters are uniform inputs. Mutations belong to a per-lane copy.
@@ -1917,7 +1983,11 @@ impl Compiler<'_> {
                 } else {
                     Layout::Shaped { rank: ndim }
                 };
-                format!("#[{policy}({ndim})] ")
+                if let Some(bounds) = self.shape_cover_bounds(&arg.name, ndim, policy) {
+                    bounds
+                } else {
+                    format!("#[{policy}({ndim})] ")
+                }
             } else if rank == 1
                 && slots.is_none()
                 && !reduction
@@ -2305,7 +2375,25 @@ impl Compiler<'_> {
                         let interior = self.sweeps.assume(&test.test);
                         let incoming = self.writes.reaching.clone();
                         let can_exit = self.depth == 0 && self.loop_depth == 0 && !self.expanded;
+                        let outer_shape_bounds = self.active_shape_bounds.clone();
+                        let mut raw_bounds = Vec::new();
+                        collect_shape_guards(&test.test, &self.indices, &mut raw_bounds);
+                        for (axis, rhs) in raw_bounds {
+                            let Expr::Subscript(sub) = rhs else { continue };
+                            let Expr::Attribute(attr) = sub.value.as_ref() else { continue };
+                            let Some(key) = self.reference(&attr.value) else { continue };
+                            let Some(ndim) = self.ranks.get(&key).copied() else { continue };
+                            if let Expr::Constant(k) = sub.slice.as_ref() {
+                                if let Constant::Int(int) = &k.value {
+                                    if let Ok(shape_axis) = int.to_string().parse::<usize>() {
+                                        let code = format!("(v_{key}.dimensions({ndim}, &__gpu_shape)?[{shape_axis}] as i64)");
+                                        self.active_shape_bounds.push((axis, code));
+                                    }
+                                }
+                            }
+                        }
                         let yes = self.statements(&test.body)?;
+                        self.active_shape_bounds = outer_shape_bounds;
                         let then_stores = std::mem::replace(&mut self.writes.reaching, incoming);
                         self.sweeps.restore(interior);
                         if added.is_some() {
