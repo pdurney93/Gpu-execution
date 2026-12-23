@@ -84,10 +84,10 @@ impl Storage {
             return self.ss * (top - bottom);
         }
         if h == old {
-            // At or beyond a contact use the one-sided derivative only for
-            // forcing directed back into the storage interval. A flat,
-            // unforced plateau must not masquerade as an anchor.
-            let inward = (h <= bottom && recharge > 0.) || (h >= top && recharge < 0.);
+            // At a contact use the one-sided derivative only for a forcing
+            // directed into the storage interval. A flat, unforced plateau
+            // must not masquerade as an anchor in a closed component.
+            let inward = (h == bottom && recharge > 0.) || (h == top && recharge < 0.);
             let yield_term = if (bottom < h && h < top) || inward {
                 self.sy
             } else {
@@ -850,7 +850,10 @@ impl Model {
                         self.top[i],
                         self.recharge[i],
                         c.confined,
-                    ) > 0.;
+                    ) > 0.
+                        || (sto.sy > 0.
+                            && ((h < self.bottom[i] && self.recharge[i] > 0.)
+                                || (h > self.top[i] && self.recharge[i] < 0.)));
                 }
                 for j in neighbours(i, w, n) {
                     if self.active[j] == 0 {
