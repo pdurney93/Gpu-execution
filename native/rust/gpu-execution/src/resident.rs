@@ -57,7 +57,9 @@ impl Resident {
 
     pub fn mesh(points: &Buffer<f32>, indices: &Buffer<i32>) -> Result<Self> {
         let device = points.device();
-        if !points.len().is_multiple_of(3)
+        if points.is_empty()
+            || indices.is_empty()
+            || !points.len().is_multiple_of(3)
             || !indices.len().is_multiple_of(3)
             || points.len() + indices.len() > i32::MAX as usize - 7
         {
