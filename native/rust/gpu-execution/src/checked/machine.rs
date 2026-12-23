@@ -406,7 +406,7 @@ macro_rules! evaluator {
                             regs[target] = n;
                         } else {
                             let pos = regs[target];
-                            if !(pos >= 0.0f64 && pos < n && pos == pos.floor()) {
+                            if !(pos >= 0.0f64 && pos < n as f64 && pos == pos.floor()) {
                                 error = 2i32;
                             }
                         }
@@ -630,8 +630,70 @@ pub(super) mod gpu {
     fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
         tags[offset].exchange(value)
     }
-    // A single cursor per worker survives interpreter tick boundaries.
-    // The verifier refuses programs with multiple cursor construction sites.
+
+    // Each live state register owns one slot until the register is reused.
+    // A new query on that register replaces only its own earlier state.
+    #[cube]
+    fn claim_cursor(
+        regs: &mut [f64],
+        base: usize,
+        count: usize,
+        slots: usize,
+        owner: usize,
+        kind: f64,
+    ) -> usize {
+        let mut selected = slots;
+        let mut free = slots;
+        let mut slot = 0usize;
+        while slot < slots {
+            let at = base + slot * count * 12usize;
+            if regs[at + 11usize * count] == 0.0f64 {
+                if free == slots {
+                    free = slot;
+                }
+            } else if regs[at + 10usize * count] == owner as f64 {
+                selected = slot;
+            }
+            slot += 1usize;
+        }
+        if selected == slots {
+            selected = free;
+        }
+        if selected < slots {
+            let at = base + selected * count * 12usize;
+            regs[at + 10usize * count] = owner as f64;
+            regs[at + 11usize * count] = kind;
+        }
+        selected
+    }
+
+    #[cube]
+    fn find_cursor(
+        regs: &[f64],
+        base: usize,
+        count: usize,
+        slots: usize,
+        owner: usize,
+        kind: f64,
+        handle: f64,
+    ) -> usize {
+        let mut selected = slots;
+        let mut slot = 0usize;
+        while slot < slots {
+            let at = base + slot * count * 12usize;
+            if regs[at + 9usize * count] == handle
+                && regs[at + 10usize * count] == owner as f64
+                && regs[at + 11usize * count] == kind
+            {
+                selected = slot;
+            }
+            slot += 1usize;
+        }
+        selected
+    }
+
+    // Cursor state survives interpreter tick boundaries. The resource
+    // directory carries the number of static construction sites.
     #[cube]
     fn spatial(
         inst: u32,
@@ -643,17 +705,21 @@ pub(super) mod gpu {
         lane: usize,
         count: usize,
     ) -> i32 {
-        let scratch = regs.len() - count * 12usize + lane;
+        let last = input.len() - 1usize;
+        let cursors = (input[last - 1usize] as usize).max(1usize);
+        let scratch = regs.len() - count * 12usize * cursors + lane;
         let mut first = lane + (1usize + (a >> 8usize)) * count;
-        if inst == op::HASH_GRID_POINT_ID || inst == op::HASH_GRID_QUERY_NEXT || inst == op::MESH_AABB_QUERY_NEXT {
+        if inst == op::HASH_GRID_POINT_ID
+            || inst == op::HASH_GRID_QUERY_NEXT
+            || inst == op::MESH_AABB_QUERY_NEXT
+        {
             first = lane + (1usize + a) * count;
         }
         let handle = regs[first];
         let mut error = 8i32;
-        let last = input.len() - 1usize;
         let mut valid = false;
         for j in 0..input[last] as usize {
-            if handle == input[last - 1usize - j] {
+            if handle == input[last - 2usize - j] {
                 valid = true;
             }
         }
@@ -684,7 +750,10 @@ pub(super) mod gpu {
                     }
                 } else if inst == op::HASH_GRID_QUERY_NEW {
                     let radius = regs[first + 4usize * count] as f32;
-                    if radius >= 0.0f32 {
+                    let owner = (target - lane) / count;
+                    let selected = claim_cursor(regs, scratch, count, cursors, owner, 1.0f64);
+                    if radius >= 0.0f32 && selected < cursors {
+                        let scratch = scratch + selected * count * 12usize;
                         error = 0i32;
                         #[unroll]
                         for axis in 0..3usize {
@@ -706,48 +775,67 @@ pub(super) mod gpu {
                         regs[scratch + 9usize * count] = handle;
                         regs[target] = handle;
                     }
-                } else if inst == op::HASH_GRID_QUERY_NEXT
-                    && regs[scratch + 9usize * count] == handle
-                {
-                    let dx = regs[scratch + 3usize * count] as i32;
-                    let dy = regs[scratch + 4usize * count] as i32;
-                    let dz = regs[scratch + 5usize * count] as i32;
-                    let mut scan = regs[scratch + 6usize * count] as i32;
-                    let mut slot = regs[scratch + 7usize * count] as usize;
-                    let mut end = regs[scratch + 8usize * count] as usize;
-                    while slot == end && scan < dx * dy * dz {
-                        let x = (regs[scratch] as i32 + scan % dx) % nx;
-                        let y = (regs[scratch + count] as i32 + (scan / dx) % dy) % ny;
-                        let z = (regs[scratch + 2usize * count] as i32 + scan / (dx * dy)) % nz;
-                        let cell = data + ((z * ny + y) * nx + x) as usize;
-                        slot = input[cell] as usize;
-                        end = input[cell + 1usize] as usize;
-                        scan += 1i32;
+                } else if inst == op::HASH_GRID_QUERY_NEXT {
+                    let owner = (first - lane) / count;
+                    let selected =
+                        find_cursor(regs, scratch, count, cursors, owner, 1.0f64, handle);
+                    if selected < cursors {
+                        let scratch = scratch + selected * count * 12usize;
+                        let dx = regs[scratch + 3usize * count] as i32;
+                        let dy = regs[scratch + 4usize * count] as i32;
+                        let dz = regs[scratch + 5usize * count] as i32;
+                        let mut scan = regs[scratch + 6usize * count] as i32;
+                        let mut slot = regs[scratch + 7usize * count] as usize;
+                        let mut end = regs[scratch + 8usize * count] as usize;
+                        while slot == end && scan < dx * dy * dz {
+                            let x = (regs[scratch] as i32 + scan % dx) % nx;
+                            let y = (regs[scratch + count] as i32 + (scan / dx) % dy) % ny;
+                            let z = (regs[scratch + 2usize * count] as i32 + scan / (dx * dy)) % nz;
+                            let cell = data + ((z * ny + y) * nx + x) as usize;
+                            slot = input[cell] as usize;
+                            end = input[cell + 1usize] as usize;
+                            scan += 1i32;
+                        }
+                        regs[target] = -1.0f64;
+                        if slot < end {
+                            regs[target] = input[ids + slot];
+                            slot += 1usize;
+                        }
+                        regs[scratch + 6usize * count] = scan as f64;
+                        regs[scratch + 7usize * count] = slot as f64;
+                        regs[scratch + 8usize * count] = end as f64;
+                        error = 0i32;
                     }
-                    regs[target] = -1.0f64;
-                    if slot < end {
-                        regs[target] = input[ids + slot];
-                        slot += 1usize;
+                }
+            } else if kind == 3.0f64
+                && (inst == op::VOLUME_WORLD_TO_INDEX || inst == op::VOLUME_SAMPLE_GRAD_F)
+            {
+                error = crate::checked::geometry::volume(
+                    inst, input, start, regs, first, target, count,
+                );
+            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEW {
+                let owner = (target - lane) / count;
+                let selected = claim_cursor(regs, scratch, count, cursors, owner, 2.0f64);
+                if selected < cursors {
+                    let scratch = scratch + selected * count * 12usize;
+                    for k in 0..6usize {
+                        regs[scratch + k * count] = regs[first + (k + 1usize) * count];
                     }
-                    regs[scratch + 6usize * count] = scan as f64;
-                    regs[scratch + 7usize * count] = slot as f64;
-                    regs[scratch + 8usize * count] = end as f64;
+                    regs[scratch + 6usize * count] = 0.0f64;
+                    regs[scratch + 9usize * count] = handle;
+                    regs[target] = handle;
                     error = 0i32;
                 }
-            } else if kind == 3.0f64 && (inst == op::VOLUME_WORLD_TO_INDEX || inst == op::VOLUME_SAMPLE_GRAD_F) {
-                error = crate::checked::geometry::volume(inst, input, start, regs, first, target, count);
-            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEW {
-                for k in 0..6usize {
-                    regs[scratch + k * count] = regs[first + (k + 1usize) * count];
+            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEXT {
+                let owner = (first - lane) / count;
+                let selected = find_cursor(regs, scratch, count, cursors, owner, 2.0f64, handle);
+                if selected < cursors {
+                    let scratch = scratch + selected * count * 12usize;
+                    let face =
+                        crate::checked::geometry::next_face(input, data, n, regs, scratch, count);
+                    regs[target] = face;
+                    error = 0i32;
                 }
-                regs[scratch + 6usize * count] = 0.0f64;
-                regs[scratch + 9usize * count] = handle;
-                regs[target] = handle;
-                error = 0i32;
-            } else if kind == 2.0f64 && inst == op::MESH_AABB_QUERY_NEXT && regs[scratch + 9usize * count] == handle {
-                let face = crate::checked::geometry::next_face(input, data, n, regs, scratch, count);
-                regs[target] = face;
-                error = 0i32;
             } else if kind == 2.0f64 && inst == op::MESH_QUERY_POINT {
                 crate::checked::geometry::point(input, data, n, regs, first, target, count);
                 error = 0i32;
@@ -830,8 +918,9 @@ pub(super) mod gpu {
                     for k in 0..3usize {
                         let j = (k + 1usize) % 3usize;
                         let l = (k + 2usize) % 3usize;
-                        let c = ((input[q+j]-input[p+j]) * (input[r+l]-input[p+l])
-                            - (input[q+l]-input[p+l]) * (input[r+j]-input[p+j])) as f32;
+                        let c = ((input[q + j] - input[p + j]) * (input[r + l] - input[p + l])
+                            - (input[q + l] - input[p + l]) * (input[r + j] - input[p + j]))
+                            as f32;
                         norm += c * c;
                         regs[target + (6usize + k) * count] = c as f64;
                     }
