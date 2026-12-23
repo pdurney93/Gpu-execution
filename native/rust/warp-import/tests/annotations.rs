@@ -273,3 +273,77 @@ fn native_uint64_arrays_avoid_float_registers() {
     }
     assert!(!result.rust.contains("as f64"));
 }
+
+#[test]
+fn module_getattr_dtype_aliases_resolve_across_packages() {
+    let base = std::env::temp_dir().join(format!("warp-getattr-dtype-{}", std::process::id()));
+    let package = base.join("pkg");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("__init__.py"), "").unwrap();
+    let config = r#"
+import os
+PRECISION_MODE = os.environ.get("WARP_IMPORT_TEST_GETATTR_MODE_UNSET", "fp64")
+def __getattr__(name: str):
+    if name == "BED_FLOAT":
+        import warp as wp
+        return wp.float64 if PRECISION_MODE in ("fp64", "mixed") else wp.float32
+    if name == "STAGE_FLOAT":
+        import warp as wp
+        return wp.float64
+    raise AttributeError(name)
+"#;
+    std::fs::write(package.join("config.py"), config).unwrap();
+    let code = r#"
+import pkg.config as cfg
+from pkg.config import BED_FLOAT, STAGE_FLOAT as SF
+from .config import BED_FLOAT as LOCAL_BED
+@wp.kernel
+def copy(a: wp.array2d(dtype=BED_FLOAT), b: wp.array2d(dtype=cfg.STAGE_FLOAT), c: wp.array2d(dtype=SF), d: wp.array2d(dtype=LOCAL_BED)):
+    i, j = wp.tid()
+    b[i, j] = wp.float64(a[i, j])
+"#;
+    let path = package.join("solver.py");
+    std::fs::write(&path, code).unwrap();
+    let roots = package.to_str();
+    let report = warp_import::audit_path_with_roots(&path, code, Some("f64"), roots).unwrap();
+    assert_eq!(report.findings.len(), 1);
+    assert!(
+        report.findings[0].result.is_ok(),
+        "{:?}",
+        report.findings[0].result
+    );
+    let resolved = report.findings[0].result.as_ref().unwrap();
+    assert_eq!(resolved.arguments[0].ty, "f64");
+    assert_eq!(resolved.arguments[1].ty, "f64");
+    assert_eq!(resolved.arguments[2].ty, "f64");
+    assert_eq!(resolved.arguments[3].ty, "f64");
+
+    // Explicit FP32 precision selects the other branch of the same __getattr__.
+    let fp32 = config.replace(
+        "os.environ.get(\"WARP_IMPORT_TEST_GETATTR_MODE_UNSET\", \"fp64\")",
+        "\"fp32\"",
+    );
+    std::fs::write(package.join("config.py"), fp32).unwrap();
+    let fp32_report = warp_import::audit_path_with_roots(&path, code, Some("f32"), roots).unwrap();
+    assert!(
+        fp32_report.findings[0].result.is_ok(),
+        "{:?}",
+        fp32_report.findings[0].result
+    );
+    let fp32_resolved = fp32_report.findings[0].result.as_ref().unwrap();
+    assert_eq!(fp32_resolved.arguments[0].ty, "f32");
+    assert_eq!(fp32_resolved.arguments[1].ty, "f64");
+
+    let unknown = r#"
+MODE = "unknown"
+def __getattr__(name):
+    if name == "BED_FLOAT" and MODE == "fp64":
+        import warp as wp
+        return wp.float64
+    raise AttributeError(name)
+"#;
+    std::fs::write(package.join("config.py"), unknown).unwrap();
+    let failed = warp_import::audit_path_with_roots(&path, code, Some("f64"), roots).unwrap();
+    assert!(failed.findings[0].result.is_err());
+    std::fs::remove_dir_all(base).unwrap();
+}

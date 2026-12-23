@@ -79,6 +79,49 @@ def check(root):
     print("Installed loader, cache reuse, imported helper invalidation and rejection checks passed")
 
 
+GUARDED_BOUNDS = """
+import sys
+import warp as wp
+
+@wp.kernel
+def mix(qx: wp.array2d(dtype=wp.float64), qy: wp.array2d(dtype=wp.float64), bnd: wp.array2d(dtype=wp.int32)):
+    j, i = wp.tid()
+    if j < qx.shape[0]:
+        qx[j, i] = wp.float64(bnd[j, i]) + wp.float64(i)
+    if i < qy.shape[1]:
+        qy[j, i] = wp.float64(j * 10 + i)
+
+mode = sys.argv[1]
+ny, nx = 3, 4
+qx = wp.zeros((ny, nx + 1), dtype=wp.float64, device='cpu')
+qy = wp.zeros((ny + 1, nx), dtype=wp.float64, device='cpu')
+bnd = wp.zeros((ny, nx + 1), dtype=wp.int32, device='cpu')
+if mode == 'narrow_qx':
+    qx = wp.zeros((ny, nx), dtype=wp.float64, device='cpu')
+elif mode == 'small_bnd':
+    bnd = wp.zeros((ny - 1, nx + 1), dtype=wp.int32, device='cpu')
+wp.launch(mix, dim=(ny + 1, nx + 1), inputs=[qx, qy, bnd], device='cpu')
+wp.synchronize_device('cpu')
+assert qx.numpy().tolist() == [[float(i) for i in range(nx + 1)] for _ in range(ny)], qx.numpy()
+assert qy.numpy().tolist() == [[float(j * 10 + i) for i in range(nx)] for j in range(ny + 1)], qy.numpy()
+print('guarded-bounds-ok')
+"""
+
+
+def check_guarded_bounds(root):
+    cache = root / "guarded-cache"
+    program = root / "guarded_bounds.py"
+    program.write_text(GUARDED_BOUNDS)
+    env = dict(os.environ, GPU_EXECUTION_CACHE=str(cache), GPU_EXECUTION_DEVICE="cpu")
+    for name in ("PYTHONPATH", "GPU_EXECUTION_SOURCES", "WARP_IMPORT_ROOTS", "WARP_FLOAT"):
+        env.pop(name, None)
+    run(env, program, "ok")
+    run(env, program, "narrow_qx", failure="array is smaller than the launch along an axis")
+    run(env, program, "small_bnd", failure="array is smaller than the launch along an axis")
+    print("Guarded union-grid launch acceptance and bounds rejection checks passed")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         check(Path(scratch))
+        check_guarded_bounds(Path(scratch))

@@ -148,3 +148,45 @@ def double(x: wp.array(dtype=Any)):
         assert!(variants[label]["status"]["executed"].is_null());
     }
 }
+
+#[test]
+fn directory_inputs_skip_and_hash_unparsed_modules_without_hiding_entry_errors() {
+    let scratch = tempfile::tempdir().unwrap();
+    let package = scratch.path().join("model");
+    fs::create_dir(&package).unwrap();
+    fs::write(package.join("__init__.py"), "").unwrap();
+    fs::write(
+        package.join("kernels.py"),
+        "@wp.kernel\ndef step(x: wp.array(dtype=wp.float64)):\n    x[wp.tid()] = 1.0\n",
+    )
+    .unwrap();
+    fs::write(package.join("optional_syntax.py"), "def broken(:\n").unwrap();
+
+    let scan = |target: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_warp-import"))
+            .arg("inputs")
+            .arg(target)
+            .output()
+            .unwrap()
+    };
+    let dir_scan = scan(&package);
+    assert!(
+        dir_scan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dir_scan.stderr)
+    );
+    let report: Value = serde_json::from_slice(&dir_scan.stdout).unwrap();
+    assert_eq!(report["has_kernels"], true);
+    let canonical = package.canonicalize().unwrap();
+    assert_eq!(
+        report["sources"],
+        serde_json::json!([
+            canonical.join("__init__.py"),
+            canonical.join("kernels.py"),
+            canonical.join("optional_syntax.py")
+        ])
+    );
+
+    let single_bad = scan(&package.join("optional_syntax.py"));
+    assert!(!single_bad.status.success());
+}
