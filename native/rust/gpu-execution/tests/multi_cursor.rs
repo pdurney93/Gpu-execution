@@ -719,6 +719,8 @@ fn execute_identity(
     let bx = d.upload(&coordinates(0, &second))?;
     let by = d.upload(&coordinates(1, &second))?;
     let bz = d.upload(&coordinates(2, &second))?;
+    let [first_sum, first_count, second_sum, second_count, alias_sum, alias_count, replacement_sum, replacement_count] =
+        outputs;
     execute(
         d,
         3,
@@ -733,14 +735,14 @@ fn execute_identity(
             Binding::Input(&bx, 1, 1),
             Binding::Input(&by, 1, 1),
             Binding::Input(&bz, 1, 1),
-            Binding::Update(&mut outputs[0], 1, 1),
-            Binding::Update(&mut outputs[1], 1, 1),
-            Binding::Update(&mut outputs[2], 1, 1),
-            Binding::Update(&mut outputs[3], 1, 1),
-            Binding::Update(&mut outputs[4], 1, 1),
-            Binding::Update(&mut outputs[5], 1, 1),
-            Binding::Update(&mut outputs[6], 1, 1),
-            Binding::Update(&mut outputs[7], 1, 1),
+            Binding::Update(first_sum, 1, 1),
+            Binding::Update(first_count, 1, 1),
+            Binding::Update(second_sum, 1, 1),
+            Binding::Update(second_count, 1, 1),
+            Binding::Update(alias_sum, 1, 1),
+            Binding::Update(alias_count, 1, 1),
+            Binding::Update(replacement_sum, 1, 1),
+            Binding::Update(replacement_count, 1, 1),
         ],
     )
 }
