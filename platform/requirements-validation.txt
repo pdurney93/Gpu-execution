@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Pinned build and numerical-test dependencies for standalone validation.
+# NumPy 2.2 remains compatible with the documented Python 3.10 minimum.
+numpy==2.2.6
+mpmath==1.3.0
+setuptools==80.9.0
+wheel==0.45.1
