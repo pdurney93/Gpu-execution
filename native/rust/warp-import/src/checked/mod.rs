@@ -652,9 +652,15 @@ impl Builder {
             // An append can still fail the capacity check after evaluation.
             // Keep all other writes private until the scan has succeeded.
             let target = if selection.is_some_and(|plan| plan.owns(id)) {
-                if layout.access != Access::Update || a.rank != 1 || a.width != 1 || a.ty != "i32" {
+                if !matches!(layout.access, Access::Update | Access::AtomicI32)
+                    || a.rank != 1
+                    || a.width != 1
+                    || a.ty != "i32"
+                {
                     return Err("expected an exclusive index selection".into());
                 }
+                // Selection replaces the original atomic reservation with
+                // private output flags, bound as an ordinary update below.
                 a.layout = Layout::Optional;
                 writeln!(append_fallback, "v_{id}.check(device,0,false,{id:?})?;").unwrap();
                 "&mut flags".into()
@@ -847,8 +853,8 @@ fn lower<'a>(
         } else if let Some((_, field)) = a.record_column() {
             let class = compiler.structures.get(key).ok_or("missing record type")?;
             if !matches!(scope.locals.get(key), Some(Value::Table(..))) {
-                scope.local(key, Value::Table(class, BTreeMap::new()));
-            }
+                return Err("missing record table".into());
+            };
             let Some(Value::Table(_, columns)) = scope.locals.get_mut(key) else {
                 return Err("missing record table".into());
             };
@@ -878,6 +884,15 @@ fn lower<'a>(
         }
     }
     b.prune(&mut args)?;
+    if let Some(plan) = &selection {
+        // The selection removes the original atomic reservation. Its
+        // private output flags use ordinary update semantics on every path.
+        for (arg, layout) in args.iter_mut().zip(&mut b.storage) {
+            if plan.owns(&arg.name) && layout.access == Access::AtomicI32 {
+                layout.access = Access::Update;
+            }
+        }
+    }
     let grid_stride = matches!(f.body.last(),Some(Stmt::For(stmt)) if
         matches!(&*stmt.iter,Expr::Call(call) if ident(&call.func)==Some("range") && call.args.len()==3));
     let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection, grid_stride)?;
