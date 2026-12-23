@@ -11,9 +11,9 @@ mod journal;
 pub use cpu::CpuWorker;
 #[doc(hidden)]
 pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
-mod machine;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod geometry;
+mod machine;
 mod packets;
 mod program;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -90,6 +90,7 @@ pub fn submitted_stencil() {
 }
 #[doc(hidden)]
 pub fn submitted_rows(device: &Device) {
+    // The generated kernel has already recorded its own dispatch.
     COMPILED.set(Some(CompiledPath::Rows));
     device.submitted();
 }
@@ -207,15 +208,6 @@ fn dispatch_bounded(
     if program.verify(bindings)?.spatial {
         return Err("spatial queries require the spatial feature".into());
     }
-    if program.verify(bindings)?.spatial && device.target() != crate::Target::Cpu {
-        let mut cursors = 0;
-        for inst in program.code.chunks_exact(execution_ir::WORDS) {
-            if matches!(inst[0], op::HASH_GRID_QUERY_NEW | op::MESH_AABB_QUERY_NEW) {
-                cursors += 1;
-            }
-        }
-        if cursors > 1 { return Err("multiple device spatial cursors are unsupported".into()); }
-    }
     // A queue uses one worker or one group per logical direction. A
     // per-launch scalar override changes only its induction variable.
     if device.target() != crate::Target::Cpu && (1..=4).contains(&n) && aliases.is_empty() {
@@ -301,6 +293,12 @@ enum Schedule {
     Structured,
 }
 
+fn spatial_cursor_count(code: &[u32]) -> usize {
+    code.chunks_exact(execution_ir::WORDS)
+        .filter(|inst| matches!(inst[0], op::HASH_GRID_QUERY_NEW | op::MESH_AABB_QUERY_NEW))
+        .count()
+}
+
 fn attempt(
     program: &Program<'_>,
     device: &Device,
@@ -347,7 +345,17 @@ fn attempt(
     if window > 0x00ff_ffff {
         return Err("checked window exceeds register limit".into());
     }
-    let per_worker = window as usize + 1 + extra;
+    let cursor_count = spatial_cursor_count(code).max(1);
+    let spatial_registers = if plan.spatial && device.target() != crate::Target::Cpu {
+        cursor_count
+            .checked_mul(12)
+            .ok_or("spatial cursor storage overflow")?
+    } else {
+        0
+    };
+    let per_worker = (window as usize + 1 + extra)
+        .checked_add(spatial_registers)
+        .ok_or("checked worker storage overflow")?;
     let active = if device.target() == crate::Target::Cpu {
         1
     } else {
@@ -371,8 +379,11 @@ fn attempt(
         size(&mut register_count, extra)?;
         base
     };
-    if plan.spatial && device.target() != crate::Target::Cpu {
-        size(&mut register_count, active * 12)?;
+    if spatial_registers != 0 {
+        let scratch = active
+            .checked_mul(spatial_registers)
+            .ok_or("spatial cursor storage overflow")?;
+        size(&mut register_count, scratch)?;
     }
     if register_count > i32::MAX as usize {
         return Err("register bank exceeds int32".into());
@@ -382,10 +393,12 @@ fn attempt(
     for (slot, arg) in bindings.iter().enumerate() {
         if let Binding::Resource(id) = arg {
             if device.target() == crate::Target::Cpu {
-                if *id > (1u64 << 53) { return Err("invalid CPU resource token".into()); }
+                if *id > (1u64 << 53) {
+                    return Err("invalid CPU resource token".into());
+                }
                 prefix.push(*id as f64);
             } else {
-                geometries.push((prefix.len(),crate::resident::lookup(device,*id)?));
+                geometries.push((prefix.len(), crate::resident::lookup(device, *id)?));
                 prefix.push(0.);
             }
         } else if let Binding::Scalar(v) = arg {
@@ -476,20 +489,28 @@ fn attempt(
         }
     }
     let mut directory = Vec::new();
-    for (slot,bank) in &geometries {
-        prefix[*slot] = size(&mut source_len,bank.len())? as f64;
+    for (slot, bank) in &geometries {
+        prefix[*slot] = size(&mut source_len, bank.len())? as f64;
         directory.push(prefix[*slot]);
     }
     if plan.spatial && !host {
+        // The evaluator uses the penultimate word for per-worker cursor
+        // scratch and the final word to validate immutable resource offsets.
+        directory.push(cursor_count as f64);
         directory.push(geometries.len() as f64);
-        size(&mut source_len,directory.len())?;
+        size(&mut source_len, directory.len())?;
     }
     let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
-    for (slot,bank) in &geometries {
+    for (slot, bank) in &geometries {
         inputs.copy_from(bank, prefix[*slot] as usize, 0, bank.len())?;
     }
     if !directory.is_empty() {
-        inputs.copy_from(&device.upload(&directory)?,source_len-directory.len(),0,directory.len())?;
+        inputs.copy_from(
+            &device.upload(&directory)?,
+            source_len - directory.len(),
+            0,
+            directory.len(),
+        )?;
     }
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     // Reserve the tail for a bounded transactional diagnostic journal.
@@ -513,7 +534,10 @@ fn attempt(
     for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
-            Binding::Scalar(_) | Binding::Resource(_) | Binding::Alias(..) | Binding::SharedUpdate(..) => {}
+            Binding::Scalar(_)
+            | Binding::Resource(_)
+            | Binding::Alias(..)
+            | Binding::SharedUpdate(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}
@@ -635,11 +659,17 @@ fn attempt(
         let mut output = String::new();
         for i in 0..count {
             let slot = end - 2 * (i + 1);
-            let format = plan.formats.get(&(data[slot] as u32)).ok_or("invalid diagnostic id")?;
+            let format = plan
+                .formats
+                .get(&(data[slot] as u32))
+                .ok_or("invalid diagnostic id")?;
             output.push_str(&format.replace("%d", &data[slot + 1].to_string()));
         }
         use std::io::Write;
-        std::io::stdout().lock().write_all(output.as_bytes()).map_err(|e| e.to_string())?;
+        std::io::stdout()
+            .lock()
+            .write_all(output.as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     for (arg, header) in bindings
         .iter_mut()
@@ -709,7 +739,9 @@ impl Job<'_> {
             #[cfg(feature = "spatial")]
             let _cursor_scope = if self.uses_spatial {
                 Some(crate::warp_spatial::Worker::enter()?)
-            } else { None };
+            } else {
+                None
+            };
             self.registers.host_mut().fill(0.0);
             let mut status = 1;
             let mut tick = 0;
@@ -911,6 +943,7 @@ mod tests {
             [TID, 0, 0, 0],
             [LITERAL, 1, 0, 0],
             [LOAD, 2, 0, 0],
+            [LOAD, 3, 2, 0],
             [STORE, 2, 3, 0],
             [LOAD, 3, 2, 0],
             [LOAD, 4, 1, 1],
@@ -954,7 +987,7 @@ mod tests {
             [LOAD, 3, 1, 0],
             [LOAD, 4, 2, 1],
             [ADD, 5, 2, 3],
-            [STORE, 5, 3, 0],
+            [STORE, 5, 2, 1],
             [I_ATOMIC_ADD, 4, 4, 1],
             [END, 0, 0, 0],
         ]
