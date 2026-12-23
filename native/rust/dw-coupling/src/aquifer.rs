@@ -154,27 +154,6 @@ fn contact_mode(head: f64, bed: f64) -> ContactMode {
     }
 }
 
-/// Newton failures for which trying a different contact equation can be
-/// meaningful. Backend, sparse-solver, validation and corrupt-result errors
-/// deliberately do not belong to this classification. A singular Jacobian is
-/// considered separately below, and only with proof of a storage-bound crossing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ContactRecovery {
-    LineSearchStalled,
-    IterationLimit,
-    SingularAtStorageCapacity,
-}
-
-fn contact_recovery(error: &str) -> Option<ContactRecovery> {
-    match error {
-        "Newton line search stalled" => Some(ContactRecovery::LineSearchStalled),
-        "Newton iteration limit reached before physical acceptance" => {
-            Some(ContactRecovery::IterationLimit)
-        }
-        _ => None,
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub struct Solution {
     pub head_m: Vec<f64>,
@@ -309,6 +288,26 @@ impl Aquifer {
         let contact_cells: Vec<_> = (0..n)
             .filter(|&i| contact.is_some_and(|c| c.mask[i]))
             .collect();
+        if let Some(c) = contact {
+            for &i in &contact_cells {
+                if modes[i] != ContactMode::Dry {
+                    continue;
+                }
+                let available = recharge_m3[i] + c.predictor_m3[i];
+                let upward =
+                    self.specific_yield * area * (self.top_m[i] - previous[i]).max(0.);
+                let downward =
+                    self.specific_yield * area * (previous[i] - self.bottom_m[i]).max(0.);
+                // Start with the finite-surface equation when the dry
+                // equation must cross a clamped-storage bound. This avoids
+                // using a singular sparse Jacobian as a recovery signal.
+                if (available > 0. && available > upward)
+                    || (available < 0. && -available > downward)
+                {
+                    modes[i] = ContactMode::SupplyLimited;
+                }
+            }
+        }
         // A state is global: one stationary cell must not invalidate progress
         // in another cell. Repeating a complete state is permitted while the
         // coupled head is still changing at more than representation scale.
@@ -376,7 +375,7 @@ impl Aquifer {
                 conductance: &conductance,
                 stage: &stage,
             });
-            let solved = match model.solve_newton(
+            let solved = match model.solve_newton_typed(
                 &controls,
                 newton,
                 conditions,
@@ -386,30 +385,10 @@ impl Aquifer {
             ) {
                 Ok(result) => result.solution,
                 Err(error) => {
-                    let recovery = contact_recovery(&error).or_else(|| {
-                        if error != "missing or singular CSR diagonal" {
-                            return None;
-                        }
-                        let c = contact?;
-                        let crosses_storage_bound = contact_cells.iter().any(|&i| {
-                            if modes[i] != ContactMode::Dry {
-                                return false;
-                            }
-                            let available = recharge_m3[i] + c.predictor_m3[i];
-                            let upward =
-                                self.specific_yield * area * (self.top_m[i] - previous[i]).max(0.);
-                            let downward = self.specific_yield
-                                * area
-                                * (previous[i] - self.bottom_m[i]).max(0.);
-                            (available > 0. && available > upward)
-                                || (available < 0. && -available > downward)
-                        });
-                        crosses_storage_bound.then_some(ContactRecovery::SingularAtStorageCapacity)
-                    });
-                    if recovery.is_none() || contact_cells.is_empty() {
-                        return Err(error);
+                    if !error.recoverable_contact() || contact_cells.is_empty() {
+                        return Err(error.into_message());
                     }
-                    recovery_context.get_or_insert_with(|| error.clone());
+                    recovery_context.get_or_insert_with(|| error.to_string());
                     if recovery_attempts >= 2 * contact_cells.len() {
                         let first = recovery_context.unwrap();
                         return Err(format!(
