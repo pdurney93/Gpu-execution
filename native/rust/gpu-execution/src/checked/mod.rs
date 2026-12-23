@@ -663,7 +663,7 @@ fn attempt(
         use std::io::Write;
         std::io::stdout()
             .lock()
-            .write_all(output)
+            .write_all(output.as_bytes())
             .map_err(|e| e.to_string())?;
     }
     for (arg, header) in bindings
@@ -979,10 +979,11 @@ mod tests {
             [LITERAL, 1, 0, 0],
             [LOAD, 2, 0, 0],
             [STORE, 2, 3, 0],
-            [LOAD, 3, 2, 0],
-            [LOAD, 4, 1, 1],
-            [ADD, 5, 3, 4],
+            [LOAD, 3, 1, 0],
+            [LOAD, 4, 2, 1],
+            [ADD, 5, 2, 3],
             [STORE, 5, 3, 0],
+            [I_ATOMIC_ADD, 4, 4, 1],
             [END, 0, 0, 0],
         ]
         .concat();
