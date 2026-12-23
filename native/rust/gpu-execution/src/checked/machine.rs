@@ -320,7 +320,7 @@ macro_rules! evaluator {
                                         error = 6i32;
                                     } else if inst == op::I_DIV {
                                         value = (left / right) as f64;
-                                    } else if inst == op::I_MOD {
+                                    } else {
                                         value = (left % right) as f64;
                                     }
                                 } else if inst == op::I_AND {
@@ -627,7 +627,7 @@ pub(super) mod gpu {
         tags[offset].compare_exchange_weak(expected, replacement)
     }
     #[cube]
-    fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) {
+    fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
         tags[offset].exchange(value)
     }
 
