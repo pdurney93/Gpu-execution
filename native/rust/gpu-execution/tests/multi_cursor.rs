@@ -287,6 +287,7 @@ fn exercise(d: &Device) -> Result<()> {
         [1., 0., 0.],
         [2., 0., 0.],
         [0., 0., 1.],
+        [0., 0., 1.],
         [-4., 0., 0.],
         [0.75, -0.25, 0.5],
     ];
@@ -322,4 +323,257 @@ fn nested_repeated_and_empty_cursors_match_brute_force_device() -> Result<()> {
     let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
     assert_ne!(target, Target::Cpu);
     exercise(&Device::open(target)?)
+}
+
+fn build_mesh(d: &Device, points: &[f32], indices: &[i32]) -> Result<Grid> {
+    if d.target() == Target::Cpu {
+        return Ok(Grid::Cpu(Resource::mesh(points, indices)?));
+    }
+    let points = d.upload(points)?;
+    let indices = d.upload(indices)?;
+    Ok(Grid::Device(Resident::mesh(&points, &indices)?))
+}
+
+// Registers 15..19 hold the grid query and 20..26 hold the mesh query.
+// State register 27 is deliberately reused for both cursor kinds.
+fn mixed_code(wrong_kind: bool) -> Vec<u32> {
+    let mut code = vec![
+        [TID, 0, 0, 0],
+        [LITERAL, 1, 0, 0],
+        [LITERAL, 2, 1, 0],
+        [LOAD, 4, 0, 1],
+        [LOAD, 5, 1, 1],
+        [LOAD, 6, 2, 0],
+        [LOAD, 7, 3, 0],
+        [LOAD, 8, 4, 0],
+        [LOAD, 9, 5, 0],
+        [LOAD, 10, 6, 0],
+        [LOAD, 11, 7, 0],
+        [LOAD, 12, 8, 0],
+        [LOAD, 13, 9, 0],
+        [LOAD, 14, 10, 0],
+        [MOV, 15, 4, 0],
+        [MOV, 16, 6, 0],
+        [MOV, 17, 7, 0],
+        [MOV, 18, 8, 0],
+        [MOV, 19, 2, 0],
+        [MOV, 20, 5, 0],
+        [MOV, 21, 9, 0],
+        [MOV, 22, 10, 0],
+        [MOV, 23, 11, 0],
+        [MOV, 24, 12, 0],
+        [MOV, 25, 13, 0],
+        [MOV, 26, 14, 0],
+        [
+            HASH_GRID_QUERY_NEW,
+            27,
+            execution_ir::lanes(15, 5).unwrap(),
+            0,
+        ],
+        [
+            MESH_AABB_QUERY_NEW,
+            28,
+            execution_ir::lanes(20, 7).unwrap(),
+            0,
+        ],
+    ];
+    if wrong_kind {
+        code.extend([
+            [HASH_GRID_QUERY_NEXT, 29, 28, 0],
+            [STORE, 29, 11, 0],
+            [END, 0, 0, 0],
+        ]);
+        return code.concat();
+    }
+    code.extend([
+        [MOV, 29, 1, 0],
+        [MOV, 30, 1, 0],
+        [MOV, 31, 1, 0],
+        [MOV, 32, 1, 0],
+    ]);
+    let outer = code.len();
+    code.extend([
+        [HASH_GRID_QUERY_NEXT, 33, 27, 0],
+        [GE, 34, 33, 1],
+        [BRANCH_ZERO, 0, 34, 0],
+        [I_ADD, 29, 29, 33],
+    ]);
+    let outer_exit = code.len() - 2;
+    let inner = code.len();
+    code.extend([
+        [MESH_AABB_QUERY_NEXT, 35, 28, 0],
+        [GE, 36, 35, 1],
+        [BRANCH_ZERO, 0, 36, 0],
+        [I_ADD, 30, 30, 35],
+        [JUMP, inner as u32, 0, 0],
+    ]);
+    let inner_exit = code.len() - 3;
+    code[inner_exit][1] = code.len() as u32;
+    code.push([JUMP, outer as u32, 0, 0]);
+    code[outer_exit][1] = code.len() as u32;
+
+    // Replace the exhausted grid state with a mesh cursor on the same
+    // register. The original mesh cursor remains independent in slot 28.
+    code.push([
+        MESH_AABB_QUERY_NEW,
+        27,
+        execution_ir::lanes(20, 7).unwrap(),
+        0,
+    ]);
+    let repeated = code.len();
+    code.extend([
+        [MESH_AABB_QUERY_NEXT, 33, 27, 0],
+        [GE, 34, 33, 1],
+        [BRANCH_ZERO, 0, 34, 0],
+        [I_ADD, 32, 32, 33],
+        [JUMP, repeated as u32, 0, 0],
+    ]);
+    let repeated_exit = code.len() - 3;
+    code[repeated_exit][1] = code.len() as u32;
+    code.extend([
+        [MESH_AABB_QUERY_NEXT, 33, 27, 0],
+        [GE, 34, 33, 1],
+        [MESH_AABB_QUERY_NEXT, 35, 28, 0],
+        [GE, 36, 35, 1],
+        [I_ADD, 31, 31, 34],
+        [I_ADD, 31, 31, 36],
+        [STORE, 29, 11, 0],
+        [STORE, 30, 12, 0],
+        [STORE, 32, 13, 0],
+        [STORE, 31, 14, 0],
+        [END, 0, 0, 0],
+    ]);
+    code.concat()
+}
+
+fn execute_mixed(
+    d: &Device,
+    grid: u64,
+    mesh: u64,
+    code: &[u32],
+    outputs: &mut [Buffer<i32>; 4],
+) -> Result<()> {
+    let qx = d.upload(&[0f32, 2.])?;
+    let qy = d.upload(&[0f32, 0.])?;
+    let qz = d.upload(&[0f32, 0.])?;
+    let lx = d.upload(&[-0.25f32, 1.75])?;
+    let ly = d.upload(&[-0.25f32, -0.25])?;
+    let lz = d.upload(&[-0.25f32, -0.25])?;
+    let ux = d.upload(&[0.25f32, 2.25])?;
+    let uy = d.upload(&[0.25f32, 0.25])?;
+    let uz = d.upload(&[0.25f32, 0.25])?;
+    let [grid_sum, mesh_sum, repeated_sum, exhausted] = outputs;
+    execute(
+        d,
+        2,
+        37,
+        code,
+        &[0., 1.],
+        &mut [
+            Binding::Resource(grid),
+            Binding::Resource(mesh),
+            Binding::Input(&qx, 1, 1),
+            Binding::Input(&qy, 1, 1),
+            Binding::Input(&qz, 1, 1),
+            Binding::Input(&lx, 1, 1),
+            Binding::Input(&ly, 1, 1),
+            Binding::Input(&lz, 1, 1),
+            Binding::Input(&ux, 1, 1),
+            Binding::Input(&uy, 1, 1),
+            Binding::Input(&uz, 1, 1),
+            Binding::Update(grid_sum, 1, 1),
+            Binding::Update(mesh_sum, 1, 1),
+            Binding::Update(repeated_sum, 1, 1),
+            Binding::Update(exhausted, 1, 1),
+        ],
+    )
+}
+
+fn mesh_sum(points: &[f32], indices: &[i32], lower: [f32; 3], upper: [f32; 3]) -> i32 {
+    let mut sum = 0;
+    for (face, triangle) in indices.chunks_exact(3).enumerate() {
+        let mut overlaps = true;
+        for axis in 0..3 {
+            let a = points[triangle[0] as usize * 3 + axis];
+            let b = points[triangle[1] as usize * 3 + axis];
+            let c = points[triangle[2] as usize * 3 + axis];
+            let lo = a.min(b).min(c);
+            let hi = a.max(b).max(c);
+            overlaps &= hi >= lower[axis] && lo <= upper[axis];
+        }
+        if overlaps {
+            sum += face as i32;
+        }
+    }
+    sum
+}
+
+fn exercise_mixed(d: &Device) -> Result<()> {
+    let grid_points = [0f32, 0., 0., 1., 0., 0., 2., 0., 0.];
+    let mesh_points = [
+        0f32, 0., 0., 1., 0., 0., 0., 1., 0., 2., 0., 0., 3., 0., 0., 2., 1., 0.,
+    ];
+    let indices = [0, 1, 2, 3, 4, 5];
+    let grid = build_grid(d, [4, 1, 1], &grid_points, 1.)?;
+    let mesh = build_mesh(d, &mesh_points, &indices)?;
+    let mut outputs = [
+        d.upload(&[-77i32; 2])?,
+        d.upload(&[-77i32; 2])?,
+        d.upload(&[-77i32; 2])?,
+        d.upload(&[-77i32; 2])?,
+    ];
+    let expected_grid = [
+        oracle([4, 1, 1], &grid_points, [0., 0., 0.], 1.).1,
+        oracle([4, 1, 1], &grid_points, [2., 0., 0.], 1.).1,
+    ];
+    let expected_mesh = [
+        mesh_sum(
+            &mesh_points,
+            &indices,
+            [-0.25, -0.25, -0.25],
+            [0.25, 0.25, 0.25],
+        ),
+        mesh_sum(
+            &mesh_points,
+            &indices,
+            [1.75, -0.25, -0.25],
+            [2.25, 0.25, 0.25],
+        ),
+    ];
+    for _ in 0..2 {
+        for output in &mut outputs {
+            output.fill(-77)?;
+        }
+        execute_mixed(d, grid.id(), mesh.id(), &mixed_code(false), &mut outputs)?;
+        assert_eq!(outputs[0].read()?, expected_grid);
+        assert_eq!(outputs[1].read()?, expected_mesh);
+        assert_eq!(outputs[2].read()?, expected_mesh);
+        assert_eq!(outputs[3].read()?, [0, 0]);
+    }
+
+    // A mesh state register cannot be advanced through the grid opcode.
+    // Both implementations must reject it before publishing any output.
+    for output in &mut outputs {
+        output.fill(-77)?;
+    }
+    let error =
+        execute_mixed(d, grid.id(), mesh.id(), &mixed_code(true), &mut outputs).unwrap_err();
+    assert!(error.contains("cursor"), "{error}");
+    for output in &outputs {
+        assert_eq!(output.read()?, [-77, -77]);
+    }
+    Ok(())
+}
+
+#[test]
+fn mixed_cursor_kinds_and_cross_kind_rollback_cpu() -> Result<()> {
+    exercise_mixed(&Device::cpu())
+}
+
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn mixed_cursor_kinds_and_cross_kind_rollback_device() -> Result<()> {
+    let target = std::env::var("DW_TEST_DEVICE").expect("device").parse()?;
+    assert_ne!(target, Target::Cpu);
+    exercise_mixed(&Device::open(target)?)
 }
