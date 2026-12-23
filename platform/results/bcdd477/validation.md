@@ -1,0 +1,75 @@
+# FloodWarp drop-in software Vulkan validation (bcdd477)
+
+Engine code commit tested: `bcdd4777a7a1c87c17ee96e4c68a94b4d2484065` (`C`) on `standalone-gpu-platform`, relative to base `f31547fcfc10f79224416e18fcdecb4bff9fe194`. FloodWarp tested: `https://github.com/Lincoln-Environmental/floodwarp` `main` at `5d1410dd4d3a2985ca587dcd7e5bcb051dcbaf6f` (v0.3.0, working tree clean, **no FloodWarp source files modified**).
+
+All model runs below were executed fresh from a clean checkout of `C` after pushing all 12 changed source/test files (all 12 `git ls-tree C` blob IDs verified equal to local `git hash-object` values; `git status` clean; `target/debug/warp-import` rebuilt at `C` and binary verified to embed `bcdd4777a7a1c87c17ee96e4c68a94b4d2484065` with no `-dirty` suffix). Fresh `GPU_EXECUTION_CACHE` directories were used for every model run. Every software-Vulkan trace row recorded below has `engine_commit == "bcdd4777a7a1c87c17ee96e4c68a94b4d2484065"`, `source_commit == "5d1410dd4d3a2985ca587dcd7e5bcb051dcbaf6f"`, and `backend == "vulkan"`. Results from earlier commits (e.g. `b2cc7be`, `7b15601`, or intermediate local `-dirty` builds) are not attributed to `C`. If this report is added by a later documentation-only commit `D`, `C` remains the exact code revision that produced the traces; `git diff C D` touches only `platform/results/bcdd477/validation.md`.
+
+## Environment and evidence boundary
+
+- Adapter: Mesa `25.0.7-2~bpo12+1` lavapipe, `libdrm2 2.4.123-1~bpo12+1`. Driver string in every trace row: `llvmpipe Mesa 25.0.7-2~bpo12+1 (LLVM 15.0.6)`; adapter: `llvmpipe (LLVM 15.0.6, 256 bits)`.
+- Software Vulkan (`device="vulkan-software"`) is CPU emulation (`software: true`), **not physical-GPU execution**. No physical GPU was present in the sandbox, and no physical-GPU pass is claimed. `vulkan-software` is classified explicitly as software execution, never as hardware GPU qualification.
+- Hardware-only guard verified: on the compiled bridge, `wp.get_device("vulkan")` raised `ValueError: Vulkan unavailable, 0 hardware Vulkan adapters visible` rather than silently falling back to lavapipe.
+- Environment: `XDG_RUNTIME_DIR=/tmp/xdg-runtime` (mode `0700`), `VK_ICD_FILENAMES` unset (no ICD override; system `/usr/share/vulkan/icd.d/lvp_icd.json` active).
+- Python: CPython `3.14.11`. Reference interpreter (`/tmp/fw-ref`): NVIDIA `warp-lang==1.17.0` on device `"cpu"`, `numpy==2.3.5`, `scipy==1.16.3`, `numba==0.67.0`. Candidate drop-in interpreter (`/tmp/fw-drop`): `numpy==2.3.5`, `scipy==1.16.3`, `numba==0.67.0`, **no `warp-lang` installed** (`importlib.metadata.version('warp-lang')` raises `PackageNotFoundError`), and `importlib.util.find_spec('warp').origin` resolves to `/tmp/fw-drop/lib/python3.14/site-packages/warp.py` (byte-identical to `platform/python/warp.py` at `C`).
+- Drop-in packaging: `uv pip install --python /tmp/fw-drop/bin/python ./platform/python` builds and installs `gpu-execution-warp==0.1.0` (`py-modules = ["warp"]`). If a target model environment already has `warp-lang` installed, `warp-lang` must be uninstalled (or otherwise shadowed) and `find_spec('warp').origin` verified so its `warp/` package directory does not shadow `warp.py`. Note FloodWarp `pyproject.toml` declares `requires-python = ">=3.14"`.
+
+## What changed in the engine (12 files vs `f31547f`)
+
+1. PEP 562 module `__getattr__` constant folding (`module_attr.rs` new, `imports.rs`, `lib.rs`): resolves module-level dtype alias lookups (FloodWarp `config.py` exports `BED_FLOAT`, `STAGE_FLOAT`, `WP_FLOAT` through `__getattr__` based on `os.environ.get`) by folding module assignments and bounded `__getattr__` bodies over strings, ints, bools, `None`, dtypes, tuples, and `os.environ.get` / `str.lower` / comparisons / conditionals. Unknown branches invalidate assigned names rather than being guessed. Existing explicit `types`/`integers` bindings win; results propagate through all import aliases and re-exports.
+2. Explicit skip-and-hash of unparsed optional modules (`warp-import/src/main.rs` `inputs`, `warp-compat/build.rs`): `rustpython-parser 0.4.0` cannot parse Python 3.14 PEP 758 multi-exception syntax (`except OSError, ValueError:`) used in `nz/national.py` and `nz/resources.py`. Directory `inputs` and non-strict `build` now skip those files with explicit warnings while still hashing them into cache keys. `inputs` still fails if a single file or no kernel-bearing files parse; `--strict` fails on unparsed modules; and any kernel from an unparsed module raises an explicit error on decoration/lookup/launch (never silently executed on CPU).
+3. Per-axis guarded launch bounds `#[cover_bounds(rank, ...)]` (`lib.rs`, `expression.rs`, `symbols.rs`, `gpu-execution-macros/src/lib.rs`): FloodWarp `update_momentum_kernel` launches `dim=(ny+1, nx+1)` and accesses `qx` `(ny, nx+1)` guarded by `j < qx.shape[0]` and `qy` `(ny+1, nx)` guarded by `i < qy.shape[1]` plus guarded reads of `boundary_type_qx`. Previously all such 2D arrays received `#[covers]`, requiring `shape >= launch` on every axis. Now, for rank >= 2 arrays whose accesses are all standard row-major (`index == self.indices` aligned) and whose accesses on an axis are dominated by `< array.shape[k]` guards, the importer emits per-axis bounds; host checks enforce `array_shape[axis] >= min(launch_dim[axis], bound[axis])` with the exact original error string `"array is smaller than the launch along an axis"`. Unguarded or nonstandard accesses on an axis keep full launch coverage (`__gpu_shape[axis]`). No tolerance or conservation check was weakened.
+
+## Reproduction commands and environment
+
+Common environment for all three software-Vulkan model runs (fresh `GPU_EXECUTION_CACHE` per run, mode `0700`):
+
+```sh
+export PATH=/root/.cargo/bin:$PATH
+export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+export PYTHONPATH=/tmp/floodwarp/src
+export GPU_EXECUTION_IMPORTER=/tmp/Gpu-execution/target/debug/warp-import
+export GPU_EXECUTION_DEVICE=vulkan-software
+export WARP_IMPORT_ROOTS=/tmp/floodwarp/src/floodwarp
+export WARP_FLOAT=f64 WARP_CHECKED=1 WARP_ORDERED=0
+K=/tmp/floodwarp/src/floodwarp
+```
+
+(Note: `WARP_IMPORT_ROOTS` points to the package directory `.../floodwarp` containing `__init__.py`. Loader `GPU_EXECUTION_DEVICE=vulkan-software` selects build target `vulkan`, and the runtime device passed to FloodWarp `create_model(..., device=...)` is `vulkan-software`.)
+
+Per-run `GPU_EXECUTION_SOURCES` and invocations (driver runs `create_model` with `examples/run_synthetic.py` parameters: `shape=(12,16)`, `dx=dy=5.0`, `slope=0.01`, `qx[:, -1]=2.0`, `manning_n=0.035`, `rainfall=20/3.6e6`, `boundary_qx=qx`, `boundary_qy=qy`, `explicit_maximum_dt=0.5`, sampling at `t = 2.5, 5.0, 7.5, 10.0` s via `sample_targets`):
+
+- `fv1_hancock` (default method): `GPU_EXECUTION_SOURCES=$K/full_swe_kernels.py:$K/fv1_cfl.py:$K/fv2_kernels.py:$K/fv1_plus_kernels.py`; `create_model(..., solver_method="fv1_hancock", device="vulkan-software")`; public `advance(model, end_time=t, use_cuda_graph=None)`.
+- `fv1`: `GPU_EXECUTION_SOURCES=$K/full_swe_kernels.py:$K/fv1_cfl.py:$K/sparse_fv1_kernels.py`; `create_model(..., solver_method="fv1", device="vulkan-software")` (solver `execution_mode` resolves to `"sparse"`); public `advance(model, end_time=t, use_cuda_graph=None)`.
+- `li:host`: `GPU_EXECUTION_SOURCES=$K/local_inertial_kernels.py`; `create_model(..., solver_method="li", device="vulkan-software")`; public `model.solver.step(remaining_time=...)` loop until each target time (this drives FloodWarp's public time-stepping host method, not the fused `run_device_loop`).
+
+Driver assertions (unmodified): all depths finite and `>= 0`; `max(abs(residual_m3)) < 1e-9`; on bridge `trace` non-empty, every row `backend == "vulkan"` and `software is True`, and `launches_in_trace > 0`; trace captured even on failure and exit status 1 on exception. Oracle `.npz` files were generated separately with `/tmp/fw-ref` NVIDIA Warp `1.17.0` on `cpu` (Warp oracle results do not depend on the bridge engine commit); comparisons below are against those saved oracle arrays.
+
+## Results on `C` (all Vulkan rows `software: true`, `engine_commit == C`)
+
+| Case | Entry path | Status | `wp.launch_count(dev)` / trace rows / sum `row["launches"]` | Trace paths (`backend/execution_path/execution_mode/software`) | Max `abs(residual_m3)` | Max abs diff vs Warp 1.17.0 CPU oracle |
+|---|---|---|---|---|---|---|
+| `fv1_hancock` (default, dense) | `create_model` + `advance` | **PASS** | 1820 / 12 / 320 | `compiled_device/standard` (7 rows), `checked_device_interpreter/checked_parallel` (5 rows) | `5.551115123125783e-17` m³ | `times`, `depths`, `depth_final`, `series` all `0.0` (**bit-exact**) |
+| `fv1` (sparse) | `create_model` + `advance` | **PASS** | 2400 / 11 / 260 | `compiled_device/standard` (5 rows), `checked_device_interpreter/checked_parallel` (6 rows) | `8.326672684688674e-17` m³ | `times`, `depths`, `depth_final`, `series` all `0.0` (**bit-exact**) |
+| `li:host` (local inertial) | `create_model` + public `solver.step()` loop | **PASS** | 1562 / 8 / 160 | `compiled_device/standard` (5 rows), `checked_device_interpreter/checked_parallel` (3 rows) | `1.1102230246251565e-16` m³ | `times`, `depths`, `depth_final` `0.0` (bit-exact); `series` storage, boundary outflow, boundary inflow and infiltration columns `0.0`; cumulative `rain` column max abs `1.815214645262131e-14` (`rel_l2` `3.866056283308659e-14`, summation order in volume/rain ledger) |
+
+Extension build kernel counts (from cargo warnings on fresh builds): `fv1_hancock` sources: 42 distinct kernels, 0 unsupported definitions, 0 unparsed modules. `fv1` sources: 22 distinct kernels, 0 unsupported definitions, 0 unparsed modules. `li` source file alone: 83 distinct kernels compiled, 9 unsupported definitions (explicit warnings; none launched by `solver.step()`).
+
+## Regression and audit checks at `C`
+
+- `platform/test_loader.py` with `/tmp/fw-drop/bin/python` on `cpu` (fresh `GPU_EXECUTION_CACHE`): **passed** — existing loader installation, cache reuse, helper invalidation and rejection checks, plus new guarded union-grid acceptance and undersize rejection checks.
+- `platform/test_gpu_only.py`: **3 tests OK** (1 skipped by design).
+- `env -i PATH=/root/.cargo/bin:/usr/bin:/bin HOME=/root cargo test --locked -p warp-import -- --test-threads=2` at clean `C`: **25 suites, 115 passed, 0 failed, 18 ignored** (ignored tests require external checkouts such as DarcyWarp, RichardsWarp or older FloodWarp harnesses). New tests passing: `module_attr::tests::folds_precision_getattr_without_guessing_unknown_branches`, `module_attr::tests::unknown_condition_invalidates_assignments`, `module_getattr_dtype_aliases_resolve_across_packages`, `directory_inputs_skip_and_hash_unparsed_modules_without_hiding_entry_errors`, `guarded_union_grid_emits_per_axis_cover_bounds`.
+- `warp-import audit /tmp/floodwarp/src/floodwarp` (`WARP_FLOAT=f64 WARP_CHECKED=1 WARP_ORDERED=0 WARP_IMPORT_ROOTS=/tmp/floodwarp/src/floodwarp`):
+  - Summary line: `Translated 234 of 261 entries (250 definitions plus 11 record overloads), 27 unsupported, 2 file errors`.
+  - Breakdown: `140` `translated` + `94` `checked_parallel` = 234 translated entries (prior pre-change importer on the same FloodWarp `main` produced 117 `translated` + 83 `checked_parallel` = 200 and 61 unsupported, and directory `inputs` aborted on the 2 unparsed files).
+  - 27 unsupported entries by file: `enhanced_kernels.py` (10), `local_inertial_kernels.py` (9), `enhanced_embedded_execution.py` (4), `enhanced_accuracy.py` (1), `enhanced_embedded_coefficients.py` (1), `enhanced_embedded_defect.py` (1), `stage_forcing.py` (1).
+  - 2 parse-error files: `nz/national.py`, `nz/resources.py` (PEP 758 `except ..., ...:` syntax unsupported by `rustpython-parser 0.4.0`).
+
+## Limitations and negative evidence (not concealed)
+
+1. **Physical GPU qualification remains unachieved here.** All Vulkan results above are Mesa 25 lavapipe CPU emulation (`software: true`). `device="vulkan"` (hardware Vulkan) is untested on real hardware and correctly refused the software adapter in this sandbox. Running on an actual NVIDIA/AMD/Intel GPU with `device="vulkan"` (or `"vulkan:N"`) and `software: false` traces is the next qualification step.
+2. **Local inertial `advance` (`li` default fused `run_device_loop`) fails explicitly, without CPU fallback.** Verified at `C` on `vulkan-software` using the cached `li` extension: launch of `device_loop_timestep_cap_kernel` raised `NotImplementedError` (`helper _device_max_dt_cap: helper _device_hard_dt_cap: helper must be a pure scalar expression or a returning conditional`; checked fallback also failed on an `f64` vs `f32` comparison). Other unsupported `local_inertial_kernels.py` kernels that block broader LI device-loop paths include `device_loop_timestep_finalize_kernel` (same helper purity / mixed-precision comparison), `device_loop_apply_outflow_limiter_kernel` (scatter write / mixed-precision comparison), `device_loop_continuity_kernel` (`a write must cover every launch axis` on one axis under mixed comparison), `device_loop_continuity_checkpoint_kernel`, `device_loop_accumulate_face_volume_qx_kernel`, `device_loop_accumulate_face_volume_qy_kernel` (atomic destination index range proofs / mixed comparison), `accumulate_free_outlet_trace_kernel` (unresolved constant `USE_CONDITIONED_MIXED_KERNELS`), and `lts_classify_cell_levels_kernel` (atomic destination range proof). Unsupported kernels raise on launch; they never silently run on CPU. Only `li` through public `solver.step()` is validated here.
+3. **Remaining 27 unsupported kernels and 2 unparsed `nz/` modules.** Any launch of an unsupported kernel raises `NotImplementedError`; unparsed `nz/` kernels are rejected explicitly at kernel binding/lookup/launch. Environments needing `nz/` must still run NVIDIA Warp or await parser support for PEP 758.
+4. **Pinned `tests/flood.rs` harness not applicable to FloodWarp `main` `5d1410d` unmodified.** `cargo test ... --test flood flood_solutions -- --ignored` built `warp.so` and then failed on its first target — the **NVIDIA Warp CPU oracle** (`fv1_lake failed on oracle`) with `TypeError: FullSWESolver.run_device_loop() got an unexpected keyword argument 'use_cpu_graph'. Did you mean 'use_cuda_graph'?` FloodWarp `main` renamed that keyword relative to the pinned harness revision (`702f1b1`). The harness and its tolerances were left unmodified; bridge execution was never reached in that test, and it is recorded here neither as a bridge pass nor a bridge numerical failure.
+5. **Small-VM memory constraint.** The sandbox had 4 GB RAM and 0 swap. Debug extension builds must scope `GPU_EXECUTION_SOURCES` to the kernel files needed by the chosen solver (as above); compiling all ~250 FloodWarp kernel definitions into one debug extension previously exhausted RAM and triggered sandbox resets. `GPU_EXECUTION_PROFILE=release` or scoped source lists avoid this.
+6. **Private `Lincoln-Environmental/floodwarp-nz-demo` repository not tested** (and its `nz/` modules would hit the PEP 758 parser limitation above).
