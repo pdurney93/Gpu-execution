@@ -812,6 +812,9 @@ impl<'a> Compiler<'a> {
             optional,
             loop_reads,
             conditional_access,
+            active_shape_bounds,
+            access_bounds,
+            nonstandard_access,
             direct
         );
     }
@@ -1011,6 +1014,7 @@ impl<'a> Compiler<'a> {
             fusing: self.fusing,
             checked_single: self.checked_single,
             branch: self.branch.clone(),
+            active_shape_bounds: self.active_shape_bounds.clone(),
             pure: self.pure || (!procedure && outputs.is_empty()),
             local_return: procedure && (self.ordered || self.fusing || !self.tail_call),
             exclude: self.exclude.clone(),
