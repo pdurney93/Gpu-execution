@@ -694,7 +694,7 @@ pub(super) mod gpu {
 
     #[cube]
     fn find_cursor(
-        regs: &[f64],
+        regs: &mut [f64],
         base: usize,
         count: usize,
         slots: usize,
