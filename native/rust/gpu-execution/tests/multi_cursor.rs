@@ -510,9 +510,14 @@ fn mesh_sum(points: &[f32], indices: &[i32], lower: [f32; 3], upper: [f32; 3]) -
 fn exercise_mixed(d: &Device) -> Result<()> {
     let grid_points = [0f32, 0., 0., 1., 0., 0., 2., 0., 0.];
     let mesh_points = [
-        0f32, 0., 0., 1., 0., 0., 0., 1., 0., 2., 0., 0., 3., 0., 0., 2., 1., 0.,
+        0f32, 0., 0., 1., 0., 0., 0., 1., 0., 2., 0., 0., 3., 0., 0., 2., 1., 0., 0., 0.,
+        0., 0., 0., 0., 0., 0., 0.,
     ];
-    let indices = [0, 1, 2, 3, 4, 5];
+    // Face two collapses to a point at the origin and remains an AABB candidate.
+    let indices = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    // Empty construction is rejected consistently before any query is launched.
+    assert!(build_mesh(d, &[], &[]).is_err());
+    assert!(build_mesh(d, &mesh_points, &[]).is_err());
     let grid = build_grid(d, [4, 1, 1], &grid_points, 1.)?;
     let mesh = build_mesh(d, &mesh_points, &indices)?;
     let mut outputs = [
