@@ -292,12 +292,6 @@ enum Schedule {
     Structured,
 }
 
-fn spatial_cursor_count(code: &[u32]) -> usize {
-    code.chunks_exact(execution_ir::WORDS)
-        .filter(|inst| matches!(inst[0], op::HASH_GRID_QUERY_NEW | op::MESH_AABB_QUERY_NEW))
-        .count()
-}
-
 fn attempt(
     program: &Program<'_>,
     device: &Device,
@@ -344,7 +338,7 @@ fn attempt(
     if window > 0x00ff_ffff {
         return Err("checked window exceeds register limit".into());
     }
-    let cursor_count = spatial_cursor_count(code).max(1);
+    let cursor_count = (window as usize).max(1);
     let spatial_registers = if plan.spatial && device.target() != crate::Target::Cpu {
         cursor_count
             .checked_mul(12)
@@ -493,8 +487,8 @@ fn attempt(
         directory.push(prefix[*slot]);
     }
     if plan.spatial && !host {
-        // The evaluator uses the penultimate word for per-worker cursor
-        // scratch and the final word to validate immutable resource offsets.
+        // The evaluator uses the penultimate word for per-worker register
+        // cursor capacity and the final word to validate resource offsets.
         directory.push(cursor_count as f64);
         directory.push(geometries.len() as f64);
         size(&mut source_len, directory.len())?;
