@@ -11,9 +11,9 @@ mod journal;
 pub use cpu::CpuWorker;
 #[doc(hidden)]
 pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
+mod machine;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod geometry;
-mod machine;
 mod packets;
 mod program;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -90,7 +90,6 @@ pub fn submitted_stencil() {
 }
 #[doc(hidden)]
 pub fn submitted_rows(device: &Device) {
-    // The generated kernel has already recorded its own dispatch.
     COMPILED.set(Some(CompiledPath::Rows));
     device.submitted();
 }
@@ -943,7 +942,6 @@ mod tests {
             [TID, 0, 0, 0],
             [LITERAL, 1, 0, 0],
             [LOAD, 2, 0, 0],
-            [LOAD, 3, 2, 0],
             [STORE, 2, 3, 0],
             [LOAD, 3, 2, 0],
             [LOAD, 4, 1, 1],
@@ -987,7 +985,7 @@ mod tests {
             [LOAD, 3, 1, 0],
             [LOAD, 4, 2, 1],
             [ADD, 5, 2, 3],
-            [STORE, 5, 2, 1],
+            [STORE, 5, 3, 0],
             [I_ATOMIC_ADD, 4, 4, 1],
             [END, 0, 0, 0],
         ]
