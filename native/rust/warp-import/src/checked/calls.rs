@@ -144,7 +144,7 @@ impl Builder {
                 Forward::Integer(x) => self.int(x),
                 Forward::Copy(i) => values[i].number()?.scalar()?,
                 Forward::Sum(i, j) => {
-                    self.calc(Code::ADD, values[i].number()?, values[j].number()?)?
+                    self.calc(Code::ADD, values[i].number()?, values[j].number()?)??
                 }
             };
             return Ok(Value::Number(number));
@@ -290,7 +290,7 @@ impl Builder {
             cols: 3,
         });
         let one = self.literal("f64", 1.);
-        for i in 0..3 {
+        for i in [0, 4, 8] {
             self.copy(v.component(i), one)?;
         }
         Ok(v)
@@ -828,7 +828,7 @@ impl Builder {
                 return Err("checked tile_load needs a two-dimensional shape".into());
             };
             if offsets.len() != 2 {
-                return Err("checked tile_load needs an offset".into());
+                return Err("checked tile_load needs a two-dimensional offset".into());
             }
             let integer = |expr: &Expr| {
                 symbols::integer(expr)
