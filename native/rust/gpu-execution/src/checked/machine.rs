@@ -116,6 +116,7 @@ macro_rules! evaluator {
                     if inst == op::MESH_EVAL_POSITION || inst == op::MESH_QUERY_POINT
                         || inst == op::MESH_QUERY_RAY || inst == op::VOLUME_WORLD_TO_INDEX
                         || inst == op::VOLUME_SAMPLE_GRAD_F
+                        || inst == op::I_ATOMIC_CAS_IDX
                     {
                         output = d >> 8usize;
                     }
@@ -440,6 +441,20 @@ macro_rules! evaluator {
                                 let expected = regs[target] as i32;
                                 let replacement = regs[lane + (b + 1usize) * count] as i32;
                                 regs[target] = atomic_cas(tags, offset, expected, replacement) as f64;
+                            } else if inst == op::I_ATOMIC_CAS_IDX {
+                                let expected = regs[target] as i32;
+                                let replacement = regs[target + count] as i32;
+                                regs[target] = atomic_cas(tags, offset, expected, replacement) as f64;
+                            } else if inst == op::I_ATOMIC_MIN {
+                                let value = regs[target];
+                                if value >= -2147483648.0f64
+                                    && value < 2147483648.0f64
+                                    && value == value.floor()
+                                {
+                                    regs[target] = atomic_min(tags, offset, value as i32) as f64;
+                                } else {
+                                    error = 6i32;
+                                }
                             } else if inst == op::I_ATOMIC_EXCH {
                                 let replacement = regs[lane + (b + 1usize) * count] as i32;
                                 regs[target] = atomic_exchange(tags, offset, replacement) as f64;
@@ -548,6 +563,13 @@ pub(super) mod cpu {
         }
         prior
     }
+    pub(in crate::checked) fn atomic_min(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
+        let prior = tags[offset];
+        if value < prior {
+            tags[offset] = value;
+        }
+        prior
+    }
     pub(in crate::checked) fn atomic_exchange(
         tags: &mut [Atomic<i32>],
         offset: usize,
@@ -625,6 +647,10 @@ pub(super) mod gpu {
         // and atomicCAS on CUDA/HIP. Both are strong and return the old
         // value. Retrying on equality would repeat a successful operation.
         tags[offset].compare_exchange_weak(expected, replacement)
+    }
+    #[cube]
+    fn atomic_min(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {
+        tags[offset].fetch_min(value)
     }
     #[cube]
     fn atomic_exchange(tags: &mut [Atomic<i32>], offset: usize, value: i32) -> i32 {

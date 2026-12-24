@@ -438,6 +438,8 @@ fn block(
                 || op == I_ATOMIC_ADD
                 || op == I_ATOMIC_OR
                 || op == I_ATOMIC_MAX
+                || op == I_ATOMIC_MIN
+                || op == I_ATOMIC_CAS_IDX
         ) {
             let mut index = r[b];
             if comptime!(op == I_ATOMIC_CAS || op == I_ATOMIC_EXCH) {
@@ -494,6 +496,21 @@ fn block(
                         let expected = r[d] as i32;
                         let replacement = r[b] as i32;
                         r[d] = tags[pos].compare_exchange_weak(expected, replacement) as f64;
+                    } else if comptime!(op == I_ATOMIC_CAS_IDX) {
+                        let first = d >> 8usize;
+                        let expected = r[first] as i32;
+                        let replacement = r[first + 1usize] as i32;
+                        r[first] = tags[pos].compare_exchange_weak(expected, replacement) as f64;
+                    } else if comptime!(op == I_ATOMIC_MIN) {
+                        let value = r[d];
+                        if value >= -2147483648.0f64
+                            && value < 2147483648.0f64
+                            && value == value.floor()
+                        {
+                            r[d] = tags[pos].fetch_min(value as i32) as f64;
+                        } else {
+                            target = -6i32;
+                        }
                     } else if comptime!(op == I_ATOMIC_EXCH) {
                         let replacement = r[b] as i32;
                         r[d] = tags[pos].exchange(replacement) as f64;

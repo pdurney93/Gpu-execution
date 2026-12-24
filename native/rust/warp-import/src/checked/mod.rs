@@ -239,6 +239,8 @@ fn storage_op(op: Code) -> bool {
             | Code::I_FETCH_INC
             | Code::I_ATOMIC_ADD
             | Code::I_ATOMIC_MAX
+            | Code::I_ATOMIC_MIN
+            | Code::I_ATOMIC_CAS_IDX
             | Code::SIZE
             | Code::BOUNDS
     )
@@ -934,7 +936,8 @@ mod remapping_tests {
             Code::LOAD, Code::STORE, Code::SIZE, Code::BOUNDS,
             Code::I_ATOMIC_LOAD, Code::I_ATOMIC_CAS, Code::I_ATOMIC_EXCH,
             Code::I_FETCH_INC, Code::I_ATOMIC_ADD, Code::I_ATOMIC_OR,
-            Code::I_ATOMIC_MAX, Code::F_ATOMIC_ADD, Code::F_ATOMIC_MIN,
+            Code::I_ATOMIC_MAX, Code::I_ATOMIC_MIN, Code::I_ATOMIC_CAS_IDX,
+            Code::F_ATOMIC_ADD, Code::F_ATOMIC_MIN,
             Code::F_ATOMIC_MAX,
         ] {
             for slot in [1, 3] {

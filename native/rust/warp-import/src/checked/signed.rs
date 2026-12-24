@@ -35,6 +35,7 @@ impl Signed {
             | USHORT
             | I_ATOMIC_LOAD
             | I_ATOMIC_CAS
+            | I_ATOMIC_MIN
             | I_ATOMIC_EXCH
             | I_FETCH_INC
             | U_TO_INT
@@ -66,6 +67,7 @@ impl Signed {
         match op {
             BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP
             | BRANCH_ZERO | END => {}
+            I_ATOMIC_CAS_IDX => out.set(d >> 8, true),
             LANE_SET => {
                 for lane in 0..(a & 255) {
                     out.set((a >> 8) + lane, false);

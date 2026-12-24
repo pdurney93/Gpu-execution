@@ -911,6 +911,44 @@ impl Compiler<'_> {
                     }
                     return Err("unsupported boolean type query cast".into());
                 }
+                if warp(&c.func) == Some("cast") {
+                    if self.effects.rebinds("cast")
+                        || self.locals.contains_key("cast")
+                        || self.module().has_helper("cast")
+                    {
+                        return Err("shadowed wp.cast".into());
+                    }
+                    let [value, dtype_expr] = c.args.as_slice() else {
+                        return Err("wp.cast requires a value and a dtype".into());
+                    };
+                    let t = dtype(dtype_expr, self.alias, &self.module().types)?;
+                    if vector(t).is_some() || t == "bool" {
+                        return Err("wp.cast requires a scalar numeric dtype".into());
+                    }
+                    let (arg, ty) = self.scalar_expression(value, false)?;
+                    if t == ty {
+                        return Ok((arg, t));
+                    }
+                    let code = match (ty, t) {
+                        ("f64", "u64") => format!("({arg}).to_bits()"),
+                        ("f64", "i64") => format!("({arg}).to_bits() as i64"),
+                        ("u64", "f64") => format!("f64::from_bits(({arg}))"),
+                        ("i64", "f64") => format!("f64::from_bits(({arg}) as u64)"),
+                        ("f32", "u32") => format!("({arg}).to_bits()"),
+                        ("f32", "i32") => format!("({arg}).to_bits() as i32"),
+                        ("u32", "f32") => format!("f32::from_bits(({arg}))"),
+                        ("i32", "f32") => format!("f32::from_bits(({arg}) as u32)"),
+                        ("i64", "u64") | ("u64", "i64") | ("i32", "u32") | ("u32", "i32") => {
+                            format!("({arg}) as {t}")
+                        }
+                        _ => {
+                            return Err(format!(
+                                "wp.cast bitcast requires equal-width scalar types, got {ty} to {t}"
+                            ))
+                        }
+                    };
+                    return Ok((code, t));
+                }
                 let mut cast = dtype(&c.func, self.alias, &self.module().types);
                 if let Expr::Attribute(attribute) = c.func.as_ref() {
                     if attribute.attr.as_str() == "dtype" {

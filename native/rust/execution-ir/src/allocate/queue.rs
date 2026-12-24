@@ -126,6 +126,8 @@ fn independent(
                 | I_ATOMIC_EXCH
                 | I_ATOMIC_MAX
                 | I_ATOMIC_OR
+                | I_ATOMIC_MIN
+                | I_ATOMIC_CAS_IDX
                 | F_ATOMIC_ADD
         ) || op == LOAD && a as usize == step
             || matches!(op, BRANCH_ZERO | JUMP) && !(body..=latch).contains(&(d as usize))

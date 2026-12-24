@@ -135,6 +135,9 @@ operations!(
     INTERSECT_TRI_TRI,
     MESH_AABB_QUERY_NEW,
     MESH_AABB_QUERY_NEXT,
+    // Dynamic-index int32 atomics returning the previous value.
+    I_ATOMIC_MIN,
+    I_ATOMIC_CAS_IDX,
 );
 
 pub const PACKET: usize = 8;
@@ -210,9 +213,18 @@ pub fn verify(
                 let count = a & 255;
                 d < registers && b < registers && count != 0 && (a >> 8) + count <= registers
             }
+            I_ATOMIC_CAS_IDX => {
+                // dest packs lanes(first, 2): expected/prior at first, replacement at first+1.
+                d & 255 == 2
+                    && (d >> 8).checked_add(2).is_some_and(|end| end <= registers)
+                    && b < registers
+                    && bindings
+                        .get(a as usize)
+                        .is_some_and(|l| l.access == Access::AtomicI32)
+            }
             BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD
             | I_FETCH_INC | I_ATOMIC_CAS | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD
-            | F_ATOMIC_MIN | F_ATOMIC_MAX => {
+            | F_ATOMIC_MIN | F_ATOMIC_MAX | I_ATOMIC_MIN => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;

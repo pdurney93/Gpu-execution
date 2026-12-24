@@ -68,6 +68,22 @@ impl Compiler<'_> {
         self.ranges.read(name, &self.branch);
         let nonempty = self.guarded_lengths.get(name).copied().unwrap_or(0) > 0;
         *self.all_reads_guarded.entry(name.into()).or_insert(true) &= nonempty;
+        if self.ranks.contains_key(name) {
+            let active: std::collections::BTreeSet<String> = self
+                .guarded_lengths
+                .iter()
+                .filter(|(k, &v)| v > 0 && k.as_str() != name && self.ranks.contains_key(k.as_str()))
+                .map(|(k, _)| k.clone())
+                .collect();
+            self.sibling_guards
+                .entry(name.to_owned())
+                .and_modify(|slot| {
+                    if let Some(prev) = slot {
+                        prev.retain(|g| active.contains(g));
+                    }
+                })
+                .or_insert(Some(active));
+        }
         let start = self.order.scope();
         self.order.reads.push(name.into());
         self.order.back_edge(start, &self.writes.reaching);
