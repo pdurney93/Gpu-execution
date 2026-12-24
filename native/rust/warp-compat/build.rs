@@ -351,13 +351,13 @@ fn main() {
             match (id,name) {{ {parameters} _=>None }}
         }}
         #[allow(clippy::match_single_binding)]
-        fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }}}}
+        fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }} }}
         #[allow(clippy::match_single_binding)]
-        fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }}}}
+        fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]
-        fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }}}}
+        fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
         #[allow(clippy::match_single_binding)]
-        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }}}}
+        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }} }}
         #[allow(unused_variables,clippy::match_single_binding)]
         fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan)->PyResult<()> {{
             match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}

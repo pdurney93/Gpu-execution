@@ -163,7 +163,7 @@ impl Compiler<'_> {
                     "cannot store {ty} in {dtype} array, use an explicit cast"
                 ));
             }
-            return Ok(format!("{lhs} {assignment} {rhs};"));
+            return Ok(format!("{lhs} {assignment} {rhs};") );
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
         if self.ones.contains(key) {
@@ -751,7 +751,7 @@ impl Compiler<'_> {
                         Ok((format!("(-{arg})"), t))
                     }
                     UnaryOp::Not if t == "i32" => Ok((format!("(({arg}) == 0i32)"), "bool")),
-                    UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), t)),
+                    UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), "bool")),
                     _ => Err("unsupported unary operator".into()),
                 }
             }
@@ -930,6 +930,24 @@ impl Compiler<'_> {
                     let [value] = c.args.as_slice() else {
                         return Err("cast requires one operand".into());
                     };
+                    // Large non-negative integer constants passed to 64-bit (or
+                    // uint32) constructors must be typed in the target type, not
+                    // routed through default i32 literal typing first.
+                    if matches!(t, "u64" | "i64" | "u32") {
+                        if let Expr::Constant(ec) = value {
+                            if let Constant::Int(v) = &ec.value {
+                                let s = v.to_string();
+                                let fits = match t {
+                                    "u64" => s.parse::<u64>().is_ok(),
+                                    "u32" => s.parse::<u32>().is_ok(),
+                                    _ => s.parse::<i64>().is_ok(),
+                                };
+                                if fits {
+                                    return Ok((format!("({s}{t})"), t));
+                                }
+                            }
+                        }
+                    }
                     // An explicit double constant must not pass through f32.
                     if t == "f64" {
                         if let Some(x) = self.module().double_literal(value, |root| {
@@ -950,7 +968,7 @@ impl Compiler<'_> {
                         return Ok((format!("({arg} != 0{ty})"), t));
                     }
                     if ty == "bool" && t != "bool" {
-                        return Ok((format!("(if {arg} {{1{t}}} else {{0{t}}})"), t));
+                        return Ok((format!("(if {arg} {{1{t}}} else {{0{t}}})") ), t));
                     }
                     return Ok((
                         if t == ty {
