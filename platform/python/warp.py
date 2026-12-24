@@ -59,7 +59,7 @@ def _key(importer, paths, options):
     for name, value in os.environ.items():
         if name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_FEATURE_", "PYO3_", "CXX_", "CXXFLAGS_", "CC_", "CFLAGS_")) or name in (
             "CC", "CXX", "CFLAGS", "CXXFLAGS", "AR", "ARFLAGS", "CARGO", "RUSTC_WRAPPER",
-            "WARP_GLOBALS", "WARP_FLOAT", "WARP_ORDERED", "WARP_CHECKED", "WARP_IMPORT_ROOTS",
+            "WARP_GLOBALS", "WARP_FLOAT", "WARP_ORDERED", "WARP_CHECKED", "WARP_IMPORT_ROOTS", "WARP_ONLY_KERNELS",
             "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTUP_TOOLCHAIN", "RUSTC",
         ):
             flags[name] = value

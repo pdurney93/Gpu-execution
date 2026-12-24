@@ -31,6 +31,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=WARP_FLOAT");
     println!("cargo:rerun-if-env-changed=WARP_ORDERED");
     println!("cargo:rerun-if-env-changed=WARP_CHECKED");
+    println!("cargo:rerun-if-env-changed=WARP_ONLY_KERNELS");
     println!("cargo:rerun-if-env-changed=WARP_IMPORT_ROOTS");
     // Cargo interprets each stdout line as a potential build directive.
     // Never let a source path or a parser diagnostic introduce another line.
@@ -42,6 +43,19 @@ fn main() {
     let mut kernels = BTreeMap::new();
     let mut skipped = 0;
     let mut unparsed = 0;
+    let mut unselected = 0usize;
+    // WARP_ONLY_KERNELS restricts code generation to named kernels while still
+    // auditing every source file for helpers and types. Unselected kernels are
+    // absent from the extension and raise on launch; there is no fallback.
+    let only: Option<std::collections::HashSet<String>> =
+        env::var_os("WARP_ONLY_KERNELS").map(|raw| {
+            raw.to_string_lossy()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect()
+        });
     if let Some(path) = env::var_os("WARP_SOURCES") {
         let translation_start = std::time::Instant::now();
         for path in env::split_paths(&path) {
@@ -77,6 +91,12 @@ fn main() {
                     findings.push(record.finding);
                 }
                 for finding in findings {
+                    if let Some(only) = &only {
+                        if !only.contains(finding.name.as_str()) {
+                            unselected += 1;
+                            continue;
+                        }
+                    }
                     match finding.result {
                         Ok(t) => {
                             kernels.entry(t.binding_key()).or_insert(t);
@@ -110,6 +130,9 @@ fn main() {
             translation_start.elapsed().as_secs_f64()
         );
         println!("cargo:warning=Compiling {} distinct kernels, {skipped} unsupported definitions and {unparsed} unparsed modules (their kernels raise on launch)",kernels.len());
+        if let Some(only) = &only {
+            println!("cargo:warning=WARP_ONLY_KERNELS selected {} named kernels, {unselected} source definitions not selected ({} names in filter)", kernels.len(), only.len());
+        }
     }
     let mut functions = String::new();
     let mut registry = String::new();

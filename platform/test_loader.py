@@ -121,7 +121,70 @@ def check_guarded_bounds(root):
     print("Guarded union-grid launch acceptance and bounds rejection checks passed")
 
 
+ONLY_SOURCE = """
+import warp as wp
+
+@wp.kernel
+def keep_kernel(a: wp.array(dtype=wp.float32)):
+    i = wp.tid()
+    a[i] = a[i] + 1.0
+
+@wp.kernel
+def drop_kernel(a: wp.array(dtype=wp.float32)):
+    i = wp.tid()
+    a[i] = a[i] + 10.0
+"""
+
+ONLY_CHECK = """
+import sys
+import warp as wp
+from kernels import keep_kernel, drop_kernel
+
+mode = sys.argv[1]
+a = wp.zeros(4, dtype=wp.float32, device='cpu')
+if mode == 'keep_first':
+    wp.launch(keep_kernel, dim=4, inputs=[a], device='cpu')
+    wp.synchronize_device('cpu')
+    assert a.numpy().tolist() == [1.0] * 4
+    try:
+        wp.launch(drop_kernel, dim=4, inputs=[a], device='cpu')
+    except NotImplementedError:
+        print('allowlist-ok')
+    else:
+        raise AssertionError('unselected kernel did not raise NotImplementedError')
+else:
+    wp.launch(drop_kernel, dim=4, inputs=[a], device='cpu')
+    wp.synchronize_device('cpu')
+    assert a.numpy().tolist() == [10.0] * 4
+    try:
+        wp.launch(keep_kernel, dim=4, inputs=[a], device='cpu')
+    except NotImplementedError:
+        print('allowlist-ok')
+    else:
+        raise AssertionError('unselected kernel did not raise NotImplementedError')
+"""
+
+
+def check_only_kernels(root):
+    package = root / "only-pkg"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "kernels.py").write_text(ONLY_SOURCE)
+    program = root / "only_main.py"
+    program.write_text(ONLY_CHECK)
+    cache = root / "only-cache"
+    base = dict(os.environ, GPU_EXECUTION_CACHE=str(cache), GPU_EXECUTION_DEVICE="cpu",
+                PYTHONPATH=str(package), GPU_EXECUTION_SOURCES=str(package / "kernels.py"))
+    for name in ("WARP_IMPORT_ROOTS", "WARP_FLOAT"):
+        base.pop(name, None)
+    run(dict(base, WARP_ONLY_KERNELS="keep_kernel"), program, "keep_first")
+    # Same cache directory with a different allowlist must compile a different artifact.
+    run(dict(base, WARP_ONLY_KERNELS="drop_kernel"), program, "drop_second")
+    print("Kernel allowlist selection, unselected rejection and cache-key checks passed")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as scratch:
         check(Path(scratch))
         check_guarded_bounds(Path(scratch))
+        check_only_kernels(Path(scratch))
