@@ -697,9 +697,9 @@ impl Builder {
                     write!(bindings,"match v_{id} {{Some(output)=>gpu_execution::checked::Binding::Update(output,{rank},{width}),None=>gpu_execution::checked::Binding::SharedUpdate({rank},{width})}},").unwrap();
                     continue;
                 }
-                Access::Update => format!("Update({target},{},{}", a.rank, a.width),
-                Access::AtomicBits => format!("AtomicBits({target},{}", a.rank),
-                Access::AtomicI32 => format!("Atomic({target},{}", a.rank),
+                Access::Update => format!("Update({target},{},{})", a.rank, a.width),
+                Access::AtomicBits => format!("AtomicBits({target},{})", a.rank),
+                Access::AtomicI32 => format!("Atomic({target},{})", a.rank),
             };
             write!(bindings, "gpu_execution::checked::Binding::{binding},").unwrap();
         }
@@ -790,7 +790,7 @@ impl Builder {
             format!("if aliases.is_empty(){{{unshared}{fast_path}}}\n{cpu_rows}")
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)]) ->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{append_fallback}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{append_fallback}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
         Ok((generated, !cpu.is_empty()))
     }
 }
