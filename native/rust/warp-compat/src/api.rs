@@ -396,7 +396,7 @@ impl VectorType {
                 .call1((self.width, args.get_item(0)?, base)),
             n if n == self.width => np.getattr("array")?.call1((args, base)),
             _ => Err(value_error(
-                "expected a scalar or one value per component",
+                "expected a scalar or one value per vector component",
             )),
         }
     }
@@ -435,7 +435,7 @@ fn matrix<'py>(
         .call1(((warp_dtype(dtype)?, shape),))
 }
 #[pyfunction]
-fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'py, PyAny>) -> PyResult<usize> {
+fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usize> {
     py.import("numpy")?
         .getattr("dtype")?
         .call1((warp_dtype(dtype)?,))?
@@ -695,6 +695,7 @@ fn quat_rpy(roll: f32, pitch: f32, yaw: f32) -> (f32, f32, f32, f32) {
         cy * sr * cp - sy * cr * sp,
         cy * cr * sp + sy * sr * cp,
         sy * cr * cp - cy * sr * sp,
+        cy * cr * cp + sy * sr * sp,
     )
 }
 
