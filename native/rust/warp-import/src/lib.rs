@@ -794,6 +794,7 @@ struct Compiler<'a> {
     row_guards: HashSet<String>,
     guarded_lengths: HashMap<String, usize>,
     all_reads_guarded: HashMap<String, bool>,
+    sibling_guards: HashMap<String, Option<std::collections::BTreeSet<String>>>,
     required_lengths: HashMap<String, usize>,
     row: Option<(String, String)>,
     vectors: HashMap<String, usize>,
@@ -2222,6 +2223,44 @@ impl Compiler<'_> {
         let mut parameters = Vec::new();
         for parameter in &a.args {
             parameters.push(parameter.def.arg.to_string());
+        }
+        // A read-only rank-1 input that is only ever read while an optional
+        // sibling length guard is nonzero never needs to be bound when that
+        // sibling is None. Host length metadata stays unchanged.
+        if self.generic.is_none() && !self.checked {
+            let optional_guards: HashSet<String> = arguments
+                .iter()
+                .filter(|g| {
+                    g.array
+                        && !g.writable
+                        && g.rank == 1
+                        && g.field.is_none()
+                        && matches!(g.layout, Layout::Optional)
+                })
+                .map(|g| g.name.clone())
+                .collect();
+            for a in &mut arguments {
+                if a.array
+                    && !a.writable
+                    && a.rank == 1
+                    && a.width == 1
+                    && a.field.is_none()
+                    && !a.uniform
+                    && matches!(a.layout, Layout::Shaped { rank: 1 })
+                    && !self.required_lengths.contains_key(&a.name)
+                    && !self.lengths.contains(&a.name)
+                    && !self.reductions.contains_key(&a.name)
+                {
+                    if let Some(Some(guards)) = self.sibling_guards.get(&a.name) {
+                        if guards
+                            .iter()
+                            .any(|name| name != &a.name && optional_guards.contains(name))
+                        {
+                            a.layout = Layout::Optional;
+                        }
+                    }
+                }
+            }
         }
         // Named command parameters and declared ranks participate in the
         // dispatch identity even if the scalar arithmetic is unchanged.
