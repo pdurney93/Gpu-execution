@@ -139,6 +139,8 @@ fn operands(code: Code) -> [Operand; 3] {
         BOUNDS => [Read, Immediate, Immediate],
         LOAD | I_FETCH_INC | I_ATOMIC_LOAD => [Write, Immediate, Read],
         I_ATOMIC_CAS => [ReadWrite, Immediate, Read],
+        I_ATOMIC_MIN => [ReadWrite, Immediate, Read],
+        I_ATOMIC_CAS_IDX => [Lanes, Immediate, Read],
         I_ATOMIC_EXCH => [ReadWrite, Immediate, Read],
         STORE | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN
         | F_ATOMIC_MAX => [Read, Immediate, Read],
@@ -176,7 +178,7 @@ fn writes(ins: &Instruction, mut invalidate: impl FnMut(usize)) {
                     invalidate(((value >> 8) + lane) as usize);
                 }
             }
-            Operand::Lanes if ins.code == Code::LANE_SET => {
+            Operand::Lanes if ins.code == Code::LANE_SET || ins.code == Code::I_ATOMIC_CAS_IDX => {
                 for lane in 0..(value & 255) {
                     invalidate(((value >> 8) + lane) as usize);
                 }
