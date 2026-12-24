@@ -144,7 +144,7 @@ impl Builder {
                 Forward::Integer(x) => self.int(x),
                 Forward::Copy(i) => values[i].number()?.scalar()?,
                 Forward::Sum(i, j) => {
-                    self.calc(Code::ADD, values[i].number()?, values[j].number()?)??
+                    self.calc(Code::ADD, values[i].number()?, values[j].number()?)?
                 }
             };
             return Ok(Value::Number(number));
