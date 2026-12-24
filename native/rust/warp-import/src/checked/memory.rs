@@ -194,6 +194,67 @@ impl Builder {
         self.emit(Code::I_ATOMIC_EXCH, prior.base, a.slot, value.base);
         Ok(prior)
     }
+    pub(super) fn atomic_min_value(
+        &mut self,
+        a: Array,
+        indices: &[Number],
+        x: Number,
+    ) -> Result<Number> {
+        let at = self.offset(a, indices)?;
+        if a.ty != "i32"
+            || a.width != 1
+            || x.shape != Shape::scalar("i32")
+            || self.loaded.contains(&a.slot)
+            || self.storage[a.slot as usize].access == Access::Update
+        {
+            return Err("expected an isolated int32 atomic target".into());
+        }
+        self.storage[a.slot as usize].access = Access::AtomicI32;
+        self.atomic_mutable.insert(a.slot);
+        let prior = self.scalar("i32");
+        self.copy(prior, x)?;
+        self.emit(Code::I_ATOMIC_MIN, prior.base, a.slot, at.base);
+        Ok(prior)
+    }
+    pub(super) fn atomic_cas_indexed(
+        &mut self,
+        a: Array,
+        index: Number,
+        expected: Number,
+        replacement: Number,
+    ) -> Result<Number> {
+        if a.ty != "i32"
+            || a.width != 1
+            || a.rank != 1
+            || expected.shape != Shape::scalar("i32")
+            || replacement.shape != Shape::scalar("i32")
+        {
+            return Err(
+                "indexed checked atomic_cas requires a one-dimensional scalar int32 array".into(),
+            );
+        }
+        let at = self.offset(a, &[index])?;
+        if self.loaded.contains(&a.slot)
+            || self.storage[a.slot as usize].access == Access::Update
+        {
+            return Err("expected an isolated int32 atomic target".into());
+        }
+        self.storage[a.slot as usize].access = Access::AtomicI32;
+        self.atomic_mutable.insert(a.slot);
+        let pair = self.alloc(Shape::vector("i32", 2));
+        let slot_expected = pair.component(0);
+        let slot_replacement = pair.component(1);
+        self.copy(slot_expected, expected)?;
+        self.copy(slot_replacement, replacement)?;
+        self.emit(
+            Code::I_ATOMIC_CAS_IDX,
+            execution_ir::lanes(pair.base, 2)?,
+            a.slot,
+            at.base,
+        );
+        Ok(slot_expected)
+    }
+
     pub(super) fn atomic(
         &mut self,
         op: Code,
