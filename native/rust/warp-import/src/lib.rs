@@ -1622,6 +1622,17 @@ impl Compiler<'_> {
                 continue;
             }
             arg.uniform = self.uniform.contains(&arg.name);
+            // Arrays referenced only through shape[0] (never subscripted) do not
+            // impose a per-launch covering extent. Compute this before adding
+            // shape lengths to the indexed bookkeeping set below.
+            let shape_only = !reduction
+                && !arg.writable
+                && arg.rank == 1
+                && self.lengths.contains(&arg.name)
+                && !self.indexed.contains(&arg.name)
+                && !self.direct.contains(&arg.name)
+                && !self.neighbours.contains(&arg.name)
+                && !self.ranges.has_reads(&arg.name);
             if !reduction && self.lengths.contains(&arg.name) {
                 self.indexed.insert(arg.name.clone());
             }
@@ -1999,6 +2010,9 @@ impl Compiler<'_> {
                 if let Some(Some(predicate)) = self.conditional_access.get(&arg.name) {
                     arg.layout = Layout::Optional;
                     format!("#[required_if({predicate})] ")
+                } else if shape_only {
+                    arg.layout = Layout::Shaped { rank: 1 };
+                    "#[independent(1)] ".into()
                 } else {
                     String::new()
                 }
@@ -2188,9 +2202,8 @@ impl Compiler<'_> {
         for arg in &arguments {
             if let Some(field) = &arg.field {
                 rust.push_str(&format!(
-                    "// field {}.{field} of {}\n",
-                    arg.position,
-                    a.args.len()
+                    "// field {}.{} of {}\n",
+                    arg.position, field, a.args.len()
                 ));
             }
         }
