@@ -38,6 +38,19 @@ fn shared_owners(input: &Argument, args: &[Argument]) -> Vec<usize> {
 // in any later worker also rolls back successful reservations.
 fn integer_atomic(body: &mut String, [op, d, a, b]: [u32; WORDS], ty: &str) -> Option<()> {
     let index = format!("r[{}]", b + 1);
+    if op == I_ATOMIC_CAS_IDX {
+        if ty != "i32" {
+            return None;
+        }
+        let first = (d >> 8) + 1;
+        let second = first + 1;
+        writeln!(
+            body,
+            "if !({index}>=0. && {index}<s{a}.len() as f64 && {index}=={index}.floor()){{return 2;}} if !(-2147483648.0..2147483648.0).contains(&r[{first}]) || r[{first}]!=r[{first}].floor() || !(-2147483648.0..2147483648.0).contains(&r[{second}]) || r[{second}]!=r[{second}].floor() {{return 6;}} {{ let pos={index} as usize; let old=s{a}[pos]; if old==r[{first}] as i32 {{s{a}[pos]=r[{second}] as i32;}} r[{first}]=old as f64; }}"
+        )
+        .unwrap();
+        return Some(());
+    }
     let dst = format!("r[{}]", d + 1);
     writeln!(
         body,
@@ -52,11 +65,16 @@ fn integer_atomic(body: &mut String, [op, d, a, b]: [u32; WORDS], ty: &str) -> O
         let combine = match (op, ty) {
             (I_ATOMIC_ADD, "i32") => "match old.checked_add(v){Some(next)=>next,None=>return 6}",
             (I_ATOMIC_MAX, "i32") => "old.max(v)",
+            (I_ATOMIC_MIN, "i32") => "old.min(v)",
             (I_ATOMIC_OR, "u32") => "old | (v as u32)",
             (I_ATOMIC_OR, "i32") => "old | v",
             _ => return None,
         };
-        writeln!(body, "s{a}[pos]={combine};").unwrap();
+        if op == I_ATOMIC_MIN {
+            writeln!(body, "s{a}[pos]={combine}; {dst}=old as f64;").unwrap();
+        } else {
+            writeln!(body, "s{a}[pos]={combine};").unwrap();
+        }
     }
     writeln!(body, "}}").unwrap();
     Some(())
@@ -150,7 +168,7 @@ fn step(
             let slot=a as usize-args.len();
             writeln!(body,"if {index}!=0.0{{return 2;}} {dst}=hidden[{slot}];")
         }
-        I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | I_FETCH_INC if sparse=>
+        I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_MIN | I_ATOMIC_CAS_IDX | I_ATOMIC_OR | I_FETCH_INC if sparse=>
             return integer_atomic(body,inst,args.get(a as usize)?.ty),
         U_CAST..=U_SHR=>return unsigned(body,inst),
         LOAD | STORE | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX if sparse && args.get(a as usize)?.writable=>{
@@ -473,7 +491,7 @@ pub(super) fn render(
                     Vec::new()
                 };
                 if !owners.is_empty() {
-                    write!(guard, " && (v_{id}.is_some() || shared.0=={slot})").unwrap();
+                    write!(guard, " && (v_{id}.is_some() || shared.0=={slot})")?;
                     writeln!(readers,"let (input{slot},shape{slot})=match (v_{id},shared){{
                         (Some(x),_) => (x.host(),gpu_execution::checked::Array::describe(x,device,{rank},{width},n)?),").unwrap();
                     writeln!(prepare, "let len{slot}=match shared{{").unwrap();
@@ -500,7 +518,7 @@ pub(super) fn render(
                     write!(params, "s{slot}:&[f64],shape{slot}:[u32;{HEADER}],").unwrap();
                     continue;
                 }
-                write!(guard, " && v_{id}.is_some()").unwrap();
+                write!(guard, " && v_{id}.is_some()")?;
                 writeln!(checks,"let input{slot}=v_{id}.unwrap();let shape{slot}=gpu_execution::checked::Array::describe(input{slot},device,{rank},{width},n)?;").unwrap();
                 write!(values, "input{slot}.host(),shape{slot},").unwrap();
                 ""
