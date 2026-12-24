@@ -39,7 +39,7 @@ fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Op
             };
             rank == a.rank as usize && width == a.width as usize && a.ty == ty
         }
-        Value::Object(class, _) => {
+        Value::Row(class, _) | Value::Object(class, _) => {
             let Some(key) = qualified(annotation) else {
                 return false;
             };
@@ -290,7 +290,7 @@ impl Builder {
             cols: 3,
         });
         let one = self.literal("f64", 1.);
-        for i in [0, 4, 8] {
+        for i in 0..3 {
             self.copy(v.component(i), one)?;
         }
         Ok(v)
@@ -828,7 +828,7 @@ impl Builder {
                 return Err("checked tile_load needs a two-dimensional shape".into());
             };
             if offsets.len() != 2 {
-                return Err("checked tile_load needs a two-dimensional offset".into());
+                return Err("checked tile_load needs an offset".into());
             }
             let integer = |expr: &Expr| {
                 symbols::integer(expr)

@@ -19,7 +19,7 @@ fn compatible(left: &Value<'_>, right: &Value<'_>) -> bool {
     match (left, right) {
         (Value::Number(x), Value::Number(y)) => x.shape == y.shape && x.known == y.known,
         (Value::Array(a), Value::Array(b)) => a == b,
-        (Value::Object(a, xs), Value::Object(b, ys)) => {
+        (Value::Object(a, xs), Value::Object(b, ys)) | (Value::Row(a, xs), Value::Row(b, ys)) => {
             if !std::ptr::eq(*a, *b) || xs.len() != ys.len() {
                 return false;
             }
