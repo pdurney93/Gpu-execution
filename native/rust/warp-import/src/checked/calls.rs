@@ -745,6 +745,11 @@ impl Builder {
             let index = self.expr(s, index)?.number()?.index()?;
             let expected = self.expr(s, expected)?.number()?;
             let replacement = self.expr(s, replacement)?.number()?;
+            if index.known != Some(0) {
+                return self
+                    .atomic_cas_indexed(array, index, expected, replacement)
+                    .map(Value::Number);
+            }
             return self
                 .atomic_cas(array, index, expected, replacement)
                 .map(Value::Number);
@@ -1029,10 +1034,16 @@ impl Builder {
             {
                 return self.atomic_load(output, &indices).map(Value::Number);
             }
+            if op == "atomic_min" && output.ty == "i32" {
+                let value = args.last().unwrap().number()?;
+                return self
+                    .atomic_min_value(output, &indices, value)
+                    .map(Value::Number);
+            }
             let code = match (output.ty, op) {
-                ("f64", "atomic_add") => Code::F_ATOMIC_ADD,
-                ("f64", "atomic_max") => Code::F_ATOMIC_MAX,
-                ("f64", "atomic_min") => Code::F_ATOMIC_MIN,
+                ("f64" | "f32", "atomic_add") => Code::F_ATOMIC_ADD,
+                ("f64" | "f32", "atomic_max") => Code::F_ATOMIC_MAX,
+                ("f64" | "f32", "atomic_min") => Code::F_ATOMIC_MIN,
                 ("i32", "atomic_add") => Code::I_ATOMIC_ADD,
                 ("i32" | "u32", "atomic_or") => Code::I_ATOMIC_OR,
                 ("i32", "atomic_max") => Code::I_ATOMIC_MAX,
