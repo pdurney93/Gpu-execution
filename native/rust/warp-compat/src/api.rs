@@ -180,9 +180,12 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
         if kind.is_instance_of::<VectorType>() || kind.hasattr("__warp_record__")? {
             factory = Some(kind.clone());
         } else if !kind.is_instance_of::<Array>() {
-            for (label, alias) in [("int32", "int"), ("float32", "float"), ("bool", "bool")] {
+            // Python scalar annotations default to Python scalar values
+            // (e.g. int(0)), not NumPy scalar objects, so json.dumps and
+            // isinstance(value, int) match Warp struct defaults.
+            for alias in ["int", "float", "bool"] {
                 if kind.is(&builtins.getattr(alias)?) {
-                    factory = Some(warp.getattr(label)?);
+                    factory = Some(builtins.getattr(alias)?);
                     break;
                 }
             }
@@ -393,7 +396,7 @@ impl VectorType {
                 .call1((self.width, args.get_item(0)?, base)),
             n if n == self.width => np.getattr("array")?.call1((args, base)),
             _ => Err(value_error(
-                "expected a scalar or one value per vector component",
+                "expected a scalar or one value per component",
             )),
         }
     }
@@ -432,7 +435,7 @@ fn matrix<'py>(
         .call1(((warp_dtype(dtype)?, shape),))
 }
 #[pyfunction]
-fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<usize> {
+fn type_size_in_bytes(py: Python<'_>, dtype: &Bound<'py, PyAny>) -> PyResult<usize> {
     py.import("numpy")?
         .getattr("dtype")?
         .call1((warp_dtype(dtype)?,))?
@@ -692,7 +695,6 @@ fn quat_rpy(roll: f32, pitch: f32, yaw: f32) -> (f32, f32, f32, f32) {
         cy * sr * cp - sy * cr * sp,
         cy * cr * sp + sy * sr * cp,
         sy * cr * cp - cy * sr * sp,
-        cy * cr * cp + sy * sr * sp,
     )
 }
 
