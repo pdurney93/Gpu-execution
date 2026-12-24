@@ -63,54 +63,74 @@ fn main() {
             for path in warp_import::sources(&path).expect("reading kernel sources") {
                 watch(&path);
                 let text = fs::read_to_string(&path).expect("reading Warp source");
-                let entries = match warp_import::audit_with_sum_order(
-                    &path,
-                    &text,
-                    env::var("WARP_FLOAT").ok().as_deref(),
-                    env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
-                    env::var("WARP_ORDERED").ok().as_deref(),
-                    env::var("WARP_CHECKED").ok().as_deref(),
-                    order,
-                ) {
-                    Ok(entries) => entries,
-                    Err(reason) => {
-                        unparsed += 1;
-                        let reason = reason.replace(['\r', '\n'], " ");
-                        println!(
-                            "cargo:warning=skipping unparsed module {}: {reason}",
-                            path.display()
-                        );
-                        continue;
-                    }
-                };
-                for dep in entries.dependencies {
-                    watch(&dep.path);
-                }
-                let mut findings = entries.findings;
-                for record in entries.overloads {
-                    findings.push(record.finding);
-                }
-                for finding in findings {
-                    if let Some(only) = &only {
-                        if !only.contains(finding.name.as_str()) {
-                            unselected += 1;
-                            continue;
+                let primary_float = env::var("WARP_FLOAT").ok();
+                let mut passes: Vec<Option<&str>> = vec![primary_float.as_deref()];
+                if text.contains("WP_FLOAT") {
+                    match primary_float.as_deref() {
+                        Some("f64") => passes.push(Some("f32")),
+                        Some("f32") => passes.push(Some("f64")),
+                        _ => {
+                            passes.push(Some("f32"));
+                            passes.push(Some("f64"));
                         }
                     }
-                    match finding.result {
-                        Ok(t) => {
-                            kernels.entry(t.binding_key()).or_insert(t);
-                        }
+                }
+                for (pass, wp_float) in passes.iter().enumerate() {
+                    let entries = match warp_import::audit_with_sum_order(
+                        &path,
+                        &text,
+                        *wp_float,
+                        env::var("WARP_IMPORT_ROOTS").ok().as_deref(),
+                        env::var("WARP_ORDERED").ok().as_deref(),
+                        env::var("WARP_CHECKED").ok().as_deref(),
+                        order,
+                    ) {
+                        Ok(entries) => entries,
                         Err(reason) => {
-                            skipped += 1;
-                            if strict {
+                            if pass == 0 {
+                                unparsed += 1;
                                 let reason = reason.replace(['\r', '\n'], " ");
                                 println!(
-                                    "cargo:warning={}:{} {} {reason}",
-                                    path.display(),
-                                    finding.line,
-                                    finding.name
+                                    "cargo:warning=skipping unparsed module {}: {reason}",
+                                    path.display()
                                 );
+                            }
+                            continue;
+                        }
+                    };
+                    for dep in entries.dependencies {
+                        watch(&dep.path);
+                    }
+                    let mut findings = entries.findings;
+                    for record in entries.overloads {
+                        findings.push(record.finding);
+                    }
+                    for finding in findings {
+                        if let Some(only) = &only {
+                            if !only.contains(finding.name.as_str()) {
+                                if pass == 0 {
+                                    unselected += 1;
+                                }
+                                continue;
+                            }
+                        }
+                        match finding.result {
+                            Ok(t) => {
+                                kernels.entry(t.binding_key()).or_insert(t);
+                            }
+                            Err(reason) => {
+                                if pass == 0 {
+                                    skipped += 1;
+                                    if strict {
+                                        let reason = reason.replace(['\r', '\n'], " ");
+                                        println!(
+                                            "cargo:warning={}:{} {} {reason}",
+                                            path.display(),
+                                            finding.line,
+                                            finding.name
+                                        );
+                                    }
+                                }
                             }
                         }
                     }
@@ -331,13 +351,13 @@ fn main() {
             match (id,name) {{ {parameters} _=>None }}
         }}
         #[allow(clippy::match_single_binding)]
-        fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }} }}
+        fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }}}}
         #[allow(clippy::match_single_binding)]
-        fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
+        fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }}}}
         #[allow(clippy::match_single_binding)]
-        fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
+        fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }}}}
         #[allow(clippy::match_single_binding)]
-        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }} }}
+        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }}}}
         #[allow(unused_variables,clippy::match_single_binding)]
         fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan)->PyResult<()> {{
             match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}
