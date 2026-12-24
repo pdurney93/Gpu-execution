@@ -163,7 +163,7 @@ impl Compiler<'_> {
                     "cannot store {ty} in {dtype} array, use an explicit cast"
                 ));
             }
-            return Ok(format!("{lhs} {assignment} {rhs};") );
+            return Ok(format!("{lhs} {assignment} {rhs};"));
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
         if self.ones.contains(key) {
@@ -751,7 +751,7 @@ impl Compiler<'_> {
                         Ok((format!("(-{arg})"), t))
                     }
                     UnaryOp::Not if t == "i32" => Ok((format!("(({arg}) == 0i32)"), "bool")),
-                    UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), "bool")),
+                    UnaryOp::Not if t == "bool" => Ok((format!("(!{arg})"), t)),
                     _ => Err("unsupported unary operator".into()),
                 }
             }
@@ -968,7 +968,7 @@ impl Compiler<'_> {
                         return Ok((format!("({arg} != 0{ty})"), t));
                     }
                     if ty == "bool" && t != "bool" {
-                        return Ok((format!("(if {arg} {{1{t}}} else {{0{t}}})") ), t));
+                        return Ok((format!("(if {arg} {{1{t}}} else {{0{t}}})"), t));
                     }
                     return Ok((
                         if t == ty {
