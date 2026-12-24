@@ -491,7 +491,7 @@ pub(super) fn render(
                     Vec::new()
                 };
                 if !owners.is_empty() {
-                    write!(guard, " && (v_{id}.is_some() || shared.0=={slot})")?;
+                    write!(guard, " && (v_{id}.is_some() || shared.0=={slot})").unwrap();
                     writeln!(readers,"let (input{slot},shape{slot})=match (v_{id},shared){{
                         (Some(x),_) => (x.host(),gpu_execution::checked::Array::describe(x,device,{rank},{width},n)?),").unwrap();
                     writeln!(prepare, "let len{slot}=match shared{{").unwrap();
@@ -518,7 +518,7 @@ pub(super) fn render(
                     write!(params, "s{slot}:&[f64],shape{slot}:[u32;{HEADER}],").unwrap();
                     continue;
                 }
-                write!(guard, " && v_{id}.is_some()")?;
+                write!(guard, " && v_{id}.is_some()").unwrap();
                 writeln!(checks,"let input{slot}=v_{id}.unwrap();let shape{slot}=gpu_execution::checked::Array::describe(input{slot},device,{rank},{width},n)?;").unwrap();
                 write!(values, "input{slot}.host(),shape{slot},").unwrap();
                 ""
