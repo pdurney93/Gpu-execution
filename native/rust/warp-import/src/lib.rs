@@ -400,6 +400,33 @@ pub fn scalar_bindings(path: &std::path::Path) -> Result<HashMap<String, ScalarB
     let Some(raw) = std::env::var_os("WARP_GLOBALS") else {
         return Ok(HashMap::new());
     };
+    scalar_bindings_cached(path, &raw)
+}
+
+fn scalar_bindings_cached(path: &std::path::Path, raw: &std::ffi::OsStr) -> Result<HashMap<String, ScalarBinding>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            HashMap<(std::path::PathBuf, std::ffi::OsString), HashMap<String, ScalarBinding>>,
+        >,
+    > = std::sync::OnceLock::new();
+    let key = (path.to_path_buf(), raw.to_os_string());
+    let cache = CACHE.get_or_init(Default::default);
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return Ok(hit.clone());
+        }
+    }
+    let result = scalar_bindings_uncached(path, raw)?;
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= 256 {
+            guard.clear();
+        }
+        guard.insert(key, result.clone());
+    }
+    Ok(result)
+}
+
+fn scalar_bindings_uncached(path: &std::path::Path, raw: &std::ffi::OsStr) -> Result<HashMap<String, ScalarBinding>> {
     let mut modules: HashMap<String, HashMap<String, String>> =
         serde_json::from_str(raw.to_str().ok_or("invalid WARP_GLOBALS encoding")?)
             .map_err(|e| format!("invalid WARP_GLOBALS: {e}"))?;
@@ -2305,7 +2332,7 @@ impl Compiler<'_> {
             requires_empty,
             tile_width,
             partial_tile: self.partial_tile,
-            fixed_tile,
+            fixed_tile: self.fixed_tile,
             generic: self.generic,
             float32: None,
             arity: a.args.len(),
@@ -2576,4 +2603,35 @@ pub fn sources(path: &std::path::Path) -> Result<Vec<std::path::PathBuf>> {
     }
     files.sort();
     Ok(files)
+}
+#[cfg(test)]
+mod scalar_binding_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cached_scalar_bindings_match_uncached_and_invalidate_on_raw_change() {
+        let dir = std::env::temp_dir().join(format!("warp-import-globals-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("module_kernel.py");
+        std::fs::write(&file, b"# test
+").unwrap();
+        let canonical = file.canonicalize().unwrap().to_string_lossy().into_owned();
+        let raw1 = format!(r#"{{"{canonical}": {{"COUNT": "7", "SCALE": "0.25"}}}}"#);
+        let raw2 = format!(r#"{{"{canonical}": {{"COUNT": "9", "SCALE": "0.5"}}}}"#);
+
+        let uncached = scalar_bindings_uncached(&file, raw1.as_ref()).unwrap();
+        let cached1 = scalar_bindings_cached(&file, raw1.as_ref()).unwrap();
+        let cached1_again = scalar_bindings_cached(&file, raw1.as_ref()).unwrap();
+        assert_eq!(cached1.len(), uncached.len());
+        assert_eq!(cached1.len(), 2);
+        assert!(matches!(cached1.get("COUNT"), Some(ScalarBinding::Int(7))));
+        assert!(matches!(cached1.get("SCALE"), Some(ScalarBinding::Float(x)) if *x == 0.25));
+        assert!(matches!(cached1_again.get("COUNT"), Some(ScalarBinding::Int(7))));
+
+        let cached2 = scalar_bindings_cached(&file, raw2.as_ref()).unwrap();
+        assert!(matches!(cached2.get("COUNT"), Some(ScalarBinding::Int(9))));
+        assert!(matches!(cached2.get("SCALE"), Some(ScalarBinding::Float(x)) if *x == 0.5));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
