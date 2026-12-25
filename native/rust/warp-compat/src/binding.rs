@@ -116,7 +116,7 @@ pub(super) fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'
 }
 
 impl Signature {
-    pub(crate) fn in_place(&self, args: &[Bound<'py, PyAny>]) -> PyResult<usize> {
+    pub(crate) fn in_place(&self, args: &[Bound<'_, PyAny>]) -> PyResult<usize> {
         let mut selected = 0;
         for (i, &(source, dest, supported)) in self.aliases.iter().enumerate() {
             let input = args[source].extract::<PyRef<'_, Array>>()?;
