@@ -2332,7 +2332,7 @@ impl Compiler<'_> {
             requires_empty,
             tile_width,
             partial_tile: self.partial_tile,
-            fixed_tile: self.fixed_tile,
+            fixed_tile,
             generic: self.generic,
             float32: None,
             arity: a.args.len(),
