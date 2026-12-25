@@ -1155,6 +1155,7 @@ struct Kernel {
     constraints: Vec<binding::Constraint>,
     choices: Vec<RecordChoice>,
     record: Option<binding::RecordType>,
+    meta: std::sync::OnceLock<std::sync::Arc<binding::KernelMeta>>,
 }
 
 #[pymethods]
@@ -1352,6 +1353,7 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         constraints: Vec::new(),
         choices,
         record: None,
+        meta: std::sync::OnceLock::new(),
     })
 }
 

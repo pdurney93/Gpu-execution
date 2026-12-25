@@ -43,6 +43,9 @@ pub(super) fn active() -> bool {
 // Timing is deliberately opt-in. Waiting after each submission perturbs
 // pipelining, so these samples belong in a separate diagnostic run.
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
+    if !TRACE.try_with(|saved| saved.borrow().is_some()).unwrap_or(false) {
+        return None;
+    }
     gpu_execution::checked::take_compiled_path();
     gpu_execution::checked::take_device_retry();
     gpu_execution::checked::take_skip_reason();
@@ -64,7 +67,7 @@ pub(super) fn record(
     cpu_blocks: bool,
     elapsed: Option<Duration>,
 ) {
-    let (id, module, key) = (contract.id, contract.module.as_str(), contract.key.as_str());
+    let (id, module, key) = (contract.id, contract.meta.module.as_str(), contract.meta.key.as_str());
     let Some(mut trace) = TRACE.take() else {
         return;
     };
@@ -91,7 +94,7 @@ pub(super) fn record(
                 && item.retry == retry
                 && item.name == key
                 && item.specialization == specialization
-                && item.source == contract.source_path
+                && item.source.as_str() == contract.meta.source_path.as_str()
             {
                 item.launches += launches;
                 item.skipped_launches += skipped_launches;
@@ -114,7 +117,7 @@ pub(super) fn record(
                 compiled,
                 retry,
                 elapsed: elapsed.unwrap_or_default(),
-                source: contract.source_path.clone(),
+                source: contract.meta.source_path.clone(),
                 precision,
                 specialization,
             });

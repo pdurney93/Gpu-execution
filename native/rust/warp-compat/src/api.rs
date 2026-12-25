@@ -237,6 +237,7 @@ impl NativeDeclaration {
             constraints: Vec::new(),
             choices: Vec::new(),
             record: None,
+            meta: std::sync::OnceLock::new(),
             key: function.getattr("__name__")?.extract()?,
             source_module: function.getattr("__module__")?.extract()?,
             source_path: String::new(),
@@ -307,6 +308,7 @@ fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
         constraints: kernel.constraints.clone(),
         choices: Vec::new(),
         record: kernel.record.clone(),
+        meta: std::sync::OnceLock::new(),
     };
     let Ok(arguments) = signature.cast::<pyo3::types::PyDict>() else {
         result.compiled = Err("expected named array or record overload".into());
