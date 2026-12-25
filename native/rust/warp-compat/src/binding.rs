@@ -56,17 +56,35 @@ fn check_record(record: &Option<RecordType>, args: &[Bound<'_, PyAny>]) -> PyRes
     }
     Ok(())
 }
+pub(crate) struct KernelMeta {
+    pub module: String,
+    pub source_path: String,
+    pub key: String,
+    pub constraints: Vec<Constraint>,
+}
+
+pub(crate) fn kernel_meta(kernel: &Kernel) -> std::sync::Arc<KernelMeta> {
+    kernel
+        .meta
+        .get_or_init(|| {
+            std::sync::Arc::new(KernelMeta {
+                module: kernel.source_module.clone(),
+                source_path: kernel.source_path.clone(),
+                key: kernel.key.clone(),
+                constraints: kernel.constraints.clone(),
+            })
+        })
+        .clone()
+}
+
 pub(crate) struct Contract {
     record: Option<RecordType>,
     pub id: usize,
     pub target: String,
     pub device: Device,
-    pub module: String,
-    pub source_path: String,
+    pub meta: std::sync::Arc<KernelMeta>,
     globals: HashMap<String, warp_import::ScalarBinding>,
-    pub key: String,
     schema: &'static Signature,
-    constraints: Vec<Constraint>,
     fp32: bool,
     block_dim: Option<usize>,
 }
@@ -98,7 +116,7 @@ pub(super) fn scalar<'py>(ty: &str, arg: &Bound<'py, PyAny>) -> PyResult<Bound<'
 }
 
 impl Signature {
-    pub(crate) fn in_place(&self, args: &[Bound<'_, PyAny>]) -> PyResult<usize> {
+    pub(crate) fn in_place(&self, args: &[Bound<'py, PyAny>]) -> PyResult<usize> {
         let mut selected = 0;
         for (i, &(source, dest, supported)) in self.aliases.iter().enumerate() {
             let input = args[source].extract::<PyRef<'_, Array>>()?;
@@ -209,12 +227,9 @@ impl Contract {
             schema,
             device: open(&target)?,
             target,
-            module: kernel.source_module.clone(),
-            source_path: kernel.source_path.clone(),
+            meta: kernel_meta(kernel),
             globals: warp_import::scalar_bindings(std::path::Path::new(&kernel.source_path))
                 .map_err(value_error)?,
-            key: kernel.key.clone(),
-            constraints: kernel.constraints.clone(),
             record: kernel.record.clone(),
             fp32,
             block_dim,
@@ -309,7 +324,7 @@ impl Contract {
                     field.ndim, field.lanes
                 )));
             }
-            for restriction in &self.constraints {
+            for restriction in self.meta.constraints.iter() {
                 if restriction.position == position
                     && (array.dtype_name != restriction.dtype
                         || array.dims.len() != restriction.ndim)
@@ -365,7 +380,7 @@ impl Contract {
     ) -> PyResult<()> {
         if !self.globals.is_empty() {
             Python::attach(|py| -> PyResult<()> {
-                let module = py.import("sys")?.getattr("modules")?.get_item(&self.module)?;
+                let module = py.import("sys")?.getattr("modules")?.get_item(&self.meta.module)?;
                 for (name, binding) in &self.globals {
                     let value = module.getattr(name.as_str())?;
                     let matched = match *binding {
