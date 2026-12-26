@@ -7,6 +7,7 @@ pub(super) enum Place<'a> {
     Local(Value<'a>),
     Lane(Number, Number),
     Cell(Array, Number),
+    Selected(Number, Array, Array, Vec<Number>),
 }
 impl Builder {
     pub(super) fn size(&mut self, a: Array, axis: u32) -> Result<Number> {
@@ -55,6 +56,7 @@ impl Builder {
     pub(super) fn load(&mut self, a: Array, index: Number) -> Result<Number> {
         if self.storage[a.slot as usize].access == Access::AtomicI32
             && !self.atomic_mutable.contains(&a.slot)
+            && !self.atomic_flags.contains(&a.slot)
         {
             return Err("atomic target also read".into());
         }
@@ -276,14 +278,20 @@ impl Builder {
             return Ok(());
         }
         let mask = a.ty == "u32" && op == Code::I_ATOMIC_OR;
+        // Loads from a status flag use the same transactional atomic bank
+        // as the update. Never turn an ordinary store into an atomic store.
+        let flag = a.ty == "i32" && matches!(op, Code::I_ATOMIC_MAX | Code::I_ATOMIC_OR);
         if (a.ty != "i32" && !mask)
             || execution_ir::floating_atomic(op as u32)
             || a.width != 1
             || x.shape != Shape::scalar(a.ty)
-            || self.loaded.contains(&a.slot)
+            || (self.loaded.contains(&a.slot) && !flag)
             || spec.access == Access::Update
         {
             return Err("expected an isolated int32 atomic target".into());
+        }
+        if flag {
+            self.atomic_flags.insert(a.slot);
         }
         spec.access = if mask {
             Access::AtomicBits
@@ -323,6 +331,14 @@ impl Builder {
         Ok(match p {
             Place::Local(v) => v.clone(),
             Place::Cell(a, i) => Value::Number(self.load(*a, *i)?),
+            Place::Selected(flag, yes, no, indices) => {
+                let result = self.alloc(Shape::vector(yes.ty, yes.width));
+                self.selected(*flag, *yes, *no, indices, |builder, array, offset| {
+                    let value = builder.load(array, offset)?;
+                    builder.copy(result, value)
+                })?;
+                Value::Number(result)
+            }
             Place::Lane(v, i) => {
                 let number = self.scalar(v.shape.ty);
                 self.emit(
@@ -339,6 +355,11 @@ impl Builder {
         match p {
             Place::Local(dst) => self.assign(dst, v),
             Place::Cell(a, i) => self.store(*a, *i, v.number()?),
+            Place::Selected(flag, yes, no, indices) => {
+                self.selected(*flag, *yes, *no, indices, |builder, array, offset| {
+                    builder.store(array, offset, v.number()?)
+                })
+            }
             Place::Lane(dst, i) => {
                 let n = v.number()?;
                 if n.shape != Shape::scalar(dst.shape.ty) {
@@ -354,6 +375,26 @@ impl Builder {
             }
         }
     }
+    // Only the chosen descriptor participates in bounds and ownership
+    // checks. The two buffers may have different lengths.
+    fn selected(
+        &mut self,
+        flag: Number,
+        yes: Array,
+        no: Array,
+        indices: &[Number],
+        apply: impl Fn(&mut Self, Array, Number) -> Result<()>,
+    ) -> Result<()> {
+        let otherwise = self.jump(Code::BRANCH_ZERO, flag.base);
+        let offset = self.offset(yes, indices)?;
+        apply(self, yes, offset)?;
+        let end = self.jump(Code::JUMP, 0);
+        self.patch(otherwise);
+        let offset = self.offset(no, indices)?;
+        apply(self, no, offset)?;
+        self.patch(end);
+        Ok(())
+    }
     fn subscript<'a>(
         &mut self,
         s: &mut Frame<'a>,
@@ -364,6 +405,7 @@ impl Builder {
         let indices = self.indices(s, &sub.slice)?;
         match parent {
             Value::Array(a) => Ok(Place::Cell(a, self.offset(a, &indices)?)),
+            Value::Selected(flag, a, b) => Ok(Place::Selected(flag, a, b, indices)),
             Value::Table(class, columns) => {
                 if write {
                     return Err("record arrays are read-only".into());

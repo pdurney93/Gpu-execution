@@ -166,6 +166,9 @@ pub struct Translation {
     pub generic: Option<usize>,
     pub arity: usize,
     pub tile_width: Option<usize>,
+    /// Inclusive lower bound for an immutable width with upper bound one.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub scalar_tiles: std::collections::BTreeMap<String, i32>,
     pub partial_tile: bool,
     pub fixed_tile: Option<usize>,
     pub name: String,
@@ -2368,6 +2371,7 @@ impl Compiler<'_> {
             aliases: vec![],
             requires_empty,
             tile_width,
+            scalar_tiles: Default::default(),
             partial_tile: self.partial_tile,
             fixed_tile,
             generic: self.generic,

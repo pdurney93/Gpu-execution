@@ -119,6 +119,15 @@ impl Builder {
             CmpOp::GtE => Code::GE,
             _ => return Err("unsupported comparison".into()),
         };
+        // Widen the already rounded fp32 value. Comparisons have no
+        // floating result and do not change either operand's storage type.
+        if x.shape.len() == 1 && y.shape.len() == 1
+            && matches!((x.shape.ty, y.shape.ty), ("f32", "f64") | ("f64", "f32"))
+        {
+            let left = self.cast("f64", x)?;
+            let right = self.cast("f64", y)?;
+            return self.calc(code, left, right);
+        }
         if x.shape != y.shape {
             return Err(format!(
                 "incompatible comparison {:?} vs {:?}",

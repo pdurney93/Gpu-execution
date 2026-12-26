@@ -162,10 +162,20 @@ macro_rules! evaluator {
                     } else {
                         error = 7i32;
                     }
-                } else if inst == op::ACOS || inst == op::LOG2 {
+                } else if inst == op::ACOS || inst == op::LOG2
+                    || inst == op::ATAN || inst == op::TAN || inst == op::TANH || inst == op::CBRT
+                {
                     let x = regs[lane + (a + 1usize) * count];
                     if !extended {
                         error = 7i32;
+                    } else if inst == op::ATAN {
+                        regs[target] = crate::math::atan64(x);
+                    } else if inst == op::TAN {
+                        regs[target] = crate::math::tan64(x);
+                    } else if inst == op::TANH {
+                        regs[target] = crate::math::tanh64(x);
+                    } else if inst == op::CBRT {
+                        regs[target] = crate::math::cbrt64(x);
                     } else if inst == op::ACOS {
                         regs[target] = crate::math::acos64(x);
                     } else {

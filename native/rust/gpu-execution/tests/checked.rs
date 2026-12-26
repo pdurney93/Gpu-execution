@@ -222,6 +222,10 @@ fn extended_math(d: &Device) -> Result<()> {
         (EXP, 1., std::f64::consts::E),
         (LOG2, 8., 3.),
         (ACOS, 0., std::f64::consts::FRAC_PI_2),
+        (ATAN, -2.0, (-2.0f64).atan()),
+        (TAN, 1.5, 1.5f64.tan()),
+        (TANH, -0.125, (-0.125f64).tanh()),
+        (CBRT, -27., -3.),
         (POW, 3., 9.),
         (MUL, 3., 6.),
     ] {

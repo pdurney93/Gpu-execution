@@ -129,6 +129,10 @@ fn entry(finding: Finding, counts: &mut Counts) -> Value {
     };
     add(counts, mode);
     entry["execution_mode"] = json!(mode);
+    if !t.scalar_tiles.is_empty() {
+        add(counts, "scalar_tiles");
+        entry["scalar_tile_minimum"] = json!(t.scalar_tiles);
+    }
     if let Some(arg) = t.requires_empty {
         add(counts, "requires_empty");
         entry["requires_empty"] = json!(arg);

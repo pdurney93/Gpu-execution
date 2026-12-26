@@ -134,6 +134,9 @@ def configure(args, root, entry, search):
     errors.extend(f"missing kernel {name}" for name in sorted(required - {k["kernel"] for k in kernels}))
     modes = Counter(k["mode"] for k in kernels)
     for k in kernels:
+        for width, lower in k.get("scalar_tile_minimum", {}).items():
+            allowed = "1" if lower == 1 else "0 or 1"
+            print(f"{k['kernel']} requires {width} = {allowed} for scalar tile execution", file=sys.stderr)
         if k["reason"]:
             errors.append(f"{k['file']}:{k['line']} {k['kernel']}: {k['reason']}")
     print(f"{len(files)} source files, {len(kernels)} selected definitions, "

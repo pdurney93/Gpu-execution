@@ -152,10 +152,16 @@ fn plan(paths: &[String]) -> Result<()> {
                 Ok(t) if t.single => "single",
                 Ok(_) => "parallel",
             };
-            rows.push(serde_json::json!({
+            let mut row = serde_json::json!({
                 "file": path, "line": entry.line, "kernel": entry.name, "variant": variant,
-                "mode": mode, "reason": entry.result.err(),
-            }));
+                "mode": mode, "reason": entry.result.as_ref().err(),
+            });
+            if let Ok(t) = entry.result {
+                if !t.scalar_tiles.is_empty() {
+                    row["scalar_tile_minimum"] = serde_json::json!(t.scalar_tiles);
+                }
+            }
+            rows.push(row);
         }
         Ok(rows)
     })?;

@@ -26,6 +26,22 @@ pub fn mul_u64(x: u64, y: u64) -> u64 {
 }
 
 #[inline]
+pub fn atan64(x: f64) -> f64 {
+    x.atan()
+}
+#[inline]
+pub fn tan64(x: f64) -> f64 {
+    x.tan()
+}
+#[inline]
+pub fn tanh64(x: f64) -> f64 {
+    x.tanh()
+}
+#[inline]
+pub fn cbrt64(x: f64) -> f64 {
+    x.cbrt()
+}
+#[inline]
 pub fn acos64(x: f64) -> f64 {
     // Warp 1.17 native/builtin.h uses fmin(fmax(x, -1), 1), including
     // fmax's numeric result for a single NaN. Rust clamp preserves NaN.
@@ -85,6 +101,76 @@ mod expanded {
         let mut result = x;
         if x < 0i32 && x != i32::MIN {
             result = -x;
+        }
+        result
+    }
+
+    #[cube]
+    pub fn atan64(x: f64) -> f64 {
+        let mut t = x.abs();
+        let reciprocal = t > 1.0f64;
+        if reciprocal {
+            t = 1.0f64 / t;
+        }
+        let mut offset = 0.0f64;
+        if t > 0.41421356237309505f64 {
+            t = (t - 1.0f64) / (t + 1.0f64);
+            offset = 0.7853981633974483f64;
+        }
+        let square = t * t;
+        let mut p = 0.0f64;
+        for i in 0..21 {
+            p = 1.0f64 / (43.0f64 - 2.0f64 * (i as f64)) - square * p;
+        }
+        let mut result = offset + (t - t * square * p);
+        if reciprocal {
+            result = 1.5707963267948966f64 - result;
+        }
+        if x < 0.0f64 {
+            result = -result;
+        } else if x == 0.0f64 {
+            result = x;
+        }
+        result
+    }
+
+    #[cube]
+    pub fn tanh64(x: f64) -> f64 {
+        let a = x.abs();
+        let mut result = x;
+        if a > 20.0f64 {
+            result = 1.0f64;
+        } else if a > 0.25f64 {
+            let e = exp64(-2.0f64 * a);
+            result = (1.0f64 - e) / (1.0f64 + e);
+        } else if a > 0.0f64 {
+            // expm1(2a) without subtractive cancellation near zero.
+            let mut term = 2.0f64 * a;
+            let mut delta = term;
+            for i in 2..17 {
+                term *= 2.0f64 * a / (i as f64);
+                delta += term;
+            }
+            result = delta / (delta + 2.0f64);
+        }
+        if x < 0.0f64 {
+            result = -result;
+        }
+        result
+    }
+
+    #[cube]
+    pub fn cbrt64(x: f64) -> f64 {
+        let a = x.abs();
+        let mut result = x;
+        if a > 0.0f64 && a < f64::INFINITY {
+            // One Newton correction also removes amplified logarithm error
+            // at extreme exponents. The cube root squared stays in range.
+            let guess = exp64(log64(a) / 3.0f64);
+            result = guess + (a / (guess * guess) - guess) / 3.0f64;
+            if x < 0.0f64 {
+                result = -result;
+            }
         }
         result
     }
@@ -239,6 +325,16 @@ mod expanded {
 
     #[cube]
     pub fn sin64(x: f64) -> f64 {
+        trig64(x, false)
+    }
+
+    #[cube]
+    pub fn tan64(x: f64) -> f64 {
+        trig64(x, true)
+    }
+
+    #[cube]
+    pub fn trig64(x: f64, tangent: bool) -> f64 {
         let mut r = x.abs();
         let mut quadrant = 0i32;
         if r >= 1.0f64 && r < f64::INFINITY {
@@ -304,7 +400,24 @@ mod expanded {
             if result > 1.0f64 {
                 result = 1.0f64;
             }
-            if quadrant >= 2i32 {
+            if tangent {
+                // Use the same reduced argument for both functions. Forming
+                // sin(x + pi/2) would lose the residual near a pole.
+                let mut other = 1.0f64;
+                if offset == 0.0f64 {
+                    other = r;
+                }
+                let mut denominator = other;
+                for i in 1..11 {
+                    let k = 2.0f64 * (i as f64);
+                    other = -other * square / (k * (k + 1.0f64 - 2.0f64 * offset));
+                    denominator += other;
+                }
+                result /= denominator;
+                if offset == 0.0f64 {
+                    result = -result;
+                }
+            } else if quadrant >= 2i32 {
                 result = -result;
             }
             if x < 0.0f64 {
@@ -418,6 +531,22 @@ mod expanded {
     }
 }
 
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod atan64 {
+    pub use super::expanded::atan64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod tan64 {
+    pub use super::expanded::tan64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod tanh64 {
+    pub use super::expanded::tanh64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod cbrt64 {
+    pub use super::expanded::cbrt64::*;
+}
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod acos64 {
     pub use super::expanded::acos64::*;

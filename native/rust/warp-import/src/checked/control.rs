@@ -120,10 +120,11 @@ impl Builder {
         test: &ast::StmtIf,
         facts: &mut guards::Facts<()>,
     ) -> Result<bool> {
-        if self.depth == 0 {
-            if let Some(width) = inactive_collectives(s, test) {
-                self.scalar_tiles.insert(width.to_owned());
-                return Ok(true);
+        if let Some((register, scalar_branch, minimum)) = scalar_specialization(s, test) {
+            if let Some(width) = self.width_inputs.get(&register) {
+                let bound = self.scalar_tiles.entry(width.clone()).or_default();
+                *bound = (*bound).max(minimum);
+                return self.block(s, scalar_branch);
             }
         }
         let cond = self.condition(s, &test.test)?;
@@ -390,59 +391,45 @@ impl Builder {
     }
 }
 
-// A one-lane dispatch never enters this collective. Keep the original
-// per-lane computation and the following scalar reduction unchanged.
-// The dispatcher checks the immutable width again at every launch.
-fn inactive_collectives<'a>(s: &Frame<'_>, test: &'a ast::StmtIf) -> Option<&'a str> {
-    let Expr::Compare(c) = &*test.test else {
-        return None;
-    };
+// Compile only the source's own scalar path. The generated entry checks the
+// original argument before touching storage, even for a renamed helper formal.
+// A computed or reassigned width has no immutable input register to guard.
+fn scalar_specialization<'a>(
+    s: &Frame<'_>,
+    test: &'a ast::StmtIf,
+) -> Option<(u32, &'a [Stmt], i32)> {
+    let Expr::Compare(c) = &*test.test else { return None };
     let width = ident(&c.left)?;
-    let [one] = c.comparators.as_slice() else {
-        return None;
-    };
-    if c.ops.as_slice() != [ast::CmpOp::Gt]
-        || symbols::integer(one) != Some(1)
-        || !test.orelse.is_empty()
+    let [one] = c.comparators.as_slice() else { return None };
+    let n = s.locals.get(width)?.number().ok()?;
+    if symbols::integer(one) != Some(1)
         || s.effects.rebinds(width)
         || s.effects.rebinds("wp")
         || s.defined.contains("wp")
-        || s.locals.get(width)?.number().ok()?.shape != Shape::scalar("i32")
+        || !s.defined.contains(width)
+        || n.shape != Shape::scalar("i32")
     {
         return None;
     }
-    if test.body.is_empty() {
-        return None;
-    }
-    for stmt in &test.body {
-        let Stmt::Assign(a) = stmt else {
-            return None;
-        };
-        let [dst] = a.targets.as_slice() else {
-            return None;
-        };
-        let Expr::Subscript(item) = &*a.value else {
-            return None;
-        };
-        let Expr::Call(fold) = &*item.value else {
-            return None;
-        };
-        let [Expr::Call(tile)] = fold.args.as_slice() else {
-            return None;
-        };
-        let [value] = tile.args.as_slice() else {
-            return None;
-        };
-        if symbols::integer(&item.slice) != Some(0)
-            || !matches!(warp(&fold.func), Some("tile_min" | "tile_max" | "tile_sum"))
-            || warp(&tile.func) != Some("tile")
-            || !tile.keywords.is_empty()
-            || !fold.keywords.is_empty()
-            || ident(dst)? != ident(value)?
-            || !s.defined.contains(ident(value)?)
-        {
-            return None;
+    match c.ops.as_slice() {
+        [ast::CmpOp::Eq] => {
+            let Stmt::Expr(e) = test.orelse.first()? else { return None };
+            let Expr::Call(store) = e.value.as_ref() else { return None };
+            if warp(&store.func) != Some("tile_store") {
+                return None;
+            }
+            tiles::reduction(store.args.get(1)?)?;
+            Some((n.base, &test.body, 1))
         }
+        [ast::CmpOp::Gt] => {
+            let Stmt::Assign(a) = test.body.first()? else { return None };
+            let fold = match a.value.as_ref() {
+                Expr::Subscript(item) => item.value.as_ref(),
+                expr => expr,
+            };
+            tiles::reduction(fold)?;
+            Some((n.base, &test.orelse, 0))
+        }
+        _ => None,
     }
-    Some(width)
 }

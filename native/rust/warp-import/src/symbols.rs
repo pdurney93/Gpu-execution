@@ -26,6 +26,16 @@ pub(super) enum FloatConstant {
     Typed(f64, Ty),
 }
 impl FloatConstant {
+    pub(super) fn render(self) -> (String, Ty) {
+        let (value, ty) = self.operand();
+        let text = if value == f64::INFINITY {
+            format!("{ty}::INFINITY")
+        } else {
+            format!("({value:?}{ty})")
+        };
+        (text, ty)
+    }
+
     pub(super) fn operand(self) -> (f64, Ty) {
         match self {
             Self::Literal(x) => (x, "f32"),
@@ -162,6 +172,34 @@ fn module_integer(e: &Expr, integers: &HashMap<String, i32>) -> Option<i32> {
         _ => integer(e),
     }
 }
+// Only compare declared floating types. In particular, never infer a
+// precision from an arbitrary truthy host object or an unresolved alias.
+pub(super) fn precision_test(e: &Expr, alias: Option<Ty>, types: &Aliases) -> Option<bool> {
+    let Expr::Compare(c) = e else { return None };
+    let ([op], [right]) = (c.ops.as_slice(), c.comparators.as_slice()) else {
+        return None;
+    };
+    // Python's builtin float is not identical to wp.float32, even though
+    // the two map to the same device annotation.
+    let precision = |expr: &Expr| {
+        if ident(expr) == Some("WP_FLOAT") || matches!(warp(expr), Some("float32" | "float64")) {
+            dtype(expr, alias, types).ok()
+        } else {
+            None
+        }
+    };
+    let left = precision(&c.left)?;
+    let right = precision(right)?;
+    if !matches!(left, "f32" | "f64") || !matches!(right, "f32" | "f64") {
+        return None;
+    }
+    match op {
+        ast::CmpOp::Eq | ast::CmpOp::Is => Some(left == right),
+        ast::CmpOp::NotEq | ast::CmpOp::IsNot => Some(left != right),
+        _ => None,
+    }
+}
+
 // Evaluate a restricted Python host expression before Warp rounds a
 // global to its kernel precision. Never run user code or treat a typed
 // Warp/NumPy constant as an unrounded Python float.
@@ -170,6 +208,30 @@ struct HostConstants<'a> {
     floats: &'a HashMap<String, FloatConstant>,
     math: &'a HashSet<String>,
     numpy: &'a HashSet<String>,
+}
+
+// A static expression sees only module constants, never a local whose
+// spelling happens to match a constant or a host module import.
+pub(super) fn static_float(
+    e: &Expr,
+    integers: &HashMap<String, i32>,
+    floats: &HashMap<String, FloatConstant>,
+    shadowed: impl Fn(&str) -> bool,
+) -> Option<f64> {
+    fn valid(e: &Expr, shadowed: &impl Fn(&str) -> bool) -> bool {
+        match e {
+            Expr::Name(name) => !shadowed(name.id.as_str()),
+            Expr::Constant(_) => true,
+            Expr::UnaryOp(u) => valid(&u.operand, shadowed),
+            Expr::BinOp(b) => valid(&b.left, shadowed) && valid(&b.right, shadowed),
+            _ => false,
+        }
+    }
+    if !valid(e, &shadowed) {
+        return None;
+    }
+    let empty = HashSet::new();
+    HostConstants { integers, floats, math: &empty, numpy: &empty }.float(e)
 }
 
 impl HostConstants<'_> {
@@ -215,6 +277,8 @@ impl HostConstants<'_> {
                     Operator::Mult => a * bval,
                     Operator::Div if bval != 0. => a / bval,
                     Operator::Pow if bval == 2. => a.powf(bval),
+                    Operator::Pow if a == 2. && (-1022.0..=1023.0).contains(&bval)
+                        && bval.fract() == 0. => a.powi(bval as i32),
                     _ => return None,
                 }
             }
@@ -481,6 +545,7 @@ impl<'a> Symbols<'a> {
         }
         let effects = flow::Effects::of(body);
 
+        let mut builtin_int = !effects.modifies("int");
         let mut builtin_round = !effects.modifies("round");
         let mut builtin_float = !effects.modifies("float");
         // A vector declaration can bind a private integer as a structural
@@ -496,6 +561,9 @@ impl<'a> Symbols<'a> {
             if let Some(name) = shadow {
                 math.remove(name);
                 numpy.remove(name);
+                if name == "int" {
+                    builtin_int = false;
+                }
                 if name == "round" {
                     builtin_round = false;
                 }
@@ -512,6 +580,9 @@ impl<'a> Symbols<'a> {
                             math.clear();
                             numpy.clear();
                         }
+                        if matches!(bound, "int" | "*") {
+                            builtin_int = false;
+                        }
                         if matches!(bound, "round" | "*") {
                             builtin_round = false;
                         }
@@ -523,6 +594,9 @@ impl<'a> Symbols<'a> {
                 Stmt::Import(i) => {
                     for item in &i.names {
                         let alias = item.asname.as_ref().unwrap_or(&item.name).to_string();
+                        if alias == "int" {
+                            builtin_int = false;
+                        }
                         if alias == "float" {
                             builtin_float = false;
                         }
@@ -612,12 +686,29 @@ impl<'a> Symbols<'a> {
                     if !effects.stable(id) {
                         continue;
                     }
-                    let int = module_integer(expr, integers);
+                    let explicit_constant = !std::ptr::eq(expr, a.value.as_ref());
+                    let expr = match expr {
+                        Expr::IfExp(choice) => match precision_test(&choice.test, alias, &table.types) {
+                            Some(true) => choice.body.as_ref(),
+                            Some(false) => choice.orelse.as_ref(),
+                            None => expr,
+                        },
+                        _ => expr,
+                    };
+                    let int = module_integer(expr, integers).or_else(|| {
+                        let Expr::Call(c) = expr else { return None };
+                        let [test] = c.args.as_slice() else { return None };
+                        if ident(&c.func) != Some("int") || !c.keywords.is_empty()
+                            || !builtin_int {
+                            return None;
+                        }
+                        precision_test(test, alias, &table.types).map(i32::from)
+                    });
                     if let Some(k) = int {
                         dimensions.insert(id.to_string(), k);
                     }
                     // Avoid freezing ordinary host variables that may change at runtime.
-                    if id.chars().any(char::is_lowercase) && std::ptr::eq(expr, a.value.as_ref()) {
+                    if id.chars().any(char::is_lowercase) && !explicit_constant {
                         continue;
                     }
                     if let Some(k) = int {
@@ -656,6 +747,10 @@ impl<'a> Symbols<'a> {
                         }
                         if ident(&c.func) == Some("float") {
                             if builtin_float {
+                                if matches!(&c.args[0], Expr::Constant(k) if matches!(&k.value, Constant::Str(v) if v == "inf")) {
+                                    table.constants.insert(id.into(), FloatConstant::Literal(f64::INFINITY));
+                                    continue;
+                                }
                                 if let Some(x) = scaled_epsilon(&c.args[0], &numpy)
                                     .or(finfo(&c.args[0], &numpy))
                                     .or(decimal(&c.args[0]))

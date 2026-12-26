@@ -60,6 +60,29 @@ following manifest selects the affine kernel for the example above.
 {"sources": ["platform/affine.py"], "names": ["affine"]}
 ```
 
+## Checked translations and launch constraints
+
+The checked compiler resolves generic array helper arguments from the caller,
+including scalar conversions through `array.dtype`. An array selected with
+`wp.where` retains its own bounds. Only the selected array is accessed at
+each subscript. The alternatives must have the same rank and element type.
+The checked evaluator also supports `wp.atan`, `wp.tan`, `wp.tanh` and
+`wp.cbrt` on floating scalars.
+
+Some kernels provide a scalar branch alongside a collective reduction. When
+the compiler can trace the width to an immutable integer kernel argument,
+it can compile the scalar branch, including calls through helpers. Preflight
+reports the permitted width. In `plan` and `inventory`, the optional
+`scalar_tile_minimum` object maps each such argument to its inclusive lower
+bound. Its upper bound is always one. For example, `{"lanes": 1}` requires
+exactly one lane. The generated entry rejects other widths before writing
+any output. The caller still controls the width and launch dimensions.
+A successful scalar translation gives no evidence for multi-lane execution.
+
+Run `platform/test_translation.py` in the installed bridge environment
+with `WARP_CHECKED=1 WARP_ORDERED=0`, setting `GPU_EXECUTION_DEVICE` and
+`WARP_FLOAT` for each desired configuration.
+
 ## Evidence and performance
 
 For startup measurements, time `warp-import plan` (preflight translation)

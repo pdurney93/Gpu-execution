@@ -52,6 +52,10 @@ GPU_EXECUTION_DEVICE=vulkan-software DW_TEST_DEVICE=vulkan-software \
 for device in cpu vulkan-software; do
     WARP_CHECKED=1 WARP_ORDERED=0 WARP_FLOAT=f64 GPU_EXECUTION_DEVICE="$device" \
         "$python" -B platform/test_numerics.py
+    for precision in f32 f64; do
+        WARP_CHECKED=1 WARP_ORDERED=0 WARP_FLOAT="$precision" GPU_EXECUTION_DEVICE="$device" \
+            "$python" -B platform/test_translation.py
+    done
     GPU_EXECUTION_DEVICE="$device" "$python" -B platform/test_repo_run.py
 done
 "$python" -B platform/test_dual_precision.py

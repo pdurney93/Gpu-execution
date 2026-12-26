@@ -138,6 +138,10 @@ operations!(
     // Dynamic-index int32 atomics returning the previous value.
     I_ATOMIC_MIN,
     I_ATOMIC_CAS_IDX,
+    ATAN,
+    TAN,
+    TANH,
+    CBRT,
 );
 
 pub const PACKET: usize = 8;
@@ -257,7 +261,7 @@ pub fn verify(
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }
-            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN => d < registers && a < registers,
+            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | ATAN | TAN | TANH | CBRT => d < registers && a < registers,
             MESH_EVAL_POSITION => {
                 let output_width = d & 255;
                 let input_width = a & 255;

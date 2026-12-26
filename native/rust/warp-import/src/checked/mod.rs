@@ -89,6 +89,8 @@ struct Array {
 enum Value<'a> {
     Number(Number),
     Array(Array),
+    // The selector is captured at wp.where, before any subsequent mutations.
+    Selected(Number, Array, Array),
     Table(&'a ast::StmtClassDef, BTreeMap<String, Array>),
     Row(&'a ast::StmtClassDef, BTreeMap<String, Self>),
     Unbound(Shape, u32),
@@ -203,7 +205,9 @@ struct Builder {
     share: bool,
     host_flag: bool,
     restricted_pointers: bool,
-    scalar_tiles: std::collections::BTreeSet<String>,
+    // Unallocated register identity survives read-only helper arguments.
+    width_inputs: HashMap<u32, String>,
+    scalar_tiles: BTreeMap<String, i32>,
     tile_inputs: HashSet<u32>,
     tile_sums: HashSet<u32>,
     span_latch: Option<(usize, usize)>,
@@ -214,6 +218,7 @@ struct Builder {
     storage: Vec<Storage>,
     loaded: HashSet<u32>,
     atomic_mutable: HashSet<u32>,
+    atomic_flags: HashSet<u32>,
     constant_stores: HashMap<u32, Option<i32>>,
     // Read-only control slots may share allocation with a counter.
     // A dynamic slot rules out this disjointness proof.
@@ -358,6 +363,7 @@ impl Builder {
                 Value::Native(result)
             }
             Value::Array(a) => Value::Array(*a),
+            Value::Selected(flag, yes, no) => Value::Selected(*flag, *yes, *no),
             Value::Unbound(shape, rank) => Value::Unbound(*shape, *rank),
             Value::Void => Value::Void,
         })
@@ -568,7 +574,7 @@ impl Builder {
         let mut staged = String::new();
         let mut append_fallback = String::new();
         let mut unshared = String::new();
-        for width in &self.scalar_tiles {
+        for (width, minimum) in &self.scalar_tiles {
             let mut found = false;
             for arg in args.iter() {
                 found |= arg.name == *width && arg.field.is_none() && !arg.array && arg.ty == "i32";
@@ -576,7 +582,7 @@ impl Builder {
             if !found {
                 return Err("guarded tile requires an immutable int32 parameter".into());
             }
-            writeln!(checks,r#"if !(0..=1).contains(&v_{width}){{return Err("guarded tile reduction supports only disabled or one-lane execution".into());}}"#).unwrap();
+            writeln!(checks,r#"if !({minimum}..=1).contains(&v_{width}){{return Err("guarded tile reduction requires {width} in {minimum}..=1".into());}}"#).unwrap();
         }
         if self.restricted_pointers {
             checks.push_str(r#"if !aliases.is_empty(){return Err("native restrict bindings must be disjoint".into());}"#);
@@ -826,7 +832,22 @@ fn lower<'a>(
     b: &mut Builder,
     selection: Option<&compaction::Append>,
 ) -> Result<Translation> {
-    let rank = compiler.indices.len();
+    // The checked interpreter executes the original prelude in order. A
+    // tuple tid binding need not be the first statement in a checked body.
+    let mut rank = compiler.indices.len();
+    for stmt in &f.body {
+        if let Stmt::Assign(a) = stmt {
+            if let [Expr::Tuple(t)] = a.targets.as_slice() {
+                if is_tid(&a.value) {
+                    let n = t.elts.len();
+                    if !(2..=3).contains(&n) || (rank != 1 && rank != n) {
+                        return Err("inconsistent wp.tid() dimensions".into());
+                    }
+                    rank = n;
+                }
+            }
+        }
+    }
     b.rank = rank;
     b.alias = compiler.alias;
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
@@ -868,6 +889,9 @@ fn lower<'a>(
                 .ok_or("missing record argument")?
                 .bind(path, v, &compiler.structures, key)?;
         } else {
+            if !scope.effects.rebinds(key) && !a.array && a.ty == "i32" {
+                b.width_inputs.insert(v.number()?.base, key.clone());
+            }
             scope.local(key, v);
         }
     }
@@ -917,6 +941,7 @@ fn lower<'a>(
         generic: compiler.generic,
         arity: f.args.args.len(),
         tile_width: None,
+        scalar_tiles: b.scalar_tiles.clone(),
         partial_tile: false,
         fixed_tile: None,
         name,

@@ -4,12 +4,12 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-enum Op {
+pub(super) enum Op {
     Sum,
     Min,
     Max,
 }
-fn reduction(expr: &Expr) -> Option<(Op, &Expr)> {
+pub(super) fn reduction(expr: &Expr) -> Option<(Op, &Expr)> {
     let Expr::Call(c) = expr else {
         return None;
     };

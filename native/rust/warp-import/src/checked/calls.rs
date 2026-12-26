@@ -37,7 +37,7 @@ fn accepts(input: &Value<'_>, annotation: &Expr, module: &Symbols<'_>, alias: Op
             let Ok((ty, rank, width)) = record_parameter(annotation, alias, module) else {
                 return false;
             };
-            rank == a.rank as usize && width == a.width as usize && a.ty == ty
+            rank == a.rank as usize && width == a.width as usize && (ty == "generic" || a.ty == ty)
         }
         Value::Row(class, _) | Value::Object(class, _) => {
             let Some(key) = qualified(annotation) else {
@@ -236,6 +236,24 @@ impl Builder {
         }
         let mut values = vec![];
         for e in args {
+            // Explicit double conversion preserves the host expression's
+            // binary64 value, just like a direct floating literal.
+            if shape.ty == "f64" {
+                if let Expr::Call(inner) = e {
+                    if warp(&inner.func) == Some("static") && inner.keywords.is_empty()
+                        && inner.args.len() == 1 && !s.defined.contains("wp")
+                        && !s.effects.rebinds("wp")
+                    {
+                        if let Some(x) = symbols::static_float(
+                            &inner.args[0], &s.integers, &s.module.constants,
+                            |name| s.defined.contains(name) || s.effects.rebinds(name),
+                        ) {
+                            values.push(self.literal("f64", x));
+                            continue;
+                        }
+                    }
+                }
+            }
             let arg = if let ("f64", Some(x)) = (
                 shape.ty,
                 s.module.double_literal(e, |root| {
@@ -313,6 +331,17 @@ impl Builder {
                 &c.args,
             )?));
         }
+        if let Expr::Attribute(attr) = c.func.as_ref() {
+            if attr.attr.as_str() == "dtype" && c.keywords.is_empty() {
+                if let Some(id) = ident(&attr.value) {
+                    if let Some(Value::Array(a)) = s.locals.get(id) {
+                        if a.width == 1 && s.defined.contains(id) {
+                            return Ok(Value::Number(self.constructor(s, Shape::scalar(a.ty), &c.args)?));
+                        }
+                    }
+                }
+            }
+        }
         let name = qualified(&c.func).ok_or("dynamic callee")?;
         let root = name.split('.').next().ok_or("empty callee")?;
         if s.defined.contains(root) || s.effects.rebinds(root) {
@@ -331,6 +360,11 @@ impl Builder {
             let [arg] = c.args.as_slice() else {
                 return Err("wp.static requires one literal or module integer".into());
             };
+            if !s.defined.contains("WP_FLOAT") && !s.effects.rebinds("WP_FLOAT") {
+                if let Some(flag) = symbols::precision_test(arg, self.alias, &s.module.types) {
+                    return Ok(Value::Number(self.literal("bool", f64::from(flag))));
+                }
+            }
             if let Some(value) = symbols::integer(arg) {
                 return Ok(Value::Number(self.int(value)));
             }
@@ -1059,6 +1093,18 @@ impl Builder {
             self.atomic(code, output, &indices, value)?;
             return Ok(Value::Void);
         }
+        if op == "where" {
+            if let [Value::Number(flag), Value::Array(a), Value::Array(b)] = args.as_slice() {
+                if flag.shape != Shape::scalar("bool")
+                    || (a.ty, a.rank, a.width) != (b.ty, b.rank, b.width)
+                {
+                    return Err("wp.where needs a boolean and matching array types".into());
+                }
+                let captured = self.scalar("bool");
+                self.copy(captured, *flag)?;
+                return Ok(Value::Selected(captured, *a, *b));
+            }
+        }
         let mut values = vec![];
         for v in args {
             values.push(v.number()?);
@@ -1207,6 +1253,10 @@ impl Builder {
                 let code = match op {
                     "abs" => Code::ABS,
                     "sqrt" => Code::SQRT,
+                    "atan" => Code::ATAN,
+                    "tan" => Code::TAN,
+                    "tanh" => Code::TANH,
+                    "cbrt" => Code::CBRT,
                     "floor" => Code::FLOOR,
                     "log" if x.shape.ty == "f64" => Code::LOG,
                     "log2" if x.shape.ty == "f64" => Code::LOG2,

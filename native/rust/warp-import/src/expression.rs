@@ -702,8 +702,7 @@ impl Compiler<'_> {
                         return Ok((format!("{k}i32"), "i32"));
                     }
                     if let Some(k) = self.module().constants.get(&name) {
-                        let (v, t) = k.operand();
-                        return Ok((format!("({v:?}{t})"), t));
+                        return Ok(k.render());
                     }
                 }
                 if let Some(width) = self.width(&attribute.value) {
@@ -716,8 +715,7 @@ impl Compiler<'_> {
             Expr::Name(n) => {
                 if !self.locals.contains_key(n.id.as_str()) {
                     if let Some(k) = self.module().constants.get(n.id.as_str()) {
-                        let (v, t) = k.operand();
-                        return Ok((format!("({v:?}{t})"), t));
+                        return Ok(k.render());
                     }
                     if let Some(k) = self.constants.get(n.id.as_str()) {
                         return Ok((format!("{k}i32"), "i32"));

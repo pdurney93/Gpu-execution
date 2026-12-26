@@ -147,7 +147,7 @@ fn operands(code: Code) -> [Operand; 3] {
         LANE_GET => [Write, Lanes, Read],
         LANE_SET => [Read, Lanes, Read],
         MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
-        | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN => [Write, Read, Immediate],
+        | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | ATAN | TAN | TANH | CBRT => [Write, Read, Immediate],
         MESH_EVAL_POSITION => [ReadWriteLanes, Lanes, Immediate],
         HASH_GRID_POINT_ID => [Write, Read, Read],
         HASH_GRID_QUERY_NEW => [Write, Lanes, Immediate],
