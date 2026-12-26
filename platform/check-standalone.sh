@@ -49,6 +49,13 @@ GPU_EXECUTION_DEVICE=cpu DW_TEST_DEVICE=cpu \
 GPU_EXECUTION_DEVICE=vulkan-software DW_TEST_DEVICE=vulkan-software \
     "$python" -B platform/test_native_grid.py -v
 
+for device in cpu vulkan-software; do
+    WARP_CHECKED=1 WARP_ORDERED=0 WARP_FLOAT=f64 GPU_EXECUTION_DEVICE="$device" \
+        "$python" -B platform/test_numerics.py
+    GPU_EXECUTION_DEVICE="$device" "$python" -B platform/test_repo_run.py
+done
+"$python" -B platform/test_dual_precision.py
+
 # Provision the compiled binding used by the GPU-only policy test. This test
 # rejects CPU/software selections and does not dispatch a physical GPU kernel.
 "$importer" build platform/affine.py "$work/gpu-only" vulkan --strict

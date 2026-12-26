@@ -195,6 +195,12 @@ impl Compiler<'_> {
         // launch to one invocation. Preserve intra-thread read-after-write
         // order, including when a later call observes the updated slot.
         let direct = self.single && !self.reductions.contains_key(id);
+        // A tree adds the old value last, even when a single worker
+        // issues two updates. Let the checked packet path replay FP32
+        // sums against the original destination in worker order.
+        if !direct && op == "Sum" && ty == "f32" {
+            return Err("FP32 atomic sums require ordered updates or WARP_CHECKED=1".into());
+        }
         self.writes.insert(id.into());
         let mut code = String::new();
         if let Some(index) = &bin {

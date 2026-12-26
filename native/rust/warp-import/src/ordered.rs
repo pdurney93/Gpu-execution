@@ -45,6 +45,12 @@ impl Compiler<'_> {
             return Err("invalid ordered atomic operands".into());
         }
         let update = match warp(&c.func) {
+            // Make each rounded result observable before a later update
+            // to the same row, even with relaxed device arithmetic.
+            Some("atomic_add" | "atomic_sub") if ty == "f32" => {
+                let sign = if warp(&c.func) == Some("atomic_add") { "+" } else { "-" };
+                format!("{{let mut sum=prior{sign}inc;if sum.is_nan(){{sum=f32::NAN;}} sum}}")
+            }
             Some("atomic_add") => "prior+inc".into(),
             Some("atomic_sub") if ty != "u32" => "prior-inc".into(),
             Some("atomic_min") => format!("{ty}::min(prior,inc)"),

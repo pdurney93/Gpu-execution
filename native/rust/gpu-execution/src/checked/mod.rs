@@ -319,7 +319,7 @@ fn attempt(
     }
     // One-based worker IDs share the tag array with reduction kinds.
     // A window bounds register offsets, but owners span the entire launch.
-    if n >= execution_ir::MAXIMUM as usize {
+    if n >= execution_ir::SUM32 as usize {
         return Err("checked launch exceeds the ownership tag range".into());
     }
     let plan = program.verify(bindings)?;

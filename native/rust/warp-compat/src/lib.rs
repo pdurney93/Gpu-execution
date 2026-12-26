@@ -1233,7 +1233,7 @@ fn inspect_kernel(
     // require an exact match against a compiled translation for each kernel.
     let built = option_env!("WARP_FLOAT");
     let mut precision = built;
-    if built.is_some() {
+    if source.contains("WP_FLOAT") {
         let globals = function.getattr("__globals__").map_err(py_error)?;
         if let Ok(value) = globals.get_item("WP_FLOAT") {
             let ty = dtype_name(function.py(), Some(&value)).map_err(py_error)?;

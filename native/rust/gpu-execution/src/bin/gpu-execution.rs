@@ -11,6 +11,7 @@ use std::{
 };
 
 const USAGE: &str = "gpu-execution devices
+gpu-execution run REPO --entry SCRIPT [--device vulkan:0] [--gpu-only] [--preflight] [-- ARGS...]
 gpu-execution profile --device vulkan:0
 gpu-execution tune --device vulkan:0 [--reset | --exhaustive] [filters]
 gpu-execution benchmark --device vulkan:0 [--exhaustive] [filters]
@@ -133,6 +134,26 @@ fn run() -> Result<()> {
     }
 }
 fn main() -> ExitCode {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("run")) {
+        let python = env::var_os("GPU_EXECUTION_PYTHON").unwrap_or_else(|| "python3".into());
+        let mut command = std::process::Command::new(python);
+        command.args(["-I", "-m", "gpu_execution_run"]).args(env::args_os().skip(2));
+        if env::var_os("GPU_EXECUTION_IMPORTER").is_none() {
+            if let Ok(exe) = env::current_exe() {
+                let importer = exe.with_file_name(format!("warp-import{}", std::env::consts::EXE_SUFFIX));
+                if importer.is_file() {
+                    command.env("GPU_EXECUTION_IMPORTER", importer);
+                }
+            }
+        }
+        return match command.status() {
+            Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
+            Err(e) => {
+                eprintln!("Cannot start the installed Python runner: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

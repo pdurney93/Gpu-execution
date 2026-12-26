@@ -13,4 +13,4 @@ license-files = ["LICENSE"]
 readme = "README.md"
 
 [tool.setuptools]
-py-modules = ["warp"]
+py-modules = ["warp", "gpu_execution_run"]

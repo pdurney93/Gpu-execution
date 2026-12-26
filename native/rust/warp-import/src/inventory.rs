@@ -354,38 +354,6 @@ impl Visitor for Inventory<'_> {
     }
 }
 
-// RustPython 0.4 predates Python 3.14. Normalize only bare exception
-// name lists in host files the parser rejected. Never rewrite kernel input.
-fn exception_names(source: &str) -> Option<String> {
-    for line in source.lines() {
-        if line.trim_start().starts_with('@') {
-            return None;
-        }
-    }
-    let mut output = String::new();
-    let mut changed = false;
-    for line in source.split_inclusive('\n') {
-        let body = line.trim();
-        if let Some(rest) = body.strip_prefix("except ") {
-            if let Some(names) = rest.strip_suffix(':') {
-                let mut simple = names.contains(',');
-                for name in names.split(',') {
-                    if syn::parse_str::<syn::Ident>(name.trim()).is_err() {
-                        simple = false;
-                    }
-                }
-                if simple {
-                    output.push_str(&line.replacen(body, &format!("except ({names}):"), 1));
-                    changed = true;
-                    continue;
-                }
-            }
-        }
-        output.push_str(line);
-    }
-    changed.then_some(output)
-}
-
 pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
     if out.try_exists().map_err(err)? || out.is_symlink() {
         return Err("choose a new inventory report path".into());
@@ -398,7 +366,7 @@ pub fn run(root: &Path, out: &Path, build: Option<&str>) -> Result<()> {
     for file in &files {
         let mut text = fs::read_to_string(file).map_err(err)?;
         if text.contains("except ") {
-            if let Some(fixed) = exception_names(&text) {
+            if let Some(fixed) = warp_import::exception_names(&text) {
                 if ast::Suite::parse(&text, "<host>").is_err() {
                     text = fixed;
                     add(&mut inv.counts, "host_exception_syntax_normalized");

@@ -13,6 +13,18 @@ fn conditional(cond: &str, yes: &str, no: &str, ty: Ty) -> String {
     format!("{{let mut selected={initial};if {cond} {{selected={yes};}} else {{selected={no};}} selected}}")
 }
 
+// Warp unsigned math is modulo 2^64 in every build profile.
+fn unsigned_math(ty: Ty, op: Option<Op>, left: &str, right: &str) -> Option<String> {
+    if ty != "u64" { return None; }
+    let name = match op? {
+        Op::Add => "add",
+        Op::Sub => "sub",
+        Op::Mult => "mul",
+        _ => return None,
+    };
+    Some(format!("::gpu_execution::math::{name}_u64({left},{right})"))
+}
+
 fn operator(op: Op, ty: Ty) -> Result<&'static str> {
     if ty == "bool" {
         return Err("boolean arithmetic is unsupported".into());
@@ -163,6 +175,9 @@ impl Compiler<'_> {
                     "cannot store {ty} in {dtype} array, use an explicit cast"
                 ));
             }
+            if let Some(expr) = unsigned_math(ty, op, &lhs, &rhs) {
+                return Ok(format!("{lhs} = {expr};"));
+            }
             return Ok(format!("{lhs} {assignment} {rhs};"));
         }
         let key = checked_name(ident(target).ok_or("expected local variable or array element")?)?;
@@ -268,6 +283,9 @@ impl Compiler<'_> {
                     let rhs = self.effects.sums.observe(value, op, target, ty, rhs);
                     return Ok(format!("v_{key} = {lhs} {} {rhs};", operator(op, ty)?));
                 }
+            }
+            if let Some(expr) = unsigned_math(ty, op, &format!("v_{key}"), &rhs) {
+                return Ok(format!("v_{key} = {expr};"));
             }
             Ok(format!("v_{key} {assignment} {rhs};"))
         } else if op.is_some() {
@@ -736,6 +754,9 @@ impl Compiler<'_> {
                     return Err(format!(
                         "mixed {t} and {u} arithmetic requires an explicit cast"
                     ));
+                }
+                if let Some(expr) = unsigned_math(t, Some(b.op), &left, &right) {
+                    return Ok((expr, t));
                 }
                 if b.op == Op::Pow {
                     return power(&left, &right, t, widening);

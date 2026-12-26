@@ -144,6 +144,8 @@ pub const PACKET: usize = 8;
 pub const SUM: i32 = i32::MAX;
 pub const MINIMUM: i32 = i32::MAX - 1;
 pub const MAXIMUM: i32 = i32::MAX - 2;
+/// FP32 atomic sums must round after each update, including the initial value.
+pub const SUM32: i32 = i32::MAX - 3;
 pub fn floating_atomic(code: u32) -> bool {
     matches!(code, op::F_ATOMIC_ADD | op::F_ATOMIC_MIN | op::F_ATOMIC_MAX)
 }

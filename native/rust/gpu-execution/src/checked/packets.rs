@@ -15,6 +15,7 @@ impl Job<'_> {
             let v = regs[base + self.active];
             let acc = &mut staged[dest];
             *acc = match tags[dest] {
+                execution_ir::SUM32 => (*acc as f32 + v as f32) as f64,
                 execution_ir::MINIMUM => acc.min(v),
                 execution_ir::MAXIMUM => acc.max(v),
                 _ => *acc + v,
@@ -31,7 +32,9 @@ mod gpu {
     #[cube]
     fn combine(mode: i32, old: f64, value: f64) -> f64 {
         let mut out = old + value;
-        if mode == execution_ir::MINIMUM {
+        if mode == execution_ir::SUM32 {
+            out = (old as f32 + value as f32) as f64;
+        } else if mode == execution_ir::MINIMUM {
             out = old.min(value);
         } else if mode == execution_ir::MAXIMUM {
             out = old.max(value);
@@ -81,7 +84,7 @@ mod gpu {
                         if destination(regs, j, base as usize, n as usize, width as usize) == key {
                             let value =
                                 contribution(regs, j, base as usize, n as usize, width as usize);
-                            if size <= 32usize {
+                            if size <= 32usize || mode == execution_ir::SUM32 {
                                 // Preserve the original tiny-packet left fold.
                                 acc = combine(mode, acc, value);
                             } else {
@@ -101,7 +104,7 @@ mod gpu {
                             }
                         }
                     }
-                    if size > 32usize {
+                    if size > 32usize && mode != execution_ir::SUM32 {
                         if members > 32u32 {
                             block = combine(mode, acc, block);
                         }
@@ -150,7 +153,19 @@ mod gpu {
             let end = rows[key + 1usize] as usize;
             let stride = step as usize;
             let span = stride * 32usize;
-            if (i - first) % span == 0usize && (step == 1u32 || end - first > stride) {
+            // One leader per FP32 key replays all updates in stable order.
+            // Partial sums would round before adding the original destination.
+            if tags[key] == execution_ir::SUM32 {
+                if i == first && step == 1u32 {
+                    let mut total = staged[key] as f32;
+                    for pos in first..end {
+                        let value = contribution(regs, members[pos] as usize, base as usize,
+                                                 n as usize, width as usize);
+                        total += value as f32;
+                    }
+                    staged[key] = total as f64;
+                }
+            } else if (i - first) % span == 0usize && (step == 1u32 || end - first > stride) {
                 let mode = tags[key];
                 let mut acc = 0.0f64;
                 let mut j = i;

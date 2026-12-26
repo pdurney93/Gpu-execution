@@ -11,6 +11,21 @@ pub fn abs_i32(x: i32) -> i32 {
 }
 
 #[inline]
+pub fn add_u64(x: u64, y: u64) -> u64 {
+    x.wrapping_add(y)
+}
+
+#[inline]
+pub fn sub_u64(x: u64, y: u64) -> u64 {
+    x.wrapping_sub(y)
+}
+
+#[inline]
+pub fn mul_u64(x: u64, y: u64) -> u64 {
+    x.wrapping_mul(y)
+}
+
+#[inline]
 pub fn acos64(x: f64) -> f64 {
     // Warp 1.17 native/builtin.h uses fmin(fmax(x, -1), 1), including
     // fmax's numeric result for a single NaN. Rust clamp preserves NaN.
@@ -49,6 +64,21 @@ pub fn pow64(x: f64, y: f64) -> f64 {
 #[allow(clippy::approx_constant)]
 mod expanded {
     use cubecl::prelude::*;
+
+    #[cube]
+    pub fn add_u64(x: u64, y: u64) -> u64 {
+        x + y
+    }
+
+    #[cube]
+    pub fn sub_u64(x: u64, y: u64) -> u64 {
+        x - y
+    }
+
+    #[cube]
+    pub fn mul_u64(x: u64, y: u64) -> u64 {
+        x * y
+    }
 
     #[cube]
     pub fn abs_i32(x: i32) -> i32 {
@@ -423,4 +453,16 @@ pub mod pow64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod abs_i32 {
     pub use super::expanded::abs_i32::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod add_u64 {
+    pub use super::expanded::add_u64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod sub_u64 {
+    pub use super::expanded::sub_u64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod mul_u64 {
+    pub use super::expanded::mul_u64::*;
 }

@@ -84,10 +84,13 @@ def check():
         )
         for key in ("WARP_ONLY_KERNELS", "WARP_CHECKED", "WARP_ORDERED", "WARP_IMPORT_ROOTS"):
             env.pop(key, None)
-        f64 = run_case(dict(env, TEST_WP_FLOAT="float64"), "float64")
-        f32 = run_case(dict(env, TEST_WP_FLOAT="float32"), "float32")
-        assert f64["file"] == f32["file"], (f64, f32)
-        print("dual precision OK on", device, f64["file"])
+        for flag in ("f64", None):
+            if flag is None:
+                env.pop("WARP_FLOAT")
+            f64 = run_case(dict(env, TEST_WP_FLOAT="float64"), "float64")
+            f32 = run_case(dict(env, TEST_WP_FLOAT="float32"), "float32")
+            assert f64["file"] == f32["file"], (f64, f32)
+            print("dual precision OK on", device, f64["file"])
 
 
 if __name__ == "__main__":

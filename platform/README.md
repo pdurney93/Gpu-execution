@@ -50,6 +50,8 @@ cargo run --locked -p gpu-execution --features vulkan --example affine -- vulkan
 
 ## Python
 
+[Run an existing repository, preflight kernels and collect traces](REPOSITORIES.md)
+
 For automatic compilation and persistent caching, use the optional
 Python loader described in `platform/python/README.md` from the workspace root.
 

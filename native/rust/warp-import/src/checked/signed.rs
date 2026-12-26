@@ -151,8 +151,10 @@ impl Signed {
     }
 
     pub fn mirror(self, code: &mut String, inst: Inst, constants: &[f64], inputs: &[bool]) {
-        if self.result(inst, constants, inputs) {
-            let d = inst[1] + 1;
+        // The indexed CAS packs the lane count in the low byte of d.
+        if inst[0] == I_ATOMIC_CAS_IDX || self.result(inst, constants, inputs) {
+            let slot = if inst[0] == I_ATOMIC_CAS_IDX { inst[1] >> 8 } else { inst[1] };
+            let d = slot + 1;
             writeln!(code, "ix[{d}]=r[{d}] as i32;").unwrap();
         }
     }

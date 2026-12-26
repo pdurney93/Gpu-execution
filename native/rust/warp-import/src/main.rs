@@ -16,7 +16,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
+const USAGE:&str="warp-import plan PATH ...\nwarp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
 
 /// List the files the Python bootstrap must fingerprint. Use the compiler's
 /// resolver rather than executing Python or guessing dependencies by filename.
@@ -72,6 +72,44 @@ fn inputs(roots: &[String]) -> Result<()> {
             "has_kernels": has_kernels,
         })
     );
+    Ok(())
+}
+
+/// Report translation status without importing Python or writing generated code.
+fn plan(paths: &[String]) -> Result<()> {
+    let precision = env::var("WARP_FLOAT").ok();
+    let mut rows = Vec::new();
+    let mut errors = Vec::new();
+    let mut files = std::collections::BTreeSet::new();
+    for root in paths {
+        files.extend(sources(Path::new(root))?);
+    }
+    for path in files {
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let audit = match audit_path(&path, &text, precision.as_deref()) {
+            Ok(audit) => audit,
+            Err(reason) => {
+                errors.push(serde_json::json!({"file": path, "reason": reason}));
+                continue;
+            }
+        };
+        let primary = audit.findings.into_iter().map(|entry| (entry, None));
+        let variants = audit.overloads.into_iter().map(|alt| (alt.finding, Some(alt.class)));
+        for (entry, variant) in primary.chain(variants) {
+            let mode = match &entry.result {
+                Err(_) => "unsupported",
+                Ok(t) if t.checked => "checked_parallel",
+                Ok(t) if t.ordered => "ordered",
+                Ok(t) if t.single => "single",
+                Ok(_) => "parallel",
+            };
+            rows.push(serde_json::json!({
+                "file": path, "line": entry.line, "kernel": entry.name, "variant": variant,
+                "mode": mode, "reason": entry.result.err(),
+            }));
+        }
+    }
+    println!("{}", serde_json::json!({"schema": 1, "kernels": rows, "errors": errors}));
     Ok(())
 }
 
@@ -315,6 +353,7 @@ fn main() -> Result<()> {
     };
     match (cmd.as_str(), tail) {
         ("inputs", paths) => inputs(paths),
+        ("plan", paths) if !paths.is_empty() => plan(paths),
         ("host", [out, args @ ..]) => build(None, Path::new(out), args),
         ("evidence", [input, out, runs @ ..]) if !runs.is_empty() => {
             evidence::run(Path::new(input), Path::new(out), runs)

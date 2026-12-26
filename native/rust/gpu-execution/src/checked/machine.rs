@@ -489,6 +489,8 @@ macro_rules! evaluator {
                                     token -= 1i32;
                                 } else if inst == op::F_ATOMIC_MAX {
                                     token -= 2i32;
+                                } else if bind[base + 7usize] == 1u32 {
+                                    token = execution_ir::SUM32;
                                 }
                                 let prior = tags[offset].fetch_max(token);
                                 if prior != crate::checked::machine::UNTOUCHED && prior != token {

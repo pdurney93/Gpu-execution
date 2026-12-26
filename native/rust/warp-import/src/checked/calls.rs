@@ -1014,7 +1014,7 @@ impl Builder {
         for arg in &c.args {
             args.push(self.expr(s, arg)?);
         }
-        if matches!(op, "atomic_add" | "atomic_max" | "atomic_or" | "atomic_min") && args.len() >= 3
+        if matches!(op, "atomic_add" | "atomic_sub" | "atomic_max" | "atomic_or" | "atomic_min") && args.len() >= 3
         {
             let output = args[0].array()?;
             let mut indices = vec![];
@@ -1041,7 +1041,7 @@ impl Builder {
                     .map(Value::Number);
             }
             let code = match (output.ty, op) {
-                ("f64" | "f32", "atomic_add") => Code::F_ATOMIC_ADD,
+                ("f64" | "f32", "atomic_add" | "atomic_sub") => Code::F_ATOMIC_ADD,
                 ("f64" | "f32", "atomic_max") => Code::F_ATOMIC_MAX,
                 ("f64" | "f32", "atomic_min") => Code::F_ATOMIC_MIN,
                 ("i32", "atomic_add") => Code::I_ATOMIC_ADD,
@@ -1050,6 +1050,12 @@ impl Builder {
                 _ => return Err(format!("unsupported checked {} {op}", output.ty)),
             };
             let value = args.last().unwrap().number()?;
+            let value = if op == "atomic_sub" {
+                let value = value.scalar()?;
+                self.unary(Code::NEG, value, value.shape.ty)
+            } else {
+                value
+            };
             self.atomic(code, output, &indices, value)?;
             return Ok(Value::Void);
         }

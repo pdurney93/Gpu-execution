@@ -368,6 +368,38 @@ pub fn audit_with_sum_order(
         },
     )
 }
+// RustPython 0.4 predates Python 3.14. Normalize only bare exception
+// name lists in host files the parser rejected. Never rewrite kernel input.
+pub fn exception_names(source: &str) -> Option<String> {
+    for line in source.lines() {
+        if line.trim_start().starts_with('@') {
+            return None;
+        }
+    }
+    let mut output = String::new();
+    let mut changed = false;
+    for line in source.split_inclusive('\n') {
+        let body = line.trim();
+        if let Some(rest) = body.strip_prefix("except ") {
+            if let Some(names) = rest.strip_suffix(':') {
+                let mut simple = names.contains(',');
+                for name in names.split(',') {
+                    if syn::parse_str::<syn::Ident>(name.trim()).is_err() {
+                        simple = false;
+                    }
+                }
+                if simple {
+                    output.push_str(&line.replacen(body, &format!("except ({names}):"), 1));
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        output.push_str(line);
+    }
+    changed.then_some(output)
+}
+
 fn parse_module(source: &str, wp_float: Option<&str>) -> Result<(Option<Ty>, ast::Suite)> {
     let alias = match wp_float {
         Some("f32") => Some("f32"),
@@ -375,7 +407,12 @@ fn parse_module(source: &str, wp_float: Option<&str>) -> Result<(Option<Ty>, ast
         None => None,
         _ => return Err("WARP_FLOAT must be f32 or f64".into()),
     };
-    let ast = ast::Suite::parse(source, "<warp>").map_err(|err| {
+    let ast = ast::Suite::parse(source, "<warp>").or_else(|original| {
+        // Keep the original diagnostics if the narrowly scoped retry fails.
+        exception_names(source)
+            .and_then(|text| ast::Suite::parse(&text, "<warp>").ok())
+            .ok_or(original)
+    }).map_err(|err| {
         format!(
             "line {}: {}",
             source[..err.offset.to_usize().min(source.len())]
