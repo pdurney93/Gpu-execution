@@ -11,7 +11,13 @@ cargo test --locked \
     -p execution-ir -p gpu-execution -p gpu-execution-macros \
     -p warp-import -p warp-compat --features warp,views
 
-DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
+# The Rust sine test invokes python3 for its high-precision reference.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 -m venv "$work/venv"
+python="$work/venv/bin/python"
+"$python" -m pip install --disable-pip-version-check --no-deps -r platform/requirements-validation.txt
+PATH="$work/venv/bin:$PATH" DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
     --features vulkan,spatial \
     --test checked --test grouping --test resident_geometry --test multi_cursor --test cursor_pool -- --ignored --nocapture
 
@@ -21,11 +27,6 @@ target_dir=$(cargo metadata --locked --no-deps --format-version=1 |
 importer="$target_dir/debug/warp-import"
 [[ -x "$importer" ]] || { echo "Missing warp-import at $importer" >&2; exit 1; }
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-python3 -m venv "$work/venv"
-python="$work/venv/bin/python"
-"$python" -m pip install --disable-pip-version-check --no-deps -r platform/requirements-validation.txt
 "$python" -m pip install --disable-pip-version-check --no-deps --no-build-isolation .
 "$python" -c 'import importlib.metadata as m; expected = {"numpy": "2.2.6", "mpmath": "1.3.0", "setuptools": "80.9.0", "wheel": "0.45.1", "gpu-execution-warp": "0.2.0"}; assert all(m.version(name) == version for name, version in expected.items()); assert not any(d.metadata["Name"].lower() == "warp-lang" for d in m.distributions() if d.metadata["Name"])'
 

@@ -1350,7 +1350,11 @@ print('NaN NaN\ninf NaN\n-inf NaN')
         ])
         .output()
         .unwrap();
-    assert!(output.status.success());
+    assert!(
+        output.status.success(),
+        "sine reference failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let pairs: Vec<f64> = std::str::from_utf8(&output.stdout)
         .unwrap()
         .split_whitespace()
