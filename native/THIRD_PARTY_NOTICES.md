@@ -1,5 +1,16 @@
 # Third-party attributions and licences
 
+## GPU Execution
+
+The standalone platform is distributed under [AGPL-3.0-only](LICENSE).
+The spatial bridge uses NVIDIA Warp headers under Apache-2.0. The
+[vendored subset](rust/gpu-execution/warp-native) contains the headers
+included by `builtin.h` and upstream license notices. The
+[Warp license](third_party_licenses/NVIDIA-Warp-Apache-2.0.txt) is
+included in both Python distributions.
+
+## Historical solver sources
+
 DarcyWarp is developed by Patrick Durney and Jaco Fourie at Lincoln Agritech Ltd
 and is distributed under **AGPL-3.0-or-later**, except where a source file
 explicitly carries a different SPDX licence identifier. The project licence

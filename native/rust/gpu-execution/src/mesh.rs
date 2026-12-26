@@ -4,12 +4,12 @@ use crate::{kernel, Buffer, Result};
 #[kernel]
 fn interpolate(
     i: usize,
-    #[range_input(point_len)] points: &[f32],
-    #[range_input(index_len)] indices: &[i32],
-    #[range_input(count)] faces: &[i32],
-    #[range_input(uv_len)] uv: &[f32],
+    #[range_input(_point_len)] points: &[f32],
+    #[range_input(_index_len)] indices: &[i32],
+    #[range_input(_count)] faces: &[i32],
+    #[range_input(_uv_len)] uv: &[f32],
     output: &mut [f32],
-    point_len: i32, index_len: i32, count: i32, uv_len: i32,
+    _point_len: i32, _index_len: i32, _count: i32, _uv_len: i32,
 ) {
     let j = i / 3usize;
     let axis = i % 3usize;

@@ -26,14 +26,14 @@ fn nearest_ids(
     i: usize,
     xyz: &[f32],
     keys: &[i32],
-    #[range_input(offset_count)] offsets: &[i32],
+    #[range_input(_offset_count)] offsets: &[i32],
     members: &[i32],
     ids: &mut [i32],
     nx: i32,
     ny: i32,
     nz: i32,
     radius_sq: f32,
-    offset_count: i32,
+    _offset_count: i32,
 ) {
     let key = keys[i];
     let cx = key % nx;
