@@ -170,6 +170,16 @@ def phases(data: wp.array(dtype=wp.float64), count: int):
         sync_lanes()
 
 
+@wp.kernel
+def sparse_phases(offsets: wp.array(dtype=int), data: wp.array(dtype=int), count: int):
+    lane = wp.tid()
+    for step in range(count):
+        index = offsets[step] + lane
+        if index < offsets[step + 1]:
+            data[index] = data[offsets[step] - 1] + 1
+        sync_lanes()
+
+
 BLOCK = 64
 
 
@@ -198,6 +208,35 @@ def masks(src: wp.array(dtype=int), dst: wp.array(dtype=int)):
     group = i // BLOCK
     hit = src[i] != 0
     mask = union_mask(hit)
+    if i % BLOCK == 0:
+        dst[group] = mask
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    __shared__ unsigned int votes[2];
+    const unsigned int ballot = __ballot_sync(0xffffffffu, hit);
+    if ((threadIdx.x & 31) == 0)
+        votes[threadIdx.x >> 5] = ballot;
+    __syncthreads();
+    if (threadIdx.x != 0)
+        return 0;
+    const unsigned int combined = votes[0] & votes[1];
+    return combined;
+#else
+    return hit ? 1 : 0;
+#endif
+""")
+def intersection_mask(hit: bool) -> int:
+    ...
+
+
+@wp.kernel
+def intersections(src: wp.array(dtype=int), dst: wp.array(dtype=int)):
+    i = wp.tid()
+    group = i // BLOCK
+    hit = src[i] != 0
+    mask = intersection_mask(hit)
     if i % BLOCK == 0:
         dst[group] = mask
 
@@ -332,10 +371,29 @@ def check():
 
     votes = np.zeros(4 * BLOCK, dtype=np.int32)
     votes[[31, BLOCK + 35, BLOCK * 2 + 63]] = 1
-    masks_out = upload([-1] * 4, np.int32)
+    masks_out = upload([-1] * 5, np.int32)
     wp.launch(masks, dim=len(votes), inputs=[upload(votes, np.int32), masks_out],
               block_dim=BLOCK, device=device)
-    np.testing.assert_array_equal(masks_out.numpy(), [1, 2, 3, 0])
+    np.testing.assert_array_equal(masks_out.numpy(), [1, 2, 3, 0, -1])
+    try:
+        wp.launch(masks, dim=len(votes), inputs=[upload(1 - votes[:-1], np.int32), masks_out],
+                  block_dim=BLOCK, device=device)
+        wp.synchronize_device(device)
+    except (ValueError, RuntimeError) as error:
+        assert "index" in str(error), error
+    else:
+        raise AssertionError("out-of-bounds ballot succeeded")
+    np.testing.assert_array_equal(masks_out.numpy(), [1, 2, 3, 0, -1])
+
+    votes[[4, 36, 45]] = 1
+    wp.launch(intersections, dim=len(votes), inputs=[upload(votes, np.int32), masks_out],
+              block_dim=BLOCK, device=device)
+    np.testing.assert_array_equal(masks_out.numpy(), [16, 0, 0, 0, -1])
+
+    offsets = upload([1, 2, 2, 5, 6], np.int32)
+    data = upload([10] + [0] * 6, np.int32)
+    wp.launch(sparse_phases, dim=32, inputs=[offsets, data, 4], block_dim=32, device=device)
+    np.testing.assert_array_equal(data.numpy(), [10, 11, 12, 12, 12, 13, 0])
 
     source = np.arange(32.)
     rows = upload(np.concatenate([source, np.zeros(64)]))

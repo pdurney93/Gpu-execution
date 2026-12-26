@@ -3,6 +3,7 @@
 //! The checked packet journal owns the output and supplies the identity.
 use super::*;
 
+#[derive(Clone)]
 pub(super) struct Group {
     pub call: Option<ast::text_size::TextRange>,
     pub width_slot: Option<usize>,
@@ -10,7 +11,9 @@ pub(super) struct Group {
     width: Option<String>,
     schedule: Schedule,
 }
+#[derive(Clone)]
 enum Schedule {
+    Ballot(String),
     Reduction,
     SingleWarp,
     Blocks,
@@ -30,6 +33,19 @@ impl Group {
             },
         }
     }
+    pub fn ballot(width: usize, target: String) -> Self {
+        Self {
+            schedule: Schedule::Ballot(target),
+            ..Self::virtualized(width, false)
+        }
+    }
+    pub fn destination(&self) -> Option<(&str, usize)> {
+        if let Schedule::Ballot(name) = &self.schedule {
+            Some((name, self.fixed?))
+        } else {
+            None
+        }
+    }
     pub fn checks(&self, checks: &mut String) {
         if let Some(width) = &self.width {
             writeln!(
@@ -39,7 +55,7 @@ impl Group {
             .unwrap();
         }
         if let Some(width) = self.fixed {
-            let test = if matches!(self.schedule, Schedule::Blocks) {
+            let test = if matches!(self.schedule, Schedule::Blocks | Schedule::Ballot(_)) {
                 format!("n%{width}!=0")
             } else {
                 format!("n!={width}")
@@ -49,7 +65,7 @@ impl Group {
                 r#"if {test} {{return Err("invalid collective dimensions".into());}}"#
             )
             .unwrap();
-            if !matches!(self.schedule, Schedule::Reduction) {
+            if matches!(self.schedule, Schedule::SingleWarp | Schedule::Blocks) {
                 writeln!(checks, "let n=n/{width};").unwrap();
             }
         }

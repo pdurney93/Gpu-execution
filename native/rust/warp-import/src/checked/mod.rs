@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Opt-in lowering for kernels with data-dependent addressing. No textual
-//! analysis of generated Rust. The same verified instruction sequence is
-//! submitted to CPU or GPU, with the execution mode visible in traces.
+//! CPU and GPU backends share checked instructions for data-dependent addressing.
 use super::*;
 use execution_ir::{Access, Code, Instruction, Layout as Storage};
 use std::collections::BTreeMap;
@@ -488,7 +486,10 @@ impl Builder {
             if !seen.insert(reg) {
                 continue;
             }
-            for inst in sources.get(&reg).ok_or("expected a scalar resource argument")? {
+            for inst in sources
+                .get(&reg)
+                .ok_or("expected a scalar resource argument")?
+            {
                 if inst.code == Code::MOV {
                     pending.push(inst.left);
                 } else if self.storage[inst.left as usize].rank == 0 {
@@ -807,9 +808,42 @@ impl Builder {
         if select.is_empty() {
             select.push_str("let program=&PROGRAM;\n");
         }
-        let publish = match selection {
-            Some(plan) => format!("?;\n{}{staged}Ok(())", plan.commit(true)),
-            None => String::new(),
+        let ballot = self.group.as_ref().and_then(groups::Group::destination);
+        let publish = if let Some((id, lanes)) = ballot {
+            let valid = args.iter().zip(&self.storage).any(|(a, layout)| {
+                a.name == id
+                    && a.ty == "i32"
+                    && a.rank == 1
+                    && a.width == 1
+                    && layout.access == Access::AtomicI32
+            });
+            if !valid
+                || self
+                    .storage
+                    .iter()
+                    .filter(|a| a.access != Access::Input)
+                    .count()
+                    != 1
+            {
+                return Err("parallel ballot requires an exclusive int32 output".into());
+            }
+            // The leader store overwrites the destination. Start OR at
+            // zero, and publish only after every worker has succeeded.
+            writeln!(
+                checks,
+                r#"let blocks=n/{lanes};
+v_{id}.check(device,blocks,false,"ballot output")?;
+let mut votes=device.scratch(blocks,0i32)?;
+let output=v_{id};
+(||->gpu_execution::Result<()> {{
+let v_{id}=&mut votes;"#
+            )
+            .unwrap();
+            "})()?;output.copy_from(&votes,0,0,blocks)".into()
+        } else if let Some(plan) = selection {
+            format!("?;\n{}{staged}Ok(())", plan.commit(true))
+        } else {
+            String::new()
         };
         let (stencil, fast_path) = if selection.is_none() {
             stencil::render(self, args, name).unwrap_or_default()
@@ -838,16 +872,12 @@ pub(super) fn compile<'a>(
         None => (f, None),
     };
     let virtualized = if selection.is_none() {
-        collective::rewrite(compiler, f)
+        collective::rewrite(compiler, f, &args)
     } else {
         None
     };
-    let f = virtualized.as_ref().map_or(f, |(typed, _, _)| typed);
-    let group = || {
-        virtualized
-            .as_ref()
-            .map(|(_, width, single)| groups::Group::virtualized(*width, *single))
-    };
+    let f = virtualized.as_ref().map_or(f, |(typed, _)| typed);
+    let group = || virtualized.as_ref().map(|(_, group)| group.clone());
     let mut b = Builder {
         group: group(),
         ..Default::default()
@@ -1024,18 +1054,33 @@ mod remapping_tests {
                 let mut args = Vec::new();
                 for field in ["unused", "left", "padding", "right"] {
                     args.push(Argument {
-                        position: 0, field: Some(field.into()), name: field.into(),
-                        rank: 1, width: 1, ty: "i32", array: true, writable: true,
-                        uniform: false, component: None, layout: Layout::Direct,
+                        position: 0,
+                        field: Some(field.into()),
+                        name: field.into(),
+                        rank: 1,
+                        width: 1,
+                        ty: "i32",
+                        array: true,
+                        writable: true,
+                        uniform: false,
+                        component: None,
+                        layout: Layout::Direct,
                     });
-                    builder.storage.push(Storage {rank: 1, width: 1, access: Access::AtomicI32});
+                    builder.storage.push(Storage {
+                        rank: 1,
+                        width: 1,
+                        access: Access::AtomicI32,
+                    });
                 }
                 builder.emit(op, 3, slot, 1);
-                builder.emit(Code::I_ATOMIC_LOAD, 2, 4-slot, 0);
+                builder.emit(Code::I_ATOMIC_LOAD, 2, 4 - slot, 0);
                 builder.prune(&mut args).unwrap();
                 assert_eq!(args.len(), 2);
                 let inst = &builder.instructions[0];
-                assert_eq!(args[inst.left as usize].name, if slot == 1 { "left" } else { "right" });
+                assert_eq!(
+                    args[inst.left as usize].name,
+                    if slot == 1 { "left" } else { "right" }
+                );
                 assert_eq!((inst.dest, inst.right), (3, 1));
                 assert_ne!(inst.left, builder.instructions[1].left);
             }

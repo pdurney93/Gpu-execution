@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Virtualize a complete, converged block on one checked worker. Each
-//! phase visits every logical lane before the next phase starts. Never
-//! discard a barrier or execute an arbitrary native fragment.
+//! Lower converged Warp collectives to checked operations. Phases run
+//! in order. Bitwise ballots can distribute over independent lanes.
 use super::*;
 
 fn native<'a>(
@@ -29,7 +28,12 @@ fn native<'a>(
 fn parse(source: &str) -> Option<Vec<Stmt>> {
     ast::Suite::parse(source, "<collective>").ok()
 }
-fn phase(module: &Symbols<'_>, body: &[Stmt], lane: &str) -> Option<Vec<Stmt>> {
+fn i32_array(args: &[Argument], id: &str) -> bool {
+    args.iter()
+        .any(|a| a.name == id && a.array && a.ty == "i32" && a.rank == 1 && a.width == 1)
+}
+
+fn phase(module: &Symbols<'_>, body: &[Stmt], lane: &str, args: &[Argument]) -> Option<Vec<Stmt>> {
     let [_, Stmt::For(level)] = body else {
         return None;
     };
@@ -83,9 +87,57 @@ fn phase(module: &Symbols<'_>, body: &[Stmt], lane: &str) -> Option<Vec<Stmt>> {
         return None;
     };
     group.body = work.to_vec();
+    skip_inactive_tail(&mut group.body, lane, ident(&level.target)?, args);
     let mut outer = level.clone();
     outer.body = lanes;
     Some(vec![Stmt::For(outer)])
+}
+
+// A guard on base[level] + lane is false for a contiguous suffix.
+// Check the final addition too, so pruning never hides int32 overflow.
+fn skip_inactive_tail(body: &mut [Stmt], lane: &str, level: &str, args: &[Argument]) {
+    let [Stmt::Assign(a), Stmt::If(guard)] = body else {
+        return;
+    };
+    let [Expr::Name(index)] = a.targets.as_slice() else {
+        return;
+    };
+    let Expr::BinOp(add) = &*a.value else { return };
+    let Expr::Subscript(base) = &*add.left else {
+        return;
+    };
+    let Expr::Compare(test) = &*guard.test else {
+        return;
+    };
+    let [Expr::Subscript(limit)] = test.comparators.as_slice() else {
+        return;
+    };
+    let Expr::BinOp(next) = &*limit.slice else {
+        return;
+    };
+    let Some(table) = ident(&base.value) else {
+        return;
+    };
+    if add.op != ast::Operator::Add
+        || ident(&add.right) != Some(lane)
+        || ident(&base.slice) != Some(level)
+        || test.ops != [ast::CmpOp::Lt]
+        || ident(&test.left) != Some(index.id.as_str())
+        || ident(&limit.value) != Some(table)
+        || next.op != ast::Operator::Add
+        || ident(&next.left) != Some(level)
+        || symbols::integer(&next.right) != Some(1)
+        || !guard.orelse.is_empty()
+        || [level, table, lane].contains(&index.id.as_str())
+        || [level, lane].contains(&table)
+        || !i32_array(args, table)
+    {
+        return;
+    }
+    let safe_start = i32::MAX - 31;
+    if let Some(tail) = parse(&format!("if {table}[{level}] <= {safe_start}:\n    break")) {
+        guard.orelse = tail;
+    }
 }
 
 // Translate only unsigned bit expressions over constant ballot rows.
@@ -130,7 +182,31 @@ fn bit_expr(source: &str) -> Option<Expr> {
     }
     Expr::parse(&format!("({out})"), "<ballot>").ok()
 }
-fn ballot(f: &ast::StmtFunctionDef, text: &str) -> Option<(usize, String, String)> {
+// Only expressions that preserve OR and map zero to zero can be
+// reduced directly. In particular, the AND of two ballot rows cannot.
+fn distributes(e: &Expr) -> bool {
+    use ast::Operator::*;
+    match e {
+        Expr::Name(_) | Expr::Subscript(_) => true,
+        Expr::Compare(c) => {
+            c.ops == [ast::CmpOp::NotEq]
+                && symbols::integer(&c.comparators[0]) == Some(0)
+                && distributes(&c.left)
+        }
+        Expr::BinOp(b) => match b.op {
+            BitOr => distributes(&b.left) && distributes(&b.right),
+            BitAnd => distributes(&b.left) && symbols::integer(&b.right).is_some(),
+            LShift | RShift => {
+                distributes(&b.left)
+                    && symbols::integer(&b.right).is_some_and(|v| (0..32).contains(&v))
+            }
+            _ => false,
+        },
+        _ => symbols::integer(e) == Some(0),
+    }
+}
+
+fn ballot(f: &ast::StmtFunctionDef, text: &str) -> Option<(usize, String, String, bool)> {
     let [input] = f.args.args.as_slice() else {
         return None;
     };
@@ -179,17 +255,37 @@ fn ballot(f: &ast::StmtFunctionDef, text: &str) -> Option<(usize, String, String
     {
         return None;
     }
-    let combined = bits(&bit_expr(expr)?, rows, n, None)?;
-    let output = bits(
-        &bit_expr(result.strip_prefix("return ")?)?,
-        rows,
+    let expression = bit_expr(expr)?;
+    let returned = bit_expr(result.strip_prefix("return ")?)?;
+    let combined = bits(&expression, rows, n, None)?;
+    let output = bits(&returned, rows, n, Some(union))?;
+    Some((
         n,
-        Some(union),
-    )?;
-    Some((n, combined, output))
+        combined,
+        output,
+        distributes(&expression) && distributes(&returned),
+    ))
 }
 
-fn vote(compiler: &Compiler<'_>, body: &[Stmt], lane: &str) -> Option<(Vec<Stmt>, usize)> {
+fn store<'a>(guard: &'a ast::StmtIf, tile: &str) -> Option<(String, &'a Expr)> {
+    let [Stmt::Assign(a)] = guard.body.as_slice() else {
+        return None;
+    };
+    let [Expr::Subscript(cell)] = a.targets.as_slice() else {
+        return None;
+    };
+    if ident(&cell.slice) != Some(tile) {
+        return None;
+    }
+    Some((checked_name(ident(&cell.value)?).ok()?.to_owned(), &a.value))
+}
+
+fn vote(
+    compiler: &Compiler<'_>,
+    body: &[Stmt],
+    lane: &str,
+    args: &[Argument],
+) -> Option<(Vec<Stmt>, groups::Group)> {
     let [_, Stmt::Assign(block), producer @ .., Stmt::Assign(result), Stmt::If(last)] = body else {
         return None;
     };
@@ -212,7 +308,7 @@ fn vote(compiler: &Compiler<'_>, body: &[Stmt], lane: &str) -> Option<(Vec<Stmt>
         return None;
     };
     let (f, text) = native(compiler.module(), call)?;
-    let (rows, combine, output) = ballot(f, text)?;
+    let (rows, combine, output, parallel) = ballot(f, text)?;
     let width = 32 * rows;
     let flag = ident(&call.args[0])?;
     let [dst] = result.targets.as_slice() else {
@@ -240,7 +336,7 @@ fn vote(compiler: &Compiler<'_>, body: &[Stmt], lane: &str) -> Option<(Vec<Stmt>
     {
         return None;
     }
-    for guard in leaders {
+    for guard in &leaders {
         let Expr::Compare(test) = &*guard.test else {
             return None;
         };
@@ -255,6 +351,49 @@ fn vote(compiler: &Compiler<'_>, body: &[Stmt], lane: &str) -> Option<(Vec<Stmt>
             || !guard.orelse.is_empty()
         {
             return None;
+        }
+    }
+    // One contribution per set bit avoids a serial walk over the
+    // block. Only the final, exclusive store can be replaced this way.
+    if parallel {
+        if let Some((target, value)) = store(last, tile) {
+            let clears = leaders.get(1).is_none_or(|first| {
+                store(first, tile)
+                    .is_some_and(|(key, v)| key == target && symbols::integer(v) == Some(0))
+            });
+            if clears
+                && i32_array(args, &target)
+                && ident(value) == Some(dst)
+                && adapters::references(body, &target) == leaders.len()
+            {
+                let mut out = body[..2].to_vec();
+                if leaders.len() == 2 {
+                    let Stmt::If(mut exit) = body[2].clone() else {
+                        return None;
+                    };
+                    exit.body.remove(0);
+                    out.push(Stmt::If(exit));
+                }
+                out.extend_from_slice(work);
+                let mut expr = format!(
+                    "if {flag}:\n    _wg_lane = {lane} % {width}\n    _wg_bit = wp.uint32(1) << wp.uint32(_wg_lane % 32)\n"
+                );
+                for i in 0..rows {
+                    writeln!(
+                        expr,
+                        "    _wg_mask{i} = wp.where(_wg_lane / 32 == {i}, _wg_bit, wp.uint32(0))"
+                    )
+                    .ok()?;
+                }
+                writeln!(expr, "    _wg_union = {combine}").ok()?;
+                writeln!(
+                    expr,
+                    "    wp.atomic_or({target}, {tile}, wp.int32({output}))"
+                )
+                .ok()?;
+                out.extend(parse(&expr)?);
+                return Some((out, groups::Group::ballot(width, target)));
+            }
         }
     }
     // Only the leader may consume the mask. A uniform early return
@@ -279,19 +418,19 @@ fn vote(compiler: &Compiler<'_>, body: &[Stmt], lane: &str) -> Option<(Vec<Stmt>
         "{lane} = _wg_base\n_wg_union = {combine}\n{dst} = wp.int32({output})"
     ))?);
     out.push(Stmt::If(last.clone()));
-    Some((out, width))
+    Some((out, groups::Group::virtualized(width, false)))
 }
 pub(super) fn rewrite(
     compiler: &Compiler<'_>,
     f: &ast::StmtFunctionDef,
-) -> Option<(ast::StmtFunctionDef, usize, bool)> {
+    args: &[Argument],
+) -> Option<(ast::StmtFunctionDef, groups::Group)> {
     let body = symbols::without_doc(&f.body);
     let lane = checked_name(adapters::tid(body.first()?)?).ok()?;
-    let (stmts, width, single) = if let Some(steps) = phase(compiler.module(), body, lane) {
-        (steps, 32, true)
+    let (stmts, group) = if let Some(steps) = phase(compiler.module(), body, lane, args) {
+        (steps, groups::Group::virtualized(32, true))
     } else {
-        let (steps, width) = vote(compiler, body, lane)?;
-        (steps, width, false)
+        vote(compiler, body, lane, args)?
     };
     let effects = flow::Effects::of(body);
     // Any additional tid would observe the physical worker instead
@@ -319,5 +458,5 @@ pub(super) fn rewrite(
     }
     let mut typed = f.clone();
     typed.body = stmts;
-    Some((typed, width, single))
+    Some((typed, group))
 }
