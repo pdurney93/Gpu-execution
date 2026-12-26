@@ -7,9 +7,12 @@ use execution_ir::{Access, Code, Instruction, Layout as Storage};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 mod calls;
+mod collective;
 mod control;
 mod cpu;
 mod expression;
+mod groups;
+mod matrix;
 mod memory;
 mod native_loop;
 mod numeric;
@@ -164,6 +167,8 @@ struct Frame<'a> {
     span_helper: bool,
     integers: HashMap<String, i32>,
     effects: flow::Effects,
+    guarded: HashMap<String, u32>,
+    singleton_vectors: HashSet<String>,
     locals: BTreeMap<String, Value<'a>>,
     defined: HashSet<String>,
     nesting: usize,
@@ -186,6 +191,8 @@ impl<'a> Frame<'a> {
             span_helper: false,
             integers,
             effects: flow::Effects::of(body),
+            guarded: HashMap::new(),
+            singleton_vectors: HashSet::new(),
             locals: BTreeMap::new(),
             defined: HashSet::new(),
             nesting: 0,
@@ -202,6 +209,7 @@ impl<'a> Frame<'a> {
 }
 #[derive(Default)]
 struct Builder {
+    group: Option<groups::Group>,
     share: bool,
     host_flag: bool,
     restricted_pointers: bool,
@@ -238,6 +246,8 @@ fn storage_op(op: Code) -> bool {
             | Code::W_ATOMIC_MAX
             | Code::F_ATOMIC_ADD
             | Code::F_ATOMIC_MIN
+            | Code::TILE_SUM
+            | Code::TILE_MAX
             | Code::F_ATOMIC_MAX
             | Code::I_ATOMIC_OR
             | Code::I_ATOMIC_LOAD
@@ -594,6 +604,9 @@ impl Builder {
         )?;
         let mut bindings = String::new();
         let mut checks = String::new();
+        if let Some(group) = &self.group {
+            group.checks(&mut checks);
+        }
         let mut staged = String::new();
         let mut append_fallback = String::new();
         let mut unshared = String::new();
@@ -824,13 +837,28 @@ pub(super) fn compile<'a>(
         Some((selected, plan)) => (selected, Some(plan)),
         None => (f, None),
     };
-    let mut b = Builder::default();
+    let virtualized = if selection.is_none() {
+        collective::rewrite(compiler, f)
+    } else {
+        None
+    };
+    let f = virtualized.as_ref().map_or(f, |(typed, _, _)| typed);
+    let group = || {
+        virtualized
+            .as_ref()
+            .map(|(_, width, single)| groups::Group::virtualized(*width, *single))
+    };
+    let mut b = Builder {
+        group: group(),
+        ..Default::default()
+    };
     let result = lower(compiler, f, name.clone(), args.clone(), &mut b, selection);
     if b.limit().is_err() {
         // Only the largest kernels pay the cost of shared return paths.
         drop(b);
         let mut shared = Builder {
             share: true,
+            group: group(),
             ..Default::default()
         };
         return lower(compiler, f, name, args, &mut shared, selection);
@@ -862,6 +890,9 @@ fn lower<'a>(
         }
     }
     b.rank = rank;
+    if rank == 1 && selection.is_none() && b.group.is_none() {
+        b.group = groups::reduction(f);
+    }
     b.alias = compiler.alias;
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
     if let Some(span) = compiler.span(symbols::without_doc(&f.body)) {
@@ -936,6 +967,8 @@ fn lower<'a>(
         matches!(&*stmt.iter,Expr::Call(call) if ident(&call.func)==Some("range") && call.args.len()==3));
     let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection, grid_stride)?;
     Ok(Translation {
+        factory: None,
+        transfer: None,
         parameters,
         single: false,
         ordered: false,
@@ -947,10 +980,10 @@ fn lower<'a>(
         float32: None,
         generic: compiler.generic,
         arity: f.args.args.len(),
-        tile_width: None,
+        tile_width: b.group.as_ref().and_then(|g| g.width_slot),
         scalar_tiles: b.scalar_tiles.clone(),
-        partial_tile: false,
-        fixed_tile: None,
+        partial_tile: b.group.as_ref().is_some_and(|g| g.width_slot.is_some()),
+        fixed_tile: b.group.as_ref().and_then(|g| g.fixed),
         name,
         rank,
         arguments: args,
@@ -965,12 +998,26 @@ mod remapping_tests {
     #[test]
     fn pruning_keeps_storage_and_never_remaps_register_operands() {
         for op in [
-            Code::LOAD, Code::STORE, Code::SIZE, Code::BOUNDS,
-            Code::I_ATOMIC_LOAD, Code::I_ATOMIC_CAS, Code::I_ATOMIC_EXCH,
-            Code::I_FETCH_INC, Code::I_ATOMIC_ADD, Code::I_ATOMIC_OR,
-            Code::I_ATOMIC_MAX, Code::I_ATOMIC_MIN, Code::I_ATOMIC_CAS_IDX,
-            Code::F_ATOMIC_ADD, Code::F_ATOMIC_MIN,
-            Code::F_ATOMIC_MAX, Code::W_ATOMIC_ADD, Code::W_ATOMIC_MAX,
+            Code::LOAD,
+            Code::STORE,
+            Code::SIZE,
+            Code::BOUNDS,
+            Code::I_ATOMIC_LOAD,
+            Code::I_ATOMIC_CAS,
+            Code::I_ATOMIC_EXCH,
+            Code::I_FETCH_INC,
+            Code::I_ATOMIC_ADD,
+            Code::I_ATOMIC_OR,
+            Code::I_ATOMIC_MAX,
+            Code::I_ATOMIC_MIN,
+            Code::I_ATOMIC_CAS_IDX,
+            Code::F_ATOMIC_ADD,
+            Code::F_ATOMIC_MIN,
+            Code::TILE_SUM,
+            Code::TILE_MAX,
+            Code::F_ATOMIC_MAX,
+            Code::W_ATOMIC_ADD,
+            Code::W_ATOMIC_MAX,
         ] {
             for slot in [1, 3] {
                 let mut builder = Builder::default();

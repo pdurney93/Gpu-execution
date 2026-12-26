@@ -409,6 +409,8 @@ macro_rules! evaluator {
                     if regs[lane + (a + 1usize) * count] == 0.0f64 {
                         pc = d as i32;
                     }
+                } else if inst == op::REQUIRE {
+                    if regs[target] == 0.0f64 { error = 10i32; }
                 } else if inst == op::TID {
                     regs[target] = (first + lane) as f64;
                 } else if inst == op::LITERAL {
@@ -536,12 +538,17 @@ macro_rules! evaluator {
                             } else if inst == op::W_ATOMIC_ADD || inst == op::W_ATOMIC_MAX
                                 || inst == op::F_ATOMIC_ADD
                                 || inst == op::F_ATOMIC_MIN
+                                || inst == op::TILE_SUM || inst == op::TILE_MAX
                                 || inst == op::F_ATOMIC_MAX
                             {
                                 // Reserved writer tokens distinguish ordinary reads
                                 // and writes from homogeneous packet reductions.
                                 let mut token = 2147483647i32;
-                                if inst == op::W_ATOMIC_ADD {
+                                if inst == op::TILE_SUM {
+                                    token = execution_ir::GROUP_SUM;
+                                } else if inst == op::TILE_MAX {
+                                    token = execution_ir::GROUP_MAX;
+                                } else if inst == op::W_ATOMIC_ADD {
                                     token = execution_ir::SUM_WORD;
                                 } else if inst == op::W_ATOMIC_MAX {
                                     token = execution_ir::MAX_I64;
@@ -556,6 +563,12 @@ macro_rules! evaluator {
                                 if prior != crate::checked::machine::UNTOUCHED && prior != token {
                                     error = 5i32;
                                 } else {
+                                    // Only the first claimant replaces the old output.
+                                    // Packet folding starts after the dispatch barrier.
+                                    if prior == crate::checked::machine::UNTOUCHED {
+                                        if inst == op::TILE_SUM { staged[offset] = 0.0f64; }
+                                        if inst == op::TILE_MAX { staged[offset] = f64::NEG_INFINITY; }
+                                    }
                                     let dst = packet + lane + (1usize + pending * 2usize) * count;
                                     regs[dst] = offset as f64;
                                     let contribution = regs[target];

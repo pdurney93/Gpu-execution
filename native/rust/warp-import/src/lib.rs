@@ -7,6 +7,7 @@ use rustpython_parser::{
     Parse,
 };
 use std::collections::{HashMap, HashSet};
+mod adapters;
 mod alias_order;
 mod bands;
 mod bins;
@@ -147,6 +148,12 @@ fn wrapper_args(args: &[Argument]) -> (String, String) {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Translation {
+    /// Static factory specializations following the first compiled case.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub factory: Option<(String, i32, Vec<(i32, Translation)>)>,
+    /// Singleton record handle, optional source argument, and record class.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transfer: Option<(usize, Option<usize>, String)>,
     pub parameters: Vec<String>,
     pub single: bool,
     /// Logical invocations execute in increasing order to preserve atomic results.
@@ -608,6 +615,15 @@ fn audit_module(
                 Ok(typed) => c.specialize(&typed),
                 Err(err) => Err(err),
             }
+        } else if let Some((typed, transfer)) = modes
+            .checked
+            .then(|| adapters::singleton(f, &symbols))
+            .flatten()
+        {
+            c.specialize(&typed).map(|mut t| {
+                t.transfer = Some(transfer);
+                t
+            })
         } else {
             c.specialize(f)
         };
@@ -625,6 +641,9 @@ fn audit_module(
             line: start,
             result,
         });
+    }
+    if modes.checked {
+        adapters::factories(&ast, &symbols, &lines, alias, &constants, &mut findings);
     }
     discovery::complete(&ast, &lines, &symbols, &mut findings);
     Ok(Audit {
@@ -2362,6 +2381,8 @@ impl Compiler<'_> {
             }
         }
         Ok(Translation {
+            factory: None,
+            transfer: None,
             indirect,
             parameters,
             single: self.single,

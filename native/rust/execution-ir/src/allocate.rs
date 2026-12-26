@@ -135,6 +135,7 @@ fn operands(code: Code) -> [Operand; 3] {
         RNG_INIT_ONE => [Write, Read, Immediate],
         RNG_STEP => [ReadWrite, Immediate, Write],
         BRANCH_ZERO => [Immediate, Read, Immediate],
+        REQUIRE => [Read, Immediate, Immediate],
         TID | LITERAL | SIZE => [Write, Immediate, Immediate],
         BOUNDS => [Read, Immediate, Immediate],
         LOAD | I_FETCH_INC | I_ATOMIC_LOAD => [Write, Immediate, Read],
@@ -143,7 +144,9 @@ fn operands(code: Code) -> [Operand; 3] {
         I_ATOMIC_CAS_IDX => [Lanes, Immediate, Read],
         I_ATOMIC_EXCH => [ReadWrite, Immediate, Read],
         STORE | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN
-        | F_ATOMIC_MAX | W_ATOMIC_ADD | W_ATOMIC_MAX => [Read, Immediate, Read],
+        | F_ATOMIC_MAX | W_ATOMIC_ADD | W_ATOMIC_MAX | TILE_SUM | TILE_MAX => {
+            [Read, Immediate, Read]
+        }
         LANE_GET => [Write, Lanes, Read],
         LANE_SET => [Read, Lanes, Read],
         W_FROM_INT | W_TO_INT | W_TO_UINT | W_TO_DOUBLE | W_UNSIGNED_TO_DOUBLE

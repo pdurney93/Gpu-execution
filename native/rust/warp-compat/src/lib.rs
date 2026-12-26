@@ -698,7 +698,9 @@ impl Array {
         }
         let target = device_name(device)?;
         if let Some(class) = dtype {
-            if class.hasattr("__warp_columns__")? {
+            if class.hasattr("__warp_columns__")?
+                || (class.hasattr("__warp_record__")? && data.is_none())
+            {
                 if shape.is_some() || ndim.is_some_and(|rank| rank != 1) || !copy {
                     return Err(unsupported(
                         "expected a copied, one-dimensional record sequence",
@@ -1032,6 +1034,17 @@ fn empty(
     if requires_grad {
         return Err(unsupported("automatic differentiation is unavailable"));
     }
+    if let Some(class) = dtype {
+        if class.hasattr("__warp_record__")?
+            && !class.hasattr("__warp_columns__")?
+            && crate::shape(shape)? == [1]
+        {
+            graph::outside("record handle allocation")?;
+            let mut handle = Array::records(class, None, device_name(device)?)?;
+            handle.dims = vec![1];
+            return Ok(handle);
+        }
+    }
     Array::allocate(
         py,
         crate::shape(shape)?,
@@ -1144,7 +1157,8 @@ fn copy(
     dest.export_view(py)
 }
 
-#[pyclass(dict)]
+#[pyclass(dict, skip_from_py_object)]
+#[derive(Clone)]
 struct Kernel {
     #[pyo3(get)]
     key: String,
@@ -1186,6 +1200,7 @@ struct RecordChoice {
     compiled: Result<usize, String>,
 }
 struct CompiledModule {
+    factories: HashMap<String, (String, HashMap<i32, usize>)>,
     choices: HashMap<String, Vec<RecordChoice>>,
     precision: Option<&'static str>,
     source: String,
@@ -1283,7 +1298,17 @@ fn inspect_kernel(
                     compiled,
                 });
         }
+        let mut factories = HashMap::new();
         for f in linked.findings {
+            if let Ok(t) = &f.result {
+                if let Some((parameter, first, variants)) = &t.factory {
+                    let cases = std::iter::once((*first, t))
+                        .chain(variants.iter().map(|(v, t)| (*v, t)))
+                        .filter_map(|(v, t)| Some((v, compiled_id(&t.binding_key())?)))
+                        .collect();
+                    factories.insert(f.name.clone(), (parameter.clone(), cases));
+                }
+            }
             let status = match f.result {
                 Ok(t) => match compiled_id(&t.binding_key()) {
                     Some(id) => Ok(id),
@@ -1310,6 +1335,7 @@ fn inspect_kernel(
             CompiledModule {
                 precision,
                 source,
+                factories,
                 choices: variants,
                 dependencies: linked.dependencies,
                 registry,
@@ -1318,6 +1344,26 @@ fn inspect_kernel(
     }
     if let Some(available) = cache[&path].choices.get(key) {
         choices.clone_from(available);
+    }
+    if let Some((parameter, cases)) = cache[&path].factories.get(key) {
+        let names: Vec<String> = code
+            .getattr("co_freevars")
+            .and_then(|x| x.extract())
+            .map_err(py_error)?;
+        let index = names
+            .iter()
+            .position(|x| x == parameter)
+            .ok_or("missing kernel factory parameter")?;
+        let cell = function
+            .getattr("__closure__")
+            .and_then(|c| c.get_item(index))
+            .and_then(|cell| cell.getattr("cell_contents"))
+            .map_err(py_error)?;
+        let value = cell.extract::<i32>().map_err(py_error)?;
+        return cases
+            .get(&value)
+            .copied()
+            .ok_or_else(|| format!("no compiled specialization for {parameter}={value}"));
     }
     match cache[&path].registry.get(key) {
         Some(result) => result.clone(),
@@ -1337,7 +1383,13 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     // kernel's registry entry, even if both decorate with wp.kernel.
     let qualified: String = function.getattr("__qualname__")?.extract()?;
     let mut choices = Vec::new();
-    let compiled = if qualified == key {
+    let nested = qualified.contains(".<locals>.");
+    let key = if nested {
+        qualified.replace(".<locals>.", ".")
+    } else {
+        key
+    };
+    let compiled = if qualified == key || nested {
         inspect_kernel(function, &key, &mut choices)
     } else {
         Err(format!("unsupported nested or class kernel {qualified}"))
@@ -1361,8 +1413,12 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
 struct Decorator;
 #[pymethods]
 impl Decorator {
-    fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
-        decorate(function)
+    fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Py<Kernel>> {
+        let wrapped = Py::new(function.py(), decorate(function)?)?;
+        // wp.func(other_kernel.func) needs the original declaration.
+        // Launch dispatch still resolves the compiled source identity.
+        wrapped.bind(function.py()).setattr("func", function)?;
+        Ok(wrapped)
     }
 }
 #[pyfunction(signature=(function=None,*,enable_backward=false,grid_stride=None,module=None))]
@@ -1384,7 +1440,7 @@ fn kernel(
         return Err(unsupported("backward kernels are unavailable"));
     }
     if let Some(f) = function {
-        Ok(Py::new(py, decorate(f)?)?.into_any())
+        Ok(Decorator.__call__(f)?.into_any())
     } else {
         Ok(Py::new(py, Decorator)?.into_any())
     }
@@ -1429,6 +1485,24 @@ fn launch(
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
     args.extend(outputs.unwrap_or_default());
+    if let Some(transfer) = kernel
+        .compiled
+        .as_ref()
+        .ok()
+        .and_then(|id| signature(*id))
+        .and_then(|s| s.transfer)
+    {
+        if record_cmd {
+            return Err(unsupported("mutable record handle command"));
+        }
+        let op = records::Transfer::new(kernel, transfer, dims, args, device, block_dim)?;
+        if graph::active() {
+            graph::transfer(op)?;
+        } else {
+            op.run(dim.py())?;
+        }
+        return Ok(None);
+    }
     let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
     if record_cmd {
         return Ok(Some(graph::Launch::new(contract, dims, args)));

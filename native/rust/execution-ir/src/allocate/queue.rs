@@ -130,6 +130,9 @@ fn independent(
                 | I_ATOMIC_CAS_IDX
                 | W_ATOMIC_ADD
                 | W_ATOMIC_MAX
+                | TILE_SUM
+                | TILE_MAX
+                | REQUIRE
                 | F_ATOMIC_ADD
         ) || op == LOAD && a as usize == step
             || matches!(op, BRANCH_ZERO | JUMP) && !(body..=latch).contains(&(d as usize))

@@ -437,6 +437,12 @@ impl Builder {
                         return Ok(Place::Local(Value::Number(out)));
                     }
                 }
+                if v.shape.len() == 1
+                    && indices.len() == 1
+                    && ident(&sub.value).is_some_and(|name| s.singleton_vectors.contains(name))
+                {
+                    return Ok(Place::Lane(v, indices[0]));
+                }
                 Ok(Place::Lane(v, self.lane(v, &indices)?))
             }
             _ => Err("invalid subscript".into()),

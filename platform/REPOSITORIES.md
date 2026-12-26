@@ -79,6 +79,39 @@ The runtime groups `atomic_add` contributions for either integer type and
 A target cell must use one reduction operation throughout the launch.
 A bounds error or conflicting access discards the staged updates.
 
+Checked translation supports FP64 symmetric 3×3 matrices with `wp.eig3`
+and matrix transposition. The Jacobi solver returns orthonormal columns
+and the corresponding eigenvalues. Ordering, signs and bases within
+repeated eigenspaces can vary. Compare reconstructed tensors or subspaces.
+
+A terminal FP64 `tile_store` of a sum or maximum can use multiple lanes
+when the destination follows the group index or a contiguous row of
+group metrics. A single group can also use a fixed stride over the input.
+The first contribution replaces the old destination. A final partial group
+uses the launched lanes. Pass the matching `block_dim`. The reduction
+order can change the low bits of sums.
+
+Two restricted native synchronization patterns use one checked worker per
+logical group. A single 32-lane warp can have a barrier at the end of each
+iteration of a uniform loop. A complete block can collect 32-bit ballots
+in shared rows and let its leader combine them with bit operations.
+The worker executes the lanes in sequence. This preserves phase ordering
+and can cost throughput. Arbitrary CUDA text is never compiled.
+
+The Python bridge recognizes direct one-parameter factories returning a
+nested kernel. Literal integer and boolean calls and tuple-driven dictionary
+comprehensions supply up to 32 static specializations. Launching an unknown
+specialization fails. An imported kernel's `.func` can be registered as a
+device helper through `wp.func`.
+
+For one-element record handles allocated with `wp.empty`, a leading
+lane-zero store to the final argument can publish a descriptor containing
+arrays. A reader can load element zero immediately after binding its thread
+index. The bridge retains array references and snapshots scalar fields,
+publishes only after a successful nonempty launch, and resolves captured
+reads on replay. Uninitialized reads and mutable launch commands for these
+handles are unsupported.
+
 Some kernels provide a scalar branch alongside a collective reduction. When
 the compiler can trace the width to an immutable integer kernel argument,
 it can compile the scalar branch, including calls through helpers. Preflight

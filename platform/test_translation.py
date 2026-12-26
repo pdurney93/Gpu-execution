@@ -80,6 +80,128 @@ def wide_scatter(src: wp.array(dtype=wp.int64), keys: wp.array(dtype=int),
         wp.atomic_max(counts, 3, x)
 
 
+@wp.kernel
+def reduce_blocks(src: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64), width: int):
+    i = wp.tid()
+    wp.tile_store(out, wp.tile_max(wp.tile(src[i])), offset=i // width)
+
+
+@wp.kernel
+def weighted(src: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64), mode: int):
+    i = wp.tid()
+    if mode == 1:
+        weight = wp.float64(2.)
+    elif mode == 2:
+        weight = wp.float64(3.)
+    out[i] = weight * src[i]
+
+
+@wp.struct
+class Coefficients:
+    scale: wp.float64
+    data: wp.array(dtype=wp.float64)
+
+
+@wp.kernel
+def remember(coeff: Coefficients, dst: wp.array(dtype=wp.float64),
+             handle: wp.array(dtype=Coefficients)):
+    i = wp.tid()
+    if i == 0:
+        handle[0] = coeff
+    dst[i] = coeff.data[i] * coeff.scale
+
+
+@wp.kernel
+def reuse(handle: wp.array(dtype=Coefficients), dst: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    coeff = handle[0]
+    dst[i] = coeff.data[i] * coeff.scale
+
+
+def make_sum(n):
+    column = wp.types.vector(length=n, dtype=wp.float64)
+
+    @wp.kernel
+    def total(src: wp.array(dtype=wp.float64), dst: wp.array(dtype=wp.float64)):
+        i = wp.tid()
+        local = column()
+        result = wp.float64(0.)
+        for j in range(wp.static(n)):
+            local[j] = src[i + j]
+            result += local[j]
+        dst[i] = result
+
+    return total
+
+
+SUMS = {width: make_sum(width) for width in (1, 3)}
+
+
+@wp.kernel
+def eigen(src: wp.array3d(dtype=wp.float64), q: wp.array3d(dtype=wp.float64),
+          d: wp.array2d(dtype=wp.float64)):
+    i = wp.tid()
+    matrix = wp.mat33d(wp.float64(0.0))
+    for row in range(3):
+        for col in range(3):
+            matrix[row, col] = src[i, row, col]
+    vectors, values = wp.eig3(wp.transpose(matrix))
+    for row in range(3):
+        d[i, row] = values[row]
+        for col in range(3):
+            q[i, row, col] = vectors[row, col]
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    __syncwarp();
+#endif
+""")
+def sync_lanes():
+    ...
+
+
+@wp.kernel
+def phases(data: wp.array(dtype=wp.float64), count: int):
+    lane = wp.tid()
+    for step in range(count):
+        index = (step + 1) * 32 + lane
+        data[index] = data[step * 32 + (lane + 1) % 32] + wp.float64(1.)
+        sync_lanes()
+
+
+BLOCK = 64
+
+
+@wp.func_native("""
+#ifdef __CUDA_ARCH__
+    __shared__ unsigned int votes[2];
+    const unsigned int ballot = __ballot_sync(0xffffffffu, hit);
+    if ((threadIdx.x & 31) == 0)
+        votes[threadIdx.x >> 5] = ballot;
+    __syncthreads();
+    if (threadIdx.x != 0)
+        return 0;
+    const unsigned int combined = votes[0] | votes[1];
+    return (combined >> 31) | ((votes[1] != 0) << 1);
+#else
+    return hit ? 1 : 0;
+#endif
+""")
+def union_mask(hit: bool) -> int:
+    ...
+
+
+@wp.kernel
+def masks(src: wp.array(dtype=int), dst: wp.array(dtype=int)):
+    i = wp.tid()
+    group = i // BLOCK
+    hit = src[i] != 0
+    mask = union_mask(hit)
+    if i % BLOCK == 0:
+        dst[group] = mask
+
+
 def check():
     wp.init()
     device = os.getenv("GPU_EXECUTION_DEVICE", "cpu")
@@ -156,6 +278,70 @@ def check():
         else:
             raise AssertionError("unsupported tile width ran")
         np.testing.assert_array_equal(dst.numpy(), [2., 3.])
+    data = upload([-3., -4., -2., -7., -8.])
+    out = upload([99., 99., 99.])
+    wp.launch(reduce_blocks, dim=5, inputs=[data, out, 2], block_dim=2, device=device)
+    np.testing.assert_array_equal(out.numpy(), [-3., -2., -8.])
+    launch(weighted, 3, data, out, 2)
+    np.testing.assert_array_equal(out.numpy(), [-9., -12., -6.])
+    try:
+        launch(weighted, 3, data, out, 0)
+    except (ValueError, RuntimeError) as error:
+        assert "before assignment" in str(error), error
+    else:
+        raise AssertionError("uninitialized conditional local accepted")
+    np.testing.assert_array_equal(out.numpy(), [-9., -12., -6.])
+
+    for width, kernel in SUMS.items():
+        launch(kernel, 1, data, out)
+        assert out.numpy()[0] == data.numpy()[:width].sum()
+
+    handle = wp.empty(1, dtype=Coefficients, device=device)
+    try:
+        launch(reuse, 3, handle, out)
+    except (ValueError, RuntimeError) as error:
+        assert "uninitialized" in str(error), error
+    else:
+        raise AssertionError("read an uninitialized record")
+    coeff = Coefficients()
+    coeff.scale = 3.
+    coeff.data = data
+    launch(remember, 3, coeff, out, handle)
+    with wp.ScopedCapture(device=device) as capture:
+        wp.launch(reuse, dim=3, inputs=[handle, out], device=device)
+    coeff.scale = 5.
+    data.fill_(2.)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(out.numpy(), [6., 6., 6.])
+    launch(remember, 3, coeff, out, handle)
+    data.fill_(4.)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(out.numpy(), [20., 20., 20.])
+
+    samples = np.random.default_rng(42).normal(size=(16, 3, 3))
+    samples += samples.transpose(0, 2, 1)
+    samples[0] = np.eye(3)
+    samples[1] = 0.
+    q = upload(np.zeros_like(samples))
+    d = upload(np.zeros((len(samples), 3)))
+    launch(eigen, len(samples), upload(samples), q, d)
+    vectors = q.numpy()
+    transpose = vectors.transpose(0, 2, 1)
+    np.testing.assert_allclose((vectors * d.numpy()[:, None, :]) @ transpose, samples, atol=1e-12)
+    np.testing.assert_allclose(vectors @ transpose, np.broadcast_to(np.eye(3), samples.shape), atol=1e-12)
+
+    votes = np.zeros(4 * BLOCK, dtype=np.int32)
+    votes[[31, BLOCK + 35, BLOCK * 2 + 63]] = 1
+    masks_out = upload([-1] * 4, np.int32)
+    wp.launch(masks, dim=len(votes), inputs=[upload(votes, np.int32), masks_out],
+              block_dim=BLOCK, device=device)
+    np.testing.assert_array_equal(masks_out.numpy(), [1, 2, 3, 0])
+
+    source = np.arange(32.)
+    rows = upload(np.concatenate([source, np.zeros(64)]))
+    wp.launch(phases, dim=32, inputs=[rows, 2], block_dim=32, device=device)
+    np.testing.assert_array_equal(rows.numpy()[64:], np.roll(source, -2) + 2.)
+
     print("Checked translations passed", device, os.getenv("WARP_FLOAT"))
 
 

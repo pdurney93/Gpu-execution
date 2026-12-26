@@ -100,6 +100,10 @@ impl Builder {
         }
         if let Some(key) = ident(target) {
             let key = checked_name(key)?;
+            if let Some(&flag) = s.guarded.get(key) {
+                let one = self.int(1);
+                self.emit(Code::MOV, flag, one.base, 0);
+            }
             if let Some(dest) = s.locals.get_mut(key) {
                 self.assign(dest, v)?;
                 if let (Value::Number(dst), Value::Number(src)) = (dest, v) {
@@ -332,6 +336,14 @@ impl Builder {
                         }
                     }
                     let value = self.expr(s, &a.value)?;
+                    if let (Some(name), Expr::Call(c)) = (ident(&a.targets[0]), &*a.value) {
+                        if qualified(&c.func)
+                            .and_then(|key| s.module.constructors.get(&key))
+                            .is_some_and(|(n, _)| *n == 1)
+                        {
+                            s.singleton_vectors.insert(name.into());
+                        }
+                    }
                     self.save(s, &a.targets[0], &value)?;
                 }
                 Stmt::AugAssign(a) => {
@@ -346,6 +358,34 @@ impl Builder {
                     }
                 }
                 Stmt::If(test) => {
+                    // If two branches introduce the same local but the
+                    // chain lacks a final else, check initialization at
+                    // the point of use. Unused paths remain legal.
+                    if s.nesting == 1 {
+                        if let [Stmt::If(other)] = test.orelse.as_slice() {
+                            if other.orelse.is_empty() {
+                                let direct = |body: &[Stmt]| {
+                                    body.iter()
+                                        .filter_map(|stmt| {
+                                            let Stmt::Assign(a) = stmt else { return None };
+                                            let [dst] = a.targets.as_slice() else {
+                                                return None;
+                                            };
+                                            Some(ident(dst)?.to_owned())
+                                        })
+                                        .collect::<HashSet<_>>()
+                                };
+                                for name in direct(&test.body).intersection(&direct(&other.body)) {
+                                    if !s.locals.contains_key(name)
+                                        && compaction::uses(&stmts[position + 1..])
+                                            .contains_key(name)
+                                    {
+                                        s.guarded.insert(name.clone(), self.int(0).base);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if !self.branch(s, test, &mut facts)? {
                         return Ok(false);
                     }

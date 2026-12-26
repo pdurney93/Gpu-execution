@@ -11,6 +11,8 @@ pub(super) struct Symbols<'a> {
     pub types: Aliases,
     pub constructors: HashMap<String, (usize, Ty)>,
     pub local_shapes: HashMap<String, (u32, u32, Ty)>,
+    pub kernels: HashMap<&'a str, &'a ast::StmtFunctionDef>,
+    pub wrapped: HashMap<String, (usize, &'a ast::StmtFunctionDef)>,
     pub imported: HashMap<String, (usize, String)>,
     pub dependencies: Vec<Scope<'a>>,
     pub helpers: HashMap<&'a str, Vec<&'a ast::StmtFunctionDef>>,
@@ -438,7 +440,7 @@ fn scaled_epsilon(e: &Expr, numpy: &HashSet<String>) -> Option<f64> {
     }
     Some(f64::from(multiplier) * f64::EPSILON)
 }
-fn vector_type<'a>(
+pub(super) fn vector_type<'a>(
     expr: &'a Expr,
     integers: &HashMap<String, i32>,
     alias: Option<Ty>,
@@ -469,7 +471,7 @@ fn vector_type<'a>(
     }
     let count = usize::try_from(n?).ok()?;
     let t = ty?;
-    if !(2..=255).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
+    if !(1..=255).contains(&count) || !matches!(t, "f32" | "f64" | "i32") {
         return None;
     }
     Some((count, t, dimension))
@@ -619,6 +621,9 @@ impl<'a> Symbols<'a> {
                             || intrinsics::declaration(f).is_some()) =>
                 {
                     table.helpers.entry(f.name.as_str()).or_default().push(f);
+                }
+                Stmt::FunctionDef(f) if f.decorator_list.iter().any(decorator) => {
+                    table.kernels.insert(f.name.as_str(), f);
                 }
                 Stmt::FunctionDef(f) if f.decorator_list.is_empty() => {
                     if let Some(spec) = registrations::inspect(f, &table.registrations) {
@@ -1624,6 +1629,48 @@ fn used_fields<'a>(
                 }
             }
         }
+    }
+    // A local copy of a nested record can access additional fields
+    // directly or pass them through a helper, including inside branches.
+    #[derive(Default)]
+    struct Copies(Vec<(String, String)>);
+    impl ast::Visitor for Copies {
+        fn visit_stmt_assign(&mut self, stmt: ast::StmtAssign) {
+            if let ([Expr::Name(dst)], Some(src)) =
+                (stmt.targets.as_slice(), qualified(&stmt.value))
+            {
+                self.0.push((dst.id.to_string(), src));
+            }
+        }
+    }
+    let mut copies = Copies::default();
+    for stmt in stmts {
+        copies.visit_stmt(stmt.clone());
+    }
+    for (alias, src) in copies.0 {
+        let Some(path) = src.strip_prefix(&format!("{owner}.")) else {
+            continue;
+        };
+        let mut selected = Fields {
+            owner: &alias,
+            used: HashSet::new(),
+            calls: HashSet::new(),
+        };
+        for stmt in stmts {
+            selected.visit_stmt(stmt.clone());
+        }
+        fields.used.extend(
+            selected
+                .used
+                .into_iter()
+                .map(|field| format!("{path}.{field}")),
+        );
+        fields.calls.extend(
+            selected
+                .calls
+                .into_iter()
+                .map(|(f, p, extra)| (f, p, format!("{path}.{extra}"))),
+        );
     }
     for (callee, formal, prefix) in fields.calls {
         let (unit, key) = if let Some((index, original)) = scope.imported.get(&callee) {

@@ -65,12 +65,16 @@ impl ast::Visitor for Uses {
     }
 }
 impl Uses {
-    fn device_names(body: &[Stmt], root: bool) -> Self {
+    fn device_names(body: &[Stmt], root: bool, required: &HashSet<String>) -> Self {
         use ast::Visitor;
         let mut uses = Self::default();
         for stmt in body {
             match stmt {
-                Stmt::FunctionDef(f) if root && f.decorator_list.iter().any(decorator) => {}
+                Stmt::FunctionDef(f)
+                    if (root
+                        || required.contains(f.name.as_str())
+                        || required.contains(&format!("{}.func", f.name)))
+                        && f.decorator_list.iter().any(decorator) => {}
                 Stmt::FunctionDef(f)
                     if f.decorator_list.len() == 1
                         && warp(&f.decorator_list[0]) == Some("func") => {}
@@ -205,7 +209,7 @@ impl<'root> Imports<'root> {
             }
             root = parent;
         }
-        let mut uses = Uses::device_names(body, depth == 0);
+        let mut uses = Uses::device_names(body, depth == 0, &required);
         uses.0.extend(required);
         let mut pending = BTreeMap::<PathBuf, Bindings>::new();
         for stmt in body {
@@ -278,7 +282,7 @@ impl<'root> Imports<'root> {
             }
             visited.insert(path.clone(), None);
             let source = fs::read_to_string(&path).map_err(io_error)?;
-            if let Ok(ast) = ast::Suite::parse(&source, "<import>") {
+            if let Ok((_, ast)) = parse_module(&source, None) {
                 // An explicitly used re-export need not occur in any of the
                 // intermediate module's own device functions. Forward the
                 // requested spelling, including aliases, into that scope.
@@ -340,11 +344,67 @@ impl<'root> Imports<'root> {
             let mut foreign = Symbols::collect(&file.ast, alias, &mut integers, &HashMap::new());
             foreign.origin = Some(file.origin.clone());
             Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
+            Self::wrap_kernels(&file.ast, &file.links, &scopes, &mut foreign);
             module_attr::resolve(&file.ast, &wanted[index], &mut foreign.types, &mut integers);
             scopes.push(std::rc::Rc::new((foreign, integers)));
         }
         Self::bind(&self.roots, &scopes, table, constants);
+        Self::wrap_kernels(self.root_ast, &self.roots, &scopes, table);
         module_attr::resolve(self.root_ast, &root_names, &mut table.types, constants);
+    }
+
+    // wp.func(imported_kernel.func) exposes the original Python function
+    // with its declaring module's helpers and constants.
+    fn wrap_kernels<'a>(
+        body: &[Stmt],
+        links: &[(usize, Bindings)],
+        scopes: &[symbols::Scope<'a>],
+        table: &mut Symbols<'a>,
+    ) {
+        for stmt in body {
+            let Stmt::Assign(a) = stmt else { continue };
+            let [target] = a.targets.as_slice() else {
+                continue;
+            };
+            let Some(name) = ident(target) else { continue };
+            let Expr::Call(call) = &*a.value else {
+                continue;
+            };
+            if warp(&call.func) != Some("func") || !call.keywords.is_empty() {
+                continue;
+            }
+            let [Expr::Attribute(attr)] = call.args.as_slice() else {
+                continue;
+            };
+            if attr.attr.as_str() != "func" {
+                continue;
+            }
+            let Some(path) = qualified(&attr.value) else {
+                continue;
+            };
+            for (unit, names) in links {
+                let Some(slot) = table
+                    .dependencies
+                    .iter()
+                    .position(|dep| std::rc::Rc::ptr_eq(dep, &scopes[*unit]))
+                else {
+                    continue;
+                };
+                for (original, local) in names {
+                    let key = match original {
+                        Some(key) if path == *local => key.as_str(),
+                        None => match path.strip_prefix(&format!("{local}.")) {
+                            Some(key) => key,
+                            None => continue,
+                        },
+                        _ => continue,
+                    };
+                    if let Some(&f) = table.dependencies[slot].0.kernels.get(key) {
+                        table.wrapped.insert(name.into(), (slot, f));
+                    }
+                }
+            }
+        }
     }
 
     fn bind<'a>(

@@ -22,12 +22,14 @@ pub struct Program<'a> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reduction {
     Float,
+    Tile,
     Word,
     Signed,
 }
 impl Reduction {
     pub(super) fn accepts(self, kind: u32) -> bool {
         match self {
+            Self::Tile => kind == 0,
             Self::Float => kind <= 1,
             Self::Word => matches!(kind, super::storage::SIGNED | super::storage::UNSIGNED),
             Self::Signed => kind == super::storage::SIGNED,
@@ -245,6 +247,7 @@ impl<'a> Program<'a> {
                     use Reduction::*;
                     let slot = &mut folds[inst[2] as usize];
                     let kind = match inst[0] {
+                        op::TILE_SUM | op::TILE_MAX => Tile,
                         op::W_ATOMIC_ADD => Word,
                         op::W_ATOMIC_MAX => Signed,
                         _ => Float,

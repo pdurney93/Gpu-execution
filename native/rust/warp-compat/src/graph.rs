@@ -10,7 +10,11 @@ use pyo3::types::PyDict;
 use std::{cell::RefCell, rc::Rc};
 
 type Plan = Rc<[Op]>;
+pub(super) fn transfer(op: records::Transfer) -> PyResult<()> {
+    append(&op.target.clone(), Op::Transfer(Box::new(op)))
+}
 enum Op {
+    Transfer(Box<records::Transfer>),
     Launch(Rc<Invocation>),
     Copy(Py<Array>, Py<Array>, usize, usize, Option<usize>),
     Fill(Py<Array>, Option<Py<PyAny>>),
@@ -85,6 +89,7 @@ fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
 fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
     for op in plan {
         match op {
+            Op::Transfer(op) => op.run(py)?,
             Op::Launch(invocation) => invocation.run(py)?,
             Op::Reduction(op) => op.run(py)?,
             Op::Copy(dest, src, d, s, n) => {

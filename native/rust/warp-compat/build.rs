@@ -116,6 +116,13 @@ fn main() {
                         }
                         match finding.result {
                             Ok(t) => {
+                                if let Some((_, _, cases)) = &t.factory {
+                                    for (_, variant) in cases {
+                                        kernels
+                                            .entry(variant.binding_key())
+                                            .or_insert_with(|| variant.clone());
+                                    }
+                                }
                                 kernels.entry(t.binding_key()).or_insert(t);
                             }
                             Err(reason) => {
@@ -198,7 +205,7 @@ fn main() {
         for (src, dst, entry) in &kernel.aliases {
             aliases.push((*src, *dst, entry.is_some()));
         }
-        write!(signatures,"{id}=>Some(&binding::Signature{{cpu_blocks:[{blocks},{alt_blocks}],aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
+        write!(signatures,"{id}=>Some(&binding::Signature{{transfer:{:?},cpu_blocks:[{blocks},{alt_blocks}],aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.transfer,kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
         for (pos, name) in kernel.parameters.iter().enumerate() {
             writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
         }

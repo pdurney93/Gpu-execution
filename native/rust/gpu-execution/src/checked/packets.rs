@@ -21,7 +21,7 @@ impl Job<'_> {
                 execution_ir::SUM_WORD => f64::from_bits(acc.to_bits().wrapping_add(v.to_bits())),
                 execution_ir::SUM32 => (*acc as f32 + v as f32) as f64,
                 execution_ir::MINIMUM => acc.min(v),
-                execution_ir::MAXIMUM => acc.max(v),
+                execution_ir::MAXIMUM | execution_ir::GROUP_MAX => acc.max(v),
                 _ => *acc + v,
             };
         }
@@ -51,7 +51,7 @@ mod gpu {
             out = (old as f32 + value as f32) as f64;
         } else if mode == execution_ir::MINIMUM {
             out = old.min(value);
-        } else if mode == execution_ir::MAXIMUM {
+        } else if mode == execution_ir::MAXIMUM || mode == execution_ir::GROUP_MAX {
             out = old.max(value);
         } else {
             out = old + value;

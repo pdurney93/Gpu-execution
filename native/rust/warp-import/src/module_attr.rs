@@ -203,6 +203,11 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
             }
         }
         Expr::Call(c) if c.keywords.is_empty() => {
+            if ident(&c.func) == Some("int") && !env.contains_key("int") {
+                if let [expr] = c.args.as_slice() {
+                    return bool_of(eval(expr, env)?).map(|v| Value::Int(i32::from(v)));
+                }
+            }
             let Expr::Attribute(a) = c.func.as_ref() else {
                 return None;
             };
@@ -425,6 +430,12 @@ pub(super) fn resolve(
     for name in requested {
         if types.contains_key(name) || integers.contains_key(name) {
             continue;
+        }
+        if !name.chars().any(char::is_lowercase) {
+            if let Some(Value::Int(value)) = base.get(name) {
+                integers.insert(name.clone(), *value);
+                continue;
+            }
         }
         let mut local = base.clone();
         local.insert(parameter.to_owned(), Value::Str(name.clone()));

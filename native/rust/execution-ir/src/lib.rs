@@ -164,6 +164,9 @@ operations!(
     W_ATOMIC_ADD,
     W_ATOMIC_MAX,
     COS,
+    REQUIRE,
+    TILE_SUM,
+    TILE_MAX,
 );
 
 pub const PACKET: usize = 8;
@@ -174,12 +177,17 @@ pub const MAXIMUM: i32 = i32::MAX - 2;
 pub const SUM32: i32 = i32::MAX - 3;
 pub const SUM_WORD: i32 = i32::MAX - 4;
 pub const MAX_I64: i32 = i32::MAX - 5;
+pub const GROUP_SUM: i32 = i32::MAX - 6;
+pub const GROUP_MAX: i32 = i32::MAX - 7;
 
 pub fn packet_atomic(code: u32) -> bool {
     matches!(code, op::W_ATOMIC_ADD | op::W_ATOMIC_MAX) || floating_atomic(code)
 }
 pub fn floating_atomic(code: u32) -> bool {
-    matches!(code, op::F_ATOMIC_ADD | op::F_ATOMIC_MIN | op::F_ATOMIC_MAX)
+    matches!(
+        code,
+        op::F_ATOMIC_ADD | op::F_ATOMIC_MIN | op::F_ATOMIC_MAX | op::TILE_SUM | op::TILE_MAX
+    )
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Instruction {
@@ -234,7 +242,7 @@ pub fn verify(
         let (op, d, a, b) = (word[0], word[1], word[2], word[3]);
         let valid = match op {
             END => true,
-            TID => d < registers,
+            REQUIRE | TID => d < registers,
             LITERAL => d < registers && (a as usize) < literals,
             JUMP => (d as usize) < steps,
             PRINT_I32 => d < registers && (2..=256).contains(&b)
@@ -258,7 +266,8 @@ pub fn verify(
             }
             BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD
             | I_FETCH_INC | I_ATOMIC_CAS | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD
-            | F_ATOMIC_MIN | F_ATOMIC_MAX | I_ATOMIC_MIN | W_ATOMIC_ADD | W_ATOMIC_MAX => {
+            | F_ATOMIC_MIN | F_ATOMIC_MAX | I_ATOMIC_MIN | W_ATOMIC_ADD | W_ATOMIC_MAX
+            | TILE_SUM | TILE_MAX => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;
@@ -283,7 +292,8 @@ pub fn verify(
                             b < registers
                                 && matches!(layout.access, Access::Update | Access::AtomicI32)
                         }
-                        F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | W_ATOMIC_ADD | W_ATOMIC_MAX => {
+                        F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | W_ATOMIC_ADD
+                        | W_ATOMIC_MAX | TILE_SUM | TILE_MAX => {
                             b < registers && layout.access == Access::Update
                         }
                         _ => b < registers && layout.access == Access::AtomicI32,

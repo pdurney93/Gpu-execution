@@ -26,6 +26,7 @@ pub(crate) struct Signature {
     pub fields: &'static [Field],
     pub tile: Option<usize>,
     pub partial_tile: bool,
+    pub transfer: Option<(usize, Option<usize>, &'static str)>,
     pub fixed_tile: Option<usize>,
     pub generic: Option<usize>,
     pub single: bool,

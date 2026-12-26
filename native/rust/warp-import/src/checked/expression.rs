@@ -76,7 +76,18 @@ impl Builder {
     fn reference<'a>(&mut self, s: &mut Frame<'a>, e: &Expr) -> Result<Value<'a>> {
         if let Some(key) = qualified(e) {
             let root = key.split('.').next().ok_or("missing symbol")?;
-            if s.defined.contains(root) {
+            let guarded = s
+                .guarded
+                .get(root)
+                .filter(|_| matches!(s.locals.get(root), Some(Value::Number(_))));
+            if s.defined.contains(root) || guarded.is_some() {
+                // A short-circuited expression may skip this instruction.
+                // A read never proves initialization for later expressions.
+                if !s.defined.contains(root) {
+                    if let Some(&flag) = guarded {
+                        self.emit(Code::REQUIRE, flag, 0, 0);
+                    }
+                }
                 let mut v = s.locals.get(root).ok_or("unknown variable")?.clone();
                 for field in key.split('.').skip(1) {
                     let place = self.field_place(v, field)?;

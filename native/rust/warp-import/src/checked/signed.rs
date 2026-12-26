@@ -65,8 +65,9 @@ impl Signed {
             return out;
         }
         match op {
-            BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR | W_ATOMIC_ADD | W_ATOMIC_MAX | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | JUMP
-            | BRANCH_ZERO | END => {}
+            BOUNDS | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_OR | W_ATOMIC_ADD
+            | W_ATOMIC_MAX | F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | REQUIRE | TILE_SUM
+            | TILE_MAX | JUMP | BRANCH_ZERO | END => {}
             I_ATOMIC_CAS_IDX => out.set(d >> 8, true),
             LANE_SET => {
                 for lane in 0..(a & 255) {

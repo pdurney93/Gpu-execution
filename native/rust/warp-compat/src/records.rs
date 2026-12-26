@@ -5,6 +5,7 @@ use super::*;
 use pyo3::types::{PyDict, PyList};
 
 pub(super) struct Columns {
+    value: Option<Py<PyAny>>,
     class: Py<PyAny>,
     fields: HashMap<String, Py<Array>>,
 }
@@ -18,6 +19,7 @@ impl Array {
         let py = class.py();
         let name = class.getattr("__name__")?.extract::<String>()?;
         let mut columns = Columns {
+            value: None,
             class: class.clone().unbind(),
             fields: HashMap::new(),
         };
@@ -104,5 +106,102 @@ impl Array {
             return Ok(Some(columns.class.bind(py).clone()));
         }
         Ok(None)
+    }
+}
+
+// A one-element record containing device arrays is a descriptor, never
+// shader-visible Python memory. Snapshot scalar fields at capture, retain
+// array identities, and resolve reads at replay (after earlier writers).
+pub(super) struct Transfer {
+    kernel: Kernel,
+    pub target: String,
+    block: Option<usize>,
+    dims: Vec<usize>,
+    args: Vec<Py<PyAny>>,
+    handle: Py<Array>,
+    slot: usize,
+    source: Option<usize>,
+}
+impl Transfer {
+    pub fn new(
+        kernel: &Kernel,
+        (slot, source, class): (usize, Option<usize>, &str),
+        dims: Vec<usize>,
+        mut args: Vec<Bound<'_, PyAny>>,
+        device: Option<&Bound<'_, PyAny>>,
+        block: Option<usize>,
+    ) -> PyResult<Self> {
+        let arg = args
+            .get(slot)
+            .ok_or_else(|| value_error("missing record handle"))?;
+        let py = arg.py();
+        let handle = arg.extract::<Py<Array>>()?;
+        let a = handle.bind(py).try_borrow()?;
+        if a.dims != [1]
+            || a.dtype_name != format!("[{class}]")
+            || device.is_some() && device_name(device)? != a.target
+        {
+            return Err(value_error("record handle type, length or device mismatch"));
+        }
+        let target = a.target.clone();
+        if let Some(src) = source {
+            let record = args
+                .get(src)
+                .ok_or_else(|| value_error("missing descriptor"))?;
+            if !a
+                .record_dtype(py)?
+                .is_some_and(|c| record.get_type().is(&c))
+            {
+                return Err(value_error("record handle source type mismatch"));
+            }
+            args[src] = py.import("copy")?.call_method1("copy", (record,))?;
+            args.remove(slot);
+        }
+        drop(a);
+        Ok(Self {
+            kernel: kernel.clone(),
+            target,
+            block,
+            dims,
+            args: args.into_iter().map(Bound::unbind).collect(),
+            handle,
+            slot,
+            source,
+        })
+    }
+    pub fn run(&self, py: Python<'_>) -> PyResult<()> {
+        let a = self.handle.bind(py).try_borrow()?;
+        let mut args: Vec<_> = self.args.iter().map(|x| x.bind(py).clone()).collect();
+        if self.source.is_none() {
+            let data = a.data()?;
+            let Storage::Records(columns) = &*data else {
+                return Err(value_error("expected record handle"));
+            };
+            args[self.slot] = columns
+                .value
+                .as_ref()
+                .ok_or_else(|| value_error("uninitialized record handle"))?
+                .bind(py)
+                .clone();
+        }
+        let device = self.target.as_str().into_pyobject(py)?;
+        let (contract, call) = binding::Contract::new(
+            &self.kernel,
+            Some(device.as_any()),
+            self.block,
+            &self.dims,
+            &args,
+        )?;
+        contract.run(&self.dims, &call.flat, &call.plan)?;
+        if let Some(src) = self.source {
+            if !self.dims.contains(&0) {
+                let mut data = a.storage.try_borrow_mut().map_err(alias_error)?;
+                let Storage::Records(columns) = &mut *data else {
+                    return Err(value_error("expected record handle"));
+                };
+                columns.value = Some(self.args[src].clone_ref(py));
+            }
+        }
+        Ok(())
     }
 }

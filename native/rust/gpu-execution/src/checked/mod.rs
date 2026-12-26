@@ -319,7 +319,7 @@ fn attempt(
     }
     // One-based worker IDs share the tag array with reduction kinds.
     // A window bounds register offsets, but owners span the entire launch.
-    if n >= execution_ir::MAX_I64 as usize {
+    if n >= execution_ir::GROUP_MAX as usize {
         return Err("checked launch exceeds the ownership tag range".into());
     }
     let plan = program.verify(bindings)?;
@@ -723,6 +723,7 @@ fn failed(status: i32) -> String {
         5 => "incompatible concurrent updates of a checked reduction",
         6 => "invalid integer conversion or arithmetic",
         7 => "unsupported checked operation",
+        10 => "conditional local used before assignment",
         9 => "checked diagnostic journal full",
         8 => "invalid, stale or incompatible spatial resource or cursor",
         _ => "invalid checked program status",

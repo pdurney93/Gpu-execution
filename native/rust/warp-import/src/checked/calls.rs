@@ -58,13 +58,23 @@ impl Builder {
         if self.depth >= 16 {
             return Err("recursive or excessive checked call depth".into());
         }
-        let (module, integers, id) = if let Some((i, key)) = s.module.imported.get(name) {
+        let wrapped = s.module.wrapped.get(name).copied();
+        let (module, integers, id) = if let Some((slot, _)) = wrapped {
+            let (m, constants) = s.module.dependencies[slot].as_ref();
+            (m, constants.clone(), name)
+        } else if let Some((i, key)) = s.module.imported.get(name) {
             let (m, constants) = s.module.dependencies[*i].as_ref();
             (m, constants.clone(), key.as_str())
         } else {
             (s.module, s.integers.clone(), name)
         };
-        let candidates = module.helpers.get(id).ok_or("unresolved helper")?;
+        let one;
+        let candidates: &[_] = if let Some((_, f)) = wrapped {
+            one = [f];
+            &one
+        } else {
+            module.helpers.get(id).ok_or("unresolved helper")?
+        };
         let mut inputs = vec![];
         for arg in &call.args {
             inputs.push(self.expr(s, arg)?);
@@ -75,6 +85,7 @@ impl Builder {
         let mut found = None;
         'candidates: for &f in candidates {
             if !matches!(f.decorator_list.as_slice(),[x] if warp(x)==Some("func"))
+                && wrapped.is_none()
                 && intrinsics::declaration(f).is_none()
             {
                 continue;
@@ -363,7 +374,7 @@ impl Builder {
         if s.defined.contains(root) || s.effects.rebinds(root) {
             return Err(format!("shadowed callee {name}"));
         }
-        if s.module.has_helper(&name) {
+        if s.module.has_helper(&name) || s.module.wrapped.contains_key(&name) {
             return self.helper(s, &name, c);
         }
         if warp(&c.func) == Some("identity") {
@@ -442,6 +453,13 @@ impl Builder {
                 return Err("checked wp.cast requires two 64-bit scalar types".into());
             }
             return Ok(Value::Number(self.unary(Code::MOV, v, ty)));
+        }
+        if op == "eig3" || op == "transpose" {
+            let [matrix] = c.args.as_slice() else {
+                return Err("expected one matrix".into());
+            };
+            let matrix = self.expr(s, matrix)?.number()?;
+            return self.matrix(op, matrix);
         }
         if op == "lower_bound" {
             let [array, target] = c.args.as_slice() else {
@@ -1024,6 +1042,9 @@ impl Builder {
                 return Err("checked tile_store expects an array and tile".into());
             };
             let array = self.expr(s, array)?.array()?;
+            if self.group.as_ref().is_some_and(|g| g.call == Some(c.range)) && self.depth == 0 {
+                return self.reduce(s, c, array, tile);
+            }
             let Value::Tile(tile) = self.expr(s, tile)? else {
                 return Err("checked tile_store expects a tile".into());
             };
