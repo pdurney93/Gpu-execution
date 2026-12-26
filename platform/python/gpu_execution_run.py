@@ -7,11 +7,12 @@ import json
 import os
 from pathlib import Path
 import runpy
-import shutil
 import subprocess
 import sys
 import tokenize
 import time
+
+from gpu_execution.toolchain import importer as resolve_importer
 
 
 def local(root, name):
@@ -21,7 +22,7 @@ def local(root, name):
     return path
 
 
-def modules(root, entry, search):
+def modules(root, entry, search, precisions):
     """Follow ordinary imports, including package initializers, without executing them."""
     pending = [entry]
     seen = set()
@@ -50,6 +51,7 @@ def modules(root, entry, search):
         seen.add(file)
         with tokenize.open(file) as source:
             tree = ast.parse(source.read(), filename=str(file))
+        precisions.update(module_precisions(tree))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -66,24 +68,15 @@ def modules(root, entry, search):
     return sorted(seen)
 
 
-def default_precision(files):
-    # Prefer a single unambiguous module alias. Dynamic aliases are resolved
-    # again by the bridge at registration, using its dual-precision build.
-    observed = set()
-    for file in files:
-        with tokenize.open(file) as source:
-            text = source.read()
-        if "WP_FLOAT" not in text:
+def module_precisions(tree):
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
             continue
-        for node in ast.parse(text, filename=str(file)).body:
-            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-                continue
-            name, value = node.targets[0], node.value
-            if (isinstance(name, ast.Name) and name.id == "WP_FLOAT"
-                    and isinstance(value, ast.Attribute) and value.attr in ("float32", "float64")
-                    and isinstance(value.value, ast.Name) and value.value.id in ("wp", "warp")):
-                observed.add(value.attr)
-    return "f32" if observed == {"float32"} else "f64"
+        name, value = node.targets[0], node.value
+        if (isinstance(name, ast.Name) and name.id == "WP_FLOAT"
+                and isinstance(value, ast.Attribute) and value.attr in ("float32", "float64")
+                and isinstance(value.value, ast.Name) and value.value.id in ("wp", "warp")):
+            yield value.attr
 
 
 def configure(args, root, entry, search):
@@ -96,10 +89,19 @@ def configure(args, root, entry, search):
             if not isinstance(items, list) or not items or not all(isinstance(x, str) and x for x in items):
                 raise ValueError(f"manifest requires a nonempty {key} list of strings")
             target.extend(items)
-    if any(not name.isidentifier() for name in args.kernel):
+    if any(not part.isidentifier() for name in args.kernel for part in name.split(".")):
         raise ValueError("expected individual kernel names")
-    files = (sorted({local(root, name) for name in args.source}) if args.source
-             else modules(root, entry, search))
+    precisions = set()
+    if args.source:
+        files = sorted({local(root, name) for name in args.source})
+        if not args.precision:
+            for file in files:
+                with tokenize.open(file) as source:
+                    text = source.read()
+                if "WP_FLOAT" in text:
+                    precisions.update(module_precisions(ast.parse(text, filename=str(file))))
+    else:
+        files = modules(root, entry, search, precisions)
     packages = set()
     for file in files:
         parent = file.parent
@@ -109,7 +111,7 @@ def configure(args, root, entry, search):
                 break
             parent = parent.parent
 
-    args.precision = args.precision or default_precision(files)
+    args.precision = args.precision or ("f32" if precisions == {"float32"} else "f64")
     env = os.environ
     env.pop("WARP_ONLY_KERNELS", None)
     env.pop("WARP_IMPORT_ROOTS", None)
@@ -123,10 +125,8 @@ def configure(args, root, entry, search):
         env["GPU_EXECUTION_GPU_ONLY"] = "1"
     if env.get("GPU_EXECUTION_GPU_ONLY") == "1" and args.device in ("cpu", "vulkan-software"):
         raise ValueError("GPU-only mode requires physical hardware")
-    importer = shutil.which(env.get("GPU_EXECUTION_IMPORTER", "warp-import"))
-    if not importer:
-        raise ValueError("build warp-import or set GPU_EXECUTION_IMPORTER")
-    env["GPU_EXECUTION_IMPORTER"] = str(Path(importer).resolve())
+    importer = resolve_importer()
+    env["GPU_EXECUTION_IMPORTER"] = str(importer)
     plan = json.loads(subprocess.check_output([importer, "plan", *files]))
     required = set(args.kernel)
     kernels = [k for k in plan["kernels"] if not required or k["kernel"] in required]
@@ -151,7 +151,7 @@ def configure(args, root, entry, search):
         env["WARP_ONLY_KERNELS"] = ",".join(sorted(required))
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(prog="gpu-execution run", description=__doc__)
     parser.add_argument("repo", type=Path)
     parser.add_argument("--entry", required=True, help="Python script relative to REPO")
@@ -164,7 +164,8 @@ def main():
     parser.add_argument("--source", action="append", default=[], help="replace import discovery with source files")
     parser.add_argument("--stats", type=Path, help="write device counters and entry runtime to a new file")
     parser.add_argument("--trace", type=Path, help="write synchronized per-kernel timing JSON to a new file")
-    argv = sys.argv[1:]
+    if argv is None:
+        argv = sys.argv[1:]
     split = argv.index("--") if "--" in argv else len(argv)
     args = parser.parse_args(argv[:split])
     try:
@@ -172,7 +173,7 @@ def main():
         entry = local(root, args.entry)
         search = list(dict.fromkeys([entry.parent, root, root / "src"]))
         configure(args, root, entry, search)
-    except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
+    except (ImportError, OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
     if args.preflight:
         return

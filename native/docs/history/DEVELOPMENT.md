@@ -565,7 +565,7 @@ matched exactly on Rust CPU. Maximum absolute difference on lavapipe
 was 8.88e-16, largest RMS 1.57e-16 and largest defined relative L2
 1.83e-16. The sequence includes readbacks for validation.
 
-The [resident benchmark](native/docs/benchmark.md) measures a separate
+The [resident benchmark](../../../native/docs/benchmark.md) measures a separate
 workload with a checked row permutation, masked squared norm and
 reusable reduction buffers. Debug smoke tests on 1,031 elements passed
 in all three precision modes on CPU and lavapipe.
@@ -634,12 +634,12 @@ At `4959a93`, all 687 package files parsed. CPU builds included
 285 DarcyWarp, 180 RichardsWarp, 226 FloodWarp and 17 SHANZ kernels
 (708/1,388 total). These are compiled counts. Actual dispatch and
 validation require matching run evidence. See the
-[compatibility guide](native/docs/warp_compatibility.md) for commands.
+[compatibility guide](../../../native/docs/warp_compatibility.md) for commands.
 
 The release benchmark of `d1584a2` confirmed one cold map readback on
 Mesa at both problem sizes. At 10,000,001 rows this halves initial map
 traffic from 80,000,008 to 40,000,004 bytes. Timings and memory counters
-are in the [benchmark guide](native/docs/benchmark.md).
+are in the [benchmark guide](../../../native/docs/benchmark.md).
 
 ## Specialization, budget rows and compensated sums
 

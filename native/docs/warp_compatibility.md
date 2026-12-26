@@ -4,7 +4,7 @@ The compiler reads Python source as data. It generates a Rust kernel and
 typed buffer layout for both the serial CPU launcher and CubeCL's Vulkan
 backend. The Python bridge handles construction and launch. Numerical
 kernels, reductions, memory operations and replay are Rust code.
-The [development log](../../DEVELOPMENT.md) gives reference revisions,
+The [development log](history/DEVELOPMENT.md) gives reference revisions,
 measured errors, unsupported cases and the baseline.
 
 ## Choose an execution path
@@ -355,7 +355,7 @@ DW_TEST_DEVICE=vulkan-software cargo test --locked --workspace \
 ```
 
 The optional application checks load local source trees. Use the revisions
-from [DEVELOPMENT.md](../../DEVELOPMENT.md). Do not copy private sources
+from [DEVELOPMENT.md](history/DEVELOPMENT.md). Do not copy private sources
 or generated crates into this repository. Provide absolute paths to two
 interpreters. The reference interpreter needs NVIDIA Warp and the model's
 dependencies. The test interpreter needs NumPy and the model's dependencies.

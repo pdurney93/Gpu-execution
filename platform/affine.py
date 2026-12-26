@@ -14,7 +14,7 @@ def affine(x: wp.array(dtype=wp.float32), y: wp.array(dtype=wp.float32)):
 
 def main(device):
     if "Rust" not in getattr(wp, "__implementation__", ""):
-        raise RuntimeError("Select the Rust extension directory with PYTHONPATH")
+        raise RuntimeError("Use an isolated environment with gpu-execution-warp installed")
     wp.init()
     x = wp.array(np.arange(4, dtype=np.float32), dtype=wp.float32, device=device)
     y = wp.zeros(len(x), dtype=wp.float32, device=device)

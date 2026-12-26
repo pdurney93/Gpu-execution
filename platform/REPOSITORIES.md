@@ -2,24 +2,21 @@
 
 Use a dedicated Python 3.10+ environment with the model's dependencies. Install
 the bridge in that environment and NVIDIA Warp in a separate reference
-environment. Build both tools from the same checkout. The runner reads Python
+environment. The runner reads Python
 source and uses an installed Vulkan driver. Running the entry point executes
 the repository's Python code with your permissions.
 
 ```sh
-cargo build --locked -p warp-import
-cargo build --locked -p gpu-execution --features vulkan --bin gpu-execution
-python -m pip install ./platform/python
-export GPU_EXECUTION_PYTHON="$(command -v python)"
-target/debug/gpu-execution devices
-target/debug/gpu-execution run . --entry platform/affine.py --preflight
-target/debug/gpu-execution run . --entry platform/affine.py --device vulkan-software --trace affine.json
-target/debug/gpu-execution run ../model --entry examples/run.py --device vulkan:0 --gpu-only --stats counters.json -- --steps 5
+python -m pip install .
+gpu-execution devices
+gpu-execution run . --entry platform/affine.py --preflight
+gpu-execution run . --entry platform/affine.py --device vulkan-software --trace affine.json
+gpu-execution run ../model --entry examples/run.py --device vulkan:0 --gpu-only --stats counters.json -- --steps 5
 ```
 
-The Rust command forwards arguments to the installed `gpu_execution_run`
-module in isolated Python mode. It uses the adjacent `warp-import` executable
-unless `GPU_EXECUTION_IMPORTER` is set. Use `--` before arguments for the
+The installed runner builds the importer from bundled sources. Set
+`GPU_EXECUTION_IMPORTER` to use a prebuilt native executable.
+Use `--` before arguments for the
 application. The runner changes to the repository root before starting the
 entry point. Output paths for runner options are relative to the original
 working directory and must be new files.
@@ -42,7 +39,7 @@ check before building or loading the cached extension. To get the underlying
 JSON for a set of files or a package, use e.g.
 
 ```sh
-WARP_FLOAT=f64 WARP_CHECKED=1 WARP_ORDERED=0 target/debug/warp-import plan platform/affine.py
+WARP_FLOAT=f64 WARP_CHECKED=1 WARP_ORDERED=0 warp-import plan platform/affine.py
 ```
 
 Python imports can bring in unrelated solvers. The default plan conservatively
@@ -91,12 +88,13 @@ The first contribution replaces the old destination. A final partial group
 uses the launched lanes. Pass the matching `block_dim`. The reduction
 order can change the low bits of sums.
 
-Two restricted native synchronization patterns use one checked worker per
-logical group. A single 32-lane warp can have a barrier at the end of each
-iteration of a uniform loop. A complete block can collect 32-bit ballots
-in shared rows and let its leader combine them with bit operations.
-The worker executes the lanes in sequence. This preserves phase ordering
-and can cost throughput. Arbitrary CUDA text is never compiled.
+A single 32-lane warp can have a barrier at the end of each iteration of a
+uniform loop. Each phase executes in lane order and can skip inactive lanes
+at the end of contiguous ranges. A complete block can collect 32-bit ballots
+in shared rows. If the leader stores an OR-distributive mask, lanes reduce
+their votes into a temporary buffer before publishing the result. Other
+recognized ballot expressions execute in block order. The importer accepts
+only specific native patterns.
 
 The Python bridge recognizes direct one-parameter factories returning a
 nested kernel. Literal integer and boolean calls and tuple-driven dictionary

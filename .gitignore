@@ -8,3 +8,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+/build/
+/dist/
+/docs/_build/
+/.venv*/
+*.egg-info/

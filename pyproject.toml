@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gpu-execution-warp"
+version = "0.2.0"
+description = "Run supported NVIDIA Warp kernels on Vulkan or CPU with a Rust execution engine"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.23"]
+license = "AGPL-3.0-only"
+license-files = ["native/LICENSE", "LICENSE", "native/THIRD_PARTY_NOTICES.md", "native/third_party_licenses/*.txt"]
+readme = "platform/python/README.md"
+
+[project.urls]
+Repository = "https://github.com/pdurney93/Gpu-execution/tree/standalone-gpu-platform"
+Issues = "https://github.com/pdurney93/Gpu-execution/issues"
+
+[project.scripts]
+gpu-execution = "gpu_execution.cli:main"
+warp-import = "gpu_execution.cli:import_main"
+
+[tool.setuptools]
+package-dir = {"" = "platform/python"}
+packages = ["gpu_execution"]
+py-modules = ["warp", "gpu_execution_run"]
+include-package-data = false

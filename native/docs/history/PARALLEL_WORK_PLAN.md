@@ -1,6 +1,6 @@
 # Two parallel projects for GPU execution
 
-22 December 2026 · Planning baseline [a87eeebf](https://github.com/pdurney93/Gpu-execution/commit/a87eeebf347da7bd5fd3e532816d4ec2b5d877a8) · [Audit and reproducible checks](native/docs/audits/2026-12-22/README.md)
+22 December 2026 · Planning baseline [a87eeebf](https://github.com/pdurney93/Gpu-execution/commit/a87eeebf347da7bd5fd3e532816d4ec2b5d877a8) · [Audit and reproducible checks](../../../native/docs/audits/2026-12-22/README.md)
 
 ## Decisions
 
@@ -75,7 +75,7 @@ Correct the standalone demonstrations' sloping hydrostatic drift, contact switch
 
 ## Evidence and integration
 
-- Run the [audit probes](native/docs/audits/2026-12-22/checks/README.md) on every relevant change. Convert printed mismatches into assertions with a failing exit code. Maintain separate results for discovery, translation, CPU compilation, Vulkan type checking, shader creation, dispatch, numerical agreement, execution mode and application completion. Always compare fields even when a performance requirement fails.
+- Run the [audit probes](../../../native/docs/audits/2026-12-22/checks/README.md) on every relevant change. Convert printed mismatches into assertions with a failing exit code. Maintain separate results for discovery, translation, CPU compilation, Vulkan type checking, shader creation, dispatch, numerical agreement, execution mode and application completion. Always compare fields even when a performance requirement fails.
 - Publish denominators by source definition and additional specialised variants. Record unsupported input, skipped tests, checked interpreter use, single-worker execution and host fallbacks. Retain cold failures and warm retries. Verify tuning choices actually reached each launch.
 - Test Rust CPU and software Vulkan continuously. Record physical NVIDIA, AMD and Intel results only on identified hardware. Check FP64, atomics, limits and buffer sizes before launch. Pair a traced validation run with an untraced timing run and verify the same accepted trajectory. Preserve device-resident state, batch reductions and remove unnecessary readbacks before tuning workgroup sizes.
 - Separate translation, compilation, construction, upload, cold solve, warm solve, output and end-to-end time. Count synchronisations, transfers, dispatches and peak memory. Compare the same algorithm at the same accuracy. Start with the audited 100,000-cell PCG control, which recorded 3,747 synchronisations across 749 iterations on software Vulkan.
@@ -99,7 +99,7 @@ These are project-reported capabilities. No independent benchmark against these 
 1. For each imported component record the upstream repository, revision, file, copyright, SPDX identifier, modifications and destination. Check file-level terms and the [third-party licences](https://github.com/NVIDIA/warp/tree/main/licenses) before inclusion.
 2. When distributing Apache-covered material, supply the licence, retain relevant notices, mark changed files prominently and carry forward applicable NOTICE attributions. The patent grant is limited to covered contributor claims and has a litigation termination condition. Use an independent product name and avoid implying NVIDIA endorsement.
 3. Warp's [distribution notes](https://github.com/NVIDIA/warp/blob/main/README.md#license) identify separate terms for libmathdx, libdevice and bundled CUDA tooling. Keep these and prebuilt Warp binaries outside the standalone distribution unless separately reviewed. Install the reference package independently for differential testing.
-4. The [existing Rust workspace](Cargo.toml) declares AGPL-3.0-only, with [third-party notices](native/THIRD_PARTY_NOTICES.md). The root Apache licence and Warp's terms do not relicense those files. Preserve existing licensing on both branches. Before offering a permissively licensed standalone platform, establish rights for every retained component, obtain any required permissions or replace affected code independently. Branch separation alone changes no rights.
+4. The [existing Rust workspace](../../../Cargo.toml) declares AGPL-3.0-only, with [third-party notices](../../../native/THIRD_PARTY_NOTICES.md). The root Apache licence and Warp's terms do not relicense those files. Preserve existing licensing on both branches. Before offering a permissively licensed standalone platform, establish rights for every retained component, obtain any required permissions or replace affected code independently. Branch separation alone changes no rights.
 
 ## Next working sessions
 

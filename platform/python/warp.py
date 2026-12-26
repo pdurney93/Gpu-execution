@@ -5,12 +5,15 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
 import sysconfig
 import tempfile
+
+from gpu_execution.toolchain import (
+    cache_root, compiler_environment, importer as resolve_importer, private_directory,
+)
 
 
 def _roots():
@@ -78,14 +81,6 @@ def _key(importer, paths, options):
     return key, inputs["has_kernels"]
 
 
-def _private_directory(path):
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode):
-        raise ImportError(f"Expected a cache directory, refusing links at {path}")
-    if os.name == "posix" and (info.st_uid != os.getuid() or info.st_mode & 0o022):
-        raise ImportError(f"Use a private, user-owned GPU_EXECUTION_CACHE directory instead of {path}")
-
-
 def _compile():
     mode = os.environ.get("GPU_EXECUTION_GPU_ONLY", "0")
     if mode not in ("0", "1"):
@@ -105,10 +100,7 @@ def _compile():
         options = ["vulkan"]
     else:
         raise ImportError(f"Unsupported GPU_EXECUTION_DEVICE {device!r}, expected cpu, cuda, cuda:0, rocm, vulkan:N, arc or vulkan-software")
-    binary = shutil.which(os.environ.get("GPU_EXECUTION_IMPORTER", "warp-import"))
-    if not binary:
-        raise ImportError("Build warp-import and set GPU_EXECUTION_IMPORTER to its executable")
-    importer = Path(binary).resolve(strict=True)
+    importer = resolve_importer()
     paths = _roots()
     profile = os.environ.get("GPU_EXECUTION_PROFILE", "debug")
     if profile == "release":
@@ -116,10 +108,7 @@ def _compile():
     elif profile != "debug":
         raise ImportError("GPU_EXECUTION_PROFILE must be debug or release")
 
-    base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    cache = Path(os.environ.get("GPU_EXECUTION_CACHE", base / "gpu-execution-warp"))
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _private_directory(cache)
+    cache = cache_root()
     key, has_kernels = _key(importer, paths, options)
     entry = cache / key
     library = "warp.pyd" if os.name == "nt" else "warp.so"
@@ -132,7 +121,8 @@ def _compile():
                     command.extend(["--also", path])
             else:
                 command = [importer, "host", output, *options]
-            env = dict(os.environ, GPU_EXECUTION_BUILD_KEY=key)
+            env = compiler_environment(importer)
+            env["GPU_EXECUTION_BUILD_KEY"] = key
             subprocess.run(command, check=True, env=env, stdout=sys.stderr)
             if _key(importer, paths, options) != (key, has_kernels):
                 raise ImportError("Compiler inputs changed during the build. Retry with stable sources")
@@ -143,7 +133,7 @@ def _compile():
                 # Another process may have atomically published the same key.
                 if not entry.is_dir():
                     raise
-    _private_directory(entry)
+    private_directory(entry)
     artifact = entry / library
     if not stat.S_ISREG(artifact.lstat().st_mode) or _digest(artifact) != (entry / "sha256").read_text(encoding="ascii"):
         raise ImportError(f"Corrupt cached extension. Remove {entry} and retry")

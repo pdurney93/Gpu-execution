@@ -11,13 +11,12 @@ revision=$(git -C "$root" rev-parse --verify HEAD)
 mkdir -- "$1"
 cd -- "$1"
 git -C "$root" archive "$revision" -- \
-    Cargo.toml Cargo.lock LICENSE native/LICENSE native/THIRD_PARTY_NOTICES.md \
+    Cargo.toml Cargo.lock pyproject.toml setup.py MANIFEST.in README.md docs LICENSE native/LICENSE native/THIRD_PARTY_NOTICES.md \
     native/third_party_licenses platform ':(exclude)platform/export.sh' \
     native/rust/{execution-ir,gpu-execution,gpu-execution-macros,warp-compat,warp-import} \
     ':(exclude)native/rust/warp-import/tests/common' \
     ':(exclude)native/rust/warp-import/tests/'{coupled,fgmres,flood,flow,history,newton,packed,production,projects,transport}.rs |
     tar -xf -
-cp platform/README.md README.md
 printf '%s\n' "$revision" > SOURCE_REVISION
 
 # Keep the workspace metadata and release settings identical. Cargo prunes

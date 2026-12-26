@@ -11,7 +11,7 @@ nor GPU drivers. Cargo downloads dependencies on first use.
 ```sh
 cargo run --locked -p gpu-execution --example affine -- cpu
 cargo run --locked -p gpu-execution --features warp --example imported -- cpu
-cargo test --locked --workspace --features warp,views
+cargo test --locked --features warp,views
 ```
 
 The first example checks all four outputs against `[1, 4, 7, 10]`.
@@ -52,21 +52,15 @@ cargo run --locked -p gpu-execution --features vulkan --example affine -- vulkan
 
 [Run an existing repository, preflight kernels and collect traces](REPOSITORIES.md)
 
-For automatic compilation and persistent caching, use the optional
-Python loader described in `platform/python/README.md` from the workspace root.
+Install the [Python package](python/README.md) from the workspace root.
+It bundles the five engine crates and builds in a user cache.
 
 ```sh
-cargo build --locked -p warp-import
-export GPU_EXECUTION_IMPORTER="$PWD/target/debug/warp-import"
 python3 -m venv .venv-gpu
 . .venv-gpu/bin/activate
-python -m pip install ./platform/python
-python platform/affine.py cpu
+python -m pip install .
+gpu-execution run . --entry platform/affine.py --device cpu
 ```
-
-Set `GPU_EXECUTION_DEVICE` before import to choose a Vulkan backend.
-For multi-file projects set `GPU_EXECUTION_SOURCES` to your kernels directory.
-Keep the Rust workspace available.
 
 ### Build the extension explicitly
 
