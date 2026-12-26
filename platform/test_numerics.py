@@ -117,13 +117,25 @@ def check():
     wp.launch(fixed, dim=1, inputs=[out], device=device)
     np.testing.assert_array_equal(out.numpy(), [0])
 
-    # Exercise tiny packets, direct groups and multiple segmented passes.
-    for count in (1, 20, 300):
-        out = upload([16777216], np.float32)
-        args = [upload([0] * count), upload([0] * count), upload([1] * count, np.float64),
-                upload([1]), upload([0]), upload([1], np.float32), out]
+    # Two updates per lane. Exercise tiny, direct, scalar and grouped packets.
+    # At 2**24 adding one rounds away in FP32, but must survive in FP64.
+    cases = [
+        (1, np.float32, [16777216], [16777216]),
+        (20, np.float32, [16777216], [16777216]),
+        (300, np.float32, [16777216], [16777216]),
+        (300, np.float64, [16777216], [16777816]),
+        (300, np.float32, [16777216, 1], [16777216, 301]),
+        (16384, np.float32, [1], [32769]),
+        (16385, np.float32, [1], [32771]),
+    ]
+    for count, dtype, initial, expected in cases:
+        cells = len(initial)
+        index = np.arange(count) % cells
+        out = upload(initial, dtype)
+        args = [upload(index), upload(index), upload([1] * count, np.float64),
+                upload([1] * cells), upload([0] * cells), upload([1] * cells, dtype), out]
         wp.launch(add_vertical_link_residual, dim=count, inputs=args, device=device)
-        np.testing.assert_array_equal(out.numpy(), [16777216])
+        np.testing.assert_array_equal(out.numpy(), expected)
 
     parent, out = upload([7, 8, 0]), upload([0, 0, 0])
     wp.launch(prior_value, dim=3, inputs=[parent, upload([1, 0, 2]), out], device=device)
@@ -136,7 +148,7 @@ def check():
     np.testing.assert_array_equal(out.numpy(), [0.9125972035944532, 0.8157512234965083, 0.15940421119544657])
     rows = wp.stop_kernel_trace()
     paths = {row["name"]: row["execution_path"] for row in rows}
-    assert sum(row["launches"] for row in rows) == 8 and all(row["completed"] for row in rows)
+    assert sum(row["launches"] for row in rows) == 5 + len(cases) and all(row["completed"] for row in rows)
     if device == "cpu":
         assert paths["prior_value"] == "compiled_cpu_sparse", paths
     else:

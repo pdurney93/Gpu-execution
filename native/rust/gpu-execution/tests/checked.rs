@@ -973,6 +973,35 @@ fn f32_atomic_sum(d: &Device) -> Result<()> {
         &mut [Binding::Update(&mut sum, 1, 1)],
     )?;
     assert_eq!(sum.read()?, [8.0]);
+
+    // A sparse packet still has just one destination. Skip empty lanes and
+    // round the first addition before cancellation. No grouping readbacks.
+    let mut values = vec![0.0f32; 300];
+    values[1] = 1.0;
+    values[135] = -16_777_216.0;
+    values[299] = 2.0;
+    let input = d.upload(&values)?;
+    sum.fill(16_777_216.0)?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [BRANCH_ZERO, 5, 1, 0],
+        [LITERAL, 2, 0, 0],
+        [F_ATOMIC_ADD, 1, 1, 2],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    let before = d.stats();
+    execute(
+        d,
+        values.len(),
+        3,
+        &code,
+        &[0.0],
+        &mut [Binding::Input(&input, 1, 1), Binding::Update(&mut sum, 1, 1)],
+    )?;
+    assert!(d.stats().d2h_count - before.d2h_count <= 1);
+    assert_eq!(sum.read()?, [2.0]);
     Ok(())
 }
 

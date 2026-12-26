@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Portable floating-point reductions on a device without float atomics.
 //! Workers record bounded packets. A second dispatch owns each destination
-//! exclusively. Large packets use the stable scatter index and a 32-way
-//! segmented tree, so a hot destination does not serialize the launch.
+//! exclusively. Large packets normally use a stable scatter index and a
+//! segmented tree. FP32 sums round each update in lane and slot order.
 use super::Job;
 impl Job<'_> {
     pub(super) fn flush_lane(&mut self, lane: usize) {
@@ -57,6 +57,23 @@ mod gpu {
         let slot = i % width;
         regs[base + lane + (slot * 2usize + 2usize) * n]
     }
+    // The checked interpreter has validated every destination. With just one
+    // staged cell, a stable group would contain exactly the occupied slots
+    // below. The general FP32 fold already replays them on a single lane.
+    #[cube(launch)]
+    fn scalar_sum32(regs: &[f64], staged: &mut [f64], base: u32, n: u32) {
+        let mut total = staged[0usize] as f32;
+        for lane in 0usize..n as usize {
+            let start = base as usize + lane;
+            let slots = regs[start] as usize;
+            for slot in 0usize..slots {
+                let value = regs[start + (2usize + 2usize * slot) * n as usize];
+                total += value as f32;
+            }
+        }
+        staged[0usize] = total as f64;
+    }
+
     // Bound the quadratic key search to two 128-lane workgroups.
     // Only the first claimant for each key touches its staged cell.
     // Avoid building a sorted inverse map or reading its counts on host.
@@ -222,6 +239,29 @@ mod gpu {
                     base,
                     n,
                     width,
+                );
+                d.submitted();
+                return Ok(());
+            }
+            // Bound the serial scan even for sparse packets. Check the live
+            // headers after alias resolution, since the same verified program
+            // can be launched with either FP32 or FP64 storage.
+            if self.staged_len == 1
+                && size <= 32_768
+                && self.code.as_chunks::<{ execution_ir::WORDS }>().0.iter().all(|inst| {
+                    !execution_ir::floating_atomic(inst[0])
+                        || (inst[0] == execution_ir::op::F_ATOMIC_ADD
+                            && self.table[inst[2] as usize * execution_ir::HEADER + 7] == 1)
+                })
+            {
+                scalar_sum32::launch(
+                    &gpu.client,
+                    count(1),
+                    CubeDim::new_1d(1),
+                    self.registers.arg(),
+                    self.staged.arg(),
+                    base,
+                    n,
                 );
                 d.submitted();
                 return Ok(());
