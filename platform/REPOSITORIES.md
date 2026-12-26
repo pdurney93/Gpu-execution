@@ -62,6 +62,13 @@ following manifest selects the affine kernel for the example above.
 
 ## Evidence and performance
 
+For startup measurements, time `warp-import plan` (preflight translation)
+and `warp-import inputs` (extension dependency discovery) separately, with
+the same file list, import roots and precision. Both commands process up to
+four modules concurrently and report results in source order. The development
+profile optimizes the Python parser, which adds some initial build time.
+The loader still resolves and hashes dependencies on each new process.
+
 Use `--gpu-only` to require physical execution and at least one completed
 launch on the selected device. The bridge rejects explicit CPU requests in
 this mode. An application that checks `is_cuda` may still choose a different

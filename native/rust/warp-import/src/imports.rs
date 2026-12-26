@@ -87,10 +87,10 @@ impl Uses {
 }
 
 #[derive(Default)]
-pub(super) struct Imports {
+pub(super) struct Imports<'root> {
     files: Vec<File>,
     roots: Vec<(usize, Bindings)>,
-    root_ast: Vec<Stmt>,
+    root_ast: &'root [Stmt],
     pub dependencies: Vec<Dependency>,
 }
 
@@ -173,15 +173,15 @@ fn package_for<'a>(
     Ok(here)
 }
 
-impl Imports {
-    pub fn read(path: &Path, body: &[Stmt], roots: Option<&str>) -> Result<Self> {
+impl<'root> Imports<'root> {
+    pub fn read(path: &Path, body: &'root [Stmt], roots: Option<&str>) -> Result<Self> {
         let packages = package_roots(roots)?;
         let file = path.canonicalize().map_err(io_error)?;
         let mut graph = Self::default();
         let mut visited = BTreeMap::new();
         visited.insert(file.clone(), None);
         graph.roots = graph.discover(&file, body, &packages, &mut visited, 0, HashSet::new())?;
-        graph.root_ast = body.to_vec();
+        graph.root_ast = body;
         Ok(graph)
     }
 
@@ -329,7 +329,7 @@ impl Imports {
                 wanted[*unit].extend(names.iter().cloned());
             }
         }
-        let root_names = module_attr::requested_names(&self.root_ast);
+        let root_names = module_attr::requested_names(self.root_ast);
         for (unit, _) in &self.roots {
             wanted[*unit].extend(root_names.iter().cloned());
         }
@@ -344,7 +344,7 @@ impl Imports {
             scopes.push(std::rc::Rc::new((foreign, integers)));
         }
         Self::bind(&self.roots, &scopes, table, constants);
-        module_attr::resolve(&self.root_ast, &root_names, &mut table.types, constants);
+        module_attr::resolve(self.root_ast, &root_names, &mut table.types, constants);
     }
 
     fn bind<'a>(

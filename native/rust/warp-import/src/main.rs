@@ -3,7 +3,11 @@
 mod evidence;
 mod inventory;
 mod output;
-use std::{env, fs, path::Path, process::Command};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 use warp_import::{select, sources, Result};
 fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp_import::Audit> {
     warp_import::audit_modes(
@@ -18,6 +22,51 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
 
 const USAGE:&str="warp-import plan PATH ...\nwarp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
 
+/// Work on independent modules concurrently, keeping output and diagnostics
+/// in source order. Read failures are fatal, but callers handle parse errors
+/// per file. Bound the number of live import graphs and give the recursive
+/// parser and compiler a stack comparable to the main thread's.
+fn map_files<T: Send>(
+    files: &[PathBuf],
+    visit: impl Fn(&Path, &str) -> Result<T> + Sync,
+) -> Result<Vec<Result<T>>> {
+    use std::{sync::Mutex, thread};
+
+    let read = |path: &PathBuf| {
+        fs::read_to_string(path)
+            .map(|text| visit(path, &text))
+            .map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let jobs = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(files.len());
+    if jobs <= 1 {
+        return files.iter().map(read).collect();
+    }
+    let mut results: Vec<_> = files.iter().map(|_| None).collect();
+    let queue = Mutex::new(files.iter().zip(&mut results));
+    let run = || loop {
+        let next = queue.lock().unwrap().next();
+        let Some((path, slot)) = next else { break };
+        *slot = Some(read(path));
+    };
+    thread::scope(|scope| {
+        for _ in 1..jobs {
+            if thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, run)
+                .is_err()
+            {
+                // The caller can always drain the remaining queue.
+                break;
+            }
+        }
+        run();
+    });
+    results.into_iter().map(Option::unwrap).collect()
+}
+
 /// List the files the Python bootstrap must fingerprint. Use the compiler's
 /// resolver rather than executing Python or guessing dependencies by filename.
 fn inputs(roots: &[String]) -> Result<()> {
@@ -26,34 +75,39 @@ fn inputs(roots: &[String]) -> Result<()> {
     let mut files = std::collections::BTreeSet::new();
     let mut has_kernels = false;
     let mut parse_errors: Vec<String> = Vec::new();
+    let mut paths = Vec::new();
     for root in roots {
         let root = Path::new(root)
             .canonicalize()
             .map_err(|e| format!("{root}: {e}"))?;
-        for path in sources(&root)? {
-            let source =
-                fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let (registered, dependencies) = match warp_import::discovery::inputs(
-                &path,
-                &source,
-                precision.as_deref(),
-                import_roots.as_deref(),
-            ) {
-                Ok(found) => found,
-                Err(e) => {
-                    let message = format!("{}: {e}", path.display());
-                    eprintln!("warning: skipping unparsed module in input scan: {message}");
-                    parse_errors.push(message);
-                    files.insert(path);
-                    continue;
-                }
-            };
-            has_kernels |= registered;
-            files.insert(path);
-            for dep in dependencies {
-                files.insert(dep.path);
+        paths.extend(sources(&root)?);
+    }
+    let mut seen = std::collections::HashSet::new();
+    paths.retain(|path| seen.insert(path.clone()));
+    let reports = map_files(&paths, |path, source| {
+        let (registered, deps) = warp_import::discovery::inputs(
+            path,
+            source,
+            precision.as_deref(),
+            import_roots.as_deref(),
+        )?;
+        // Drop dependency contents in the worker, retaining only paths.
+        let paths = deps.into_iter().map(|dep| dep.path).collect::<Vec<_>>();
+        Ok((registered, paths))
+    })?;
+    for (path, report) in paths.into_iter().zip(reports) {
+        match report {
+            Ok((registered, dependencies)) => {
+                has_kernels |= registered;
+                files.extend(dependencies);
+            }
+            Err(e) => {
+                let message = format!("{}: {e}", path.display());
+                eprintln!("warning: skipping unparsed module in input scan: {message}");
+                parse_errors.push(message);
             }
         }
+        files.insert(path);
     }
     if !has_kernels && !parse_errors.is_empty() {
         return Err(parse_errors.join("; "));
@@ -84,15 +138,10 @@ fn plan(paths: &[String]) -> Result<()> {
     for root in paths {
         files.extend(sources(Path::new(root))?);
     }
-    for path in files {
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let audit = match audit_path(&path, &text, precision.as_deref()) {
-            Ok(audit) => audit,
-            Err(reason) => {
-                errors.push(serde_json::json!({"file": path, "reason": reason}));
-                continue;
-            }
-        };
+    let files: Vec<_> = files.into_iter().collect();
+    let reports = map_files(&files, |path, text| {
+        let audit = audit_path(path, text, precision.as_deref())?;
+        let mut rows = Vec::new();
         let primary = audit.findings.into_iter().map(|entry| (entry, None));
         let variants = audit.overloads.into_iter().map(|alt| (alt.finding, Some(alt.class)));
         for (entry, variant) in primary.chain(variants) {
@@ -107,6 +156,13 @@ fn plan(paths: &[String]) -> Result<()> {
                 "file": path, "line": entry.line, "kernel": entry.name, "variant": variant,
                 "mode": mode, "reason": entry.result.err(),
             }));
+        }
+        Ok(rows)
+    })?;
+    for (path, report) in files.iter().zip(reports) {
+        match report {
+            Ok(entries) => rows.extend(entries),
+            Err(reason) => errors.push(serde_json::json!({"file": path, "reason": reason})),
         }
     }
     println!("{}", serde_json::json!({"schema": 1, "kernels": rows, "errors": errors}));

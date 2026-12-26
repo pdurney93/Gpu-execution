@@ -39,3 +39,45 @@ fn syntax_retry_never_rewrites_decorated_source() {
     let src = "@wp.kernel\ndef k():\n    try:\n        fail()\n    except IOError, ValueError:\n        pass\n";
     assert!(warp_import::exception_names(src).is_none());
 }
+
+#[test]
+fn overlapping_roots_keep_unique_ordered_results_and_diagnostics() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    for name in ["z", "a"] {
+        let kernel = format!(
+            "import warp as wp\n@wp.kernel\ndef {name}(x: wp.array(dtype=wp.float32)):\n    x[wp.tid()] += 1.0\n"
+        );
+        fs::write(root.join(format!("{name}.py")), kernel).unwrap();
+    }
+    for name in ["bad1.py", "bad2.py"] {
+        fs::write(root.join(name), "def :\n").unwrap();
+    }
+    let scan = |action: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_warp-import"))
+            .arg(action)
+            .arg(root.join("z.py"))
+            .arg(&root)
+            .arg(root.join("bad1.py"))
+            .env_remove("WARP_IMPORT_ROOTS")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{action}: {out:?}");
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        (report, String::from_utf8(out.stderr).unwrap())
+    };
+    let (plan, _) = scan("plan");
+    let kernels = plan["kernels"].as_array().unwrap();
+    assert_eq!(kernels.len(), 2);
+    assert_eq!(kernels[0]["kernel"], "a");
+    assert_eq!(kernels[1]["kernel"], "z");
+    let errors = plan["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[0]["file"], serde_json::json!(root.join("bad1.py")));
+    assert_eq!(errors[1]["file"], serde_json::json!(root.join("bad2.py")));
+    let (inputs, warnings) = scan("inputs");
+    assert_eq!(inputs["has_kernels"], true);
+    assert_eq!(inputs["sources"].as_array().unwrap().len(), 4);
+    assert_eq!(warnings.matches("bad1.py").count(), 1);
+    assert!(warnings.find("bad1.py").unwrap() < warnings.find("bad2.py").unwrap());
+}

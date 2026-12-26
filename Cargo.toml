@@ -17,3 +17,8 @@ version = "0.1.0"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Every Warp cache lookup parses the model and its device helpers. Optimize the
+# generated parser once, while keeping the workspace crates fast to rebuild.
+[profile.dev.package.rustpython-parser]
+opt-level = 2
