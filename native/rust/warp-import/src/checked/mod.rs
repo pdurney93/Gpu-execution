@@ -207,6 +207,7 @@ struct Builder {
     restricted_pointers: bool,
     // Unallocated register identity survives read-only helper arguments.
     width_inputs: HashMap<u32, String>,
+    resource_registers: HashSet<u32>,
     scalar_tiles: BTreeMap<String, i32>,
     tile_inputs: HashSet<u32>,
     tile_sums: HashSet<u32>,
@@ -224,7 +225,6 @@ struct Builder {
     // A dynamic slot rules out this disjointness proof.
     read_slots: BTreeMap<u32, HashSet<Option<i32>>>,
     snapshots: BTreeMap<u32, u32>,
-    empty: Option<u32>,
     next: u32,
     depth: u32,
     alias: Option<Ty>,
@@ -234,6 +234,8 @@ fn storage_op(op: Code) -> bool {
         op,
         Code::LOAD
             | Code::STORE
+            | Code::W_ATOMIC_ADD
+            | Code::W_ATOMIC_MAX
             | Code::F_ATOMIC_ADD
             | Code::F_ATOMIC_MIN
             | Code::F_ATOMIC_MAX
@@ -401,8 +403,7 @@ impl Builder {
         if !matches!(
             arg.ty,
             "f32" | "f64" | "i32" | "u8" | "u16" | "i16" | "u32" | "u64" | "bool" | "i64"
-        ) || arg.array && matches!(arg.ty, "bool" | "u64")
-            || !arg.array && arg.ty == "i64"
+        ) || arg.array && arg.ty == "bool"
         {
             return Err(format!("unsupported checked parameter {}", arg.ty));
         }
@@ -452,6 +453,43 @@ impl Builder {
         result.reverse();
         Ok(Value::Tuple(result))
     }
+    // Spatial operations consume a device-local numeric token. A different
+    // uint64 parameter (e.g. a random seed) still carries all 64 raw bits.
+    fn resource(&mut self, handle: Number) -> Number {
+        self.resource_registers.insert(handle.base);
+        self.unary(Code::MOV, handle, "f64")
+    }
+    fn resource_slots(&self) -> Result<HashSet<usize>> {
+        let mut slots = HashSet::new();
+        if self.resource_registers.is_empty() {
+            return Ok(slots);
+        }
+        // Trace copies through local variables and shared helper arguments
+        // before register allocation can reuse a register for another value.
+        let mut sources = HashMap::<u32, Vec<&Instruction>>::new();
+        for inst in &self.instructions {
+            if matches!(inst.code, Code::LOAD | Code::MOV) {
+                sources.entry(inst.dest).or_default().push(inst);
+            }
+        }
+        let mut pending: Vec<_> = self.resource_registers.iter().copied().collect();
+        let mut seen = HashSet::new();
+        while let Some(reg) = pending.pop() {
+            if !seen.insert(reg) {
+                continue;
+            }
+            for inst in sources.get(&reg).ok_or("expected a scalar resource argument")? {
+                if inst.code == Code::MOV {
+                    pending.push(inst.left);
+                } else if self.storage[inst.left as usize].rank == 0 {
+                    slots.insert(inst.left as usize);
+                } else {
+                    return Err("expected a scalar resource argument".into());
+                }
+            }
+        }
+        Ok(slots)
+    }
     fn prune(&mut self, args: &mut Vec<Argument>) -> Result<()> {
         let mut live = HashSet::new();
         for inst in &self.instructions {
@@ -465,27 +503,12 @@ impl Builder {
             .zip(std::mem::take(&mut self.storage))
             .enumerate()
         {
-            let restricted = self.empty == Some(i as u32);
-            let used = live.contains(&(i as u32));
-            if arg.field.is_some() && !used && !restricted {
+            if arg.field.is_some() && !live.contains(&(i as u32)) {
                 continue;
-            }
-            if arg.ty == "i64" && (!restricted || used || spec.access != Access::Input) {
-                return Err("live int64 array requires exact int64 registers".into());
             }
             remap[i] = args.len() as u32;
             args.push(arg);
-            if restricted {
-                // Keep the argument and alias slots aligned. No operation
-                // can read from this entry, even if it is null.
-                self.storage.push(Storage {
-                    rank: 0,
-                    width: 1,
-                    access: Access::Input,
-                });
-            } else {
-                self.storage.push(spec);
-            }
+            self.storage.push(spec);
         }
         for _ in 1..self.rank + usize::from(self.host_flag) {
             remap.push(self.storage.len() as u32);
@@ -533,7 +556,7 @@ impl Builder {
             || !self
                 .instructions
                 .iter()
-                .any(|ins| execution_ir::floating_atomic(ins.code as u32))
+                .any(|ins| execution_ir::packet_atomic(ins.code as u32))
         {
             return Ok(String::new());
         }
@@ -591,6 +614,7 @@ impl Builder {
             checks.push_str("if !aliases.is_empty(){return Err(\"checked append does not support aliased arrays\".into());}\ngpu_execution::launch_size(&[n])?;\nlet mut flags=device.scratch(n,0i32)?;\n");
         }
         let mut queried = HashSet::new();
+        let resources = self.resource_slots()?;
         let mut columns = HashMap::new();
         for inst in &self.instructions {
             if inst.code == Code::SIZE && inst.right == 0 {
@@ -618,11 +642,9 @@ impl Builder {
                 a.layout = Layout::Optional;
             }
             let id = &a.name;
-            let resource = a.ty == "u64" && self.instructions.iter().any(|inst|
-                (Code::MESH_EVAL_POSITION as u32..=Code::MESH_AABB_QUERY_NEXT as u32).contains(&(inst.code as u32)));
-            if a.ty == "u64" && !resource {
-                // The scalar bank can represent every integer only through 2^53.
-                writeln!(checks, r#"if v_{id} > (1u64 << 53) {{return Err("uint64 exceeds exact checked scalar range".into());}}"#).unwrap();
+            let resource = resources.contains(&slot);
+            if resource && (a.array || !matches!(a.ty, "u64" | "i64")) {
+                return Err("expected a 64-bit scalar resource argument".into());
             }
             a.writable = layout.access != Access::Input;
             if a.writable {
@@ -644,18 +666,6 @@ impl Builder {
                     )
                     .unwrap();
                 }
-            }
-            if a.ty == "i64" {
-                a.layout = Layout::Optional;
-                let failure =
-                    format!("checked specialization requires an empty int64 array for {id}");
-                writeln!(
-                    checks,
-                    "v_{id}.ok_or({failure:?})?.check(device,0,true,{failure:?})?;"
-                )
-                .unwrap();
-                bindings.push_str("gpu_execution::checked::Binding::Scalar(0.0),");
-                continue;
             }
             // An append can still fail the capacity check after evaluation.
             // Keep all other writes private until the scan has succeeded.
@@ -691,7 +701,10 @@ impl Builder {
                 Access::Input if !a.array && a.ty == "bool" => {
                     format!("Scalar(v_{id} as u8 as f64)")
                 }
-                Access::Input if resource => format!("Resource(v_{id})"),
+                Access::Input if resource => format!("Resource(v_{id} as u64)"),
+                Access::Input if !a.array && matches!(a.ty, "i64" | "u64") => {
+                    format!("Scalar(f64::from_bits(v_{id} as u64))")
+                }
                 Access::Input if !a.array => format!("Scalar(v_{id} as f64)"),
                 Access::Input => {
                     let (rank, width) = (a.rank, a.width);
@@ -922,12 +935,6 @@ fn lower<'a>(
     let grid_stride = matches!(f.body.last(),Some(Stmt::For(stmt)) if
         matches!(&*stmt.iter,Expr::Call(call) if ident(&call.func)==Some("range") && call.args.len()==3));
     let (rust, checked_cpu_blocks) = b.render(&name, &mut args, selection, grid_stride)?;
-    let mut requires_empty = None;
-    for arg in &args {
-        if arg.ty == "i64" {
-            requires_empty = Some(arg.name.clone());
-        }
-    }
     Ok(Translation {
         parameters,
         single: false,
@@ -936,7 +943,7 @@ fn lower<'a>(
         checked_cpu_blocks,
         aliases: vec![],
         indirect: false,
-        requires_empty,
+        requires_empty: None,
         float32: None,
         generic: compiler.generic,
         arity: f.args.args.len(),
@@ -963,7 +970,7 @@ mod remapping_tests {
             Code::I_FETCH_INC, Code::I_ATOMIC_ADD, Code::I_ATOMIC_OR,
             Code::I_ATOMIC_MAX, Code::I_ATOMIC_MIN, Code::I_ATOMIC_CAS_IDX,
             Code::F_ATOMIC_ADD, Code::F_ATOMIC_MIN,
-            Code::F_ATOMIC_MAX,
+            Code::F_ATOMIC_MAX, Code::W_ATOMIC_ADD, Code::W_ATOMIC_MAX,
         ] {
             for slot in [1, 3] {
                 let mut builder = Builder::default();

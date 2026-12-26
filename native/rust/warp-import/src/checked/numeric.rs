@@ -25,6 +25,15 @@ fn folded(op: Code, x: i32, y: i32) -> Option<i32> {
 fn operator(op: Operator, ty: Ty) -> Result<Code> {
     use Operator::*;
     Ok(match (op, ty) {
+        (Add, "i64" | "u64") => Code::W_ADD,
+        (Sub, "i64" | "u64") => Code::W_SUB,
+        (Mult, "i64" | "u64") => Code::W_MUL,
+        (BitAnd, "i64" | "u64") => Code::W_AND,
+        (BitOr, "i64" | "u64") => Code::W_OR,
+        (BitXor, "i64" | "u64") => Code::W_XOR,
+        (LShift, "i64" | "u64") => Code::W_SHL,
+        (RShift, "i64") => Code::W_SHR,
+        (RShift, "u64") => Code::W_UNSIGNED_SHR,
         (Add, "i32") => Code::I_ADD,
         (Sub, "i32") => Code::I_SUB,
         (Mult, "i32") => Code::I_MUL,
@@ -70,7 +79,23 @@ impl Builder {
         if ty == v.shape.ty {
             return Ok(v);
         }
+        if matches!(v.shape.ty, "i64" | "u64") {
+            let op = match ty {
+                "u64" | "i64" => Code::MOV,
+                "i32" => Code::W_TO_INT,
+                "u32" => Code::W_TO_UINT,
+                "f64" if v.shape.ty == "i64" => Code::W_TO_DOUBLE,
+                "f64" => Code::W_UNSIGNED_TO_DOUBLE,
+                "bool" => {
+                    let zero = self.literal(v.shape.ty, 0.);
+                    return self.calc(Code::NE, v, zero);
+                }
+                _ => return Err(format!("unsupported wide integer conversion to {ty}")),
+            };
+            return Ok(self.unary(op, v, ty));
+        }
         let op = match ty {
+            "u64" | "i64" if matches!(v.shape.ty, "i32" | "u32" | "i16" | "u16" | "u8" | "bool") => Code::W_FROM_INT,
             "f32" => Code::FLOAT,
             "f64" => Code::MOV,
             "i32" if v.shape.ty == "u32" => Code::U_TO_INT,
@@ -94,6 +119,24 @@ impl Builder {
                 "incompatible {} and {} operands for {op:?}",
                 x.shape.ty, y.shape.ty
             ));
+        }
+        if matches!(x.shape.ty, "i64" | "u64") {
+            use Code::*;
+            let lt = if x.shape.ty == "i64" { W_LT } else { W_UNSIGNED_LT };
+            let (inst, left, right, invert) = match op {
+                EQ | NE => (W_EQ, x, y, op == NE),
+                LT | GE => (lt, x, y, op == GE),
+                GT | LE => (lt, y, x, op == LE),
+                W_ADD | W_SUB | W_MUL | W_AND | W_OR | W_XOR | W_SHL | W_SHR | W_UNSIGNED_SHR => {
+                    let out = self.scalar(x.shape.ty);
+                    self.emit(op, out.base, x.base, y.base);
+                    return Ok(out);
+                }
+                _ => return Err(format!("unsupported wide integer operation {op:?}")),
+            };
+            let out = self.scalar("bool");
+            self.emit(inst, out.base, left.base, right.base);
+            return Ok(if invert { self.unary(NOT, out, "bool") } else { out });
         }
         let ty = match op {
             Code::EQ | Code::NE | Code::LT | Code::LE | Code::GT | Code::GE => "bool",

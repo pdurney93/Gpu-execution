@@ -143,11 +143,12 @@ fn operands(code: Code) -> [Operand; 3] {
         I_ATOMIC_CAS_IDX => [Lanes, Immediate, Read],
         I_ATOMIC_EXCH => [ReadWrite, Immediate, Read],
         STORE | I_ATOMIC_ADD | I_ATOMIC_MAX | I_ATOMIC_OR | F_ATOMIC_ADD | F_ATOMIC_MIN
-        | F_ATOMIC_MAX => [Read, Immediate, Read],
+        | F_ATOMIC_MAX | W_ATOMIC_ADD | W_ATOMIC_MAX => [Read, Immediate, Read],
         LANE_GET => [Write, Lanes, Read],
         LANE_SET => [Read, Lanes, Read],
-        MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
-        | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | ATAN | TAN | TANH | CBRT => [Write, Read, Immediate],
+        W_FROM_INT | W_TO_INT | W_TO_UINT | W_TO_DOUBLE | W_UNSIGNED_TO_DOUBLE
+        | MOV | NEG | ABS | SQRT | LOG | EXP | FLOOR | FINITE | IS_NAN | NOT | INT | SHORT | BYTE
+        | USHORT | FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | COS | ATAN | TAN | TANH | CBRT => [Write, Read, Immediate],
         MESH_EVAL_POSITION => [ReadWriteLanes, Lanes, Immediate],
         HASH_GRID_POINT_ID => [Write, Read, Read],
         HASH_GRID_QUERY_NEW => [Write, Lanes, Immediate],
@@ -158,7 +159,9 @@ fn operands(code: Code) -> [Operand; 3] {
         INTERSECT_TRI_TRI => [Write, Lanes, Immediate],
         MESH_AABB_QUERY_NEW => [Write, Lanes, Immediate],
         MESH_AABB_QUERY_NEXT => [Write, Read, Immediate],
-        ADD | SUB | MUL | DIV | POW | POW32 | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
+        W_ADD | W_SUB | W_MUL | W_AND | W_OR | W_XOR | W_SHL | W_SHR | W_UNSIGNED_SHR
+        | W_EQ | W_LT | W_UNSIGNED_LT
+        | ADD | SUB | MUL | DIV | POW | POW32 | MIN | MAX | EQ | NE | LT | LE | GT | GE | I_ADD
         | I_SUB | I_MUL | I_DIV | I_MOD | I_AND | I_OR | I_XOR | I_SHL | I_SHR | U_AND | U_OR
         | U_XOR | U_SHL | U_SHR => [Write, Read, Read],
     }

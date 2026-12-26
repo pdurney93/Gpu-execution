@@ -145,6 +145,7 @@ impl CpuWorker<'_> {
             self.queued,
             true,
             true,
+            true,
         )
     }
     // Keep the generic evaluator for atomics, unusual casts and uncommon math.

@@ -2,7 +2,7 @@
 //! Lower verified basic blocks to host Rust. Consecutive record lanes
 //! share one range check. Keep the original interpreter positions for
 //! suspension and the same ownership and conversion rules per lane.
-use execution_ir::{floating_atomic, op::*, HEADER, PACKET, QUANTUM, WORDS};
+use execution_ir::{packet_atomic, op::*, HEADER, PACKET, QUANTUM, WORDS};
 use std::fmt::Write;
 
 pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String, &'static str) {
@@ -31,7 +31,7 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
         if matches!(op, END | JUMP | BRANCH_ZERO) {
             leaders[i + 1] = true;
         }
-        packets += usize::from(floating_atomic(op));
+        packets += usize::from(packet_atomic(op));
     }
     if ops.len() > QUANTUM as usize {
         return super::regions::render(ops, registers, constants, &leaders);
@@ -52,7 +52,7 @@ pub(super) fn render(code: &[u32], registers: u32, constants: &[f64]) -> (String
         if !bounded {
             let mut count = 0;
             for inst in &ops[start..end] {
-                count += usize::from(floating_atomic(inst[0]));
+                count += usize::from(packet_atomic(inst[0]));
             }
             writeln!(body, "if !w.reserve({},{count}){{break;}}", end - start).unwrap();
         }

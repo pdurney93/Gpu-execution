@@ -41,3 +41,23 @@ def k(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.int32)):
     let f = res.findings.into_iter().find(|f| f.name == "k").unwrap();
     assert!(f.result.is_err(), "width-mismatched bitcast must fail");
 }
+
+#[test]
+fn checked_resource_and_full_width_seed_have_separate_bindings() {
+    let src = r#"
+import warp as wp
+@wp.kernel
+def sample(grid: wp.uint64, seed: wp.uint64, out: wp.array(dtype=wp.uint64)):
+    i = wp.tid()
+    j = wp.hash_grid_point_id(grid, i)
+    out[i] = seed ^ wp.uint64(j)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sample.py");
+    fs::write(&path, src).unwrap();
+    let result = audit_modes(&path, src, Some("f64"), None, Some("0"), Some("1")).unwrap();
+    let t = result.findings[0].result.as_ref().unwrap();
+    assert!(t.checked);
+    assert!(t.rust.contains("Resource(v_grid"));
+    assert!(t.rust.contains("Scalar(f64::from_bits(v_seed"));
+}

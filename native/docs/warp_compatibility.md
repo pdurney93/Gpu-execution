@@ -268,13 +268,13 @@ Use trusted projects for differential tests.
   layouts and validate actual accesses with the current device, values,
   arrays and aliases. Each staged scalar uses one 32-bit atomic tag.
   The first reader can upgrade to a writer. Multiple readers prevent
-  ordinary writes. A floating reduction reserves the slot for one
+  ordinary writes. A packet reduction reserves the slot for one
   operator. Ownership is checked at each access across all windows,
   without a separate validation dispatch. Mutable bindings are packed
   directly into staged storage. Only a successful launch publishes it.
 
   The CPU borrows immutable FP64 buffers for the duration of a checked
-  launch. Other input types still use a converted snapshot. A reader
+  launch. Other input types use a staged snapshot. A reader
   aliased to an output always sees the staged owner. Per-worker storage
   is reused serially on CPU. For 64 to 4,096
   instructions and at most 256 private slots, the importer emits Rust
@@ -282,20 +282,24 @@ Use trusted projects for differential tests.
   branches. Generic instructions remain available for every program.
   Device code can simplify a proven one-item span while retaining CPU
   batching. GPU register banks target 32 MiB including program counters
-  and pending FP64 reductions, with room for at least one worker.
+  and pending packet reductions, with room for at least one worker.
   Forward-only programs of at most 4,096 instructions can reserve fewer
   reduction slots using the longest path through the program. The worker
   grouping and reduction order stay fixed. Full windows with at most 128
   rows clear their own registers in the first dispatch. Partial windows
   and wider banks use a separate fill. Ownership checks cover the full
   launch across windows.
-  A guarded int64 counter can be bound only when empty. Nonempty
-  counters, unsupported operations and programs exceeding instruction
-  or memory limits fail before publishing staged writes.
-  Each quantum runs up to 4,096 instructions or eight FP64 updates.
+  Checked int64 and uint64 scalars and arrays use the full 64 bits of each slot.
+  The register bank preserves integer bits across loads, copies and stores.
+  Explicit numerical conversions to FP64 can round. Equal-width
+  `wp.cast` between FP64 and these integer types reinterprets the bits.
+  Checked 64-bit arithmetic requires Vulkan `shaderInt64` on accelerators.
+  Integer sums and signed maxima with unused return values use the packet
+  path, including for counters whose lengths change between launches.
+  Each quantum runs up to 4,096 instructions or eight packet updates.
   Faults persist across dispatches. Status probes follow batches of
   1, 1, 2, 4, 8 and then 16 quanta. The status takes eight bytes or
-  twelve for programs with FP64 reductions. The first nonempty packet
+  twelve for programs with packet reductions. The first nonempty packet
   pauses later quanta in the batch until the host drains it. This
   preserves packet order and avoids polling after each empty quantum.
   Device packets through 256 slots elect a single writer for each key.

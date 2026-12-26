@@ -142,6 +142,28 @@ operations!(
     TAN,
     TANH,
     CBRT,
+    // Opaque 64-bit words share the register bank with binary64 values.
+    // Keep unary and binary groups contiguous for verification and dispatch.
+    W_FROM_INT,
+    W_TO_INT,
+    W_TO_UINT,
+    W_TO_DOUBLE,
+    W_UNSIGNED_TO_DOUBLE,
+    W_ADD,
+    W_SUB,
+    W_MUL,
+    W_AND,
+    W_OR,
+    W_XOR,
+    W_SHL,
+    W_SHR,
+    W_UNSIGNED_SHR,
+    W_EQ,
+    W_LT,
+    W_UNSIGNED_LT,
+    W_ATOMIC_ADD,
+    W_ATOMIC_MAX,
+    COS,
 );
 
 pub const PACKET: usize = 8;
@@ -150,6 +172,12 @@ pub const MINIMUM: i32 = i32::MAX - 1;
 pub const MAXIMUM: i32 = i32::MAX - 2;
 /// FP32 atomic sums must round after each update, including the initial value.
 pub const SUM32: i32 = i32::MAX - 3;
+pub const SUM_WORD: i32 = i32::MAX - 4;
+pub const MAX_I64: i32 = i32::MAX - 5;
+
+pub fn packet_atomic(code: u32) -> bool {
+    matches!(code, op::W_ATOMIC_ADD | op::W_ATOMIC_MAX) || floating_atomic(code)
+}
 pub fn floating_atomic(code: u32) -> bool {
     matches!(code, op::F_ATOMIC_ADD | op::F_ATOMIC_MIN | op::F_ATOMIC_MAX)
 }
@@ -230,7 +258,7 @@ pub fn verify(
             }
             BOUNDS | SIZE | LOAD | STORE | I_ATOMIC_MAX | I_ATOMIC_ADD | I_ATOMIC_LOAD
             | I_FETCH_INC | I_ATOMIC_CAS | I_ATOMIC_EXCH | I_ATOMIC_OR | F_ATOMIC_ADD
-            | F_ATOMIC_MIN | F_ATOMIC_MAX | I_ATOMIC_MIN => {
+            | F_ATOMIC_MIN | F_ATOMIC_MAX | I_ATOMIC_MIN | W_ATOMIC_ADD | W_ATOMIC_MAX => {
                 let layout = bindings
                     .get(a as usize)
                     .ok_or("invalid checked buffer reference")?;
@@ -255,13 +283,13 @@ pub fn verify(
                             b < registers
                                 && matches!(layout.access, Access::Update | Access::AtomicI32)
                         }
-                        F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
+                        F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX | W_ATOMIC_ADD | W_ATOMIC_MAX => {
                             b < registers && layout.access == Access::Update
                         }
                         _ => b < registers && layout.access == Access::AtomicI32,
                     }
             }
-            MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | ATAN | TAN | TANH | CBRT => d < registers && a < registers,
+            W_FROM_INT..=W_UNSIGNED_TO_DOUBLE | MOV..=FLOAT | U_CAST | U_TO_INT | LOG2 | ACOS | SIN | COS | ATAN | TAN | TANH | CBRT => d < registers && a < registers,
             MESH_EVAL_POSITION => {
                 let output_width = d & 255;
                 let input_width = a & 255;
@@ -316,7 +344,7 @@ pub fn verify(
                     && (a >> 8).checked_add(7).is_some_and(|end| end <= registers)
             }
             MESH_AABB_QUERY_NEXT => d < registers && a < registers,
-            ADD..=I_SHR | U_AND..=U_SHR | POW32 => d < registers && a < registers && b < registers,
+            W_ADD..=W_UNSIGNED_LT | ADD..=I_SHR | U_AND..=U_SHR | POW32 => d < registers && a < registers && b < registers,
             _ => false,
         };
         if !valid {

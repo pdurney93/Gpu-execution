@@ -266,9 +266,10 @@ impl Builder {
     ) -> Result<()> {
         let at = self.offset(a, indices)?;
         let spec = &mut self.storage[a.slot as usize];
-        if matches!(a.ty, "f64" | "f32")
-            && x.shape == Shape::vector(a.ty, a.width)
-            && execution_ir::floating_atomic(op as u32)
+        if x.shape == Shape::vector(a.ty, a.width)
+            && ((matches!(a.ty, "f64" | "f32") && execution_ir::floating_atomic(op as u32))
+                || (matches!(a.ty, "i64" | "u64") && op == Code::W_ATOMIC_ADD)
+                || (a.ty == "i64" && op == Code::W_ATOMIC_MAX))
         {
             spec.access = Access::Update;
             for lane in 0..a.width {
@@ -455,16 +456,6 @@ impl Builder {
                     value => value.array()?,
                 };
                 let index = symbols::integer(&sub.slice).ok_or("expected literal shape axis")?;
-                // A shape-only specialization can remove an unreachable
-                // wide-integer branch. The generated entry checks this
-                // condition on every binding, before any staged writes.
-                if a.ty == "i64" && a.rank == 1 && a.width == 1 && index == 0 {
-                    if self.empty.is_some_and(|other| other != a.slot) {
-                        return Err("multiple empty int64 specializations are unsupported".into());
-                    }
-                    self.empty = Some(a.slot);
-                    return Ok(Value::Number(self.int(0)));
-                }
                 return Ok(Value::Number(self.size(a, index as u32)?));
             }
         }

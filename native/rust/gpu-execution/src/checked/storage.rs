@@ -13,8 +13,8 @@ pub trait Array: sealed::Supported {
     fn host_input(&self) -> Option<&[f64]> {
         None
     }
-    fn snapshot(&self, target: &mut Buffer<f64>, start: usize);
-    fn commit(&mut self, source: &Buffer<f64>, start: usize);
+    fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()>;
+    fn commit(&mut self, source: &Buffer<f64>, start: usize) -> Result<()>;
 }
 mod sealed {
     pub trait Supported {}
@@ -70,9 +70,9 @@ macro_rules! array {
             ) -> Result<[u32; HEADER]> {
                 describe(self, device, rank, width, n, $kind)
             }
-            fn snapshot(&self, target: &mut Buffer<f64>, start: usize) {
+            fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()> {
                 if self.is_empty() {
-                    return;
+                    return Ok(());
                 }
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 if let Some(gpu) = self.device().accelerator() {
@@ -86,16 +86,17 @@ macro_rules! array {
                         self.len() as u32,
                     );
                     self.device().submitted();
-                    return;
+                    return Ok(());
                 }
                 let dst = target.host_mut();
                 for (i, &value) in self.host().iter().enumerate() {
                     dst[start + i] = value as f64;
                 }
+                Ok(())
             }
-            fn commit(&mut self, source: &Buffer<f64>, start: usize) {
+            fn commit(&mut self, source: &Buffer<f64>, start: usize) -> Result<()> {
                 if self.is_empty() {
-                    return;
+                    return Ok(());
                 }
                 self.invalidate();
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -110,12 +111,13 @@ macro_rules! array {
                         self.len() as u32,
                     );
                     self.device().submitted();
-                    return;
+                    return Ok(());
                 }
                 let src = source.host();
                 for (i, value) in self.host_mut().iter_mut().enumerate() {
                     *value = src[start + i] as $ty;
                 }
+                Ok(())
             }
         }
     };
@@ -137,6 +139,47 @@ array!(u8, 3);
 array!(u16, 4);
 array!(i16, 5);
 array!(u32, 6);
+
+// Registers and staging use one 64-bit slot per scalar. Transfer wide
+// integers byte-for-byte so every bit pattern survives a checked launch.
+pub(super) const SIGNED: u32 = 7;
+pub(super) const UNSIGNED: u32 = 8;
+macro_rules! word_array {
+    ($ty:ty, $kind:expr) => {
+        impl sealed::Supported for Buffer<$ty> {}
+        impl Array for Buffer<$ty> {
+            #[cfg(feature = "vulkan")]
+            fn elements(&self) -> usize {
+                self.len()
+            }
+            fn describe(
+                &self,
+                device: &Device,
+                rank: u32,
+                width: u32,
+                n: usize,
+            ) -> Result<[u32; HEADER]> {
+                describe(self, device, rank, width, n, $kind)
+            }
+            fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()> {
+                target.copy_same_layout(self, start, 0, self.len(), |dst, src| {
+                    for (target, &x) in dst.iter_mut().zip(src) {
+                        *target = f64::from_bits(x as u64);
+                    }
+                })
+            }
+            fn commit(&mut self, source: &Buffer<f64>, start: usize) -> Result<()> {
+                self.copy_same_layout(source, 0, start, self.len(), |dst, src| {
+                    for (target, &x) in dst.iter_mut().zip(src) {
+                        *target = x.to_bits() as $ty;
+                    }
+                })
+            }
+        }
+    };
+}
+word_array!(i64, SIGNED);
+word_array!(u64, UNSIGNED);
 
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod gpu {

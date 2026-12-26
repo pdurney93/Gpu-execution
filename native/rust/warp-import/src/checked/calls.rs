@@ -209,15 +209,14 @@ impl Builder {
             let (ty, rank) = parameter(&field.annotation, self.alias, &module.types)?;
             if !matches!(
                 ty,
-                "f64" | "f32" | "i32" | "u8" | "u16" | "i16" | "u32" | "bool"
+                "f64" | "f32" | "i32" | "u8" | "u16" | "i16" | "u32" | "bool" | "i64" | "u64"
             ) && vector(ty).is_none()
             {
                 return Err("unsupported local record field".into());
             }
             let shape = match vector(ty) {
                 Some((n, t)) => Shape::vector(t, n as u32),
-                None if ty != "i64" => Shape::scalar(ty),
-                _ => return Err("unsupported local record field".into()),
+                None => Shape::scalar(ty),
             };
             if rank == 0 {
                 fields.insert(key.into(), Value::Number(self.zero(shape)));
@@ -236,6 +235,23 @@ impl Builder {
         }
         let mut values = vec![];
         for e in args {
+            if matches!(shape.ty, "i64" | "u64") {
+                // Python represents a negative literal as unary minus. Read
+                // its magnitude before the default int32 expression path.
+                let (neg, magnitude) = match e {
+                    Expr::UnaryOp(u) if u.op == ast::UnaryOp::USub => (true, &*u.operand),
+                    _ => (false, e),
+                };
+                if let Expr::Constant(ast::ExprConstant { value: ast::Constant::Int(n), .. }) = magnitude {
+                    let bits = n.to_string().parse::<u64>().map_err(|_| "integer exceeds 64 bits")?;
+                    if shape.ty == "i64" && bits > i64::MAX as u64 + u64::from(neg) {
+                        return Err("integer exceeds signed 64 bits".into());
+                    }
+                    let word = if neg { bits.wrapping_neg() } else { bits };
+                    values.push(self.literal(shape.ty, f64::from_bits(word)));
+                    continue;
+                }
+            }
             // Explicit double conversion preserves the host expression's
             // binary64 value, just like a direct floating literal.
             if shape.ty == "f64" {
@@ -404,9 +420,6 @@ impl Builder {
             None
         };
         if let Some(shape) = shape {
-            if shape.ty == "i64" {
-                return Err("unsupported int64 conversion".into());
-            }
             return Ok(Value::Number(self.constructor(s, shape, &c.args)?));
         }
         let op = if matches!(name.as_str(), "min" | "max" | "abs") {
@@ -417,6 +430,19 @@ impl Builder {
         let Some(op) = op else {
             return Err(format!("unresolved call {name}"));
         };
+        if op == "cast" {
+            let [expr, target] = c.args.as_slice() else {
+                return Err("wp.cast expects a value and target type".into());
+            };
+            let ty = dtype(target, self.alias, &s.module.types)?;
+            let v = self.expr(s, expr)?.number()?.scalar()?;
+            if !matches!(ty, "f64" | "i64" | "u64")
+                || !matches!(v.shape.ty, "f64" | "i64" | "u64")
+            {
+                return Err("checked wp.cast requires two 64-bit scalar types".into());
+            }
+            return Ok(Value::Number(self.unary(Code::MOV, v, ty)));
+        }
         if op == "lower_bound" {
             let [array, target] = c.args.as_slice() else {
                 return Err("wp.lower_bound expects an array and scalar value".into());
@@ -449,7 +475,7 @@ impl Builder {
                 );
             }
             let input = self.alloc(Shape::vector("f64", 2));
-            let mesh = self.cast("f64", mesh)?;
+            let mesh = self.resource(mesh);
             let face = self.cast("f64", face)?;
             self.copy(input.component(0), mesh)?;
             self.copy(input.component(1), face)?;
@@ -484,7 +510,7 @@ impl Builder {
                 return Err("invalid mesh point query arguments".into());
             }
             let input = self.alloc(Shape::vector("f64", 5));
-            let mesh = self.cast("f64", mesh)?;
+            let mesh = self.resource(mesh);
             self.copy(input.component(0), mesh)?;
             for component in 0..3 {
                 let value = self.cast("f64", point.component(component))?;
@@ -532,7 +558,7 @@ impl Builder {
                 return Err("invalid mesh ray query arguments".into());
             }
             let input = self.alloc(Shape::vector("f64", 8));
-            let mesh = self.cast("f64", mesh)?;
+            let mesh = self.resource(mesh);
             self.copy(input.component(0), mesh)?;
             for component in 0..3 {
                 let a = self.cast("f64", origin.component(component))?;
@@ -582,7 +608,7 @@ impl Builder {
                 return Err("invalid volume world-to-index arguments".into());
             }
             let input = self.alloc(Shape::vector("f64", 4));
-            let volume = self.cast("f64", volume)?;
+            let volume = self.resource(volume);
             self.copy(input.component(0), volume)?;
             for component in 0..3 {
                 let value = self.cast("f64", point.component(component))?;
@@ -624,7 +650,7 @@ impl Builder {
                 return Err("invalid volume sample gradient arguments".into());
             }
             let input = self.alloc(Shape::vector("f64", 5));
-            let volume = self.cast("f64", volume)?;
+            let volume = self.resource(volume);
             self.copy(input.component(0), volume)?;
             for component in 0..3 {
                 let value = self.cast("f64", point.component(component))?;
@@ -688,7 +714,7 @@ impl Builder {
                 return Err("invalid mesh AABB query arguments".into());
             }
             let input = self.alloc(Shape::vector("f64", 7));
-            let mesh = self.cast("f64", mesh)?;
+            let mesh = self.resource(mesh);
             self.copy(input.component(0), mesh)?;
             for component in 0..3 {
                 let lo = self.cast("f64", lower.component(component))?;
@@ -713,6 +739,7 @@ impl Builder {
             if !matches!(grid.shape.ty, "u64" | "i64") {
                 return Err("wp.hash_grid_point_id expects a 64-bit grid handle".into());
             }
+            let grid = self.resource(grid);
             let sorted_index = self.expr(s, sorted_index)?.number()?.index()?;
             let out = self.scalar("i32");
             self.emit(
@@ -751,7 +778,7 @@ impl Builder {
                 return Err("wp.hash_grid_query expects a matching float radius".into());
             }
             let packed = self.alloc(Shape::vector("f64", 5));
-            let grid = self.cast("f64", grid)?;
+            let grid = self.resource(grid);
             self.copy(packed.component(0), grid)?;
             for component in 0..3 {
                 let value = self.cast("f64", point.component(component))?;
@@ -1078,6 +1105,8 @@ impl Builder {
                 ("f64" | "f32", "atomic_add" | "atomic_sub") => Code::F_ATOMIC_ADD,
                 ("f64" | "f32", "atomic_max") => Code::F_ATOMIC_MAX,
                 ("f64" | "f32", "atomic_min") => Code::F_ATOMIC_MIN,
+                ("i64", "atomic_max") => Code::W_ATOMIC_MAX,
+                ("i64" | "u64", "atomic_add") => Code::W_ATOMIC_ADD,
                 ("i32", "atomic_add") => Code::I_ATOMIC_ADD,
                 ("i32" | "u32", "atomic_or") => Code::I_ATOMIC_OR,
                 ("i32", "atomic_max") => Code::I_ATOMIC_MAX,
@@ -1211,6 +1240,9 @@ impl Builder {
             ("min", [x, y]) => self.calc(Code::MIN, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f32" => self.calc(Code::POW32, *x, *y),
             ("pow", [x, y]) if x.shape.ty == "f64" => self.calc(Code::POW, *x, *y),
+            ("cos", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                Ok(self.unary(Code::COS, x.scalar()?, x.shape.ty))
+            }
             ("sin", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 Ok(self.unary(Code::SIN, *x, x.shape.ty))
             }

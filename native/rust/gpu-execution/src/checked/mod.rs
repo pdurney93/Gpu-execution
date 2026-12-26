@@ -319,10 +319,16 @@ fn attempt(
     }
     // One-based worker IDs share the tag array with reduction kinds.
     // A window bounds register offsets, but owners span the entire launch.
-    if n >= execution_ir::SUM32 as usize {
+    if n >= execution_ir::MAX_I64 as usize {
         return Err("checked launch exceeds the ownership tag range".into());
     }
     let plan = program.verify(bindings)?;
+    if plan.wide && !(device.supports_u64() && device.supports_i64()) {
+        return Err("checked 64-bit integer operations require shaderInt64".into());
+    }
+    let valid_fold = |slot: usize, kind: u32| {
+        plan.folds[slot].is_none_or(|fold| fold.accepts(kind))
+    };
     let layouts = &plan.layouts;
     let (registers, code, constants) = (program.registers, program.code, program.constants);
     device.require(true, 7)?;
@@ -427,8 +433,12 @@ fn attempt(
             }
             Binding::Atomic(x, _) => storage::Array::describe(&**x, device, spec.rank, 1, logical)?,
         };
-        if plan.folds[index] && shape[7] > 1 {
-            return Err("floating reductions need FP32 or FP64 storage".into());
+        if !valid_fold(index, shape[7]) {
+            return Err(match plan.folds[index] {
+                Some(program::Reduction::Signed) => "signed maximum needs int64 storage",
+                Some(program::Reduction::Word) => "64-bit sums need int64 or uint64 storage",
+                _ => "floating reductions need FP32 or FP64 storage",
+            }.into());
         }
         if spec.access == Access::Update {
             shape[2] = size(&mut staged_len, shape[1] as usize)?;
@@ -448,7 +458,7 @@ fn attempt(
             || (layouts[input].access != Access::Input
                 && !matches!(bindings[input], Binding::SharedUpdate(..)))
             || !matches!(bindings[output], Binding::Update(..))
-            || (plan.folds[input] && writer[7] > 1)
+            || !valid_fold(input, writer[7])
             || layouts[input].rank != layouts[output].rank
             || layouts[input].width != layouts[output].width
             || (!matches!(
@@ -534,10 +544,10 @@ fn attempt(
             | Binding::Alias(..)
             | Binding::SharedUpdate(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
-            Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out),
+            Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out)?,
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}
-            Binding::Input(x, _, _) => x.snapshot(&mut inputs, start),
-            Binding::Update(x, _, _) => x.snapshot(&mut staged, out),
+            Binding::Input(x, _, _) => x.snapshot(&mut inputs, start)?,
+            Binding::Update(x, _, _) => x.snapshot(&mut staged, out)?,
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
         }
@@ -635,7 +645,7 @@ fn attempt(
             packet,
         };
         (
-            job.run(program.cpu, plan.extended, plan.packet_slots)?,
+            job.run(program.cpu, plan.extended, plan.wide, plan.packet_slots)?,
             CompiledPath::Queue(n),
         )
     };
@@ -672,7 +682,7 @@ fn attempt(
     {
         let out = header[2] as usize;
         match arg {
-            Binding::Update(x, _, _) => x.commit(&staged, out),
+            Binding::Update(x, _, _) => x.commit(&staged, out)?,
             Binding::AtomicBits(x, _) => x.copy_words(&tags, 0, out, x.len())?,
             Binding::Atomic(x, _) => x.copy_from(&tags, 0, out, x.len())?,
             _ => {}
@@ -724,11 +734,12 @@ impl Job<'_> {
         &mut self,
         compiled: Option<cpu::Kernel>,
         _extended: bool,
+        _wide: bool,
         _packet_slots: usize,
     ) -> Result<i32> {
         #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
         if self.device.accelerator().is_some() {
-            return self.run_device(_extended, _packet_slots);
+            return self.run_device(_extended, _wide, _packet_slots);
         }
         for worker in 0..self.total {
             #[cfg(feature = "spatial")]
@@ -782,7 +793,7 @@ impl Job<'_> {
         Ok(0)
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    fn run_device(&mut self, extended: bool, packet_slots: usize) -> Result<i32> {
+    fn run_device(&mut self, extended: bool, wide: bool, packet_slots: usize) -> Result<i32> {
         use crate::tuning::{Family, Kernel, Precision};
         let device = self.device;
         let gpu = device.accelerator().ok_or("expected accelerator")?;
@@ -882,6 +893,7 @@ impl Job<'_> {
                         if initial && part == 0 { clear_len } else { 0 },
                         u32::from(part + 1 == steps),
                         extended,
+                        wide,
                         self.uses_spatial,
                     );
                     device.submitted();
@@ -903,7 +915,7 @@ impl Job<'_> {
                         return Err("invalid checked packet report".into());
                     }
                     if status <= 1 {
-                        self.flush_device(width as usize)?;
+                        self.flush_device(width as usize, wide)?;
                     }
                     tick += part as usize + 1;
                     batch = 1;

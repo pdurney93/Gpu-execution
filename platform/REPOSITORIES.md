@@ -66,8 +66,18 @@ The checked compiler resolves generic array helper arguments from the caller,
 including scalar conversions through `array.dtype`. An array selected with
 `wp.where` retains its own bounds. Only the selected array is accessed at
 each subscript. The alternatives must have the same rank and element type.
-The checked evaluator also supports `wp.atan`, `wp.tan`, `wp.tanh` and
+The checked evaluator also supports `wp.cos`, `wp.atan`, `wp.tan`, `wp.tanh` and
 `wp.cbrt` on floating scalars.
+
+Checked `wp.int64` and `wp.uint64` arrays and scalars preserve all bits,
+including identifiers above 2⁵³. Add, subtract and multiply wrap modulo 2⁶⁴.
+Comparisons and right shifts respect signedness. Shift counts must be in
+0–63. Use `wp.cast` to reinterpret FP64 bits and `wp.float64` for a numeric
+conversion. Checked 64-bit operations require FP64 and Vulkan `shaderInt64`.
+The runtime groups `atomic_add` contributions for either integer type and
+`atomic_max` contributions for signed int64 when the result is unused.
+A target cell must use one reduction operation throughout the launch.
+A bounds error or conflicting access discards the staged updates.
 
 Some kernels provide a scalar branch alongside a collective reduction. When
 the compiler can trace the width to an immutable integer kernel argument,

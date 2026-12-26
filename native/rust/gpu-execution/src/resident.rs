@@ -50,8 +50,8 @@ impl Resident {
         ];
         let mut bank = device.empty::<f64>(7 + rows.offsets().len() + rows.members().len())?;
         bank.copy_from(&device.upload(&header)?, 0, 0, 7)?;
-        rows.offsets().snapshot(&mut bank, 7);
-        rows.members().snapshot(&mut bank, 7 + rows.offsets().len());
+        rows.offsets().snapshot(&mut bank, 7)?;
+        rows.members().snapshot(&mut bank, 7 + rows.offsets().len())?;
         Self::save(bank)
     }
 
@@ -80,8 +80,8 @@ impl Resident {
         ];
         let mut bank = device.empty::<f64>(7 + points.len() + indices.len())?;
         bank.copy_from(&device.upload(&header)?, 0, 0, 7)?;
-        indices.snapshot(&mut bank, 7);
-        points.snapshot(&mut bank, 7 + indices.len());
+        indices.snapshot(&mut bank, 7)?;
+        points.snapshot(&mut bank, 7 + indices.len())?;
         Self::save(bank)
     }
 }

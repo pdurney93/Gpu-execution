@@ -938,7 +938,66 @@ fn window_initialization(d: &Device) -> Result<()> {
     Ok(())
 }
 
+fn wide_words(d: &Device) -> Result<()> {
+    if !(d.supports_u64() && d.supports_i64()) {
+        return Ok(());
+    }
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [LITERAL, 2, 0, 0],
+        [W_ADD, 3, 1, 2],
+        [STORE, 3, 1, 0],
+        [LITERAL, 4, 1, 0],
+        [W_ATOMIC_ADD, 3, 2, 4],
+        [END, 0, 0, 0],
+    ]
+    .concat();
+    // Include signed zero and NaN payloads when viewed as binary64. Exercise
+    // both direct and segmented packet reductions and a failed transaction.
+    let words = [i64::MIN, -1, -3, 1, i64::MAX, (1 << 60) + 3];
+    for n in [6, 519] {
+        let src: Vec<_> = words.iter().copied().cycle().take(n).collect();
+        let input = d.upload(&src)?;
+        let mut out = d.upload(&vec![0u64; n])?;
+        let mut total = d.upload(&[i64::MAX])?;
+        for slot in [1., 0.] {
+            let result = execute(
+                d,
+                n,
+                5,
+                &code,
+                &[f64::from_bits(1), slot],
+                &mut [
+                    Binding::Input(&input, 1, 1),
+                    Binding::Update(&mut out, 1, 1),
+                    Binding::Update(&mut total, 1, 1),
+                ],
+            );
+            if slot == 1. {
+                assert!(result.unwrap_err().contains("index"));
+                assert_eq!(out.read()?, vec![0; n]);
+                assert_eq!(total.read()?, [i64::MAX]);
+            } else {
+                result?;
+            }
+        }
+        let expected: Vec<_> = src.iter().map(|&v| v.wrapping_add(1) as u64).collect();
+        assert_eq!(out.read()?, expected);
+        let sum = expected.iter().fold(i64::MAX, |x, &v| x.wrapping_add(v as i64));
+        assert_eq!(total.read()?, [sum]);
+        let mut floats = d.upload(&[1.0f64])?;
+        assert!(execute(d, n, 5, &code, &[f64::from_bits(1), 0.], &mut [
+            Binding::Input(&input, 1, 1),
+            Binding::Update(&mut out, 1, 1),
+            Binding::Update(&mut floats, 1, 1),
+        ]).is_err());
+    }
+    Ok(())
+}
+
 fn exercise(d: &Device) -> Result<()> {
+    wide_words(d)?;
     sine_and_exponential(d)?;
     f32_atomic_sum(d)?;
     delayed_packets(d)?;

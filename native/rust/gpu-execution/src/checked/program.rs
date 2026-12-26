@@ -19,9 +19,26 @@ pub struct Program<'a> {
     pub(super) settings: Option<super::grid::Settings>,
     verified: OnceLock<Verification>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reduction {
+    Float,
+    Word,
+    Signed,
+}
+impl Reduction {
+    pub(super) fn accepts(self, kind: u32) -> bool {
+        match self {
+            Self::Float => kind <= 1,
+            Self::Word => matches!(kind, super::storage::SIGNED | super::storage::UNSIGNED),
+            Self::Signed => kind == super::storage::SIGNED,
+        }
+    }
+}
+
 pub(super) struct Verification {
     pub(super) layouts: Vec<Layout>,
-    pub(super) folds: Vec<bool>,
+    pub(super) folds: Vec<Option<Reduction>>,
+    pub(super) wide: bool,
     pub(super) packet_slots: usize,
     pub(super) extended: bool,
     pub(super) spatial: bool,
@@ -196,7 +213,8 @@ impl<'a> Program<'a> {
         if self.verified.get().is_none() {
             let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
             execution_ir::verify(self.code, self.registers, self.constants.len(), &layouts)?;
-            let mut folds = vec![false; layouts.len()];
+            let mut folds = vec![None; layouts.len()];
+            let mut wide = false;
             let mut packets = false;
             let mut extended = false;
             let mut spatial = false;
@@ -219,11 +237,26 @@ impl<'a> Program<'a> {
                 spatial |= (op::MESH_EVAL_POSITION..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]);
                 extended |= matches!(
                     inst[0],
-                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP | op::SIN
+                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP | op::SIN | op::COS
                         | op::ATAN | op::TAN | op::TANH | op::CBRT
                 );
-                if execution_ir::floating_atomic(inst[0]) {
-                    folds[inst[2] as usize] = true;
+                wide |= (op::W_FROM_INT..=op::W_ATOMIC_MAX).contains(&inst[0]);
+                if execution_ir::packet_atomic(inst[0]) {
+                    use Reduction::*;
+                    let slot = &mut folds[inst[2] as usize];
+                    let kind = match inst[0] {
+                        op::W_ATOMIC_ADD => Word,
+                        op::W_ATOMIC_MAX => Signed,
+                        _ => Float,
+                    };
+                    // Different cells may use different reductions. The owner
+                    // tags reject conflicting operations on the same cell.
+                    *slot = Some(match (*slot, kind) {
+                        (None, k) => k,
+                        (Some(Word | Signed), Signed) | (Some(Signed), Word) => Signed,
+                        (Some(old), k) if old == k => k,
+                        _ => return Err("mixed floating and integer reductions".into()),
+                    });
                     packets = true;
                 }
             }
@@ -257,6 +290,7 @@ impl<'a> Program<'a> {
                 },
                 layouts,
                 folds,
+                wide,
                 packet_slots: if packets {
                     packet_bound(self.code.as_chunks::<WORDS>().0)
                 } else {
@@ -294,7 +328,7 @@ impl<'a> Program<'a> {
 // most once. Count the longest path, retaining room for a full packet on
 // backedges or if analysis would cost more than one quantum of storage.
 fn packet_bound(code: &[[u32; WORDS]]) -> usize {
-    use execution_ir::{floating_atomic, op, PACKET, QUANTUM};
+    use execution_ir::{packet_atomic, op, PACKET, QUANTUM};
     if code.len() > QUANTUM as usize {
         return PACKET;
     }
@@ -306,7 +340,7 @@ fn packet_bound(code: &[[u32; WORDS]]) -> usize {
             op::JUMP | op::BRANCH_ZERO if dest <= pc => return PACKET,
             op::JUMP => widths[dest],
             op::BRANCH_ZERO => widths[dest].max(widths[pc + 1]),
-            _ => widths[pc + 1] + usize::from(floating_atomic(inst)),
+            _ => widths[pc + 1] + usize::from(packet_atomic(inst)),
         };
     }
     // Keep the normal packet path even if a reduction is unreachable.

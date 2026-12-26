@@ -342,7 +342,7 @@ impl<T: Element> Buffer<T> {
     // Only called for identical types or i32/u32 bit patterns. The
     // resident copy shader sees equal strides and alignment. No
     // floating-point conversion or reinterpretation of host references.
-    fn copy_same_layout<U: Element>(
+    pub(crate) fn copy_same_layout<U: Element>(
         &mut self,
         src: &Buffer<U>,
         dst_offset: usize,

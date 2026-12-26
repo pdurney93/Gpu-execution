@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Portable floating-point reductions on a device without float atomics.
+//! Portable floating-point and 64-bit integer reductions without native atomics.
 //! Workers record bounded packets. A second dispatch owns each destination
 //! exclusively. Large packets normally use a stable scatter index and a
 //! segmented tree. FP32 sums round each update in lane and slot order.
@@ -15,6 +15,10 @@ impl Job<'_> {
             let v = regs[base + self.active];
             let acc = &mut staged[dest];
             *acc = match tags[dest] {
+                execution_ir::MAX_I64 => {
+                    if (v.to_bits() as i64) > (acc.to_bits() as i64) { v } else { *acc }
+                }
+                execution_ir::SUM_WORD => f64::from_bits(acc.to_bits().wrapping_add(v.to_bits())),
                 execution_ir::SUM32 => (*acc as f32 + v as f32) as f64,
                 execution_ir::MINIMUM => acc.min(v),
                 execution_ir::MAXIMUM => acc.max(v),
@@ -30,14 +34,27 @@ mod gpu {
     use cubecl::prelude::*;
 
     #[cube]
-    fn combine(mode: i32, old: f64, value: f64) -> f64 {
-        let mut out = old + value;
-        if mode == execution_ir::SUM32 {
+    fn combine(#[comptime] wide: bool, mode: i32, old: f64, value: f64) -> f64 {
+        let mut out = 0.0f64;
+        if mode == execution_ir::SUM_WORD {
+            if wide {
+                out = f64::from_bits(old.to_bits() + value.to_bits());
+            }
+        } else if mode == execution_ir::MAX_I64 {
+            if wide {
+                out = old;
+                if (value.to_bits() as i64) > (old.to_bits() as i64) {
+                    out = value;
+                }
+            }
+        } else if mode == execution_ir::SUM32 {
             out = (old as f32 + value as f32) as f64;
         } else if mode == execution_ir::MINIMUM {
             out = old.min(value);
         } else if mode == execution_ir::MAXIMUM {
             out = old.max(value);
+        } else {
+            out = old + value;
         }
         out
     }
@@ -79,7 +96,7 @@ mod gpu {
     // Avoid building a sorted inverse map or reading its counts on host.
     const DIRECT_LIMIT: usize = 256;
     #[cube(launch)]
-    fn small(regs: &[f64], tags: &[i32], staged: &mut [f64], base: u32, n: u32, width: u32) {
+    fn small(#[comptime] wide: bool, regs: &[f64], tags: &[i32], staged: &mut [f64], base: u32, n: u32, width: u32) {
         let i = ABSOLUTE_POS;
         let size = (n * width) as usize;
         if i < size {
@@ -103,7 +120,7 @@ mod gpu {
                                 contribution(regs, j, base as usize, n as usize, width as usize);
                             if size <= 32usize || mode == execution_ir::SUM32 {
                                 // Preserve the original tiny-packet left fold.
-                                acc = combine(mode, acc, value);
+                                acc = combine(wide, mode, acc, value);
                             } else {
                                 // Match fold's stable 32-way tree, including
                                 // the position of the prior staged value.
@@ -111,11 +128,11 @@ mod gpu {
                                     if members == 32u32 {
                                         acc = block;
                                     } else if members > 32u32 {
-                                        acc = combine(mode, acc, block);
+                                        acc = combine(wide, mode, acc, block);
                                     }
                                     block = value;
                                 } else {
-                                    block = combine(mode, block, value);
+                                    block = combine(wide, mode, block, value);
                                 }
                                 members += 1u32;
                             }
@@ -123,9 +140,9 @@ mod gpu {
                     }
                     if size > 32usize && mode != execution_ir::SUM32 {
                         if members > 32u32 {
-                            block = combine(mode, acc, block);
+                            block = combine(wide, mode, acc, block);
                         }
-                        acc = combine(mode, staged[dst], block);
+                        acc = combine(wide, mode, staged[dst], block);
                     }
                     staged[dst] = acc;
                 }
@@ -150,6 +167,7 @@ mod gpu {
         clippy::manual_is_multiple_of
     )]
     fn fold(
+        #[comptime] wide: bool,
         regs: &[f64],
         tags: &[i32],
         dest: &[i32],
@@ -203,13 +221,13 @@ mod gpu {
                     if k == 0u32 {
                         acc = value;
                     } else {
-                        acc = combine(mode, acc, value);
+                        acc = combine(wide, mode, acc, value);
                     }
                     j += stride;
                     k += 1u32;
                 }
                 if end - first <= span {
-                    staged[key] = combine(mode, staged[key], acc);
+                    staged[key] = combine(wide, mode, staged[key], acc);
                 } else {
                     partials[i] = acc;
                 }
@@ -217,7 +235,7 @@ mod gpu {
         }
     }
     impl Job<'_> {
-        pub(in crate::checked) fn flush_device(&mut self, width: usize) -> Result<()> {
+        pub(in crate::checked) fn flush_device(&mut self, width: usize, wide: bool) -> Result<()> {
             let d = self.device;
             let gpu = d.accelerator().ok_or("expected accelerator")?;
             if width > execution_ir::PACKET {
@@ -233,6 +251,7 @@ mod gpu {
                     &gpu.client,
                     count(size),
                     lanes,
+                    wide,
                     self.registers.arg(),
                     self.tags.arg(),
                     self.staged.arg(),
@@ -249,7 +268,7 @@ mod gpu {
             if self.staged_len == 1
                 && size <= 32_768
                 && self.code.as_chunks::<{ execution_ir::WORDS }>().0.iter().all(|inst| {
-                    !execution_ir::floating_atomic(inst[0])
+                    !execution_ir::packet_atomic(inst[0])
                         || (inst[0] == execution_ir::op::F_ATOMIC_ADD
                             && self.table[inst[2] as usize * execution_ir::HEADER + 7] == 1)
                 })
@@ -290,6 +309,7 @@ mod gpu {
                     &gpu.client,
                     count(active),
                     lanes,
+                    wide,
                     self.registers.arg(),
                     self.tags.arg(),
                     dest.arg(),

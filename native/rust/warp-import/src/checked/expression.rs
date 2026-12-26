@@ -130,6 +130,10 @@ impl Builder {
                     {
                         self.unary(Code::NOT, x, "bool")
                     }
+                    UnaryOp::USub if matches!(x.shape.ty, "i64" | "u64") => {
+                        let zero = self.literal(x.shape.ty, 0.);
+                        self.calc(Code::W_SUB, zero, x)?
+                    }
                     UnaryOp::USub if x.shape.ty == "i32" => {
                         let zero = self.int(0);
                         self.calc(Code::I_SUB, zero, x)?

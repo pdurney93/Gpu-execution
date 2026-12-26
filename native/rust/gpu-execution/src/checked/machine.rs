@@ -61,7 +61,7 @@ macro_rules! evaluator {
                     if narrowed.is_nan() { narrowed = f32::NAN; }
                     value = narrowed as f64;
                 }
-                if kind >= 2u32 {
+                if kind >= 2u32 && kind < crate::checked::storage::SIGNED {
                     let valid = (kind == 2u32
                         && value >= -2147483648.0f64
                         && value < 2147483648.0f64)
@@ -93,6 +93,7 @@ macro_rules! evaluator {
             budget: u32,
             queued: usize,
             $(#[$special])* extended: bool,
+            $(#[$special])* wide: bool,
             $(#[$special])* geometry: bool,
         ) -> i32 {
             let owner = (first + lane) as i32 + 1i32;
@@ -124,7 +125,47 @@ macro_rules! evaluator {
                 }
                 pc += 1i32;
                 work += 1u32;
-                if inst >= op::U_CAST && inst <= op::U_SHR {
+                if inst >= op::W_FROM_INT && inst <= op::W_UNSIGNED_LT {
+                    // No floating arithmetic on word payloads, including NaNs and -0.
+                    if wide {
+                        let x = regs[lane + (a + 1usize) * count];
+                        let lhs = x.to_bits();
+                        let mut value = 0.0f64;
+                        if inst == op::W_FROM_INT {
+                            if x >= -2147483648.0f64 && x < 4294967296.0f64 && x == x.floor() {
+                                value = f64::from_bits(x as i64 as u64);
+                            } else { error = 6i32; }
+                        } else if inst == op::W_TO_INT {
+                            value = lhs as i32 as f64;
+                        } else if inst == op::W_TO_UINT {
+                            value = lhs as u32 as f64;
+                        } else if inst == op::W_TO_DOUBLE {
+                            value = lhs as i64 as f64;
+                        } else if inst == op::W_UNSIGNED_TO_DOUBLE {
+                            value = lhs as f64;
+                        } else {
+                            let rhs = regs[lane + (b + 1usize) * count].to_bits();
+                            if inst == op::W_EQ { value = (lhs == rhs) as u32 as f64; }
+                            else if inst == op::W_LT { value = ((lhs as i64) < (rhs as i64)) as u32 as f64; }
+                            else if inst == op::W_UNSIGNED_LT { value = (lhs < rhs) as u32 as f64; }
+                            else {
+                                let mut bits = 0u64;
+                                if inst == op::W_ADD { bits = crate::math::add_u64(lhs, rhs); }
+                                else if inst == op::W_SUB { bits = crate::math::sub_u64(lhs, rhs); }
+                                else if inst == op::W_MUL { bits = crate::math::mul_u64(lhs, rhs); }
+                                else if inst == op::W_AND { bits = lhs & rhs; }
+                                else if inst == op::W_OR { bits = lhs | rhs; }
+                                else if inst == op::W_XOR { bits = lhs ^ rhs; }
+                                else if rhs >= 64u64 { error = 6i32; }
+                                else if inst == op::W_SHL { bits = lhs << rhs; }
+                                else if inst == op::W_SHR { bits = ((lhs as i64) >> (rhs as i64)) as u64; }
+                                else { bits = lhs >> rhs; }
+                                value = f64::from_bits(bits);
+                            }
+                        }
+                        regs[target] = value;
+                    } else { error = 7i32; }
+                } else if inst >= op::U_CAST && inst <= op::U_SHR {
                     // The bank holds every 32-bit integer exactly. Convert
                     // negative signed values modulo 2^32 before shifting.
                     let x = regs[lane + (a + 1usize) * count];
@@ -181,10 +222,14 @@ macro_rules! evaluator {
                     } else {
                         regs[target] = crate::math::log2_64(x);
                     }
-                } else if inst == op::SIN {
+                } else if inst == op::SIN || inst == op::COS {
                     let x = regs[lane + (a + 1usize) * count];
                     if extended {
-                        regs[target] = crate::math::sin64(x);
+                        if inst == op::COS {
+                            regs[target] = crate::math::cos64(x);
+                        } else {
+                            regs[target] = crate::math::sin64(x);
+                        }
                     } else {
                         error = 7i32;
                     }
@@ -488,14 +533,19 @@ macro_rules! evaluator {
                                 } else {
                                     error = checked_store(tags,offset,owner,bind[base + 7usize],regs[target],staged);
                                 }
-                            } else if inst == op::F_ATOMIC_ADD
+                            } else if inst == op::W_ATOMIC_ADD || inst == op::W_ATOMIC_MAX
+                                || inst == op::F_ATOMIC_ADD
                                 || inst == op::F_ATOMIC_MIN
                                 || inst == op::F_ATOMIC_MAX
                             {
                                 // Reserved writer tokens distinguish ordinary reads
-                                // and writes from homogeneous floating reductions.
+                                // and writes from homogeneous packet reductions.
                                 let mut token = 2147483647i32;
-                                if inst == op::F_ATOMIC_MIN {
+                                if inst == op::W_ATOMIC_ADD {
+                                    token = execution_ir::SUM_WORD;
+                                } else if inst == op::W_ATOMIC_MAX {
+                                    token = execution_ir::MAX_I64;
+                                } else if inst == op::F_ATOMIC_MIN {
                                     token -= 1i32;
                                 } else if inst == op::F_ATOMIC_MAX {
                                     token -= 2i32;
@@ -1073,6 +1123,7 @@ pub(super) mod gpu {
         clear_len: u32,
         last: u32,
         #[comptime] extended: bool,
+        #[comptime] wide: bool,
         #[comptime] geometry: bool,
     ) {
         let lane = ABSOLUTE_POS;
@@ -1114,6 +1165,7 @@ pub(super) mod gpu {
                     execution_ir::QUANTUM,
                     0usize,
                     extended,
+                    wide,
                     geometry,
                 );
                 if packet > 0u32 {

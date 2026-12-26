@@ -60,6 +60,10 @@ pub fn exp64(x: f64) -> f64 {
     x.exp()
 }
 #[inline]
+pub fn cos64(x: f64) -> f64 {
+    x.cos()
+}
+#[inline]
 pub fn sin64(x: f64) -> f64 {
     x.sin()
 }
@@ -325,16 +329,21 @@ mod expanded {
 
     #[cube]
     pub fn sin64(x: f64) -> f64 {
-        trig64(x, false)
+        trig64(x, false, false)
+    }
+
+    #[cube]
+    pub fn cos64(x: f64) -> f64 {
+        trig64(x, false, true)
     }
 
     #[cube]
     pub fn tan64(x: f64) -> f64 {
-        trig64(x, true)
+        trig64(x, true, false)
     }
 
     #[cube]
-    pub fn trig64(x: f64, tangent: bool) -> f64 {
+    pub fn trig64(x: f64, tangent: bool, cosine: bool) -> f64 {
         let mut r = x.abs();
         let mut quadrant = 0i32;
         if r >= 1.0f64 && r < f64::INFINITY {
@@ -380,10 +389,14 @@ mod expanded {
             }
             r = fraction * 1.5707963267948966f64;
         }
+        // Rotate the reduced quadrant exactly, even for very large angles.
+        if cosine {
+            quadrant = (quadrant + 1i32) & 3i32;
+        }
         let mut result = x;
         if x.abs() == f64::INFINITY {
             result = f64::NAN;
-        } else if x.abs() > 0.00000001f64 {
+        } else if cosine || x.abs() > 0.00000001f64 {
             let mut offset = 1.0f64;
             let mut term = r;
             if (quadrant & 1i32) != 0i32 {
@@ -420,7 +433,7 @@ mod expanded {
             } else if quadrant >= 2i32 {
                 result = -result;
             }
-            if x < 0.0f64 {
+            if !cosine && x < 0.0f64 {
                 result = -result;
             }
         }
@@ -562,6 +575,10 @@ pub mod log2_64 {
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod exp64 {
     pub use super::expanded::exp64::*;
+}
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub mod cos64 {
+    pub use super::expanded::cos64::*;
 }
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 pub mod sin64 {

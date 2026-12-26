@@ -4,7 +4,7 @@
 //! region are ordinary labelled breaks. Only loops, region boundaries and
 //! a suspended worker need to select an entry at runtime.
 use super::cpu::{instruction, record, record_len};
-use execution_ir::{floating_atomic, op::*, WORDS};
+use execution_ir::{packet_atomic, op::*, WORDS};
 use std::fmt::Write;
 
 const WIDTH: usize = 384;
@@ -71,7 +71,7 @@ pub(super) fn render(
             // that case. Preserve the exact packet and tick ordering.
             let mut packets = 0;
             for inst in &ops[pc..end] {
-                packets += usize::from(floating_atomic(inst[0]));
+                packets += usize::from(packet_atomic(inst[0]));
             }
             writeln!(
                 out,

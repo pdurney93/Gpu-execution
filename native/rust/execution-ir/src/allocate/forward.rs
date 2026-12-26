@@ -2,7 +2,7 @@
 //! Forward private register copies before assigning physical slots. No
 //! memory operation, conversion, arithmetic or bounds check is discarded.
 use super::{allocate, blocks, operands, verify, Code, Instruction, Layout, Operand};
-use crate::floating_atomic;
+use crate::packet_atomic;
 
 #[derive(Default, Clone, Copy)]
 struct Definition {
@@ -200,7 +200,7 @@ pub fn optimize(
 ) -> Result<(Vec<u32>, u32), String> {
     if registers > 131072
         || code.len() > 131072
-        || code.iter().any(|ins| floating_atomic(ins.code as u32))
+        || code.iter().any(|ins| packet_atomic(ins.code as u32))
     {
         return allocate(code, registers, literals, bindings);
     }

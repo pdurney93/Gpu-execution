@@ -388,6 +388,9 @@ pub(super) fn render(
     let mut checks = String::new();
     for (slot, (arg, layout)) in args.iter().zip(storage).enumerate() {
         let (id, ty, rank, width) = (&arg.name, arg.ty, arg.rank, arg.width);
+        if matches!(ty, "i64" | "u64") {
+            return None;
+        }
         if !arg.array {
             if ty == "bool" || layout.access != Access::Input {
                 return None;
@@ -395,9 +398,6 @@ pub(super) fn render(
             write!(params, "s{slot}:&[{ty}],").unwrap();
             write!(values, "&[v_{id}],").unwrap();
             continue;
-        }
-        if ty == "i64" {
-            return None;
         }
         let mutable = match layout.access {
             Access::Update

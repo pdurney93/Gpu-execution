@@ -2,7 +2,7 @@
 //! Lower proven local component indices to ordinary private register
 //! copies. Dynamic and invalid indices still go through the evaluator.
 use super::{allocate, blocks, forward::compact, operands, Code, Instruction, Layout, Operand};
-use crate::{floating_atomic, verify, QUANTUM};
+use crate::{packet_atomic, verify, QUANTUM};
 
 fn direct_components(code: &mut [Instruction], registers: usize, literals: &[f64]) {
     let mut known = vec![None; registers];
@@ -64,7 +64,7 @@ pub fn specialize(
         let (words, count) = allocate(source, registers, literals, bindings)?;
         return Ok((words, count, count));
     }
-    let packets = source.iter().any(|ins| floating_atomic(ins.code as u32));
+    let packets = source.iter().any(|ins| packet_atomic(ins.code as u32));
     let original = if packets {
         Some(allocate(source, registers, literals, bindings)?)
     } else {
