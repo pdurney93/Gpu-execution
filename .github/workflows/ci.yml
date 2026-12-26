@@ -1,0 +1,48 @@
+name: Standalone platform
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup default stable
+      - run: python -m pip install build twine -r docs/requirements.txt
+      - run: sphinx-build -W --keep-going -b html docs docs/_build/html
+      - run: python -m build
+      - run: python -m twine check --strict dist/*
+      - name: Check the installed wheel
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel"
+          source "$RUNNER_TEMP/wheel/bin/activate"
+          python -m pip install dist/*.whl
+          python -B platform/test_distribution.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-and-manual
+          path: |
+            dist/
+            docs/_build/html/
+
+  standalone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+      - run: bash platform/validate-export.sh
