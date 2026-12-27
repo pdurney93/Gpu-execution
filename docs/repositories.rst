@@ -88,6 +88,34 @@ Use a new path on each run. With ``--gpu-only``, the runner requires
 physical device launches, checks completion and rejects skipped launches.
 The Python host still runs on the CPU.
 
+Solve a linear system
+---------------------
+
+The bridge supports ``warp.optim.linear.bicgstab`` for a single square
+``LinearOperator`` with matching one-dimensional float32 or float64 vectors.
+The initial guess ``x`` is updated in place. Check the returned residual
+against the returned tolerance before accepting a solution.
+
+.. code-block:: python
+
+   from warp.optim.linear import bicgstab
+
+   steps, residual, limit = bicgstab(A, b, x, M=inverse_diagonal, tol=1e-8,
+                                     atol=1e-12, maxiter=200)
+   if not residual <= limit:
+       raise ArithmeticError(f"BiCGStab stopped at step {steps} with residual {residual}")
+
+The solver accepts a diagonal vector or a second linear operator as a right
+preconditioner. Its vector updates and reductions run on the selected
+device. Scalar checks synchronize with the host. Iteration counts can differ
+from NVIDIA Warp. Multiple batches, left preconditioning, deferred solvers
+and graph capture of the solve are unsupported.
+
+For particle source offsets, ``wp.utils.array_scan`` accepts separate
+equal-length int32 vectors on one device. It checks for negative counts
+and overflow before writing the output. Pass ``inclusive=False`` to exclude
+the current count from each prefix. Call it outside graph capture.
+
 Inspect limitations
 -------------------
 

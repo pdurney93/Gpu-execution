@@ -538,54 +538,6 @@ fn set_module_options(options: HashMap<String, bool>) -> PyResult<()> {
     }
     Ok(())
 }
-#[pyclass(name = "LinearOperator", module = "warp.optim.linear")]
-struct LinearOperator {
-    #[pyo3(get)]
-    shape: (usize, usize),
-    #[pyo3(get)]
-    dtype: Py<PyAny>,
-    #[pyo3(get)]
-    device: Py<PyAny>,
-    #[pyo3(get)]
-    matvec: Py<PyAny>,
-    #[pyo3(get)]
-    batch_offsets: Option<Py<PyAny>>,
-}
-#[pymethods]
-impl LinearOperator {
-    #[new]
-    #[pyo3(signature=(shape,dtype,device,matvec,batch_offsets=None))]
-    fn new(
-        py: Python<'_>,
-        shape: (usize, usize),
-        dtype: Py<PyAny>,
-        device: Py<PyAny>,
-        matvec: Py<PyAny>,
-        batch_offsets: Option<Py<PyAny>>,
-    ) -> PyResult<Self> {
-        if !matvec.bind(py).is_callable() {
-            return Err(value_error("matvec callback is required"));
-        }
-        Ok(Self {
-            shape,
-            dtype,
-            device,
-            matvec,
-            batch_offsets,
-        })
-    }
-}
-#[pyfunction(signature=(*args,**kwargs))]
-fn bicgstab(
-    args: &Bound<'_, PyTuple>,
-    kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
-) -> PyResult<()> {
-    let _ = (args, kwargs);
-    Err(unsupported(
-        "warp.optim.linear.bicgstab is unavailable for this execution backend",
-    ))
-}
-
 // Importing a subclass does not instantiate the solver. The native
 // optimizer ABI is private to Warp and must fail before doing any work.
 #[pyclass(name = "GMRES", module = "warp.optim.linear", subclass)]
@@ -767,7 +719,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("types", types)?;
     let optim = PyModule::new(m.py(), "warp.optim")?;
     let linear = PyModule::new(m.py(), "warp.optim.linear")?;
-    linear.add_class::<LinearOperator>()?;
+    linear.add_class::<super::linear::LinearOperator>()?;
     linear.add_class::<Gmres>()?;
     m.add("__version__", "1.17.0")?;
     m.add(
@@ -776,7 +728,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add("__engine_version__", env!("CARGO_PKG_VERSION"))?;
     m.add_function(wrap_pyfunction!(is_conditional_graph_supported, m)?)?;
-    linear.add_function(wrap_pyfunction!(bicgstab, &linear)?)?;
+    linear.add_function(wrap_pyfunction!(super::linear::bicgstab, &linear)?)?;
     optim.add("linear", &linear)?;
     m.add("optim", &optim)?;
     let modules = m.py().import("sys")?.getattr("modules")?;

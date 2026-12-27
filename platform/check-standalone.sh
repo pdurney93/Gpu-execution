@@ -58,6 +58,7 @@ for device in cpu vulkan-software; do
             "$python" -B platform/test_translation.py
     done
     GPU_EXECUTION_DEVICE="$device" "$python" -B platform/test_repo_run.py
+    GPU_EXECUTION_DEVICE="$device" "$python" -B platform/test_linear.py
 done
 "$python" -B platform/test_dual_precision.py
 

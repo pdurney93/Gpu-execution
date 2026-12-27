@@ -6,6 +6,7 @@ mod api;
 mod binding;
 mod context;
 mod graph;
+mod linear;
 mod mirror;
 #[cfg(feature = "vulkan")]
 mod readback;
@@ -1043,13 +1044,17 @@ fn zeros(
         true,
     )
 }
-#[pyfunction(signature=(src,device=None,*,pinned=false))]
+#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=false))]
 fn zeros_like(
     py: Python<'_>,
     src: &Array,
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
+    requires_grad: bool,
 ) -> PyResult<Array> {
+    if requires_grad {
+        return Err(unsupported("automatic differentiation is unavailable"));
+    }
     allocate_like(py, src, device, pinned, true)
 }
 #[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]

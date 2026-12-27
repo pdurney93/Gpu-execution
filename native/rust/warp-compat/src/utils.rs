@@ -60,7 +60,7 @@ fn check_array(a: &Array) -> PyResult<()> {
     Ok(())
 }
 
-fn conflicts(py: Python<'_>, a: &Array, b: &Array) -> PyResult<bool> {
+pub(super) fn conflicts(py: Python<'_>, a: &Array, b: &Array) -> PyResult<bool> {
     if a.interval().overlaps(&b.interval()) || Rc::ptr_eq(&a.storage, &b.storage) {
         return Ok(true);
     }
@@ -158,7 +158,7 @@ fn bad_axis() -> PyErr {
 }
 
 #[pyfunction(signature=(a,b,out=None,count=None,axis=None))]
-fn array_inner<'py>(
+pub(super) fn array_inner<'py>(
     a: &Bound<'py, Array>,
     b: &Bound<'py, Array>,
     out: Option<&Bound<'py, Array>>,
@@ -178,10 +178,50 @@ fn array_sum<'py>(
     reduce(values, None, out, value_count, axis)
 }
 
+#[gpu_execution::kernel]
+fn include_counts(i: usize, src: &[i32], dst: &mut [i32]) {
+    dst[i] += src[i];
+}
+
+#[pyfunction(signature=(in_array,out_array,inclusive=true))]
+fn array_scan(
+    py: Python<'_>,
+    in_array: &Array,
+    out_array: &Array,
+    inclusive: bool,
+) -> PyResult<()> {
+    graph::outside("array_scan")?;
+    if in_array.dims.len() != 1
+        || in_array.dims != out_array.dims
+        || in_array.target != out_array.target
+        || conflicts(py, in_array, out_array)?
+    {
+        return Err(value_error(
+            "array_scan requires separate matching vectors on one device",
+        ));
+    }
+    in_array.prepare(py)?;
+    out_array.prepare(py)?;
+    {
+        let input = in_array.data()?;
+        let mut output = out_array.data_mut()?;
+        let (Storage::I32(x), Storage::I32(y)) = (&*input, &mut *output) else {
+            return Err(unsupported("array_scan supports nonnegative int32 counts"));
+        };
+        // The exclusive scan checks the entire total before publishing offsets.
+        x.exclusive_scan(y, 0).map_err(value_error)?;
+        if inclusive && !x.is_empty() {
+            include_counts(x.device(), x.len(), x, y).map_err(value_error)?;
+        }
+    }
+    out_array.export_view(py)
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     let utils = PyModule::new(py, "warp.utils")?;
     utils.add_function(wrap_pyfunction!(array_sum, &utils)?)?;
+    utils.add_function(wrap_pyfunction!(array_scan, &utils)?)?;
     utils.add_function(wrap_pyfunction!(array_inner, &utils)?)?;
     m.add("utils", &utils)?;
     py.import("sys")?

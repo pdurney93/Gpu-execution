@@ -127,6 +127,11 @@ Run `platform/test_translation.py` in the installed bridge environment
 with `WARP_CHECKED=1 WARP_ORDERED=0`, setting `GPU_EXECUTION_DEVICE` and
 `WARP_FLOAT` for each desired configuration.
 
+The [repository guide](../docs/repositories.rst) describes the public
+single-system BiCGStab solver, its callback and preconditioner requirements,
+and the int32 count scan. Reverse-mode differentiation and the private Warp
+GMRES API remain unsupported.
+
 ## Evidence and performance
 
 For startup measurements, time `warp-import plan` (preflight translation)
