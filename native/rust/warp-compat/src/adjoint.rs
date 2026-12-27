@@ -21,6 +21,14 @@ impl Array {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct GradientLayout {
+    interval: window::Interval,
+    dims: Vec<usize>,
+    steps: Vec<usize>,
+    dtype: String,
+}
+
 pub(super) struct Product {
     pub(super) plan: Arc<derivative::Product>,
     pub(super) slots: Vec<usize>,
@@ -161,7 +169,9 @@ impl Product {
         let mut inputs = Vec::new();
         let mut scratch = Vec::new();
         let mut writes = Vec::new();
-        let mut destinations = Vec::new();
+        let mut destinations: Vec<(usize, GradientLayout)> = Vec::new();
+        let mut aliases = Vec::new();
+        let offset = plan.arguments.len() + dims.len().saturating_sub(1);
         for (arg, &slot) in plan.arguments.iter().zip(&self.slots) {
             if arg.array {
                 let a = flat[slot].extract::<PyRef<'_, Array>>()?;
@@ -193,11 +203,26 @@ impl Product {
                 }
                 if matches!(extra, Extra::Gradient(_)) {
                     let interval = grad.interval();
-                    if destinations.iter().any(|prior| interval.overlaps(prior)) {
-                        return Err(unsupported("overlapping input gradients"));
+                    let layout = GradientLayout {
+                        interval,
+                        dims: grad.dims.clone(),
+                        steps: grad.steps(),
+                        dtype: grad.dtype_name.clone(),
+                    };
+                    if let Some((owner, _)) =
+                        destinations.iter().find(|(_, prior)| *prior == layout)
+                    {
+                        aliases.push((offset + at, *owner));
+                        continue;
                     }
-                    destinations.push(interval);
-                    writes.push((at, handle));
+                    if destinations
+                        .iter()
+                        .any(|(_, prior)| interval.overlaps(&prior.interval))
+                    {
+                        return Err(unsupported("partially overlapping input gradients"));
+                    }
+                    destinations.push((offset + at, layout));
+                    writes.push((scratch.len(), handle));
                 }
                 grad.prepare(py)?;
                 let data = grad.data()?;
@@ -243,7 +268,18 @@ impl Product {
             for &extent in dims.iter().skip(1) {
                 bindings.push(Binding::Scalar(extent as f64));
             }
-            for (extra, buf) in plan.extra.iter().zip(&mut scratch) {
+            let mut buffers = scratch.iter_mut();
+            for extra in &plan.extra {
+                if let Extra::Gradient(i) = *extra {
+                    if aliases.iter().any(|&(slot, _)| slot == bindings.len()) {
+                        let arg = &plan.arguments[i];
+                        bindings.push(Binding::SharedUpdate(arg.rank as u32, arg.width as u32));
+                        continue;
+                    }
+                }
+                let buf = buffers
+                    .next()
+                    .ok_or_else(|| value_error("missing adjoint storage"))?;
                 bindings.push(match *extra {
                     Extra::Seed(i) => Binding::Input(
                         buf,
@@ -271,7 +307,7 @@ impl Product {
                 bindings.push(Binding::Scalar(f64::from(consume)));
             }
             Program::new(plan.registers, &plan.code, &plan.literals)
-                .execute(device, n, &mut bindings)
+                .execute_with_aliases(device, n, &mut bindings, &aliases)
                 .map_err(value_error)?;
         }
         for (at, handle) in writes {

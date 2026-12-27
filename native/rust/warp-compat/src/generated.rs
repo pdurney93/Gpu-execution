@@ -110,7 +110,11 @@ pub(super) fn launch<'py>(
                     _ => return Err(unsupported("generated array type")),
                 };
                 let device = target.get_or_insert_with(context::default_device);
-                obj = Bound::new(py, Array::empty_binding(py, field.rank, ty, field.width, device)?)?.into_any();
+                obj = Bound::new(
+                    py,
+                    Array::empty_binding(py, field.rank, ty, field.width, device)?,
+                )?
+                .into_any();
             }
             let a = obj.extract::<PyRef<'_, Array>>()?;
             let ty = match base(&a.dtype_name) {
@@ -174,6 +178,15 @@ pub(super) fn launch<'py>(
 
 #[pymethods]
 impl Command {
+    fn set_dim(&mut self, dim: &Bound<'_, PyAny>) -> PyResult<()> {
+        let dims = shape(dim)?;
+        if dims.len() != self.plan.plan.rank {
+            return Err(value_error("generated kernel rank mismatch"));
+        }
+        gpu_execution::launch_size(&dims).map_err(value_error)?;
+        self.dims = dims;
+        Ok(())
+    }
     fn set_param_by_name(&mut self, name: &str, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let (index, arg) = self
             .plan

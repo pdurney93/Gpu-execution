@@ -19,6 +19,12 @@ class _FunctionType(type):
 
 class Function(metaclass=_FunctionType):
     def __new__(cls, func, key=None, namespace="", module=None, source=None, defaults=None):
+        previous = func.__globals__.get(func.__name__)
+        if (source is None and isinstance(previous, Function)
+                and previous.__module__ == func.__module__
+                and previous.__qualname__ == func.__qualname__
+                and previous.__code__.co_firstlineno < func.__code__.co_firstlineno):
+            func._warp_overloads = (*getattr(previous, "_warp_overloads", ()), previous)
         func._warp_function = True
         func.func = func
         func.key = key or func.__name__
@@ -88,6 +94,10 @@ def collect(function, name, source):
                     definitions.append(ast.unparse(declaration))
                     emitted[ref] = native
             elif isinstance(value, Function):
+                if ref not in emitted and ref not in active:
+                    for overload in getattr(value, "_warp_overloads", ()):
+                        visit(overload, ref, overload.source, "func")
+                        del emitted[ref]
                 visit(value.func, ref, value.source, "func")
             elif isinstance(value, type) and getattr(value, "__warp_record__", False):
                 visit(value, ref, None, "struct")

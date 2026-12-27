@@ -138,7 +138,62 @@ def record_fields(device):
     np.testing.assert_array_equal(depth.numpy(), [4., 16.])
 
 
+@wp.struct
+class Map:
+    order: wp.array(dtype=wp.int32)
+    offset: int
+
+
+@wp.func
+def resolve(i: int, lookup: Map):
+    return lookup.order[i] + lookup.offset
+
+
+@wp.func
+def resolve(i: int, lookup: wp.array(dtype=wp.int32)):
+    return lookup[i]
+
+
+def pair(x, y, out, lookup):
+    raise AssertionError("Python body must not be called")
+
+
+def shared_gradients(device):
+    source = """def pair(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64),
+            out: wp.array(dtype=wp.float64), lookup: Map):
+    i = wp.tid()
+    j = resolve(i, lookup)
+    out[i] = x[j] + wp.float64(2.) * y[j]
+"""
+    kernel = wp.Kernel(pair, key="pair", module=wp.get_module("mapping"), source=source)
+    lookup = Map()
+    lookup.order = wp.array([1, 0], dtype=wp.int32, device=device)
+    lookup.offset = 0
+    x = wp.array([2., 5.], dtype=wp.float64, device=device, requires_grad=True)
+    out = wp.zeros_like(x)
+    args = [x, x, out, lookup]
+    command = wp.launch(kernel, dim=1, inputs=args, device=device, record_cmd=True)
+    command.launch()
+    np.testing.assert_array_equal(out.numpy(), [15., 0.])
+    command.set_dim(2)
+    with np.testing.assert_raises(ValueError):
+        command.set_dim((1, 2))
+    command.launch()
+    np.testing.assert_array_equal(out.numpy(), [15., 6.])
+    x.grad.assign([1., 2.])
+    out.grad.assign([3., 4.])
+    wp.launch(kernel, dim=2, inputs=args, device=device, adjoint=True,
+              adj_inputs=[x.grad, x.grad, out.grad, None])
+    np.testing.assert_array_equal(x.grad.numpy(), [13., 11.])
+    np.testing.assert_array_equal(out.grad.numpy(), [0., 0.])
+    grad = wp.zeros(3, dtype=wp.float64, device=device)
+    with np.testing.assert_raises(NotImplementedError):
+        wp.launch(kernel, dim=2, inputs=args, device=device, adjoint=True,
+                  adj_inputs=[grad[:2], grad[1:], out.grad, None])
+
+
 def check(device):
+    shared_gradients(device)
     generated(device)
     reductions(device)
     record_fields(device)
