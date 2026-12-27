@@ -655,6 +655,7 @@ impl Compiler<'_> {
         if self.guarded.contains(name) {
             self.optional.insert(name.into());
         } else if direct {
+            *self.branch_only.entry(name.into()).or_insert(true) &= self.in_branch;
             // Only a uniform launch scalar can remove a required binding.
             // Any unconditional access or different guard restores the usual
             // size requirement. Track through helper storage aliases.

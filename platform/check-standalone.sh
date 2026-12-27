@@ -28,7 +28,7 @@ importer="$target_dir/debug/warp-import"
 [[ -x "$importer" ]] || { echo "Missing warp-import at $importer" >&2; exit 1; }
 
 "$python" -m pip install --disable-pip-version-check --no-deps --no-build-isolation .
-"$python" -c 'import importlib.metadata as m; expected = {"numpy": "2.2.6", "mpmath": "1.3.0", "setuptools": "80.9.0", "wheel": "0.45.1", "gpu-execution-warp": "0.2.0"}; assert all(m.version(name) == version for name, version in expected.items()); assert not any(d.metadata["Name"].lower() == "warp-lang" for d in m.distributions() if d.metadata["Name"])'
+"$python" -c 'import importlib.metadata as m; expected = {"numpy": "2.2.6", "mpmath": "1.3.0", "setuptools": "80.9.0", "wheel": "0.45.1", "gpu-execution-warp": "0.3.0"}; assert all(m.version(name) == version for name, version in expected.items()); assert not any(d.metadata["Name"].lower() == "warp-lang" for d in m.distributions() if d.metadata["Name"])'
 
 export GPU_EXECUTION_IMPORTER="$importer"
 export GPU_EXECUTION_CACHE="$work/loader-cache"

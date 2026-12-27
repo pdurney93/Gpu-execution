@@ -11,20 +11,40 @@ import sys
 import sysconfig
 import tempfile
 
+from gpu_execution.discovery import script_sources
 from gpu_execution.toolchain import (
     cache_root, compiler_environment, importer as resolve_importer, private_directory,
 )
 
 
-def _roots():
+def _roots(env):
     configured = os.environ.get("GPU_EXECUTION_SOURCES")
     if configured is None:
         configured = getattr(sys.modules["__main__"], "__file__", None)
         if not configured or configured == "<stdin>":
             return []
+        entry = Path(configured).resolve(strict=True)
+        if entry.suffix != ".py" or entry.is_relative_to(Path(sys.prefix)):
+            return [str(entry)]
+        files, packages, precision = script_sources(entry)
+        if any(os.pathsep in str(path) for path in files):
+            raise ImportError("source paths cannot contain the platform path separator")
+        if packages:
+            env.setdefault("WARP_IMPORT_ROOTS", os.pathsep.join(map(str, packages)))
+        env.setdefault("WARP_FLOAT", precision)
+        env.setdefault("WARP_CHECKED", "1")
+        env.setdefault("WARP_ORDERED", "0")
+        return list(map(str, files))
     if any(not item for item in configured.split(os.pathsep)):
         raise ImportError("Set GPU_EXECUTION_SOURCES to your kernel file or package directory")
-    return [str(Path(name).resolve(strict=True)) for name in configured.split(os.pathsep)]
+    paths = [Path(name).resolve(strict=True) for name in configured.split(os.pathsep)]
+    packages = [str(path) for path in paths if path.is_dir() and (path / "__init__.py").is_file()]
+    if packages:
+        env.setdefault("WARP_IMPORT_ROOTS", os.pathsep.join(packages))
+        env.setdefault("WARP_FLOAT", "f64")
+        env.setdefault("WARP_CHECKED", "1")
+        env.setdefault("WARP_ORDERED", "0")
+    return list(map(str, paths))
 
 
 def _digest(path):
@@ -35,9 +55,9 @@ def _digest(path):
     return digest.hexdigest()
 
 
-def _key(importer, paths, options):
+def _key(importer, paths, options, env=None):
     # Resolve static helpers with the same compiler used by the bridge.
-    report = subprocess.check_output([importer, "inputs", *paths])
+    report = subprocess.check_output([importer, "inputs", *paths], env=env)
     inputs = json.loads(report)
     if inputs.get("schema") != 1 or "has_kernels" not in inputs:
         raise ImportError("Rebuild warp-import with version 1 compiler input support")
@@ -59,7 +79,7 @@ def _key(importer, paths, options):
         if path.is_file():
             files.add(path)
     flags = {}
-    for name, value in os.environ.items():
+    for name, value in (os.environ if env is None else env).items():
         if name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_FEATURE_", "PYO3_", "CXX_", "CXXFLAGS_", "CC_", "CFLAGS_")) or name in (
             "CC", "CXX", "CFLAGS", "CXXFLAGS", "AR", "ARFLAGS", "CARGO", "RUSTC_WRAPPER",
             "WARP_GLOBALS", "WARP_FLOAT", "WARP_ORDERED", "WARP_CHECKED", "WARP_IMPORT_ROOTS", "WARP_ONLY_KERNELS",
@@ -101,7 +121,8 @@ def _compile():
     else:
         raise ImportError(f"Unsupported GPU_EXECUTION_DEVICE {device!r}, expected cpu, cuda, cuda:0, rocm, vulkan:N, arc or vulkan-software")
     importer = resolve_importer()
-    paths = _roots()
+    env = compiler_environment(importer)
+    paths = _roots(env)
     profile = os.environ.get("GPU_EXECUTION_PROFILE", "debug")
     if profile == "release":
         options.append("--release")
@@ -109,7 +130,7 @@ def _compile():
         raise ImportError("GPU_EXECUTION_PROFILE must be debug or release")
 
     cache = cache_root()
-    key, has_kernels = _key(importer, paths, options)
+    key, has_kernels = _key(importer, paths, options, env)
     entry = cache / key
     library = "warp.pyd" if os.name == "nt" else "warp.so"
     if not entry.exists():
@@ -121,10 +142,9 @@ def _compile():
                     command.extend(["--also", path])
             else:
                 command = [importer, "host", output, *options]
-            env = compiler_environment(importer)
             env["GPU_EXECUTION_BUILD_KEY"] = key
             subprocess.run(command, check=True, env=env, stdout=sys.stderr)
-            if _key(importer, paths, options) != (key, has_kernels):
+            if _key(importer, paths, options, env) != (key, has_kernels):
                 raise ImportError("Compiler inputs changed during the build. Retry with stable sources")
             (output / "sha256").write_text(_digest(output / library), encoding="ascii")
             try:
@@ -143,7 +163,7 @@ def _compile():
 def _load():
     try:
         artifact = _compile()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, SyntaxError, ValueError, subprocess.CalledProcessError) as error:
         raise ImportError(f"GPU Execution could not prepare the Warp extension: {error}") from error
     spec = importlib.util.spec_from_file_location(__name__, artifact)
     if spec is None or spec.loader is None:

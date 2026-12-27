@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Plan and launch a repository entry point using the installed Warp bridge."""
 import argparse
-import ast
 from collections import Counter
 import json
 import os
@@ -9,74 +8,10 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
-import tokenize
 import time
 
+from gpu_execution.discovery import discover, local
 from gpu_execution.toolchain import importer as resolve_importer
-
-
-def local(root, name):
-    path = (root / name).resolve(strict=True)
-    if not path.is_relative_to(root) or not path.is_file() or path.suffix != ".py":
-        raise ValueError(f"expected a Python file inside {root}, got {path}")
-    return path
-
-
-def modules(root, entry, search, precisions):
-    """Follow ordinary imports, including package initializers, without executing them."""
-    pending = [entry]
-    seen = set()
-
-    def resolve(bases, parts):
-        for base in bases:
-            files = []
-            for part in parts:
-                base = base / part
-                init = base / "__init__.py"
-                if init.is_file():
-                    files.append(init)
-                elif base.with_suffix(".py").is_file():
-                    files.append(base.with_suffix(".py"))
-                    break
-                elif not base.is_dir():
-                    break
-            if files:
-                pending.extend(local(root, path) for path in files)
-                return
-
-    while pending:
-        file = pending.pop()
-        if file in seen:
-            continue
-        seen.add(file)
-        with tokenize.open(file) as source:
-            tree = ast.parse(source.read(), filename=str(file))
-        precisions.update(module_precisions(tree))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    resolve(search, alias.name.split("."))
-            elif isinstance(node, ast.ImportFrom):
-                bases = search
-                if node.level:
-                    if node.level > len(file.relative_to(root).parts):
-                        raise ValueError(f"relative import escapes repository in {file}")
-                    bases = [file.parents[node.level - 1]]
-                prefix = node.module.split(".") if node.module else []
-                for alias in node.names:
-                    resolve(bases, prefix + ([] if alias.name == "*" else [alias.name]))
-    return sorted(seen)
-
-
-def module_precisions(tree):
-    for node in tree.body:
-        if not isinstance(node, ast.Assign) or len(node.targets) != 1:
-            continue
-        name, value = node.targets[0], node.value
-        if (isinstance(name, ast.Name) and name.id == "WP_FLOAT"
-                and isinstance(value, ast.Attribute) and value.attr in ("float32", "float64")
-                and isinstance(value.value, ast.Name) and value.value.id in ("wp", "warp")):
-            yield value.attr
 
 
 def configure(args, root, entry, search):
@@ -91,27 +26,8 @@ def configure(args, root, entry, search):
             target.extend(items)
     if any(not part.isidentifier() for name in args.kernel for part in name.split(".")):
         raise ValueError("expected individual kernel names")
-    precisions = set()
-    if args.source:
-        files = sorted({local(root, name) for name in args.source})
-        if not args.precision:
-            for file in files:
-                with tokenize.open(file) as source:
-                    text = source.read()
-                if "WP_FLOAT" in text:
-                    precisions.update(module_precisions(ast.parse(text, filename=str(file))))
-    else:
-        files = modules(root, entry, search, precisions)
-    packages = set()
-    for file in files:
-        parent = file.parent
-        while parent != root and (parent / "__init__.py").is_file():
-            if parent.parent in search:
-                packages.add(parent)
-                break
-            parent = parent.parent
-
-    args.precision = args.precision or ("f32" if precisions == {"float32"} else "f64")
+    files, packages, precision = discover(root, entry, search, args.source)
+    args.precision = args.precision or precision
     env = os.environ
     env.pop("WARP_ONLY_KERNELS", None)
     env.pop("WARP_IMPORT_ROOTS", None)
@@ -161,7 +77,7 @@ def main(argv=None):
     parser.add_argument("--preflight", action="store_true", help="static translation check only")
     parser.add_argument("--kernel", action="append", default=[], help="select a kernel name (repeatable)")
     parser.add_argument("--manifest", type=Path, help="read source paths and kernel names from JSON")
-    parser.add_argument("--source", action="append", default=[], help="replace import discovery with source files")
+    parser.add_argument("--source", action="append", default=[], help="replace import discovery with files or package directories")
     parser.add_argument("--stats", type=Path, help="write device counters and entry runtime to a new file")
     parser.add_argument("--trace", type=Path, help="write synchronized per-kernel timing JSON to a new file")
     if argv is None:

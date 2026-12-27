@@ -27,9 +27,10 @@ Repository runner
 
    Check selected definitions and exit before importing the application.
 
-.. option:: --source FILE
+.. option:: --source PATH
 
-   Replace import discovery with one or more source files. Repeat for each file.
+   Replace discovery with files or directories relative to the model root.
+   Repeat for each path.
 
 .. option:: --kernel NAME
 
@@ -106,8 +107,10 @@ Environment
 .. envvar:: GPU_EXECUTION_SOURCES
 
    Files or directories separated by the OS path separator for a direct
-   Python import. By default the loader inspects the main script. The
-   repository runner supplies its selected files.
+   Python import. By default the loader follows local imports from the
+   main Python script. For notebooks, test runners and computed module
+   names, set this before importing Warp. The repository runner supplies
+   its selected files.
 
 .. envvar:: GPU_EXECUTION_GPU_ONLY
 

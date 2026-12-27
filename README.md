@@ -25,9 +25,18 @@ Keep the native toolchain available.
 
 ## Run your repository
 
-Install your model's other dependencies in the same environment. The first
-command checks translation without running your application. For a physical
-GPU install a Vulkan loader and driver, then choose an adapter by index.
+Install the model's other dependencies in the bridge environment. For a
+Python script, the first `import warp` follows local imports and builds the
+discovered kernels. The script must be able to import the model as usual.
+
+```sh
+cd ../model
+GPU_EXECUTION_DEVICE=cpu python examples/run.py
+```
+
+For a translation check or device evidence, use the runner from the original
+directory. Vulkan uses the installed loader and driver. CPU and Vulkan
+execution require no CUDA toolkit.
 
 ```sh
 gpu-execution run ../model --entry examples/run.py --preflight

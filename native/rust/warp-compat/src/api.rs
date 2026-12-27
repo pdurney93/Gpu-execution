@@ -163,8 +163,14 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     let annotations = class.getattr("__annotations__")?;
     let fields = annotations.cast::<PyDict>()?;
     let columns = PyDict::new(py);
+    let variables = PyDict::new(py);
+    let namespace = py.import("types")?.getattr("SimpleNamespace")?;
     for (name, kind) in fields.iter() {
         let kind = record_type(class, kind, &warp, &builtins)?;
+        let descriptor = namespace.call0()?;
+        descriptor.setattr("label", &name)?;
+        descriptor.setattr("type", &kind)?;
+        variables.set_item(&name, descriptor)?;
         let attribute = name.extract::<String>()?;
         let scalar = warp_dtype(&kind)?;
         for ty in [
@@ -218,6 +224,9 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
             // A tuple in declaration order matches Warp for scalar records.
             class.setattr("numpy_value", module.getattr("astuple")?)?;
         }
+    }
+    if !fields.contains("vars")? {
+        class.setattr("vars", variables)?;
     }
     class.setattr("__warp_record__", true)?;
     module.getattr("dataclass")?.call((class,), Some(&config))
@@ -655,6 +664,10 @@ fn list_vulkan(py: Python<'_>) -> PyResult<Vec<Py<pyo3::types::PyDict>>> {
     Ok(devices)
 }
 #[pyfunction]
+fn is_device_available(device: &Bound<'_, PyAny>) -> bool {
+    get_device(Some(device), None).is_ok()
+}
+#[pyfunction]
 fn is_cuda_available() -> bool {
     cfg!(feature = "cuda") && open("cuda:0").is_ok()
 }
@@ -713,6 +726,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(list_vulkan, m)?)?;
     m.add_function(wrap_pyfunction!(get_devices, m)?)?;
     m.add_function(wrap_pyfunction!(is_cuda_available, m)?)?;
+    m.add_function(wrap_pyfunction!(is_device_available, m)?)?;
     m.add_function(wrap_pyfunction!(synchronize_stream, m)?)?;
     m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
     m.add("config", Config)?;

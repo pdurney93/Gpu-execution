@@ -1152,7 +1152,8 @@ fn expand(mut f: ItemFn, exact: bool, single: bool, ordered: bool) -> syn::Resul
                 if mutability.is_some() {
                     return Err(Error::new_spanned(ty, "uniform buffers must be read-only"));
                 }
-                checks.push(quote!(#ident.check(__gpu_device,1,true,stringify!(#ident))?;));
+                // Every lane reads element zero. The buffer can contain other elements.
+                checks.push(quote!(#ident.check(__gpu_device,1,false,stringify!(#ident))?;));
             } else {
                 checks.push(
                     quote!(#ident.check(__gpu_device, __gpu_n, #exact, stringify!(#ident))?;),

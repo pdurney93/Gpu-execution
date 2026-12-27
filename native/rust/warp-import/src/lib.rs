@@ -642,14 +642,49 @@ fn audit_module(
             result,
         });
     }
+    let mut dependencies = Vec::new();
     if modes.checked {
         adapters::factories(&ast, &symbols, &lines, alias, &constants, &mut findings);
+        for (outer, f, scope) in discovery::local_kernels(&ast) {
+            let start = lines.line(f);
+            if findings.iter().any(|item| item.line == start) {
+                continue;
+            }
+            let mut integers = globals.clone();
+            let mut local = Symbols::collect(&scope, alias, &mut integers, &bindings);
+            local.origin = symbols.origin.clone();
+            let linked = match path {
+                Some(p) => Imports::read(p, &scope, roots)?,
+                None => Imports::default(),
+            };
+            linked.attach(&mut local, alias, &mut integers);
+            let mut compiler = Compiler {
+                symbols: Some(&local),
+                lines: Some(&lines),
+                alias,
+                constants: integers,
+                line: start,
+                sums: modes.sums,
+                allow_ordered: modes.ordered,
+                allow_checked: modes.checked,
+                ..Default::default()
+            };
+            let result = compiler.specialize(f).map_err(|e| format!("line {}: {e}", compiler.line));
+            findings.push(Finding {
+                name: format!("{}.{}", outer.name, f.name),
+                line: start,
+                kind: "kernel",
+                result,
+            });
+            discovery::add_dependencies(&mut dependencies, linked.dependencies);
+        }
     }
     discovery::complete(&ast, &lines, &symbols, &mut findings);
+    discovery::add_dependencies(&mut dependencies, imports.dependencies);
     Ok(Audit {
         findings,
         overloads,
-        dependencies: imports.dependencies,
+        dependencies,
     })
 }
 
@@ -916,6 +951,8 @@ struct Compiler<'a> {
     guarded: HashSet<String>,
     direct: HashSet<String>,
     branch: Option<String>,
+    in_branch: bool,
+    branch_only: HashMap<String, bool>,
     extent_vars: HashMap<String, loop_extents::Extent>,
     loop_ranges: HashMap<String, loop_extents::Extent>,
     loop_reads: HashMap<String, Option<loop_extents::Requirement>>,
@@ -1045,11 +1082,62 @@ impl Compiler<'_> {
                     ..Default::default()
                 };
                 if let Ok(translation) = fixed.lower(f) {
+                    // An explicit value stored to an untyped array constrains
+                    // the destination, but need not constrain read-only inputs.
+                    if let Some(mixed) = self.mixed_inputs(f, &translation, ty) {
+                        return Ok(mixed);
+                    }
                     return Ok(translation);
                 }
             }
         }
         result
+    }
+    fn mixed_inputs(
+        &self,
+        f: &ast::StmtFunctionDef,
+        fixed: &Translation,
+        ty: Ty,
+    ) -> Option<Translation> {
+        let mut typed = f.clone();
+        let mut input = false;
+        let mut output = false;
+        let dtype = if ty == "f64" { "float64" } else { "float32" };
+        for arg in &fixed.arguments {
+            if !arg.array || arg.field.is_some() || arg.width != 1 {
+                continue;
+            }
+            let param = typed.args.args.get_mut(arg.position)?;
+            let annotation = param.def.annotation.as_deref_mut()?;
+            let Some((element, rank)) = array_annotation(annotation).ok()? else {
+                continue;
+            };
+            if element.is_some_and(|e| !matches!(qualified(e).as_deref(), Some("Any" | "typing.Any"))) {
+                continue;
+            }
+            if arg.writable {
+                let source = format!("wp.array(dtype=wp.{dtype}, ndim={rank})");
+                *annotation = Expr::parse(&source, "<array specialization>").ok()?;
+                output = true;
+            } else {
+                input = true;
+            }
+        }
+        if !input || !output {
+            return None;
+        }
+        let mut compiler = Compiler {
+            sums: self.sums,
+            symbols: self.symbols,
+            lines: self.lines,
+            alias: self.alias,
+            constants: self.constants.clone(),
+            allow_checked: self.allow_checked,
+            allow_ordered: self.allow_ordered,
+            ..Default::default()
+        };
+        let pair = compiler.lower(&typed).ok()?;
+        pair.float32.is_some().then_some(pair)
     }
     fn lower(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
         let direct = self.direct(f);
@@ -1059,12 +1147,38 @@ impl Compiler<'_> {
         // which the fixed minimum on a scalar entry point cannot accept.
         let mut limited = false;
         if let Ok(entry) = &direct {
+            // A lane may guard a read with i < buffer.shape[0]. A shorter
+            // buffer needs per-access bounds checks instead of launch coverage.
+            let scatter = entry.arguments.iter().any(|arg| {
+                matches!(arg.layout, Layout::Packed { unique: true, .. })
+            });
+            limited = entry.arguments.iter().any(|arg| {
+                if !self.direct.contains(&arg.name) {
+                    return false;
+                }
+                // A branch can select one of several differently sized inputs
+                // when packing results or writing through a scatter map.
+                let conditional = self.branch_only.get(&arg.name) == Some(&true);
+                let partial = conditional && !arg.writable && (scatter || !self.lengths.is_empty());
+                if arg.layout == Layout::Direct && (self.lengths.contains(&arg.name) || partial)
+                {
+                    return true;
+                }
+                // An optional output may share a buffer with an active output.
+                // Only the checked ABI can bind such writers to the same storage.
+                arg.writable && conditional
+                    && matches!(self.conditional_access.get(&arg.name), Some(Some(_)))
+                    && entry.arguments.iter().any(|other| {
+                        other.writable && other.name != arg.name && other.ty == arg.ty
+                            && other.rank == arg.rank && other.width == arg.width
+                    })
+            });
             if entry.single
                 && entry.tile_width.is_none()
                 && entry.fixed_tile.is_none()
                 && !self.checked_single
             {
-                limited = !serial::candidate(f);
+                limited |= !serial::candidate(f);
                 for name in &self.lengths {
                     limited |= self.slots.contains_key(name);
                 }
@@ -2533,7 +2647,9 @@ impl Compiler<'_> {
                                 }
                             }
                         }
+                        let parent_branch = std::mem::replace(&mut self.in_branch, true);
                         let yes = self.statements(&test.body)?;
+                        self.in_branch = parent_branch;
                         self.active_shape_bounds = outer_shape_bounds;
                         let then_stores = std::mem::replace(&mut self.writes.reaching, incoming);
                         self.sweeps.restore(interior);
@@ -2563,7 +2679,9 @@ impl Compiler<'_> {
                                     format!("!({condition})")
                                 });
                             }
+                            self.in_branch = true;
                             let no = self.statements(&test.orelse)?;
+                            self.in_branch = parent_branch;
                             self.branch = outer;
                             if first && !self.reductions.is_empty() {
                                 if let Some(predicate) = self.scalar_test(&test.test) {

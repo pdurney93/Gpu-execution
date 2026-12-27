@@ -161,18 +161,28 @@ fn main() {
             println!("cargo:warning=WARP_ONLY_KERNELS selected {} named kernels, {unselected} source definitions not selected ({} names in filter)", kernels.len(), only.len());
         }
     }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut functions = String::new();
     let mut registry = String::new();
     let mut stamps = String::new();
     let mut ordered = String::new();
     let mut empty = String::new();
+    let mut launchers = String::new();
     let mut dispatch = String::new();
+    let binding_args =
+        "device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan";
     let mut parameters = String::new();
     let mut signatures = String::new();
     for (id, (key, kernel)) in kernels.iter().enumerate() {
-        let code = &kernel.rust;
-        writeln!(functions, "mod k{id} {{ {code} }}").unwrap();
-        writeln!(registry, "{key:?} => Some({id}),").unwrap();
+        // Keep the compiler's source maps local to each kernel. Binding keys
+        // contain the full translation and need no Rust tokenization.
+        let source = out.join(format!("k{id}.rs"));
+        let identity = out.join(format!("k{id}.key"));
+        fs::write(&source, &kernel.rust).unwrap();
+        fs::write(&identity, key).unwrap();
+        writeln!(functions, "#[path={source:?}] mod k{id};").unwrap();
+        // BTreeMap iteration orders the full binding keys by kernel ID.
+        writeln!(registry, "include_str!({identity:?}),").unwrap();
         writeln!(
             stamps,
             "{id}=>Some({:?}),",
@@ -206,9 +216,7 @@ fn main() {
             aliases.push((*src, *dst, entry.is_some()));
         }
         write!(signatures,"{id}=>Some(&binding::Signature{{transfer:{:?},cpu_blocks:[{blocks},{alt_blocks}],aliases:&{aliases:?},indirect:{indirect},precision:[{default:?},{alternate:?}],rank:{rank},arity:{count},tile:{:?},partial_tile:{},fixed_tile:{:?},generic:{:?},single:{},fields:&[",kernel.transfer,kernel.tile_width,kernel.partial_tile,kernel.fixed_tile,kernel.generic,kernel.single).unwrap();
-        for (pos, name) in kernel.parameters.iter().enumerate() {
-            writeln!(parameters, "({id},{name:?})=>Some({pos}),").unwrap();
-        }
+        writeln!(parameters, "&{:?},", kernel.parameters).unwrap();
         for (i, a) in kernel.arguments.iter().enumerate() {
             let mut path = Vec::new();
             if let Some(field) = &a.field {
@@ -241,7 +249,13 @@ fn main() {
             write!(signatures,"binding::Field{{selectors:&{selectors:?},component:{component:?},nullable:{nullable},position:{},path:&{path:?},types:[{:?},{alt:?}],ndim:{},lanes:{},direct:{covering},output:{}}},",a.position,a.ty,a.rank,a.width,a.writable).unwrap();
         }
         writeln!(signatures, "]}}),").unwrap();
-        writeln!(dispatch, "{id} => {{").unwrap();
+        // Keep each kernel's borrows and error cleanup in a separate function.
+        writeln!(launchers, "{id} => launch_{id}(device,dims,args,plan),").unwrap();
+        writeln!(
+            dispatch,
+            "#[allow(unused_variables)] fn launch_{id}({binding_args})->PyResult<()> {{"
+        )
+        .unwrap();
         if let Some(index) = kernel.generic {
             let mut flat = None;
             for (i, a) in kernel.arguments.iter().enumerate() {
@@ -347,15 +361,15 @@ fn main() {
         if kernel.generic.is_some() {
             dispatch.push('}');
         }
-        dispatch.push_str("},");
+        dispatch.push_str("}\n");
     }
     let generated = format!(
         r#"{functions}
         #[allow(clippy::match_single_binding)]
         fn signature(id:usize)->Option<&'static binding::Signature>{{match id {{ {signatures} _=>None }} }}
-        #[allow(clippy::match_single_binding)]
         fn parameter_index(id:usize,name:&str)->Option<usize>{{
-            match (id,name) {{ {parameters} _=>None }}
+            static PARAMETERS:&[&[&str]]=&[{parameters}];
+            PARAMETERS.get(id)?.iter().position(|&p| p==name)
         }}
         #[allow(clippy::match_single_binding)]
         fn requires_empty(id:usize)->Option<&'static str> {{match id {{ {empty} _=>None }} }}
@@ -363,17 +377,16 @@ fn main() {
         fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
-        #[allow(clippy::match_single_binding)]
-        fn compiled_id(key:&str)->Option<usize> {{match key {{ {registry} _=>None }} }}
+        fn compiled_id(key:&str)->Option<usize> {{
+            static KEYS:&[&str]=&[{registry}];
+            KEYS.binary_search(&key).ok()
+        }}
+        {dispatch}
         #[allow(unused_variables,clippy::match_single_binding)]
-        fn dispatch(id:usize, device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan)->PyResult<()> {{
-            match id {{ {dispatch} _=>Err(value_error("unknown kernel")) }}
+        fn dispatch(id:usize, {binding_args})->PyResult<()> {{
+            match id {{ {launchers} _=>Err(value_error("unknown kernel")) }}
         }}
     "#
     );
-    fs::write(
-        PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("kernels.rs"),
-        generated,
-    )
-    .unwrap();
+    fs::write(out.join("kernels.rs"), generated).unwrap();
 }

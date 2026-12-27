@@ -22,7 +22,14 @@ pub fn inputs(
     // definition. Only their presence matters for a host-only build.
     let mut definitions = Vec::new();
     complete(&body, &SourceLines::new(source), &symbols, &mut definitions);
-    Ok((!definitions.is_empty(), imports.dependencies))
+    let mut dependencies = imports.dependencies;
+    for (_, _, scope) in local_kernels(&body) {
+        add_dependencies(
+            &mut dependencies,
+            super::Imports::read(file, &scope, roots)?.dependencies,
+        );
+    }
+    Ok((!definitions.is_empty(), dependencies))
 }
 
 pub fn path(expr: &Expr) -> String {
@@ -165,4 +172,47 @@ pub(super) fn complete(
 }
 fn location(f: &Finding) -> usize {
     f.line
+}
+
+/// Direct lexical definitions have their own import scope. Keep it separate
+/// from the module so two host functions can use the same local alias.
+pub(super) fn local_kernels(
+    body: &[Stmt],
+) -> impl Iterator<Item = (&ast::StmtFunctionDef, &ast::StmtFunctionDef, Vec<Stmt>)> {
+    body.iter().flat_map(move |stmt| {
+        let outer = match stmt {
+            Stmt::FunctionDef(f) if !f.decorator_list.iter().any(decorator) => Some(f),
+            _ => None,
+        };
+        outer.into_iter().flat_map(move |outer| {
+            outer.body.iter().enumerate().filter_map(move |(i, stmt)| {
+                let Stmt::FunctionDef(kernel) = stmt else {
+                    return None;
+                };
+                if !kernel.decorator_list.iter().any(decorator) {
+                    return None;
+                }
+                let mut scope = body.to_vec();
+                scope.extend(
+                    outer.body[..i]
+                        .iter()
+                        .filter(|s| matches!(s, Stmt::Import(_) | Stmt::ImportFrom(_)))
+                        .cloned(),
+                );
+                Some((outer, kernel, scope))
+            })
+        })
+    })
+}
+
+pub(super) fn add_dependencies(deps: &mut Vec<Dependency>, extra: Vec<Dependency>) {
+    if deps.is_empty() {
+        *deps = extra;
+    } else {
+        for dep in extra {
+            if !deps.iter().any(|known| known.path == dep.path) {
+                deps.push(dep);
+            }
+        }
+    }
 }

@@ -87,6 +87,35 @@ def reduce_blocks(src: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float6
 
 
 @wp.kernel
+def promote(src: wp.array(ndim=1), dst: wp.array(dtype=Any)):
+    i = wp.tid()
+    dst[i] = wp.float64(src[i]) + wp.float64(0.5)
+
+
+@wp.kernel
+def bounded(src: wp.array(dtype=wp.float64), dst: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    dst[i] = wp.float64(0.0)
+    if i < src.shape[0]:
+        dst[i] = src[i]
+
+
+@wp.kernel
+def broadcast_first(src: wp.array(dtype=wp.float64), dst: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    dst[i] = src[0]
+
+
+@wp.kernel
+def optional_peak(src: wp.array2d(dtype=wp.float64), dst: wp.array2d(dtype=wp.float64),
+                  peak: wp.array2d(dtype=wp.float64), track: int):
+    j, i = wp.tid()
+    dst[j, i] = src[j, i]
+    if track == 1:
+        peak[j, i] = wp.max(peak[j, i], dst[j, i])
+
+
+@wp.kernel
 def weighted(src: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64), mode: int):
     i = wp.tid()
     if mode == 1:
@@ -250,6 +279,38 @@ def check():
 
     def launch(kernel, n, *args):
         wp.launch(kernel, dim=n, inputs=list(args), device=device)
+
+    assert wp.is_device_available(device)
+    assert wp.is_device_available(wp.get_device(device))
+    assert not wp.is_device_available("invalid-backend")
+    assert list(Coefficients.vars) == ["scale", "data"]
+    assert Coefficients.vars["scale"].type is wp.float64
+    owner = upload([1., 2., 3., 4.])
+    np.testing.assert_array_equal(np.asarray(owner), [1., 2., 3., 4.])
+    assert np.asarray(owner, dtype=np.float32).dtype == np.float32
+    isolated = np.array(owner, copy=True)
+    isolated[0] = 42.
+    assert owner.numpy()[0] == 1.
+    with np.testing.assert_raises(ValueError):
+        owner.__array__(dtype=np.int32, copy=False)
+    view = owner[1:][1:]
+    assert owner._ref is None and view._ref.ptr == owner.ptr and view._ref.capacity == owner.capacity
+    out = wp.zeros(4, dtype=wp.float64, device=device)
+    for dtype in (np.float32, np.float64):
+        launch(promote, 4, upload([0., 1., 2., 3.], dtype), out)
+        np.testing.assert_array_equal(out.numpy(), [.5, 1.5, 2.5, 3.5])
+    launch(broadcast_first, 4, owner, out)
+    np.testing.assert_array_equal(out.numpy(), [1.] * 4)
+    for size in (0, 2, 4):
+        launch(bounded, 4, upload([3.] * size), out)
+        np.testing.assert_array_equal(out.numpy(), [3.] * size + [0.] * (4 - size))
+
+    cell = upload([[0., 0.]])
+    launch(optional_peak, (1, 2), upload([[3., 4.]]), cell, cell, 0)
+    np.testing.assert_array_equal(cell.numpy(), [[3., 4.]])
+    other = upload([[0., 5.]])
+    launch(optional_peak, (1, 2), upload([[2., 3.]]), cell, other, 1)
+    np.testing.assert_array_equal(other.numpy(), [[2., 5.]])
 
     x = np.array([-1e100, -27., -1.5, -1., -0.125, -1e-20, 0., 1e-20,
                   0.25, 1., np.pi / 2, 2., 8., 1e100])

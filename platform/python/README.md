@@ -28,7 +28,18 @@ gpu-execution devices
 gpu-execution run ../model --entry main.py --device vulkan:0 --gpu-only
 ```
 
-Preflight checks static translation. Verify the model's host API usage and
+You can also run a Python script directly. The bridge follows local imports
+and recognizes literal module names in importlib calls. Use a package path
+for computed names or a test runner. The following examples assume Linux or
+macOS, a source layout and the model repository as the working directory.
+
+```sh
+PYTHONPATH=src GPU_EXECUTION_DEVICE=cpu python examples/run.py
+PYTHONPATH=src GPU_EXECUTION_SOURCES=src/model:tests python -m pytest tests
+```
+
+CPU and Vulkan execution need no CUDA toolkit. Reverse-mode differentiation
+and arbitrary Python closures are unsupported. Preflight checks static translation. Verify the model's host API usage and
 results against a reference before deployment. Use `vulkan-software` for Mesa
 CPU emulation. Set `GPU_EXECUTION_CACHE` to a private, writable directory
 to relocate the build cache.

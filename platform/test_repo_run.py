@@ -65,6 +65,26 @@ def check(root):
             assert proc.returncode and error in proc.stderr, proc.stderr
 
     run("--preflight")
+    run("--preflight", "--source", "src/demo")
+    run("--preflight", "--source", "src", "--kernel", "evaluate")
+    (root / "main.py").write_text(ENTRY.replace(
+        "from demo import evaluate", 'import importlib; evaluate = importlib.import_module(sys.argv[1]).evaluate'
+    ))
+    run("--preflight", error="no kernels found")
+    run("--preflight", "--source", "src/demo", "--kernel", "evaluate")
+    for statement in (
+        'import importlib as il; evaluate = il.import_module("demo.kernels").evaluate',
+        'from importlib import import_module as load; evaluate = load(".kernels", "demo").evaluate',
+        'evaluate = __import__("demo.kernels", fromlist=["evaluate"]).evaluate',
+    ):
+        (root / "main.py").write_text(ENTRY.replace("from demo import evaluate", statement))
+        run("--preflight", "--kernel", "evaluate")
+    (root / "main.py").write_text(ENTRY)
+    (package / "__init__.py").write_text(
+        'from importlib import import_module\nevaluate = import_module(".kernels", __package__).evaluate\n'
+    )
+    run("--preflight", "--kernel", "evaluate")
+    run("--source", "..", error="inside")
     run("--kernel", "unknown", error="missing kernel unknown")
     if device in ("cpu", "vulkan-software"):
         run("--gpu-only", error="requires physical hardware")
@@ -81,6 +101,36 @@ def check(root):
     rows = json.loads(trace.read_text())
     assert len(rows) == 1 and rows[0]["name"] == "evaluate" and rows[0]["completed"]
     assert rows[0]["device"] == device
+    # A plain Python launch must discover the same dynamically loaded kernel.
+    kernels.write_text(KERNEL)
+    env = dict(os.environ, PYTHONPATH=str(root / "src"), GPU_EXECUTION_DEVICE=device)
+    for name in ("GPU_EXECUTION_SOURCES", "WARP_IMPORT_ROOTS", "WARP_ONLY_KERNELS",
+                 "WARP_CHECKED", "WARP_ORDERED", "WARP_FLOAT"):
+        env.pop(name, None)
+    subprocess.run([sys.executable, root / "main.py", "--model-option", "arg with spaces"],
+                   cwd=root, env=env, check=True)
+    # Resolve imports inside the host function and track helper-only edits.
+    (root / "main.py").write_text("""
+def solve():
+    import warp as wp
+    from demo import helper
+
+    @wp.kernel
+    def evaluate(out: wp.array(dtype=wp.float32)):
+        i = wp.tid()
+        out[i] = helper.increment(wp.float32(i))
+
+    out = wp.zeros(2, dtype=wp.float32)
+    wp.launch(evaluate, dim=2, inputs=[out])
+    return out.numpy().tolist()
+
+import sys
+assert solve() == [float(sys.argv[1]), float(sys.argv[1]) + 1.]
+""")
+    (package / "__init__.py").write_text("")
+    run("--kernel", "solve.evaluate", "--", "1")
+    (package / "helper.py").write_text(HELPER.replace("1.0", "2.0"))
+    run("--kernel", "solve.evaluate", "--", "2")
     print("Repository launcher passed", device)
 
 

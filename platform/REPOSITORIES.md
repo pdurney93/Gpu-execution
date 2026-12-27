@@ -1,9 +1,9 @@
 # Running a Warp repository
 
 Use a dedicated Python 3.10+ environment with the model's dependencies. Install
-the bridge in that environment and NVIDIA Warp in a separate reference
-environment. The runner reads Python
-source and uses an installed Vulkan driver. Running the entry point executes
+the bridge in that environment. Use a separate environment for optional
+NVIDIA Warp reference runs. CPU and Vulkan need no CUDA installation.
+Vulkan uses the installed driver. Running the entry point executes
 the repository's Python code with your permissions.
 
 ```sh
@@ -24,7 +24,9 @@ working directory and must be new files.
 ## What preflight checks
 
 The runner follows ordinary local imports in the script directory, repository
-root and `src`, including package initializers and relative imports. It infers
+root and `src`, including package initializers, relative imports and literal
+calls to `importlib.import_module` and `__import__`. Direct Python scripts
+use the same discovery on first import. Discovery infers
 package roots, enables checked parallel translation and disables ordered
 fallback. A single literal `WP_FLOAT = wp.float32` precision selects f32.
 Mixed or dynamic aliases default to f64 for planning. Use `--precision f32`
@@ -46,7 +48,8 @@ Python imports can bring in unrelated solvers. The default plan conservatively
 checks all definitions and record variants in imported modules, including
 conditional imports. For a specific workload, repeat `--kernel NAME` to select
 names across those modules. For dynamic imports or a smaller source set,
-repeat `--source relative/file.py` to replace discovery. The importer still
+use `--source relative/file.py` or `--source src/package` to replace discovery.
+Repeat this option for additional files or directories. The importer still
 resolves the selected definitions' static helpers. Include any kernels used
 only by accelerator branches. An excluded launch raises an error.
 
@@ -149,10 +152,12 @@ Trace collection is exclusive with application-managed traces.
 ## External model gates
 
 `platform/model_workflows.py` calls original solver code from an external
-checkout. The reference process records the kernel names and source files
-observed on NVIDIA Warp 1.17.0 CPU. Use a fresh output directory for each
-source revision and target. The candidate consumes that selection, including
-known device-specific additions, and saves launch evidence. Model dependencies
+checkout. The candidate builds the complete model package, including kernels
+on alternate device paths. The gravity workflow also loads its validation
+module. No kernel name list or reference trace is needed. The optional
+reference process uses NVIDIA Warp 1.17.0 on CPU. For DarcyWarp, run the
+reference first to save heads for the numerical comparison. Use a fresh
+output directory for each revision and target. Model dependencies
 and test modules must be installed or available in the checkout.
 
 ```sh

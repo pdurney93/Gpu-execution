@@ -34,6 +34,12 @@ fn dense(dims: &[usize]) -> Vec<usize> {
     steps
 }
 impl Array {
+    pub(super) fn allocation_root(&self) -> PyResult<Option<Self>> {
+        self.window
+            .as_ref()
+            .map(|v| v.root.reshaped(v.root.dims.clone()))
+            .transpose()
+    }
     pub(super) fn host_mirror(&self, py: Python<'_>) -> Option<Py<PyAny>> {
         let root = self.window.as_ref().map_or(self, |view| &view.root);
         root.host_view.get(py)

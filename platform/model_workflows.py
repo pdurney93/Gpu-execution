@@ -55,15 +55,18 @@ def main():
     root = args.repo.resolve(strict=True)
     output = args.output.resolve() / args.model
     output.mkdir(exist_ok=True, parents=True)
-    manifest = output / "reference.json"
     device = "cpu" if args.reference else args.device
     package = root / {"dw": "DARCY_WARP_PACKAGE", "rw": "richardswarp"}.get(args.model, "src/floodwarp")
     if not args.reference:
-        inputs = json.loads(manifest.read_text())
+        # Build the complete package, including device-only branches.
+        sources = [package]
+        if args.model == "gravity":
+            sources.append(root / "validation/warp_gravity.py")
+        os.environ.pop("WARP_ONLY_KERNELS", None)
         os.environ.update(
-            GPU_EXECUTION_SOURCES=os.pathsep.join(str(root / p) for p in inputs["sources"]),
-            GPU_EXECUTION_DEVICE=device, WARP_ONLY_KERNELS=",".join(inputs["names"]),
-            WARP_FLOAT="f64", WARP_IMPORT_ROOTS=str(package), WARP_CHECKED="1", WARP_ORDERED="0",
+            GPU_EXECUTION_SOURCES=os.pathsep.join(map(str, sources)),
+            GPU_EXECUTION_DEVICE=device, WARP_FLOAT="f64", WARP_IMPORT_ROOTS=str(package),
+            WARP_CHECKED="1", WARP_ORDERED="0",
             GPU_EXECUTION_GPU_ONLY="0" if device in ("vulkan-software", "cpu") else "1",
         )
     import warp as wp
@@ -71,17 +74,6 @@ def main():
     wp.init()
     if args.reference:
         assert wp.__version__ == "1.17.0"
-        names, sources = set(), set()
-        launch = wp.launch
-
-        def record(kernel, *args, **kwargs):
-            path = Path(kernel.func.__code__.co_filename).resolve()
-            if path.is_relative_to(root):
-                sources.add(str(path.relative_to(root)))
-                names.add(kernel.func.__name__)
-            return launch(kernel, *args, **kwargs)
-
-        wp.launch = record
     else:
         wp.start_kernel_trace(wp.get_device(device))
     try:
@@ -91,24 +83,12 @@ def main():
         if not args.reference:
             trace = wp.stop_kernel_trace()
             (output / "trace.json").write_text(json.dumps(trace, indent=2))
-    if args.reference:
-        assert names and sources
-        # PCG is CPU-only in this model. Use packed FGMRES on both targets.
-        # The accelerator branch updates Arnoldi state on device and uses tiled sums.
-        if args.model == "dw":
-            names.update({
-                "masked_dot_tiles", "combine_scalar_tiled", "start_flexible_solve", "start_restart",
-                "normalize_vector", "rotate_column", "back_substitute", "accumulate_correction",
-                "finish_restart",
-            })
-        if args.model in ("fw", "gravity"):
-            # Host arrays can be sliced directly. Accelerators use readback kernels.
-            sources.add("src/floodwarp/_swe_readback.py")
-            names.update(("_first", "_momentum", "_budget"))
-        manifest.write_text(json.dumps(dict(names=sorted(names), sources=sorted(sources)), indent=2))
-    else:
+    if not args.reference:
         assert trace and all(row["completed"] and not row["skipped_launches"] for row in trace)
-        if device.startswith("vulkan"):
+        assert all(row["device"] == device and row["launches"] > 0 for row in trace)
+        if device == "cpu":
+            assert all(row["backend"] == "cpu" for row in trace)
+        elif device.startswith("vulkan"):
             assert all(row["backend"] == "vulkan" and row["software"] == (device == "vulkan-software")
                        for row in trace)
         print(sum(row["launches"] for row in trace), "launches")

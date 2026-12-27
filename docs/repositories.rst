@@ -18,10 +18,38 @@ root and ``src``. It reads Python syntax without importing the model during
 preflight. It includes conditional imports, so a plan may contain unrelated
 solvers. Review the selected count and any file, line and kernel errors.
 
-Select dynamic imports
-----------------------
+Run an existing Python script
+-----------------------------
 
-If the script discovers kernels dynamically, provide their source files.
+When you run a Python file directly, the installed bridge follows local
+imports from that file. It looks for the nearest project containing
+``pyproject.toml`` or Git metadata. Without a project marker, discovery
+starts in the script directory. Configure Python's normal import path for
+a source layout or install the model in the environment.
+
+.. code-block:: sh
+
+   cd ../model
+   PYTHONPATH=src GPU_EXECUTION_DEVICE=cpu python examples/run.py
+
+Discovery recognizes literal calls to ``importlib.import_module`` and
+``__import__``, including aliases of the importlib function. It cannot infer
+module names computed from input data. For a test runner you can supply
+the package, tests and other kernel sources together. For example, on Linux
+or macOS, from the model root, run
+
+.. code-block:: sh
+
+   GPU_EXECUTION_SOURCES=src/model:tests PYTHONPATH=src python -m pytest tests
+
+This compiles the selected kernels once and reuses a cached extension.
+A changed helper or compiler option invalidates the cache. A fresh process
+is required after changing sources.
+
+Select sources explicitly
+-------------------------
+
+Supply files or package directories for modules with computed names.
 Each ``--source`` path is relative to the model root. This replaces automatic
 discovery. Repeat ``--kernel`` to limit the selection. Use the full name
 printed by the plan for a nested definition.
@@ -66,6 +94,9 @@ Inspect limitations
 * The runner enables checked translation and disables the ordered fallback.
   Unsupported constructs fail preflight. A plan does not validate Python
   host calls, driver features or input-dependent paths.
+* In checked mode, kernels defined directly inside a host function can
+  use local module imports and statically linked device helpers. Arbitrary
+  captured Python values and reverse-mode differentiation are unsupported.
 * Launch collectives with the required block size. Recognized ballots
   need complete blocks. Uniform barrier loops operate on one 32-lane warp.
   Arbitrary CUDA source in native helpers is unsupported.

@@ -822,6 +822,10 @@ impl Array {
     fn ptr(&self) -> (&'static str, usize, usize) {
         self.interval().identity()
     }
+    #[getter]
+    fn _ref(&self) -> PyResult<Option<Self>> {
+        self.allocation_root()
+    }
     fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
         self.select(key)
     }
@@ -900,6 +904,31 @@ impl Array {
     }
     fn __len__(&self) -> usize {
         self.dims[0]
+    }
+    #[pyo3(signature=(dtype=None, copy=None))]
+    fn __array__<'py>(
+        &self,
+        py: Python<'py>,
+        dtype: Option<&Bound<'py, PyAny>>,
+        copy: Option<bool>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        if copy == Some(false) && self.target != "cpu" {
+            return Err(value_error("a device array requires a host copy"));
+        }
+        let values = self.numpy(py)?;
+        if let Some(dtype) = dtype {
+            let requested = py.import("numpy")?.getattr("dtype")?.call1((dtype,))?;
+            if !values.getattr("dtype")?.eq(&requested)? {
+                if copy == Some(false) {
+                    return Err(value_error("dtype conversion requires a copy"));
+                }
+                return values.call_method1("astype", (requested,));
+            }
+        }
+        if copy == Some(true) && self.target == "cpu" {
+            return values.call_method0("copy");
+        }
+        Ok(values)
     }
     fn numpy<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         graph::outside("numpy")?;
@@ -1364,6 +1393,31 @@ fn inspect_kernel(
             .get(&value)
             .copied()
             .ok_or_else(|| format!("no compiled specialization for {parameter}={value}"));
+    }
+    if key.contains('.') {
+        // Local bindings may only supply Warp and statically linked modules.
+        // Never substitute a module-level value for a captured Python scalar.
+        let names: Vec<String> = code.getattr("co_freevars")
+            .and_then(|v| v.extract()).map_err(py_error)?;
+        for (index, name) in names.iter().enumerate() {
+            let value = function.getattr("__closure__")
+                .and_then(|c| c.get_item(index))
+                .and_then(|cell| cell.getattr("cell_contents")).map_err(py_error)?;
+            if matches!(name.as_str(), "wp" | "warp")
+                && value.is(&function.py().import("warp").map_err(py_error)?) {
+                continue;
+            }
+            if value.is_instance_of::<PyModule>() {
+                if let Ok(file) = value.getattr("__file__").and_then(|p| p.extract::<std::path::PathBuf>()) {
+                    if let Ok(path_on_disk) = file.canonicalize() {
+                        if cache[&path].dependencies.iter().any(|d| d.path == path_on_disk) {
+                            continue;
+                        }
+                    }
+                }
+            }
+            return Err(format!("unsupported kernel capture {name}"));
+        }
     }
     match cache[&path].registry.get(key) {
         Some(result) => result.clone(),
