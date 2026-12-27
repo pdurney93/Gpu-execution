@@ -48,12 +48,40 @@ counters!(
     synchronizations
 );
 
-impl Counters {
-    pub(super) fn allocate(&self, bytes: usize) {
-        self.allocations.fetch_add(1, Relaxed);
-        let current = self.allocated_bytes.fetch_add(bytes, Relaxed) + bytes;
-        self.peak_bytes.fetch_max(current, Relaxed);
+pub(super) struct Limits {
+    bytes: Result<usize>,
+    pub(super) window: Result<usize>,
+}
+
+impl Limits {
+    pub(super) fn read() -> Self {
+        fn mib(name: &str) -> Result<usize> {
+            let Some(value) = std::env::var_os(name) else {
+                return Ok(usize::MAX);
+            };
+            value
+                .to_str()
+                .and_then(|s| s.parse::<usize>().ok())
+                .and_then(|n| n.checked_mul(1 << 20))
+                .filter(|&n| n != 0)
+                .ok_or_else(|| format!("{name} must be a positive number of MiB"))
+        }
+        Self {
+            bytes: mib("GPU_EXECUTION_MEMORY_MIB"),
+            window: mib("GPU_EXECUTION_WINDOW_MIB"),
+        }
     }
+}
+
+// Covers both a fallible host allocation and an unwinding driver allocation.
+struct Reservation<'a>(&'a Counters, usize);
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        self.0.allocated_bytes.fetch_sub(self.1, Relaxed);
+    }
+}
+
+impl Counters {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) fn upload(&self, bytes: usize) {
         self.h2d_count.fetch_add(1, Relaxed);
@@ -159,23 +187,67 @@ impl Device {
     /// Overwrite all elements before reading device storage.
     pub fn empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
         self.validate_len::<T>(len)?;
-        #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-        if let Some(gpu) = self.accelerator() {
-            let raw = super::accelerator::RawBuffer::new(&gpu.client, len.max(1));
-            return Ok(self.owned(len, Storage::Gpu(raw)));
-        }
-        Ok(self.owned(len, Storage::Cpu(vec![T::default(); len])))
+        self.allocate(len, || {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            if let Some(gpu) = self.accelerator() {
+                return Ok(Storage::Gpu(super::accelerator::RawBuffer::new(
+                    &gpu.client,
+                    len.max(1),
+                )));
+            }
+            let mut values = Vec::new();
+            values.try_reserve_exact(len).map_err(|e| e.to_string())?;
+            values.resize(len, T::default());
+            Ok(Storage::Cpu(values))
+        })
     }
-    pub(super) fn owned<T: Element>(&self, len: usize, storage: Storage<T>) -> Buffer<T> {
-        self.0.metrics.allocate(len * size_of::<T>());
-        Buffer {
+
+    pub(super) fn allocate<T: Element>(
+        &self,
+        len: usize,
+        make: impl FnOnce() -> Result<Storage<T>>,
+    ) -> Result<Buffer<T>> {
+        let bytes = len
+            .checked_mul(size_of::<T>())
+            .ok_or("allocation size overflow")?;
+        let limit = *self.0.limits.bytes.as_ref().map_err(Clone::clone)?;
+        let metrics = &self.0.metrics;
+        let pending = &metrics.allocated_bytes;
+        let mut old = pending.load(Relaxed);
+        let current = loop {
+            let next = old
+                .checked_add(bytes)
+                .ok_or("session allocation overflow")?;
+            if next > limit {
+                let mut pool = self.0.pool.lock().map_err(unavailable)?;
+                old = pending.load(Relaxed);
+                let needed = old.saturating_add(bytes).saturating_sub(limit);
+                if needed > pool.total {
+                    return Err(format!("GPU_EXECUTION_MEMORY_MIB budget exceeded: {bytes} requested, {} live, {limit} limit",old-pool.total));
+                }
+                let keep = pool.total - needed;
+                pool.evict_to(keep, usize::MAX, metrics);
+                old = pending.load(Relaxed);
+                continue;
+            }
+            match pending.compare_exchange_weak(old, next, Relaxed, Relaxed) {
+                Ok(_) => break next,
+                Err(latest) => old = latest,
+            }
+        };
+        let reservation = Reservation(metrics, bytes);
+        let storage = make()?;
+        std::mem::forget(reservation);
+        metrics.allocations.fetch_add(1, Relaxed);
+        metrics.peak_bytes.fetch_max(current, Relaxed);
+        Ok(Buffer {
             owner: self.clone(),
             len,
             storage,
             recycle: false,
             index_cache: Default::default(),
             shape: Vec::new(),
-        }
+        })
     }
     /// Exact-sized, bounded scratch reuse. The caller must write the full range.
     #[doc(hidden)]
@@ -245,11 +317,23 @@ impl<T: Element + bytemuck::Pod> Buffer<T> {
         }
         match std::mem::replace(&mut self.storage, Storage::Cpu(Vec::new())) {
             Storage::Cpu(values) => {
-                let mut v = vec![U::zeroed(); len];
+                let mut v = Vec::new();
+                if let Err(e) = v.try_reserve_exact(len) {
+                    self.storage = Storage::Cpu(values);
+                    return Err(Box::new((self, e.to_string())));
+                }
+                v.resize(len, U::zeroed());
                 bytemuck::cast_slice_mut::<U, u8>(&mut v)
                     .copy_from_slice(bytemuck::cast_slice(&values));
-                self.recycle = false;
-                Ok(self.owner.owned(len, Storage::Cpu(v)))
+                self.len = 0;
+                Ok(Buffer {
+                    owner: self.owner.clone(),
+                    len,
+                    storage: Storage::Cpu(v),
+                    recycle: self.recycle,
+                    index_cache: Default::default(),
+                    shape: Vec::new(),
+                })
             }
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             Storage::Gpu(raw) => {
@@ -864,3 +948,60 @@ macro_rules! copy_words {
 }
 copy_words!(i32, u32);
 copy_words!(u32, i32);
+
+#[cfg(test)]
+mod budget_tests {
+    use super::*;
+    fn limited(bytes: usize) -> Device {
+        let mut d = Device::cpu();
+        Arc::get_mut(&mut d.0).unwrap().limits.bytes = Ok(bytes);
+        d
+    }
+    #[test]
+    fn evict_before_refusing_and_recover() -> Result<()> {
+        let d = limited(64);
+        d.configure_scratch(64, 4)?;
+        drop(d.scratch_empty::<f64>(8)?);
+        let lease = d.scratch_empty::<f64>(8)?;
+        assert_eq!(d.stats().scratch_hits, 1);
+        assert!(d.upload(&[1i32]).is_err());
+        drop(lease);
+        let keep = d.from_vec(vec![1i32; 12])?;
+        assert_eq!(d.scratch_stats()?.cached_bytes, 0);
+        assert!(d
+            .allocate::<i32>(4, || Err("simulated allocation failure".into()))
+            .is_err());
+        assert_eq!(d.stats().allocated_bytes, 48);
+        assert!(d.empty::<f64>(3).is_err());
+        drop(keep);
+        drop(d.zeros::<f64>(8)?);
+        assert_eq!(d.stats().allocated_bytes, 0);
+        assert_eq!(d.stats().peak_bytes, 64);
+        Ok(())
+    }
+
+    #[test]
+    fn concurrent_reservations_cannot_oversubscribe() {
+        let d = limited(64);
+        let ready = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            let jobs: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let lease = d.empty::<u32>(4);
+                        ready.wait();
+                        lease.is_ok()
+                    })
+                })
+                .collect();
+            assert_eq!(
+                jobs.into_iter()
+                    .map(|j| j.join().unwrap())
+                    .filter(|ok| *ok)
+                    .count(),
+                4
+            );
+        });
+        assert_eq!(d.stats().allocated_bytes, 0);
+    }
+}

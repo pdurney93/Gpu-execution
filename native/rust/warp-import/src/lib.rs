@@ -323,6 +323,7 @@ pub fn audit_configured(
 struct Modes<'a> {
     only: Option<&'a HashSet<String>>,
     differentiated: Option<&'a str>,
+    forward_only: bool,
     sums: SumOrder,
     ordered: bool,
     checked: bool,
@@ -400,6 +401,7 @@ pub fn audit_selected(
             sums,
             ordered: enabled,
             differentiated: None,
+            forward_only: false,
             checked,
         },
     )
@@ -578,7 +580,7 @@ fn audit_module(
         {
             Err("kernel not selected for this build".into())
         } else if modes.differentiated.is_some() {
-            if f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
+            if !modes.forward_only && f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
                 if call.keywords.iter().any(|kw| kw.arg.as_ref().is_some_and(|s| s.as_str()=="enable_backward")
                     && matches!(kw.value, Expr::Constant(ref v) if v.value == Constant::Bool(false))))) {
                 Err("backward disabled for this kernel".into())
@@ -1761,6 +1763,7 @@ impl Compiler<'_> {
             // helper effects. Re-lower returns as item-local exits for the loop.
             // Retain the materialized tree if that control flow is unsupported.
             let mut fused = Compiler {
+                allow_checked: self.allow_checked,
                 fixed_generic: self.fixed_generic,
                 sums: self.sums,
                 symbols: self.symbols,

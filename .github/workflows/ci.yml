@@ -46,3 +46,53 @@ jobs:
       - run: rustup default stable
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - run: bash platform/validate-export.sh
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 55
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      GPU_EXECUTION_NATIVE_WHEEL: release
+      GPU_EXECUTION_RUNTIME: portable
+      RUST_MIN_STACK: "16777216"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: rustup default stable
+      - run: python -m pip install build twine
+      - run: python -m build --wheel
+      - run: python -c "import glob, subprocess, sys; wheel, = glob.glob('dist/*.whl'); assert 'cp310-abi3-' in wheel; subprocess.check_call([sys.executable, '-m', 'twine', 'check', '--strict', wheel]); subprocess.check_call([sys.executable, '-m', 'pip', 'install', wheel])"
+      - run: python -B platform/test_distribution.py
+      - run: python -B platform/test_portable.py
+        env:
+          GPU_EXECUTION_MEMORY_MIB: "4"
+      - run: python -B platform/test_portable.py
+        env:
+          GPU_EXECUTION_FUSION: "0"
+      - run: gpu-execution qualify --device cpu --max-growth-mib 0 --output cpu.json
+      - name: Validate compiled shaders and repeatability
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers libvulkan1
+          export GPU_EXECUTION_DEVICE=vulkan-software
+          python -B platform/test_portable.py
+          gpu-execution qualify --device vulkan-software --max-growth-mib 0 --output software.json
+          python -c "import json; assert all(r['execution_path']=='compiled_device_structured' for r in json.load(open('software.json'))['trace'])"
+          gpu-execution qualify --device vulkan-software --baseline software.json --max-slowdown 1.0 --output repeat.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.os }}
+          path: |
+            dist/*.whl
+            cpu.json
+            software.json
+            repeat.json

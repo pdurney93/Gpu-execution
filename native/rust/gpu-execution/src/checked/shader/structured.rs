@@ -30,7 +30,7 @@ impl Structured {
         let (ops, tail) = code.as_chunks::<WORDS>();
         if !tail.is_empty()
             || slots > 96
-            || !(32..=2560).contains(&ops.len())
+            || !(2..=2560).contains(&ops.len())
             || ops.last()?[0] != END
         {
             return None;
@@ -124,7 +124,7 @@ impl Structured {
                 }
             }
         }
-        let large = loops.is_empty()
+        let large = (loops.is_empty() && (ops.len() >= 32 || starts.len() > 6))
             || slots > 48
             || ops.len() > 320
             || loops.len() > 4

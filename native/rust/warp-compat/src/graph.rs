@@ -13,7 +13,40 @@ type Plan = Rc<[Op]>;
 pub(super) fn transfer(op: records::Transfer) -> PyResult<()> {
     append(&op.target.clone(), Op::Transfer(Box::new(op)))
 }
+pub(super) fn generated(py: Python<'_>, cmd: generated::Command) -> PyResult<()> {
+    let target = cmd.target.clone();
+    let mut recording = RECORD.take().ok_or_else(no_capture)?;
+    let result = (|| {
+        if recording.target != target {
+            return Err(value_error(
+                "operation belongs to a different capture device",
+            ));
+        }
+        let ops = &mut recording.operations;
+        if let Some(Op::Generated(left)) = ops.last() {
+            if std::env::var_os("GPU_EXECUTION_FUSION").is_none_or(|s| s != "0") {
+                if let Some(joined) = left.fuse(py, &cmd)? {
+                    let Some(Op::Generated(first)) = ops.pop() else {
+                        unreachable!()
+                    };
+                    ops.push(Op::Pair(first, Box::new(cmd), Box::new(joined)));
+                    return Ok(());
+                }
+            }
+        }
+        ops.push(Op::Generated(Box::new(cmd)));
+        Ok(())
+    })();
+    RECORD.set(Some(recording));
+    result
+}
 enum Op {
+    Generated(Box<generated::Command>),
+    Pair(
+        Box<generated::Command>,
+        Box<generated::Command>,
+        Box<generated::Command>,
+    ),
     Transfer(Box<records::Transfer>),
     Launch(Rc<Invocation>),
     Copy(Py<Array>, Py<Array>, usize, usize, Option<usize>),
@@ -89,6 +122,15 @@ fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
 fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
     for op in plan {
         match op {
+            Op::Generated(cmd) => cmd.launch(py)?,
+            Op::Pair(a, b, fused) => {
+                if trace::active() {
+                    a.launch(py)?;
+                    b.launch(py)?;
+                } else {
+                    fused.launch(py)?;
+                }
+            }
             Op::Transfer(op) => op.run(py)?,
             Op::Launch(invocation) => invocation.run(py)?,
             Op::Reduction(op) => op.run(py)?,
@@ -132,6 +174,16 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
 struct Graph {
     target: String,
     commands: Plan,
+}
+#[pymethods]
+impl Graph {
+    #[getter]
+    fn fused_pairs(&self) -> usize {
+        self.commands
+            .iter()
+            .filter(|op| matches!(op, Op::Pair(..)))
+            .count()
+    }
 }
 #[pyclass(unsendable)]
 struct ScopedCapture {
@@ -306,14 +358,22 @@ fn capture_while(
 pub(super) fn reduction(device: &str, op: utils::Reduction) -> PyResult<()> {
     append(device, Op::Reduction(op))
 }
-#[pyfunction(name="copy",signature=(dest,src,dest_offset=0,src_offset=0,count=None))]
+#[pyfunction(name="copy",signature=(dest,src,dest_offset=0,src_offset=0,count=None,stream=None))]
 pub fn copy_bound(
     dest: &Bound<'_, Array>,
     src: &Bound<'_, Array>,
     dest_offset: usize,
     src_offset: usize,
     count: Option<usize>,
+    stream: Option<&events::Stream>,
 ) -> PyResult<()> {
+    if let Some(stream) = stream {
+        outside("explicit stream copy")?;
+        if stream.target != dest.try_borrow()?.target && stream.target != src.try_borrow()?.target {
+            return Err(value_error("stream does not own either copy endpoint"));
+        }
+        check_device(&stream.target)?;
+    }
     if active() {
         let target = dest.try_borrow()?.target.clone();
         if src.try_borrow()?.target != target {

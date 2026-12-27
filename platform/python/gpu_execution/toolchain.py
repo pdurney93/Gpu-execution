@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Resolve the installed engine without building in the model directory."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -65,6 +66,29 @@ def compiler_environment(binary):
     return env
 
 
+def portable():
+    mode = os.environ.get("GPU_EXECUTION_RUNTIME", "auto")
+    if mode not in ("auto", "aot", "portable"):
+        raise ImportError("GPU_EXECUTION_RUNTIME must be auto, aot or portable")
+    installed = (Path(__file__).parent / "_native").is_dir()
+    if mode == "portable" and not installed:
+        raise ImportError("portable execution requires a native GPU Execution wheel")
+    return installed and mode != "aot"
+
+
+def native(name):
+    folder = Path(__file__).parent / "_native"
+    if name == "warp":
+        name += ".pyd" if os.name == "nt" else ".so"
+    elif os.name == "nt":
+        name += ".exe"
+    path = folder / name
+    hashes = json.loads((folder / "sha256.json").read_text(encoding="ascii"))
+    if not stat.S_ISREG(path.lstat().st_mode) or file_digest(path) != hashes.get(name):
+        raise ImportError(f"corrupt native binary {name}, reinstall the wheel")
+    return path
+
+
 def build(name):
     root = workspace()
     target = _target(root)
@@ -83,7 +107,9 @@ def build(name):
     return binary
 
 
-def importer():
+def importer(*, planning=False):
+    if planning and portable():
+        return native("warp-import")
     configured = os.environ.get("GPU_EXECUTION_IMPORTER")
     if configured is None:
         return build("warp-import")

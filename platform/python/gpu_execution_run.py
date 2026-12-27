@@ -41,7 +41,7 @@ def configure(args, root, entry, search):
         env["GPU_EXECUTION_GPU_ONLY"] = "1"
     if env.get("GPU_EXECUTION_GPU_ONLY") == "1" and args.device in ("cpu", "vulkan-software"):
         raise ValueError("GPU-only mode requires physical hardware")
-    importer = resolve_importer()
+    importer = resolve_importer(planning=True)
     env["GPU_EXECUTION_IMPORTER"] = str(importer)
     plan = json.loads(subprocess.check_output([importer, "plan", *files], env=scan_environment(importer)))
     required = set(args.kernel)

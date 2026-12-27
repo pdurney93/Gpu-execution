@@ -35,7 +35,7 @@ fn main() {
             .cpp(true)
             .file("warp_spatial.cpp")
             .include("warp-native")
-            .flag_if_supported("-std=c++17")
+            .std("c++17")
             .warnings(false)
             .compile("warp_spatial");
     }

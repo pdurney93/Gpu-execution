@@ -59,6 +59,7 @@ pub(super) struct Verification {
 )]
 pub(super) enum StructuredPolicy {
     Environment,
+    Short,
     Tuned,
     Fixed(super::ShaderBudget),
 }
@@ -76,7 +77,10 @@ impl StructuredPolicy {
         match self {
             Self::Fixed(value) => return Ok(value),
             Self::Tuned => {}
-            Self::Environment => match std::env::var(KEY).as_deref() {
+            Self::Environment | Self::Short => match std::env::var(KEY).as_deref() {
+                Err(std::env::VarError::NotPresent) if matches!(self, Self::Short) && n >= 256 => {
+                    return Ok(ShaderBudget::Compact)
+                }
                 Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
                 Ok("auto") => {}
                 Ok(value) => {
@@ -100,6 +104,11 @@ impl Program<'static> {
     /// can be reused across launches without extending borrowed lifetimes.
     pub fn owned(registers: u32, code: Vec<u32>, constants: Vec<f64>) -> Self {
         Self {
+            structured_shader: if code.len() < 32 * WORDS {
+                StructuredPolicy::Short
+            } else {
+                StructuredPolicy::Environment
+            },
             code: Cow::Owned(code),
             constants: Cow::Owned(constants),
             ..Self::new(registers, &[], &[])

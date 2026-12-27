@@ -11,8 +11,8 @@ pub(super) struct Plan {
     pub(super) arguments: Vec<warp_import::Argument>,
     pub(super) rank: usize,
     pub(super) atomic_i32: Vec<usize>,
-    extra: Vec<Extra>,
-    consume: Vec<usize>,
+    pub(super) extra: Vec<Extra>,
+    pub(super) consume: Vec<usize>,
 }
 
 impl From<derivative::Product> for Plan {

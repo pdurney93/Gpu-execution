@@ -1009,3 +1009,27 @@ def mix(qx: wp.array2d(dtype=wp.float64), qy: wp.array2d(dtype=wp.float64), bnd:
     assert!(t.rust.contains("#[covers(2)] v_qy"), "{}", t.rust);
     assert!(t.rust.contains("cover_bounds(2,"), "{}", t.rust);
 }
+
+#[test]
+fn fused_reduction_reads_a_prefix_of_a_larger_array() {
+    let src = r#"import warp as wp
+@wp.kernel
+def score(a: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
+          maximum: wp.array(dtype=wp.float64), first: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    wp.atomic_max(maximum, 0, a[i])
+    if i == 0:
+        first[0] = source[0]
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("score.py");
+    fs::write(&file, src).unwrap();
+    let audit = warp_import::audit_modes(&file, src, None, None, Some("0"), Some("1")).unwrap();
+    let t = audit.findings.into_iter().next().unwrap().result.unwrap();
+    assert!(
+        t.rust.contains("#[minimum(1)] #[independent(1)] v_source"),
+        "{}",
+        t.rust
+    );
+    assert!(t.rust.contains("__map_score"));
+}

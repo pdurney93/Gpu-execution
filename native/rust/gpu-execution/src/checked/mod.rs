@@ -372,7 +372,17 @@ fn attempt(
     let active = if device.target() == crate::Target::Cpu {
         1
     } else {
-        n.min((BANK_SLOTS / per_worker).max(1))
+        let window_bytes = *device.0.limits.window.as_ref().map_err(Clone::clone)?;
+        // Preserve the original accumulation order for reductions and queues.
+        let slots = if plan.folds.iter().all(Option::is_none)
+            && queue.is_none()
+            && plan.packet_slots == 0
+        {
+            BANK_SLOTS.min(window_bytes / size_of::<f64>())
+        } else {
+            BANK_SLOTS
+        };
+        n.min((slots / per_worker).max(1))
     };
     let mut register_count = active
         .checked_mul(registers as usize + 1)

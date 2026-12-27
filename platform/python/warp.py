@@ -14,7 +14,7 @@ import tempfile
 from gpu_execution.discovery import script_sources
 from gpu_execution.toolchain import (
     cache_root, compiler_environment, file_digest, importer as resolve_importer,
-    private_directory, scan_environment,
+    native, portable, private_directory, scan_environment,
 )
 
 
@@ -116,6 +116,10 @@ def _compile():
         options = ["vulkan"]
     else:
         raise ImportError(f"Unsupported GPU_EXECUTION_DEVICE {device!r}, expected cpu, cuda, cuda:0, rocm, vulkan:N, arc or vulkan-software")
+    if portable():
+        if options[0] not in ("cpu", "vulkan"):
+            raise ImportError("select GPU_EXECUTION_RUNTIME=aot for this accelerator")
+        return native("warp")
     importer = resolve_importer()
     env = compiler_environment(importer)
     paths = _roots(env)

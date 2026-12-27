@@ -23,12 +23,57 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 type Specialization = (usize, Option<Vec<bool>>);
 
 pub(super) struct Declaration {
-    source: String,
-    stamp: String,
+    source: Option<String>,
+    pub(super) stamp: String,
     plans: Mutex<HashMap<Specialization, Arc<adjoint::Plan>>>,
 }
 
 impl Declaration {
+    #[cfg(feature = "portable")]
+    pub(super) fn module(function: &Bound<'_, PyAny>, key: &str) -> Result<Self, String> {
+        check_environment().map_err(py_error)?;
+        if let Ok(selected) = std::env::var("WARP_ONLY_KERNELS") {
+            if !selected.split(',').any(|s| s.trim() == key) {
+                return Err("kernel not selected for this run".into());
+            }
+        }
+        let code = function.getattr("__code__").map_err(py_error)?;
+        let path: std::path::PathBuf = code
+            .getattr("co_filename")
+            .and_then(|v| v.extract())
+            .map_err(py_error)?;
+        let path = path.canonicalize().map_err(io_error)?;
+        let source = std::fs::read_to_string(&path).map_err(io_error)?;
+        let default = std::env::var("WARP_FLOAT").ok();
+        let mut precision = default.as_deref();
+        if source.contains("WP_FLOAT") {
+            let globals = function.getattr("__globals__").map_err(py_error)?;
+            if let Ok(value) = globals.get_item("WP_FLOAT") {
+                precision = Some(
+                    match dtype_name(function.py(), Some(&value))
+                        .map_err(py_error)?
+                        .as_str()
+                    {
+                        "float32" => "f32",
+                        "float64" => "f64",
+                        ty => return Err(format!("unsupported WP_FLOAT {ty}")),
+                    },
+                );
+            }
+        }
+        let roots = std::env::var("WARP_IMPORT_ROOTS").ok();
+        let (product, arity, stamp) =
+            derivative::module_forward(&path, &source, key, precision, roots.as_deref())?;
+        Ok(Self {
+            stamp,
+            source: None,
+            plans: Mutex::new(HashMap::from([(
+                (arity, None),
+                Arc::new(adjoint::Plan::from(product)),
+            )])),
+        })
+    }
+
     fn plan(
         &self,
         key: &str,
@@ -43,7 +88,14 @@ impl Declaration {
         if let Some(plan) = plans.get(&signature) {
             return Ok(Arc::clone(plan));
         }
-        let product = derivative::generated(&self.source, key, arity, signature.1.as_deref())
+        let Some(source) = &self.source else {
+            return Err(if signature.1.is_some() {
+                unsupported("portable module adjoints require the ahead-of-time runtime")
+            } else {
+                value_error("incorrect number of kernel parameters")
+            });
+        };
+        let product = derivative::generated(source, key, arity, signature.1.as_deref())
             .map_err(|e| unsupported(format!("{key}: {e}")))?;
         let plan = Arc::new(adjoint::Plan::from(product));
         // Gradient masks grow exponentially with arity. Recorded commands
@@ -72,7 +124,7 @@ pub(super) fn declare(
         key,
         generated: Some(Arc::new(Declaration {
             stamp: warp_import::translation_id(&source),
-            source,
+            source: Some(source),
             plans: Mutex::default(),
         })),
         source_module: module.getattr("name")?.extract()?,
@@ -92,7 +144,7 @@ pub(super) fn declare(
 pub(super) struct Command {
     meta: Arc<binding::KernelMeta>,
     stamp: String,
-    target: String,
+    pub(super) target: String,
     dims: Vec<usize>,
     plan: adjoint::Product,
     flat: Vec<Py<PyAny>>,
@@ -109,7 +161,9 @@ pub(super) fn launch<'py>(
     record: bool,
 ) -> PyResult<Option<Py<PyAny>>> {
     let key = &kernel.key;
-    graph::outside("generated kernel")?;
+    if gradients.is_some() || record {
+        graph::outside("generated adjoint or recorded command")?;
+    }
     let py = args
         .first()
         .ok_or_else(|| value_error("expected generated arguments"))?
@@ -211,7 +265,11 @@ pub(super) fn launch<'py>(
     if record {
         Ok(Some(Py::new(py, cmd)?.into_any()))
     } else {
-        cmd.launch(py)?;
+        if graph::active() {
+            graph::generated(py, cmd)?;
+        } else {
+            cmd.launch(py)?;
+        }
         Ok(None)
     }
 }
@@ -242,7 +300,7 @@ impl Command {
         self.flat[index] = binding::scalar(arg.ty, value)?.unbind();
         Ok(())
     }
-    fn launch(&self, py: Python<'_>) -> PyResult<()> {
+    pub(super) fn launch(&self, py: Python<'_>) -> PyResult<()> {
         graph::outside("generated kernel")?;
         let device = open(&self.target)?;
         let sample = trace::begin_target(&self.target, &self.dims);
@@ -276,6 +334,83 @@ impl Command {
     }
 }
 impl Command {
+    pub(super) fn fuse(&self, py: Python<'_>, next: &Command) -> PyResult<Option<Self>> {
+        let eligible = |c: &Command| {
+            let p = &c.plan.plan;
+            !c.reverse
+                && c.dims.len() == 1
+                && p.arguments.len() == 2
+                && p.atomic_i32.is_empty()
+                && p.arguments.iter().enumerate().all(|(i, a)| {
+                    a.ty == "f64"
+                        && a.array
+                        && a.rank == 1
+                        && a.width == 1
+                        && a.writable == (i == 1)
+                        && a.field.is_none()
+                })
+        };
+        if !eligible(self)
+            || !eligible(next)
+            || self.dims != next.dims
+            || self.target != next.target
+            || !self.flat[1].is(&next.flat[0])
+        {
+            return Ok(None);
+        }
+        let Some(program) = self
+            .plan
+            .plan
+            .program
+            .fuse_pointwise(&next.plan.plan.program)
+        else {
+            return Ok(None);
+        };
+        let mut arrays: Vec<PyRef<'_, Array>> = Vec::new();
+        for value in [&self.flat[0], &self.flat[1], &next.flat[1]] {
+            let array = value.bind(py).extract::<PyRef<'_, Array>>()?;
+            if array.dims[0] < self.dims[0]
+                || array.window.is_some()
+                || array.host_mirror(py).is_some()
+            {
+                return Ok(None);
+            }
+            for prior in &arrays {
+                if utils::conflicts(py, &array, prior)? {
+                    return Ok(None);
+                }
+            }
+            arrays.push(array);
+        }
+        let mut arguments = self.plan.plan.arguments.clone();
+        arguments.push(next.plan.plan.arguments[1].clone());
+        arguments[2].position = 2;
+        Ok(Some(Self {
+            meta: Arc::clone(&self.meta),
+            stamp: format!("{}+{}", self.stamp, next.stamp),
+            dims: self.dims.clone(),
+            target: self.target.clone(),
+            reverse: false,
+            flat: vec![
+                self.flat[0].clone_ref(py),
+                self.flat[1].clone_ref(py),
+                next.flat[1].clone_ref(py),
+            ],
+            plan: adjoint::Product {
+                plan: Arc::new(adjoint::Plan {
+                    program,
+                    arguments,
+                    rank: 1,
+                    atomic_i32: vec![],
+                    extra: vec![],
+                    consume: vec![],
+                }),
+                slots: vec![0, 1, 2],
+                gradients: vec![None, None, None],
+            },
+        }))
+    }
+
     fn run(&self, py: Python<'_>, device: &Device) -> PyResult<()> {
         let flat = self
             .flat

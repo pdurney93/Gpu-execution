@@ -43,7 +43,7 @@ pub fn product(
     roots: Option<&str>,
     active: &[(usize, String)],
 ) -> Result<Product> {
-    let (t, p) = translate(Some(path), source, name, precision, roots)?;
+    let (t, p) = translate(Some(path), source, name, precision, roots, false)?;
     build(p, t.arguments, t.rank, active)
 }
 
@@ -55,7 +55,26 @@ pub fn generated(
     arity: usize,
     active: Option<&[bool]>,
 ) -> Result<Product> {
-    let (t, p) = translate(None, source, name, None, None)?;
+    let (t, p) = translate(None, source, name, None, None, false)?;
+    fixed(t, p, arity, active)
+}
+
+/// Lower a file-backed kernel in the Rust runtime without invoking Cargo.
+/// The returned plan owns its instructions and all linked helper literals.
+pub fn module_forward(
+    path: &std::path::Path,
+    source: &str,
+    name: &str,
+    precision: Option<&str>,
+    roots: Option<&str>,
+) -> Result<(Product, usize, String)> {
+    let (t, p) = translate(Some(path), source, name, precision, roots, true)?;
+    let stamp = t.translation_id();
+    let arity = t.arity;
+    Ok((fixed(t, p, arity, None)?, arity, stamp))
+}
+
+fn fixed(t: Translation, p: Primal, arity: usize, active: Option<&[bool]>) -> Result<Product> {
     if arity != t.arity
         || active.is_some_and(|mask| mask.len() != arity)
         || t.generic.is_some()
@@ -107,6 +126,7 @@ fn translate(
     name: &str,
     precision: Option<&str>,
     roots: Option<&str>,
+    forward_only: bool,
 ) -> Result<(Translation, Primal)> {
     let audit = audit_module(
         path,
@@ -117,6 +137,7 @@ fn translate(
         Modes {
             checked: true,
             differentiated: Some(name),
+            forward_only,
             ..Default::default()
         },
     )?;

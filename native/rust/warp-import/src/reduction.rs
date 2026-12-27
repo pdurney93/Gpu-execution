@@ -285,6 +285,7 @@ impl Compiler<'_> {
             return None;
         }
         let mut fast = Compiler {
+            allow_checked: self.allow_checked,
             fixed_generic: self.fixed_generic,
             sums: self.sums,
             symbols: self.symbols,

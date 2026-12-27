@@ -1074,7 +1074,7 @@ impl Array {
     #[pyo3(name = "assign")]
     fn py_assign(slf: &Bound<'_, Self>, src: &Bound<'_, PyAny>) -> PyResult<()> {
         if let Ok(other) = src.cast::<Array>() {
-            return graph::copy_bound(slf, other, 0, 0, None);
+            return graph::copy_bound(slf, other, 0, 0, None, None);
         }
         graph::outside("host assignment")?;
         slf.try_borrow_mut()?.assign(slf.py(), src)
@@ -1356,10 +1356,16 @@ impl Kernel {
     }
     #[getter]
     fn execution_mode(&self) -> Option<&'static str> {
+        if self.generated.is_some() {
+            return Some("checked_parallel");
+        }
         Some(execution_mode(*self.compiled.as_ref().ok()?))
     }
     #[getter]
-    fn translation_id(&self) -> Option<&'static str> {
+    fn translation_id(&self) -> Option<&str> {
+        if let Some(generated) = &self.generated {
+            return Some(&generated.stamp);
+        }
         translation_stamp(*self.compiled.as_ref().ok()?)
     }
 }
@@ -1565,13 +1571,32 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     } else {
         key
     };
+    #[allow(unused_mut)]
+    let mut generated = None;
     let compiled = if qualified == key || nested {
+        #[cfg(feature = "portable")]
+        if option_env!("WARP_SOURCES").is_none() {
+            if nested {
+                Err("portable kernels must be module-level functions".into())
+            } else {
+                match generated::Declaration::module(function, &key) {
+                    Ok(plan) => {
+                        generated = Some(std::sync::Arc::new(plan));
+                        Err("portable kernel has no static entry point".into())
+                    }
+                    Err(reason) => Err(format!("{key}: {reason}")),
+                }
+            }
+        } else {
+            inspect_kernel(function, &key, &mut choices)
+        }
+        #[cfg(not(feature = "portable"))]
         inspect_kernel(function, &key, &mut choices)
     } else {
         Err(format!("unsupported nested or class kernel {qualified}"))
     };
     Ok(Kernel {
-        generated: None,
+        generated,
         source_module: function.getattr("__module__")?.extract()?,
         source_path: function
             .getattr("__code__")?
@@ -1740,6 +1765,7 @@ fn launch_count(device: Option<&Bound<'_, PyAny>>) -> PyResult<usize> {
 #[pymodule]
 fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     api::register(m)?;
+    events::register(m)?;
     m.add_class::<spatial::HashGrid>()?;
     m.add_class::<spatial::NeighbourGrid>()?;
     m.add_function(wrap_pyfunction!(spatial::mesh_positions, m)?)?;

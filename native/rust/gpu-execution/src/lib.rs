@@ -85,6 +85,7 @@ impl Element for f64 {}
 
 struct Session {
     metrics: memory::Counters,
+    limits: memory::Limits,
     pool: std::sync::Mutex<memory::Pool>,
     target: Target,
     launches: AtomicUsize,
@@ -129,6 +130,7 @@ impl Device {
                 target,
                 launches: AtomicUsize::new(0),
                 metrics: Default::default(),
+                limits: memory::Limits::read(),
                 pool: Default::default(),
                 #[cfg(feature = "vulkan")]
                 policy: tuning::Policy::new(&gpu)?,
@@ -148,6 +150,7 @@ impl Device {
                 target: Target::Cpu,
                 launches: AtomicUsize::new(0),
                 metrics: Default::default(),
+                limits: memory::Limits::read(),
                 pool: Default::default(),
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 gpu: None,
@@ -315,7 +318,13 @@ impl Device {
             return Ok(buffer);
         }
         self.validate_len::<T>(values.len())?;
-        Ok(self.owned(values.len(), Storage::Cpu(values.to_vec())))
+        self.allocate(values.len(), || {
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(values.len())
+                .map_err(|e| e.to_string())?;
+            copy.extend_from_slice(values);
+            Ok(Storage::Cpu(copy))
+        })
     }
 
     pub fn from_vec<T: Element>(&self, values: Vec<T>) -> Result<Buffer<T>> {
@@ -327,7 +336,7 @@ impl Device {
             b.write(&values)?;
             return Ok(b);
         }
-        Ok(self.owned(len, Storage::Cpu(values)))
+        self.allocate(len, || Ok(Storage::Cpu(values)))
     }
 }
 

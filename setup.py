@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Bundle the five platform crates. Python wheels contain portable sources."""
+import hashlib
+import json
+import os
 from pathlib import Path
+import sys
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 from setuptools import setup
+from setuptools.command.bdist_wheel import bdist_wheel
+from setuptools.command.build import build
 from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
@@ -34,11 +40,67 @@ class SourceDistribution(sdist):
         standalone(Path(base_dir))
 
 
+class Build(build):
+    def finalize_options(self):
+        super().finalize_options()
+        if os.getenv("GPU_EXECUTION_NATIVE_WHEEL"):
+            self.build_lib = self.build_platlib
+
+
+class Wheel(bdist_wheel):
+    def finalize_options(self):
+        super().finalize_options()
+        self.native = os.getenv("GPU_EXECUTION_NATIVE_WHEEL")
+        if self.native:
+            if self.native not in ("debug", "release") or sys.platform not in ("linux", "win32"):
+                raise ValueError("select debug or release on Linux or Windows")
+            self.root_is_pure = False
+
+    def get_tag(self):
+        if self.native:
+            return "cp310", "abi3", super().get_tag()[2]
+        return super().get_tag()
+
+
+def native_tools(dest, profile):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WARP_")}
+    env.setdefault("PYO3_PYTHON", sys.executable)
+    target = Path(env.get("CARGO_TARGET_DIR", "target")).absolute()
+    command = ["cargo", "build", "--locked", "--target-dir", str(target)]
+    if profile == "release":
+        command.append("--release")
+    # Resolve the shared Vulkan dependency graph once for all three outputs.
+    subprocess.run([*command, "-p", "warp-import", "-p", "gpu-execution", "-p", "warp-compat",
+                    "--features", "warp-compat/portable,warp-compat/vulkan"], env=env, check=True)
+    windows = sys.platform == "win32"
+    files = {"warp.pyd": "warp.dll"} if windows else {"warp.so": "libwarp.so"}
+    for name in ("warp-import", "gpu-execution"):
+        binary = name + (".exe" if windows else "")
+        files[binary] = binary
+    dest.mkdir(parents=True, exist_ok=True)
+    hashes = {}
+    for name, source in files.items():
+        path = dest / name
+        shutil.copy(target / profile / source, path)
+        with path.open("rb") as stream:
+            h = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                h.update(block)
+            hashes[name] = h.hexdigest()
+    (dest / "sha256.json").write_text(json.dumps(hashes), encoding="ascii")
+
+
 class BuildPython(build_py):
     def run(self):
         super().run()
         if self.editable_mode:
             return
+        profile = os.getenv("GPU_EXECUTION_NATIVE_WHEEL")
+        binaries = Path(self.build_lib) / "gpu_execution/_native"
+        if profile:
+            native_tools(binaries, profile)
+        elif binaries.exists():
+            raise RuntimeError("use a clean build directory for a source wheel after a native build")
         self.run_command("egg_info")
         with TemporaryDirectory() as temp:
             src = Path(temp)
@@ -52,4 +114,4 @@ class BuildPython(build_py):
             shutil.copytree(src, Path(self.build_lib) / "gpu_execution/_engine", dirs_exist_ok=True)
 
 
-setup(cmdclass={"build_py": BuildPython, "sdist": SourceDistribution})
+setup(cmdclass={"build": Build, "bdist_wheel": Wheel, "build_py": BuildPython, "sdist": SourceDistribution})

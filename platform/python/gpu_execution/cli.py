@@ -15,14 +15,20 @@ def _invoke(resolve, args):
 
 
 def import_main():
+    if sys.argv[1:2] and sys.argv[1] in ("plan", "inventory", "evidence", "audit", "emit", "inputs") and "--build" not in sys.argv:
+        return _invoke(lambda: toolchain.importer(planning=True), sys.argv[1:])
     return _invoke(lambda: toolchain.build("warp-import"), sys.argv[1:])
 
 
 def main():
     parser = argparse.ArgumentParser(prog="gpu-execution", description=__doc__)
-    parser.add_argument("command", choices=("run", "devices", "profile", "tune", "benchmark"))
+    parser.add_argument("command", choices=("qualify", "run", "devices", "profile", "tune", "benchmark"))
     args = parser.parse_args(sys.argv[1:2])
+    if args.command == "qualify":
+        from .qualify import main as qualify
+        return qualify(sys.argv[2:])
     if args.command == "run":
         from gpu_execution_run import main as run
         return run(sys.argv[2:])
-    return _invoke(lambda: toolchain.build("gpu-execution"), sys.argv[1:])
+    resolve = toolchain.native if toolchain.portable() else toolchain.build
+    return _invoke(lambda: resolve("gpu-execution"), sys.argv[1:])

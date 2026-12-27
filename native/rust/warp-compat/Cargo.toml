@@ -12,6 +12,7 @@ test = false
 doctest = false
 
 [features]
+portable = ["python"]
 python = ["dep:bytemuck", "dep:pyo3", "dep:warp-import", "dep:gpu-execution"]
 vulkan = ["gpu-execution?/vulkan", "dep:serde_json"]
 cuda = ["gpu-execution?/cuda"]
