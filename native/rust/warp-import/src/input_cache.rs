@@ -16,7 +16,7 @@ pub(crate) struct Index {
     pub registered: bool,
     pub rows: Vec<serde_json::Value>,
     pub sources: BTreeMap<PathBuf, [u8; 32]>,
-    resolution: Resolution,
+    pub resolution: Resolution,
 }
 
 pub(crate) fn location(kind: &str, paths: &[PathBuf]) -> Option<PathBuf> {

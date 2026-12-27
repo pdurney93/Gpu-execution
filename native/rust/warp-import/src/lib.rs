@@ -534,7 +534,7 @@ fn audit_module(
 ) -> Result<Audit> {
     let (alias, ast) = parse_module(source, wp_float)?;
     let mut constants = globals.clone();
-    let imports = match path {
+    let mut imports = match path {
         Some(p) => Imports::read(p, &ast, roots)?,
         None => Imports::default(),
     };
@@ -702,7 +702,7 @@ fn audit_module(
             let mut integers = globals.clone();
             let mut local = Symbols::collect(&scope, alias, &mut integers, &bindings);
             local.origin = symbols.origin.clone();
-            let linked = match path {
+            let mut linked = match path {
                 Some(p) => Imports::read(p, &scope, roots)?,
                 None => Imports::default(),
             };

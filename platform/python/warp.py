@@ -74,8 +74,9 @@ def _key(importer, paths, options, env=None):
         path = workspace / ".cargo" / config
         if path.is_file():
             files.add(path)
-    flags = {}
-    for name, value in (os.environ if env is None else env).items():
+    environment = os.environ if env is None else env
+    flags = {name: environment.get(name) for name in inputs.get("environment", ())}
+    for name, value in environment.items():
         if name.startswith(("CARGO_PROFILE_", "CARGO_TARGET_", "CARGO_BUILD_", "CARGO_FEATURE_", "PYO3_", "CXX_", "CXXFLAGS_", "CC_", "CFLAGS_")) or name in (
             "CC", "CXX", "CFLAGS", "CXXFLAGS", "AR", "ARFLAGS", "CARGO", "RUSTC_WRAPPER",
             "WARP_GLOBALS", "WARP_FLOAT", "WARP_ORDERED", "WARP_CHECKED", "WARP_IMPORT_ROOTS", "WARP_ONLY_KERNELS",

@@ -74,6 +74,7 @@ fn inputs(roots: &[String]) -> Result<()> {
     let precision = env::var("WARP_FLOAT").ok();
     let import_roots = env::var("WARP_IMPORT_ROOTS").ok();
     let mut files = std::collections::BTreeSet::new();
+    let mut variables = std::collections::BTreeSet::new();
     let mut has_kernels = false;
     let mut parse_errors: Vec<String> = Vec::new();
     let mut paths = Vec::new();
@@ -90,6 +91,7 @@ fn inputs(roots: &[String]) -> Result<()> {
         .as_deref()
         .and_then(|path| input_cache::Index::load(path, import_roots.as_deref()));
     if let Some(index) = cached {
+        variables.extend(index.resolution.variables().map(str::to_owned));
         has_kernels = index.registered;
         files.extend(index.sources.into_keys());
     } else {
@@ -100,6 +102,7 @@ fn inputs(roots: &[String]) -> Result<()> {
                 precision.as_deref(),
                 import_roots.as_deref(),
             )?;
+            let keys = resolution.variables().map(str::to_owned).collect::<Vec<_>>();
             let (dependencies, index) = if cache.is_some() {
                 let mut index = input_cache::Index::module(path, source, deps, resolution, &seen);
                 index.registered = registered;
@@ -107,12 +110,13 @@ fn inputs(roots: &[String]) -> Result<()> {
             } else {
                 (deps.into_iter().map(|d| d.path).collect(), None)
             };
-            Ok((registered, dependencies, index))
+            Ok((registered, dependencies, index, keys))
         })?;
         let mut index = input_cache::Index::default();
         for (path, report) in paths.into_iter().zip(reports) {
             match report {
-                Ok((registered, dependencies, module)) => {
+                Ok((registered, dependencies, module, keys)) => {
+                    variables.extend(keys);
                     has_kernels |= registered;
                     files.extend(dependencies);
                     if let Some(module) = module {
@@ -147,6 +151,7 @@ fn inputs(roots: &[String]) -> Result<()> {
             "engine": warp_import::ENGINE_REVISION,
             "sources": files,
             "has_kernels": has_kernels,
+            "environment": variables,
         })
     );
     Ok(())

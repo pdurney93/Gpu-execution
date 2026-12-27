@@ -148,3 +148,68 @@ fn preflight_rechecks_helpers_and_filtering_keeps_selected_code_identical() {
     let edited = plan();
     assert!(edited["kernels"][0]["reason"].is_string());
 }
+
+#[test]
+fn cached_plans_follow_precision_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    project(root);
+    fs::write(
+        root.join("helpers.py"),
+        r#"
+import os
+import warp as wp
+key = os.environ.get("WP_TEST_MODE", "wide")
+names = {"wide": "double", "mixed": "single"}
+try:
+    mode = names[key.lower()]
+except KeyError:
+    raise ValueError()
+def __getattr__(name):
+    if name == "State":
+        return wp.float32 if mode == "single" else wp.float64
+    raise AttributeError(name)
+"#,
+    )
+    .unwrap();
+    let step = root.join("step.py");
+    fs::write(
+        &step,
+        r#"
+import warp as wp
+from .helpers import State
+@wp.kernel
+def step(x: wp.array(dtype=State)):
+    i = wp.tid()
+    x[i] = wp.log(x[i])
+"#,
+    )
+    .unwrap();
+    let scan = |cmd: &str, mode: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_warp-import"))
+            .arg(cmd)
+            .arg(&step)
+            .env("GPU_EXECUTION_INPUT_CACHE", root)
+            .env("WP_TEST_MODE", mode)
+            .env("WARP_CHECKED", "1")
+            .env_remove("WARP_IMPORT_ROOTS")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            scan("inputs", "mixed")["environment"],
+            serde_json::json!(["WP_TEST_MODE"])
+        );
+    }
+    let plan = |mode| scan("plan", mode)["kernels"][0]["reason"].clone();
+    assert!(plan("mixed").is_null());
+    assert!(plan("unrecognized").is_string());
+    assert!(plan("wide").is_null());
+}

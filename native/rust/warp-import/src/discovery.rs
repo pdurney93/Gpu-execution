@@ -23,7 +23,7 @@ pub fn resolve_inputs(
     roots: Option<&str>,
 ) -> Result<(bool, Vec<Dependency>, Resolution)> {
     let (alias, body) = parse_module(source, precision)?;
-    let imports = super::Imports::read(file, &body, roots)?;
+    let mut imports = super::Imports::read(file, &body, roots)?;
     let mut constants = HashMap::new();
     let mut symbols = Symbols::collect(&body, alias, &mut constants, &HashMap::new());
     symbols.origin = Some(file.to_path_buf());

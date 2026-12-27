@@ -100,7 +100,7 @@ fn bind_import(stmt: &Stmt, env: &mut HashMap<String, Value>) {
     }
 }
 
-fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
+fn eval(expr: &Expr, env: &HashMap<String, Value>, inputs: &mut Resolution) -> Option<Value> {
     use ast::CmpOp;
     match expr {
         Expr::Constant(c) => match &c.value {
@@ -114,18 +114,18 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
         Expr::Tuple(t) => t
             .elts
             .iter()
-            .map(|e| eval(e, env))
+            .map(|e| eval(e, env, inputs))
             .collect::<Option<Vec<_>>>()
             .map(Value::Tuple),
-        Expr::IfExp(i) => match eval(&i.test, env) {
-            Some(Value::Bool(true)) => eval(&i.body, env),
-            Some(Value::Bool(false)) => eval(&i.orelse, env),
+        Expr::IfExp(i) => match eval(&i.test, env, inputs) {
+            Some(Value::Bool(true)) => eval(&i.body, env, inputs),
+            Some(Value::Bool(false)) => eval(&i.orelse, env, inputs),
             _ => None,
         },
         Expr::BoolOp(b) => {
             let mut result = true;
             for value in &b.values {
-                let current = bool_of(eval(value, env)?)?;
+                let current = bool_of(eval(value, env, inputs)?)?;
                 match b.op {
                     ast::BoolOp::And => {
                         result = result && current;
@@ -144,12 +144,12 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
             Some(Value::Bool(result))
         }
         Expr::UnaryOp(u) => match u.op {
-            ast::UnaryOp::Not => bool_of(eval(&u.operand, env)?).map(|b| Value::Bool(!b)),
-            ast::UnaryOp::USub => match eval(&u.operand, env)? {
+            ast::UnaryOp::Not => bool_of(eval(&u.operand, env, inputs)?).map(|b| Value::Bool(!b)),
+            ast::UnaryOp::USub => match eval(&u.operand, env, inputs)? {
                 Value::Int(i) => i.checked_neg().map(Value::Int),
                 _ => None,
             },
-            ast::UnaryOp::UAdd => match eval(&u.operand, env)? {
+            ast::UnaryOp::UAdd => match eval(&u.operand, env, inputs)? {
                 v @ Value::Int(_) => Some(v),
                 _ => None,
             },
@@ -159,9 +159,9 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
             if c.ops.len() != c.comparators.len() || c.ops.is_empty() {
                 return None;
             }
-            let mut left = eval(&c.left, env)?;
+            let mut left = eval(&c.left, env, inputs)?;
             for (op, right_expr) in c.ops.iter().zip(&c.comparators) {
-                let right = eval(right_expr, env)?;
+                let right = eval(right_expr, env, inputs)?;
                 let ok = match op {
                     CmpOp::Eq => left == right,
                     CmpOp::NotEq => left != right,
@@ -193,7 +193,7 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
             if is_module(&a.value, env, "os") && a.attr.as_str() == "environ" {
                 return Some(Value::Module("os.environ"));
             }
-            let module = match eval(&a.value, env)? {
+            let module = match eval(&a.value, env, inputs)? {
                 Value::Module(m) => m,
                 _ => return None,
             };
@@ -205,14 +205,14 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
         Expr::Call(c) if c.keywords.is_empty() => {
             if ident(&c.func) == Some("int") && !env.contains_key("int") {
                 if let [expr] = c.args.as_slice() {
-                    return bool_of(eval(expr, env)?).map(|v| Value::Int(i32::from(v)));
+                    return bool_of(eval(expr, env, inputs)?).map(|v| Value::Int(i32::from(v)));
                 }
             }
             let Expr::Attribute(a) = c.func.as_ref() else {
                 return None;
             };
             if a.attr.as_str() == "get"
-                && matches!(eval(&a.value, env)?, Value::Module("os.environ"))
+                && matches!(eval(&a.value, env, inputs)?, Value::Module("os.environ"))
             {
                 let [key_expr, rest @ ..] = c.args.as_slice() else {
                     return None;
@@ -220,20 +220,20 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
                 if rest.len() > 1 {
                     return None;
                 }
-                let Value::Str(key) = eval(key_expr, env)? else {
+                let Value::Str(key) = eval(key_expr, env, inputs)? else {
                     return None;
                 };
-                return match std::env::var(key) {
+                return match inputs.read_variable(&key)? {
                     Ok(v) => Some(Value::Str(v)),
                     Err(std::env::VarError::NotPresent) => match rest.first() {
-                        Some(default) => eval(default, env),
+                        Some(default) => eval(default, env, inputs),
                         None => Some(Value::None),
                     },
                     Err(std::env::VarError::NotUnicode(_)) => None,
                 };
             }
             if a.attr.as_str() == "lower" && c.args.is_empty() {
-                if let Value::Str(s) = eval(&a.value, env)? {
+                if let Value::Str(s) = eval(&a.value, env, inputs)? {
                     return Some(Value::Str(s.to_lowercase()));
                 }
             }
@@ -241,6 +241,48 @@ fn eval(expr: &Expr, env: &HashMap<String, Value>) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+// Restrict tables to an adjacent declaration and lookup so intervening
+// mutation, aliasing or an exception path cannot change a folded dtype.
+fn table_value(
+    previous: Option<&Stmt>,
+    expr: &Expr,
+    env: &HashMap<String, Value>,
+    inputs: &mut Resolution,
+) -> Option<Value> {
+    let Expr::Subscript(index) = expr else {
+        return None;
+    };
+    let Stmt::Assign(decl) = previous? else {
+        return None;
+    };
+    let [target] = decl.targets.as_slice() else {
+        return None;
+    };
+    if ident(target)? != ident(&index.value)? {
+        return None;
+    }
+    let Expr::Dict(table) = decl.value.as_ref() else {
+        return None;
+    };
+    let Value::Str(key) = eval(&index.slice, env, inputs)? else {
+        return None;
+    };
+    let mut result = None;
+    for (k, v) in table.keys.iter().zip(&table.values) {
+        let Expr::Constant(k) = k.as_ref()? else {
+            return None;
+        };
+        let Expr::Constant(v) = v else { return None };
+        let (Constant::Str(name), Constant::Str(value)) = (&k.value, &v.value) else {
+            return None;
+        };
+        if *name == key {
+            result = Some(Value::Str(value.clone()));
+        }
+    }
+    result
 }
 
 fn assigned_names(body: &[Stmt], names: &mut Vec<String>) {
@@ -258,6 +300,17 @@ fn assigned_names(body: &[Stmt], names: &mut Vec<String>) {
                     names.push(id.to_string());
                 }
             }
+            Stmt::Try(s) => {
+                assigned_names(&s.body, names);
+                assigned_names(&s.orelse, names);
+                assigned_names(&s.finalbody, names);
+                for ast::ExceptHandler::ExceptHandler(h) in &s.handlers {
+                    assigned_names(&h.body, names);
+                    if let Some(alias) = &h.name {
+                        names.push(alias.to_string());
+                    }
+                }
+            }
             Stmt::If(s) => {
                 assigned_names(&s.body, names);
                 assigned_names(&s.orelse, names);
@@ -267,28 +320,56 @@ fn assigned_names(body: &[Stmt], names: &mut Vec<String>) {
     }
 }
 
-fn fold_module_block(body: &[Stmt], env: &mut HashMap<String, Value>) {
-    for stmt in body {
+fn fold_module_block(body: &[Stmt], env: &mut HashMap<String, Value>, inputs: &mut Resolution) {
+    for (pos, stmt) in body.iter().enumerate() {
+        let previous = pos.checked_sub(1).map(|i| &body[i]);
         match stmt {
             Stmt::Assign(a) if a.targets.len() == 1 => {
                 if let Some(id) = ident(&a.targets[0]) {
+                    let value = eval(&a.value, env, inputs)
+                        .or_else(|| table_value(previous, &a.value, env, inputs));
                     env.remove(id);
-                    if let Some(value) = eval(&a.value, env) {
+                    if let Some(value) = value {
                         env.insert(id.to_owned(), value);
                     }
+                }
+            }
+            Stmt::Try(s) => {
+                let mut names = Vec::new();
+                assigned_names(std::slice::from_ref(stmt), &mut names);
+                let lookup = (|| {
+                    let [Stmt::Assign(a)] = s.body.as_slice() else {
+                        return None;
+                    };
+                    let [target] = a.targets.as_slice() else {
+                        return None;
+                    };
+                    if !s.orelse.is_empty() || !s.finalbody.is_empty() {
+                        return None;
+                    }
+                    Some((
+                        ident(target)?,
+                        table_value(previous, &a.value, env, inputs)?,
+                    ))
+                })();
+                for name in names {
+                    env.remove(&name);
+                }
+                if let Some((name, value)) = lookup {
+                    env.insert(name.to_owned(), value);
                 }
             }
             Stmt::AnnAssign(a) if a.simple => {
                 if let Some(id) = ident(&a.target) {
                     env.remove(id);
-                    if let Some(value) = a.value.as_deref().and_then(|e| eval(e, env)) {
+                    if let Some(value) = a.value.as_deref().and_then(|e| eval(e, env, inputs)) {
                         env.insert(id.to_owned(), value);
                     }
                 }
             }
-            Stmt::If(s) => match eval(&s.test, env) {
-                Some(Value::Bool(true)) => fold_module_block(&s.body, env),
-                Some(Value::Bool(false)) => fold_module_block(&s.orelse, env),
+            Stmt::If(s) => match eval(&s.test, env, inputs) {
+                Some(Value::Bool(true)) => fold_module_block(&s.body, env, inputs),
+                Some(Value::Bool(false)) => fold_module_block(&s.orelse, env, inputs),
                 _ => {
                     let mut names = Vec::new();
                     assigned_names(&s.body, &mut names);
@@ -310,22 +391,22 @@ enum Flow {
     Abort,
 }
 
-fn exec_lookup(body: &[Stmt], env: &mut HashMap<String, Value>) -> Flow {
+fn exec_lookup(body: &[Stmt], env: &mut HashMap<String, Value>, inputs: &mut Resolution) -> Flow {
     for stmt in body {
         match stmt {
             Stmt::If(s) => {
-                let branch = match eval(&s.test, env) {
+                let branch = match eval(&s.test, env, inputs) {
                     Some(Value::Bool(true)) => &s.body,
                     Some(Value::Bool(false)) => &s.orelse,
                     _ => return Flow::Abort,
                 };
-                match exec_lookup(branch, env) {
+                match exec_lookup(branch, env, inputs) {
                     Flow::Continue => {}
                     other => return other,
                 }
             }
             Stmt::Return(r) => {
-                return match r.value.as_deref().and_then(|e| eval(e, env)) {
+                return match r.value.as_deref().and_then(|e| eval(e, env, inputs)) {
                     Some(value) => Flow::Return(value),
                     None => Flow::Abort,
                 };
@@ -335,7 +416,7 @@ fn exec_lookup(body: &[Stmt], env: &mut HashMap<String, Value>) -> Flow {
             Stmt::Assign(a) if a.targets.len() == 1 => {
                 if let Some(id) = ident(&a.targets[0]) {
                     env.remove(id);
-                    if let Some(value) = eval(&a.value, env) {
+                    if let Some(value) = eval(&a.value, env, inputs) {
                         env.insert(id.to_owned(), value);
                     }
                 } else {
@@ -413,6 +494,7 @@ pub(super) fn resolve(
     requested: &BTreeSet<String>,
     types: &mut Aliases,
     integers: &mut HashMap<String, i32>,
+    inputs: &mut Resolution,
 ) {
     let Some(Stmt::FunctionDef(f)) = body.iter().find(|s| {
         matches!(s, Stmt::FunctionDef(f)
@@ -425,7 +507,7 @@ pub(super) fn resolve(
         return;
     };
     let mut base = HashMap::new();
-    fold_module_block(body, &mut base);
+    fold_module_block(body, &mut base, inputs);
     let parameter = f.args.args[0].def.arg.as_str();
     for name in requested {
         if types.contains_key(name) || integers.contains_key(name) {
@@ -439,7 +521,7 @@ pub(super) fn resolve(
         }
         let mut local = base.clone();
         local.insert(parameter.to_owned(), Value::Str(name.clone()));
-        match exec_lookup(&f.body, &mut local) {
+        match exec_lookup(&f.body, &mut local, inputs) {
             Flow::Return(Value::Dtype(ty)) => {
                 types.insert(name.clone(), (ty, 0));
             }
@@ -469,15 +551,71 @@ mod tests {
         wanted.insert("BED_FLOAT".to_owned());
         wanted.insert("STAGE_FLOAT".to_owned());
         wanted.insert("UNKNOWN".to_owned());
-        resolve(&ast, &wanted, &mut types, &mut integers);
+        let mut inputs = Resolution::default();
+        resolve(&ast, &wanted, &mut types, &mut integers, &mut inputs);
+        assert_eq!(
+            inputs.variables().collect::<Vec<_>>(),
+            ["WP_TEST_PRECISION_UNUSED"]
+        );
         assert_eq!(types.get("BED_FLOAT"), Some(&("f64", 0)));
         assert_eq!(types.get("STAGE_FLOAT"), Some(&("f64", 0)));
         assert!(!types.contains_key("UNKNOWN"));
 
         let mut shadowed = Aliases::new();
         shadowed.insert("BED_FLOAT".to_owned(), ("f32", 0));
-        resolve(&ast, &wanted, &mut shadowed, &mut integers);
+        resolve(
+            &ast,
+            &wanted,
+            &mut shadowed,
+            &mut integers,
+            &mut Resolution::default(),
+        );
         assert_eq!(shadowed.get("BED_FLOAT"), Some(&("f32", 0)));
+    }
+
+    #[test]
+    fn folds_only_proven_string_table_lookups() {
+        let source = r#"
+import warp as wp
+request = 'Mixed'
+mode = 'default'
+aliases = {'mixed': 'hybrid', 'single': 'single'}
+try:
+    mode = aliases[request.lower()]
+except KeyError as error:
+    raise ValueError() from error
+def __getattr__(name):
+    if name == 'State':
+        return wp.float32 if mode == 'hybrid' else wp.float64
+    if name == 'Surface':
+        return wp.float64 if mode in ('double', 'hybrid') else wp.float32
+"#;
+        let types = |source: &str| {
+            let wanted = BTreeSet::from(["State".to_owned(), "Surface".to_owned()]);
+            let mut types = Aliases::new();
+            resolve(
+                &parse(source),
+                &wanted,
+                &mut types,
+                &mut HashMap::new(),
+                &mut Resolution::default(),
+            );
+            types
+        };
+        let mixed = types(source);
+        assert_eq!(mixed["State"], ("f32", 0));
+        assert_eq!(mixed["Surface"], ("f64", 0));
+        for invalid in [
+            source.replace("Mixed", "other"),
+            source.replace("try:", "aliases.clear()\ntry:"),
+            source.replace(
+                "def __getattr__",
+                "finally:\n    mode = unknown()\ndef __getattr__",
+            ),
+            source.replace("'single': 'single'", "**other"),
+        ] {
+            assert!(types(&invalid).is_empty());
+        }
     }
 
     #[test]
@@ -488,7 +626,13 @@ mod tests {
         let mut integers = HashMap::new();
         let mut wanted = BTreeSet::new();
         wanted.insert("T".to_owned());
-        resolve(&ast, &wanted, &mut types, &mut integers);
+        resolve(
+            &ast,
+            &wanted,
+            &mut types,
+            &mut integers,
+            &mut Resolution::default(),
+        );
         assert!(types.is_empty());
     }
 }

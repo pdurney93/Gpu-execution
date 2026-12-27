@@ -100,6 +100,9 @@ fn main() {
                             continue;
                         }
                     };
+                    for key in entries.resolution.variables() {
+                        println!("cargo:rerun-if-env-changed={key}");
+                    }
                     for dep in &entries.dependencies {
                         watch(&dep.path);
                     }

@@ -1311,10 +1311,9 @@ impl Builder {
                     "tanh" => Code::TANH,
                     "cbrt" => Code::CBRT,
                     "floor" => Code::FLOOR,
-                    "log" if x.shape.ty == "f64" => Code::LOG,
-                    "log2" if x.shape.ty == "f64" => Code::LOG2,
-                    "acos" if x.shape.ty == "f64" => Code::ACOS,
-                    "exp" if x.shape.ty == "f64" => Code::EXP,
+                    "log" => Code::LOG,
+                    "log2" => Code::LOG2,
+                    "acos" => Code::ACOS,
                     _ => return Err(format!("unsupported checked operation wp.{op}")),
                 };
                 Ok(self.unary(code, x.scalar()?, x.shape.ty))

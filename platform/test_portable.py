@@ -35,6 +35,12 @@ def duplicate(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
     b[i] = a[i] + a[i]
 
 
+@wp.kernel
+def logarithms(x: wp.array(dtype=wp.float32), y: wp.array(dtype=wp.float32)):
+    i = wp.tid()
+    y[i] = wp.log(x[i]) + wp.log2(x[i]) + wp.acos(x[i])
+
+
 def main():
     wp.init()
     device = wp.get_device(os.getenv("GPU_EXECUTION_DEVICE", "cpu"))
@@ -46,6 +52,12 @@ def main():
         wp.launch(duplicate, n, inputs=[a, b], device=device)
         assert b.numpy().dtype == dtype
         np.testing.assert_array_equal(b.numpy(), values * 2)
+    fraction = np.linspace(0.125, 1.0, n, dtype=np.float32)
+    a = wp.array(fraction, device=device)
+    b = wp.zeros_like(a)
+    wp.launch(logarithms, n, inputs=[a, b], device=device)
+    expected = np.log(fraction) + np.log2(fraction) + np.arccos(fraction)
+    np.testing.assert_allclose(b.numpy(), expected, rtol=2e-6, atol=5e-7)
     x = wp.array(values.copy(), device=device)
     y, z = wp.zeros_like(x), wp.zeros_like(x)
     assert scale.translation_id and scale.execution_mode == "checked_parallel"

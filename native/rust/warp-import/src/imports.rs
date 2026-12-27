@@ -107,13 +107,14 @@ pub(super) fn qualified(expr: &Expr) -> Option<String> {
     Some(ident(expr)?.to_owned())
 }
 
-/// Filesystem decisions that can change the import graph without editing
-/// any existing source (including the arrival of a higher-priority module).
+/// Filesystem and configuration inputs that can change a plan without
+/// edits to existing sources, including higher-priority modules.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Resolution {
     packages: BTreeMap<String, PathBuf>,
     markers: BTreeMap<PathBuf, (bool, bool)>,
     candidates: BTreeMap<PathBuf, Option<PathBuf>>,
+    variables: BTreeMap<String, Option<[u8; 32]>>,
 }
 
 fn python_file(path: &Path) -> Option<PathBuf> {
@@ -121,7 +122,35 @@ fn python_file(path: &Path) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
+fn fingerprint(value: &std::result::Result<String, std::env::VarError>) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let bytes = match value {
+        Ok(s) => s.as_bytes(),
+        Err(std::env::VarError::NotUnicode(s)) => s.as_encoded_bytes(),
+        Err(std::env::VarError::NotPresent) => return None,
+    };
+    Some(Sha256::digest(bytes).into())
+}
+
 impl Resolution {
+    // Attribute folding can read build-time configuration. Keep only its digest
+    // in the persistent discovery index and watch the same keys in Cargo.
+    pub(super) fn read_variable(
+        &mut self,
+        key: &str,
+    ) -> Option<std::result::Result<String, std::env::VarError>> {
+        if key.is_empty() || key.contains(['\0', '=', '\r', '\n']) {
+            return None;
+        }
+        let value = std::env::var(key);
+        self.variables.insert(key.to_owned(), fingerprint(&value));
+        Some(value)
+    }
+
+    pub fn variables(&self) -> impl Iterator<Item = &str> {
+        self.variables.keys().map(String::as_str)
+    }
+
     fn marker(&mut self, root: &Path) -> (bool, bool) {
         let path = root.join("__init__.py");
         *self
@@ -142,10 +171,14 @@ impl Resolution {
         self.packages = other.packages;
         self.markers.extend(other.markers);
         self.candidates.extend(other.candidates);
+        self.variables.extend(other.variables);
     }
 
     pub fn current(&self, roots: Option<&str>) -> bool {
-        package_roots(roots).is_ok_and(|roots| self.packages == roots)
+        self.variables
+            .iter()
+            .all(|(key, digest)| fingerprint(&std::env::var(key)) == *digest)
+            && package_roots(roots).is_ok_and(|roots| self.packages == roots)
             && self
                 .markers
                 .iter()
@@ -369,7 +402,7 @@ impl<'root> Imports<'root> {
     }
 
     pub fn attach<'a>(
-        &'a self,
+        &'a mut self,
         table: &mut Symbols<'a>,
         alias: Option<Ty>,
         constants: &mut HashMap<String, i32>,
@@ -397,12 +430,24 @@ impl<'root> Imports<'root> {
             foreign.origin = Some(file.origin.clone());
             Self::bind(&file.links, &scopes, &mut foreign, &mut integers);
             Self::wrap_kernels(&file.ast, &file.links, &scopes, &mut foreign);
-            module_attr::resolve(&file.ast, &wanted[index], &mut foreign.types, &mut integers);
+            module_attr::resolve(
+                &file.ast,
+                &wanted[index],
+                &mut foreign.types,
+                &mut integers,
+                &mut self.resolution,
+            );
             scopes.push(std::rc::Rc::new((foreign, integers)));
         }
         Self::bind(&self.roots, &scopes, table, constants);
         Self::wrap_kernels(self.root_ast, &self.roots, &scopes, table);
-        module_attr::resolve(self.root_ast, &root_names, &mut table.types, constants);
+        module_attr::resolve(
+            self.root_ast,
+            &root_names,
+            &mut table.types,
+            constants,
+            &mut self.resolution,
+        );
     }
 
     // wp.func(imported_kernel.func) exposes the original Python function
