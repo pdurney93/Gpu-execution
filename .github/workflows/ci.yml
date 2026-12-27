@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-24.04, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 55
     env:
@@ -70,6 +70,22 @@ jobs:
       - run: python -m pip install build twine
       - run: python -m build --wheel
       - run: python -c "import glob, subprocess, sys; wheel, = glob.glob('dist/*.whl'); assert 'cp310-abi3-' in wheel; subprocess.check_call([sys.executable, '-m', 'twine', 'check', '--strict', wheel]); subprocess.check_call([sys.executable, '-m', 'pip', 'install', wheel])"
+      - name: Check Linux wheel glibc requirements
+        if: runner.os == 'Linux'
+        run: |
+          python - <<'PYTHON'
+          from importlib.metadata import distribution
+          from pathlib import Path
+          import re, subprocess
+
+          package = distribution("gpu-execution-warp")
+          root = Path(package.locate_file("gpu_execution/_native"))
+          for name in ("warp.so", "warp-import", "gpu-execution"):
+              versions = subprocess.check_output(["readelf", "-V", root / name], text=True)
+              required = max(tuple(map(int, v)) for v in re.findall(r"GLIBC_([0-9]+)\.([0-9]+)", versions))
+              print(name, required)
+              assert required <= (2, 39), f"{name} needs newer glibc than Ubuntu 24.04"
+          PYTHON
       - run: python -B platform/test_distribution.py
       - run: python -B platform/test_portable.py
         env:

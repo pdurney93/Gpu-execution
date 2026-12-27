@@ -27,8 +27,13 @@ for Vulkan. CPU operation and the bundled compiler require no CUDA toolkit.
    python -m pip install /path/to/gpu_execution_warp-0.5.0-cp310-abi3-linux_x86_64.whl
    gpu-execution qualify --device cpu --output cpu.json
 
-On Windows use the wheel ending in ``win_amd64.whl``. The Linux build targets
-the runner's system libraries and has no manylinux compatibility guarantee.
+On Windows use the wheel ending in ``win_amd64.whl``. The Linux wheel
+targets Ubuntu 24.04 x86-64 and glibc 2.39. CI checks the glibc symbol
+versions of the Rust extension and both executables. This wheel carries
+the Linux platform tag without a manylinux guarantee. Check your local
+version with ``getconf GNU_LIBC_VERSION``. On older distributions, install
+from source to link against your system libraries.
+
 The default runner uses the portable Rust engine first. If a selected
 definition requires AOT, the runner announces the change and uses Cargo
 when available. Explicit portable mode rejects unsupported kernels.

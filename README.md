@@ -8,7 +8,8 @@ keeps its existing `import warp as wp` calls.
 ## Install and verify
 
 The Linux and Windows CI artifacts include native wheels with a compiled
-Rust engine. Install the wheel in a separate CPython 3.10+ environment
+Rust engine. The Linux x86-64 wheel targets Ubuntu 24.04 with glibc 2.39.
+On older systems use the source build below. Install the wheel in a separate CPython 3.10+ environment
 and run `gpu-execution qualify --device cpu --output cpu.json`.
 For full model repositories use `GPU_EXECUTION_RUNTIME=aot` with the
 Rust build tools below. Vulkan requires a loader and driver. CUDA is optional.
