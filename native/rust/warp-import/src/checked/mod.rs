@@ -1008,6 +1008,7 @@ fn lower<'a>(
         indirect: false,
         requires_empty: None,
         float32: None,
+        integer_copies: Vec::new(),
         generic: compiler.generic,
         arity: f.args.args.len(),
         tile_width: b.group.as_ref().and_then(|g| g.width_slot),

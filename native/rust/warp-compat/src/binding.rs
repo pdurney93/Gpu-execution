@@ -191,6 +191,13 @@ impl Contract {
             Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
         };
         let schema = signature(id).ok_or_else(missing_schema)?;
+        let id = match schema.generic.and_then(|i| args.get(i)) {
+            Some(arg) if !arg.is_none() => {
+                super::specialize_id(id, &arg.extract::<PyRef<'_, Array>>()?.dtype_name)
+            }
+            _ => id,
+        };
+        let schema = signature(id).ok_or_else(missing_schema)?;
         check_record(&kernel.record, args)?;
         let mut flat = schema.flatten(args)?;
         let mut selected = None;

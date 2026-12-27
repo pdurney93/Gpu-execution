@@ -170,6 +170,9 @@ pub struct Translation {
     pub requires_empty: Option<String>,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
+    /// Independently compiled integer bindings for generic indexed copies.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub integer_copies: Vec<(Ty, Translation)>,
     pub generic: Option<usize>,
     pub arity: usize,
     pub tile_width: Option<usize>,
@@ -1067,21 +1070,40 @@ impl Compiler<'_> {
         // Prefer a shared ABI covering both precisions, including checked
         // lowering. An untyped Warp array may still have exactly one legal
         // specialization, for example a store of an explicit FP64 value.
-        let result = self.lower(f);
-        if result.is_err() && self.generic.is_some() {
+        let mut result = self.lower(f);
+        let fixed = |ty| {
+            Compiler {
+                fixed_generic: Some(ty),
+                sums: self.sums,
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                allow_checked: self.allow_checked,
+                allow_ordered: self.allow_ordered,
+                ..Default::default()
+            }
+            .lower(f)
+        };
+        // Indexed copies can carry counts too large to represent in f64.
+        // Limit extra compilation to kernels with an array-to-array store.
+        if let Ok(t) = &mut result {
+            if t.generic.is_some()
+                && f.body.iter().any(|stmt| {
+                    matches!(stmt, Stmt::Assign(a)
+                        if matches!(a.value.as_ref(), Expr::Subscript(_))
+                        && matches!(a.targets.as_slice(), [Expr::Subscript(_)]))
+                })
+            {
+                for ty in ["i32", "i64"] {
+                    if let Ok(variant) = fixed(ty) {
+                        t.integer_copies.push((ty, variant));
+                    }
+                }
+            }
+        } else if self.generic.is_some() {
             for ty in ["f64", "f32"] {
-                let mut fixed = Compiler {
-                    fixed_generic: Some(ty),
-                    sums: self.sums,
-                    symbols: self.symbols,
-                    lines: self.lines,
-                    alias: self.alias,
-                    constants: self.constants.clone(),
-                    allow_checked: self.allow_checked,
-                    allow_ordered: self.allow_ordered,
-                    ..Default::default()
-                };
-                if let Ok(translation) = fixed.lower(f) {
+                if let Ok(translation) = fixed(ty) {
                     // An explicit value stored to an untyped array constrains
                     // the destination, but need not constrain read-only inputs.
                     if let Some(mixed) = self.mixed_inputs(f, &translation, ty) {
@@ -2520,6 +2542,7 @@ impl Compiler<'_> {
             fixed_tile,
             generic: self.generic,
             float32: None,
+            integer_copies: Vec::new(),
             arity: a.args.len(),
             name,
             rank,

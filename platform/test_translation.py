@@ -87,6 +87,12 @@ def reduce_blocks(src: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float6
 
 
 @wp.kernel
+def extract_row(src: wp.array2d(dtype=Any), dst: wp.array(dtype=Any)):
+    i = wp.tid()
+    dst[i] = src[1, i]
+
+
+@wp.kernel
 def promote(src: wp.array(ndim=1), dst: wp.array(dtype=Any)):
     i = wp.tid()
     dst[i] = wp.float64(src[i]) + wp.float64(0.5)
@@ -285,6 +291,18 @@ def check():
     assert not wp.is_device_available("invalid-backend")
     assert list(Coefficients.vars) == ["scale", "data"]
     assert Coefficients.vars["scale"].type is wp.float64
+    wp.load_module(module=extract_row.module, device=device, recursive=True)
+    wp.load_module(extract_row.module, [device], True, 32, 0)
+    with np.testing.assert_raises(ValueError):
+        wp.load_module(extract_row.module, [device], block_dim=0)
+    for dtype, big in ((np.int32, 2**30 + 1), (np.int64, 2**60 + 1),
+                       (np.float32, 1.25), (np.float64, -2.5)):
+        src = upload([[0, 0], [big, -big]], dtype)
+        dest = upload([3, 4], dtype)
+        launch(extract_row, 2, src, dest)
+        np.testing.assert_array_equal(dest.numpy(), np.array([big, -big], dtype=dtype))
+    with np.testing.assert_raises(ValueError):
+        launch(extract_row, 2, upload([[1, 2], [3, 4]], np.int64), dest)
     owner = upload([1., 2., 3., 4.])
     np.testing.assert_array_equal(np.asarray(owner), [1., 2., 3., 4.])
     assert np.asarray(owner, dtype=np.float32).dtype == np.float32

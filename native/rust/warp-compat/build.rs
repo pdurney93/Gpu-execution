@@ -161,6 +161,15 @@ fn main() {
             println!("cargo:warning=WARP_ONLY_KERNELS selected {} named kernels, {unselected} source definitions not selected ({} names in filter)", kernels.len(), only.len());
         }
     }
+    let copies: Vec<_> = kernels
+        .values()
+        .flat_map(|kernel| kernel.integer_copies.iter().map(|(_, t)| t.clone()))
+        .collect();
+    for copy in copies {
+        kernels.entry(copy.binding_key()).or_insert(copy);
+    }
+    let ids: BTreeMap<_, _> = kernels.keys().zip(0usize..).collect();
+    let mut integer_ids = String::new();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut functions = String::new();
     let mut registry = String::new();
@@ -197,6 +206,15 @@ fn main() {
         }
         if let Some(key) = &kernel.requires_empty {
             writeln!(empty, "{id}=>Some({key:?}),").unwrap();
+        }
+        for (ty, variant) in &kernel.integer_copies {
+            let alt = ids[&variant.binding_key()];
+            let dtype = match *ty {
+                "i32" => "int32",
+                "i64" => "int64",
+                _ => unreachable!(),
+            };
+            writeln!(integer_ids, "({id}, {dtype:?}) => {alt},").unwrap();
         }
         let blocks = kernel.checked_cpu_blocks;
         let alt_blocks = kernel
@@ -377,6 +395,10 @@ fn main() {
         fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
+        #[allow(clippy::match_single_binding, clippy::needless_match)]
+        fn specialize_id(id: usize, dtype: &str) -> usize {{
+            match (id, dtype) {{ {integer_ids} _ => id }}
+        }}
         fn compiled_id(key:&str)->Option<usize> {{
             static KEYS:&[&str]=&[{registry}];
             KEYS.binary_search(&key).ok()

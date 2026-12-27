@@ -458,19 +458,27 @@ fn bad_index() -> PyErr {
     value_error("invalid command parameter")
 }
 
-#[pyfunction(signature=(module=None,device=None,block_dim=None))]
+#[pyfunction(signature=(module=None,device=None,recursive=false,block_dim=None,max_workers=None))]
 fn load_module(
     module: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
+    recursive: bool,
     block_dim: Option<usize>,
+    max_workers: Option<usize>,
 ) -> PyResult<()> {
     // A preload hint has no effect on the launch geometry of a compiled entry.
     if block_dim == Some(0) {
         return Err(value_error("block_dim must be positive"));
     }
     // Builds register source modules ahead of time. This cannot load new code.
-    let _ = module;
-    open(&device_name(device)?)?;
+    let _ = (module, recursive, max_workers);
+    if let Some(devices) = device.and_then(|item| item.cast::<pyo3::types::PyList>().ok()) {
+        for item in devices.iter() {
+            open(&device_name(Some(&item))?)?;
+        }
+    } else {
+        open(&device_name(device)?)?;
+    }
     Ok(())
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {

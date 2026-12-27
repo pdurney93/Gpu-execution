@@ -1209,6 +1209,10 @@ struct Kernel {
 #[pymethods]
 impl Kernel {
     #[getter]
+    fn module(&self) -> &str {
+        &self.source_module
+    }
+    #[getter]
     fn requires_empty(&self) -> Option<&'static str> {
         requires_empty(*self.compiled.as_ref().ok()?)
     }

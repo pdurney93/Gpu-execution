@@ -116,6 +116,16 @@ equal-length int32 vectors on one device. It checks for negative counts
 and overflow before writing the output. Pass ``inclusive=False`` to exclude
 the current count from each prefix. Call it outside graph capture.
 
+When a generic kernel copies indexed array elements, the compiler tries
+int32 and int64 specializations alongside the floating-point versions.
+This keeps integer counts above ``2**53`` exact. Source and destination
+arrays with the same generic type must agree on the dtype.
+
+The bridge registers compiled modules ahead of time. ``kernel.module``
+returns the module name. ``wp.load_module`` opens the requested devices
+and accepts the preload hints ``recursive``, ``block_dim`` and
+``max_workers``. It cannot discover additional kernels at runtime.
+
 Inspect limitations
 -------------------
 
