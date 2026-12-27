@@ -71,6 +71,7 @@ def _key(importer, paths, options, env=None):
         files.add(root / "Cargo.toml")
         files.update(root.glob("*.rs"))
         files.update((root / "src").rglob("*.rs"))
+        files.update((root / "src").rglob("*.py"))
     runtime = workspace / "native" / "rust" / "gpu-execution"
     files.update(runtime.glob("*.cpp"))
     files.update(path for path in (runtime / "warp-native").rglob("*") if path.is_file())

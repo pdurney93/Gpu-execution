@@ -176,7 +176,12 @@ positions keep their gradient.
              adj_inputs=[x.grad], adj_outputs=[y.grad], device=x.device)
 
 Pass ``None`` for each inactive argument. Use ``record_cmd=True`` to
-retain the command for repeated calls. The checked implementation
+retain the command for repeated calls. A regular assignment consumes the
+seed at each written location when the seed is the array's own gradient.
+Set ``y.retain_grad = True`` to keep it. Separate seed buffers passed by
+the caller remain available for repeated transpose products.
+
+The checked implementation
 recomputes each worker's path once per active read and accumulates shared
 gradients using reductions. This can be expensive for long loops. Supported
 inputs include scalar and vector FP64 arrays. Automatic tape recording,

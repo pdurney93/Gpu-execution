@@ -1019,7 +1019,7 @@ fn lower<'a>(
         indirect: false,
         requires_empty: None,
         float32: None,
-        integer_variants: Vec::new(),
+        dtype_variants: Vec::new(),
         primal: if compiler.differentiated && b.snapshots.is_empty() && selection.is_none() && !b.host_flag && b.group.is_none() {
             Some(derivative::Primal {
                 code: std::mem::take(&mut b.instructions), registers: b.next, literals: std::mem::take(&mut b.constants), layouts: std::mem::take(&mut b.storage),

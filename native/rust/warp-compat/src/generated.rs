@@ -97,6 +97,21 @@ pub(super) fn launch<'py>(
             }
         }
         if field.array {
+            if obj.is_none() {
+                // An omitted optional array has no addressable elements.
+                // Any executed load or store still fails the checked launch.
+                let ty = match field.ty {
+                    "f64" => "float64",
+                    "f32" => "float32",
+                    "i32" => "int32",
+                    "u8" => "uint8",
+                    "u16" => "uint16",
+                    "u32" => "uint32",
+                    _ => return Err(unsupported("generated array type")),
+                };
+                let device = target.get_or_insert_with(context::default_device);
+                obj = Bound::new(py, Array::empty_binding(py, field.rank, ty, field.width, device)?)?.into_any();
+            }
             let a = obj.extract::<PyRef<'_, Array>>()?;
             let ty = match base(&a.dtype_name) {
                 "float64" => "f64",
@@ -261,6 +276,13 @@ impl Command {
             {
                 let (rank, width) = (arg.rank as u32, arg.width as u32);
                 if let Some(storage) = update.as_deref_mut() {
+                    if plan.atomic_i32.contains(&i) {
+                        let Storage::I32(b) = storage else {
+                            return Err(value_error("expected an int32 counter"));
+                        };
+                        bindings.push(Binding::Atomic(b, rank));
+                        continue;
+                    }
                     let array: &mut dyn gpu_execution::checked::Array = match storage {
                         Storage::F64(b) => b,
                         Storage::F32(b) => b,

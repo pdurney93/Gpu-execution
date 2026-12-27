@@ -257,6 +257,19 @@ impl Product {
                     ),
                 });
             }
+            for &i in &plan.consume {
+                let primal = inputs[i]
+                    .as_ref()
+                    .ok_or_else(|| value_error("missing primal"))?;
+                let consume = match (&primal.gradient, &self.gradients[i]) {
+                    (Some(owned), Some(seed)) if !primal.retain_grad => {
+                        owned.bind(py).try_borrow()?.interval()
+                            == seed.bind(py).try_borrow()?.interval()
+                    }
+                    _ => false,
+                };
+                bindings.push(Binding::Scalar(f64::from(consume)));
+            }
             Program::new(plan.registers, &plan.code, &plan.literals)
                 .execute(device, n, &mut bindings)
                 .map_err(value_error)?;

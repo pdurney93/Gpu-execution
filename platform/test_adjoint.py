@@ -47,10 +47,16 @@ def square(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
     raise AssertionError("Python body must not be called")
 
 
+F64 = wp.float64
+COEFFICIENT = wp.constant(wp.float64(2.0))
+
+
 def generated(device):
     source = """def square(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
     i = wp.tid()
-    y[i] = factor(x[i])
+    if i > 0:
+        offset = F64(wp.float64(0.0))
+    y[i] = factor(x[i]) + COEFFICIENT * offset
 """
     kernel = wp.Kernel(square, key="square", module=wp.get_module("derived"), source=source)
     x = wp.array([1., 2., 3.], dtype=wp.float64, requires_grad=True, device=device)
@@ -80,6 +86,33 @@ def flux(links: wp.array(dtype=Link), out: wp.array(dtype=wp.float64), scale: wp
     raise AssertionError("Python body must not be called")
 
 
+def observe(x, peak, counts):
+    raise AssertionError("Python body must not be called")
+
+
+def reductions(device):
+    source = """def observe(x: wp.array(dtype=wp.float64), peak: wp.array(dtype=wp.float64),
+            counts: wp.array(dtype=wp.int32)):
+    i = wp.tid()
+    if counts.shape[0] > 0:
+        wp.atomic_add(counts, 0, 1)
+    wp.atomic_max(peak, 0, x[i])
+"""
+    kernel = wp.Kernel(observe, key="observe", module=wp.get_module("reductions"), source=source)
+    x = wp.array([2., 3., 1.], dtype=wp.float64, device=device, requires_grad=True)
+    peak = wp.zeros(1, dtype=wp.float64, device=device, requires_grad=True)
+    counts = wp.zeros(1, dtype=wp.int32, device=device)
+    for arg in (None, counts):
+        wp.launch(kernel, dim=3, inputs=[x, peak, arg], device=device)
+    np.testing.assert_array_equal(peak.numpy(), [3.])
+    np.testing.assert_array_equal(counts.numpy(), [3])
+    peak.grad.assign([5.])
+    wp.launch(kernel, dim=3, inputs=[x, peak, counts], device=device, adjoint=True,
+              adj_inputs=[x.grad, peak.grad, None])
+    np.testing.assert_array_equal(x.grad.numpy(), [0., 5., 0.])
+    np.testing.assert_array_equal(counts.numpy(), [3])
+
+
 def record_fields(device):
     source = """def flux(links: wp.array(dtype=Link), out: wp.array(dtype=wp.float64), scale: wp.float64):
     i = wp.tid()
@@ -89,6 +122,7 @@ def record_fields(device):
     kernel = wp.Kernel(flux, key="flux", module=wp.get_module("records"), source=source)
     original = wp.array([Link(1, 3., 2.), Link(2, 2., 4.)], dtype=Link, device=device)
     links = original.view(dtype=original.dtype)
+    assert links.capacity == links.shape[0] * links.strides[0]
     links.requires_grad = True
     links.grad.zero_()
     depth = wp.array(ptr=links.grad.ptr + links.dtype.ctype.depth.offset, dtype=wp.float64,
@@ -106,6 +140,7 @@ def record_fields(device):
 
 def check(device):
     generated(device)
+    reductions(device)
     record_fields(device)
     def array(values):
         return wp.array(values, dtype=wp.float64, device=device, requires_grad=True)
@@ -117,6 +152,25 @@ def check(device):
     np.testing.assert_array_equal(a.grad.numpy(), [3., 20.])
     np.testing.assert_array_equal(b.grad.numpy(), [5., 0.])
     np.testing.assert_array_equal(a.numpy(), [1., 2.])
+    # Matrix-free solvers reuse external seeds across transpose products.
+    external = array([7., 8.])
+    a.grad.zero_()
+    wp.launch(overwrite, 2, inputs=[a, b], adjoint=True, adj_inputs=[a.grad, external], device=device)
+    np.testing.assert_array_equal(a.grad.numpy(), [0., 16.])
+    np.testing.assert_array_equal(external.numpy(), [7., 8.])
+    b.grad.assign([7., 8.])
+    b.retain_grad = True
+    assert b.retain_grad
+    retained = wp.array([1.], dtype=wp.float64, device=device, requires_grad=True, retain_grad=True)
+    assert retained.retain_grad
+    retained.requires_grad = False
+    assert not retained.retain_grad
+    with np.testing.assert_raises(ValueError):
+        retained.retain_grad = True
+    a.grad.zero_()
+    wp.launch(overwrite, 2, inputs=[a, b], adjoint=True, adj_inputs=[a.grad, b.grad], device=device)
+    np.testing.assert_array_equal(a.grad.numpy(), [0., 16.])
+    np.testing.assert_array_equal(b.grad.numpy(), [7., 8.])
     values = np.array([-2., 0.2, 3.])
     seeds = np.array([3., -5., 4.])
     x = array(values)

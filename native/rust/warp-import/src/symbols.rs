@@ -1749,7 +1749,7 @@ impl<'a> Compiler<'a> {
         annotation: &Expr,
         module: &Symbols<'_>,
     ) -> Result<Argument> {
-        let (mut ty, ndim, width) = record_parameter(annotation, self.alias, module)?;
+        let (mut ty, ndim, mut width) = record_parameter(annotation, self.alias, module)?;
         if !self.checked && width > 4 {
             return Err("wide record arrays require checked execution".into());
         }
@@ -1758,7 +1758,7 @@ impl<'a> Compiler<'a> {
                 return Err("struct array fields require explicit dtypes".into());
             }
             if let Some(fixed) = self.fixed_generic {
-                ty = fixed;
+                (width, ty) = vector(fixed).unwrap_or((1, fixed));
             } else {
                 self.generic.get_or_insert(position);
                 ty = if self.single_precision { "f32" } else { "f64" };

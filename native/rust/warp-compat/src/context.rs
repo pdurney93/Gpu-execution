@@ -165,6 +165,7 @@ impl RankedArray {
             true,
             None,
             None,
+            false,
         )
     }
 }

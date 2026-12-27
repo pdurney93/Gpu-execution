@@ -163,14 +163,14 @@ fn main() {
     }
     let copies: Vec<_> = kernels
         .values()
-        .flat_map(|kernel| kernel.integer_variants.iter().map(|(_, _, t)| t.clone()))
+        .flat_map(|kernel| kernel.dtype_variants.iter().map(|(_, _, t)| t.clone()))
         .collect();
     for copy in copies {
         kernels.entry(copy.binding_key()).or_insert(copy);
     }
     let ids: BTreeMap<_, _> = kernels.keys().zip(0usize..).collect();
-    let mut integer_ids = String::new();
-    let mut integer_slots = String::new();
+    let mut dtype_ids = String::new();
+    let mut dtype_slots = String::new();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut functions = String::new();
     let mut registry = String::new();
@@ -208,19 +208,20 @@ fn main() {
         if let Some(key) = &kernel.requires_empty {
             writeln!(empty, "{id}=>Some({key:?}),").unwrap();
         }
-        if let Some((slot, _, _)) = kernel.integer_variants.first() {
-            assert!(kernel.integer_variants.iter().all(|(i, _, _)| i == slot));
-            writeln!(integer_slots, "{id} => Some({slot}),").unwrap();
+        if let Some((slot, _, _)) = kernel.dtype_variants.first() {
+            assert!(kernel.dtype_variants.iter().all(|(i, _, _)| i == slot));
+            writeln!(dtype_slots, "{id} => Some({slot}),").unwrap();
         }
-        for (_, ty, variant) in &kernel.integer_variants {
+        for (_, ty, variant) in &kernel.dtype_variants {
             let alt = ids[&variant.binding_key()];
             let dtype = match *ty {
                 "u16" => "uint16",
                 "i32" => "int32",
                 "i64" => "int64",
+                vector if warp_import::vector(vector).is_some() => vector,
                 _ => unreachable!(),
             };
-            writeln!(integer_ids, "({id}, {dtype:?}) => {alt},").unwrap();
+            writeln!(dtype_ids, "({id}, {dtype:?}) => {alt},").unwrap();
         }
         let blocks = kernel.checked_cpu_blocks;
         let alt_blocks = kernel
@@ -402,12 +403,12 @@ fn main() {
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
         #[allow(clippy::match_single_binding, clippy::needless_match)]
-        fn integer_slot(id: usize) -> Option<usize> {{
-            match id {{ {integer_slots} _ => None }}
+        fn dtype_slot(id: usize) -> Option<usize> {{
+            match id {{ {dtype_slots} _ => None }}
         }}
         #[allow(clippy::match_single_binding, clippy::needless_match)]
         fn specialize_id(id: usize, dtype: &str) -> usize {{
-            match (id, dtype) {{ {integer_ids} _ => id }}
+            match (id, dtype) {{ {dtype_ids} _ => id }}
         }}
         fn compiled_id(key:&str)->Option<usize> {{
             static KEYS:&[&str]=&[{registry}];

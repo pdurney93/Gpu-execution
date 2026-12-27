@@ -28,6 +28,7 @@ class Function(metaclass=_FunctionType):
 
 def collect(function, name, source):
     """Resolve the actual helper objects referenced by each private namespace."""
+    import numpy as np
     definitions = []
     emitted = {}
     active = set()
@@ -48,6 +49,7 @@ def collect(function, name, source):
         node = tree.body[0]
         if kind == "kernel" and (node.name != alias or fn.__name__ != alias):
             raise ValueError("Generated kernel key does not match its definition")
+        scope = vars(inspect.getmodule(fn)) if kind == "struct" else fn.__globals__
         # Generated tangents may declare a constant zero inside a branch
         # and use it at the merge. Hoist only a single typed zero binding.
         if isinstance(node, ast.FunctionDef):
@@ -63,25 +65,38 @@ def collect(function, name, source):
                     continue
                 value = stmt.value
                 while (isinstance(value, ast.Call) and len(value.args) == 1 and not value.keywords
-                       and ast.unparse(value.func) in ("wp.float64", "wp.float32")):
+                       and (ast.unparse(value.func) in ("wp.float64", "wp.float32")
+                            or (isinstance(value.func, ast.Name)
+                                and any(scope.get(value.func.id) is t for t in (np.float32, np.float64))))):
                     value = value.args[0]
                 if value is not stmt.value and isinstance(value, ast.Constant) and value.value == 0:
                     initial.append(stmt)
             node.body[:0] = initial
         node.name = alias
         node.decorator_list = []
-        scope = vars(inspect.getmodule(fn)) if kind == "struct" else fn.__globals__
         for item in ast.walk(node):
             if not isinstance(item, ast.Name) or not isinstance(item.ctx, ast.Load):
                 continue
             ref = item.id
             value = scope.get(ref)
-            if isinstance(value, Function):
+            native = getattr(value, "_native_declaration", None)
+            if inspect.isfunction(native):
+                if ref not in emitted:
+                    tree = ast.parse(textwrap.dedent(inspect.getsource(native)))
+                    declaration, = tree.body
+                    declaration.name = ref
+                    definitions.append(ast.unparse(declaration))
+                    emitted[ref] = native
+            elif isinstance(value, Function):
                 visit(value.func, ref, value.source, "func")
             elif isinstance(value, type) and getattr(value, "__warp_record__", False):
                 visit(value, ref, None, "struct")
             elif ref.isupper() and value is not None and ref not in emitted:
-                if type(value) in (int, float, bool):
+                if isinstance(value, (np.float32, np.float64)):
+                    ty = type(value).__name__
+                    definitions.append(f"{ref} = wp.constant(wp.{ty}({value.item()!r}))")
+                    emitted[ref] = value
+                elif type(value) in (int, float, bool):
                     definitions.append(f"{ref} = {value!r}")
                     emitted[ref] = value
                 elif isinstance(value, type) and value.__name__ in ("float32", "float64", "int32"):

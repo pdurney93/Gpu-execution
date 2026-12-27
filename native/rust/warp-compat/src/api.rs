@@ -241,8 +241,9 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
 struct NativeDeclaration;
 #[pymethods]
 impl NativeDeclaration {
-    fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
-        Ok(Kernel {
+    fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Py<Kernel>> {
+        let py = function.py();
+        let kernel = Py::new(py, Kernel {
             generated: None,
             constraints: Vec::new(),
             choices: Vec::new(),
@@ -252,7 +253,9 @@ impl NativeDeclaration {
             source_module: function.getattr("__module__")?.extract()?,
             source_path: String::new(),
             compiled: Err("native code snippets are unsupported".into()),
-        })
+        })?;
+        kernel.bind(py).setattr("_native_declaration", function)?;
+        Ok(kernel)
     }
 }
 #[pyfunction(signature=(_source,adj_snippet=None))]

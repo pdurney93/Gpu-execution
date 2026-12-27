@@ -31,7 +31,24 @@ def lookup(table: wp.array2d(dtype=Any), idx: wp.array(dtype=Any), out: wp.array
     out[i] = wp.float64(table[int(idx[i]), 0])
 
 
+@wp.kernel
+def combine(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
+    i = wp.tid()
+    a[i] = a[i] + b[i]
+
+
 def check(device):
+    for lanes in (2, 3, 4):
+        for suffix in ("f", "d"):
+            dtype = getattr(wp, f"vec{lanes}{suffix}")
+            data = np.arange(lanes * 3).reshape(3, lanes)
+            dst = wp.array(data, dtype=dtype, device=device)
+            src = wp.array(data + 1, dtype=dtype, device=device)
+            wp.launch(combine, 3, inputs=[dst, src], device=device)
+            np.testing.assert_array_equal(dst.numpy(), data * 2 + 1)
+    with np.testing.assert_raises(ValueError):
+        wp.launch(combine, 3, inputs=[dst, wp.zeros(3, dtype=wp.vec3d, device=device)], device=device)
+
     def array(values, dtype=np.float64):
         return wp.array(np.asarray(values, dtype=dtype), device=device)
 

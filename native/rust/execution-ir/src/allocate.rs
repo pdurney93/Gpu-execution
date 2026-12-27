@@ -170,6 +170,23 @@ fn operands(code: Code) -> [Operand; 3] {
     }
 }
 
+impl Instruction {
+    /// Does the instruction read this virtual register, including a lane
+    /// that can be selected dynamically?
+    pub fn reads_register(&self, register: u32) -> bool {
+        operands(self.code)
+            .into_iter()
+            .zip([self.dest, self.left, self.right])
+            .any(|(kind, value)| match kind {
+                Operand::Read | Operand::ReadWrite => register == value,
+                Operand::Lanes | Operand::ReadWriteLanes => {
+                    register.wrapping_sub(value >> 8) < (value & 255)
+                }
+                _ => false,
+            })
+    }
+}
+
 // Every written operand invalidates previous copy and constant facts.
 // RNG_STEP writes two fields. Indirect lane writes may touch any component.
 fn writes(ins: &Instruction, mut invalidate: impl FnMut(usize)) {

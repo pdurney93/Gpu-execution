@@ -355,6 +355,7 @@ impl Storage {
 #[pyclass(name = "array", unsendable, weakref)]
 struct Array {
     gradient: Option<Py<Array>>,
+    retain_grad: bool,
     window: Option<Rc<window::Window>>,
     host_view: Rc<mirror::Mirror>,
     storage: Rc<RefCell<Storage>>,
@@ -427,6 +428,7 @@ impl Array {
         Ok(Self {
             storage: self.storage.clone(),
             gradient: None,
+            retain_grad: false,
             host_view: self.host_view.clone(),
             window: self.window.clone(),
             dims,
@@ -645,6 +647,7 @@ impl Array {
         };
         Ok(Self {
             gradient: None,
+            retain_grad: false,
             host_view: Default::default(),
             window: None,
             storage: Rc::new(RefCell::new(storage)),
@@ -685,12 +688,12 @@ impl Array {
         } else {
             (params.clone(), 1)
         };
-        Self::new(py, None, Some(&dtype), None, Some(ndim), None, false, true, None, None)
+        Self::new(py, None, Some(&dtype), None, Some(ndim), None, false, true, None, None, false)
     }
 
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true,*,ptr=None,strides=None))]
+    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true,*,ptr=None,strides=None,retain_grad=false))]
     fn new(
         py: Python<'_>,
         data: Option<&Bound<'_, PyAny>>,
@@ -702,7 +705,13 @@ impl Array {
         copy: bool,
         ptr: Option<&window::Pointer>,
         strides: Option<Vec<usize>>,
+        retain_grad: bool,
     ) -> PyResult<Self> {
+        let configure = |mut a: Self| -> PyResult<Self> {
+            a.set_requires_grad(py, requires_grad)?;
+            a.set_retain_grad(retain_grad)?;
+            Ok(a)
+        };
         if ndim.is_some_and(|rank| !(1..=3).contains(&rank)) {
             return Err(value_error("expected 1 to 3 array dimensions"));
         }
@@ -716,8 +725,7 @@ impl Array {
             }
             array_size(&dims)?;
             let target = device.map(|d| device_name(Some(d))).transpose()?;
-            return ptr.view(py, target.as_deref(), &dtype_name(py, dtype)?, dims, strides)?
-                .with_gradient(py, requires_grad);
+            return configure(ptr.view(py, target.as_deref(), &dtype_name(py, dtype)?, dims, strides)?);
         }
         if strides.is_some() {
             return Err(unsupported("explicit strides require a bridge pointer"));
@@ -732,7 +740,7 @@ impl Array {
                         "expected a copied, one-dimensional record sequence",
                     ));
                 }
-                return Self::records(class, data, target)?.with_gradient(py,requires_grad);
+                return configure(Self::records(class, data, target)?);
             }
         }
         // An explicit shape changes the layout, never the inferred type.
@@ -767,6 +775,7 @@ impl Array {
         } else {
             return Ok(Self {
                 gradient: None,
+                retain_grad: false,
                 host_view: Default::default(),
                 window: None,
                 storage: Rc::new(RefCell::new(Storage::Annotation)),
@@ -799,10 +808,10 @@ impl Array {
                 let view = array.call_method0("view")?;
                 let result = Self::allocate(py, dims, ty, target, Some(&view), true)?;
                 result.host_view.set(view.unbind(), false)?;
-                return result.with_gradient(py, requires_grad);
+                return configure(result);
             }
         }
-        Self::allocate(py, dims, ty, target, data, true)?.with_gradient(py, requires_grad)
+        configure(Self::allocate(py, dims, ty, target, data, true)?)
     }
     #[getter]
     fn requires_grad(&self) -> bool {
@@ -817,7 +826,20 @@ impl Array {
             self.gradient = Some(Py::new(py, allocate_like(py, self, None, false, true)?)?);
         } else if !enabled {
             self.gradient = None;
+            self.retain_grad = false;
         }
+        Ok(())
+    }
+    #[getter]
+    fn retain_grad(&self) -> bool {
+        self.retain_grad
+    }
+    #[setter]
+    fn set_retain_grad(&mut self, retain: bool) -> PyResult<()> {
+        if retain && !self.requires_grad() {
+            return Err(value_error("retain_grad=True requires requires_grad=True"));
+        }
+        self.retain_grad = retain;
         Ok(())
     }
     #[getter]
@@ -833,6 +855,7 @@ impl Array {
                 return Err(value_error("gradient must match the array shape, dtype and device"));
             }
         }
+        self.retain_grad &= value.is_some();
         self.gradient = value;
         Ok(())
     }
@@ -868,12 +891,16 @@ impl Array {
     /// Warp reports shape[0] times the leading byte stride, including
     /// for strided views. This metadata is never a storage bounds proof.
     #[getter]
-    fn capacity(&self) -> PyResult<usize> {
+    fn capacity(&self, py: Python<'_>) -> PyResult<usize> {
         let Some(&rows) = self.dims.first() else {
             return Ok(0);
         };
-        let bytes = element_bytes(&self.dtype_name)?;
-        let stride = self.steps()[0].checked_mul(bytes).ok_or_else(too_large)?;
+        let stride = if let Some(class) = self.record_dtype(py)? {
+            class.getattr("__warp_stride__")?.extract::<usize>()?
+        } else {
+            let bytes = element_bytes(&self.dtype_name)?;
+            self.steps()[0].checked_mul(bytes).ok_or_else(too_large)?
+        };
         rows.checked_mul(stride).ok_or_else(too_large)
     }
     /// Retain the allocation without exposing a host address.
@@ -1130,6 +1157,7 @@ fn zeros(
         true,
         None,
         None,
+        false,
     )
 }
 #[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=None))]

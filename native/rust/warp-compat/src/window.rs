@@ -12,7 +12,7 @@ pub(super) struct Window {
     steps: Option<Vec<usize>>,
     span: usize,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Interval {
     owner: usize,
     start: usize,

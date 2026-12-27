@@ -171,9 +171,9 @@ pub struct Translation {
     pub requires_empty: Option<String>,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
-    /// Argument position, selected integer dtype and compiled implementation.
+    /// Argument position, selected dtype and compiled implementation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub integer_variants: Vec<(usize, Ty, Translation)>,
+    pub dtype_variants: Vec<(usize, Ty, Translation)>,
     #[serde(skip)]
     pub(crate) primal: Option<derivative::Primal>,
     pub generic: Option<usize>,
@@ -1117,12 +1117,33 @@ impl Compiler<'_> {
             {
                 for ty in ["i32", "i64"] {
                     if let Ok(variant) = fixed(ty) {
-                        t.integer_variants.push((t.generic.unwrap(), ty, variant));
+                        t.dtype_variants.push((t.generic.unwrap(), ty, variant));
                     }
                 }
             }
-            if t.integer_variants.is_empty() {
+            if t.dtype_variants.is_empty() {
                 self.index_variants(f, t);
+            }
+            // Compile componentwise vector arithmetic only when all array
+            // operands have the same generic type. Validate every lane at
+            // binding time, just as for explicitly typed vector kernels.
+            if let Some(slot) = t.generic {
+                if t.dtype_variants.is_empty() && t.float32.as_ref().is_some_and(|other|
+                    t.arguments.iter().zip(&other.arguments).all(|(a,b)| a.array
+                        && a.ty == "f64" && b.ty == "f32" && a.width == 1))
+                    && f.body.iter().any(|s| matches!(s, Stmt::Assign(a)
+                        if matches!(a.targets.as_slice(), [Expr::Subscript(_)])
+                        && matches!(a.value.as_ref(), Expr::BinOp(op)
+                            if matches!(op.op, ast::Operator::Add | ast::Operator::Sub)
+                            && matches!(op.left.as_ref(), Expr::Subscript(_))
+                            && matches!(op.right.as_ref(), Expr::Subscript(_)))))
+                {
+                    for dtype in ["vec2d", "vec3d", "vec4d", "vec2f", "vec3f", "vec4f"] {
+                        if let Ok(variant) = fixed(dtype) {
+                            t.dtype_variants.push((slot, dtype, variant));
+                        }
+                    }
+                }
             }
         } else if self.generic.is_some() {
             for ty in ["f64", "f32"] {
@@ -1169,7 +1190,7 @@ impl Compiler<'_> {
                 ..Default::default()
             };
             if let Ok(variant) = compiler.lower(&typed) {
-                main.integer_variants.push((position, ty, variant));
+                main.dtype_variants.push((position, ty, variant));
             }
         }
     }
@@ -1243,6 +1264,7 @@ impl Compiler<'_> {
                 // The guard can use another grid's shape via a local.
                 if arg.writable && arg.rank > 1 && !self.explicit_axes.is_empty()
                     && self.branch_only.get(&arg.name) == Some(&true)
+                    && self.shape_cover_bounds(&arg.name, arg.rank, "covers").is_none()
                     && !self.tables.contains_key(&arg.name)
                 {
                     return true;
@@ -2636,7 +2658,7 @@ impl Compiler<'_> {
             fixed_tile,
             generic: self.generic,
             float32: None,
-            integer_variants: Vec::new(),
+            dtype_variants: Vec::new(),
             primal: None,
             arity: a.args.len(),
             name,

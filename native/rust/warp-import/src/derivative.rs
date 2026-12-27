@@ -22,6 +22,9 @@ pub struct Product {
     pub literals: Vec<f64>,
     /// In binding order after the primal parameters and trailing extents.
     pub extra: Vec<Extra>,
+    /// Runtime flags for output gradients backed by their primal's own storage.
+    pub consume: Vec<usize>,
+    pub atomic_i32: Vec<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +78,7 @@ pub fn generated(
     }
     if p.layouts
         .iter()
-        .any(|slot| !matches!(slot.access, Access::Input | Access::Update))
+        .any(|slot| slot.access == Access::AtomicBits)
     {
         return Err("unsupported generated atomic layout".into());
     }
@@ -88,6 +91,13 @@ pub fn generated(
         registers,
         literals: p.literals,
         extra: vec![],
+        consume: vec![],
+        atomic_i32: p
+            .layouts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| (l.access == Access::AtomicI32).then_some(i))
+            .collect(),
     })
 }
 
@@ -167,8 +177,8 @@ fn build(
         if !arg.array {
             continue;
         }
-        if !matches!(p.layouts[i].access, Access::Input | Access::Update) {
-            return Err("integer atomics in an adjoint kernel".into());
+        if p.layouts[i].access == Access::AtomicBits {
+            return Err("bitwise atomics in an adjoint kernel".into());
         }
         p.layouts[i].access = Access::Input;
         let mut append = |x, access| {
@@ -183,7 +193,7 @@ fn build(
         };
         let read = p.code.iter().any(|op| op.code == LOAD && op.left == slot);
         let store = p.code.iter().any(|op| op.code == STORE && op.left == slot);
-        if arg.writable && read {
+        if store && read {
             if arg.ty != "f64"
                 || p.code
                     .iter()
@@ -218,6 +228,15 @@ fn build(
     if gradients.is_empty() || seeds.is_empty() {
         return Err("an adjoint requires input gradients and output seeds".into());
     }
+    let mut flags = BTreeMap::new();
+    for &slot in stamps.keys() {
+        flags.insert(slot, p.layouts.len() as u32);
+        p.layouts.push(Layout {
+            rank: 0,
+            width: 1,
+            access: Access::Input,
+        });
+    }
     let n = p.registers;
     let [zero, one, pass, reads, chosen, index, total, serial, x, y, z, flag, delta, term] =
         std::array::from_fn(|i| 2 * n + i as u32);
@@ -234,7 +253,7 @@ fn build(
     let mut labels = vec![];
     let mut jumps = vec![];
     let mut exits = vec![];
-    for inst in p.code {
+    for inst in p.code.iter().copied() {
         labels.push(out.0.len() as u32);
         let Instruction {
             code,
@@ -289,6 +308,29 @@ fn build(
                 }
                 continue;
             }
+            // Integer flags and counters have no cotangent. A reservation
+            // whose return value controls later indexing cannot be replayed.
+            I_ATOMIC_ADD | I_ATOMIC_MAX => continue,
+            I_FETCH_INC | I_ATOMIC_MIN => {
+                if p.code[labels.len()..].iter().any(|op| op.reads_register(d)) {
+                    out.op(REQUIRE, zero, 0, 0);
+                    out.op(MOV, d, zero, 0);
+                    out.op(MOV, dd, zero, 0);
+                }
+                continue;
+            }
+            F_ATOMIC_MAX | F_ATOMIC_MIN => {
+                if let Some(&seed) = seeds.get(&a) {
+                    out.op(LOAD, x, a, b);
+                    out.op(EQ, flag, x, d);
+                    let skip = out.branch(flag);
+                    out.op(LOAD, x, seed, b);
+                    out.op(MUL, term, x, dd);
+                    out.op(ADD, total, total, term);
+                    out.patch(skip);
+                }
+                continue;
+            }
             STORE | F_ATOMIC_ADD => {
                 if let Some(&[tag, value, tangent]) = replay.get(&a) {
                     out.op(ADD, x, pass, one);
@@ -313,8 +355,10 @@ fn build(
                     let done = out.0.len();
                     out.op(JUMP, 0, 0, 0);
                     out.patch(first);
-                    // An ordinary assignment consumes the incoming seed.
-                    // Clear it only once, even for multiple stores in a loop.
+                    // Consume an owned seed once. A solver may reuse an
+                    // external seed for another matrix-vector product.
+                    out.op(LOAD, flag, flags[&a], zero);
+                    let retained = out.branch(flag);
                     out.op(LOAD, x, stamp, b);
                     out.op(EQ, flag, x, zero);
                     let seen = out.branch(flag);
@@ -322,6 +366,7 @@ fn build(
                     out.op(NEG, y, x, 0);
                     out.op(F_ATOMIC_ADD, y, gradients[&a], b);
                     out.patch(seen);
+                    out.patch(retained);
                     out.op(STORE, serial, stamp, b);
                     out.patch(done);
                 } else {
@@ -360,7 +405,7 @@ fn build(
                 }
                 out.patch(done);
             }
-            SQRT | CBRT | ACOS | TAN | ATAN | LOG | EXP | SIN | COS | TANH | POW => {
+            SQRT | CBRT | ACOS | TAN | ATAN | LOG | EXP | SIN | COS | TANH | POW | POW32 => {
                 // Avoid undefined products for a constant subexpression.
                 out.op(MOV, delta, zero, 0);
                 let skip = out.branch(da);
@@ -410,19 +455,19 @@ fn build(
                         out.op(SUB, x, one, y);
                         out.op(MUL, delta, x, da);
                     }
-                    POW => {
+                    POW | POW32 => {
                         out.op(SUB, x, b, one);
-                        out.op(POW, y, a, x);
+                        out.op(code, y, a, x);
                         out.op(MUL, z, y, b);
                         out.op(MUL, delta, z, da);
                     }
                     _ => unreachable!(),
                 }
                 out.patch(skip);
-                if code == POW {
+                if matches!(code, POW | POW32) {
                     let skip = out.branch(db);
                     out.op(LOG, x, a, 0);
-                    out.op(POW, y, a, b);
+                    out.op(code, y, a, b);
                     out.op(MUL, z, x, y);
                     out.op(MUL, term, z, db);
                     out.op(ADD, delta, delta, term);
@@ -468,5 +513,7 @@ fn build(
         registers,
         literals: p.literals,
         extra,
+        atomic_i32: vec![],
+        consume: flags.keys().map(|&slot| slot as usize).collect(),
     })
 }

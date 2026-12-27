@@ -190,7 +190,7 @@ impl Contract {
             Ok(id) => *id,
             Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
         };
-        let id = match super::integer_slot(id).and_then(|i| args.get(i)) {
+        let id = match super::dtype_slot(id).and_then(|i| args.get(i)) {
             Some(arg) if !arg.is_none() => {
                 super::specialize_id(id, &arg.extract::<PyRef<'_, Array>>()?.dtype_name)
             }

@@ -75,6 +75,7 @@ impl Array {
         }
         Ok(Self {
             gradient: None,
+            retain_grad: false,
             host_view: Default::default(),
             window: None,
             storage: Rc::new(RefCell::new(Storage::Records(columns))),
@@ -220,6 +221,7 @@ impl Array {
         Ok(Self {
             storage: self.storage.clone(),
             gradient: None,
+            retain_grad: false,
             host_view: self.host_view.clone(),
             window: None,
             dims: self.dims.clone(),
@@ -256,6 +258,7 @@ impl Array {
         Ok(Self {
             storage: Rc::new(RefCell::new(storage)),
             gradient: None,
+            retain_grad: false,
             host_view: Default::default(),
             window: None,
             dims: self.dims.clone(),
