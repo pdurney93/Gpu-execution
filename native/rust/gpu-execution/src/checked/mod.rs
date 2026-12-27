@@ -186,12 +186,16 @@ fn dispatch(
     aliases: &[(usize, usize)],
 ) -> Result<()> {
     RETRY.set(None);
+    dispatch_bounded(program, device, n, bindings, aliases, buffer_limit(device))
+}
+
+fn buffer_limit(_device: &Device) -> usize {
     let limit = u32::MAX as usize / size_of::<f64>();
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    let limit = device
+    let limit = _device
         .accelerator()
         .map_or(limit, |gpu| limit.min(gpu.max_len));
-    dispatch_bounded(program, device, n, bindings, aliases, limit)
+    limit
 }
 
 fn dispatch_bounded(
@@ -230,7 +234,7 @@ fn dispatch_bounded(
                 };
                 if settings.width > 1 {
                     let trial = Schedule::Queue(queue.step, settings);
-                    let status = attempt(program, device, n, bindings, aliases, limit, trial)?;
+                    let status = attempt(program, device, n, bindings, aliases, &[], limit, trial)?;
                     if status == 0 {
                         #[cfg(feature = "vulkan")]
                         if settings.lanes.is_some() {
@@ -258,6 +262,7 @@ fn dispatch_bounded(
                     n,
                     bindings,
                     aliases,
+                    &[],
                     limit,
                     Schedule::Structured,
                 )?;
@@ -274,6 +279,7 @@ fn dispatch_bounded(
         n,
         bindings,
         aliases,
+        &[],
         limit,
         Schedule::Original,
     )?;
@@ -292,12 +298,14 @@ enum Schedule {
     Structured,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn attempt(
     program: &Program<'_>,
     device: &Device,
     logical: usize,
     bindings: &mut [Binding<'_>],
     aliases: &[(usize, usize)],
+    windows: &[(usize, usize, usize)],
     limit: usize,
     schedule: Schedule,
 ) -> Result<i32> {
@@ -447,6 +455,27 @@ fn attempt(
         table.extend(shape);
     }
     let headers = table.as_chunks_mut::<HEADER>().0;
+    // Remap each packed writer into its parent's snapshot. Both descriptors
+    // retain their own shape and bounds but share ownership tags by address.
+    for (i, &(parent, writer, start)) in windows.iter().enumerate() {
+        let Some(&dst) = headers.get(writer) else {
+            return Err("invalid window writer".into());
+        };
+        let Some(src) = headers.get_mut(parent) else {
+            return Err("invalid window parent".into());
+        };
+        if !matches!(bindings[parent], Binding::Input(..))
+            || !matches!(bindings[writer], Binding::Update(..))
+            || src[3] != 0 || src[7] != dst[7]
+            || start > src[1] as usize || dst[1] as usize > src[1] as usize - start
+            || windows[..i].iter().any(|&(_, other, _)| writer == other)
+        {
+            return Err("incompatible checked window".into());
+        }
+        src[2] = size(&mut staged_len, src[1] as usize)?;
+        src[3] = 1;
+        headers[writer][2] = src[2] + start as u32;
+    }
     for &(input, output) in aliases {
         let Some(&writer) = headers.get(output) else {
             return Err("invalid checked alias destination".into());
@@ -550,6 +579,13 @@ fn attempt(
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out)?,
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
+        }
+    }
+    // Only the parent is authoritative at launch. Commit still publishes
+    // exactly the writer's span and only after successful execution.
+    for &(parent, _, _) in windows {
+        if let Binding::Input(input, ..) = &bindings[parent] {
+            input.snapshot(&mut staged, table[parent * HEADER + 2] as usize)?;
         }
     }
     // A host read header selects a slice. Slot zero holds the literal
@@ -742,7 +778,22 @@ impl Job<'_> {
         if self.device.accelerator().is_some() {
             return self.run_device(_extended, _wide, _packet_slots);
         }
+        // Warp CPU programs can intentionally sequence dependent lanes.
+        // Keep the normal conflict checks for parallel programs and all
+        // accelerators. Serial boundaries retain staged data and atomics.
+        let serial = std::env::var_os("GPU_EXECUTION_CPU_ORDERED")
+            .is_some_and(|s| s == "1");
+        let limit_ticks = if serial { MAX_TICKS * 16 } else { MAX_TICKS };
         for worker in 0..self.total {
+            if serial && worker > 0 {
+                let tags = self.tags.host_mut();
+                for binding in self.table.chunks_exact(HEADER) {
+                    if binding[3] == 1 {
+                        let start = binding[2] as usize;
+                        tags[start..start + binding[1] as usize].fill(machine::UNTOUCHED);
+                    }
+                }
+            }
             #[cfg(feature = "spatial")]
             let _cursor_scope = if self.uses_spatial {
                 Some(crate::warp_spatial::Worker::enter()?)
@@ -754,7 +805,7 @@ impl Job<'_> {
             let mut tick = 0;
             let mut prior = 0;
             loop {
-                if tick == MAX_TICKS {
+                if tick == limit_ticks {
                     let Some((grid, limit)) = self.grid else {
                         break;
                     };

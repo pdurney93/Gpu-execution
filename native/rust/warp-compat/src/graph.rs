@@ -390,6 +390,7 @@ pub(super) fn record(
 
 #[pyclass(unsendable)]
 pub struct Launch {
+    adjoint: Option<adjoint::Product>,
     contract: Rc<binding::Contract>,
     dims: Vec<usize>,
     args: Vec<Py<PyAny>>,
@@ -401,10 +402,14 @@ impl Launch {
         args: Vec<Bound<'_, PyAny>>,
     ) -> Self {
         Self {
+            adjoint: None,
             contract: Rc::new(contract),
             dims,
             args: args.into_iter().map(Bound::unbind).collect(),
         }
+    }
+    pub(super) fn adjoint(contract: binding::Contract, dims: Vec<usize>, args: Vec<Bound<'_,PyAny>>, product: adjoint::Product) -> Self {
+        Self { adjoint: Some(product), ..Self::new(contract, dims, args) }
     }
     fn replace(&mut self, py: Python<'_>, start: usize, values: Vec<Py<PyAny>>) -> PyResult<()> {
         let end = start.checked_add(values.len()).ok_or_else(bad_index)?;
@@ -426,6 +431,9 @@ impl Launch {
         let call = self
             .contract
             .bind(&self.dims, &bound_args(py, &self.args))?;
+        if let Some(product) = &self.adjoint {
+            return product.run(&self.contract, &self.dims, &call.flat);
+        }
         if active() {
             return record(self.contract.clone(), self.dims.clone(), call);
         }

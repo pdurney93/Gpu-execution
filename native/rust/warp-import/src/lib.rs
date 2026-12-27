@@ -8,6 +8,7 @@ use rustpython_parser::{
 };
 use std::collections::{HashMap, HashSet};
 mod adapters;
+pub mod derivative;
 mod alias_order;
 mod bands;
 mod bins;
@@ -170,9 +171,11 @@ pub struct Translation {
     pub requires_empty: Option<String>,
     /// Both entry points share a single discovery and one source identity.
     pub float32: Option<Box<Translation>>,
-    /// Independently compiled integer bindings for generic indexed copies.
+    /// Argument position, selected integer dtype and compiled implementation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub integer_copies: Vec<(Ty, Translation)>,
+    pub integer_variants: Vec<(usize, Ty, Translation)>,
+    #[serde(skip)]
+    pub(crate) primal: Option<derivative::Primal>,
     pub generic: Option<usize>,
     pub arity: usize,
     pub tile_width: Option<usize>,
@@ -316,7 +319,8 @@ pub fn audit_configured(
     audit_modes(path, source, wp_float, roots, ordered, None)
 }
 #[derive(Clone, Copy, Default)]
-struct Modes {
+struct Modes<'a> {
+    differentiated: Option<&'a str>,
     sums: SumOrder,
     ordered: bool,
     checked: bool,
@@ -377,6 +381,7 @@ pub fn audit_with_sum_order(
         Modes {
             sums,
             ordered: enabled,
+            differentiated: None,
             checked,
         },
     )
@@ -505,7 +510,7 @@ fn audit_module(
     wp_float: Option<&str>,
     globals: &HashMap<String, i32>,
     roots: Option<&str>,
-    modes: Modes,
+    modes: Modes<'_>,
 ) -> Result<Audit> {
     let (alias, ast) = parse_module(source, wp_float)?;
     let mut constants = globals.clone();
@@ -524,6 +529,9 @@ fn audit_module(
         let Stmt::FunctionDef(f) = s else {
             continue;
         };
+        if modes.differentiated.is_some_and(|key| key != f.name.as_str()) {
+            continue;
+        }
         let custom = match f.decorator_list.as_slice() {
             [dec] => match qualified(dec) {
                 Some(name) => symbols.registrations.get(&name),
@@ -546,7 +554,17 @@ fn audit_module(
             allow_checked: modes.checked,
             ..Default::default()
         };
-        let translated = if let Some(registration) = custom {
+        let translated = if modes.differentiated.is_some() {
+            if f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
+                if call.keywords.iter().any(|kw| kw.arg.as_ref().is_some_and(|s| s.as_str()=="enable_backward")
+                    && matches!(kw.value, Expr::Constant(ref v) if v.value == Constant::Bool(false))))) {
+                Err("backward disabled for this kernel".into())
+            } else {
+                c.checked = true;
+                c.differentiated = true;
+                c.precisions(f)
+            }
+        } else if let Some(registration) = custom {
             let owner = registration
                 .scope
                 .as_ref()
@@ -829,6 +847,7 @@ fn record_parameter(
 
 #[derive(Default)]
 struct Compiler<'a> {
+    differentiated: bool,
     effects: flow::Effects,
     column_grid: Option<column_grid::Plan>,
     layer_map: Option<layer_map::Plan>,
@@ -937,6 +956,7 @@ struct Compiler<'a> {
     declarations: std::collections::BTreeMap<String, Ty>,
     mutable_inputs: std::collections::BTreeSet<String>,
     axes: std::collections::BTreeSet<(String, usize)>,
+    explicit_axes: HashSet<(String, usize)>,
     locals: HashMap<String, Ty>,
     params: HashSet<String>,
     writes: alias_order::Writes,
@@ -1097,9 +1117,12 @@ impl Compiler<'_> {
             {
                 for ty in ["i32", "i64"] {
                     if let Ok(variant) = fixed(ty) {
-                        t.integer_copies.push((ty, variant));
+                        t.integer_variants.push((t.generic.unwrap(), ty, variant));
                     }
                 }
+            }
+            if t.integer_variants.is_empty() {
+                self.index_variants(f, t);
             }
         } else if self.generic.is_some() {
             for ty in ["f64", "f32"] {
@@ -1115,6 +1138,42 @@ impl Compiler<'_> {
         }
         result
     }
+    // A generic table and a separate vector of indices have independent
+    // element types. Specialize the index alone and keep both table precisions.
+    fn index_variants(&self, f: &ast::StmtFunctionDef, main: &mut Translation) {
+        let Some(other) = &main.float32 else { return };
+        let generic: Vec<_> = main.arguments.iter().zip(&other.arguments)
+            .filter(|(a, b)| a.array && !a.writable && a.field.is_none()
+                && a.ty == "f64" && b.ty == "f32" && a.width == 1)
+            .map(|(a, _)| (a.position, a.rank))
+            .collect();
+        if !generic.iter().any(|&(_, rank)| rank > 1) {
+            return;
+        }
+        let indices: Vec<_> = generic.iter().filter(|(_, rank)| *rank == 1).collect();
+        let [&(position, _)] = indices.as_slice() else { return };
+        let mut typed = f.clone();
+        for (ty, dtype) in [("u16", "uint16"), ("i32", "int32")] {
+            let source = format!("wp.array(dtype=wp.{dtype})");
+            let Ok(expr) = Expr::parse(&source, "<index specialization>") else { continue };
+            let Some(arg) = typed.args.args.get_mut(position) else { return };
+            arg.def.annotation = Some(Box::new(expr));
+            let mut compiler = Compiler {
+                sums: self.sums,
+                symbols: self.symbols,
+                lines: self.lines,
+                alias: self.alias,
+                constants: self.constants.clone(),
+                allow_checked: self.allow_checked,
+                allow_ordered: self.allow_ordered,
+                ..Default::default()
+            };
+            if let Ok(variant) = compiler.lower(&typed) {
+                main.integer_variants.push((position, ty, variant));
+            }
+        }
+    }
+
     fn mixed_inputs(
         &self,
         f: &ast::StmtFunctionDef,
@@ -1175,13 +1234,40 @@ impl Compiler<'_> {
                 matches!(arg.layout, Layout::Packed { unique: true, .. })
             });
             limited = entry.arguments.iter().any(|arg| {
+                // Flattened grid indices can also read the next endpoint
+                // of a row. An exact-length vector cannot cover both.
+                if self.linear.contains(&arg.name) && self.neighbours.contains(&arg.name) {
+                    return true;
+                }
+                // A conditional extra column may be selected by another
+                // table's width. Check columns on the path actually taken.
+                if self.tables.contains_key(&arg.name) &&
+                    self.explicit_axes.contains(&(arg.name.clone(), 1)) {
+                    return true;
+                }
+                if arg.writable && self.tables.get(&arg.name).is_some_and(|t| {
+                    t.required_if.is_some() || self.axes.contains(&(arg.name.clone(), 0))
+                }) {
+                    return true;
+                }
+                if self.lengths.contains(&arg.name)
+                    && self.required_lengths.contains_key(&arg.name)
+                    && !arg.writable
+                {
+                    return true;
+                }
                 if !self.direct.contains(&arg.name) {
                     return false;
                 }
                 // A branch can select one of several differently sized inputs
                 // when packing results or writing through a scatter map.
                 let conditional = self.branch_only.get(&arg.name) == Some(&true);
-                let partial = conditional && !arg.writable && (scatter || !self.lengths.is_empty());
+                // A launch can cover faces while a guarded subset touches
+                // cells. Check each executed access when their extents differ.
+                let partial = conditional && !arg.writable && (scatter || !self.lengths.is_empty()
+                    || (arg.field.is_some() && entry.arguments.iter().any(|other|
+                        other.writable && other.layout == Layout::Direct
+                            && self.branch_only.get(&other.name) == Some(&false))));
                 if arg.layout == Layout::Direct && (self.lengths.contains(&arg.name) || partial)
                 {
                     return true;
@@ -2542,7 +2628,8 @@ impl Compiler<'_> {
             fixed_tile,
             generic: self.generic,
             float32: None,
-            integer_copies: Vec::new(),
+            integer_variants: Vec::new(),
+            primal: None,
             arity: a.args.len(),
             name,
             rank,

@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 import warp as wp
-from warp.optim.linear import LinearOperator, bicgstab
+from warp.optim.linear import GMRES, LinearOperator, bicgstab
 
 
 @wp.kernel
@@ -43,6 +43,20 @@ def check(device, dtype):
         assert 0 < it <= 8 and residual <= limit and history[-1] == (it, residual, limit)
         np.testing.assert_allclose(x.numpy(), [1., 2.], rtol=5 * tolerance, atol=0.)
 
+    for left in (False, True):
+        x = wp.zeros(2, dtype=dtype, device=device)
+        solver = GMRES(matrix, b, x, M=operator(identity), restart=2, maxiter=4,
+                       tol=tolerance, atol=0., is_left_preconditioner=left)
+        solver._maxiter = 1
+        it, residual, limit = solver()
+        assert it == 1 and residual > limit
+        solver._maxiter = 4
+        it, residual, limit = solver()
+        assert it <= 4 and residual <= limit
+        np.testing.assert_allclose(x.numpy(), [1., 2.], rtol=5 * tolerance, atol=0.)
+        assert solver()[0] == 0
+        with np.testing.assert_raises(ValueError):
+            solver(x=b)
     x = wp.array([1., 2.], dtype=dtype, device=device)
     assert bicgstab(matrix, b, x)[0] == 0
     with np.testing.assert_raises(ValueError):

@@ -86,7 +86,7 @@ pub(crate) struct Contract {
     pub meta: std::sync::Arc<KernelMeta>,
     globals: HashMap<String, warp_import::ScalarBinding>,
     schema: &'static Signature,
-    fp32: bool,
+    pub(super) fp32: bool,
     block_dim: Option<usize>,
 }
 
@@ -190,8 +190,7 @@ impl Contract {
             Ok(id) => *id,
             Err(reason) => return Err(unsupported(format!("{}: {reason}", kernel.key))),
         };
-        let schema = signature(id).ok_or_else(missing_schema)?;
-        let id = match schema.generic.and_then(|i| args.get(i)) {
+        let id = match super::integer_slot(id).and_then(|i| args.get(i)) {
             Some(arg) if !arg.is_none() => {
                 super::specialize_id(id, &arg.extract::<PyRef<'_, Array>>()?.dtype_name)
             }
@@ -386,6 +385,11 @@ impl Contract {
         flat: &[Bound<'_, PyAny>],
         plan: &StoragePlan,
     ) -> PyResult<()> {
+        self.check_globals()?;
+        self.launch_checked(dims, flat, plan)
+    }
+
+    pub(super) fn check_globals(&self) -> PyResult<()> {
         if !self.globals.is_empty() {
             Python::attach(|py| -> PyResult<()> {
                 let module = py.import("sys")?.getattr("modules")?.get_item(&self.meta.module)?;
@@ -402,6 +406,10 @@ impl Contract {
                 Ok(())
             })?;
         }
+        Ok(())
+    }
+
+    fn launch_checked(&self, dims: &[usize], flat: &[Bound<'_, PyAny>], plan: &StoragePlan) -> PyResult<()> {
         let sample = trace::begin(self, dims);
         execute(self.id, &self.device, dims, flat, plan)?;
         let elapsed = if let Some(started) = sample {
@@ -446,6 +454,7 @@ pub(crate) struct StoragePlan {
     snapshots: Vec<usize>,
     pub in_place: usize,
     pub aliases: Vec<(usize, usize)>,
+    pub windows: Vec<(usize, usize, usize)>,
 }
 
 impl StoragePlan {
@@ -514,6 +523,16 @@ impl StoragePlan {
                     let writer = args[output].extract::<PyRef<'_, Array>>()?;
                     let same = Rc::ptr_eq(&writer.storage, &input.storage);
                     if checked && area.overlaps(range) {
+                        if !same {
+                            if let Some(offset) = input.contained_offset(&writer) {
+                                if writers.iter().filter(|(_, other)| area.overlaps(other)).count() == 1
+                                    && !plan.windows.iter().any(|&(_, slot, _)| slot == output)
+                                {
+                                    plan.windows.push((i, output, offset));
+                                    break;
+                                }
+                            }
+                        }
                         if !same
                             || writer.dims != input.dims
                             || writer.dtype_name != input.dtype_name
@@ -554,7 +573,7 @@ impl StoragePlan {
         for &i in &self.snapshots {
             let arg = &args[i];
             let mut src = arg.extract::<PyRefMut<'_, Array>>()?;
-            let mut temp = empty_like(arg.py(), &src, None, false)?;
+            let mut temp = empty_like(arg.py(), &src, None, false, false)?;
             copy(arg.py(), &mut temp, &mut src, 0, 0, None)?;
             copies.get_or_insert_with(|| args.to_vec())[i] = Bound::new(arg.py(), temp)?.into_any();
         }

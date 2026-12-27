@@ -65,7 +65,7 @@ fn full_like(
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
 ) -> PyResult<Array> {
-    let mut a = empty_like(py, src, device, pinned)?;
+    let mut a = empty_like(py, src, device, pinned, false)?;
     a.fill_(value)?;
     Ok(a)
 }
@@ -80,11 +80,12 @@ fn ones_like(
     full_like(py, src, &1i32.into_pyobject(py)?.into_any(), device, pinned)
 }
 
-#[pyfunction(name="clone",signature=(src,device=None))]
+#[pyfunction(name="clone",signature=(src,device=None,*,requires_grad=None))]
 fn clone_array(
     py: Python<'_>,
     src: &mut Array,
     device: Option<&Bound<'_, PyAny>>,
+    requires_grad: Option<bool>,
 ) -> PyResult<Array> {
     let name = if device.is_none() {
         src.target.clone()
@@ -100,7 +101,7 @@ fn clone_array(
         false,
     )?;
     copy(py, &mut a, src, 0, 0, None)?;
-    Ok(a)
+    a.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
 }
 
 #[pyfunction]
@@ -504,21 +505,18 @@ fn scratch_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static
 }
 
 #[pyclass(module = "warp")]
-struct Config;
+struct Config { backward: bool }
 
 #[pymethods]
 impl Config {
     #[getter]
     fn enable_backward(&self) -> bool {
-        false
+        self.backward
     }
 
     #[setter]
-    fn set_enable_backward(&mut self, enabled: bool) -> PyResult<()> {
-        if enabled {
-            return Err(unsupported("backward kernels are unavailable"));
-        }
-        Ok(())
+    fn set_enable_backward(&mut self, enabled: bool) {
+        self.backward = enabled;
     }
 }
 
@@ -538,32 +536,13 @@ fn set_module_options(options: HashMap<String, bool>) -> PyResult<()> {
     }
     Ok(())
 }
-// Importing a subclass does not instantiate the solver. The native
-// optimizer ABI is private to Warp and must fail before doing any work.
-#[pyclass(name = "GMRES", module = "warp.optim.linear", subclass)]
-struct Gmres;
-fn gmres_unavailable() -> PyErr {
-    unsupported("the private Warp GMRES optimizer is unavailable in the Rust compatibility runtime")
-}
-#[pymethods]
-impl Gmres {
-    #[new]
-    #[pyo3(signature=(*args,**kwargs))]
-    fn new(
-        args: &Bound<'_, PyTuple>,
-        kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
-    ) -> PyResult<Self> {
-        let _ = (args, kwargs);
-        Err(gmres_unavailable())
-    }
-}
 #[pyfunction(signature=(*args,**kwargs))]
 fn private_gmres(
     args: &Bound<'_, PyTuple>,
     kwargs: Option<&Bound<'_, pyo3::types::PyDict>>,
 ) -> PyResult<()> {
     let _ = (args, kwargs);
-    Err(gmres_unavailable())
+    Err(unsupported("private GMRES helper kernels are unavailable"))
 }
 #[pyfunction]
 fn is_conditional_graph_supported() -> bool {
@@ -681,7 +660,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_device_available, m)?)?;
     m.add_function(wrap_pyfunction!(synchronize_stream, m)?)?;
     m.add_function(wrap_pyfunction!(set_module_options, m)?)?;
-    m.add("config", Config)?;
+    m.add("config", Config { backward: true })?;
     for name in [
         "int64", "uint64", "int8", "int16", "uint8", "uint16", "nan", "inf",
     ] {
@@ -720,7 +699,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let optim = PyModule::new(m.py(), "warp.optim")?;
     let linear = PyModule::new(m.py(), "warp.optim.linear")?;
     linear.add_class::<super::linear::LinearOperator>()?;
-    linear.add_class::<Gmres>()?;
+    linear.add_class::<super::linear::gmres::Gmres>()?;
     m.add("__version__", "1.17.0")?;
     m.add(
         "__implementation__",

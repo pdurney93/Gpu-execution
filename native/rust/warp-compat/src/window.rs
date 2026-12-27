@@ -58,6 +58,19 @@ impl Array {
             end: start + span,
         }
     }
+    pub(super) fn contained_offset(&self, writer: &Self) -> Option<usize> {
+        let outer = self.interval();
+        let inner = writer.interval();
+        if outer.owner != inner.owner || outer.start > inner.start || inner.end > outer.end
+            || self.dtype_name != writer.dtype_name
+            || self.steps() != dense(&self.dims) || writer.steps() != dense(&writer.dims)
+        {
+            return None;
+        }
+        let scalar = element_bytes(base(&self.dtype_name)).ok()?;
+        let delta = inner.start - outer.start;
+        delta.is_multiple_of(scalar).then_some(delta / scalar)
+    }
     pub(super) fn steps(&self) -> Vec<usize> {
         if let Some(view) = &self.window {
             if let Some(steps) = &view.steps {

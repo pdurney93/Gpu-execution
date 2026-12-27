@@ -111,6 +111,26 @@ device. Scalar checks synchronize with the host. Iteration counts can differ
 from NVIDIA Warp. Multiple batches, left preconditioning, deferred solvers
 and graph capture of the solve are unsupported.
 
+For restarted GMRES, instantiate a reusable solver. The public call returns
+the iteration count, true residual norm and stopping threshold. A subsequent
+call can supply another compatible right-hand side or solution vector.
+
+.. code-block:: python
+
+   from warp.optim.linear import GMRES
+
+   solve = GMRES(A, b, x, M=preconditioner, restart=20, maxiter=200,
+                 tol=1e-8, atol=1e-12)
+   steps, residual, limit = solve()
+   if not residual <= limit:
+       raise ArithmeticError(f"GMRES residual {residual} exceeds {limit}")
+
+GMRES accepts a single system and an optional left or right
+``LinearOperator`` preconditioner. The basis stays on the selected device.
+The host performs the small least-squares solve and checks the true residual
+at restart boundaries. Private Warp helper kernels, subclass overrides of
+``_run`` and CUDA graph optimizations are unavailable.
+
 For particle source offsets, ``wp.utils.array_scan`` accepts separate
 equal-length int32 vectors on one device. It checks for negative counts
 and overflow before writing the output. Pass ``inclusive=False`` to exclude
@@ -126,6 +146,43 @@ returns the module name. ``wp.load_module`` opens the requested devices
 and accepts the preload hints ``recursive``, ``block_dim`` and
 ``max_workers``. It cannot discover additional kernels at runtime.
 
+Launch an explicit adjoint
+--------------------------
+
+For a differentiable kernel with one read-only FP64 input and one output,
+allocate matching gradient arrays and seed the output gradient. An adjoint
+launch adds the vector-Jacobian product to the input gradient. It leaves
+the primal arrays and the seed unchanged.
+
+.. code-block:: python
+
+   x.requires_grad = True
+   y.requires_grad = True
+   x.grad.zero_()
+   y.grad.assign(weights)
+   wp.launch(kernel, dim=x.size, inputs=[x], outputs=[y], adjoint=True,
+             adj_inputs=[x.grad], adj_outputs=[y.grad], device=x.device)
+
+Pass ``None`` for each inactive argument. Use ``record_cmd=True`` to
+retain the command for repeated calls. The checked implementation
+recomputes each worker's path once per active read and accumulates shared
+gradients using reductions. This can be expensive for long loops. Supported
+inputs include scalar and vector FP64 arrays. Automatic tape recording,
+FP32 adjoints, arbitrary in-place dependencies and graph capture of
+adjoints are unsupported. Unsupported operations raise at launch.
+
+Run dependent CPU lanes
+-----------------------
+
+Some CPU models use launch order to route values from an upstream cell
+to a downstream one. Set ``GPU_EXECUTION_CPU_ORDERED=1`` only for programs
+that rely on these serial semantics. Checked CPU workers then see completed
+writes from preceding workers and receive a larger instruction budget.
+The default catches conflicting accesses across workers. Both modes keep
+bounds checks and publish staged writes only after a successful launch.
+This setting has no effect on Vulkan. On parallel devices use separate
+launches for successive dependency levels.
+
 Inspect limitations
 -------------------
 
@@ -134,7 +191,7 @@ Inspect limitations
   host calls, driver features or input-dependent paths.
 * In checked mode, kernels defined directly inside a host function can
   use local module imports and statically linked device helpers. Arbitrary
-  captured Python values and reverse-mode differentiation are unsupported.
+  captured Python values are unsupported.
 * Launch collectives with the required block size. Recognized ballots
   need complete blocks. Uniform barrier loops operate on one 32-lane warp.
   Arbitrary CUDA source in native helpers is unsupported.

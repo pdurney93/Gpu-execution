@@ -358,6 +358,7 @@ impl Compiler<'_> {
                                 return Ok((format!("length_{name}"), "i32"));
                             }
                             self.indexed.insert(name.clone());
+                            self.explicit_axes.insert((name.clone(), axis));
                             self.axes.insert((name.clone(), axis));
                             return Ok((format!("size_{name}_{axis}"), "i32"));
                         }

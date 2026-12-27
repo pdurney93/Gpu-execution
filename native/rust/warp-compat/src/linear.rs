@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Single-system BiCGStab with device-resident vectors and host convergence tests.
+//! Single-system Krylov solvers with device-resident vectors and host convergence tests.
 use super::*;
+pub(crate) mod gmres;
 
 #[pyclass(name = "LinearOperator", module = "warp.optim.linear")]
 pub(crate) struct LinearOperator {
@@ -95,6 +96,21 @@ fn update(a: &Vector<'_>, b: &Vector<'_>, out: &Vector<'_>, op: Op) -> PyResult<
     z.export_view(py)
 }
 
+pub(super) fn subtract<'py>(a: &Vector<'py>, b: &Vector<'py>) -> PyResult<Vector<'py>> {
+    graph::outside("array subtraction")?;
+    let py = a.py();
+    let (lhs, rhs) = (a.try_borrow()?, b.try_borrow()?);
+    if lhs.dims != rhs.dims || lhs.dtype_name != rhs.dtype_name || lhs.target != rhs.target
+        || !matches!(lhs.dtype_name.as_str(), "float32" | "float64")
+    {
+        return Err(value_error("expected matching floating-point arrays on one device"));
+    }
+    let result = Bound::new(py, allocate_like(py, &lhs, None, false, false)?)?;
+    drop((lhs, rhs));
+    update(a, b, &result, Op::Combine(-1.))?;
+    Ok(result)
+}
+
 fn dot<'py>(a: &Vector<'py>, b: &Vector<'py>) -> PyResult<f64> {
     utils::array_inner(a, b, None, None, None)?.extract()
 }
@@ -124,7 +140,7 @@ impl LinearOperator {
                     .extract::<Vec<usize>>()?
                     != [0, n]
             {
-                return Err(unsupported("BiCGStab requires a single system"));
+                return Err(unsupported("expected a single linear system"));
             }
         }
         Ok(())

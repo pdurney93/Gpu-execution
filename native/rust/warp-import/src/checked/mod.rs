@@ -7,6 +7,7 @@ use std::fmt::Write;
 mod calls;
 mod collective;
 mod control;
+mod donor;
 mod cpu;
 mod expression;
 mod groups;
@@ -231,6 +232,8 @@ struct Builder {
     // A dynamic slot rules out this disjointness proof.
     read_slots: BTreeMap<u32, HashSet<Option<i32>>>,
     snapshots: BTreeMap<u32, u32>,
+    faces: HashSet<u32>,
+    extreme_reads: HashMap<u32, usize>,
     next: u32,
     depth: u32,
     alias: Option<Ty>,
@@ -529,15 +532,16 @@ impl Builder {
                 access: Access::Input,
             });
         }
-        // Append the immutable counter snapshots after hidden extents.
+        // Append immutable reads after hidden extents.
         // Only LOAD needs rewriting. BOUNDS and SIZE retain the real shape.
         let mut snapshots = BTreeMap::new();
         for (&original, slot) in &mut self.snapshots {
             let key = remap[original as usize];
             *slot = self.storage.len() as u32;
             snapshots.insert(key, *slot);
+            let rank = self.storage[key as usize].rank;
             self.storage.push(Storage {
-                rank: 1,
+                rank,
                 width: 1,
                 access: Access::Input,
             });
@@ -622,10 +626,10 @@ impl Builder {
             writeln!(checks,r#"if !({minimum}..=1).contains(&v_{width}){{return Err("guarded tile reduction requires {width} in {minimum}..=1".into());}}"#).unwrap();
         }
         if self.restricted_pointers {
-            checks.push_str(r#"if !aliases.is_empty(){return Err("native restrict bindings must be disjoint".into());}"#);
+            checks.push_str(r#"if !aliases.is_empty() || !windows.is_empty(){return Err("native restrict bindings must be disjoint".into());}"#);
         }
         if selection.is_some() {
-            checks.push_str("if !aliases.is_empty(){return Err(\"checked append does not support aliased arrays\".into());}\ngpu_execution::launch_size(&[n])?;\nlet mut flags=device.scratch(n,0i32)?;\n");
+            checks.push_str("if !aliases.is_empty() || !windows.is_empty(){return Err(\"checked append does not support aliased arrays\".into());}\ngpu_execution::launch_size(&[n])?;\nlet mut flags=device.scratch(n,0i32)?;\n");
         }
         let mut queried = HashSet::new();
         let resources = self.resource_slots()?;
@@ -748,10 +752,16 @@ impl Builder {
         }
         for &key in self.snapshots.keys() {
             let id = &args[key as usize].name;
-            writeln!(checks, "let snapshot_{key}=v_{id}.scratch_copy()?;").unwrap();
+            let rank = args[key as usize].rank;
+            if self.storage[key as usize].access == Access::Update {
+                writeln!(checks, r#"if aliases.iter().any(|&(a,b)|a=={key}||b=={key}) || windows.iter().any(|&(_,b,_)|b=={key}) {{return Err("a snapshotted output cannot have another binding".into());}}
+                    let snapshot_{key}=v_{id}.as_deref().ok_or("missing update")?.scratch_copy()?;"#).unwrap();
+            } else {
+                writeln!(checks, "let snapshot_{key}=v_{id}.scratch_copy()?;").unwrap();
+            }
             write!(
                 bindings,
-                "gpu_execution::checked::Binding::Input(&snapshot_{key},1,1),"
+                "gpu_execution::checked::Binding::Input(&snapshot_{key},{rank},1),"
             )
             .unwrap();
         }
@@ -853,10 +863,10 @@ let v_{id}=&mut votes;"#
         let specialized = if fast_path.is_empty() {
             cpu_rows
         } else {
-            format!("if aliases.is_empty(){{{unshared}{fast_path}}}\n{cpu_rows}")
+            format!("if aliases.is_empty() && windows.is_empty(){{{unshared}{fast_path}}}\n{cpu_rows}")
         };
         let alias_entry = format!("__gpu_checked_aliases_{name}");
-        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{append_fallback}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_aliases(device,n,&mut [{bindings}],aliases){publish}\n}}\n");
+        let generated = format!("{stencil}#[allow(dead_code,non_snake_case,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {name}(device:&gpu_execution::Device,dim:{shape}{params})->gpu_execution::Result<()>{{\n{alias_entry}(device,dim{inputs},&[],&[])\n}}\n#[allow(non_snake_case,unused_mut,clippy::too_many_arguments,clippy::unnecessary_cast)]\npub fn {alias_entry}(device:&gpu_execution::Device,dim:{shape}{alias_params},aliases:&[(usize,usize)],windows:&[(usize,usize,usize)])->gpu_execution::Result<()>{{\n{launch}\n{checks}{specialized}{append_fallback}{cpu}static PROGRAM:gpu_execution::checked::Program<'static>=gpu_execution::checked::Program::new({registers},&{code:?},&[{constants}]).with_window_registers({window}){attach}{grid};\n{select}program.execute_with_views(device,n,&mut [{bindings}],aliases,windows){publish}\n}}\n");
         Ok((generated, !cpu.is_empty()))
     }
 }
@@ -983,6 +993,7 @@ fn lower<'a>(
             spec.access = Access::AtomicI32;
         }
     }
+    b.snapshot_faces();
     b.prune(&mut args)?;
     if let Some(plan) = &selection {
         // The selection removes the original atomic reservation. Its
@@ -1008,7 +1019,14 @@ fn lower<'a>(
         indirect: false,
         requires_empty: None,
         float32: None,
-        integer_copies: Vec::new(),
+        integer_variants: Vec::new(),
+        primal: if compiler.differentiated && b.snapshots.is_empty() && selection.is_none() && !b.host_flag && b.group.is_none() {
+            Some(derivative::Primal {
+                code: std::mem::take(&mut b.instructions), registers: b.next, literals: std::mem::take(&mut b.constants), layouts: std::mem::take(&mut b.storage),
+            })
+        } else {
+            None
+        },
         generic: compiler.generic,
         arity: f.args.args.len(),
         tile_width: b.group.as_ref().and_then(|g| g.width_slot),

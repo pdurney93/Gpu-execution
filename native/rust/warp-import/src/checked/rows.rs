@@ -665,7 +665,7 @@ pub(super) fn render(
     Some(format!(
         "
     {shared}
-    if device.target()==gpu_execution::Target::Cpu && ({aliases}) && n>0 && n<{max} {guard} {{
+    if device.target()==gpu_execution::Target::Cpu && windows.is_empty() && ({aliases}) && n>0 && n<{max} {guard} {{
         #[allow(unreachable_code,unused_variables,unused_mut,unused_assignments,clippy::all)]
         fn compiled_rows(n:usize,{params})->i32 {{
             {prepare}

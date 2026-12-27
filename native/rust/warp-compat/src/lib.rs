@@ -7,6 +7,7 @@ mod binding;
 mod context;
 mod graph;
 mod linear;
+mod adjoint;
 mod mirror;
 #[cfg(feature = "vulkan")]
 mod readback;
@@ -181,8 +182,13 @@ struct DeviceInfo {
 }
 #[pymethods]
 impl DeviceInfo {
-    fn __eq__(&self, other: &Self) -> bool {
-        self.alias == other.alias
+    fn __eq__(&self, other: &Bound<'_, PyAny>) -> bool {
+        if let Ok(device) = other.extract::<PyRef<'_, Self>>() {
+            return self.alias == device.alias;
+        }
+        other.extract::<&str>().is_ok_and(|name| {
+            self.alias == name || (self.alias == "cuda:0" && name == "cuda")
+        })
     }
     fn __str__(&self) -> String {
         self.alias.clone()
@@ -347,6 +353,7 @@ impl Storage {
 // has no live owners before replacing it at another precision.
 #[pyclass(name = "array", unsendable, weakref)]
 struct Array {
+    gradient: Option<Py<Array>>,
     window: Option<Rc<window::Window>>,
     host_view: Rc<mirror::Mirror>,
     storage: Rc<RefCell<Storage>>,
@@ -418,6 +425,7 @@ impl Array {
         }
         Ok(Self {
             storage: self.storage.clone(),
+            gradient: None,
             host_view: self.host_view.clone(),
             window: self.window.clone(),
             dims,
@@ -635,6 +643,7 @@ impl Array {
             _ => return Err(unsupported(format!("unsupported array dtype {ty}"))),
         };
         Ok(Self {
+            gradient: None,
             host_view: Default::default(),
             window: None,
             storage: Rc::new(RefCell::new(storage)),
@@ -694,9 +703,6 @@ impl Array {
         if ndim.is_some_and(|rank| !(1..=3).contains(&rank)) {
             return Err(value_error("expected 1 to 3 array dimensions"));
         }
-        if requires_grad {
-            return Err(unsupported("automatic differentiation is unavailable"));
-        }
         let target = device_name(device)?;
         if let Some(class) = dtype {
             if class.hasattr("__warp_columns__")?
@@ -706,6 +712,9 @@ impl Array {
                     return Err(unsupported(
                         "expected a copied, one-dimensional record sequence",
                     ));
+                }
+                if requires_grad {
+                    return Err(unsupported("record gradients"));
                 }
                 return Self::records(class, data, target);
             }
@@ -741,6 +750,7 @@ impl Array {
             dims
         } else {
             return Ok(Self {
+                gradient: None,
                 host_view: Default::default(),
                 window: None,
                 storage: Rc::new(RefCell::new(Storage::Annotation)),
@@ -773,10 +783,42 @@ impl Array {
                 let view = array.call_method0("view")?;
                 let result = Self::allocate(py, dims, ty, target, Some(&view), true)?;
                 result.host_view.set(view.unbind(), false)?;
-                return Ok(result);
+                return result.with_gradient(py, requires_grad);
             }
         }
-        Self::allocate(py, dims, ty, target, data, true)
+        Self::allocate(py, dims, ty, target, data, true)?.with_gradient(py, requires_grad)
+    }
+    #[getter]
+    fn requires_grad(&self) -> bool {
+        self.gradient.is_some()
+    }
+    #[setter]
+    fn set_requires_grad(&mut self, py: Python<'_>, enabled: bool) -> PyResult<()> {
+        if enabled && self.gradient.is_none() {
+            if base(&self.dtype_name) != "float64" {
+                return Err(unsupported("adjoints require float64 arrays"));
+            }
+            self.gradient = Some(Py::new(py, allocate_like(py, self, None, false, true)?)?);
+        } else if !enabled {
+            self.gradient = None;
+        }
+        Ok(())
+    }
+    #[getter]
+    fn grad(&self, py: Python<'_>) -> Option<Py<Array>> {
+        self.gradient.as_ref().map(|g| g.clone_ref(py))
+    }
+    #[setter]
+    fn set_grad(&mut self, py: Python<'_>, value: Option<Py<Array>>) -> PyResult<()> {
+        if let Some(array) = &value {
+            let grad = array.bind(py).try_borrow()?;
+            if base(&self.dtype_name) != "float64" || self.dtype_name != grad.dtype_name
+                || self.dims != grad.dims || self.target != grad.target {
+                return Err(value_error("gradient must match the array shape, dtype and device"));
+            }
+        }
+        self.gradient = value;
+        Ok(())
     }
     #[getter]
     fn device(&self) -> DeviceInfo {
@@ -827,6 +869,10 @@ impl Array {
     fn _ref(&self) -> PyResult<Option<Self>> {
         self.allocation_root()
     }
+    fn __sub__<'py>(slf: &Bound<'py, Self>, other: &Bound<'py, Self>) -> PyResult<Bound<'py, Self>> {
+        linear::subtract(slf, other)
+    }
+
     fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
         self.select(key)
     }
@@ -1020,6 +1066,18 @@ impl Array {
             .import("numpy")?
             .getattr("asarray")?
             .call1((src, base(&self.dtype_name)))?;
+        let scalars = data.getattr("size")?.extract::<usize>()?;
+        let lanes = width(&self.dtype_name);
+        if scalars < self.size() * lanes {
+            if !scalars.is_multiple_of(lanes) {
+                return Err(value_error("partial array element"));
+            }
+            let mut source = Array::allocate(
+                py, vec![scalars / lanes], self.dtype_name.clone(), self.target.clone(), None, false,
+            )?;
+            source.replace_values(&data)?;
+            return copy(py, self, &mut source, 0, 0, None);
+        }
         self.replace_values(&data)?;
         self.export_view(py)
     }
@@ -1052,10 +1110,7 @@ fn zeros_like(
     pinned: bool,
     requires_grad: bool,
 ) -> PyResult<Array> {
-    if requires_grad {
-        return Err(unsupported("automatic differentiation is unavailable"));
-    }
-    allocate_like(py, src, device, pinned, true)
+    allocate_like(py, src, device, pinned, true)?.with_gradient(py, requires_grad)
 }
 #[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
 fn empty(
@@ -1065,9 +1120,6 @@ fn empty(
     device: Option<&Bound<'_, PyAny>>,
     requires_grad: bool,
 ) -> PyResult<Array> {
-    if requires_grad {
-        return Err(unsupported("automatic differentiation is unavailable"));
-    }
     if let Some(class) = dtype {
         if class.hasattr("__warp_record__")?
             && !class.hasattr("__warp_columns__")?
@@ -1086,16 +1138,17 @@ fn empty(
         device_name(device)?,
         None,
         false,
-    )
+    )?.with_gradient(py, requires_grad)
 }
-#[pyfunction(signature=(src,device=None,*,pinned=false))]
+#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=false))]
 fn empty_like(
     py: Python<'_>,
     src: &Array,
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
+    requires_grad: bool,
 ) -> PyResult<Array> {
-    allocate_like(py, src, device, pinned, false)
+    allocate_like(py, src, device, pinned, false)?.with_gradient(py, requires_grad)
 }
 
 fn allocate_like(
@@ -1244,6 +1297,7 @@ struct CompiledModule {
     source: String,
     dependencies: Vec<warp_import::Dependency>,
     registry: Registry,
+    products: adjoint::Plans,
 }
 impl CompiledModule {
     fn current(&self, source: &str) -> bool {
@@ -1375,6 +1429,7 @@ fn inspect_kernel(
                 source,
                 factories,
                 choices: variants,
+                products: Default::default(),
                 dependencies: linked.dependencies,
                 registry,
             },
@@ -1499,9 +1554,7 @@ fn kernel(
     if module == Some("") {
         return Err(value_error("kernel module name must be nonempty"));
     }
-    if enable_backward {
-        return Err(unsupported("backward kernels are unavailable"));
-    }
+    let _ = enable_backward;
     if let Some(f) = function {
         Ok(Decorator.__call__(f)?.into_any())
     } else {
@@ -1527,10 +1580,10 @@ fn launch_tiled(
         dims.push(1);
     }
     let logical = pyo3::types::PyTuple::new(dim.py(), dims)?;
-    launch(kernel, logical.as_any(), inputs, outputs, device, Some(block_dim), false, false)
+    launch(kernel, logical.as_any(), inputs, outputs, device, Some(block_dim), false, false, false, None, None)
 }
 
-#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false,record_cmd=false))]
+#[pyfunction(signature=(kernel,dim,inputs=None,outputs=None,device=None,*,block_dim=None,record_tape=false,record_cmd=false,adjoint=false,adj_inputs=None,adj_outputs=None))]
 #[allow(clippy::too_many_arguments)]
 fn launch(
     kernel: &Kernel,
@@ -1541,13 +1594,38 @@ fn launch(
     block_dim: Option<usize>,
     record_tape: bool,
     record_cmd: bool,
+    adjoint: bool,
+    adj_inputs: Option<Vec<Bound<'_, PyAny>>>,
+    adj_outputs: Option<Vec<Bound<'_, PyAny>>>,
 ) -> PyResult<Option<graph::Launch>> {
     if record_tape {
-        return Err(unsupported("automatic differentiation is unavailable"));
+        return Err(unsupported("automatic tape capture is unavailable"));
+    }
+    if !adjoint && (adj_inputs.is_some() || adj_outputs.is_some()) {
+        return Err(value_error("adjoint arguments require adjoint=True"));
     }
     let dims = shape(dim)?;
     let mut args = inputs.unwrap_or_default();
+    let split = args.len();
     args.extend(outputs.unwrap_or_default());
+    if adjoint {
+        graph::outside("explicit adjoint")?;
+        if !dim.py().import("warp")?.getattr("config")?.getattr("enable_backward")?.is_truthy()? {
+            return Err(unsupported("backward kernels disabled by warp.config"));
+        }
+        let mut grads = adj_inputs.unwrap_or_default();
+        if grads.len() != split || adj_outputs.as_ref().map_or(0, Vec::len) != args.len()-split {
+            return Err(value_error("adjoint arguments must match primal arguments"));
+        }
+        grads.extend(adj_outputs.unwrap_or_default());
+        let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
+        let product = adjoint::Product::new(&contract, &grads)?;
+        if record_cmd {
+            return Ok(Some(graph::Launch::adjoint(contract, dims, args, product)));
+        }
+        product.run(&contract, &dims, &call.flat)?;
+        return Ok(None);
+    }
     if let Some(transfer) = kernel
         .compiled
         .as_ref()

@@ -66,6 +66,7 @@ impl Builder {
         }
     }
     pub(super) fn body<'a>(&mut self, s: &mut Frame<'a>, stmts: &[Stmt]) -> Result<Value<'a>> {
+        self.face_updates(s, stmts);
         let falls = self.block(s, symbols::without_doc(stmts))?;
         self.join(std::mem::take(&mut s.exits));
         let value = s.result.take().unwrap_or(Value::Void);

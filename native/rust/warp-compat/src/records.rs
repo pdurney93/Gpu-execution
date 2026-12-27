@@ -74,6 +74,7 @@ impl Array {
             }
         }
         Ok(Self {
+            gradient: None,
             host_view: Default::default(),
             window: None,
             storage: Rc::new(RefCell::new(Storage::Records(columns))),

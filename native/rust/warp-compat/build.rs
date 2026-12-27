@@ -163,13 +163,14 @@ fn main() {
     }
     let copies: Vec<_> = kernels
         .values()
-        .flat_map(|kernel| kernel.integer_copies.iter().map(|(_, t)| t.clone()))
+        .flat_map(|kernel| kernel.integer_variants.iter().map(|(_, _, t)| t.clone()))
         .collect();
     for copy in copies {
         kernels.entry(copy.binding_key()).or_insert(copy);
     }
     let ids: BTreeMap<_, _> = kernels.keys().zip(0usize..).collect();
     let mut integer_ids = String::new();
+    let mut integer_slots = String::new();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut functions = String::new();
     let mut registry = String::new();
@@ -207,9 +208,14 @@ fn main() {
         if let Some(key) = &kernel.requires_empty {
             writeln!(empty, "{id}=>Some({key:?}),").unwrap();
         }
-        for (ty, variant) in &kernel.integer_copies {
+        if let Some((slot, _, _)) = kernel.integer_variants.first() {
+            assert!(kernel.integer_variants.iter().all(|(i, _, _)| i == slot));
+            writeln!(integer_slots, "{id} => Some({slot}),").unwrap();
+        }
+        for (_, ty, variant) in &kernel.integer_variants {
             let alt = ids[&variant.binding_key()];
             let dtype = match *ty {
+                "u16" => "uint16",
                 "i32" => "int32",
                 "i64" => "int64",
                 _ => unreachable!(),
@@ -355,7 +361,7 @@ fn main() {
                 format!("<[usize;{rank}]>::try_from(dims).unwrap()")
             };
             let entry = if kernel.checked {
-                args.push_str(",&plan.aliases");
+                args.push_str(",&plan.aliases,&plan.windows");
                 format!("__gpu_checked_aliases_{}", kernel.name)
             } else {
                 kernel.name.clone()
@@ -395,6 +401,10 @@ fn main() {
         fn execution_mode(id:usize)->&'static str {{match id {{ {ordered} _=>"standard" }} }}
         #[allow(clippy::match_single_binding)]
         fn translation_stamp(id:usize)->Option<&'static str> {{match id {{ {stamps} _=>None }} }}
+        #[allow(clippy::match_single_binding, clippy::needless_match)]
+        fn integer_slot(id: usize) -> Option<usize> {{
+            match id {{ {integer_slots} _ => None }}
+        }}
         #[allow(clippy::match_single_binding, clippy::needless_match)]
         fn specialize_id(id: usize, dtype: &str) -> usize {{
             match (id, dtype) {{ {integer_ids} _ => id }}

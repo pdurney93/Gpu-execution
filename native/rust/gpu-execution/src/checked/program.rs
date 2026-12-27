@@ -196,6 +196,28 @@ impl<'a> Program<'a> {
     ) -> Result<()> {
         super::dispatch(self, device, n, bindings, aliases)
     }
+    /// A window links a real input buffer to a contained, separately packed
+    /// output. The offset counts scalar lanes relative to the input.
+    #[doc(hidden)]
+    pub fn execute_with_views(
+        &self,
+        device: &Device,
+        n: usize,
+        bindings: &mut [Binding<'_>],
+        aliases: &[(usize, usize)],
+        windows: &[(usize, usize, usize)],
+    ) -> Result<()> {
+        if windows.is_empty() {
+            return self.execute_with_aliases(device, n, bindings, aliases);
+        }
+        super::RETRY.set(None);
+        crate::launch_size(&[n])?;
+        let status = super::attempt(
+            self, device, n, bindings, aliases, windows, super::buffer_limit(device),
+            super::Schedule::Original,
+        )?;
+        if status == 0 { Ok(()) } else { Err(super::failed(status)) }
+    }
     // Avoid cloning potentially large instruction streams for CPU,
     // disabled, or uncalibrated executions. A rejected verified
     // layout needs only one eligibility check for the program.
