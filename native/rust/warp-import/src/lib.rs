@@ -1213,6 +1213,7 @@ impl Compiler<'_> {
             let mut grouped = Compiler {
                 fixed_generic: self.fixed_generic,
                 sums: self.sums,
+                allow_checked: self.allow_checked,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -1229,6 +1230,7 @@ impl Compiler<'_> {
             let mut control = Compiler {
                 fixed_generic: self.fixed_generic,
                 sums: self.sums,
+                allow_checked: self.allow_checked,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -1253,6 +1255,7 @@ impl Compiler<'_> {
         let mut alternative = Compiler {
             fixed_generic: self.fixed_generic,
             sums: self.sums,
+            allow_checked: self.allow_checked,
             symbols: self.symbols,
             lines: self.lines,
             alias: self.alias,
@@ -1287,6 +1290,7 @@ impl Compiler<'_> {
         if self.generic.is_some() {
             let mut second = Compiler {
                 sums: self.sums,
+                allow_checked: self.allow_checked,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,
@@ -2138,6 +2142,11 @@ impl Compiler<'_> {
             {
                 arg.layout = Layout::Optional;
                 "#[optional] ".into()
+            } else if arg.uniform && self.allow_checked && arg.rank == 1 && arg.width == 1 {
+                // A Warp read at index zero accepts a larger, nonempty buffer.
+                // Preserve the exact scalar contract of native #[uniform].
+                arg.layout = Layout::Shaped { rank: 1 };
+                "#[minimum(1)] #[independent(1)] ".to_owned()
             } else if arg.uniform {
                 "#[uniform] ".to_owned()
             } else if let Some((count, bounded)) = self.spans.get(&arg.name) {
