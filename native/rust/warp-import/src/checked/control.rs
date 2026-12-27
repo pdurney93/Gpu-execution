@@ -125,6 +125,15 @@ impl Builder {
         test: &ast::StmtIf,
         facts: &mut guards::Facts<()>,
     ) -> Result<bool> {
+        if self.depth == 0 {
+            if let (Some(group), [Stmt::Expr(e)]) = (&self.group, test.orelse.as_slice()) {
+                if group.paired()
+                    && matches!(e.value.as_ref(), Expr::Call(c) if Some(c.range) == group.call)
+                {
+                    return self.block(s, &test.orelse);
+                }
+            }
+        }
         if let Some((register, scalar_branch, minimum)) = scalar_specialization(s, test) {
             if let Some(width) = self.width_inputs.get(&register) {
                 let bound = self.scalar_tiles.entry(width.clone()).or_default();

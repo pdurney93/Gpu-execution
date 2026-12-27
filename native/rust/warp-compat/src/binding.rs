@@ -43,7 +43,7 @@ pub(crate) struct RecordType {
     pub class: std::sync::Arc<Py<PyAny>>,
 }
 
-fn check_record(record: &Option<RecordType>, args: &[Bound<'_, PyAny>]) -> PyResult<()> {
+pub(super) fn check_record(record: &Option<RecordType>, args: &[Bound<'_, PyAny>]) -> PyResult<()> {
     if let Some(record) = record {
         let Some(value) = args.get(record.position) else {
             return Err(value_error("missing record argument"));

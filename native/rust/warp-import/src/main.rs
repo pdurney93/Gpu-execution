@@ -197,12 +197,26 @@ fn plan(paths: &[String]) -> Result<()> {
         let variants = audit.overloads.into_iter().map(|alt| (alt.finding, Some(alt.class)));
         for (entry, variant) in primary.chain(variants) {
             if portable {
-                let result = entry.result.and_then(warp_import::derivative::module_forward);
-                rows.push(serde_json::json!({
+                let result = entry.result.and_then(|mut t| {
+                    // Factories have one inventory entry but one plan per captured value.
+                    if let Some((_, _, variants)) = t.factory.take() {
+                        for (_, variant) in variants {
+                            warp_import::derivative::module_forward(variant)?;
+                        }
+                    }
+                    warp_import::derivative::module_forward(t)
+                });
+                let mut row = serde_json::json!({
                     "file": path, "line": entry.line, "kernel": entry.name, "variant": variant,
                     "mode": if result.is_ok() { "checked_parallel" } else { "unsupported" },
-                    "reason": result.err(),
-                }));
+                    "reason": result.as_ref().err(),
+                });
+                if let Ok(forward) = result {
+                    for (slot, minimum) in forward.product.launch.scalar_tiles {
+                        row["scalar_tile_minimum"][&forward.parameters[slot]] = minimum.into();
+                    }
+                }
+                rows.push(row);
                 continue;
             }
             let mode = match &entry.result {

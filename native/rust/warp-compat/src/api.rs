@@ -297,8 +297,14 @@ fn select_record(
             Ok(id) => *id,
             Err(reason) => return Err(unsupported(reason.clone())),
         };
-        let position =
-            parameter_index(id, name).ok_or_else(|| value_error("unknown record parameter"))?;
+        let position = if let Some(decl) = &kernel.generated {
+            decl.overloads
+                .get(&id)
+                .and_then(|d| d.parameters.iter().position(|p| p == name))
+        } else {
+            parameter_index(id, name)
+        }
+        .ok_or_else(|| value_error("unknown record parameter"))?;
         selected = Some((
             id,
             binding::RecordType {
@@ -343,17 +349,27 @@ fn select_overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
         if arguments.len() == 1 && !value.is_instance_of::<Array>() {
             match select_record(kernel, &name, &value) {
                 Ok((id, record)) => {
-                    result.compiled = Ok(id);
+                    if let Some(decl) = &kernel.generated {
+                        result.generated = decl.overloads.get(&id).cloned();
+                    } else {
+                        result.compiled = Ok(id);
+                    }
                     result.record = Some(record);
                 }
                 Err(error) => result.compiled = Err(error.to_string()),
             }
             return result;
         }
-        let Ok(id) = result.compiled else {
-            return result;
+        let index = if let Some(decl) = &kernel.generated {
+            decl.parameters.iter().position(|p| p == &name)
+        } else {
+            result
+                .compiled
+                .as_ref()
+                .ok()
+                .and_then(|&id| parameter_index(id, &name))
         };
-        let Some(index) = parameter_index(id, &name) else {
+        let Some(index) = index else {
             result.compiled = Err(format!("unknown overload parameter {name}"));
             break;
         };
@@ -367,6 +383,7 @@ fn select_overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
             ndim: array.dims.len(),
         });
     }
+    result.generated = kernel.generated.clone();
     result
 }
 

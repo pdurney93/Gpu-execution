@@ -572,6 +572,7 @@ fn audit_module(
             sums: modes.sums,
             allow_ordered: modes.ordered,
             allow_checked: modes.checked,
+            portable: modes.forward_only,
             ..Default::default()
         };
         let translated = if modes
@@ -579,10 +580,8 @@ fn audit_module(
             .is_some_and(|names| !names.contains(f.name.as_str()))
         {
             Err("kernel not selected for this build".into())
-        } else if modes.forward_only && (custom.is_some() || !f.decorator_list.iter().any(decorator)) {
-            Err("portable execution requires a module-level @wp.kernel".into())
-        } else if modes.differentiated.is_some() || modes.forward_only {
-            if !modes.forward_only && f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
+        } else if modes.differentiated.is_some() {
+            if f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
                 if call.keywords.iter().any(|kw| kw.arg.as_ref().is_some_and(|s| s.as_str()=="enable_backward")
                     && matches!(kw.value, Expr::Constant(ref v) if v.value == Constant::Bool(false))))) {
                 Err("backward disabled for this kernel".into())
@@ -641,6 +640,7 @@ fn audit_module(
                     sums: modes.sums,
                     allow_ordered: modes.ordered,
                     allow_checked: modes.checked,
+                    portable: modes.forward_only,
                     ..Default::default()
                 };
                 let result = match alt.specialize(&typed) {
@@ -693,7 +693,15 @@ fn audit_module(
     let mut dependencies = Vec::new();
     let mut resolution = Resolution::default();
     if modes.checked {
-        adapters::factories(&ast, &symbols, &lines, alias, &constants, &mut findings);
+        adapters::factories(
+            &ast,
+            &symbols,
+            &lines,
+            alias,
+            &constants,
+            modes.forward_only,
+            &mut findings,
+        );
         for (outer, f, scope) in discovery::local_kernels(&ast) {
             let start = lines.line(f);
             if findings.iter().any(|item| item.line == start) {
@@ -716,6 +724,7 @@ fn audit_module(
                 sums: modes.sums,
                 allow_ordered: modes.ordered,
                 allow_checked: modes.checked,
+                portable: modes.forward_only,
                 ..Default::default()
             };
             let result = compiler.specialize(f).map_err(|e| format!("line {}: {e}", compiler.line));
@@ -879,6 +888,7 @@ fn record_parameter(
 #[derive(Default)]
 struct Compiler<'a> {
     differentiated: bool,
+    portable: bool,
     effects: flow::Effects,
     column_grid: Option<column_grid::Plan>,
     layer_map: Option<layer_map::Plan>,
@@ -1131,6 +1141,7 @@ impl Compiler<'_> {
                 alias: self.alias,
                 constants: self.constants.clone(),
                 allow_checked: self.allow_checked,
+                portable: self.portable,
                 allow_ordered: self.allow_ordered,
                 ..Default::default()
             }
@@ -1139,6 +1150,9 @@ impl Compiler<'_> {
         // Indexed copies can carry counts too large to represent in f64.
         // Limit extra compilation to kernels with an array-to-array store.
         if let Ok(t) = &mut result {
+            if self.portable {
+                return result;
+            }
             if t.generic.is_some()
                 && f.body.iter().any(|stmt| {
                     matches!(stmt, Stmt::Assign(a)
@@ -1266,6 +1280,7 @@ impl Compiler<'_> {
             alias: self.alias,
             constants: self.constants.clone(),
             allow_checked: self.allow_checked,
+            portable: self.portable,
             allow_ordered: self.allow_ordered,
             ..Default::default()
         };
@@ -1273,6 +1288,10 @@ impl Compiler<'_> {
         pair.float32.is_some().then_some(pair)
     }
     fn lower(&mut self, f: &ast::StmtFunctionDef) -> Result<Translation> {
+        if self.portable {
+            self.checked = true;
+            return self.precisions(f);
+        }
         let direct = self.direct(f);
         // A constant store can force the direct entry point to one
         // worker even when the program explicitly uses thread identity.
@@ -1460,6 +1479,7 @@ impl Compiler<'_> {
             let mut second = Compiler {
                 sums: self.sums,
                 allow_checked: self.allow_checked,
+                portable: self.portable,
                 symbols: self.symbols,
                 lines: self.lines,
                 alias: self.alias,

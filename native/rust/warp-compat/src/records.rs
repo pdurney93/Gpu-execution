@@ -187,14 +187,27 @@ impl Transfer {
                 .clone();
         }
         let device = self.target.as_str().into_pyobject(py)?;
-        let (contract, call) = binding::Contract::new(
-            &self.kernel,
-            Some(device.as_any()),
-            self.block,
-            &self.dims,
-            &args,
-        )?;
-        contract.run(&self.dims, &call.flat, &call.plan)?;
+        if let Some(source) = &self.kernel.generated {
+            generated::launch(
+                source,
+                &self.kernel,
+                self.dims.clone(),
+                &args,
+                None,
+                Some(device.as_any()),
+                false,
+                self.block,
+            )?;
+        } else {
+            let (contract, call) = binding::Contract::new(
+                &self.kernel,
+                Some(device.as_any()),
+                self.block,
+                &self.dims,
+                &args,
+            )?;
+            contract.run(&self.dims, &call.flat, &call.plan)?;
+        }
         if let Some(src) = self.source {
             if !self.dims.contains(&0) {
                 let mut data = a.storage.try_borrow_mut().map_err(alias_error)?;

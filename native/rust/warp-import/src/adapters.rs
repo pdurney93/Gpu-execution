@@ -161,6 +161,7 @@ pub(super) fn factories(
     lines: &SourceLines,
     alias: Option<Ty>,
     constants: &HashMap<String, i32>,
+    portable: bool,
     out: &mut Vec<Finding>,
 ) {
     for stmt in ast {
@@ -233,6 +234,7 @@ pub(super) fn factories(
                     alias,
                     constants: integers,
                     allow_checked: true,
+                    portable,
                     ..Default::default()
                 };
                 programs.push((value, compiler.specialize(f)?));

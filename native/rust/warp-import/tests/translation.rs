@@ -1077,3 +1077,40 @@ def widths(offsets: wp.array(dtype=wp.int32), points: wp.array(dtype=wp.vec3d),
     let audit = warp_import::audit_modes(&file, src, None, None, Some("0"), Some("1")).unwrap();
     assert!(audit.findings.into_iter().next().unwrap().result.unwrap().checked);
 }
+
+#[test]
+fn portable_reduction_requires_matching_lane_and_tile_stores() {
+    let source = r#"import warp as wp
+@wp.kernel
+def reduce(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64), lanes: int):
+    thread = wp.tid()
+    group = thread // lanes
+    total = x[thread]
+    if lanes == 1:
+        y[group] = total
+    else:
+        wp.tile_store(y, wp.tile_sum(wp.tile(total)), offset=group)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("reductions.py");
+    let plan = |text: &str| {
+        fs::write(&path, text).unwrap();
+        let audit = warp_import::derivative::module_audit(&path, text, None, None).unwrap();
+        let t = audit.findings.into_iter().next().unwrap().result.unwrap();
+        warp_import::derivative::module_forward(t).unwrap().product.launch
+    };
+    let valid = plan(source);
+    assert!(valid.paired);
+    assert_eq!(valid.width, Some(2));
+    assert!(valid.scalar_tiles.is_empty());
+
+    for mismatch in [
+        source.replace("y[group] = total", "y[group] = -total"),
+        source.replace("y[group] = total", "y[thread] = total"),
+        source.replace("thread // lanes", "thread // 2"),
+    ] {
+        let guarded = plan(&mismatch);
+        assert!(!guarded.paired);
+        assert_eq!(guarded.scalar_tiles, [(2, 1)]);
+    }
+}

@@ -15,6 +15,8 @@ pub(super) struct Group {
 enum Schedule {
     Ballot(String),
     Reduction,
+    BlockReduction,
+    Paired,
     SingleWarp,
     Blocks,
 }
@@ -46,6 +48,17 @@ impl Group {
             None
         }
     }
+    pub fn paired(&self) -> bool {
+        matches!(self.schedule, Schedule::Paired)
+    }
+
+    pub fn schedule(&self) -> (bool, bool) {
+        (
+            matches!(self.schedule, Schedule::SingleWarp | Schedule::Blocks),
+            matches!(self.schedule, Schedule::SingleWarp | Schedule::Reduction),
+        )
+    }
+
     pub fn checks(&self, checks: &mut String) {
         if let Some(width) = &self.width {
             writeln!(
@@ -55,17 +68,18 @@ impl Group {
             .unwrap();
         }
         if let Some(width) = self.fixed {
-            let test = if matches!(self.schedule, Schedule::Blocks | Schedule::Ballot(_)) {
-                format!("n%{width}!=0")
-            } else {
+            let (collapse, single) = self.schedule();
+            let test = if single {
                 format!("n!={width}")
+            } else {
+                format!("n%{width}!=0")
             };
             writeln!(
                 checks,
                 r#"if {test} {{return Err("invalid collective dimensions".into());}}"#
             )
             .unwrap();
-            if matches!(self.schedule, Schedule::SingleWarp | Schedule::Blocks) {
+            if collapse {
                 writeln!(checks, "let n=n/{width};").unwrap();
             }
         }
@@ -92,6 +106,90 @@ fn binary(e: &Expr, op: ast::Operator) -> Option<(&Expr, &Expr)> {
     let Expr::BinOp(b) = e else { return None };
     (b.op == op).then_some((&b.left, &b.right))
 }
+// A terminal lanes == 1 store and its collective alternative must
+// target the same output, offset and value. An optional leader epilogue
+// may update other arrays after the reduction.
+pub(super) fn paired(f: &ast::StmtFunctionDef) -> Option<Group> {
+    let body = symbols::without_doc(&f.body);
+    let lane = adapters::tid(body.first()?)?;
+    let effects = flow::Effects::of(body);
+    if effects.exits || !effects.stable(lane) {
+        return None;
+    }
+    let (guard, tail) = match body {
+        [.., Stmt::If(g), last] if !g.orelse.is_empty() => (g, Some(last)),
+        [.., Stmt::If(g)] => (g, None),
+        _ => return None,
+    };
+    let Expr::Compare(test) = &*guard.test else {
+        return None;
+    };
+    let width = ident(&test.left)?;
+    if effects.modifies(width)
+        || test.ops != [ast::CmpOp::Eq]
+        || symbols::integer(test.comparators.first()?) != Some(1)
+    {
+        return None;
+    }
+    let [Stmt::Assign(direct)] = guard.body.as_slice() else {
+        return None;
+    };
+    let [Expr::Subscript(dest)] = direct.targets.as_slice() else {
+        return None;
+    };
+    let [stmt] = guard.orelse.as_slice() else {
+        return None;
+    };
+    let (call, offset) = store(stmt)?;
+    let output = ident(&dest.value)?;
+    let (_, value) = tiles::reduction(&call.args[1])?;
+    let key = ident(offset)?;
+    if ident(&call.args[0])? != output
+        || ident(&dest.slice)? != key
+        || ident(value)? != ident(&direct.value)?
+        || !effects.stable(key)
+        || adapters::references(body, output) != 2
+    {
+        return None;
+    }
+    let Stmt::Assign(block) = &body[1] else {
+        return None;
+    };
+    let [target] = block.targets.as_slice() else {
+        return None;
+    };
+    let (tid, divisor) = binary(&block.value, ast::Operator::FloorDiv)
+        .or_else(|| binary(&block.value, ast::Operator::Div))?;
+    if ident(target)? != key || ident(tid)? != lane || ident(divisor)? != width {
+        return None;
+    }
+    if let Some(stmt) = tail {
+        let Stmt::If(leader) = stmt else { return None };
+        let Expr::Compare(cond) = &*leader.test else {
+            return None;
+        };
+        if !leader.orelse.is_empty()
+            || cond.ops != [ast::CmpOp::Eq]
+            || ident(&cond.left)? != lane
+            || symbols::integer(cond.comparators.first()?) != Some(0)
+        {
+            return None;
+        }
+    }
+    let slot = f
+        .args
+        .args
+        .iter()
+        .position(|p| p.def.arg.as_str() == width)?;
+    Some(Group {
+        call: Some(call.range),
+        width_slot: Some(slot),
+        fixed: None,
+        width: Some(width.into()),
+        schedule: Schedule::Paired,
+    })
+}
+
 pub(super) fn reduction(f: &ast::StmtFunctionDef) -> Option<Group> {
     let body = symbols::without_doc(&f.body);
     let lane = adapters::tid(body.first()?)?;
@@ -163,6 +261,29 @@ pub(super) fn reduction(f: &ast::StmtFunctionDef) -> Option<Group> {
                     width: Some(width.into()),
                     schedule: Schedule::Reduction,
                 });
+            }
+            // A fixed-width reduction can also address one output per
+            // block through a stable local bound to tid / width.
+            if let Some(key) = ident(offset).filter(|k| effects.stable(k)) {
+                for stmt in &body[1..] {
+                    let Stmt::Assign(a) = stmt else { continue };
+                    if !matches!(a.targets.as_slice(),[target] if ident(target)==Some(key)) {
+                        continue;
+                    }
+                    let (worker, divisor) = binary(&a.value, ast::Operator::Div)
+                        .or_else(|| binary(&a.value, ast::Operator::FloorDiv))?;
+                    let width = usize::try_from(symbols::integer(divisor)?).ok()?;
+                    if ident(worker) != Some(lane) || !(1..=1024).contains(&width) {
+                        return None;
+                    }
+                    return Some(Group {
+                        call: Some(call.range),
+                        width_slot: None,
+                        fixed: Some(width),
+                        width: None,
+                        schedule: Schedule::BlockReduction,
+                    });
+                }
             }
             let [.., Stmt::For(y), _] = body else {
                 return None;

@@ -12,9 +12,28 @@ pub(crate) struct Primal {
     pub registers: u32,
     pub literals: Vec<f64>,
     pub layouts: Vec<Layout>,
+    pub launch: Launch,
+}
+
+/// Extra bindings and launch checks shared by portable forward programs.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub host_flag: bool,
+    pub snapshots: Vec<usize>,
+    pub atomic_bits: Vec<usize>,
+    pub collapse: bool,
+    pub paired: bool,
+    pub single_group: bool,
+    pub ballot: Option<usize>,
+    pub append: Option<usize>,
+    pub fixed: Option<usize>,
+    pub width: Option<usize>,
+    pub scalar_tiles: Vec<(usize, i32)>,
+    pub restricted: bool,
 }
 
 pub struct Product {
+    pub launch: Launch,
     pub arguments: Vec<Argument>,
     pub rank: usize,
     pub code: Vec<u32>,
@@ -86,8 +105,6 @@ pub fn module_audit(
     for row in &mut audit.findings {
         if counts[&row.name] != 1 {
             row.result = Err(format!("ambiguous kernel name {}", row.name));
-        } else if row.name.contains('.') || row.kind != "kernel" {
-            row.result = Err("portable execution requires a module-level @wp.kernel".into());
         }
     }
     Ok(audit)
@@ -95,6 +112,8 @@ pub fn module_audit(
 
 pub struct Forward {
     pub product: Product,
+    pub transfer: Option<(usize, Option<usize>, String)>,
+    pub parameters: Vec<String>,
     pub arity: usize,
     pub stamp: String,
     pub float32: Option<(usize, Product)>,
@@ -115,6 +134,8 @@ pub fn module_forward(mut t: Translation) -> Result<Forward> {
         _ => return Err("unsupported generic argument selection".into()),
     };
     Ok(Forward {
+        parameters: std::mem::take(&mut t.parameters),
+        transfer: t.transfer.take(),
         product: portable_product(t, arity)?,
         arity,
         stamp,
@@ -128,7 +149,12 @@ fn portable_product(mut t: Translation, arity: usize) -> Result<Product> {
         .primal
         .take()
         .ok_or("unsupported portable kernel layout")?;
-    if p.layouts.len() != t.arguments.len() + t.rank.saturating_sub(1) {
+    if p.layouts.len()
+        != t.arguments.len()
+            + t.rank.saturating_sub(1)
+            + usize::from(p.launch.host_flag)
+            + p.launch.snapshots.len()
+    {
         return Err("unsupported portable arguments".into());
     }
     fixed(t, p, arity, None)
@@ -138,7 +164,7 @@ fn fixed(t: Translation, p: Primal, arity: usize, active: Option<&[bool]>) -> Re
     if arity != t.arity
         || active.is_some_and(|mask| mask.len() != arity)
         || t.generic.is_some()
-        || t.arguments.iter().any(|a| a.component.is_some())
+        || (active.is_some() && t.arguments.iter().any(|a| a.component.is_some()))
     {
         return Err("expected a fixed typed kernel signature".into());
     }
@@ -155,15 +181,10 @@ fn fixed(t: Translation, p: Primal, arity: usize, active: Option<&[bool]>) -> Re
             .collect::<Vec<_>>();
         return build(p, t.arguments, t.rank, &fields);
     }
-    if p.layouts
-        .iter()
-        .any(|slot| slot.access == Access::AtomicBits)
-    {
-        return Err("unsupported generated atomic layout".into());
-    }
     let (code, registers) =
         execution_ir::allocate(&p.code, p.registers, p.literals.len(), &p.layouts)?;
     Ok(Product {
+        launch: p.launch,
         arguments: t.arguments,
         rank: t.rank,
         code,
@@ -615,6 +636,7 @@ fn build(
     out.op(END, 0, 0, 0);
     let (code, registers) = execution_ir::allocate(&out.0, term + 1, p.literals.len(), &p.layouts)?;
     Ok(Product {
+        launch: Launch::default(),
         arguments,
         rank,
         code,

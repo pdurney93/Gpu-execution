@@ -7,6 +7,7 @@ use gpu_execution::checked::{Binding, Program};
 use warp_import::derivative::{self, Extra};
 
 pub(super) struct Plan {
+    pub(super) launch: derivative::Launch,
     pub(super) program: Program<'static>,
     pub(super) arguments: Vec<warp_import::Argument>,
     pub(super) rank: usize,
@@ -18,6 +19,7 @@ pub(super) struct Plan {
 impl From<derivative::Product> for Plan {
     fn from(p: derivative::Product) -> Self {
         Self {
+            launch: p.launch,
             program: Program::owned(p.registers, p.code, p.literals),
             arguments: p.arguments,
             rank: p.rank,

@@ -932,6 +932,9 @@ fn lower<'a>(
     b.rank = rank;
     if rank == 1 && selection.is_none() && b.group.is_none() {
         b.group = groups::reduction(f);
+        if compiler.portable && b.group.is_none() {
+            b.group = groups::paired(f);
+        }
     }
     b.alias = compiler.alias;
     let mut scope = Frame::new(compiler.module(), compiler.constants.clone(), &f.body);
@@ -1020,9 +1023,56 @@ fn lower<'a>(
         requires_empty: None,
         float32: None,
         dtype_variants: Vec::new(),
-        primal: if compiler.differentiated && b.snapshots.is_empty() && selection.is_none() && !b.host_flag && b.group.is_none() {
+        primal: if compiler.portable
+            || (compiler.differentiated
+                && b.snapshots.is_empty()
+                && selection.is_none()
+                && !b.host_flag
+                && b.group.is_none())
+        {
+            let slot = |name: &str| {
+                args.iter()
+                    .position(|a| a.name == name)
+                    .ok_or("missing checked binding")
+            };
+            let (collapse, single_group) = b
+                .group
+                .as_ref()
+                .map_or((false, false), groups::Group::schedule);
+            let launch = derivative::Launch {
+                host_flag: b.host_flag,
+                restricted: b.restricted_pointers,
+                snapshots: b.snapshots.keys().map(|&k| k as usize).collect(),
+                atomic_bits: b
+                    .storage
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, l)| (l.access == Access::AtomicBits).then_some(i))
+                    .collect(),
+                collapse,
+                single_group,
+                paired: b.group.as_ref().is_some_and(groups::Group::paired),
+                fixed: b.group.as_ref().and_then(|g| g.fixed),
+                width: b.group.as_ref().and_then(|g| g.width_slot),
+                ballot: b
+                    .group
+                    .as_ref()
+                    .and_then(groups::Group::destination)
+                    .map(|(name, _)| slot(name))
+                    .transpose()?,
+                append: selection.map(|plan| slot(&plan.records)).transpose()?,
+                scalar_tiles: b
+                    .scalar_tiles
+                    .iter()
+                    .map(|(k, v)| Ok((args[slot(k)?].position, *v)))
+                    .collect::<Result<_>>()?,
+            };
             Some(derivative::Primal {
-                code: std::mem::take(&mut b.instructions), registers: b.next, literals: std::mem::take(&mut b.constants), layouts: std::mem::take(&mut b.storage),
+                launch,
+                code: std::mem::take(&mut b.instructions),
+                registers: b.next,
+                literals: std::mem::take(&mut b.constants),
+                layouts: std::mem::take(&mut b.storage),
             })
         } else {
             None

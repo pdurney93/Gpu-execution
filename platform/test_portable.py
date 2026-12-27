@@ -41,9 +41,131 @@ def logarithms(x: wp.array(dtype=wp.float32), y: wp.array(dtype=wp.float32)):
     y[i] = wp.log(x[i]) + wp.log2(x[i]) + wp.acos(x[i])
 
 
+@wp.kernel
+def block_sums(values: wp.array(dtype=wp.float64), result: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    block = i // 32
+    wp.tile_store(result, wp.tile_sum(wp.tile(values[i])), offset=block)
+
+
+@wp.kernel
+def partials(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64), lanes: int):
+    i = wp.tid()
+    group = i // lanes
+    value = x[i]
+    if lanes == 1:
+        out[group] = value
+    else:
+        wp.tile_store(out, wp.tile_sum(wp.tile(value)), offset=group)
+
+
+@wp.kernel
+def select_even(indices: wp.array(dtype=wp.int32), doubled: wp.array(dtype=wp.int32)):
+    i = wp.tid()
+    doubled[i] = 2 * i
+    if i % 2 == 0:
+        slot = wp.atomic_add(indices, 0, 1)
+        indices[slot + 1] = i
+
+
+@wp.kernel
+def mark_bits(bits: wp.array(dtype=wp.uint32)):
+    i = wp.tid()
+    wp.atomic_or(bits, i // 32, wp.uint32(1) << wp.uint32(i % 32))
+
+
+@wp.kernel
+def finite_shift(x: wp.array(dtype=Any), out: wp.array(dtype=Any), offset: wp.vec2d):
+    i = wp.tid()
+    v = wp.float64(x[i])
+    if wp.isinf(v):
+        v = offset[0]
+    out[i] = v + offset[1]
+
+
+def make_step(delta):
+    @wp.kernel
+    def step(values: wp.array(dtype=wp.int32)):
+        i = wp.tid()
+        values[i] = values[i] + wp.static(delta)
+    return step
+
+
+step_two = make_step(2)
+step_five = make_step(5)
+
+
+@wp.struct
+class State:
+    field: wp.array(dtype=wp.float64)
+
+
+@wp.kernel
+def save_state(state: State, handle: wp.array(dtype=State)):
+    i = wp.tid()
+    if i == 0:
+        handle[0] = state
+
+
+@wp.kernel
+def read_state(handle: wp.array(dtype=State), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    state = handle[0]
+    out[i] = state.field[i]
+
+
+def check_layouts(device):
+    values = np.arange(64, dtype=np.float64)
+    x = wp.array(values.copy(), device=device)
+    sums = wp.zeros(2, dtype=wp.float64, device=device)
+    wp.launch(block_sums, 64, inputs=[x, sums], block_dim=32, device=device)
+    np.testing.assert_array_equal(sums.numpy(), values.reshape(2, 32).sum(axis=1))
+    with np.testing.assert_raises(ValueError):
+        wp.launch(block_sums, 63, inputs=[x, sums], device=device)
+
+    for lanes in (1, 32):
+        result = wp.zeros(64 // lanes, dtype=wp.float64, device=device)
+        wp.launch(partials, 64, inputs=[x, result, lanes], block_dim=32, device=device)
+        np.testing.assert_array_equal(result.numpy(), values.reshape(-1, lanes).sum(axis=1))
+    with np.testing.assert_raises(ValueError):
+        wp.launch(partials, 64, inputs=[x, sums, 32], block_dim=16, device=device)
+
+    doubled = wp.zeros(8, dtype=wp.int32, device=device)
+    small = wp.zeros(2, dtype=wp.int32, device=device)
+    with np.testing.assert_raises(ValueError):
+        wp.launch(select_even, 8, inputs=[small, doubled], device=device)
+    np.testing.assert_array_equal(doubled.numpy(), np.zeros(8))
+    indices = wp.zeros(5, dtype=wp.int32, device=device)
+    wp.launch(select_even, 8, inputs=[indices, doubled], device=device)
+    np.testing.assert_array_equal(indices.numpy(), [4, 0, 2, 4, 6])
+    for kernel in (step_two, step_five):
+        wp.launch(kernel, 8, inputs=[doubled], device=device)
+    np.testing.assert_array_equal(doubled.numpy(), 2 * np.arange(8) + 7)
+
+    bits = wp.zeros(2, dtype=wp.uint32, device=device)
+    wp.launch(mark_bits, 35, inputs=[bits], device=device)
+    np.testing.assert_array_equal(bits.numpy(), [0xffffffff, 7])
+    for dtype in (np.float32, np.float64):
+        inp = wp.array(np.array([2, np.inf, -np.inf, np.nan], dtype=dtype), device=device)
+        out = wp.zeros(4, dtype=wp.float64, device=device)
+        wp.launch(finite_shift, 4, inputs=[inp, out, [7., 3.]], device=device)
+        np.testing.assert_array_equal(out.numpy(), [5., 10., 10., np.nan])
+
+    state = State()
+    state.field = x
+    handle = wp.empty(1, dtype=State, device=device)
+    output = wp.zeros_like(x)
+    with wp.ScopedCapture(device=device) as capture:
+        wp.launch(save_state, 1, inputs=[state, handle], device=device)
+        wp.launch(read_state, 64, inputs=[handle, output], device=device)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(output.numpy(), values)
+
+
 def main():
     wp.init()
     device = wp.get_device(os.getenv("GPU_EXECUTION_DEVICE", "cpu"))
+    check_layouts(device)
     n = 513
     values = np.arange(n, dtype=np.float64)
     for dtype in (np.float32, np.float64, np.float32):

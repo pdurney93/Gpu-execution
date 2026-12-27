@@ -1270,15 +1270,27 @@ impl Builder {
             ("exp", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
                 Ok(self.unary(Code::EXP, *x, x.shape.ty))
             }
-            ("isfinite" | "isnan", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
-                let (test, combine) = if op == "isfinite" {
-                    (Code::FINITE, Code::I_AND)
-                } else {
-                    (Code::IS_NAN, Code::I_OR)
+            ("isfinite" | "isnan" | "isinf", [x]) if matches!(x.shape.ty, "f32" | "f64") => {
+                let classify = |this: &mut Self, lane| -> Result<Number> {
+                    Ok(match op {
+                        "isfinite" => this.unary(Code::FINITE, lane, "bool"),
+                        "isnan" => this.unary(Code::IS_NAN, lane, "bool"),
+                        _ => {
+                            let finite = this.unary(Code::FINITE, lane, "bool");
+                            let nan = this.unary(Code::IS_NAN, lane, "bool");
+                            let other = this.calc(Code::I_OR, finite, nan)?;
+                            this.unary(Code::NOT, other, "bool")
+                        }
+                    })
                 };
-                let mut result = self.unary(test, x.component(0), "bool");
+                let combine = if op == "isfinite" {
+                    Code::I_AND
+                } else {
+                    Code::I_OR
+                };
+                let mut result = classify(self, x.component(0))?;
                 for i in 1..x.shape.len() {
-                    let flag = self.unary(test, x.component(i), "bool");
+                    let flag = classify(self, x.component(i))?;
                     result = self.calc(combine, result, flag)?;
                 }
                 Ok(result)

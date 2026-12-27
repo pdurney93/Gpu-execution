@@ -12,9 +12,9 @@ can lower directly to structured Vulkan shaders at 256 workers or more.
 Set ``GPU_EXECUTION_STRUCTURED_SHADER=0`` to compare the interpreter.
 
 The ahead-of-time path (AOT) generates Rust for the selected project and
-builds a cached extension. Use it for full applications, overloaded records,
-kernel factories and supported explicit adjoints. Both paths keep array
-storage, validation, scheduling and execution in Rust.
+builds a cached extension. Use it for supported explicit adjoints. Both
+paths handle typed record overloads and statically bounded kernel factories.
+Array storage, validation, scheduling and execution stay in Rust.
 
 .. list-table:: Static translation of the validation snapshots
    :header-rows: 1
@@ -26,18 +26,19 @@ storage, validation, scheduling and execution in Rust.
    * - DarcyWarp
      - 463
      - 463
-     - 434
+     - 463
    * - FloodWarp
      - 529
      - 529
-     - 499
+     - 529
    * - RichardsWarp
      - 365
      - 365
-     - 361
+     - 365
 
 These are package-level definitions, including shared transport code in
-each repository. Counts exclude upstream tests. Translation does not verify
+each repository. Counts exclude upstream tests. The FloodWarp plan also
+checks 19 record overloads. Translation does not verify
 runtime parameters or physical GPU execution. The table uses checked mode,
 FP64 and no ordered translation. Recompute coverage after a model update.
 

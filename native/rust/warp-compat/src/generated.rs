@@ -23,6 +23,10 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
 type Specialization = (usize, Option<Vec<bool>>);
 
 pub(super) struct Declaration {
+    pub(super) rank: Option<usize>,
+    pub(super) parameters: Vec<String>,
+    pub(super) transfer: Option<(usize, Option<usize>, String)>,
+    pub(super) overloads: HashMap<usize, Arc<Declaration>>,
     source: Option<String>,
     float32: Option<(usize, Arc<adjoint::Plan>)>,
     pub(super) stamp: String,
@@ -42,17 +46,17 @@ struct Source {
 #[cfg(feature = "portable")]
 struct Module {
     input: Source,
-    dependencies: Vec<warp_import::Dependency>,
-    resolution: warp_import::Resolution,
-    plans: HashMap<String, Result<Arc<Declaration>, String>>,
+    linked: LinkedModule,
+    plans: Vec<Result<Arc<Declaration>, String>>,
 }
 
 #[cfg(feature = "portable")]
 impl Module {
     fn current(&self, input: &Source) -> bool {
         self.input == *input
-            && self.resolution.current(input.roots.as_deref())
+            && self.linked.resolution.current(input.roots.as_deref())
             && self
+                .linked
                 .dependencies
                 .iter()
                 .all(|dep| std::fs::read_to_string(&dep.path).is_ok_and(|s| s == dep.source))
@@ -65,37 +69,52 @@ impl Module {
             input.precision.as_deref(),
             input.roots.as_deref(),
         )?;
-        let plans = audit
-            .findings
-            .into_iter()
-            .map(|f| {
-                let result = f.result.and_then(derivative::module_forward).map(
-                    |derivative::Forward {
-                         product,
-                         arity,
-                         stamp,
-                         float32,
-                     }| {
-                        Arc::new(Declaration {
-                            stamp,
-                            source: None,
-                            float32: float32.map(|(slot, product)| {
-                                (slot, Arc::new(adjoint::Plan::from(product)))
-                            }),
-                            plans: Mutex::new(HashMap::from([(
-                                (arity, None),
-                                Arc::new(adjoint::Plan::from(product)),
-                            )])),
-                        })
-                    },
-                );
-                (f.name, result)
-            })
-            .collect();
+        let mut plans = Vec::new();
+        let linked = LinkedModule::link(
+            audit,
+            true,
+            |_| true,
+            |translation| {
+                let id = plans.len();
+                plans.push(derivative::module_forward(translation).map(|f| {
+                    Arc::new(Declaration {
+                        rank: Some(f.product.rank),
+                        parameters: f.parameters,
+                        transfer: f.transfer,
+                        overloads: HashMap::new(),
+                        stamp: f.stamp,
+                        source: None,
+                        float32: f
+                            .float32
+                            .map(|(slot, product)| (slot, Arc::new(adjoint::Plan::from(product)))),
+                        plans: Mutex::new(HashMap::from([(
+                            (f.arity, None),
+                            Arc::new(adjoint::Plan::from(f.product)),
+                        )])),
+                    })
+                }));
+                Some(id)
+            },
+        );
+        for (key, choices) in &linked.bindings.choices {
+            let Some(Ok(base)) = linked.bindings.registry.get(key) else {
+                continue;
+            };
+            for choice in choices {
+                let Ok(id) = choice.compiled else { continue };
+                if let Ok(alternative) = plans[id].clone() {
+                    if let Ok(primary) = &mut plans[*base] {
+                        Arc::get_mut(primary)
+                            .ok_or("shared base plan")?
+                            .overloads
+                            .insert(id, alternative);
+                    }
+                }
+            }
+        }
         Ok(Self {
             input,
-            dependencies: audit.dependencies,
-            resolution: audit.resolution,
+            linked,
             plans,
         })
     }
@@ -103,7 +122,11 @@ impl Module {
 
 impl Declaration {
     #[cfg(feature = "portable")]
-    pub(super) fn module(function: &Bound<'_, PyAny>, key: &str) -> Result<Arc<Self>, String> {
+    pub(super) fn module(
+        function: &Bound<'_, PyAny>,
+        key: &str,
+        choices: &mut Vec<RecordChoice>,
+    ) -> Result<Arc<Self>, String> {
         if let Ok(selected) = std::env::var("WARP_ONLY_KERNELS") {
             if !selected.split(',').any(|s| s.trim() == key) {
                 return Err("kernel not selected for this run".into());
@@ -151,10 +174,9 @@ impl Declaration {
         if !last.as_ref().is_some_and(|m| m.current(&input)) {
             *last = Some(Module::compile(input)?);
         }
-        last.as_ref()
-            .and_then(|m| m.plans.get(key))
-            .cloned()
-            .unwrap_or_else(|| Err("missing module-level kernel".into()))
+        let module = last.as_ref().ok_or("missing portable module")?;
+        let id = linked_entry(&module.linked, function, key, choices)?;
+        module.plans[id].clone()
     }
 
     fn plan(
@@ -206,6 +228,10 @@ pub(super) fn declare(
     Ok(Kernel {
         key,
         generated: Some(Arc::new(Declaration {
+            rank: None,
+            parameters: vec![],
+            transfer: None,
+            overloads: HashMap::new(),
             stamp: warp_import::translation_id(&source),
             source: Some(source),
             float32: None,
@@ -233,8 +259,10 @@ pub(super) struct Command {
     plan: adjoint::Product,
     flat: Vec<Py<PyAny>>,
     reverse: bool,
+    block: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn launch<'py>(
     declaration: &Declaration,
     kernel: &Kernel,
@@ -243,6 +271,7 @@ pub(super) fn launch<'py>(
     gradients: Option<&[Bound<'py, PyAny>]>,
     device: Option<&Bound<'py, PyAny>>,
     record: bool,
+    block: Option<usize>,
 ) -> PyResult<Option<Py<PyAny>>> {
     let key = &kernel.key;
     if gradients.is_some() || record {
@@ -252,6 +281,16 @@ pub(super) fn launch<'py>(
         .first()
         .ok_or_else(|| value_error("expected generated arguments"))?
         .py();
+    binding::check_record(&kernel.record, args)?;
+    for c in &kernel.constraints {
+        let v = args
+            .get(c.position)
+            .ok_or_else(|| value_error("missing array parameter"))?
+            .extract::<PyRef<'_, Array>>()?;
+        if v.dtype_name != c.dtype || v.dims.len() != c.ndim {
+            return Err(value_error("array overload mismatch"));
+        }
+    }
     let active = gradients.map(|v| v.iter().map(|g| !g.is_none()).collect::<Vec<_>>());
     let mut plan = declaration.plan(key, args.len(), active)?;
     if let Some((slot, single)) = &declaration.float32 {
@@ -282,6 +321,14 @@ pub(super) fn launch<'py>(
                 }
             }
         }
+        if let Some((i, n)) = field.component {
+            if obj.len()? != n
+                || (obj.hasattr("shape")? && obj.getattr("shape")?.extract::<Vec<usize>>()? != [n])
+            {
+                return Err(value_error(format!("expected {n} vector components")));
+            }
+            obj = binding::scalar(field.ty, &obj.get_item(i)?)?;
+        }
         if field.array {
             if obj.is_none() {
                 // An omitted optional array has no addressable elements.
@@ -293,6 +340,9 @@ pub(super) fn launch<'py>(
                     "u8" => "uint8",
                     "u16" => "uint16",
                     "u32" => "uint32",
+                    "i16" => "int16",
+                    "u64" => "uint64",
+                    "i64" => "int64",
                     _ => return Err(unsupported("generated array type")),
                 };
                 let device = target.get_or_insert_with(context::default_device);
@@ -310,6 +360,9 @@ pub(super) fn launch<'py>(
                 "uint16" => "u16",
                 "uint8" => "u8",
                 "uint32" => "u32",
+                "int16" => "i16",
+                "uint64" => "u64",
+                "int64" => "i64",
                 _ => return Err(unsupported("generated array type")),
             };
             if ty != field.ty
@@ -353,6 +406,7 @@ pub(super) fn launch<'py>(
         },
         flat,
         reverse: gradients.is_some(),
+        block,
     };
     if record {
         Ok(Some(Py::new(py, cmd)?.into_any()))
@@ -425,6 +479,31 @@ impl Command {
         Ok(())
     }
 }
+// Keep the checked input, update and transactional storage types identical.
+macro_rules! storage_ops {
+    ($($kind:ident),+) => {
+        macro_rules! checked_buffer {
+            ($storage:expr) => {match $storage {
+                $(Storage::$kind(b) => b,)+
+                _ => return Err(unsupported("generated array dtype")),
+            }};
+        }
+        fn scratch(src: &Storage) -> PyResult<Storage> {
+            match src {
+                $(Storage::$kind(b) => b.scratch_copy().map(Storage::$kind).map_err(value_error),)+
+                _ => Err(unsupported("generated scratch dtype")),
+            }
+        }
+        fn publish(dst:&mut Storage,src:&Storage)->PyResult<()> {
+            match (dst,src) {
+                $((Storage::$kind(d), Storage::$kind(s)) => d.copy_from(s,0,0,s.len()).map_err(value_error),)+
+                _ => Err(value_error("inconsistent staged output")),
+            }
+        }
+    };
+}
+storage_ops!(F32, F64, I32, I64, U64, U32, U16, U8, I16);
+
 impl Command {
     pub(super) fn fuse(&self, py: Python<'_>, next: &Command) -> PyResult<Option<Self>> {
         let eligible = |c: &Command| {
@@ -433,6 +512,7 @@ impl Command {
                 && c.dims.len() == 1
                 && p.arguments.len() == 2
                 && p.atomic_i32.is_empty()
+                && p.launch == derivative::Launch::default()
                 && p.arguments.iter().enumerate().all(|(i, a)| {
                     a.ty == "f64"
                         && a.array
@@ -483,6 +563,7 @@ impl Command {
             dims: self.dims.clone(),
             target: self.target.clone(),
             reverse: false,
+            block: None,
             flat: vec![
                 self.flat[0].clone_ref(py),
                 self.flat[1].clone_ref(py),
@@ -494,6 +575,7 @@ impl Command {
                     arguments,
                     rank: 1,
                     atomic_i32: vec![],
+                    launch: Default::default(),
                     extra: vec![],
                     consume: vec![],
                 }),
@@ -501,6 +583,52 @@ impl Command {
                 gradients: vec![None, None, None],
             },
         }))
+    }
+
+    fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {
+        let plan = &self.plan.plan;
+        let launch = &plan.launch;
+        let logical = gpu_execution::launch_size(&self.dims).map_err(value_error)?;
+        let scalar = |position| {
+            let i = plan
+                .arguments
+                .iter()
+                .position(|a| a.position == position && !a.array && a.field.is_none())
+                .ok_or_else(|| value_error("missing tile width"))?;
+            binding::scalar("i32", &flat[i])?.extract::<i32>()
+        };
+        if self.block == Some(0) {
+            return Err(value_error("invalid block size"));
+        }
+        for &(slot, minimum) in &launch.scalar_tiles {
+            if !(minimum..=1).contains(&scalar(slot)?) {
+                return Err(value_error("invalid scalar tile width"));
+            }
+        }
+        if let Some(slot) = launch.width {
+            let width = scalar(slot)?;
+            if width <= 0
+                || (launch.paired && !logical.is_multiple_of(width as usize))
+                || (!(launch.paired && width == 1)
+                    && self.block.is_some_and(|b| b != width as usize))
+            {
+                return Err(value_error("invalid logical tile width"));
+            }
+        }
+        let mut n = logical;
+        if let Some(width) = launch.fixed {
+            if !logical.is_multiple_of(width)
+                || (launch.single_group && logical != width)
+                || self.block.is_some_and(|b| b != width)
+            {
+                return Err(value_error("invalid fixed tile dimensions"));
+            }
+            if launch.collapse {
+                n /= width;
+            }
+        }
+
+        Ok(n)
     }
 
     fn run(&self, py: Python<'_>, device: &Device) -> PyResult<()> {
@@ -512,91 +640,56 @@ impl Command {
         if self.reverse {
             return self.plan.execute(device, &self.dims, &flat);
         }
+        let n = self.workers(&flat)?;
         let plan = &self.plan.plan;
-        let n = gpu_execution::launch_size(&self.dims).map_err(value_error)?;
+        let launch = &plan.launch;
         let mut arrays: Vec<Option<PyRef<'_, Array>>> = Vec::new();
+        let mut aliases = Vec::new();
+        let mut owner: Vec<usize> = (0..flat.len()).collect();
         for (i, (field, v)) in plan.arguments.iter().zip(&flat).enumerate() {
             if !field.array {
                 arrays.push(None);
                 continue;
             }
             let a = v.extract::<PyRef<'_, Array>>()?;
-            for (prior, other) in plan.arguments[..i].iter().zip(&arrays) {
-                if let Some(b) = other {
-                    if (field.writable || prior.writable) && utils::conflicts(py, &a, b)? {
-                        return Err(unsupported("overlapping generated kernel outputs"));
-                    }
+            for (j, (prior, other)) in plan.arguments[..i].iter().zip(&arrays).enumerate() {
+                let Some(b) = other else { continue };
+                if !(field.writable || prior.writable) || !utils::conflicts(py, &a, b)? {
+                    continue;
+                }
+                if !Rc::ptr_eq(&a.storage, &b.storage)
+                    || a.dims != b.dims
+                    || a.dtype_name != b.dtype_name
+                    || launch.restricted
+                    || launch.append.is_some()
+                    || [i, j].iter().any(|slot| {
+                        plan.atomic_i32.contains(slot)
+                            || launch.atomic_bits.contains(slot)
+                            || launch.snapshots.contains(slot)
+                    })
+                {
+                    return Err(unsupported("overlapping generated kernel outputs"));
+                }
+                // A checked alias points to one mutable owner. The journal
+                // enforces cross-lane ownership on its physical storage.
+                if prior.writable {
+                    owner[i] = owner[j];
+                    break;
+                }
+                if field.writable {
+                    owner[j] = i;
                 }
             }
             a.prepare(py)?;
             arrays.push(Some(a));
         }
-        {
-            let mut updates = vec![];
-            let mut inputs = vec![];
-            for (field, a) in plan.arguments.iter().zip(&arrays) {
-                updates.push(if field.writable {
-                    a.as_ref().map(|x| x.data_mut()).transpose()?
-                } else {
-                    None
-                });
-                inputs.push(if field.writable {
-                    None
-                } else {
-                    a.as_ref().map(|x| x.data()).transpose()?
-                });
+        // Read-only arguments may precede multiple names for their writer.
+        for i in 0..owner.len() {
+            if owner[i] != i {
+                aliases.push((i, owner[owner[i]]));
             }
-            let mut bindings = Vec::new();
-            for (i, ((arg, update), input)) in plan
-                .arguments
-                .iter()
-                .zip(&mut updates)
-                .zip(&inputs)
-                .enumerate()
-            {
-                let (rank, width) = (arg.rank as u32, arg.width as u32);
-                if let Some(storage) = update.as_deref_mut() {
-                    if plan.atomic_i32.contains(&i) {
-                        let Storage::I32(b) = storage else {
-                            return Err(value_error("expected an int32 counter"));
-                        };
-                        bindings.push(Binding::Atomic(b, rank));
-                        continue;
-                    }
-                    let array: &mut dyn gpu_execution::checked::Array = match storage {
-                        Storage::F64(b) => b,
-                        Storage::F32(b) => b,
-                        Storage::I32(b) => b,
-                        Storage::U8(b) => b,
-                        Storage::U16(b) => b,
-                        Storage::U32(b) => b,
-                        _ => return Err(unsupported("generated output dtype")),
-                    };
-                    bindings.push(Binding::Update(array, rank, width));
-                } else if let Some(storage) = input.as_deref() {
-                    let array: &dyn gpu_execution::checked::Array = match storage {
-                        Storage::F64(b) => b,
-                        Storage::F32(b) => b,
-                        Storage::I32(b) => b,
-                        Storage::U8(b) => b,
-                        Storage::U16(b) => b,
-                        Storage::U32(b) => b,
-                        _ => return Err(unsupported("generated input dtype")),
-                    };
-                    bindings.push(Binding::Input(array, rank, width));
-                } else {
-                    bindings.push(Binding::Scalar(
-                        binding::scalar(arg.ty, &flat[i])?.extract()?,
-                    ));
-                }
-            }
-            for &extent in self.dims.iter().skip(1) {
-                bindings.push(Binding::Scalar(extent as f64));
-            }
-            plan.program
-                .execute(device, n, &mut bindings)
-                .map_err(value_error)?;
         }
+        self.execute(device, n, &flat, &arrays, &aliases, &owner)?;
         for (arg, a) in plan.arguments.iter().zip(&arrays) {
             if arg.writable {
                 if let Some(a) = a {
@@ -604,6 +697,157 @@ impl Command {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn execute(
+        &self,
+        device: &Device,
+        n: usize,
+        flat: &[Bound<'_, PyAny>],
+        arrays: &[Option<PyRef<'_, Array>>],
+        aliases: &[(usize, usize)],
+        owner: &[usize],
+    ) -> PyResult<()> {
+        let plan = &self.plan.plan;
+        let launch = &plan.launch;
+        let snapshots = launch
+            .snapshots
+            .iter()
+            .map(|&slot| {
+                let array = arrays[slot]
+                    .as_ref()
+                    .ok_or_else(|| value_error("missing snapshot"))?;
+                scratch(&*array.data()?)
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let mut updates = vec![];
+        let mut inputs = vec![];
+        let mut staged = Vec::new();
+        for (i, (field, a)) in plan.arguments.iter().zip(arrays).enumerate() {
+            let mut update = if field.writable && owner[i] == i {
+                a.as_ref().map(|x| x.data_mut()).transpose()?
+            } else {
+                None
+            };
+            let pending = if let Some(storage) = update.as_deref_mut() {
+                if launch.append == Some(i) {
+                    Some(Storage::I32(device.scratch(n, 0i32).map_err(value_error)?))
+                } else if launch.append.is_some() {
+                    Some(scratch(storage)?)
+                } else if launch.ballot == Some(i) {
+                    let blocks = n / launch
+                        .fixed
+                        .ok_or_else(|| value_error("missing ballot width"))?;
+                    let Storage::I32(dst) = storage else {
+                        return Err(value_error("expected ballot output"));
+                    };
+                    dst.check(device, blocks, false, "ballot output")
+                        .map_err(value_error)?;
+                    Some(Storage::I32(
+                        device.scratch(blocks, 0i32).map_err(value_error)?,
+                    ))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            staged.push(pending);
+            updates.push(update);
+            inputs.push(if field.writable || owner[i] != i {
+                None
+            } else {
+                a.as_ref().map(|x| x.data()).transpose()?
+            });
+        }
+        let mut bindings = Vec::new();
+        for (i, (((arg, update), input), stage)) in plan
+            .arguments
+            .iter()
+            .zip(&mut updates)
+            .zip(&inputs)
+            .zip(&mut staged)
+            .enumerate()
+        {
+            let (rank, width) = (arg.rank as u32, arg.width as u32);
+            let binding = if owner[i] != i {
+                if arg.writable {
+                    Binding::SharedUpdate(rank, width)
+                } else {
+                    Binding::Alias(rank, width)
+                }
+            } else if let Some(storage) = stage.as_mut().or(update.as_deref_mut()) {
+                if plan.atomic_i32.contains(&i) {
+                    let Storage::I32(b) = storage else {
+                        return Err(value_error("expected an int32 counter"));
+                    };
+                    Binding::Atomic(b, rank)
+                } else if launch.atomic_bits.contains(&i) {
+                    let Storage::U32(b) = storage else {
+                        return Err(value_error("expected a uint32 atomic array"));
+                    };
+                    Binding::AtomicBits(b, rank)
+                } else {
+                    Binding::Update(checked_buffer!(storage), rank, width)
+                }
+            } else if let Some(storage) = input.as_deref() {
+                Binding::Input(checked_buffer!(storage), rank, width)
+            } else {
+                Binding::Scalar(binding::scalar(arg.ty, &flat[i])?.extract()?)
+            };
+            bindings.push(binding);
+        }
+        for &extent in self.dims.iter().skip(1) {
+            bindings.push(Binding::Scalar(extent as f64));
+        }
+        if launch.host_flag {
+            bindings.push(Binding::Scalar(
+                if device.target() == gpu_execution::Target::Cpu {
+                    1.
+                } else {
+                    0.
+                },
+            ));
+        }
+        for (&slot, snapshot) in launch.snapshots.iter().zip(&snapshots) {
+            bindings.push(Binding::Input(
+                checked_buffer!(snapshot),
+                plan.arguments[slot].rank as u32,
+                1,
+            ));
+        }
+        plan.program
+            .execute_with_aliases(device, n, &mut bindings, aliases)
+            .map_err(value_error)?;
+        drop(bindings);
+        // The scan verifies capacity before any writes are published.
+        if let Some(slot) = launch.append {
+            let (Some(Storage::I32(flags)), Some(Storage::I32(out))) =
+                (staged[slot].take(), updates[slot].as_deref_mut())
+            else {
+                return Err(value_error("invalid index compaction buffers"));
+            };
+            if out.is_empty() {
+                flags.compact_indices(out, 0).map_err(value_error)?;
+            } else {
+                let count = out.read_count().map_err(value_error)?;
+                let at = count
+                    .checked_add(1)
+                    .filter(|&x| x > 0)
+                    .ok_or_else(|| value_error("invalid initial append count"))?;
+                let end = flags.compact_indices(out, at).map_err(value_error)?;
+                if end != at {
+                    out.write_count(end - 1).map_err(value_error)?;
+                }
+            }
+        }
+        for (stage, update) in staged.iter().zip(&mut updates) {
+            if let (Some(src), Some(dst)) = (stage, update.as_deref_mut()) {
+                publish(dst, src)?;
+            }
+        }
+
         Ok(())
     }
 }

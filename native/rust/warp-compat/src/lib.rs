@@ -1495,10 +1495,20 @@ fn inspect_kernel(
             },
         );
     }
-    if let Some(available) = cache[&path].linked.bindings.choices.get(key) {
+    linked_entry(&cache[&path].linked, function, key, choices)
+}
+
+fn linked_entry(
+    linked: &LinkedModule,
+    function: &Bound<'_, PyAny>,
+    key: &str,
+    choices: &mut Vec<RecordChoice>,
+) -> Result<usize, String> {
+    let code = function.getattr("__code__").map_err(py_error)?;
+    if let Some(available) = linked.bindings.choices.get(key) {
         choices.clone_from(available);
     }
-    if let Some((parameter, cases)) = cache[&path].linked.bindings.factories.get(key) {
+    if let Some((parameter, cases)) = linked.bindings.factories.get(key) {
         let names: Vec<String> = code
             .getattr("co_freevars")
             .and_then(|x| x.extract())
@@ -1534,12 +1544,7 @@ fn inspect_kernel(
             if value.is_instance_of::<PyModule>() {
                 if let Ok(file) = value.getattr("__file__").and_then(|p| p.extract::<std::path::PathBuf>()) {
                     if let Ok(path_on_disk) = file.canonicalize() {
-                        if cache[&path]
-                            .linked
-                            .dependencies
-                            .iter()
-                            .any(|d| d.path == path_on_disk)
-                        {
+                        if linked.dependencies.iter().any(|d| d.path == path_on_disk) {
                             continue;
                         }
                     }
@@ -1548,7 +1553,7 @@ fn inspect_kernel(
             return Err(format!("unsupported kernel capture {name}"));
         }
     }
-    match cache[&path].linked.bindings.registry.get(key) {
+    match linked.bindings.registry.get(key) {
         Some(result) => result.clone(),
         None => Err("expected a module-level @wp.kernel".into()),
     }
@@ -1577,16 +1582,12 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
     let compiled = if qualified == key || nested {
         #[cfg(feature = "portable")]
         if option_env!("WARP_SOURCES").is_none() {
-            if nested {
-                Err("portable kernels must be module-level functions".into())
-            } else {
-                match generated::Declaration::module(function, &key) {
-                    Ok(plan) => {
-                        generated = Some(plan);
-                        Err("portable kernel has no static entry point".into())
-                    }
-                    Err(reason) => Err(format!("{key}: {reason}")),
+            match generated::Declaration::module(function, &key, &mut choices) {
+                Ok(plan) => {
+                    generated = Some(plan);
+                    Err("portable kernel has no static entry point".into())
                 }
+                Err(reason) => Err(format!("{key}: {reason}")),
             }
         } else {
             inspect_kernel(function, &key, &mut choices)
@@ -1659,9 +1660,20 @@ fn launch_tiled(
     block_dim: usize,
 ) -> PyResult<Option<Py<PyAny>>> {
     let mut dims = shape(dim)?;
-    let id = *kernel.compiled.as_ref().map_err(|e| unsupported(e.clone()))?;
-    let schema = signature(id).ok_or_else(|| value_error("missing tile signature"))?;
-    if schema.rank == dims.len() + 1 {
+    let rank = if let Some(source) = &kernel.generated {
+        source
+            .rank
+            .ok_or_else(|| unsupported("missing generated tile signature"))?
+    } else {
+        let id = *kernel
+            .compiled
+            .as_ref()
+            .map_err(|e| unsupported(e.clone()))?;
+        signature(id)
+            .ok_or_else(|| value_error("missing tile signature"))?
+            .rank
+    };
+    if rank == dims.len() + 1 {
         dims.push(1);
     }
     let logical = pyo3::types::PyTuple::new(dim.py(), dims)?;
@@ -1704,7 +1716,16 @@ fn launch(
         }
         grads.extend(adj_outputs.unwrap_or_default());
         if let Some(source) = &kernel.generated {
-            return generated::launch(source, kernel, dims, &args, Some(&grads), device, record_cmd);
+            return generated::launch(
+                source,
+                kernel,
+                dims,
+                &args,
+                Some(&grads),
+                device,
+                record_cmd,
+                block_dim,
+            );
         }
         let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
         let product = adjoint::Product::new(&contract, &grads)?;
@@ -1714,15 +1735,20 @@ fn launch(
         product.run(&contract, &dims, &call.flat)?;
         return Ok(None);
     }
-    if let Some(source) = &kernel.generated {
-        return generated::launch(source, kernel, dims, &args, None, device, record_cmd);
-    }
     if let Some(transfer) = kernel
         .compiled
         .as_ref()
         .ok()
         .and_then(|id| signature(*id))
         .and_then(|s| s.transfer)
+        .or_else(|| {
+            kernel
+                .generated
+                .as_ref()?
+                .transfer
+                .as_ref()
+                .map(|(a, b, c)| (*a, *b, c.as_str()))
+        })
     {
         if record_cmd {
             return Err(unsupported("mutable record handle command"));
@@ -1734,6 +1760,11 @@ fn launch(
             op.run(dim.py())?;
         }
         return Ok(None);
+    }
+    if let Some(source) = &kernel.generated {
+        return generated::launch(
+            source, kernel, dims, &args, None, device, record_cmd, block_dim,
+        );
     }
     let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
     if record_cmd {
