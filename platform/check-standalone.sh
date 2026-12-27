@@ -28,7 +28,26 @@ importer="$target_dir/debug/warp-import"
 [[ -x "$importer" ]] || { echo "Missing warp-import at $importer" >&2; exit 1; }
 
 "$python" -m pip install --disable-pip-version-check --no-deps --no-build-isolation .
-"$python" -c 'import importlib.metadata as m; expected = {"numpy": "2.2.6", "mpmath": "1.3.0", "setuptools": "80.9.0", "wheel": "0.45.1", "gpu-execution-warp": "0.4.0"}; assert all(m.version(name) == version for name, version in expected.items()); assert not any(d.metadata["Name"].lower() == "warp-lang" for d in m.distributions() if d.metadata["Name"])'
+"$python" - <<'PYTHON'
+from importlib import metadata
+from pathlib import Path
+from setuptools.config.pyprojecttoml import read_configuration
+
+project = read_configuration("pyproject.toml", expand=False)["project"]
+expected = {project["name"]: project["version"]}
+for line in Path("platform/requirements-validation.txt").read_text().splitlines():
+    pin = line.partition("#")[0].strip()
+    if pin:
+        name, version = pin.split("==")
+        expected[name] = version
+
+for name, version in expected.items():
+    actual = metadata.version(name)
+    if actual != version:
+        raise SystemExit(f"Expected {name} {version}, installed {actual}")
+if any((d.metadata["Name"] or "").lower() == "warp-lang" for d in metadata.distributions()):
+    raise SystemExit("The standalone validation environment contains warp-lang")
+PYTHON
 
 export GPU_EXECUTION_IMPORTER="$importer"
 export GPU_EXECUTION_CACHE="$work/loader-cache"
