@@ -54,6 +54,18 @@ def check(device):
         wp.launch(project, 2, inputs=[a, 0, a[3:]], device=device)
     np.testing.assert_array_equal(a.numpy(), [1, 4, 5, 16])
 
+    block = array([[2., 3.], [5., 7.]])
+    stride, step = block.strides
+    column = wp.array(ptr=block.ptr + step, shape=(2,), strides=(stride,),
+                      dtype=wp.float64, device=device)
+    column.assign([11., 13.])
+    np.testing.assert_array_equal(block.numpy(), [[2., 11.], [5., 13.]])
+    with np.testing.assert_raises(ValueError):
+        wp.array(ptr=block.ptr + step, shape=(3,), strides=(stride,),
+                 dtype=wp.float64, device=device)
+    block.requires_grad = True
+    block.flatten().grad.assign([2., 3., 4., 5.])
+    np.testing.assert_array_equal(block.grad.numpy(), [[2., 3.], [4., 5.]])
     q = array([[-2., 6., -4., 10.], [-6., -2., 8., 0.]])
     wp.launch(rescale, (2, 3), inputs=[q], device=device)
     np.testing.assert_array_equal(q.numpy(), [[-1, 3, -2, 5], [-3, -1, 4, 0]])

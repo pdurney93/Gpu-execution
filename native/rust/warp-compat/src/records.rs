@@ -206,3 +206,105 @@ impl Transfer {
         Ok(())
     }
 }
+
+impl Array {
+    pub(super) fn record_view(&self, py: Python<'_>, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
+        let class = self
+            .record_dtype(py)?
+            .ok_or_else(|| value_error("expected record array"))?;
+        if !class.is(dtype) || !class.hasattr("__warp_columns__")? {
+            return Err(unsupported(
+                "record views require the original numeric type",
+            ));
+        }
+        Ok(Self {
+            storage: self.storage.clone(),
+            gradient: None,
+            host_view: self.host_view.clone(),
+            window: None,
+            dims: self.dims.clone(),
+            dtype_name: self.dtype_name.clone(),
+            target: self.target.clone(),
+        })
+    }
+    pub(super) fn like_records(&self, py: Python<'_>, target: String) -> PyResult<Self> {
+        let data = self.data()?;
+        let Storage::Records(cols) = &*data else {
+            return Err(value_error("expected records"));
+        };
+        if cols.fields.is_empty() {
+            return Err(unsupported("opaque record allocation"));
+        }
+        let mut fields = HashMap::new();
+        for (name, field) in &cols.fields {
+            let a = field.bind(py).try_borrow()?;
+            let value = Self::allocate(
+                py,
+                a.dims.clone(),
+                a.dtype_name.clone(),
+                target.clone(),
+                None,
+                true,
+            )?;
+            fields.insert(name.clone(), Py::new(py, value)?);
+        }
+        let storage = Storage::Records(Columns {
+            value: None,
+            class: cols.class.clone_ref(py),
+            fields,
+        });
+        Ok(Self {
+            storage: Rc::new(RefCell::new(storage)),
+            gradient: None,
+            host_view: Default::default(),
+            window: None,
+            dims: self.dims.clone(),
+            dtype_name: self.dtype_name.clone(),
+            target,
+        })
+    }
+    pub(super) fn field_view(
+        &self,
+        py: Python<'_>,
+        offset: usize,
+        dtype: &str,
+        dims: &[usize],
+        strides: Option<&[usize]>,
+    ) -> PyResult<Array> {
+        let data = self.data()?;
+        let Storage::Records(cols) = &*data else {
+            return Err(value_error("expected records"));
+        };
+        let class = cols.class.bind(py);
+        let stride = class.getattr("__warp_stride__")?.extract::<usize>()?;
+        if dims != self.dims || strides != Some(&[stride][..]) {
+            return Err(value_error("record views must select a full field"));
+        }
+        let layout = class.getattr("ctype")?;
+        for (key, v) in &cols.fields {
+            if layout
+                .getattr(key.as_str())?
+                .getattr("offset")?
+                .extract::<usize>()?
+                == offset
+            {
+                let a = v.bind(py).try_borrow()?;
+                if a.dtype_name == dtype {
+                    return a.reshaped(dims.to_vec());
+                }
+            }
+        }
+        Err(value_error("invalid field offset or type"))
+    }
+}
+impl Columns {
+    pub(super) fn clear(&self, py: Python<'_>) -> PyResult<()> {
+        if self.fields.is_empty() {
+            return Err(unsupported("opaque record clear"));
+        }
+        for column in self.fields.values() {
+            column.bind(py).try_borrow_mut()?.zero_(py)?;
+        }
+        Ok(())
+    }
+}

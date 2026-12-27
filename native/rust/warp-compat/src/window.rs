@@ -22,9 +22,6 @@ impl Interval {
     pub fn overlaps(&self, other: &Self) -> bool {
         self.owner == other.owner && self.start < other.end && other.start < self.end
     }
-    pub fn identity(&self) -> (&'static str, usize, usize) {
-        ("opaque-buffer", self.owner, self.start)
-    }
 }
 fn dense(dims: &[usize]) -> Vec<usize> {
     let mut steps = vec![1; dims.len()];
@@ -61,9 +58,12 @@ impl Array {
     pub(super) fn contained_offset(&self, writer: &Self) -> Option<usize> {
         let outer = self.interval();
         let inner = writer.interval();
-        if outer.owner != inner.owner || outer.start > inner.start || inner.end > outer.end
+        if outer.owner != inner.owner
+            || outer.start > inner.start
+            || inner.end > outer.end
             || self.dtype_name != writer.dtype_name
-            || self.steps() != dense(&self.dims) || writer.steps() != dense(&writer.dims)
+            || self.steps() != dense(&self.dims)
+            || writer.steps() != dense(&writer.dims)
         {
             return None;
         }
@@ -323,5 +323,98 @@ impl Window {
             steps: self.steps.clone(),
             span: self.span,
         }))
+    }
+}
+
+/// A reference to a live bridge allocation and a relative byte offset.
+/// Host addresses and pointers from other runtimes cannot be imported.
+#[pyclass(unsendable)]
+pub(super) struct Pointer {
+    array: Py<Array>,
+    offset: usize,
+}
+#[pymethods]
+impl Pointer {
+    fn __add__(&self, py: Python<'_>, bytes: usize) -> PyResult<Self> {
+        Ok(Self {
+            array: self.array.clone_ref(py),
+            offset: self.offset.checked_add(bytes).ok_or_else(too_large)?,
+        })
+    }
+    fn __eq__(&self, py: Python<'_>, other: &Self) -> PyResult<bool> {
+        Ok(self.key(py)? == other.key(py)?)
+    }
+    fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
+        self.key(py)?.into_pyobject(py)?.hash()
+    }
+}
+impl Pointer {
+    pub(super) fn new(array: Py<Array>) -> Self {
+        Self { array, offset: 0 }
+    }
+    fn key(&self, py: Python<'_>) -> PyResult<(usize, usize)> {
+        let region = self.array.bind(py).try_borrow()?.interval();
+        Ok((
+            region.owner,
+            region
+                .start
+                .checked_add(self.offset)
+                .ok_or_else(too_large)?,
+        ))
+    }
+    pub(super) fn view(
+        &self,
+        py: Python<'_>,
+        target: Option<&str>,
+        name: &str,
+        dims: Vec<usize>,
+        strides: Option<Vec<usize>>,
+    ) -> PyResult<Array> {
+        let src = self.array.bind(py).try_borrow()?;
+        if target.is_some_and(|target| target != src.target) {
+            return Err(value_error("pointer view device mismatch"));
+        }
+        if src.record_dtype(py)?.is_some() {
+            return src.field_view(py, self.offset, name, &dims, strides.as_deref());
+        }
+        if name != src.dtype_name {
+            return Err(value_error(
+                "pointer view requires matching dtype and device",
+            ));
+        }
+        let bytes = element_bytes(name)?;
+        if !self.offset.is_multiple_of(bytes) {
+            return Err(value_error("misaligned view offset"));
+        }
+        let steps = if let Some(mut strides) = strides {
+            if strides.len() != dims.len()
+                || strides.iter().any(|s| *s == 0 || !s.is_multiple_of(bytes))
+            {
+                return Err(value_error("invalid byte strides"));
+            }
+            for stride in &mut strides {
+                *stride /= bytes;
+            }
+            // Distinct logical records must occupy distinct byte ranges.
+            let mut axes: Vec<_> = strides.iter().zip(&dims).collect();
+            axes.sort_by_key(|(stride, _)| **stride);
+            let mut span = 1usize;
+            for (&stride, &len) in axes {
+                if len > 1 && stride < span {
+                    return Err(value_error("overlapping view strides"));
+                }
+                let delta = stride
+                    .checked_mul(len.saturating_sub(1))
+                    .ok_or_else(too_large)?;
+                span = span.checked_add(delta).ok_or_else(too_large)?;
+            }
+            strides
+        } else {
+            dense(&dims)
+        };
+        if self.offset == 0 && dims == src.dims && steps == src.steps() {
+            return src.reshaped(dims);
+        }
+        src.rectangle(py, dims, steps, self.offset / bytes)
     }
 }

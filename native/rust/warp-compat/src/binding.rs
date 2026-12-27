@@ -573,7 +573,7 @@ impl StoragePlan {
         for &i in &self.snapshots {
             let arg = &args[i];
             let mut src = arg.extract::<PyRefMut<'_, Array>>()?;
-            let mut temp = empty_like(arg.py(), &src, None, false, false)?;
+            let mut temp = empty_like(arg.py(), &src, None, false, Some(false))?;
             copy(arg.py(), &mut temp, &mut src, 0, 0, None)?;
             copies.get_or_insert_with(|| args.to_vec())[i] = Bound::new(arg.py(), temp)?.into_any();
         }

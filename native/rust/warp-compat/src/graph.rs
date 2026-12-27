@@ -95,7 +95,7 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
             Op::Copy(dest, src, d, s, n) => {
                 let mut dest = dest.bind(py).try_borrow_mut()?;
                 let mut src = src.bind(py).try_borrow_mut()?;
-                copy(py, &mut dest, &mut src, *d, *s, *n)?;
+                copy_with_grad(py, &mut dest, &mut src, *d, *s, *n)?;
             }
             Op::Fill(dest, value) => {
                 let mut array = dest.bind(py).try_borrow_mut()?;
@@ -332,7 +332,7 @@ pub fn copy_bound(
     }
     let mut d = dest.try_borrow_mut()?;
     let mut s = src.try_borrow_mut()?;
-    copy(dest.py(), &mut d, &mut s, dest_offset, src_offset, count)
+    copy_with_grad(dest.py(), &mut d, &mut s, dest_offset, src_offset, count)
 }
 pub fn fill(dest: &Bound<'_, Array>, value: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
     if active() {

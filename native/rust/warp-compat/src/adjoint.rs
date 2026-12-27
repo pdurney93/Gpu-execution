@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Explicit adjoint launches for compiled, read-only-input float64 kernels.
+//! Explicit adjoint launches for compiled float64 kernels.
 use super::*;
 use std::sync::Arc;
 pub(super) type Plans = HashMap<(usize, Vec<(usize, String)>), Arc<derivative::Product>>;
@@ -7,6 +7,14 @@ use gpu_execution::checked::{Binding, Program};
 use warp_import::derivative::{self, Extra};
 
 impl Array {
+    pub(super) fn gradient_view(&self, py: Python<'_>, dims: Vec<usize>) -> PyResult<Array> {
+        let mut view = self.reshaped(dims.clone())?;
+        if let Some(grad) = &self.gradient {
+            view.gradient = Some(Py::new(py, grad.bind(py).try_borrow()?.reshaped(dims)?)?);
+        }
+        Ok(view)
+    }
+
     pub(super) fn with_gradient(mut self, py: Python<'_>, enabled: bool) -> PyResult<Self> {
         self.set_requires_grad(py, enabled)?;
         Ok(self)
@@ -14,9 +22,9 @@ impl Array {
 }
 
 pub(super) struct Product {
-    plan: Arc<derivative::Product>,
-    slots: Vec<usize>,
-    gradients: Vec<Option<Py<Array>>>,
+    pub(super) plan: Arc<derivative::Product>,
+    pub(super) slots: Vec<usize>,
+    pub(super) gradients: Vec<Option<Py<Array>>>,
 }
 
 impl Product {
@@ -123,12 +131,33 @@ impl Product {
     ) -> PyResult<()> {
         graph::outside("explicit adjoint")?;
         c.check_globals()?;
+        let sample = trace::begin(c, dims);
+        self.execute(&c.device, dims, flat)?;
+        let elapsed = if let Some(start) = sample {
+            c.device.synchronize().map_err(value_error)?;
+            Some(start.elapsed())
+        } else {
+            None
+        };
+        trace::record(c, dims, "fp64", "adjoint", false, elapsed);
+        Ok(())
+    }
+
+    pub(super) fn execute(
+        &self,
+        device: &Device,
+        dims: &[usize],
+        flat: &[Bound<'_, PyAny>],
+    ) -> PyResult<()> {
         let plan = &self.plan;
         if plan.rank != dims.len() {
             return Err(value_error("adjoint rank mismatch"));
         }
         let n = gpu_execution::launch_size(dims).map_err(value_error)?;
-        let py = flat[0].py();
+        let py = flat
+            .first()
+            .ok_or_else(|| value_error("missing arguments"))?
+            .py();
         let mut inputs = Vec::new();
         let mut scratch = Vec::new();
         let mut writes = Vec::new();
@@ -144,13 +173,13 @@ impl Product {
         }
         for (at, extra) in plan.extra.iter().enumerate() {
             let i = match *extra {
-                Extra::Gradient(i) | Extra::Seed(i) | Extra::LastWrite(i) => i,
+                Extra::Gradient(i) | Extra::Seed(i) | Extra::LastWrite(i) | Extra::Replay(i) => i,
             };
             let a = inputs[i]
                 .as_ref()
                 .ok_or_else(|| value_error("adjoint expects array"))?;
-            let mut copy = if matches!(extra, Extra::LastWrite(_)) {
-                c.device
+            let mut copy = if matches!(extra, Extra::LastWrite(_) | Extra::Replay(_)) {
+                device
                     .scratch(a.size() * plan.arguments[i].width, 0f64)
                     .map_err(value_error)?
             } else {
@@ -181,7 +210,7 @@ impl Product {
                 .map_err(value_error)?;
             scratch.push(copy);
         }
-        let sample = trace::begin(c, dims);
+
         {
             let data = inputs
                 .iter()
@@ -221,7 +250,7 @@ impl Product {
                         plan.arguments[i].rank as u32,
                         plan.arguments[i].width as u32,
                     ),
-                    Extra::Gradient(i) | Extra::LastWrite(i) => Binding::Update(
+                    Extra::Gradient(i) | Extra::LastWrite(i) | Extra::Replay(i) => Binding::Update(
                         buf,
                         plan.arguments[i].rank as u32,
                         plan.arguments[i].width as u32,
@@ -229,7 +258,7 @@ impl Product {
                 });
             }
             Program::new(plan.registers, &plan.code, &plan.literals)
-                .execute(&c.device, n, &mut bindings)
+                .execute(device, n, &mut bindings)
                 .map_err(value_error)?;
         }
         for (at, handle) in writes {
@@ -240,13 +269,6 @@ impl Product {
             }
             grad.export_view(py)?;
         }
-        let elapsed = if let Some(start) = sample {
-            c.device.synchronize().map_err(value_error)?;
-            Some(start.elapsed())
-        } else {
-            None
-        };
-        trace::record(c, dims, "fp64", "adjoint", false, elapsed);
         Ok(())
     }
 }

@@ -11,6 +11,7 @@ struct Record {
     module: String,
     name: String,
     id: usize,
+    generated: Option<String>,
     source: String,
     precision: &'static str,
     specialization: &'static str,
@@ -43,7 +44,14 @@ pub(super) fn active() -> bool {
 // Timing is deliberately opt-in. Waiting after each submission perturbs
 // pipelining, so these samples belong in a separate diagnostic run.
 pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Instant> {
-    if !TRACE.try_with(|saved| saved.borrow().is_some()).unwrap_or(false) {
+    begin_target(&contract.target, dims)
+}
+
+pub(super) fn begin_target(target: &str, dims: &[usize]) -> Option<Instant> {
+    if !TRACE
+        .try_with(|saved| saved.borrow().is_some())
+        .unwrap_or(false)
+    {
         return None;
     }
     gpu_execution::checked::take_compiled_path();
@@ -51,7 +59,7 @@ pub(super) fn begin(contract: &binding::Contract, dims: &[usize]) -> Option<Inst
     gpu_execution::checked::take_skip_reason();
     TRACE.with_borrow(|saved| {
         let trace = saved.as_ref()?;
-        if trace.timing && trace.target == contract.target && !dims.contains(&0) {
+        if trace.timing && trace.target == target && !dims.contains(&0) {
             Some(Instant::now())
         } else {
             None
@@ -67,11 +75,36 @@ pub(super) fn record(
     cpu_blocks: bool,
     elapsed: Option<Duration>,
 ) {
-    let (id, module, key) = (contract.id, contract.meta.module.as_str(), contract.meta.key.as_str());
+    record_program(
+        &contract.target,
+        &contract.meta,
+        contract.id,
+        None,
+        dims,
+        precision,
+        specialization,
+        cpu_blocks,
+        elapsed,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_program(
+    target: &str,
+    meta: &binding::KernelMeta,
+    id: usize,
+    generated: Option<&str>,
+    dims: &[usize],
+    precision: &'static str,
+    specialization: &'static str,
+    cpu_blocks: bool,
+    elapsed: Option<Duration>,
+) {
+    let (module, key) = (meta.module.as_str(), meta.key.as_str());
     let Some(mut trace) = TRACE.take() else {
         return;
     };
-    if trace.target == contract.target && !dims.contains(&0) {
+    if trace.target == target && !dims.contains(&0) {
         let compiled = gpu_execution::checked::take_compiled_path();
         let retry = gpu_execution::checked::take_device_retry();
         let skip_reason = gpu_execution::checked::take_skip_reason();
@@ -88,13 +121,14 @@ pub(super) fn record(
         let mut found = false;
         for item in &mut trace.records {
             if item.id == id
+                && item.generated.as_deref() == generated
                 && item.module == module
                 && item.skip_reason == skip_reason
                 && item.compiled == compiled
                 && item.retry == retry
                 && item.name == key
                 && item.specialization == specialization
-                && item.source.as_str() == contract.meta.source_path.as_str()
+                && item.source.as_str() == meta.source_path.as_str()
             {
                 item.launches += launches;
                 item.skipped_launches += skipped_launches;
@@ -109,6 +143,7 @@ pub(super) fn record(
                 module: module.into(),
                 name: key.into(),
                 id,
+                generated: generated.map(str::to_owned),
                 launches,
                 skipped_launches,
                 skip_reason,
@@ -117,7 +152,7 @@ pub(super) fn record(
                 compiled,
                 retry,
                 elapsed: elapsed.unwrap_or_default(),
-                source: contract.meta.source_path.clone(),
+                source: meta.source_path.clone(),
                 precision,
                 specialization,
             });
@@ -185,7 +220,14 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         }
         row.set_item("schema", 3)?;
         row.set_item("engine_commit", warp_import::ENGINE_REVISION)?;
-        row.set_item("source_commit", &sources[&item.source])?;
+        row.set_item(
+            "source_commit",
+            if item.generated.is_some() {
+                None
+            } else {
+                sources[&item.source].as_deref()
+            },
+        )?;
         row.set_item("precision", item.precision)?;
         row.set_item("specialization", item.specialization)?;
         row.set_item("backend", backend)?;
@@ -212,11 +254,20 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
         }
         row.set_item("module", item.module)?;
         row.set_item("name", item.name)?;
-        row.set_item("translation_id", translation_stamp(item.id))?;
+        row.set_item(
+            "translation_id",
+            item.generated
+                .as_deref()
+                .or_else(|| translation_stamp(item.id)),
+        )?;
         if let Some(name) = super::requires_empty(item.id) {
             row.set_item("requires_empty", name)?;
         }
-        let mode = super::execution_mode(item.id);
+        let mode = if item.generated.is_some() || item.specialization == "adjoint" {
+            "checked_parallel"
+        } else {
+            super::execution_mode(item.id)
+        };
         if let Some(CompiledPath::Queue(width) | CompiledPath::DirectQueue(width)) = item.compiled {
             row.set_item("queue_workers", width)?;
         }

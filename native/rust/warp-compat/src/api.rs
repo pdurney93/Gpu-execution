@@ -65,7 +65,7 @@ fn full_like(
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
 ) -> PyResult<Array> {
-    let mut a = empty_like(py, src, device, pinned, false)?;
+    let mut a = empty_like(py, src, device, pinned, Some(false))?;
     a.fill_(value)?;
     Ok(a)
 }
@@ -100,8 +100,9 @@ fn clone_array(
         None,
         false,
     )?;
-    copy(py, &mut a, src, 0, 0, None)?;
-    a.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
+    a.set_requires_grad(py, requires_grad.unwrap_or(src.requires_grad()))?;
+    copy_with_grad(py, &mut a, src, 0, 0, None)?;
+    Ok(a)
 }
 
 #[pyfunction]
@@ -220,6 +221,9 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     config.set_item("eq", false)?;
     config.set_item("repr", false)?;
     if !fields.is_empty() && columns.len() == fields.len() {
+        let layout = warp.getattr("_record_layout")?.call1((&columns,))?;
+        class.setattr("ctype",layout.get_item(0)?)?;
+        class.setattr("__warp_stride__",layout.get_item(1)?)?;
         class.setattr("__warp_columns__", columns)?;
         if !class.hasattr("numpy_value")? {
             // A tuple in declaration order matches Warp for scalar records.
@@ -233,17 +237,13 @@ fn structure<'py>(class: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
     module.getattr("dataclass")?.call((class,), Some(&config))
 }
 
-#[pyfunction]
-fn func(function: Py<PyAny>) -> Py<PyAny> {
-    function
-}
-
 #[pyclass]
 struct NativeDeclaration;
 #[pymethods]
 impl NativeDeclaration {
     fn __call__(&self, function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         Ok(Kernel {
+            generated: None,
             constraints: Vec::new(),
             choices: Vec::new(),
             record: None,
@@ -309,8 +309,16 @@ fn select_record(
 }
 
 #[pyfunction]
-fn overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
+fn overload(kernel: &Bound<'_,Kernel>, signature: &Bound<'_, PyAny>) -> PyResult<Py<Kernel>> {
+    let py=kernel.py();
+    let wrapped=Py::new(py, select_overload(&*kernel.try_borrow()?,signature))?;
+    if let Ok(func)=kernel.getattr("func") {wrapped.bind(py).setattr("func",func)?;}
+    Ok(wrapped)
+}
+
+fn select_overload(kernel: &Kernel, signature: &Bound<'_, PyAny>) -> Kernel {
     let mut result = Kernel {
+        generated: None,
         key: kernel.key.clone(),
         source_module: kernel.source_module.clone(),
         source_path: kernel.source_path.clone(),
@@ -737,7 +745,7 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(full_like, m)?)?;
     m.add_function(wrap_pyfunction!(clone_array, m)?)?;
     m.add_function(wrap_pyfunction!(constant, m)?)?;
-    m.add_function(wrap_pyfunction!(func, m)?)?;
+    generated::register(m)?;
     m.add_function(wrap_pyfunction!(func_native, m)?)?;
     m.add_function(wrap_pyfunction!(overload, m)?)?;
     m.add_function(wrap_pyfunction!(structure, m)?)?;

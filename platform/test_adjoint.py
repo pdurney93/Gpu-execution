@@ -25,15 +25,98 @@ def gather(x: wp.array(dtype=wp.float64), ptr: wp.array(dtype=wp.int32),
 
 
 @wp.kernel
+def overwrite(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    if i > 0:
+        x[i] = x[i] * wp.float64(2.0)
+        y[i] = x[i] + wp.float64(1.0)
+
+
+@wp.kernel
 def vector_component(x: wp.array(dtype=wp.vec3d), out: wp.array(dtype=wp.float64)):
     i = wp.tid()
     out[i] = x[i][1] * x[i][2]
 
 
+@wp.func
+def factor(t: wp.float64):
+    return t * t
+
+
+def square(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
+    raise AssertionError("Python body must not be called")
+
+
+def generated(device):
+    source = """def square(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    y[i] = factor(x[i])
+"""
+    kernel = wp.Kernel(square, key="square", module=wp.get_module("derived"), source=source)
+    x = wp.array([1., 2., 3.], dtype=wp.float64, requires_grad=True, device=device)
+    y = wp.zeros_like(x)
+    wp.start_kernel_trace(device=device)
+    wp.launch(kernel, dim=3, device=device, inputs=[x, y], record_cmd=True).launch()
+    np.testing.assert_allclose(y.numpy(), [1., 4., 9.])
+    y.grad.assign([1., 1., 1.])
+    wp.launch(kernel, dim=3, device=device, inputs=[x, y], adjoint=True, adj_inputs=[x.grad, y.grad])
+    trace = wp.stop_kernel_trace()
+    assert {row["specialization"] for row in trace} == {"generated", "generated_adjoint"}
+    assert all(row["completed"] and row["launches"] == 1 for row in trace)
+    np.testing.assert_allclose(x.grad.numpy(), [2., 4., 6.])
+    np.testing.assert_allclose(wp.clone(x).grad.numpy(), x.grad.numpy())
+    wp.copy(y, x)
+    np.testing.assert_allclose(y.grad.numpy(), x.grad.numpy())
+
+
+@wp.struct
+class Link:
+    kind: int
+    depth: wp.float64
+    area: wp.float64
+
+
+def flux(links: wp.array(dtype=Link), out: wp.array(dtype=wp.float64), scale: wp.float64):
+    raise AssertionError("Python body must not be called")
+
+
+def record_fields(device):
+    source = """def flux(links: wp.array(dtype=Link), out: wp.array(dtype=wp.float64), scale: wp.float64):
+    i = wp.tid()
+    data = links[i]
+    out[i] = scale * data.area * data.depth
+"""
+    kernel = wp.Kernel(flux, key="flux", module=wp.get_module("records"), source=source)
+    original = wp.array([Link(1, 3., 2.), Link(2, 2., 4.)], dtype=Link, device=device)
+    links = original.view(dtype=original.dtype)
+    links.requires_grad = True
+    links.grad.zero_()
+    depth = wp.array(ptr=links.grad.ptr + links.dtype.ctype.depth.offset, dtype=wp.float64,
+                     device=device, shape=links.shape, strides=links.strides)
+    out = wp.zeros(2, dtype=wp.float64, requires_grad=True, device=device)
+    cmd = wp.launch(kernel, dim=2, inputs=[links, out, 1.], device=device, record_cmd=True)
+    cmd.set_param_by_name("scale", 2.)
+    cmd.launch()
+    np.testing.assert_array_equal(out.numpy(), [12., 16.])
+    out.grad.assign([1., 2.])
+    wp.launch(kernel, dim=2, inputs=[links, out, 2.], device=device, adjoint=True,
+              adj_inputs=[links.grad, out.grad, None])
+    np.testing.assert_array_equal(depth.numpy(), [4., 16.])
+
+
 def check(device):
+    generated(device)
+    record_fields(device)
     def array(values):
         return wp.array(values, dtype=wp.float64, device=device, requires_grad=True)
 
+    a, b = array([1., 2.]), array([0., 0.])
+    a.grad.assign([3., 4.])
+    b.grad.assign([5., 6.])
+    wp.launch(overwrite, 2, inputs=[a, b], adjoint=True, adj_inputs=[a.grad, b.grad], device=device)
+    np.testing.assert_array_equal(a.grad.numpy(), [3., 20.])
+    np.testing.assert_array_equal(b.grad.numpy(), [5., 0.])
+    np.testing.assert_array_equal(a.numpy(), [1., 2.])
     values = np.array([-2., 0.2, 3.])
     seeds = np.array([3., -5., 4.])
     x = array(values)
@@ -43,12 +126,14 @@ def check(device):
     cmd = wp.launch(nonlinear, 3, inputs=[x, p], outputs=[y], device=device,
                     adjoint=True, adj_inputs=[x.grad, p.grad], adj_outputs=[y.grad], record_cmd=True)
     for repeat in (1, 2):
+        y.grad.assign(seeds)
         cmd.launch()
         expected = np.where(values > 0, 2 * values + 2 * np.cos(values), 1.)
         np.testing.assert_allclose(x.grad.numpy(), repeat * seeds * expected, atol=1.e-12, rtol=1.e-12)
         np.testing.assert_allclose(p.grad.numpy(), [repeat * (seeds[1:] @ np.sin(values[1:]))], atol=1.e-12)
     np.testing.assert_array_equal(y.numpy(), [0., 0., 0.])
-    np.testing.assert_array_equal(y.grad.numpy(), seeds)
+    np.testing.assert_array_equal(y.grad.numpy(), [0., 0., 0.])
+    y.grad.assign(seeds)
     x.grad.zero_()
     ptr = wp.array([0, 2, 3, 4], dtype=wp.int32, device=device)
     col = wp.array([1, 0, 0, 2], dtype=wp.int32, device=device)
@@ -63,6 +148,7 @@ def check(device):
     with np.testing.assert_raises(NotImplementedError):
         transpose()
     wp.config.enable_backward = True
+    y.grad.assign(seeds)
     col.assign([1, 0, 0, 3])
     with np.testing.assert_raises(ValueError):
         transpose()

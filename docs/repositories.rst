@@ -144,15 +144,27 @@ arrays with the same generic type must agree on the dtype.
 The bridge registers compiled modules ahead of time. ``kernel.module``
 returns the module name. ``wp.load_module`` opens the requested devices
 and accepts the preload hints ``recursive``, ``block_dim`` and
-``max_workers``. It cannot discover additional kernels at runtime.
+``max_workers``. A model that constructs a new kernel from source can
+use ``wp.Kernel(function, key=name, module=module, source=source)``.
+The runtime collects the referenced typed helpers, verifies the generated
+program, then dispatches it through the checked engine. It does not call
+the Python kernel body. This path requires fixed types. It supports
+recorded commands and scalar updates by name.
+
+A pointer obtained from ``array.ptr`` keeps the owning allocation alive.
+The bridge accepts byte offsets and positive, non-overlapping byte
+strides for matching array types. A numeric struct field can be selected
+by its aligned offset and record stride. A raw integer address is invalid.
 
 Launch an explicit adjoint
 --------------------------
 
 For a differentiable kernel with one read-only FP64 input and one output,
 allocate matching gradient arrays and seed the output gradient. An adjoint
-launch adds the vector-Jacobian product to the input gradient. It leaves
-the primal arrays and the seed unchanged.
+launch adds the vector-Jacobian product to the input gradient. Primal data
+stays unchanged. An ordinary store clears the incoming gradient at the
+written position. Seed it again when repeating a launch. Unwritten
+positions keep their gradient.
 
 .. code-block:: python
 
@@ -168,7 +180,7 @@ retain the command for repeated calls. The checked implementation
 recomputes each worker's path once per active read and accumulates shared
 gradients using reductions. This can be expensive for long loops. Supported
 inputs include scalar and vector FP64 arrays. Automatic tape recording,
-FP32 adjoints, arbitrary in-place dependencies and graph capture of
+FP32 adjoints, cross-worker read/write dependencies and graph capture of
 adjoints are unsupported. Unsupported operations raise at launch.
 
 Run dependent CPU lanes

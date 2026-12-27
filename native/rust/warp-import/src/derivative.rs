@@ -29,6 +29,7 @@ pub enum Extra {
     Seed(usize),
     Gradient(usize),
     LastWrite(usize),
+    Replay(usize),
 }
 
 pub fn product(
@@ -39,8 +40,66 @@ pub fn product(
     roots: Option<&str>,
     active: &[(usize, String)],
 ) -> Result<Product> {
+    let (t, p) = translate(Some(path), source, name, precision, roots)?;
+    build(p, t.arguments, t.rank, active)
+}
+
+/// A declaration supplied explicitly to wp.Kernel has no on-disk module.
+/// Compile its closed set of helpers through the same checked IR.
+pub fn generated(
+    source: &str,
+    name: &str,
+    arity: usize,
+    active: Option<&[bool]>,
+) -> Result<Product> {
+    let (t, p) = translate(None, source, name, None, None)?;
+    if arity != t.arity
+        || active.is_some_and(|mask| mask.len() != arity)
+        || t.generic.is_some()
+        || t.arguments.iter().any(|a| a.component.is_some())
+    {
+        return Err("expected a fixed typed kernel signature".into());
+    }
+    if let Some(mask) = active {
+        let fields = t
+            .arguments
+            .iter()
+            .filter(|a| {
+                mask[a.position]
+                    && a.array
+                    && (a.field.is_none() || (a.record_column().is_some() && a.ty == "f64"))
+            })
+            .map(|a| (a.position, a.field.clone().unwrap_or_default()))
+            .collect::<Vec<_>>();
+        return build(p, t.arguments, t.rank, &fields);
+    }
+    if p.layouts
+        .iter()
+        .any(|slot| !matches!(slot.access, Access::Input | Access::Update))
+    {
+        return Err("unsupported generated atomic layout".into());
+    }
+    let (code, registers) =
+        execution_ir::allocate(&p.code, p.registers, p.literals.len(), &p.layouts)?;
+    Ok(Product {
+        arguments: t.arguments,
+        rank: t.rank,
+        code,
+        registers,
+        literals: p.literals,
+        extra: vec![],
+    })
+}
+
+fn translate(
+    path: Option<&std::path::Path>,
+    source: &str,
+    name: &str,
+    precision: Option<&str>,
+    roots: Option<&str>,
+) -> Result<(Translation, Primal)> {
     let audit = audit_module(
-        Some(path),
+        path,
         source,
         precision,
         &HashMap::new(),
@@ -52,18 +111,21 @@ pub fn product(
         },
     )?;
     let mut found = audit.findings.into_iter().filter(|f| f.name == name);
-    let t = found
+    let mut t = found
         .next()
         .ok_or("missing differentiable kernel")?
         .result?;
     if found.next().is_some() {
         return Err("expected an unambiguous differentiable kernel".into());
     }
-    let p = t.primal.ok_or("unsupported differentiated kernel layout")?;
+    let p = t
+        .primal
+        .take()
+        .ok_or("unsupported differentiated kernel layout")?;
     if p.layouts.len() != t.arguments.len() + t.rank.saturating_sub(1) {
         return Err("unsupported differentiated arguments".into());
     }
-    build(p, t.arguments, t.rank, active)
+    Ok((t, p))
 }
 
 #[derive(Default)]
@@ -99,6 +161,7 @@ fn build(
     let mut gradients = BTreeMap::new();
     let mut seeds = BTreeMap::new();
     let mut stamps = BTreeMap::new();
+    let mut replay = BTreeMap::new();
     for (i, arg) in arguments.iter().enumerate() {
         let slot = i as u32;
         if !arg.array {
@@ -108,21 +171,6 @@ fn build(
             return Err("integer atomics in an adjoint kernel".into());
         }
         p.layouts[i].access = Access::Input;
-        if arg.writable && p.code.iter().any(|op| op.code == LOAD && op.left == slot) {
-            return Err(format!(
-                "cannot differentiate an in-place update of {}",
-                arg.name
-            ));
-        }
-        if !active
-            .iter()
-            .any(|(pos, field)| *pos == arg.position && field == arg.field.as_deref().unwrap_or(""))
-        {
-            continue;
-        }
-        if arg.ty != "f64" {
-            return Err(format!("adjoints require float64 storage for {}", arg.name));
-        }
         let mut append = |x, access| {
             let id = p.layouts.len() as u32;
             p.layouts.push(Layout {
@@ -133,12 +181,37 @@ fn build(
             extra.push(x);
             id
         };
+        let read = p.code.iter().any(|op| op.code == LOAD && op.left == slot);
+        let store = p.code.iter().any(|op| op.code == STORE && op.left == slot);
+        if arg.writable && read {
+            if arg.ty != "f64"
+                || p.code
+                    .iter()
+                    .any(|op| op.code == F_ATOMIC_ADD && op.left == slot)
+            {
+                return Err(format!("unsupported in-place adjoint of {}", arg.name));
+            }
+            // The same worker may read its latest store. Preserve both its
+            // value and derivative until the next directional replay.
+            let state: [u32; 3] = std::array::from_fn(|_| append(Extra::Replay(i), Access::Update));
+            replay.insert(slot, state);
+        }
+        if !active
+            .iter()
+            .any(|(pos, field)| *pos == arg.position && field == arg.field.as_deref().unwrap_or(""))
+        {
+            continue;
+        }
+        if arg.ty != "f64" {
+            return Err(format!("adjoints require float64 storage for {}", arg.name));
+        }
         if arg.writable {
             seeds.insert(slot, append(Extra::Seed(i), Access::Input));
-            if p.code.iter().any(|op| op.code == STORE && op.left == slot) {
+            if store {
                 stamps.insert(slot, append(Extra::LastWrite(i), Access::Update));
             }
-        } else {
+        }
+        if read || store {
             gradients.insert(slot, append(Extra::Gradient(i), Access::Update));
         }
     }
@@ -181,21 +254,48 @@ fn build(
                 out.0.push(inst);
                 continue;
             }
-            BOUNDS => {
+            BOUNDS | REQUIRE => {
                 out.0.push(inst);
                 continue;
             }
-            LOAD if gradients.contains_key(&a) => {
-                out.op(ADD, reads, reads, one);
-                out.op(EQ, dd, reads, pass);
-                let skip = out.branch(dd);
-                out.op(MOV, index, b, 0);
-                let tag = p.literals.len() as u32;
-                p.literals.push(a as f64 + 1.);
-                out.op(LITERAL, chosen, tag, 0);
-                out.patch(skip);
+            LOAD if gradients.contains_key(&a) || replay.contains_key(&a) => {
+                let mut done = None;
+                if let Some(&[tag, value, tangent]) = replay.get(&a) {
+                    out.op(LOAD, x, tag, b);
+                    out.op(ADD, y, pass, one);
+                    out.op(EQ, flag, x, y);
+                    let initial = out.branch(flag);
+                    out.op(LOAD, dd, tangent, b);
+                    out.op(LOAD, d, value, b);
+                    done = Some(out.0.len());
+                    out.op(JUMP, 0, 0, 0);
+                    out.patch(initial);
+                }
+                if gradients.contains_key(&a) {
+                    out.op(ADD, reads, reads, one);
+                    out.op(EQ, dd, reads, pass);
+                    let skip = out.branch(dd);
+                    out.op(MOV, index, b, 0);
+                    let tag = p.literals.len() as u32;
+                    p.literals.push(a as f64 + 1.);
+                    out.op(LITERAL, chosen, tag, 0);
+                    out.patch(skip);
+                } else {
+                    out.op(MOV, dd, zero, 0);
+                }
+                out.0.push(inst);
+                if let Some(pc) = done {
+                    out.patch(pc);
+                }
+                continue;
             }
             STORE | F_ATOMIC_ADD => {
+                if let Some(&[tag, value, tangent]) = replay.get(&a) {
+                    out.op(ADD, x, pass, one);
+                    out.op(STORE, x, tag, b);
+                    out.op(STORE, d, value, b);
+                    out.op(STORE, dd, tangent, b);
+                }
                 let Some(&seed) = seeds.get(&a) else { continue };
                 if code == STORE {
                     // Only the final assignment to an output affects its
@@ -213,6 +313,15 @@ fn build(
                     let done = out.0.len();
                     out.op(JUMP, 0, 0, 0);
                     out.patch(first);
+                    // An ordinary assignment consumes the incoming seed.
+                    // Clear it only once, even for multiple stores in a loop.
+                    out.op(LOAD, x, stamp, b);
+                    out.op(EQ, flag, x, zero);
+                    let seen = out.branch(flag);
+                    out.op(LOAD, x, seed, b);
+                    out.op(NEG, y, x, 0);
+                    out.op(F_ATOMIC_ADD, y, gradients[&a], b);
+                    out.patch(seen);
                     out.op(STORE, serial, stamp, b);
                     out.patch(done);
                 } else {
@@ -251,7 +360,7 @@ fn build(
                 }
                 out.patch(done);
             }
-            SQRT | LOG | EXP | SIN | COS | TANH | POW => {
+            SQRT | CBRT | ACOS | TAN | ATAN | LOG | EXP | SIN | COS | TANH | POW => {
                 // Avoid undefined products for a constant subexpression.
                 out.op(MOV, delta, zero, 0);
                 let skip = out.branch(da);
@@ -260,6 +369,30 @@ fn build(
                         out.op(SQRT, x, a, 0);
                         out.op(ADD, y, x, x);
                         out.op(DIV, delta, da, y);
+                    }
+                    CBRT => {
+                        out.op(CBRT, x, a, 0);
+                        out.op(MUL, y, x, x);
+                        out.op(ADD, x, y, y);
+                        out.op(ADD, x, x, y);
+                        out.op(DIV, delta, da, x);
+                    }
+                    ACOS => {
+                        out.op(MUL, x, a, a);
+                        out.op(SUB, y, one, x);
+                        out.op(SQRT, x, y, 0);
+                        out.op(NEG, y, da, 0);
+                        out.op(DIV, delta, y, x);
+                    }
+                    ATAN => {
+                        out.op(MUL, x, a, a);
+                        out.op(ADD, x, x, one);
+                        out.op(DIV, delta, da, x);
+                    }
+                    TAN => {
+                        out.op(COS, x, a, 0);
+                        out.op(MUL, x, x, x);
+                        out.op(DIV, delta, da, x);
                     }
                     LOG => out.op(DIV, delta, da, a),
                     EXP | SIN => {

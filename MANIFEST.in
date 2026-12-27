@@ -3,7 +3,7 @@ include docs/*.rst docs/conf.py docs/requirements.txt platform/affine.py
 recursive-include native/rust/execution-ir *.rs Cargo.toml
 recursive-include native/rust/gpu-execution *.rs Cargo.toml *.cpp
 recursive-include native/rust/gpu-execution-macros *.rs Cargo.toml
-recursive-include native/rust/warp-compat *.rs Cargo.toml
+recursive-include native/rust/warp-compat *.rs *.py Cargo.toml
 recursive-include native/rust/warp-import *.rs Cargo.toml
 recursive-include native/rust/gpu-execution/warp-native *.h *.md *.txt
 prune native/rust/*/tests

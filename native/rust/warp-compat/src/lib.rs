@@ -6,6 +6,7 @@ mod api;
 mod binding;
 mod context;
 mod graph;
+mod generated;
 mod linear;
 mod adjoint;
 mod mirror;
@@ -684,12 +685,12 @@ impl Array {
         } else {
             (params.clone(), 1)
         };
-        Self::new(py, None, Some(&dtype), None, Some(ndim), None, false, true)
+        Self::new(py, None, Some(&dtype), None, Some(ndim), None, false, true, None, None)
     }
 
     #[new]
     #[allow(clippy::too_many_arguments)]
-    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true))]
+    #[pyo3(signature=(data=None,dtype=None,shape=None,ndim=None,device=None,requires_grad=false,copy=true,*,ptr=None,strides=None))]
     fn new(
         py: Python<'_>,
         data: Option<&Bound<'_, PyAny>>,
@@ -699,9 +700,27 @@ impl Array {
         device: Option<&Bound<'_, PyAny>>,
         requires_grad: bool,
         copy: bool,
+        ptr: Option<&window::Pointer>,
+        strides: Option<Vec<usize>>,
     ) -> PyResult<Self> {
         if ndim.is_some_and(|rank| !(1..=3).contains(&rank)) {
             return Err(value_error("expected 1 to 3 array dimensions"));
+        }
+        if let Some(ptr) = ptr {
+            if data.is_some() {
+                return Err(value_error("cannot combine data and ptr"));
+            }
+            let dims = crate::shape(shape.ok_or_else(|| value_error("pointer view requires shape"))?)?;
+            if ndim.is_some_and(|rank| rank != dims.len()) {
+                return Err(value_error("pointer view rank mismatch"));
+            }
+            array_size(&dims)?;
+            let target = device.map(|d| device_name(Some(d))).transpose()?;
+            return ptr.view(py, target.as_deref(), &dtype_name(py, dtype)?, dims, strides)?
+                .with_gradient(py, requires_grad);
+        }
+        if strides.is_some() {
+            return Err(unsupported("explicit strides require a bridge pointer"));
         }
         let target = device_name(device)?;
         if let Some(class) = dtype {
@@ -713,10 +732,7 @@ impl Array {
                         "expected a copied, one-dimensional record sequence",
                     ));
                 }
-                if requires_grad {
-                    return Err(unsupported("record gradients"));
-                }
-                return Self::records(class, data, target);
+                return Self::records(class, data, target)?.with_gradient(py,requires_grad);
             }
         }
         // An explicit shape changes the layout, never the inferred type.
@@ -795,7 +811,7 @@ impl Array {
     #[setter]
     fn set_requires_grad(&mut self, py: Python<'_>, enabled: bool) -> PyResult<()> {
         if enabled && self.gradient.is_none() {
-            if base(&self.dtype_name) != "float64" {
+            if base(&self.dtype_name) != "float64" && self.record_dtype(py)?.is_none() {
                 return Err(unsupported("adjoints require float64 arrays"));
             }
             self.gradient = Some(Py::new(py, allocate_like(py, self, None, false, true)?)?);
@@ -860,10 +876,10 @@ impl Array {
         let stride = self.steps()[0].checked_mul(bytes).ok_or_else(too_large)?;
         rows.checked_mul(stride).ok_or_else(too_large)
     }
-    /// Identity only. Never expose a host address as a device pointer.
+    /// Retain the allocation without exposing a host address.
     #[getter]
-    fn ptr(&self) -> (&'static str, usize, usize) {
-        self.interval().identity()
+    fn ptr(slf: Py<Self>) -> window::Pointer {
+        window::Pointer::new(slf)
     }
     #[getter]
     fn _ref(&self) -> PyResult<Option<Self>> {
@@ -874,7 +890,12 @@ impl Array {
     }
 
     fn __getitem__(&self, key: &Bound<'_, PyAny>) -> PyResult<Self> {
-        self.select(key)
+        let mut view = self.select(key)?;
+        if let Some(grad) = &self.gradient {
+            let py = key.py();
+            view.gradient = Some(Py::new(py, grad.bind(py).try_borrow()?.select(key)?)?);
+        }
+        Ok(view)
     }
     #[getter]
     fn is_contiguous(&self) -> bool {
@@ -888,6 +909,9 @@ impl Array {
     }
     #[getter]
     fn strides<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyTuple>> {
+        if let Some(class)=self.record_dtype(py)? {
+            return PyTuple::new(py,[class.getattr("__warp_stride__")?]);
+        }
         let bytes = element_bytes(&self.dtype_name)?;
         let mut strides = Vec::new();
         for step in self.steps() {
@@ -896,6 +920,9 @@ impl Array {
         PyTuple::new(py, strides)
     }
     fn view(&self, dtype: &Bound<'_, PyAny>) -> PyResult<Array> {
+        if self.record_dtype(dtype.py())?.is_some() {
+            return self.record_view(dtype.py(),dtype);
+        }
         let name = dtype_name(dtype.py(), Some(dtype))?;
         let mut result = self.reshaped(self.dims.clone())?;
         if element_bytes(&name)? != element_bytes(&self.dtype_name)? {
@@ -928,10 +955,10 @@ impl Array {
         Ok(result)
     }
     fn reshape(&self, shape: &Bound<'_, PyAny>) -> PyResult<Array> {
-        self.reshaped(crate::shape(shape)?)
+        self.gradient_view(shape.py(), crate::shape(shape)?)
     }
-    fn flatten(&self) -> PyResult<Array> {
-        self.reshaped(vec![self.size()])
+    fn flatten(&self, py: Python<'_>) -> PyResult<Array> {
+        self.gradient_view(py, vec![self.size()])
     }
     fn contiguous(&self, py: Python<'_>) -> PyResult<Array> {
         let mut src = self.reshaped(self.dims.clone())?;
@@ -1028,6 +1055,7 @@ impl Array {
 }
 impl Array {
     fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
+        if let Storage::Records(cols)=&*self.data()? {return cols.clear(py);}
         match &mut *self.data_mut()? {
             Storage::F64(b) => b.fill(0.),
             Storage::F32(b) => b.fill(0.),
@@ -1100,17 +1128,19 @@ fn zeros(
         device,
         requires_grad,
         true,
+        None,
+        None,
     )
 }
-#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=false))]
+#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=None))]
 fn zeros_like(
     py: Python<'_>,
     src: &Array,
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
-    requires_grad: bool,
+    requires_grad: Option<bool>,
 ) -> PyResult<Array> {
-    allocate_like(py, src, device, pinned, true)?.with_gradient(py, requires_grad)
+    allocate_like(py, src, device, pinned, true)?.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
 }
 #[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
 fn empty(
@@ -1140,15 +1170,15 @@ fn empty(
         false,
     )?.with_gradient(py, requires_grad)
 }
-#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=false))]
+#[pyfunction(signature=(src,device=None,*,pinned=false,requires_grad=None))]
 fn empty_like(
     py: Python<'_>,
     src: &Array,
     device: Option<&Bound<'_, PyAny>>,
     pinned: bool,
-    requires_grad: bool,
+    requires_grad: Option<bool>,
 ) -> PyResult<Array> {
-    allocate_like(py, src, device, pinned, false)?.with_gradient(py, requires_grad)
+    allocate_like(py, src, device, pinned, false)?.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
 }
 
 fn allocate_like(
@@ -1168,6 +1198,7 @@ fn allocate_like(
     if pinned && target != "cpu" {
         return Err(value_error("pinned applies only to host buffers"));
     }
+    if src.record_dtype(py)?.is_some() { return src.like_records(py,target); }
     Array::allocate(
         py,
         src.dims.clone(),
@@ -1177,6 +1208,26 @@ fn allocate_like(
         initialize,
     )
 }
+fn copy_with_grad(
+    py: Python<'_>,
+    dest: &mut Array,
+    src: &mut Array,
+    dest_offset: usize,
+    src_offset: usize,
+    count: Option<usize>,
+) -> PyResult<()> {
+    copy(py, dest, src, dest_offset, src_offset, count)?;
+    if let (Some(d), Some(s)) = (&dest.gradient, &src.gradient) {
+        if d.is(s) && dest_offset == src_offset {
+            return Ok(());
+        }
+        let mut dst = d.bind(py).try_borrow_mut()?;
+        let mut src = s.bind(py).try_borrow_mut()?;
+        copy(py, &mut dst, &mut src, dest_offset, src_offset, count)?;
+    }
+    Ok(())
+}
+
 fn copy(
     py: Python<'_>,
     dest: &mut Array,
@@ -1247,6 +1298,7 @@ fn copy(
 #[pyclass(dict, skip_from_py_object)]
 #[derive(Clone)]
 struct Kernel {
+    generated: Option<String>,
     #[pyo3(get)]
     key: String,
     #[pyo3(get)]
@@ -1261,6 +1313,11 @@ struct Kernel {
 
 #[pymethods]
 impl Kernel {
+    #[new]
+    #[pyo3(signature=(func, *, key, module, source))]
+    fn generated(func:&Bound<'_,PyAny>, key:String, module:&Bound<'_,PyAny>,source:&str) -> PyResult<Self> {
+        generated::declare(func, key, module, source)
+    }
     #[getter]
     fn module(&self) -> &str {
         &self.source_module
@@ -1513,6 +1570,7 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
         Err(format!("unsupported nested or class kernel {qualified}"))
     };
     Ok(Kernel {
+        generated: None,
         source_module: function.getattr("__module__")?.extract()?,
         source_path: function
             .getattr("__code__")?
@@ -1572,7 +1630,7 @@ fn launch_tiled(
     outputs: Option<Vec<Bound<'_, PyAny>>>,
     device: Option<&Bound<'_, PyAny>>,
     block_dim: usize,
-) -> PyResult<Option<graph::Launch>> {
+) -> PyResult<Option<Py<PyAny>>> {
     let mut dims = shape(dim)?;
     let id = *kernel.compiled.as_ref().map_err(|e| unsupported(e.clone()))?;
     let schema = signature(id).ok_or_else(|| value_error("missing tile signature"))?;
@@ -1597,7 +1655,7 @@ fn launch(
     adjoint: bool,
     adj_inputs: Option<Vec<Bound<'_, PyAny>>>,
     adj_outputs: Option<Vec<Bound<'_, PyAny>>>,
-) -> PyResult<Option<graph::Launch>> {
+) -> PyResult<Option<Py<PyAny>>> {
     if record_tape {
         return Err(unsupported("automatic tape capture is unavailable"));
     }
@@ -1618,13 +1676,19 @@ fn launch(
             return Err(value_error("adjoint arguments must match primal arguments"));
         }
         grads.extend(adj_outputs.unwrap_or_default());
+        if let Some(source) = &kernel.generated {
+            return generated::launch(source, kernel, dims, &args, Some(&grads), device, record_cmd);
+        }
         let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
         let product = adjoint::Product::new(&contract, &grads)?;
         if record_cmd {
-            return Ok(Some(graph::Launch::adjoint(contract, dims, args, product)));
+            return Ok(Some(Py::new(dim.py(), graph::Launch::adjoint(contract, dims, args, product))?.into_any()));
         }
         product.run(&contract, &dims, &call.flat)?;
         return Ok(None);
+    }
+    if let Some(source) = &kernel.generated {
+        return generated::launch(source, kernel, dims, &args, None, device, record_cmd);
     }
     if let Some(transfer) = kernel
         .compiled
@@ -1646,7 +1710,7 @@ fn launch(
     }
     let (contract, call) = binding::Contract::new(kernel, device, block_dim, &dims, &args)?;
     if record_cmd {
-        return Ok(Some(graph::Launch::new(contract, dims, args)));
+        return Ok(Some(Py::new(dim.py(), graph::Launch::new(contract, dims, args))?.into_any()));
     }
     if graph::active() {
         graph::record(Rc::new(contract), dims, call)?;

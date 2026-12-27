@@ -903,6 +903,7 @@ impl<'a> Compiler<'a> {
             full_grid,
             linear,
             axes,
+            explicit_axes,
             writes,
             neighbours,
             spans,

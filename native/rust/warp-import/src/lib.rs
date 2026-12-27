@@ -1239,6 +1239,14 @@ impl Compiler<'_> {
                 if self.linear.contains(&arg.name) && self.neighbours.contains(&arg.name) {
                     return true;
                 }
+                // Face grids can be one cell shorter along either axis.
+                // The guard can use another grid's shape via a local.
+                if arg.writable && arg.rank > 1 && !self.explicit_axes.is_empty()
+                    && self.branch_only.get(&arg.name) == Some(&true)
+                    && !self.tables.contains_key(&arg.name)
+                {
+                    return true;
+                }
                 // A conditional extra column may be selected by another
                 // table's width. Check columns on the path actually taken.
                 if self.tables.contains_key(&arg.name) &&
