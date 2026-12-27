@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Exercise file-backed checked Rust plans, graph capture and rollback."""
 import os
+from typing import Any
 import numpy as np
 import warp as wp
 
@@ -28,11 +29,23 @@ def shift(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
     y[i] = x[i + 1]
 
 
+@wp.kernel
+def duplicate(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
+    i = wp.tid()
+    b[i] = a[i] + a[i]
+
+
 def main():
     wp.init()
     device = wp.get_device(os.getenv("GPU_EXECUTION_DEVICE", "cpu"))
     n = 513
     values = np.arange(n, dtype=np.float64)
+    for dtype in (np.float32, np.float64, np.float32):
+        a = wp.array(values.astype(dtype), device=device)
+        b = wp.zeros_like(a)
+        wp.launch(duplicate, n, inputs=[a, b], device=device)
+        assert b.numpy().dtype == dtype
+        np.testing.assert_array_equal(b.numpy(), values * 2)
     x = wp.array(values.copy(), device=device)
     y, z = wp.zeros_like(x), wp.zeros_like(x)
     assert scale.translation_id and scale.execution_mode == "checked_parallel"

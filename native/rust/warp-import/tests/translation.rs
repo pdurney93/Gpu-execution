@@ -1033,3 +1033,47 @@ def score(a: wp.array(dtype=wp.float64), source: wp.array(dtype=wp.float64),
     );
     assert!(t.rust.contains("__map_score"));
 }
+
+#[test]
+fn portable_audit_preserves_disabled_reverse_and_rejects_ambiguous_names() {
+    let src = r#"import warp as wp
+@wp.kernel(enable_backward=False)
+def twice(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    y[i] = x[i] + x[i]
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("twice.py");
+    fs::write(&file, src).unwrap();
+    let audit = warp_import::derivative::module_audit(&file, src, None, None).unwrap();
+    let t = audit.findings.into_iter().next().unwrap().result.unwrap();
+    let plan = warp_import::derivative::module_forward(t).unwrap();
+    assert_eq!(plan.arity, 2);
+    assert!(warp_import::derivative::product(&file, src, "twice", None, None, &[]).is_err());
+    let duplicate = src.repeat(2);
+    fs::write(&file, &duplicate).unwrap();
+    let audit = warp_import::derivative::module_audit(&file, &duplicate, None, None).unwrap();
+    assert_eq!(audit.findings.len(), 2);
+    assert!(audit.findings.into_iter().all(|f| f.result.is_err()));
+}
+
+#[test]
+fn guarded_segment_does_not_validate_unused_offset_as_a_record() {
+    let src = r#"import warp as wp
+@wp.kernel
+def widths(offsets: wp.array(dtype=wp.int32), points: wp.array(dtype=wp.vec3d),
+           width: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    first = offsets[i]
+    last = offsets[i + 1]
+    result = wp.float64(0.0)
+    if last - first > 1:
+        result = points[last - 1][0] - points[first][0]
+    width[i] = result
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("segments.py");
+    fs::write(&file, src).unwrap();
+    let audit = warp_import::audit_modes(&file, src, None, None, Some("0"), Some("1")).unwrap();
+    assert!(audit.findings.into_iter().next().unwrap().result.unwrap().checked);
+}

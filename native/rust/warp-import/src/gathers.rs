@@ -11,6 +11,7 @@ pub(super) struct Reads {
     selected: BTreeMap<(String, Option<WidthGuard>), usize>,
     neighbours: BTreeSet<(String, String)>,
     records: BTreeSet<(String, usize, bool)>,
+    conditional_record: bool,
 }
 impl Compiler<'_> {
     pub(super) fn width_guard(&self, e: &Expr) -> Option<WidthGuard> {
@@ -58,11 +59,9 @@ impl Compiler<'_> {
         if !signed && width == 1 {
             return false;
         }
-        self.gathers
-            .entry(name.into())
-            .or_default()
-            .records
-            .insert((map, width, signed));
+        let reads = self.gathers.entry(name.into()).or_default();
+        reads.conditional_record |= self.in_branch && width > 1 && !signed;
+        reads.records.insert((map, width, signed));
         true
     }
     pub(super) fn note_gather(&mut self, name: &str, s: &ast::ExprSubscript) -> bool {
@@ -117,6 +116,11 @@ impl Compiler<'_> {
             return Ok(String::new());
         };
         let mut checks = String::new();
+        // Offset maps can contain end sentinels and empty segments. A
+        // whole-map precheck would inspect rows skipped by the branch.
+        if reads.conditional_record && self.allow_checked {
+            return Err("conditional record indexing needs checked loads".into());
+        }
         let rank = self.ranks[name];
         let writing = self.writes.contains(name);
         for (map, width, signed) in &reads.records {

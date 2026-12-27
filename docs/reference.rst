@@ -85,6 +85,27 @@ automatic caching and source discovery.
 Environment
 -----------
 
+.. envvar:: GPU_EXECUTION_RUNTIME
+
+   Select ``auto``, ``aot`` or ``portable``. A source wheel uses AOT. A native
+   wheel supports both paths. Direct Python imports choose the bundled path
+   when available. Use ``aot`` explicitly before importing full models.
+
+.. envvar:: GPU_EXECUTION_MEMORY_MIB
+
+   Positive per-session budget for logical device buffers in MiB. Set before
+   opening the device. The engine evicts idle scratch first and rejects
+   requests over budget. The default has no additional allocation cap.
+
+.. envvar:: GPU_EXECUTION_WINDOW_MIB
+
+   Limit the checked register window for independent device workers. The
+   default is 32 MiB. Reductions and queues retain their grouping.
+
+.. envvar:: GPU_EXECUTION_FUSION
+
+   Set to ``0`` before graph capture to keep adjacent transforms separate.
+
 .. envvar:: GPU_EXECUTION_CACHE
 
    Private directory for native builds and extensions. Defaults to

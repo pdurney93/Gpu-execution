@@ -118,6 +118,7 @@ static int warp_intersect_tri_tri(const float* a, const float* b) {
 #include <memory>
 #include <numeric>
 #include <unordered_map>
+#include <deque>
 #include <vector>
 
 namespace {
@@ -174,7 +175,8 @@ struct Cursor {
 };
 using Cursors = std::unordered_map<uint64_t, std::unique_ptr<Cursor>>;
 thread_local std::unordered_map<uint64_t, std::shared_ptr<Resource>> resources;
-thread_local std::vector<Cursors> scopes;
+// Growing the scope stack must not copy maps of move-only cursors on MSVC.
+thread_local std::deque<Cursors> scopes;
 std::atomic<uint64_t> sequence{1};
 uint64_t token() {
     auto id = sequence.fetch_add(1);

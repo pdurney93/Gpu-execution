@@ -6,12 +6,13 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
 import time
 
 from gpu_execution.discovery import discover, local
-from gpu_execution.toolchain import importer as resolve_importer, scan_environment
+from gpu_execution.toolchain import importer as resolve_importer, portable, scan_environment
 
 
 def configure(args, root, entry, search):
@@ -41,11 +42,32 @@ def configure(args, root, entry, search):
         env["GPU_EXECUTION_GPU_ONLY"] = "1"
     if env.get("GPU_EXECUTION_GPU_ONLY") == "1" and args.device in ("cpu", "vulkan-software"):
         raise ValueError("GPU-only mode requires physical hardware")
+    bundled = portable()
     importer = resolve_importer(planning=True)
-    env["GPU_EXECUTION_IMPORTER"] = str(importer)
-    plan = json.loads(subprocess.check_output([importer, "plan", *files], env=scan_environment(importer)))
+    if not bundled:
+        env["GPU_EXECUTION_IMPORTER"] = str(importer)
     required = set(args.kernel)
-    kernels = [k for k in plan["kernels"] if not required or k["kernel"] in required]
+
+    def inspect_plan(*options):
+        command = [importer, "plan", *options, *files]
+        result = json.loads(subprocess.check_output(command, env=scan_environment(importer)))
+        selected = [k for k in result["kernels"] if not required or k["kernel"] in required]
+        return result, selected
+
+    if bundled:
+        if env.get("GPU_EXECUTION_RUNTIME") == "portable" and args.device in ("cuda", "cuda:0", "rocm"):
+            raise ValueError("the portable runtime supports CPU and Vulkan")
+        plan, kernels = inspect_plan("--portable")
+        if env.get("GPU_EXECUTION_RUNTIME", "auto") == "auto" and (
+                any(k["reason"] for k in kernels) or args.device in ("cuda", "cuda:0", "rocm")):
+            if not shutil.which("cargo"):
+                raise ValueError("this selection requires an ahead-of-time Rust build. "
+                                 "Install Cargo or select a portable kernel subset with --kernel")
+            print(f"Selecting ahead-of-time Rust compilation for {args.device}", file=sys.stderr)
+            env["GPU_EXECUTION_RUNTIME"] = "aot"
+            plan, kernels = inspect_plan()
+    else:
+        plan, kernels = inspect_plan()
     errors = [f"{e['file']}: {e['reason']}" for e in plan["errors"]]
     errors.extend(f"missing kernel {name}" for name in sorted(required - {k["kernel"] for k in kernels}))
     modes = Counter(k["mode"] for k in kernels)

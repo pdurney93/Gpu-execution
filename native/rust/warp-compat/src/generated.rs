@@ -24,14 +24,86 @@ type Specialization = (usize, Option<Vec<bool>>);
 
 pub(super) struct Declaration {
     source: Option<String>,
+    float32: Option<(usize, Arc<adjoint::Plan>)>,
     pub(super) stamp: String,
     plans: Mutex<HashMap<Specialization, Arc<adjoint::Plan>>>,
 }
 
+#[cfg(feature = "portable")]
+#[derive(PartialEq)]
+struct Source {
+    path: std::path::PathBuf,
+    text: String,
+    precision: Option<String>,
+    roots: Option<String>,
+    globals: Option<std::ffi::OsString>,
+}
+
+#[cfg(feature = "portable")]
+struct Module {
+    input: Source,
+    dependencies: Vec<warp_import::Dependency>,
+    resolution: warp_import::Resolution,
+    plans: HashMap<String, Result<Arc<Declaration>, String>>,
+}
+
+#[cfg(feature = "portable")]
+impl Module {
+    fn current(&self, input: &Source) -> bool {
+        self.input == *input
+            && self.resolution.current(input.roots.as_deref())
+            && self
+                .dependencies
+                .iter()
+                .all(|dep| std::fs::read_to_string(&dep.path).is_ok_and(|s| s == dep.source))
+    }
+
+    fn compile(input: Source) -> Result<Self, String> {
+        let audit = derivative::module_audit(
+            &input.path,
+            &input.text,
+            input.precision.as_deref(),
+            input.roots.as_deref(),
+        )?;
+        let plans = audit
+            .findings
+            .into_iter()
+            .map(|f| {
+                let result = f.result.and_then(derivative::module_forward).map(
+                    |derivative::Forward {
+                         product,
+                         arity,
+                         stamp,
+                         float32,
+                     }| {
+                        Arc::new(Declaration {
+                            stamp,
+                            source: None,
+                            float32: float32.map(|(slot, product)| {
+                                (slot, Arc::new(adjoint::Plan::from(product)))
+                            }),
+                            plans: Mutex::new(HashMap::from([(
+                                (arity, None),
+                                Arc::new(adjoint::Plan::from(product)),
+                            )])),
+                        })
+                    },
+                );
+                (f.name, result)
+            })
+            .collect();
+        Ok(Self {
+            input,
+            dependencies: audit.dependencies,
+            resolution: audit.resolution,
+            plans,
+        })
+    }
+}
+
 impl Declaration {
     #[cfg(feature = "portable")]
-    pub(super) fn module(function: &Bound<'_, PyAny>, key: &str) -> Result<Self, String> {
-        check_environment().map_err(py_error)?;
+    pub(super) fn module(function: &Bound<'_, PyAny>, key: &str) -> Result<Arc<Self>, String> {
         if let Ok(selected) = std::env::var("WARP_ONLY_KERNELS") {
             if !selected.split(',').any(|s| s.trim() == key) {
                 return Err("kernel not selected for this run".into());
@@ -62,16 +134,27 @@ impl Declaration {
             }
         }
         let roots = std::env::var("WARP_IMPORT_ROOTS").ok();
-        let (product, arity, stamp) =
-            derivative::module_forward(&path, &source, key, precision, roots.as_deref())?;
-        Ok(Self {
-            stamp,
-            source: None,
-            plans: Mutex::new(HashMap::from([(
-                (arity, None),
-                Arc::new(adjoint::Plan::from(product)),
-            )])),
-        })
+        // Keep at most one module alive beyond its Python declarations.
+        // A new import or helper edit cannot reuse another file's plans.
+        static LAST: OnceLock<Mutex<Option<Module>>> = OnceLock::new();
+        let input = Source {
+            path,
+            text: source,
+            precision: precision.map(str::to_owned),
+            roots,
+            globals: std::env::var_os("WARP_GLOBALS"),
+        };
+        let mut last = LAST
+            .get_or_init(Default::default)
+            .lock()
+            .map_err(|_| "portable module cache unavailable")?;
+        if !last.as_ref().is_some_and(|m| m.current(&input)) {
+            *last = Some(Module::compile(input)?);
+        }
+        last.as_ref()
+            .and_then(|m| m.plans.get(key))
+            .cloned()
+            .unwrap_or_else(|| Err("missing module-level kernel".into()))
     }
 
     fn plan(
@@ -125,6 +208,7 @@ pub(super) fn declare(
         generated: Some(Arc::new(Declaration {
             stamp: warp_import::translation_id(&source),
             source: Some(source),
+            float32: None,
             plans: Mutex::default(),
         })),
         source_module: module.getattr("name")?.extract()?,
@@ -169,7 +253,15 @@ pub(super) fn launch<'py>(
         .ok_or_else(|| value_error("expected generated arguments"))?
         .py();
     let active = gradients.map(|v| v.iter().map(|g| !g.is_none()).collect::<Vec<_>>());
-    let plan = declaration.plan(key, args.len(), active)?;
+    let mut plan = declaration.plan(key, args.len(), active)?;
+    if let Some((slot, single)) = &declaration.float32 {
+        let input = args
+            .get(*slot)
+            .ok_or_else(|| value_error("missing generic array"))?;
+        if input.extract::<PyRef<'_, Array>>()?.dtype_name == "float32" {
+            plan = Arc::clone(single);
+        }
+    }
     if plan.rank != dims.len() {
         return Err(value_error("generated kernel rank mismatch"));
     }

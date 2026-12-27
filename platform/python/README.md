@@ -4,6 +4,12 @@ Translate supported NVIDIA Warp kernels to Rust and run them on CPU or
 Vulkan. The package provides the `warp` module, `gpu-execution` runner and
 `warp-import` compiler command.
 
+The Linux and Windows CI artifacts include native wheels with a compiled
+Rust engine. Install the wheel in a separate CPython 3.10+ environment
+and run `gpu-execution qualify --device cpu --output cpu.json`.
+For full model repositories use `GPU_EXECUTION_RUNTIME=aot` with the
+Rust build tools below. Vulkan requires a loader and driver. CUDA is optional.
+
 Use a separate virtual environment from `warp-lang`. Install current stable
 Rust with Cargo, a C++17 compiler, a linker and CPython 3.10+ with development
 headers. The wheel contains engine source. First use compiles native code

@@ -16,6 +16,7 @@ mod machine;
 mod geometry;
 mod packets;
 mod program;
+mod fusion;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod shader;
 pub use program::Program;

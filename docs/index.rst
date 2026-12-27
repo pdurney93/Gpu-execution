@@ -14,6 +14,7 @@ array storage, launch and synchronization.
    repositories
    reference
    performance
+   qualification
    development
 
 Start with :doc:`installation` to check one kernel on CPU. Follow

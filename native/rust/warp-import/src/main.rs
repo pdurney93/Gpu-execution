@@ -21,7 +21,7 @@ fn audit_path(path: &Path, source: &str, precision: Option<&str>) -> Result<warp
     )
 }
 
-const USAGE:&str="warp-import plan PATH ...\nwarp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
+const USAGE:&str="warp-import plan [--portable] PATH ...\nwarp-import inputs [PATH ...]\nwarp-import host OUT_DIR [cpu|vulkan|cuda|rocm] [--release]\nwarp-import inventory PATH REPORT.json [--build cpu|vulkan|both]\nwarp-import evidence INVENTORY.json OUT.json RUN.json ...\nwarp-import audit PATH [--strict]\nwarp-import emit FILE NAME\nwarp-import convert PATH OUT_DIR [--strict]\nwarp-import build PATH OUT_DIR [cpu|vulkan|cuda|rocm] [--release] [--strict] [--cpu-reference-sums] [--also PATH ...]";
 
 /// Work on independent modules concurrently, keeping output and diagnostics
 /// in source order. Read failures are fatal, but callers handle parse errors
@@ -154,6 +154,11 @@ fn inputs(roots: &[String]) -> Result<()> {
 
 /// Report translation status without importing Python or writing generated code.
 fn plan(paths: &[String]) -> Result<()> {
+    let portable = paths[0] == "--portable";
+    let paths = if portable { &paths[1..] } else { paths };
+    if paths.is_empty() {
+        return Err(USAGE.into());
+    }
     let precision = env::var("WARP_FLOAT").ok();
     let mut rows = Vec::new();
     let mut errors = Vec::new();
@@ -162,7 +167,7 @@ fn plan(paths: &[String]) -> Result<()> {
         files.extend(sources(Path::new(root))?);
     }
     let files: Vec<_> = files.into_iter().collect();
-    let cache = input_cache::location("plan", &files);
+    let cache = input_cache::location(if portable { "portable-plan" } else { "plan" }, &files);
     let roots = env::var("WARP_IMPORT_ROOTS").ok();
     if let Some(index) = cache
         .as_deref()
@@ -177,11 +182,24 @@ fn plan(paths: &[String]) -> Result<()> {
     let primary_paths = files.iter().cloned().collect();
     let mut index = input_cache::Index::default();
     let reports = map_files(&files, |path, text| {
-        let audit = audit_path(path, text, precision.as_deref())?;
+        let audit = if portable {
+            warp_import::derivative::module_audit(path, text, precision.as_deref(), roots.as_deref())?
+        } else {
+            audit_path(path, text, precision.as_deref())?
+        };
         let mut rows = Vec::new();
         let primary = audit.findings.into_iter().map(|entry| (entry, None));
         let variants = audit.overloads.into_iter().map(|alt| (alt.finding, Some(alt.class)));
         for (entry, variant) in primary.chain(variants) {
+            if portable {
+                let result = entry.result.and_then(warp_import::derivative::module_forward);
+                rows.push(serde_json::json!({
+                    "file": path, "line": entry.line, "kernel": entry.name, "variant": variant,
+                    "mode": if result.is_ok() { "checked_parallel" } else { "unsupported" },
+                    "reason": result.err(),
+                }));
+                continue;
+            }
             let mode = match &entry.result {
                 Err(_) => "unsupported",
                 Ok(t) if t.checked => "checked_parallel",

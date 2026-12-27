@@ -579,7 +579,9 @@ fn audit_module(
             .is_some_and(|names| !names.contains(f.name.as_str()))
         {
             Err("kernel not selected for this build".into())
-        } else if modes.differentiated.is_some() {
+        } else if modes.forward_only && (custom.is_some() || !f.decorator_list.iter().any(decorator)) {
+            Err("portable execution requires a module-level @wp.kernel".into())
+        } else if modes.differentiated.is_some() || modes.forward_only {
             if !modes.forward_only && f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
                 if call.keywords.iter().any(|kw| kw.arg.as_ref().is_some_and(|s| s.as_str()=="enable_backward")
                     && matches!(kw.value, Expr::Constant(ref v) if v.value == Constant::Bool(false))))) {
@@ -1463,6 +1465,7 @@ impl Compiler<'_> {
                 alias: self.alias,
                 constants: self.constants.clone(),
                 single_precision: true,
+                differentiated: self.differentiated,
                 checked_single: self.checked_single,
                 single: self.checked_single,
                 ordered: self.ordered,

@@ -8,7 +8,11 @@ import sys
 
 
 PROBE = """
-import json, sys, warp as wp
+import importlib, json, sys, warp as wp
+try:
+    importlib.import_module('warp.optim.linear')
+except ImportError:
+    pass
 def resolves(name):
     value = wp
     for part in name.split('.'):

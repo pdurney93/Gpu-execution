@@ -43,7 +43,7 @@ pub fn product(
     roots: Option<&str>,
     active: &[(usize, String)],
 ) -> Result<Product> {
-    let (t, p) = translate(Some(path), source, name, precision, roots, false)?;
+    let (t, p) = translate(Some(path), source, name, precision, roots)?;
     build(p, t.arguments, t.rank, active)
 }
 
@@ -55,23 +55,83 @@ pub fn generated(
     arity: usize,
     active: Option<&[bool]>,
 ) -> Result<Product> {
-    let (t, p) = translate(None, source, name, None, None, false)?;
+    let (t, p) = translate(None, source, name, None, None)?;
     fixed(t, p, arity, active)
 }
 
-/// Lower a file-backed kernel in the Rust runtime without invoking Cargo.
-/// The returned plan owns its instructions and all linked helper literals.
-pub fn module_forward(
+/// Compile the module in a single pass. The CLI and runtime must agree on
+/// which signatures can be run without a generated Rust entry point.
+pub fn module_audit(
     path: &std::path::Path,
     source: &str,
-    name: &str,
     precision: Option<&str>,
     roots: Option<&str>,
-) -> Result<(Product, usize, String)> {
-    let (t, p) = translate(Some(path), source, name, precision, roots, true)?;
+) -> Result<Audit> {
+    let mut audit = audit_module(
+        Some(path),
+        source,
+        precision,
+        &HashMap::new(),
+        roots,
+        Modes {
+            checked: true,
+            forward_only: true,
+            ..Default::default()
+        },
+    )?;
+    let mut counts = HashMap::new();
+    for row in &audit.findings {
+        *counts.entry(row.name.clone()).or_insert(0) += 1;
+    }
+    for row in &mut audit.findings {
+        if counts[&row.name] != 1 {
+            row.result = Err(format!("ambiguous kernel name {}", row.name));
+        } else if row.name.contains('.') || row.kind != "kernel" {
+            row.result = Err("portable execution requires a module-level @wp.kernel".into());
+        }
+    }
+    Ok(audit)
+}
+
+pub struct Forward {
+    pub product: Product,
+    pub arity: usize,
+    pub stamp: String,
+    pub float32: Option<(usize, Product)>,
+}
+
+pub fn module_forward(mut t: Translation) -> Result<Forward> {
     let stamp = t.translation_id();
     let arity = t.arity;
-    Ok((fixed(t, p, arity, None)?, arity, stamp))
+    let float32 = match (t.generic, t.float32.take()) {
+        (Some(slot), Some(other))
+            if t.arguments
+                .iter()
+                .any(|a| a.array && a.position == slot && a.field.is_none()) =>
+        {
+            Some((slot, portable_product(*other, arity)?))
+        }
+        (None, None) => None,
+        _ => return Err("unsupported generic argument selection".into()),
+    };
+    Ok(Forward {
+        product: portable_product(t, arity)?,
+        arity,
+        stamp,
+        float32,
+    })
+}
+
+fn portable_product(mut t: Translation, arity: usize) -> Result<Product> {
+    t.generic = None;
+    let p = t
+        .primal
+        .take()
+        .ok_or("unsupported portable kernel layout")?;
+    if p.layouts.len() != t.arguments.len() + t.rank.saturating_sub(1) {
+        return Err("unsupported portable arguments".into());
+    }
+    fixed(t, p, arity, None)
 }
 
 fn fixed(t: Translation, p: Primal, arity: usize, active: Option<&[bool]>) -> Result<Product> {
@@ -126,7 +186,6 @@ fn translate(
     name: &str,
     precision: Option<&str>,
     roots: Option<&str>,
-    forward_only: bool,
 ) -> Result<(Translation, Primal)> {
     let audit = audit_module(
         path,
@@ -137,7 +196,6 @@ fn translate(
         Modes {
             checked: true,
             differentiated: Some(name),
-            forward_only,
             ..Default::default()
         },
     )?;

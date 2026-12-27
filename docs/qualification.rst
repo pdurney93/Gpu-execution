@@ -1,0 +1,109 @@
+Compatibility and qualification
+===============================
+
+Rust execution paths
+--------------------
+
+The native wheels bundle the Rust compiler, device tools and CPython
+extension. The portable path lowers typed functions to checked instructions
+in memory. It caches the last module and verifies its source, helper
+dependencies and package resolution before reuse. Short eligible programs
+can lower directly to structured Vulkan shaders at 256 workers or more.
+Set ``GPU_EXECUTION_STRUCTURED_SHADER=0`` to compare the interpreter.
+
+The ahead-of-time path (AOT) generates Rust for the selected project and
+builds a cached extension. Use it for full applications, overloaded records,
+kernel factories and supported explicit adjoints. Both paths keep array
+storage, validation, scheduling and execution in Rust.
+
+.. list-table:: Static translation of the validation snapshots
+   :header-rows: 1
+
+   * - Source
+     - Definitions
+     - Rust AOT
+     - Portable
+   * - DarcyWarp
+     - 463
+     - 463
+     - 434
+   * - FloodWarp
+     - 529
+     - 529
+     - 499
+   * - RichardsWarp
+     - 365
+     - 365
+     - 361
+
+These are package-level definitions, including shared transport code in
+each repository. Counts exclude upstream tests. Translation does not verify
+runtime parameters or physical GPU execution. The table uses checked mode,
+FP64 and no ordered translation. Recompute coverage after a model update.
+
+.. code-block:: sh
+
+   export WARP_CHECKED=1 WARP_FLOAT=f64 WARP_ORDERED=0
+   export WARP_IMPORT_ROOTS=/absolute/path/to/package
+   warp-import inventory "$WARP_IMPORT_ROOTS" model.json
+   warp-import plan --portable "$WARP_IMPORT_ROOTS" > portable.json
+   python platform/api_coverage.py --reference-python /path/to/reference/python \
+       --output host-api.json model.json
+
+The reference interpreter needs warp-lang 1.17.0. The host comparison
+looks up callables recorded by the Rust inventory. It cannot prove argument
+compatibility, account for dynamic imports or verify an entire model.
+Use an isolated environment for each implementation.
+
+Numerical checks
+----------------
+
+Run the following commands in the installed bridge environment. Use a new
+output path for each run. No physical adapter is required for the first two.
+
+.. code-block:: sh
+
+   gpu-execution qualify --device cpu --steps 1024 --max-growth-mib 0 --output cpu.json
+   gpu-execution qualify --device vulkan-software --reference-python /path/to/reference/python \
+       --repeat 5 --steps 256 --max-growth-mib 0 --output mesa.json
+   gpu-execution devices
+   gpu-execution qualify --device vulkan:0 --steps 256 --output hardware.json
+   gpu-execution qualify --device vulkan:0 --steps 256 --baseline hardware.json \
+       --max-slowdown 0.20 --max-growth-mib 0 --output repeat.json
+
+The default reference is the Rust CPU backend. Use ``--reference-python``
+for independent numerical comparisons. The command checks seeded FP32
+and FP64 routing, wetting and drying, mass conservation, checkpoint restore,
+a periodic Jacobi solve and its residual history. NumPy checks the equations
+inside each subprocess. Repeats must agree exactly on the same device.
+The report records the adapter, driver, launch counts, paths, allocation
+counters, timings and maximum absolute differences. Physical mode rejects
+CPU or software Vulkan execution. The CPU reference runs separately.
+
+Use ``--seed`` and ``--size`` to change the problem. The warm median excludes
+the first run and includes NumPy checks and readbacks. Compare the same
+device, driver, size, seed and step count under similar load. The growth
+budget measures logical device buffer bytes after warm-up. It excludes
+driver memory, host objects and compiler allocations.
+
+Graph replay and memory
+-----------------------
+
+The Rust graph optimizer pairs adjacent, one-dimensional FP64 pointwise
+transforms with a shared intermediate. All three arrays must be disjoint
+and cover the launch. The intermediate remains visible. Indirect indices,
+branches, atomics, views and overlapping buffers prevent fusion. A trace
+replays the original pair to preserve per-kernel evidence. Compare untraced
+runs with the native wheel from the project root.
+
+.. code-block:: sh
+
+   GPU_EXECUTION_DEVICE=vulkan-software GPU_EXECUTION_FUSION=0 python platform/benchmark_graph.py
+   GPU_EXECUTION_DEVICE=vulkan-software GPU_EXECUTION_FUSION=1 python platform/benchmark_graph.py
+
+Stream handles on a device share its ordered queue. Recording an event
+waits for completion. Event timings are synchronized wall-clock milliseconds.
+There is no independent stream overlap or CUDA stream pointer. Memory pool
+queries expose allocated bytes, high-water mark and scratch retention limit.
+The CPU ordered mode described in :doc:`repositories` remains necessary
+for launches with intentional dependencies between workers.

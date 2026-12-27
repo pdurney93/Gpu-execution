@@ -3,6 +3,7 @@
 #![cfg(feature = "python")]
 #![forbid(unsafe_code)]
 mod api;
+mod events;
 mod binding;
 mod context;
 mod graph;
@@ -1581,7 +1582,7 @@ fn decorate(function: &Bound<'_, PyAny>) -> PyResult<Kernel> {
             } else {
                 match generated::Declaration::module(function, &key) {
                     Ok(plan) => {
-                        generated = Some(std::sync::Arc::new(plan));
+                        generated = Some(plan);
                         Err("portable kernel has no static entry point".into())
                     }
                     Err(reason) => Err(format!("{key}: {reason}")),
