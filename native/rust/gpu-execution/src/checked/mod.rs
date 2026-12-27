@@ -338,7 +338,11 @@ fn attempt(
         plan.folds[slot].is_none_or(|fold| fold.accepts(kind))
     };
     let layouts = &plan.layouts;
-    let (registers, code, constants) = (program.registers, program.code, program.constants);
+    let (registers, code, constants) = (
+        program.registers,
+        program.code.as_ref(),
+        program.constants.as_ref(),
+    );
     device.require(true, 7)?;
     // The original worker window fixes reduction grouping and remains
     // unchanged. Only shrink the backing storage for a verified device
@@ -534,17 +538,26 @@ fn attempt(
         directory.push(geometries.len() as f64);
         size(&mut source_len, directory.len())?;
     }
-    let mut inputs = device.scratch_empty::<f64>(source_len.max(1))?;
-    for (slot, bank) in &geometries {
-        inputs.copy_from(bank, prefix[*slot] as usize, 0, bank.len())?;
-    }
-    if !directory.is_empty() {
-        inputs.copy_from(
-            &device.upload(&directory)?,
-            source_len - directory.len(),
-            0,
-            directory.len(),
-        )?;
+    // A literal/scalar-only bank can be borrowed in its entirety. Mixed
+    // banks still pack immutable arrays behind the prefix on the device.
+    let prefix_only = source_len == prefix.len() && !prefix.is_empty();
+    let mut packed = if prefix_only {
+        None
+    } else {
+        Some(device.scratch_empty::<f64>(source_len.max(1))?)
+    };
+    if let Some(inputs) = &mut packed {
+        for (slot, bank) in &geometries {
+            inputs.copy_from(bank, prefix[*slot] as usize, 0, bank.len())?;
+        }
+        if !directory.is_empty() {
+            inputs.copy_from(
+                &device.upload(&directory)?,
+                source_len - directory.len(),
+                0,
+                directory.len(),
+            )?;
+        }
     }
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     // Reserve the tail for a bounded transactional diagnostic journal.
@@ -555,7 +568,7 @@ fn attempt(
     }
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
 
-    if !prefix.is_empty() {
+    if let Some(inputs) = packed.as_mut().filter(|_| !prefix.is_empty()) {
         match &mut inputs.storage {
             crate::Storage::Cpu(slice) => slice[..prefix.len()].copy_from_slice(&prefix),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
@@ -575,7 +588,10 @@ fn attempt(
             Binding::Input(_, _, _) if header[3] == 1 => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out)?,
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}
-            Binding::Input(x, _, _) => x.snapshot(&mut inputs, start)?,
+            Binding::Input(_, _, _) if len == 0 => {}
+            Binding::Input(x, _, _) => {
+                x.snapshot(packed.as_mut().ok_or("missing input bank")?, start)?
+            }
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out)?,
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
@@ -592,7 +608,7 @@ fn attempt(
     // pool. All accesses to writable aliases still use the staged owner.
     let mut views = Vec::new();
     if host {
-        let packed = inputs.host();
+        let packed = packed.as_ref().map_or(prefix.as_slice(), |b| b.host());
         views.push(packed);
         for (arg, header) in bindings.iter().zip(table.as_chunks_mut::<HEADER>().0) {
             if header[3] != 0 {
@@ -622,6 +638,17 @@ fn attempt(
             .unwrap_or(0);
         (cursor, limit)
     });
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let resident;
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let inputs = match &packed {
+        Some(buffer) => Some(buffer),
+        None if host => None,
+        None => {
+            resident = device.resident(&prefix)?;
+            Some(&*resident)
+        }
+    };
     // A successful specialization needs neither a register bank nor a
     // device copy of the instruction stream. All outputs remain staged
     // until every dispatched worker reports completion.
@@ -631,14 +658,21 @@ fn attempt(
             let shader = program
                 .structured(plan)
                 .ok_or("missing structured shader")?;
-            Some(shader.run(device, n, &table, &inputs, &mut staged, &mut tags)?)
+            Some(shader.run(
+                device,
+                n,
+                &table,
+                inputs.ok_or("missing shader input")?,
+                &mut staged,
+                &mut tags,
+            )?)
         }
         (Some((_, settings)), Some(shader)) if shader.enabled(settings.compile) => {
             Some(shader.run(
                 device,
                 n,
                 &table,
-                &inputs,
+                inputs.ok_or("missing shader input")?,
                 &mut staged,
                 &mut tags,
                 settings.lanes,
@@ -672,7 +706,7 @@ fn attempt(
             table: &table,
             host_inputs: &views,
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-            input: &inputs,
+            input: inputs,
             staged: &mut staged,
             registers: &mut registers,
             tags: &mut tags,
@@ -718,7 +752,7 @@ fn attempt(
     {
         let out = header[2] as usize;
         match arg {
-            Binding::Update(x, _, _) => x.commit(&staged, out)?,
+            Binding::Update(x, _, _) => x.publish(&mut staged, out)?,
             Binding::AtomicBits(x, _) => x.copy_words(&tags, 0, out, x.len())?,
             Binding::Atomic(x, _) => x.copy_from(&tags, 0, out, x.len())?,
             _ => {}
@@ -741,7 +775,7 @@ struct Job<'a> {
     table: &'a [u32],
     host_inputs: &'a [&'a [f64]],
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    input: &'a Buffer<f64>,
+    input: Option<&'a Buffer<f64>>,
     staged: &'a mut Buffer<f64>,
     registers: &'a mut Buffer<f64>,
     tags: &'a mut Buffer<i32>,
@@ -784,8 +818,11 @@ impl Job<'_> {
         let serial = std::env::var_os("GPU_EXECUTION_CPU_ORDERED")
             .is_some_and(|s| s == "1");
         let limit_ticks = if serial { MAX_TICKS * 16 } else { MAX_TICKS };
+        // A serial chain is one owner. Reduction packets also use tags to
+        // mark first contributions, so they still need per-worker resets.
+        let shared_owner = serial && self.packet == 0;
         for worker in 0..self.total {
-            if serial && worker > 0 {
+            if serial && !shared_owner && worker > 0 {
                 let tags = self.tags.host_mut();
                 for binding in self.table.chunks_exact(HEADER) {
                     if binding[3] == 1 {
@@ -817,6 +854,7 @@ impl Job<'_> {
                 tick += 1;
                 let mut state = CpuWorker {
                     worker,
+                    owner: if shared_owner { 1 } else { worker as i32 + 1 },
                     code: self.code,
                     table: self.table,
                     input: self.host_inputs,
@@ -849,6 +887,7 @@ impl Job<'_> {
         use crate::tuning::{Family, Kernel, Precision};
         let device = self.device;
         let gpu = device.accelerator().ok_or("expected accelerator")?;
+        let input = self.input.ok_or("missing device input")?;
         let table = device.resident(self.table)?;
         let code = device.resident(self.code)?;
         let mut report = device.scratch(if self.packet == 0 { 2 } else { 3 }, 0i32)?;
@@ -933,7 +972,7 @@ impl Job<'_> {
                         launch.dim,
                         code.arg(),
                         table.arg(),
-                        self.input.arg(),
+                        input.arg(),
                         self.staged.arg(),
                         self.registers.arg(),
                         self.tags.arg(),

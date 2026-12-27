@@ -82,6 +82,7 @@ macro_rules! evaluator {
         pub(in crate::checked) fn run(
             lane: usize,
             first: usize,
+            owner: i32,
             count: usize,
             packet: usize,
             code: &[u32],
@@ -96,7 +97,6 @@ macro_rules! evaluator {
             $(#[$special])* wide: bool,
             $(#[$special])* geometry: bool,
         ) -> i32 {
-            let owner = (first + lane) as i32 + 1i32;
             let mut pc = regs[lane] as i32;
             let mut error = 0i32;
             let mut work = 0u32;
@@ -1167,6 +1167,7 @@ pub(super) mod gpu {
                 status = run(
                     lane,
                     first as usize,
+                    (first as usize + lane) as i32 + 1i32,
                     n as usize,
                     packet as usize,
                     code,

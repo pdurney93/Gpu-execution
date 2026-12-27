@@ -3,7 +3,7 @@
 //! slices. No array, device, launch dimension or scalar value is cached.
 use super::{Binding, Device, Result};
 use execution_ir::{Layout, WORDS};
-use std::sync::OnceLock;
+use std::{borrow::Cow, sync::OnceLock};
 
 /// A reusable checked program. Its first verified binding layout is
 /// fixed for its lifetime. Later launches can change lengths, argument
@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 pub struct Program<'a> {
     pub(super) registers: u32,
     pub(super) window_registers: u32,
-    pub(super) code: &'a [u32],
-    pub(super) constants: &'a [f64],
+    pub(super) code: Cow<'a, [u32]>,
+    pub(super) constants: Cow<'a, [f64]>,
     pub(super) cpu: Option<super::cpu::Kernel>,
     grid_stride: bool,
     pub(super) structured_shader: StructuredPolicy,
@@ -95,13 +95,25 @@ impl StructuredPolicy {
     }
 }
 
+impl Program<'static> {
+    /// Own a dynamic kernel's instructions so verification and shader plans
+    /// can be reused across launches without extending borrowed lifetimes.
+    pub fn owned(registers: u32, code: Vec<u32>, constants: Vec<f64>) -> Self {
+        Self {
+            code: Cow::Owned(code),
+            constants: Cow::Owned(constants),
+            ..Self::new(registers, &[], &[])
+        }
+    }
+}
+
 impl<'a> Program<'a> {
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
         Self {
             registers,
             window_registers: registers,
-            code,
-            constants,
+            code: Cow::Borrowed(code),
+            constants: Cow::Borrowed(constants),
             cpu: None,
             grid_stride: false,
             structured_shader: StructuredPolicy::Environment,
@@ -228,7 +240,7 @@ impl<'a> Program<'a> {
     ) -> Option<&'p super::shader::Structured> {
         let slot = plan.structured.as_ref()?;
         if slot.get().is_none() {
-            let _ = slot.set(super::shader::Structured::new(self.code, self.registers));
+            let _ = slot.set(super::shader::Structured::new(&self.code, self.registers));
         }
         slot.get()?.as_ref()
     }
@@ -236,7 +248,7 @@ impl<'a> Program<'a> {
     pub(super) fn verify(&self, bindings: &[Binding<'_>]) -> Result<&Verification> {
         if self.verified.get().is_none() {
             let layouts: Vec<_> = bindings.iter().map(Binding::layout).collect();
-            execution_ir::verify(self.code, self.registers, self.constants.len(), &layouts)?;
+            execution_ir::verify(&self.code, self.registers, self.constants.len(), &layouts)?;
             let mut folds = vec![None; layouts.len()];
             let mut wide = false;
             let mut packets = false;
@@ -291,7 +303,7 @@ impl<'a> Program<'a> {
                 execution_ir::Queue::recognize(
                     self.code.as_chunks::<WORDS>().0,
                     self.registers,
-                    self.constants,
+                    &self.constants,
                     &layouts,
                 )
             } else {
@@ -303,7 +315,7 @@ impl<'a> Program<'a> {
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 shader: match queue {
                     Some(candidate) => {
-                        super::shader::Plan::new(self.code, self.registers, candidate)
+                        super::shader::Plan::new(&self.code, self.registers, candidate)
                     }
                     None => None,
                 },

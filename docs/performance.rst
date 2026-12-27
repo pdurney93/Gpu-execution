@@ -24,6 +24,43 @@ For production measurements set ``GPU_EXECUTION_PROFILE=release`` before
 starting the process. Keep arrays resident across launches and avoid
 reading them back until the host needs the result.
 
+Measure generated kernels
+-------------------------
+
+From a source checkout with the package installed, run the following
+commands in separate processes. Each JSON report includes synchronized
+samples in microseconds per launch. The script checks the FP64 forward
+result, accumulated gradients and preservation of external seeds.
+
+.. code-block:: console
+
+   python platform/benchmark_compat.py --device cpu --ordered-sizes 4096 16384 32768
+   GPU_EXECUTION_DEVICE=vulkan-software python platform/benchmark_compat.py --device vulkan-software
+
+The ordered test uses a dependent chain of updates on CPU. Compare it
+only with the same execution mode. A software Vulkan adapter is useful
+for checking dispatch, numerical results and regressions on the same
+host. Use the physical adapter for GPU throughput and memory measurements.
+
+Where work is reused
+--------------------
+
+* The installed loader caches input discovery and repository preflight
+  in its private cache. A repeated scan enumerates the source set, checks
+  file contents and verifies import resolution, including previously
+  absent candidates. A corrupt scan index is rebuilt. A corrupt native
+  extension still fails its integrity check.
+* An extension records the kernel bindings found during compilation.
+  At import time it checks source and helper contents, precision and
+  package paths. If they differ, the compiler translates the module again
+  and requires an exact match with a compiled entry.
+* A generated kernel reuses its verified program for a given argument
+  count and set of active gradients. The cache holds up to 16 signatures
+  per declaration. Each launch binds the current arrays and scalars.
+* A checked FP64 kernel with one output occupying the whole staging
+  buffer can publish the result by exchanging allocations after success.
+  Multiple outputs and converted types retain the copy path.
+
 Collective costs
 ----------------
 

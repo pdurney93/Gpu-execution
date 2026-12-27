@@ -210,7 +210,8 @@ fn stop_kernel_trace(py: Python<'_>) -> PyResult<Vec<Py<PyDict>>> {
                 cache.get(&item.source),
                 std::fs::read_to_string(&item.source),
             ) {
-                if !unit.current(&text) {
+                if !std::fs::canonicalize(&item.source).is_ok_and(|path| unit.current(&path, &text))
+                {
                     revision = None;
                 }
             } else {

@@ -1326,7 +1326,7 @@ fn copy(
 #[pyclass(dict, skip_from_py_object)]
 #[derive(Clone)]
 struct Kernel {
-    generated: Option<String>,
+    generated: Option<std::sync::Arc<generated::Declaration>>,
     #[pyo3(get)]
     key: String,
     #[pyo3(get)]
@@ -1364,32 +1364,28 @@ impl Kernel {
     }
 }
 
-// Re-translate each distinct module once. Equality of the binding key
-// includes resolved constants, helper bodies, argument paths, types and layouts.
-// Do not key by function name, line number or modification time alone.
-type Registry = HashMap<String, Result<usize, String>>;
-#[derive(Clone)]
-struct RecordChoice {
-    parameter: String,
-    class: String,
-    origin: std::path::PathBuf,
-    compiled: Result<usize, String>,
-}
+use warp_import::link::{Module as LinkedModule, RecordChoice};
+
+type ModuleEntry = ((&'static str, Option<&'static str>), &'static [u8]);
 struct CompiledModule {
-    factories: HashMap<String, (String, HashMap<i32, usize>)>,
-    choices: HashMap<String, Vec<RecordChoice>>,
+    linked: LinkedModule,
+    path: std::path::PathBuf,
     precision: Option<&'static str>,
     source: String,
-    dependencies: Vec<warp_import::Dependency>,
-    registry: Registry,
     products: adjoint::Plans,
 }
 impl CompiledModule {
-    fn current(&self, source: &str) -> bool {
-        if self.source != source {
+    fn current(&self, path: &std::path::Path, source: &str) -> bool {
+        if self.source != source
+            || self.path != path
+            || !self
+                .linked
+                .resolution
+                .current(option_env!("WARP_IMPORT_ROOTS"))
+        {
             return false;
         }
-        for dep in &self.dependencies {
+        for dep in &self.linked.dependencies {
             match std::fs::read_to_string(&dep.path) {
                 Ok(contents) if contents == dep.source => {}
                 _ => return false,
@@ -1439,71 +1435,45 @@ fn inspect_kernel(
     let Ok(mut cache) = MODULES.get_or_init(Default::default).lock() else {
         return Err("module cache unavailable".into());
     };
+    let canonical = std::fs::canonicalize(&path).map_err(io_error)?;
     let current = match cache.get(&path) {
-        Some(entry) => entry.precision == precision && entry.current(&source),
+        Some(entry) => entry.precision == precision && entry.current(&canonical, &source),
         None => false,
     };
     if !current {
-        let mut registry = Registry::new();
-        let linked = warp_import::audit_with_sum_order(
-            std::path::Path::new(&path),
-            &source,
-            precision,
-            option_env!("WARP_IMPORT_ROOTS"),
-            option_env!("WARP_ORDERED"),
-            option_env!("WARP_CHECKED"),
-            if cfg!(cpu_reference_sums) {
-                warp_import::SumOrder::Input
-            } else {
-                warp_import::SumOrder::Tree
-            },
-        )?;
-        let mut variants: HashMap<String, Vec<RecordChoice>> = HashMap::new();
-        for record in linked.overloads {
-            let compiled = match record.finding.result {
-                Ok(t) => compiled_id(&t.binding_key())
-                    .ok_or_else(|| "record overload changed, rebuild the extension".to_string()),
-                Err(e) => Err(e),
-            };
-            variants
-                .entry(record.finding.name)
-                .or_default()
-                .push(RecordChoice {
-                    parameter: record.parameter,
-                    class: record.class,
-                    origin: record.origin,
-                    compiled,
-                });
-        }
-        let mut factories = HashMap::new();
-        for f in linked.findings {
-            if let Ok(t) = &f.result {
-                if let Some((parameter, first, variants)) = &t.factory {
-                    let cases = std::iter::once((*first, t))
-                        .chain(variants.iter().map(|(v, t)| (*v, t)))
-                        .filter_map(|(v, t)| Some((v, compiled_id(&t.binding_key())?)))
-                        .collect();
-                    factories.insert(f.name.clone(), (parameter.clone(), cases));
-                }
+        let roots = option_env!("WARP_IMPORT_ROOTS");
+        let snapshot = canonical
+            .to_str()
+            .and_then(|file| {
+                PRELINKED
+                    .binary_search_by_key(&(file, precision), |m| m.0)
+                    .ok()
+            })
+            .and_then(|slot| LinkedModule::restore(PRELINKED[slot].1, &source, roots));
+        let linked = match snapshot {
+            Some(module) => module,
+            None => {
+                let audit = warp_import::audit_with_sum_order(
+                    std::path::Path::new(&path),
+                    &source,
+                    precision,
+                    roots,
+                    option_env!("WARP_ORDERED"),
+                    option_env!("WARP_CHECKED"),
+                    if cfg!(cpu_reference_sums) {
+                        warp_import::SumOrder::Input
+                    } else {
+                        warp_import::SumOrder::Tree
+                    },
+                )?;
+                LinkedModule::link(
+                    audit,
+                    built == precision,
+                    |_| true,
+                    |t| compiled_id(&t.binding_key()),
+                )
             }
-            let status = match f.result {
-                Ok(t) => match compiled_id(&t.binding_key()) {
-                    Some(id) => Ok(id),
-                    None if built != precision => Err("WP_FLOAT differs from this build, rebuild with the application's precision".into()),
-                    None => Err("source is new or changed, rebuild this project's extension".into()),
-                },
-                Err(reason) => Err(reason),
-            };
-            match registry.entry(f.name) {
-                std::collections::hash_map::Entry::Occupied(mut duplicate) => {
-                    variants.remove(duplicate.key());
-                    let _ = duplicate.insert(Err("ambiguous kernel declaration".into()));
-                }
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(status);
-                }
-            }
-        }
+        };
         if cache.len() >= 256 {
             cache.clear();
         }
@@ -1512,18 +1482,16 @@ fn inspect_kernel(
             CompiledModule {
                 precision,
                 source,
-                factories,
-                choices: variants,
+                path: canonical,
+                linked,
                 products: Default::default(),
-                dependencies: linked.dependencies,
-                registry,
             },
         );
     }
-    if let Some(available) = cache[&path].choices.get(key) {
+    if let Some(available) = cache[&path].linked.bindings.choices.get(key) {
         choices.clone_from(available);
     }
-    if let Some((parameter, cases)) = cache[&path].factories.get(key) {
+    if let Some((parameter, cases)) = cache[&path].linked.bindings.factories.get(key) {
         let names: Vec<String> = code
             .getattr("co_freevars")
             .and_then(|x| x.extract())
@@ -1559,7 +1527,12 @@ fn inspect_kernel(
             if value.is_instance_of::<PyModule>() {
                 if let Ok(file) = value.getattr("__file__").and_then(|p| p.extract::<std::path::PathBuf>()) {
                     if let Ok(path_on_disk) = file.canonicalize() {
-                        if cache[&path].dependencies.iter().any(|d| d.path == path_on_disk) {
+                        if cache[&path]
+                            .linked
+                            .dependencies
+                            .iter()
+                            .any(|d| d.path == path_on_disk)
+                        {
                             continue;
                         }
                     }
@@ -1568,7 +1541,7 @@ fn inspect_kernel(
             return Err(format!("unsupported kernel capture {name}"));
         }
     }
-    match cache[&path].registry.get(key) {
+    match cache[&path].linked.bindings.registry.get(key) {
         Some(result) => result.clone(),
         None => Err("expected a module-level @wp.kernel".into()),
     }

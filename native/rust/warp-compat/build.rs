@@ -41,6 +41,7 @@ fn main() {
         println!("cargo:rerun-if-changed={text}");
     }
     let mut kernels = BTreeMap::new();
+    let mut snapshots = BTreeMap::new();
     let mut skipped = 0;
     let mut unparsed = 0;
     let mut unselected = 0usize;
@@ -76,7 +77,7 @@ fn main() {
                     }
                 }
                 for (pass, wp_float) in passes.iter().enumerate() {
-                    let entries = match warp_import::audit_with_sum_order(
+                    let entries = match warp_import::audit_selected(
                         &path,
                         &text,
                         *wp_float,
@@ -84,6 +85,7 @@ fn main() {
                         env::var("WARP_ORDERED").ok().as_deref(),
                         env::var("WARP_CHECKED").ok().as_deref(),
                         order,
+                        only.as_ref(),
                     ) {
                         Ok(entries) => entries,
                         Err(reason) => {
@@ -98,49 +100,47 @@ fn main() {
                             continue;
                         }
                     };
-                    for dep in entries.dependencies {
+                    for dep in &entries.dependencies {
                         watch(&dep.path);
                     }
-                    let mut findings = entries.findings;
-                    for record in entries.overloads {
-                        findings.push(record.finding);
+                    if entries.findings.is_empty() && entries.overloads.is_empty() {
+                        continue;
                     }
-                    for finding in findings {
-                        if let Some(only) = &only {
-                            if !only.contains(finding.name.as_str()) {
-                                if pass == 0 {
-                                    unselected += 1;
-                                }
-                                continue;
+                    let linked = warp_import::link::Module::link(
+                        entries,
+                        pass == 0,
+                        |finding| {
+                            if only
+                                .as_ref()
+                                .is_some_and(|names| !names.contains(&finding.name))
+                            {
+                                unselected += usize::from(pass == 0);
+                                return false;
                             }
-                        }
-                        match finding.result {
-                            Ok(t) => {
-                                if let Some((_, _, cases)) = &t.factory {
-                                    for (_, variant) in cases {
-                                        kernels
-                                            .entry(variant.binding_key())
-                                            .or_insert_with(|| variant.clone());
-                                    }
-                                }
-                                kernels.entry(t.binding_key()).or_insert(t);
-                            }
-                            Err(reason) => {
-                                if pass == 0 {
-                                    skipped += 1;
-                                    if strict {
-                                        let reason = reason.replace(['\r', '\n'], " ");
-                                        println!(
-                                            "cargo:warning={}:{} {} {reason}",
-                                            path.display(),
-                                            finding.line,
-                                            finding.name
-                                        );
-                                    }
+                            if let (0, Err(reason)) = (pass, &finding.result) {
+                                skipped += 1;
+                                if strict {
+                                    let reason = reason.replace(['\r', '\n'], " ");
+                                    println!(
+                                        "cargo:warning={}:{} {} {reason}",
+                                        path.display(),
+                                        finding.line,
+                                        finding.name
+                                    );
                                 }
                             }
-                        }
-                    }
+                            true
+                        },
+                        |t| {
+                            let next = kernels.len();
+                            Some(kernels.entry(t.binding_key()).or_insert((next, t)).0)
+                        },
+                    );
+                    let key = (
+                        path.canonicalize().unwrap().to_str().unwrap().to_owned(),
+                        wp_float.map(str::to_owned),
+                    );
+                    snapshots.insert(key, linked.snapshot(&text));
                 }
             }
         }
@@ -163,15 +163,30 @@ fn main() {
     }
     let copies: Vec<_> = kernels
         .values()
-        .flat_map(|kernel| kernel.dtype_variants.iter().map(|(_, _, t)| t.clone()))
+        .flat_map(|(_, kernel)| kernel.dtype_variants.iter().map(|(_, _, t)| t.clone()))
         .collect();
     for copy in copies {
-        kernels.entry(copy.binding_key()).or_insert(copy);
+        let next = kernels.len();
+        kernels.entry(copy.binding_key()).or_insert((next, copy));
     }
     let ids: BTreeMap<_, _> = kernels.keys().zip(0usize..).collect();
     let mut dtype_ids = String::new();
     let mut dtype_slots = String::new();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut sorted = vec![0usize; kernels.len()];
+    for (id, (position, _)) in kernels.values().enumerate() {
+        sorted[*position] = id;
+    }
+    let mut modules = String::new();
+    for (index, ((source, precision), snapshot)) in snapshots.into_iter().enumerate() {
+        let file = out.join(format!("module{index}.json"));
+        fs::write(&file, snapshot.encode(&sorted).unwrap()).unwrap();
+        writeln!(
+            modules,
+            "(({source:?},{precision:?}), include_bytes!({file:?})),"
+        )
+        .unwrap();
+    }
     let mut functions = String::new();
     let mut registry = String::new();
     let mut stamps = String::new();
@@ -183,7 +198,7 @@ fn main() {
         "device:&Device,dims:&[usize],args:&[Bound<'_,PyAny>],plan:&binding::StoragePlan";
     let mut parameters = String::new();
     let mut signatures = String::new();
-    for (id, (key, kernel)) in kernels.iter().enumerate() {
+    for (id, (key, (_, kernel))) in kernels.iter().enumerate() {
         // Keep the compiler's source maps local to each kernel. Binding keys
         // contain the full translation and need no Rust tokenization.
         let source = out.join(format!("k{id}.rs"));
@@ -410,6 +425,7 @@ fn main() {
         fn specialize_id(id: usize, dtype: &str) -> usize {{
             match (id, dtype) {{ {dtype_ids} _ => id }}
         }}
+        static PRELINKED: &[ModuleEntry] = &[{modules}];
         fn compiled_id(key:&str)->Option<usize> {{
             static KEYS:&[&str]=&[{registry}];
             KEYS.binary_search(&key).ok()

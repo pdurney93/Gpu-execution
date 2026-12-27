@@ -2,7 +2,7 @@
 //! Explicitly supplied source uses the checked interpreter on the selected
 //! device. It never enters the ahead-of-time registry or runs Python bodies.
 use super::*;
-use gpu_execution::checked::{Binding, Program};
+use gpu_execution::checked::Binding;
 use std::sync::Arc;
 use warp_import::derivative;
 
@@ -20,6 +20,42 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("_collect_declarations", declarations.getattr("collect")?)
 }
 
+type Specialization = (usize, Option<Vec<bool>>);
+
+pub(super) struct Declaration {
+    source: String,
+    stamp: String,
+    plans: Mutex<HashMap<Specialization, Arc<adjoint::Plan>>>,
+}
+
+impl Declaration {
+    fn plan(
+        &self,
+        key: &str,
+        arity: usize,
+        active: Option<Vec<bool>>,
+    ) -> PyResult<Arc<adjoint::Plan>> {
+        let mut plans = self
+            .plans
+            .lock()
+            .map_err(|_| value_error("generated plan cache unavailable"))?;
+        let signature = (arity, active);
+        if let Some(plan) = plans.get(&signature) {
+            return Ok(Arc::clone(plan));
+        }
+        let product = derivative::generated(&self.source, key, arity, signature.1.as_deref())
+            .map_err(|e| unsupported(format!("{key}: {e}")))?;
+        let plan = Arc::new(adjoint::Plan::from(product));
+        // Gradient masks grow exponentially with arity. Recorded commands
+        // keep their own references when the declaration cache turns over.
+        if plans.len() >= 16 {
+            plans.clear();
+        }
+        plans.insert(signature, Arc::clone(&plan));
+        Ok(plan)
+    }
+}
+
 pub(super) fn declare(
     function: &Bound<'_, PyAny>,
     key: String,
@@ -31,9 +67,14 @@ pub(super) fn declare(
         .import("warp")?
         .getattr("_collect_declarations")?
         .call1((function, &key, source))?;
+    let source: String = code.extract()?;
     Ok(Kernel {
         key,
-        generated: Some(code.extract()?),
+        generated: Some(Arc::new(Declaration {
+            stamp: warp_import::translation_id(&source),
+            source,
+            plans: Mutex::default(),
+        })),
         source_module: module.getattr("name")?.extract()?,
         source_path: function
             .getattr("__code__")?
@@ -59,7 +100,7 @@ pub(super) struct Command {
 }
 
 pub(super) fn launch<'py>(
-    source: &str,
+    declaration: &Declaration,
     kernel: &Kernel,
     dims: Vec<usize>,
     args: &[Bound<'py, PyAny>],
@@ -74,8 +115,7 @@ pub(super) fn launch<'py>(
         .ok_or_else(|| value_error("expected generated arguments"))?
         .py();
     let active = gradients.map(|v| v.iter().map(|g| !g.is_none()).collect::<Vec<_>>());
-    let plan = derivative::generated(source, key, args.len(), active.as_deref())
-        .map_err(|e| unsupported(format!("{key}: {e}")))?;
+    let plan = declaration.plan(key, args.len(), active)?;
     if plan.rank != dims.len() {
         return Err(value_error("generated kernel rank mismatch"));
     }
@@ -157,13 +197,13 @@ pub(super) fn launch<'py>(
     }
     let cmd = Command {
         meta: binding::kernel_meta(kernel),
-        stamp: warp_import::translation_id(source),
+        stamp: declaration.stamp.clone(),
         target: target.unwrap_or_else(context::default_device),
         dims,
         plan: adjoint::Product {
             slots: (0..flat.len()).collect(),
             gradients: targets,
-            plan: Arc::new(plan),
+            plan,
         },
         flat,
         reverse: gradients.is_some(),
@@ -326,7 +366,7 @@ impl Command {
             for &extent in self.dims.iter().skip(1) {
                 bindings.push(Binding::Scalar(extent as f64));
             }
-            Program::new(plan.registers, &plan.code, &plan.literals)
+            plan.program
                 .execute(device, n, &mut bindings)
                 .map_err(value_error)?;
         }

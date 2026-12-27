@@ -12,6 +12,16 @@ pub fn inputs(
     precision: Option<&str>,
     roots: Option<&str>,
 ) -> Result<(bool, Vec<Dependency>)> {
+    let (found, dependencies, _) = resolve_inputs(file, source, precision, roots)?;
+    Ok((found, dependencies))
+}
+
+pub fn resolve_inputs(
+    file: &std::path::Path,
+    source: &str,
+    precision: Option<&str>,
+    roots: Option<&str>,
+) -> Result<(bool, Vec<Dependency>, Resolution)> {
     let (alias, body) = parse_module(source, precision)?;
     let imports = super::Imports::read(file, &body, roots)?;
     let mut constants = HashMap::new();
@@ -23,13 +33,13 @@ pub fn inputs(
     let mut definitions = Vec::new();
     complete(&body, &SourceLines::new(source), &symbols, &mut definitions);
     let mut dependencies = imports.dependencies;
+    let mut resolution = imports.resolution;
     for (_, _, scope) in local_kernels(&body) {
-        add_dependencies(
-            &mut dependencies,
-            super::Imports::read(file, &scope, roots)?.dependencies,
-        );
+        let local = super::Imports::read(file, &scope, roots)?;
+        resolution.extend(local.resolution);
+        add_dependencies(&mut dependencies, local.dependencies);
     }
-    Ok((!definitions.is_empty(), dependencies))
+    Ok((!definitions.is_empty(), dependencies, resolution))
 }
 
 pub fn path(expr: &Expr) -> String {

@@ -183,7 +183,7 @@ impl Device {
         self.validate_len::<T>(len)?;
         let bytes = len * size_of::<T>();
         if let Ok(mut pool) = self.0.pool.lock() {
-            for i in 0..pool.cached.len() {
+            for i in (0..pool.cached.len()).rev() {
                 if pool.cached[i].bytes == bytes && pool.cached[i].storage.is::<Storage<T>>() {
                     let entry = pool.cached.remove(i);
                     pool.total -= bytes;

@@ -186,6 +186,20 @@ def shared_gradients(device):
               adj_inputs=[x.grad, x.grad, out.grad, None])
     np.testing.assert_array_equal(x.grad.numpy(), [13., 11.])
     np.testing.assert_array_equal(out.grad.numpy(), [0., 0.])
+    # Reuse one declaration with different active arguments, shape and buffers.
+    for mask, expected in [((True, False), 3.), ((False, True), 6.), ((True, False), 3.)]:
+        z = wp.array([7.], dtype=wp.float64, device=device, requires_grad=True)
+        dest = wp.zeros_like(z)
+        dest.grad.assign([3.])
+        mapping = Map()
+        mapping.order = wp.array([0], dtype=wp.int32, device=device)
+        mapping.offset = 0
+        grads = [z.grad if active else None for active in mask]
+        wp.launch(kernel, dim=1, inputs=[z, z, dest, mapping], device=device, adjoint=True,
+                  adj_inputs=[*grads, dest.grad, None])
+        np.testing.assert_array_equal(z.grad.numpy(), [expected])
+        np.testing.assert_array_equal(dest.grad.numpy(), [0.])
+    np.testing.assert_array_equal(x.grad.numpy(), [13., 11.])
     grad = wp.zeros(3, dtype=wp.float64, device=device)
     with np.testing.assert_raises(NotImplementedError):
         wp.launch(kernel, dim=2, inputs=args, device=device, adjoint=True,

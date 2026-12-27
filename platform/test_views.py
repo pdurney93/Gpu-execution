@@ -64,6 +64,9 @@ def check(device):
         try:
             wp.launch(project, 2, inputs=[a, 0, a[1:3]], device=device)
             np.testing.assert_array_equal(a.numpy(), [1, 2, 3, 16])
+            chain = array(np.zeros(1025))
+            wp.launch(project, 1024, inputs=[chain, 0, chain[1:]], device=device)
+            np.testing.assert_array_equal(chain.numpy(), np.arange(1025))
         finally:
             del os.environ["GPU_EXECUTION_CPU_ORDERED"]
         a.assign([1., 4., 5., 16.])

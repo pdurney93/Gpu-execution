@@ -20,6 +20,7 @@ pub struct Audit {
     /// Additional typed entry points. Do not count these as new kernel definitions.
     pub overloads: Vec<RecordOverload>,
     pub dependencies: Vec<Dependency>,
+    pub resolution: Resolution,
 }
 
 type Bindings = Vec<(Option<String>, String)>;
@@ -96,6 +97,7 @@ pub(super) struct Imports<'root> {
     roots: Vec<(usize, Bindings)>,
     root_ast: &'root [Stmt],
     pub dependencies: Vec<Dependency>,
+    pub resolution: Resolution,
 }
 
 pub(super) fn qualified(expr: &Expr) -> Option<String> {
@@ -105,15 +107,63 @@ pub(super) fn qualified(expr: &Expr) -> Option<String> {
     Some(ident(expr)?.to_owned())
 }
 
-fn local(root: &Path, path: PathBuf) -> Option<PathBuf> {
-    let file = path.with_extension("py").canonicalize().ok()?;
-    if !file.starts_with(root) || !file.is_file() {
-        return None;
-    }
-    Some(file)
+/// Filesystem decisions that can change the import graph without editing
+/// any existing source (including the arrival of a higher-priority module).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Resolution {
+    packages: BTreeMap<String, PathBuf>,
+    markers: BTreeMap<PathBuf, (bool, bool)>,
+    candidates: BTreeMap<PathBuf, Option<PathBuf>>,
 }
 
-fn path_from(root: &Path, dir: &Path, module: &str, level: usize) -> Option<PathBuf> {
+fn python_file(path: &Path) -> Option<PathBuf> {
+    let file = path.canonicalize().ok()?;
+    file.is_file().then_some(file)
+}
+
+impl Resolution {
+    fn marker(&mut self, root: &Path) -> (bool, bool) {
+        let path = root.join("__init__.py");
+        *self
+            .markers
+            .entry(path)
+            .or_insert_with_key(|p| (p.is_file(), p.exists()))
+    }
+
+    fn local(&mut self, root: &Path, path: PathBuf) -> Option<PathBuf> {
+        let file = self
+            .candidates
+            .entry(path.with_extension("py"))
+            .or_insert_with_key(|path| python_file(path));
+        file.as_ref().filter(|p| p.starts_with(root)).cloned()
+    }
+
+    pub fn extend(&mut self, other: Self) {
+        self.packages = other.packages;
+        self.markers.extend(other.markers);
+        self.candidates.extend(other.candidates);
+    }
+
+    pub fn current(&self, roots: Option<&str>) -> bool {
+        package_roots(roots).is_ok_and(|roots| self.packages == roots)
+            && self
+                .markers
+                .iter()
+                .all(|(p, state)| (p.is_file(), p.exists()) == *state)
+            && self
+                .candidates
+                .iter()
+                .all(|(p, file)| python_file(p) == *file)
+    }
+}
+
+fn path_from(
+    resolution: &mut Resolution,
+    root: &Path,
+    dir: &Path,
+    module: &str,
+    level: usize,
+) -> Option<PathBuf> {
     let mut file = dir.to_path_buf();
     if level == 0 {
         let package = root.file_name()?.to_str()?;
@@ -123,7 +173,7 @@ fn path_from(root: &Path, dir: &Path, module: &str, level: usize) -> Option<Path
         if let Some(relative) = module.strip_prefix(&format!("{package}.")) {
             return Some(root.join(relative.replace('.', "/")));
         }
-        if root != dir || root.join("__init__.py").exists() {
+        if root != dir || resolution.marker(root).1 {
             return None;
         }
     } else {
@@ -185,6 +235,7 @@ impl<'root> Imports<'root> {
         let mut visited = BTreeMap::new();
         visited.insert(file.clone(), None);
         graph.roots = graph.discover(&file, body, &packages, &mut visited, 0, HashSet::new())?;
+        graph.resolution.packages = packages;
         graph.root_ast = body;
         Ok(graph)
     }
@@ -200,11 +251,11 @@ impl<'root> Imports<'root> {
     ) -> Result<Vec<(usize, Bindings)>> {
         let dir = file.parent().ok_or("source has no directory")?;
         let mut root = dir;
-        while root.join("__init__.py").is_file() {
+        while self.resolution.marker(root).0 {
             let Some(parent) = root.parent() else {
                 break;
             };
-            if !parent.join("__init__.py").is_file() {
+            if !self.resolution.marker(parent).0 {
                 break;
             }
             root = parent;
@@ -224,7 +275,8 @@ impl<'root> Imports<'root> {
                         None => "",
                     };
                     let root = package_for(packages, root, module, level)?;
-                    let Some(base) = path_from(root, dir, module, level) else {
+                    let Some(base) = path_from(&mut self.resolution, root, dir, module, level)
+                    else {
                         continue;
                     };
                     for item in &import.names {
@@ -236,9 +288,9 @@ impl<'root> Imports<'root> {
                         if depth != 0 && !uses.0.contains(&alias) {
                             continue;
                         }
-                        if let Some(p) = local(root, base.join(key)) {
+                        if let Some(p) = self.resolution.local(root, base.join(key)) {
                             pending.entry(p).or_default().push((None, alias));
-                        } else if let Some(p) = local(root, base.clone()) {
+                        } else if let Some(p) = self.resolution.local(root, base.clone()) {
                             pending
                                 .entry(p)
                                 .or_default()
@@ -257,8 +309,8 @@ impl<'root> Imports<'root> {
                             continue;
                         }
                         let root = package_for(packages, root, key, 0)?;
-                        if let Some(base) = path_from(root, dir, key, 0) {
-                            if let Some(p) = local(root, base) {
+                        if let Some(base) = path_from(&mut self.resolution, root, dir, key, 0) {
+                            if let Some(p) = self.resolution.local(root, base) {
                                 pending.entry(p).or_default().push((None, alias));
                             }
                         }

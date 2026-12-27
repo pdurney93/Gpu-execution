@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![forbid(unsafe_code)]
 mod evidence;
+mod input_cache;
 mod inventory;
 mod output;
 use std::{
@@ -84,33 +85,55 @@ fn inputs(roots: &[String]) -> Result<()> {
     }
     let mut seen = std::collections::HashSet::new();
     paths.retain(|path| seen.insert(path.clone()));
-    let reports = map_files(&paths, |path, source| {
-        let (registered, deps) = warp_import::discovery::inputs(
-            path,
-            source,
-            precision.as_deref(),
-            import_roots.as_deref(),
-        )?;
-        // Drop dependency contents in the worker, retaining only paths.
-        let paths = deps.into_iter().map(|dep| dep.path).collect::<Vec<_>>();
-        Ok((registered, paths))
-    })?;
-    for (path, report) in paths.into_iter().zip(reports) {
-        match report {
-            Ok((registered, dependencies)) => {
-                has_kernels |= registered;
-                files.extend(dependencies);
+    let cache = input_cache::location("inputs", &paths);
+    let cached = cache
+        .as_deref()
+        .and_then(|path| input_cache::Index::load(path, import_roots.as_deref()));
+    if let Some(index) = cached {
+        has_kernels = index.registered;
+        files.extend(index.sources.into_keys());
+    } else {
+        let reports = map_files(&paths, |path, source| {
+            let (registered, deps, resolution) = warp_import::discovery::resolve_inputs(
+                path,
+                source,
+                precision.as_deref(),
+                import_roots.as_deref(),
+            )?;
+            let (dependencies, index) = if cache.is_some() {
+                let mut index = input_cache::Index::module(path, source, deps, resolution, &seen);
+                index.registered = registered;
+                (Vec::new(), Some(index))
+            } else {
+                (deps.into_iter().map(|d| d.path).collect(), None)
+            };
+            Ok((registered, dependencies, index))
+        })?;
+        let mut index = input_cache::Index::default();
+        for (path, report) in paths.into_iter().zip(reports) {
+            match report {
+                Ok((registered, dependencies, module)) => {
+                    has_kernels |= registered;
+                    files.extend(dependencies);
+                    if let Some(module) = module {
+                        index.merge(module);
+                    }
+                }
+                Err(e) => {
+                    let message = format!("{}: {e}", path.display());
+                    eprintln!("warning: skipping unparsed module in input scan: {message}");
+                    parse_errors.push(message);
+                }
             }
-            Err(e) => {
-                let message = format!("{}: {e}", path.display());
-                eprintln!("warning: skipping unparsed module in input scan: {message}");
-                parse_errors.push(message);
-            }
+            files.insert(path);
         }
-        files.insert(path);
-    }
-    if !has_kernels && !parse_errors.is_empty() {
-        return Err(parse_errors.join("; "));
+        if !has_kernels && !parse_errors.is_empty() {
+            return Err(parse_errors.join("; "));
+        }
+        if let Some(file) = cache.filter(|_| parse_errors.is_empty() && !files.is_empty()) {
+            index.save(&file);
+        }
+        files.extend(index.sources.into_keys());
     }
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -139,6 +162,20 @@ fn plan(paths: &[String]) -> Result<()> {
         files.extend(sources(Path::new(root))?);
     }
     let files: Vec<_> = files.into_iter().collect();
+    let cache = input_cache::location("plan", &files);
+    let roots = env::var("WARP_IMPORT_ROOTS").ok();
+    if let Some(index) = cache
+        .as_deref()
+        .and_then(|f| input_cache::Index::load(f, roots.as_deref()))
+    {
+        println!(
+            "{}",
+            serde_json::json!({"schema": 1, "kernels": index.rows, "errors": []})
+        );
+        return Ok(());
+    }
+    let primary_paths = files.iter().cloned().collect();
+    let mut index = input_cache::Index::default();
     let reports = map_files(&files, |path, text| {
         let audit = audit_path(path, text, precision.as_deref())?;
         let mut rows = Vec::new();
@@ -163,13 +200,32 @@ fn plan(paths: &[String]) -> Result<()> {
             }
             rows.push(row);
         }
-        Ok(rows)
+        let inputs = cache.as_ref().map(|_| {
+            input_cache::Index::module(
+                path,
+                text,
+                audit.dependencies,
+                audit.resolution,
+                &primary_paths,
+            )
+        });
+        Ok((rows, inputs))
     })?;
     for (path, report) in files.iter().zip(reports) {
         match report {
-            Ok(entries) => rows.extend(entries),
+            Ok((entries, inputs)) => {
+                rows.extend(entries);
+                if let Some(inputs) = inputs {
+                    index.merge(inputs);
+                }
+            }
             Err(reason) => errors.push(serde_json::json!({"file": path, "reason": reason})),
         }
+    }
+    if let Some(file) = cache.filter(|_| errors.is_empty()) {
+        index.rows = rows;
+        index.save(&file);
+        rows = index.rows;
     }
     println!("{}", serde_json::json!({"schema": 1, "kernels": rows, "errors": errors}));
     Ok(())

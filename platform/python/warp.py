@@ -13,7 +13,8 @@ import tempfile
 
 from gpu_execution.discovery import script_sources
 from gpu_execution.toolchain import (
-    cache_root, compiler_environment, importer as resolve_importer, private_directory,
+    cache_root, compiler_environment, file_digest, importer as resolve_importer,
+    private_directory, scan_environment,
 )
 
 
@@ -47,17 +48,11 @@ def _roots(env):
     return list(map(str, paths))
 
 
-def _digest(path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        while block := stream.read(1024 * 1024):
-            digest.update(block)
-    return digest.hexdigest()
-
-
 def _key(importer, paths, options, env=None):
     # Resolve static helpers with the same compiler used by the bridge.
-    report = subprocess.check_output([importer, "inputs", *paths], env=env)
+    scan_env = scan_environment(importer, env)
+    compiler = scan_env["GPU_EXECUTION_INPUT_COMPILER"]
+    report = subprocess.check_output([importer, "inputs", *paths], env=scan_env)
     inputs = json.loads(report)
     if inputs.get("schema") != 1 or "has_kernels" not in inputs:
         raise ImportError("Rebuild warp-import with version 1 compiler input support")
@@ -96,7 +91,7 @@ def _key(importer, paths, options, env=None):
         "options": options,
         "flags": flags,
         "roots": paths,
-        "files": [(str(path), _digest(path)) for path in sorted(files)],
+        "files": [(str(path), compiler if path == importer else file_digest(path)) for path in sorted(files)],
     }
     key = hashlib.sha256(json.dumps(metadata, sort_keys=True).encode()).hexdigest()
     return key, inputs["has_kernels"]
@@ -147,7 +142,7 @@ def _compile():
             subprocess.run(command, check=True, env=env, stdout=sys.stderr)
             if _key(importer, paths, options, env) != (key, has_kernels):
                 raise ImportError("Compiler inputs changed during the build. Retry with stable sources")
-            (output / "sha256").write_text(_digest(output / library), encoding="ascii")
+            (output / "sha256").write_text(file_digest(output / library), encoding="ascii")
             try:
                 output.rename(entry)
             except OSError:
@@ -156,7 +151,7 @@ def _compile():
                     raise
     private_directory(entry)
     artifact = entry / library
-    if not stat.S_ISREG(artifact.lstat().st_mode) or _digest(artifact) != (entry / "sha256").read_text(encoding="ascii"):
+    if not stat.S_ISREG(artifact.lstat().st_mode) or file_digest(artifact) != (entry / "sha256").read_text(encoding="ascii"):
         raise ImportError(f"Corrupt cached extension. Remove {entry} and retry")
     return artifact
 

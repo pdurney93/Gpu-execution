@@ -41,6 +41,21 @@ def _target(root):
     return cache_root() / ("cargo-" + location)
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def scan_environment(binary, env=None):
+    scan = dict(os.environ if env is None else env)
+    scan["GPU_EXECUTION_INPUT_CACHE"] = str(cache_root())
+    scan["GPU_EXECUTION_INPUT_COMPILER"] = file_digest(binary)
+    return scan
+
+
 def compiler_environment(binary):
     env = os.environ.copy()
     env.setdefault("PYO3_PYTHON", sys.executable)

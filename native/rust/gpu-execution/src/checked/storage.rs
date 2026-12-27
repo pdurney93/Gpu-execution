@@ -15,6 +15,9 @@ pub trait Array: sealed::Supported {
     }
     fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()>;
     fn commit(&mut self, source: &Buffer<f64>, start: usize) -> Result<()>;
+    fn publish(&mut self, staged: &mut Buffer<f64>, start: usize) -> Result<()> {
+        self.commit(staged, start)
+    }
 }
 mod sealed {
     pub trait Supported {}
@@ -53,10 +56,10 @@ fn describe<T: crate::Element>(
     Ok(entry)
 }
 macro_rules! array {
-    ($ty:ty,$kind:literal $(,$direct:item)?) => {
+    ($ty:ty,$kind:literal $(,$direct:item)*) => {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
-            $($direct)?
+            $($direct)*
             #[cfg(feature = "vulkan")]
             fn elements(&self) -> usize {
                 self.len()
@@ -130,6 +133,19 @@ array!(
             crate::Storage::Cpu(values) => Some(values),
             #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
             _ => None,
+        }
+    },
+    fn publish(&mut self, staged: &mut Buffer<f64>, start: usize) -> Result<()> {
+        // Only the sole full-bank FP64 writer can take the staged allocation.
+        // Keep each buffer's own shape, session and recycling policy.
+        if start == 0 && self.len() == staged.len() {
+            staged.check(self.device(), self.len(), true, "checked staging")?;
+            self.invalidate();
+            staged.invalidate();
+            std::mem::swap(&mut self.storage, &mut staged.storage);
+            Ok(())
+        } else {
+            self.commit(staged, start)
         }
     }
 );

@@ -2,9 +2,31 @@
 //! Explicit adjoint launches for compiled float64 kernels.
 use super::*;
 use std::sync::Arc;
-pub(super) type Plans = HashMap<(usize, Vec<(usize, String)>), Arc<derivative::Product>>;
+pub(super) type Plans = HashMap<(usize, Vec<(usize, String)>), Arc<Plan>>;
 use gpu_execution::checked::{Binding, Program};
 use warp_import::derivative::{self, Extra};
+
+pub(super) struct Plan {
+    pub(super) program: Program<'static>,
+    pub(super) arguments: Vec<warp_import::Argument>,
+    pub(super) rank: usize,
+    pub(super) atomic_i32: Vec<usize>,
+    extra: Vec<Extra>,
+    consume: Vec<usize>,
+}
+
+impl From<derivative::Product> for Plan {
+    fn from(p: derivative::Product) -> Self {
+        Self {
+            program: Program::owned(p.registers, p.code, p.literals),
+            arguments: p.arguments,
+            rank: p.rank,
+            atomic_i32: p.atomic_i32,
+            extra: p.extra,
+            consume: p.consume,
+        }
+    }
+}
 
 impl Array {
     pub(super) fn gradient_view(&self, py: Python<'_>, dims: Vec<usize>) -> PyResult<Array> {
@@ -30,7 +52,7 @@ struct GradientLayout {
 }
 
 pub(super) struct Product {
-    pub(super) plan: Arc<derivative::Product>,
+    pub(super) plan: Arc<Plan>,
     pub(super) slots: Vec<usize>,
     pub(super) gradients: Vec<Option<Py<Array>>>,
 }
@@ -72,8 +94,10 @@ impl Product {
             .get_mut(path)
             .ok_or_else(|| value_error("missing compiled source"))?;
         let current = std::fs::read_to_string(path)?;
-        if !module.current(&current)
+        if !module.current(&std::fs::canonicalize(path)?, &current)
             || module
+                .linked
+                .bindings
                 .registry
                 .get(&contract.meta.key)
                 .and_then(|id| id.as_ref().ok())
@@ -85,7 +109,7 @@ impl Product {
         let plan = match module.products.get(&key) {
             Some(plan) => Arc::clone(plan),
             None => {
-                let plan = Arc::new(
+                let plan = Arc::new(Plan::from(
                     derivative::product(
                         std::path::Path::new(path),
                         &current,
@@ -95,7 +119,7 @@ impl Product {
                         &key.1,
                     )
                     .map_err(|reason| unsupported(format!("{}: {reason}", contract.meta.key)))?,
-                );
+                ));
                 module.products.insert(key, Arc::clone(&plan));
                 plan
             }
@@ -168,6 +192,7 @@ impl Product {
             .py();
         let mut inputs = Vec::new();
         let mut scratch = Vec::new();
+        let mut seeds = Vec::new();
         let mut writes = Vec::new();
         let mut destinations: Vec<(usize, GradientLayout)> = Vec::new();
         let mut aliases = Vec::new();
@@ -225,6 +250,12 @@ impl Product {
                     writes.push((scratch.len(), handle));
                 }
                 grad.prepare(py)?;
+                // Writes stay staged until execution succeeds. Seeds can borrow
+                // the original, even when they also name a gradient destination.
+                if matches!(extra, Extra::Seed(_)) {
+                    seeds.push(grad);
+                    continue;
+                }
                 let data = grad.data()?;
                 let Storage::F64(buffer) = &*data else {
                     return Err(value_error("expected FP64 gradient"));
@@ -268,6 +299,11 @@ impl Product {
             for &extent in dims.iter().skip(1) {
                 bindings.push(Binding::Scalar(extent as f64));
             }
+            let seed_data = seeds
+                .iter()
+                .map(|a| a.data())
+                .collect::<PyResult<Vec<_>>>()?;
+            let mut seeds = seed_data.iter();
             let mut buffers = scratch.iter_mut();
             for extra in &plan.extra {
                 if let Extra::Gradient(i) = *extra {
@@ -277,17 +313,21 @@ impl Product {
                         continue;
                     }
                 }
-                let buf = buffers
-                    .next()
-                    .ok_or_else(|| value_error("missing adjoint storage"))?;
                 bindings.push(match *extra {
-                    Extra::Seed(i) => Binding::Input(
-                        buf,
-                        plan.arguments[i].rank as u32,
-                        plan.arguments[i].width as u32,
-                    ),
+                    Extra::Seed(i) => {
+                        let Some(Storage::F64(buf)) = seeds.next().map(|data| &**data) else {
+                            return Err(value_error("expected FP64 seed"));
+                        };
+                        Binding::Input(
+                            buf,
+                            plan.arguments[i].rank as u32,
+                            plan.arguments[i].width as u32,
+                        )
+                    }
                     Extra::Gradient(i) | Extra::LastWrite(i) | Extra::Replay(i) => Binding::Update(
-                        buf,
+                        buffers
+                            .next()
+                            .ok_or_else(|| value_error("missing adjoint storage"))?,
                         plan.arguments[i].rank as u32,
                         plan.arguments[i].width as u32,
                     ),
@@ -306,7 +346,7 @@ impl Product {
                 };
                 bindings.push(Binding::Scalar(f64::from(consume)));
             }
-            Program::new(plan.registers, &plan.code, &plan.literals)
+            plan.program
                 .execute_with_aliases(device, n, &mut bindings, &aliases)
                 .map_err(value_error)?;
         }

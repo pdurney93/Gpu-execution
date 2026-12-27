@@ -228,6 +228,23 @@ fn build(
     if gradients.is_empty() || seeds.is_empty() {
         return Err("an adjoint requires input gradients and output seeds".into());
     }
+    // If each seeded output has at most one static store and no back
+    // edge can revisit it, the first directional pass can also claim
+    // ownership and consume seeds. Loops and overwrites need pass zero
+    // to record the last dynamic store to each address.
+    let single_write = stamps.is_empty()
+        || (!p
+            .code
+            .iter()
+            .enumerate()
+            .any(|(pc, op)| matches!(op.code, JUMP | BRANCH_ZERO) && op.dest as usize <= pc)
+            && stamps.keys().all(|&slot| {
+                p.code
+                    .iter()
+                    .filter(|op| op.code == STORE && op.left == slot)
+                    .count()
+                    == 1
+            }));
     let mut flags = BTreeMap::new();
     for &slot in stamps.keys() {
         flags.insert(slot, p.layouts.len() as u32);
@@ -245,7 +262,7 @@ fn build(
     p.literals.extend([0., 1.]);
     out.op(LITERAL, zero, literal, 0);
     out.op(LITERAL, one, literal + 1, 0);
-    out.op(MOV, pass, zero, 0);
+    out.op(MOV, pass, if single_write { one } else { zero }, 0);
     let start = out.0.len() as u32;
     for register in [reads, chosen, index, total, serial] {
         out.op(MOV, register, zero, 0);
@@ -339,7 +356,19 @@ fn build(
                     out.op(STORE, dd, tangent, b);
                 }
                 let Some(&seed) = seeds.get(&a) else { continue };
-                if code == STORE {
+                if code == STORE && single_write {
+                    out.op(EQ, flag, pass, one);
+                    let later = out.branch(flag);
+                    out.op(STORE, one, stamps[&a], b);
+                    out.op(LOAD, flag, flags[&a], zero);
+                    let retained = out.branch(flag);
+                    out.op(LOAD, x, seed, b);
+                    out.op(NEG, y, x, 0);
+                    out.op(F_ATOMIC_ADD, y, gradients[&a], b);
+                    out.patch(retained);
+                    out.patch(later);
+                }
+                if code == STORE && !single_write {
                     // Only the final assignment to an output affects its
                     // cotangent. Pass zero records dynamic write ordinals.
                     let stamp = stamps[&a];

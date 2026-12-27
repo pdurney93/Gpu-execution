@@ -11,7 +11,7 @@ import sys
 import time
 
 from gpu_execution.discovery import discover, local
-from gpu_execution.toolchain import importer as resolve_importer
+from gpu_execution.toolchain import importer as resolve_importer, scan_environment
 
 
 def configure(args, root, entry, search):
@@ -43,7 +43,7 @@ def configure(args, root, entry, search):
         raise ValueError("GPU-only mode requires physical hardware")
     importer = resolve_importer()
     env["GPU_EXECUTION_IMPORTER"] = str(importer)
-    plan = json.loads(subprocess.check_output([importer, "plan", *files]))
+    plan = json.loads(subprocess.check_output([importer, "plan", *files], env=scan_environment(importer)))
     required = set(args.kernel)
     kernels = [k for k in plan["kernels"] if not required or k["kernel"] in required]
     errors = [f"{e['file']}: {e['reason']}" for e in plan["errors"]]

@@ -8,6 +8,7 @@ pub type Kernel = fn(&mut CpuWorker<'_>, &mut [f64]) -> i32;
 #[doc(hidden)]
 pub struct CpuWorker<'a> {
     pub(super) worker: usize,
+    pub(super) owner: i32,
     pub(super) code: &'a [u32],
     pub(super) table: &'a [u32],
     pub(super) input: &'a [&'a [f64]],
@@ -77,7 +78,7 @@ impl CpuWorker<'_> {
             }
             if kind != super::STAGED_INPUT {
                 for at in start..start + N {
-                    let error = machine::cpu::claim_read(self.tags, at, self.worker as i32 + 1);
+                    let error = machine::cpu::claim_read(self.tags, at, self.owner);
                     if error != 0 {
                         return Err(error);
                     }
@@ -107,7 +108,7 @@ impl CpuWorker<'_> {
             let error = machine::cpu::checked_store(
                 self.tags,
                 start + lane,
-                self.worker as i32 + 1,
+                self.owner,
                 self.table[base + 7],
                 value,
                 self.staged,
@@ -133,6 +134,7 @@ impl CpuWorker<'_> {
         machine::run(
             0,
             self.worker,
+            self.owner,
             1,
             self.packet,
             self.code,

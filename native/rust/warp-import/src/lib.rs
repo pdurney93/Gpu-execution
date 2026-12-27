@@ -27,10 +27,11 @@ mod imports;
 mod interval;
 mod intrinsics;
 mod layer_map;
+pub mod link;
 mod loop_extents;
 mod module_attr;
 use imports::{qualified, Imports};
-pub use imports::{Audit, Dependency, RecordOverload};
+pub use imports::{Audit, Dependency, RecordOverload, Resolution};
 mod ordered;
 mod orientation;
 mod partition;
@@ -320,6 +321,7 @@ pub fn audit_configured(
 }
 #[derive(Clone, Copy, Default)]
 struct Modes<'a> {
+    only: Option<&'a HashSet<String>>,
     differentiated: Option<&'a str>,
     sums: SumOrder,
     ordered: bool,
@@ -362,6 +364,21 @@ pub fn audit_with_sum_order(
     checked: Option<&str>,
     sums: SumOrder,
 ) -> Result<Audit> {
+    audit_selected(path, source, wp_float, roots, ordered, checked, sums, None)
+}
+
+/// Keep helper resolution and discovery complete when a build selects a
+/// subset. Skip lowering top-level entry points outside the requested set.
+pub fn audit_selected(
+    path: &std::path::Path,
+    source: &str,
+    wp_float: Option<&str>,
+    roots: Option<&str>,
+    ordered: Option<&str>,
+    checked: Option<&str>,
+    sums: SumOrder,
+    only: Option<&HashSet<String>>,
+) -> Result<Audit> {
     let checked = match checked {
         None | Some("0") => false,
         Some("1") => true,
@@ -379,6 +396,7 @@ pub fn audit_with_sum_order(
         &HashMap::new(),
         roots,
         Modes {
+            only,
             sums,
             ordered: enabled,
             differentiated: None,
@@ -554,7 +572,12 @@ fn audit_module(
             allow_checked: modes.checked,
             ..Default::default()
         };
-        let translated = if modes.differentiated.is_some() {
+        let translated = if modes
+            .only
+            .is_some_and(|names| !names.contains(f.name.as_str()))
+        {
+            Err("kernel not selected for this build".into())
+        } else if modes.differentiated.is_some() {
             if f.decorator_list.iter().any(|d| matches!(d, Expr::Call(call)
                 if call.keywords.iter().any(|kw| kw.arg.as_ref().is_some_and(|s| s.as_str()=="enable_backward")
                     && matches!(kw.value, Expr::Constant(ref v) if v.value == Constant::Bool(false))))) {
@@ -664,6 +687,7 @@ fn audit_module(
         });
     }
     let mut dependencies = Vec::new();
+    let mut resolution = Resolution::default();
     if modes.checked {
         adapters::factories(&ast, &symbols, &lines, alias, &constants, &mut findings);
         for (outer, f, scope) in discovery::local_kernels(&ast) {
@@ -697,15 +721,18 @@ fn audit_module(
                 kind: "kernel",
                 result,
             });
+            resolution.extend(linked.resolution);
             discovery::add_dependencies(&mut dependencies, linked.dependencies);
         }
     }
     discovery::complete(&ast, &lines, &symbols, &mut findings);
+    resolution.extend(imports.resolution);
     discovery::add_dependencies(&mut dependencies, imports.dependencies);
     Ok(Audit {
         findings,
         overloads,
         dependencies,
+        resolution,
     })
 }
 
