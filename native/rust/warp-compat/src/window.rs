@@ -6,6 +6,9 @@ use pyo3::types::{PySlice, PySliceMethods};
 
 pub(super) struct Window {
     root: Array,
+    // Both versions must still match, including after a failed launch
+    // that acquired scratch for writing without exporting its contents.
+    synced: std::cell::Cell<Option<(u64, u64)>>,
     // Keep allocation-relative byte intervals across lane packing and
     // reinterpretation. Strides remain in the current view's records.
     start: usize,
@@ -151,6 +154,7 @@ impl Array {
         )?;
         result.window = Some(Rc::new(Window {
             root,
+            synced: Default::default(),
             start,
             steps,
             span,
@@ -276,8 +280,18 @@ impl Window {
             None
         };
         {
-            let mut root = self.root.data_mut()?;
-            let mut scratch = child.data_mut()?;
+            let versions = || (self.root.revision.get(), child.revision.get());
+            // CPU windows may share writable NumPy mirrors outside the runtime.
+            let reusable = child.target.starts_with("vulkan:") && self.steps.is_none();
+            if reusable && !store && self.synced.get() == Some(versions())
+                && self.root.revision.get() != u64::MAX && child.revision.get() != u64::MAX
+            {
+                // Restore the requested interpretation even after a dtype view.
+                drop(child.typed_storage()?);
+                return Ok(());
+            }
+            let mut root = if store { self.root.data_mut()? } else { self.root.typed_storage()? };
+            let mut scratch = if store { child.typed_storage()? } else { child.data_mut()? };
             macro_rules! copy {
                 ($r:ident,$s:ident) => {{
                     if let Some(plan) = layout {
@@ -306,6 +320,9 @@ impl Window {
                 _ => return Err(value_error("window storage type mismatch")),
             }
             .map_err(value_error)?;
+            if reusable {
+                self.synced.set(Some(versions()));
+            }
         }
         if store {
             self.root.export_view(py)?;
@@ -319,6 +336,7 @@ impl Window {
         }
         Ok(Rc::new(Self {
             root,
+            synced: Default::default(),
             start: self.start,
             steps: self.steps.clone(),
             span: self.span,

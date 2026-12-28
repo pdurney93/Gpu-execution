@@ -4,8 +4,15 @@
 //! Forward exits may leave any number of enclosing loops. No operation
 //! or branch target is loaded from an instruction buffer on the device.
 use super::*;
+mod bins;
 mod chunk;
+mod partial;
+mod replay;
+pub(in crate::checked) use replay::{Key, Replay};
+mod tile;
 use std::collections::BTreeSet;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Section {
@@ -16,20 +23,45 @@ struct Section {
     nested: Vec<Section>,
 }
 
+// CubeCL clones and hashes its compile-time arguments when it looks
+// up a kernel. Share the immutable tree and compute its hash once.
+// Equality still compares the complete program on a hash collision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Body {
+    hash: u128,
+    sections: Arc<[Section]>,
+}
+
+impl Hash for Body {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u128(self.hash);
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::checked) struct Structured {
     slots: usize,
     large: bool,
     fuel: u32,
-    sections: Vec<Section>,
+    body: Body,
     finish: i32,
     chunk: Option<chunk::Chunk>,
+    tile: Option<usize>,
+    overwrite: Vec<usize>,
+    scatter: Option<usize>,
+    packet: Option<(usize, i32)>,
+    counter: Option<u32>,
 }
 
 impl Structured {
     /// Called only on verified code. Bound compilation and register cost
     /// independently of the dynamic loop trip counts.
-    pub(in crate::checked) fn new(code: &[u32], slots: u32) -> Option<Self> {
+    #[cfg(test)]
+    fn new(code: &[u32], slots: u32) -> Option<Self> {
+        Self::compile(code, slots, &[])
+    }
+
+    pub(in crate::checked) fn compile(code: &[u32], slots: u32, constants: &[f64]) -> Option<Self> {
         let (ops, tail) = code.as_chunks::<WORDS>();
         if !tail.is_empty()
             || slots > 96
@@ -43,6 +75,10 @@ impl Structured {
         let finish = ops.len() - 1;
         let mut starts = BTreeSet::from([0, finish]);
         let mut loops = Vec::new();
+        let mut tile = None;
+        let mut counter = None;
+        let mut scatter = None;
+        let mut packet = None;
         for (pc, &[op, d, ..]) in ops[..finish].iter().enumerate() {
             match op {
                 TID
@@ -97,8 +133,48 @@ impl Structured {
                 | I_FETCH_INC
                 | RNG_INIT
                 | RNG_INIT_ONE
-                | RNG_STEP
-                => {}
+                | RNG_STEP => {}
+                // An isolated final scatter uses the same segmented fold
+                // as the interpreter, with one packet entry per worker.
+                F_ATOMIC_ADD | F_ATOMIC_MAX => {
+                    let slot = ops[pc][2];
+                    if op != F_ATOMIC_ADD
+                        || pc + 1 != finish
+                        || !loops.is_empty()
+                        || tile.is_some()
+                        || counter.is_some()
+                        || ops.iter().any(|x| {
+                            matches!(x[0], LOAD | STORE) && x[2] == slot
+                                || matches!(x[0], BRANCH_ZERO | JUMP) && x[1] as usize == finish
+                        })
+                    {
+                        let mode = if op == F_ATOMIC_MAX {
+                            execution_ir::MAXIMUM
+                        } else {
+                            execution_ir::SUM
+                        };
+                        if packet.replace((slot as usize, mode)).is_some() {
+                            return None;
+                        }
+                    } else {
+                        scatter = Some(slot as usize);
+                    }
+                }
+                W_ATOMIC_ADD => {
+                    let slot = ops[pc][2];
+                    if counter.replace(slot).is_some()
+                        || ops
+                            .iter()
+                            .any(|x| matches!(x[0], LOAD | STORE) && x[2] == slot)
+                    {
+                        return None;
+                    }
+                }
+                TILE_SUM => {
+                    if tile.replace((pc, ops[pc][2])).is_some() || slots > 46 {
+                        return None;
+                    }
+                }
                 BRANCH_ZERO | JUMP => {
                     let dest = d as usize;
                     if dest > finish || dest == pc {
@@ -115,6 +191,21 @@ impl Structured {
                 }
                 _ => return None,
             }
+        }
+        // Only one contribution per worker, with a dedicated destination.
+        // Reject loops around the reduction and any other data access to it.
+        if let Some((pc, slot)) = tile {
+            if counter.is_some()
+                || loops.iter().any(|&(a, b)| a <= pc && pc <= b)
+                || ops
+                    .iter()
+                    .any(|op| matches!(op[0], LOAD | STORE) && op[2] == slot)
+            {
+                return None;
+            }
+        }
+        if packet.is_some() && (counter.is_some() || scatter.is_some() || tile.is_some()) {
+            return None;
         }
         if starts.len() > 320 {
             return None;
@@ -147,9 +238,52 @@ impl Structured {
         for pair in starts.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let mut body = ops[from..to].to_vec();
+            // Fold a literal vector component into a register move within
+            // its basic block. No branch can bypass the literal here.
+            for i in 1..body.len() {
+                let [op, d, vector, index] = body[i];
+                let [prev, dst, literal, _] = body[i - 1];
+                if matches!(op, LANE_GET | LANE_SET) && prev == LITERAL && dst == index {
+                    if let Some(&v) = constants.get(literal as usize) {
+                        let lane = v as u32;
+                        if lane < vector % 256 && v == lane as f64 {
+                            let component = vector / 256 + lane;
+                            body[i] = if op == LANE_SET {
+                                [MOV, component, d, 0]
+                            } else {
+                                [MOV, d, component, 0]
+                            };
+                        }
+                    }
+                }
+            }
+            for op in &mut body {
+                if packet.is_some() && matches!(op[0], F_ATOMIC_ADD | F_ATOMIC_MAX) {
+                    op[0] = PACKET_REDUCE;
+                }
+                // Allow constant folding of small integer loop bounds and
+                // indices. Keep signed zero and all other FP64 bits intact.
+                if op[0] == LITERAL {
+                    if let Some(&value) = constants.get(op[2] as usize) {
+                        let integer = value as u16;
+                        if value.to_bits() == f64::from(integer).to_bits() {
+                            *op = [IMMEDIATE, op[1], integer as u32, 0];
+                        }
+                    }
+                }
+            }
             let [op, dest, ..] = body.last_mut()?;
             if matches!(*op, BRANCH_ZERO | JUMP) {
                 *dest += 1;
+            }
+            // Save the value and destination in two private registers.
+            // Branch targets still use original instruction positions.
+            if let Some((pc, _)) = tile.filter(|(pc, _)| (from..to).contains(pc)) {
+                let [_, value, _, dest] = ops[pc];
+                body.splice(
+                    pc - from..=pc - from,
+                    [[MOV, slots, value, 0], [MOV, slots + 1, dest, 0]],
+                );
             }
             sections.push(Section {
                 first: (from + 1) as i32,
@@ -174,16 +308,43 @@ impl Structured {
             }
         }
         Some(Self {
+            // A write-only slot with an unavoidable store can skip its
+            // snapshot if every access also passes the lane check at runtime.
+            overwrite: ops
+                .iter()
+                .enumerate()
+                .filter_map(|(pc, &[op, _, slot, _])| {
+                    (op == STORE
+                        && !ops.iter().any(|x| {
+                            x[2] == slot && (x[0] == LOAD || execution_ir::packet_atomic(x[0]))
+                        })
+                        && !ops[..pc]
+                            .iter()
+                            .any(|x| matches!(x[0], JUMP | BRANCH_ZERO) && x[1] as usize > pc))
+                    .then_some(slot as usize)
+                })
+                .collect(),
             slots: slots as usize,
             large,
-            fuel,
+            fuel: if packet.is_some() {
+                execution_ir::QUANTUM
+            } else {
+                fuel
+            },
+            packet,
+            counter,
+            scatter,
+            tile: tile.map(|(_, slot)| slot as usize),
             chunk: match loops.as_slice() {
-                &[(head, last)] if fuel >= 32_768 => {
+                &[(head, last)] if tile.is_none() && packet.is_none() && fuel >= 32_768 => {
                     chunk::Chunk::new(ops, slots, head, last, &sections)
                 }
                 _ => None,
             },
-            sections,
+            body: Body {
+                hash: cubecl::hash::StableHasher::hash_one(&sections),
+                sections: sections.into(),
+            },
             finish: (finish + 1) as i32,
         })
     }
@@ -196,7 +357,41 @@ impl Structured {
             ShaderBudget::Large => true,
         }
     }
+    // Exact read aliases retain the owner's staged header and ownership
+    // tags. Keep cooperative and grouped reductions on their original path.
+    pub(in crate::checked) fn allows_aliases(&self) -> bool {
+        self.tile.is_none()
+            && self.chunk.is_none()
+            && self.scatter.is_none()
+            && self.packet.is_none()
+    }
+
+    pub(in crate::checked) fn overwrites(&self, slot: usize) -> bool {
+        self.overwrite.contains(&slot)
+    }
+
+    pub(in crate::checked) fn supports(&self, device: &Device, n: usize, window: u32) -> bool {
+        let Some(gpu) = device.accelerator() else {
+            return false;
+        };
+        if gpu.storage_bindings < 11 {
+            return false;
+        }
+        let stride = window as usize + 2 + 2 * execution_ir::PACKET;
+        if self.tile.is_none() {
+            return self.scatter.is_none() || n <= super::super::BANK_SLOTS / stride;
+        }
+        let hw = &gpu.client.properties().hardware;
+        // Keep one original packet window. Splitting a tile across windows
+        // would change the order in which its partial sums are combined.
+        hw.max_units_per_cube >= 256
+            && hw.max_cube_dim.0 >= 256
+            && n > 32
+            && n <= super::super::BANK_SLOTS / stride
+    }
+
     pub(in crate::checked) fn prepare(
+        &self,
         device: &Device,
         n: usize,
         len: usize,
@@ -206,7 +401,8 @@ impl Structured {
         // Slot zero is the sticky error code. Spread large grids' completion
         // atomics over 64 counters to avoid a single contended address.
         let counters = if n >= 65_536 { 64 } else { 1 };
-        let report = device.scratch_empty::<i32>(1 + counters)?;
+        let report =
+            device.scratch_empty::<i32>(1 + counters + usize::from(self.packet.is_some()))?;
         initialize::launch(
             &gpu.client,
             crate::accelerator::count(len.max(report.len())),
@@ -228,16 +424,98 @@ impl Structured {
         staged: &mut Buffer<f64>,
         tags: &mut Buffer<i32>,
         report: &mut Buffer<i32>,
+        sources: &[(usize, &Buffer<f64>)],
+        active: usize,
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected an accelerator")?;
         let bind = device.resident(table)?;
         let counters = report.len() - 1;
-        // Shared arithmetic emitter takes this binding. Reduction opcodes
-        // are excluded, so no lane accesses the placeholder.
-        let partials = device.scratch_empty::<f64>(1)?;
-        if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
-            chunk.use_workgroup(n)
-                && table.chunks_exact(execution_ir::HEADER).all(|h| h[3] != 2)
+        // Only slot indices enter the compiled plan. Resolve buffers afresh
+        // for every launch and reuse the input binding for unused arguments.
+        let slots = std::array::from_fn(|i| sources.get(i).map_or(usize::MAX, |s| s.0));
+        let arg = |i: usize| sources.get(i).map_or(input, |s| s.1).arg();
+        // Preserve the interpreter's window boundaries and per-lane
+        // packet order. The shader may only finish in one quantum and
+        // one packet per worker. A spill retries the entire transaction.
+        if let Some((slot, mode)) = self.packet {
+            let header = &table[slot * execution_ir::HEADER..];
+            if header[7] != 0 {
+                return Ok(5);
+            }
+            let partials = device.scratch_empty::<f64>(active * (1 + BINS))?;
+            for first in (0..n).step_by(active) {
+                if first != 0 {
+                    report.fill(0)?;
+                }
+                let size = active.min(n - first);
+                execute::launch(
+                    &gpu.client,
+                    crate::accelerator::count(size),
+                    CubeDim::new_1d(crate::LANES),
+                    bind.arg(),
+                    input.arg(),
+                    staged.arg(),
+                    tags.arg(),
+                    partials.arg(),
+                    report.arg(),
+                    size as u32,
+                    first as u32,
+                    arg(0),
+                    arg(1),
+                    arg(2),
+                    arg(3),
+                    slots,
+                    self.clone(),
+                );
+                device.submitted();
+                if header[1] != 0 {
+                    bins::reduce(&partials, staged, tags, report, header, size, mode)?;
+                }
+                let result = report.read()?;
+                if result[2..].iter().sum::<i32>() != size as i32 {
+                    return Err("incomplete packet dispatch".into());
+                }
+                if result[0] != 0 {
+                    return Ok(result[0]);
+                }
+            }
+            return Ok(0);
+        }
+        if let Some(slot) = self.scatter {
+            if table[slot * execution_ir::HEADER + 7] != 0 {
+                return Ok(5);
+            }
+        }
+        let partials =
+            device.scratch_empty::<f64>(if self.scatter.is_some() { 3 * n } else { 1 })?;
+        if let Some(slot) = self.tile {
+            if table[slot * execution_ir::HEADER + 3] != 1
+                || table[slot * execution_ir::HEADER + 7] != 0
+                || (table[slot * execution_ir::HEADER + 1] as usize) < n.div_ceil(256)
+            {
+                return Ok(2);
+            }
+            tile::execute::launch(
+                &gpu.client,
+                CubeCount::Static(n.div_ceil(256) as u32, 1, 1),
+                CubeDim::new_1d(256),
+                bind.arg(),
+                input.arg(),
+                staged.arg(),
+                tags.arg(),
+                partials.arg(),
+                report.arg(),
+                n as u32,
+                arg(0),
+                arg(1),
+                arg(2),
+                arg(3),
+                slots,
+                self.clone(),
+                slot * execution_ir::HEADER,
+            );
+        } else if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
+            chunk.use_workgroup(n) && table.chunks_exact(execution_ir::HEADER).all(|h| h[3] != 2)
         }) {
             chunk::execute::launch(
                 &gpu.client,
@@ -250,6 +528,11 @@ impl Structured {
                 partials.arg(),
                 report.arg(),
                 n as u32,
+                arg(0),
+                arg(1),
+                arg(2),
+                arg(3),
+                slots,
                 chunk.clone(),
             );
         } else {
@@ -275,6 +558,12 @@ impl Structured {
                 partials.arg(),
                 report.arg(),
                 n as u32,
+                0,
+                arg(0),
+                arg(1),
+                arg(2),
+                arg(3),
+                slots,
                 self.clone(),
             );
         }
@@ -286,6 +575,18 @@ impl Structured {
             .any(|(i, &done)| done as usize != n / counters + usize::from(i < n % counters))
         {
             return Err("incomplete structured dispatch".into());
+        }
+        if status[0] == 0 && self.scatter.is_some() {
+            crate::checked::packets::DevicePacket {
+                device,
+                registers: &partials,
+                tags,
+                staged_len: staged.len(),
+                staged,
+                packet: 0,
+                active: n,
+            }
+            .flush(1, false, false)?;
         }
         Ok(status[0])
     }
@@ -318,6 +619,11 @@ fn region(
     count: u32,
     owner: i32,
     start: i32,
+    source0: &[f64],
+    source1: &[f64],
+    source2: &[f64],
+    source3: &[f64],
+    #[comptime] slots: [usize; 4],
     #[comptime] sections: Vec<Section>,
 ) -> i32 {
     let mut cursor = start;
@@ -339,6 +645,11 @@ fn region(
                         partials,
                         report,
                         count,
+                        source0,
+                        source1,
+                        source2,
+                        source3,
+                        slots,
                         comptime!(sections[i].block.clone()),
                     );
                     if cursor == 0i32 {
@@ -362,6 +673,11 @@ fn region(
                     count,
                     owner,
                     cursor,
+                    source0,
+                    source1,
+                    source2,
+                    source3,
+                    slots,
                     comptime!(sections[i].nested.clone()),
                 );
             }
@@ -379,10 +695,19 @@ fn execute(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
+    first: u32,
+    source0: &[f64],
+    source1: &[f64],
+    source2: &[f64],
+    source3: &[f64],
+    #[comptime] slots: [usize; 4],
     #[comptime] plan: Structured,
 ) {
     let lane = ABSOLUTE_POS;
     if lane < count as usize {
+        if comptime!(plan.packet.is_some()) {
+            partials[lane] = 0.0f64;
+        }
         let mut r = Array::<f64>::new(comptime!(plan.slots));
         #[unroll]
         for i in 0..comptime!(plan.slots) {
@@ -400,14 +725,27 @@ fn execute(
             partials,
             report,
             count,
-            lane as i32 + 1i32,
+            (first as usize + lane) as i32 + 1i32,
             1i32,
-            comptime!(plan.sections.clone()),
+            source0,
+            source1,
+            source2,
+            source3,
+            slots,
+            comptime!(plan.body.sections.to_vec()),
         );
         if result != comptime!(plan.finish) {
             report[0].fetch_max(result.abs().max(1i32));
         }
-        report[1usize + (lane & (report.len() - 2usize))].fetch_add(1i32);
+        if comptime!(plan.packet.is_some()) {
+            if count <= 32u32 {
+                let mask = partials[lane] as u32;
+                report[1].fetch_max(mask.count_ones() as i32);
+            }
+            report[2usize + (lane & (report.len() - 3usize))].fetch_add(1i32);
+        } else {
+            report[1usize + (lane & (report.len() - 2usize))].fetch_add(1i32);
+        }
     }
 }
 
@@ -415,6 +753,194 @@ fn execute(
 mod tests {
     use super::*;
     use crate::checked::{take_compiled_path, Binding, CompiledPath, Program};
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn isolated_word_counter_and_contended_retry() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LOAD, 2, 1, 1],
+            [LT, 3, 0, 2],
+            [BRANCH_ZERO, 7, 3, 0],
+            [LITERAL, 4, 1, 0],
+            [W_ATOMIC_ADD, 4, 0, 1],
+            [END, 0, 0, 0],
+        ];
+        let kernel = Program::owned(5, code.as_flattened().to_vec(), vec![0., f64::from_bits(1)]);
+        for contributors in [0, 1, 1, 5, 5] {
+            let mut out = device.upload(&[i64::MAX])?;
+            take_compiled_path();
+            kernel.execute(
+                &device,
+                257,
+                &mut [
+                    Binding::Update(&mut out, 1, 1),
+                    Binding::Scalar(contributors as f64),
+                ],
+            )?;
+            assert_eq!(out.read()?, [i64::MAX.wrapping_add(contributors)]);
+            assert_eq!(
+                crate::checked::take_device_retry().is_some(),
+                contributors > 1
+            );
+            if contributors <= 1 {
+                assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn final_scatter_matches_original_folds() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [I_MOD, 3, 0, 2],
+            [F_ATOMIC_ADD, 1, 1, 3],
+            [END, 0, 0, 0],
+        ];
+        let kernel = Program::new(4, code.as_flattened(), &[3.]).with_structured_shader(true);
+        let original = Program::new(4, code.as_flattened(), &[3.]).with_structured_shader(false);
+        let values: Vec<_> = (0..1025)
+            .map(|i| match i % 9 {
+                0 => 1e18,
+                3 => -1e18,
+                _ => i as f64,
+            })
+            .collect();
+        let src = device.upload(&values)?;
+        for n in [17, 127, 1025] {
+            let apply = |p: &Program<'_>, dst: &mut Buffer<f64>| {
+                p.execute(
+                    &device,
+                    n,
+                    &mut [Binding::Input(&src, 1, 1), Binding::Update(dst, 1, 1)],
+                )
+            };
+            let mut expected = device.upload(&[2., 3., 4.])?;
+            let mut actual = device.upload(&[2., 3., 4.])?;
+            apply(&original, &mut expected)?;
+            take_compiled_path();
+            apply(&kernel, &mut actual)?;
+            assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            assert_eq!(actual.read()?, expected.read()?);
+            let mut short = device.upload(&[5., 6.])?;
+            assert!(apply(&kernel, &mut short).is_err());
+            assert_eq!(short.read()?, [5., 6.]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn conditional_max_publishes_earlier_stores_once() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [ADD, 3, 1, 2],
+            [STORE, 3, 0, 0],
+            [LT, 4, 1, 2],
+            [BRANCH_ZERO, 10, 4, 0],
+            [LITERAL, 5, 1, 0],
+            [F_ATOMIC_MAX, 2, 1, 5],
+            [JUMP, 10, 0, 0],
+            [END, 0, 0, 0],
+        ];
+        for (last, index) in [(2., 0), (0., 0), (0., BINS)] {
+            let constants = [1., index as f64];
+            let kernel =
+                Program::new(6, code.as_flattened(), &constants).with_structured_shader(true);
+            let mut values = vec![2f64; 513];
+            values[512] = last;
+            let mut x = device.upload(&values)?;
+            let mut flag = device.upload(&[0f64; BINS + 1])?;
+            take_compiled_path();
+            kernel.execute(
+                &device,
+                values.len(),
+                &mut [
+                    Binding::Update(&mut x, 1, 1),
+                    Binding::Update(&mut flag, 1, 1),
+                ],
+            )?;
+            let retry = crate::checked::take_device_retry();
+            if index == BINS {
+                assert_eq!(retry.unwrap().reason, "reduction guard");
+            } else {
+                assert!(retry.is_none());
+                assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            }
+            let mut expected = [0.; BINS + 1];
+            if last == 0. {
+                expected[index] = 1.;
+            }
+            assert_eq!(flag.read()?, expected);
+            assert_eq!(x.read()?, values.iter().map(|v| v + 1.).collect::<Vec<_>>());
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn packet_max_matches_interpreter() -> Result<()> {
+        let d = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LOAD, 2, 1, 0],
+            [F_ATOMIC_MAX, 1, 2, 2],
+            [END, 0, 0, 0],
+        ];
+        for n in [1, 17, 33, 513, 4097] {
+            let values = [
+                f64::NEG_INFINITY,
+                -0.,
+                f64::NAN,
+                -7.,
+                0.,
+                -3.,
+                f64::INFINITY,
+                -0.,
+                2.,
+            ];
+            let input = d.upload(&(0..n).map(|i| values[i % values.len()]).collect::<Vec<_>>())?;
+            let keys = d.upload(&(0..n as i32).map(|i| i % 3).collect::<Vec<_>>())?;
+            let run = |structured| {
+                let program = Program::new(3, code.as_flattened(), &[])
+                    .with_window_registers(if n == 513 { 20_000 } else { 3 })
+                    .with_structured_shader(structured);
+                let mut out = d.upload(&[-4., 0., -9., 12.])?;
+                take_compiled_path();
+                program.execute(
+                    &d,
+                    n,
+                    &mut [
+                        Binding::Input(&input, 1, 1),
+                        Binding::Input(&keys, 1, 1),
+                        Binding::Update(&mut out, 1, 1),
+                    ],
+                )?;
+                Ok::<_, String>(
+                    out.read()?
+                        .into_iter()
+                        .map(f64::to_bits)
+                        .collect::<Vec<_>>(),
+                )
+            };
+            let expected = run(false)?;
+            assert_eq!(run(true)?, expected);
+            assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            assert!(crate::checked::take_device_retry().is_none());
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires an explicit accelerator"]
@@ -453,11 +979,15 @@ mod tests {
                         for size in [n - 1, n] {
                             let bound = device.upload(&vec![0i32; size])?;
                             take_compiled_path();
-                            let run = program.execute(device, n, &mut [
-                                Binding::Input(&bound, 1, 1),
-                                Binding::Atomic(&mut state, 1),
-                                Binding::Update(&mut result, 1, 1),
-                            ]);
+                            let run = program.execute(
+                                device,
+                                n,
+                                &mut [
+                                    Binding::Input(&bound, 1, 1),
+                                    Binding::Atomic(&mut state, 1),
+                                    Binding::Update(&mut result, 1, 1),
+                                ],
+                            );
                             let path = take_compiled_path();
                             if size < n {
                                 assert!(run.is_err());
@@ -780,6 +1310,109 @@ mod tests {
                 assert_eq!(peak.read()?, [-1]);
                 assert_eq!(output.read()?, [-2; 35]);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn packet_conflict_cannot_publish_staged_writes() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        // The store and sum both touch the same cell in each lane. The
+        // fold must see the ordinary access and discard the entire trial.
+        let code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [STORE, 1, 0, 0],
+            [F_ATOMIC_ADD, 1, 0, 0],
+            [END, 0, 0, 0],
+        ];
+        let run = |budget| {
+            let program =
+                Program::new(2, code.as_flattened(), &[4.]).with_structured_shader_budget(budget);
+            let mut out = device.upload(&[2.; 16])?;
+            let result = program.execute(&device, 16, &mut [Binding::Update(&mut out, 1, 1)]);
+            Ok::<_, String>((result, out.read()?))
+        };
+        let expected = run(ShaderBudget::Disabled)?;
+        let actual = run(ShaderBudget::Large)?;
+        assert_eq!(actual, expected);
+        assert!(crate::checked::take_device_retry().is_some());
+        assert!(actual.0.is_err());
+        assert_eq!(actual.1, [2.; 16]);
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn packet_loop_and_spill_match_interpreter() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let d = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        // Each worker contributes to a variable number of distinct
+        // cells. Use a small retained window to exercise the final tail.
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LOAD, 2, 1, 0],
+            [LITERAL, 3, 0, 0],
+            [LITERAL, 4, 1, 0],
+            [LITERAL, 5, 2, 0],
+            [LT, 6, 3, 1],
+            [BRANCH_ZERO, 12, 6, 0],
+            [I_MOD, 7, 3, 5],
+            [F_ATOMIC_ADD, 2, 2, 7],
+            [I_ADD, 3, 3, 4],
+            [JUMP, 6, 0, 0],
+            [END, 0, 0, 0],
+        ];
+        for (n, limit, modulus, fast) in [
+            (7, 3, 10, true),
+            (31, 5, 10, true),
+            (513, 0, 10, true),
+            (513, 5, 10, true),
+            (513, 8, 10, true),
+            (513, 9, 10, false),
+            (513, 5, 3, false),
+            (4097, 8, 10, true),
+        ] {
+            let constants = [0., 1., modulus as f64];
+            let program = || {
+                Program::new(8, code.as_flattened(), &constants)
+                    .with_window_registers(if n == 513 { 20_000 } else { 8 })
+            };
+            let baseline = program().with_structured_shader(false);
+            let trial = program().with_structured_shader_budget(ShaderBudget::Large);
+            let input = d.upload(
+                &(0..n)
+                    .map(|i| [1e18, 1., -1e18, 2.][i % 4])
+                    .collect::<Vec<f64>>(),
+            )?;
+            let count = d.upload(&(0..n as i32).map(|i| i % (limit + 1)).collect::<Vec<i32>>())?;
+            let run = |p: &Program| {
+                let mut out = d.upload(&[1.; 10])?;
+                take_compiled_path();
+                p.execute(
+                    &d,
+                    n,
+                    &mut [
+                        Binding::Input(&count, 1, 1),
+                        Binding::Input(&input, 1, 1),
+                        Binding::Update(&mut out, 1, 1),
+                    ],
+                )?;
+                out.read()
+            };
+            let expected = run(&baseline)?;
+            let before = d.stats().d2h_count;
+            assert_eq!(run(&trial)?, expected);
+            if n == 4097 {
+                // A full window reads the completion report, then the
+                // test reads the result. No device count is read in between.
+                assert_eq!(d.stats().d2h_count - before, 2);
+            }
+            assert_eq!(take_compiled_path().is_some(), fast);
+            assert_eq!(crate::checked::take_device_retry().is_some(), !fast);
         }
         Ok(())
     }

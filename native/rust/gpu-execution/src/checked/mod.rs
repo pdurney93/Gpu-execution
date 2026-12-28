@@ -11,12 +11,12 @@ mod journal;
 pub use cpu::CpuWorker;
 #[doc(hidden)]
 pub use journal::{Journal, SparseOutput, SparseStorage, UndoStorage};
-mod machine;
+mod fusion;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod geometry;
+mod machine;
 mod packets;
 mod program;
-mod fusion;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod shader;
 pub use program::Program;
@@ -133,6 +133,13 @@ fn size(total: &mut usize, extra: usize) -> Result<u32> {
 // Kind 3 is a read-only slice in the unused tail of the staged bank.
 // It never participates in ownership, atomic indexing or output commit.
 const STAGED_INPUT: u32 = 3;
+// Kind 4 names an immutable structured-shader argument. Other schedules
+// always repack inputs, including on a transactional retry.
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+const DIRECT_INPUT: u32 = 4;
+// A full FP64 overwrite still goes to private storage until validation.
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+const FULL_OUTPUT: u32 = 5;
 
 fn place_input(
     header: &mut [u32; HEADER],
@@ -252,11 +259,46 @@ fn dispatch_bounded(
         }
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    if device.target() != crate::Target::Cpu && n != 0 && aliases.is_empty() {
+    if device.target() != crate::Target::Cpu && n != 0 {
         let mode = program.structured_shader.resolve(device, n)?;
         if mode != ShaderBudget::Disabled {
-            if matches!(program.structured(program.verify(bindings)?),Some(plan) if plan.enabled(mode))
-            {
+            let window = program.window_registers.max(program.registers);
+            let verified = program.verify(bindings)?;
+            if let Some(plan) = program.structured(verified).filter(|plan| {
+                plan.enabled(mode)
+                    && plan.supports(device, n, window)
+                    && (aliases.is_empty()
+                        || (plan.allows_aliases()
+                            && aliases.iter().all(|&(src, dst)| {
+                                matches!(bindings.get(src), Some(Binding::Alias(..)))
+                                    && matches!(bindings.get(dst), Some(Binding::Update(..)))
+                                    && verified.folds[src].is_none()
+                                    && verified.folds[dst].is_none()
+                            })))
+            }) {
+                if aliases.is_empty()
+                    && device.1.is_none()
+                    && plan.partial_sum(device, n, bindings, &program.constants)?
+                {
+                    COMPILED.set(Some(CompiledPath::DeviceStructured));
+                    return Ok(());
+                }
+                // A successful checked dispatch can certify the same access
+                // pattern for subsequent launches with new FP64 values.
+                let proof = if device.1.is_none() {
+                    verified.replay.key(device, n, bindings, plan, aliases)?
+                } else {
+                    None
+                };
+                if let Some(key) = &proof {
+                    if verified
+                        .replay
+                        .cached(key, device, bindings, plan, program)?
+                    {
+                        COMPILED.set(Some(CompiledPath::DeviceStructured));
+                        return Ok(());
+                    }
+                }
                 let status = attempt(
                     program,
                     device,
@@ -265,7 +307,7 @@ fn dispatch_bounded(
                     aliases,
                     &[],
                     limit,
-                    Schedule::Structured,
+                    Schedule::Structured(proof),
                 )?;
                 if status == 0 {
                     return Ok(());
@@ -291,12 +333,11 @@ fn dispatch_bounded(
     }
 }
 
-#[derive(Clone, Copy)]
 enum Schedule {
     Original,
     Queue(usize, grid::Settings),
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    Structured,
+    Structured(Option<shader::Key>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -310,6 +351,7 @@ fn attempt(
     limit: usize,
     schedule: Schedule,
 ) -> Result<i32> {
+    let compiled = !matches!(schedule, Schedule::Original);
     let queue = match schedule {
         Schedule::Queue(slot, settings) => Some((slot, settings)),
         _ => None,
@@ -335,9 +377,8 @@ fn attempt(
     if plan.wide && !(device.supports_u64() && device.supports_i64()) {
         return Err("checked 64-bit integer operations require shaderInt64".into());
     }
-    let valid_fold = |slot: usize, kind: u32| {
-        plan.folds[slot].is_none_or(|fold| fold.accepts(kind))
-    };
+    let valid_fold =
+        |slot: usize, kind: u32| plan.folds[slot].is_none_or(|fold| fold.accepts(kind));
     let layouts = &plan.layouts;
     let (registers, code, constants) = (
         program.registers,
@@ -461,7 +502,8 @@ fn attempt(
                 Some(program::Reduction::Signed) => "signed maximum needs int64 storage",
                 Some(program::Reduction::Word) => "64-bit sums need int64 or uint64 storage",
                 _ => "floating reductions need FP32 or FP64 storage",
-            }.into());
+            }
+            .into());
         }
         if spec.access == Access::Update {
             shape[2] = size(&mut staged_len, shape[1] as usize)?;
@@ -481,8 +523,10 @@ fn attempt(
         };
         if !matches!(bindings[parent], Binding::Input(..))
             || !matches!(bindings[writer], Binding::Update(..))
-            || src[3] != 0 || src[7] != dst[7]
-            || start > src[1] as usize || dst[1] as usize > src[1] as usize - start
+            || src[3] != 0
+            || src[7] != dst[7]
+            || start > src[1] as usize
+            || dst[1] as usize > src[1] as usize - start
             || windows[..i].iter().any(|&(_, other, _)| writer == other)
         {
             return Err("incompatible checked window".into());
@@ -518,14 +562,44 @@ fn attempt(
     // prefix before placing immutable inputs, keeping its logical
     // length for ownership tags and the grouped reduction workspace.
     let mut tag_len = staged_len;
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    if matches!(schedule, Schedule::Structured(_)) {
+        let shader = program
+            .structured(plan)
+            .ok_or("missing structured shader")?;
+        tag_len = 0;
+        for (slot, h) in headers.iter_mut().enumerate() {
+            if h[3] != 1 {
+                continue;
+            }
+            if aliases.is_empty() && h[7] == 0 && h[1] as usize == n && shader.overwrites(slot) {
+                h[3] = FULL_OUTPUT;
+            } else {
+                tag_len = tag_len.max(h[2] as usize + h[1] as usize);
+            }
+        }
+    }
     let mut bank_len = staged_len;
     let host = device.target() == crate::Target::Cpu;
-    for (arg, header) in bindings.iter().zip(headers) {
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let mut sources = Vec::new();
+    for (_slot, (arg, header)) in bindings.iter().zip(headers).enumerate() {
         match arg {
             Binding::Alias(..) | Binding::SharedUpdate(..) if header[3] != 1 => {
                 return Err("checked alias has no writable owner".into());
             }
             Binding::Input(x, ..) if header[3] == 0 => {
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                if matches!(schedule, Schedule::Structured(_))
+                    && sources.len() < 4
+                    && header[1] != 0
+                {
+                    if let Some(source) = x.device_input() {
+                        header[3] = DIRECT_INPUT;
+                        sources.push((_slot, source));
+                        continue;
+                    }
+                }
                 if !host || x.host_input().is_none() {
                     place_input(header, &mut source_len, &mut bank_len, limit)?;
                 }
@@ -580,8 +654,11 @@ fn attempt(
     // Initialize structured completion counters and tags in one dispatch,
     // before any atomic bindings are copied into the tag bank.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    let (mut tags, mut report) = if matches!(schedule, Schedule::Structured) {
-        let (tags, report) = shader::Structured::prepare(device, n, tag_len.max(1))?;
+    let (mut tags, mut report) = if matches!(schedule, Schedule::Structured(_)) {
+        let (tags, report) = program
+            .structured(plan)
+            .ok_or("missing structured shader")?
+            .prepare(device, n, tag_len.max(1))?;
         (tags, Some(report))
     } else {
         (device.scratch(tag_len.max(1), machine::UNTOUCHED)?, None)
@@ -607,12 +684,16 @@ fn attempt(
             | Binding::Alias(..)
             | Binding::SharedUpdate(..) => {}
             Binding::Input(_, _, _) if header[3] == 1 => {}
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Binding::Input(..) if header[3] == DIRECT_INPUT => {}
             Binding::Input(x, _, _) if header[3] == STAGED_INPUT => x.snapshot(&mut staged, out)?,
             Binding::Input(x, ..) if host && x.host_input().is_some() => {}
             Binding::Input(_, _, _) if len == 0 => {}
             Binding::Input(x, _, _) => {
                 x.snapshot(packed.as_mut().ok_or("missing input bank")?, start)?
             }
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            Binding::Update(..) if header[3] == FULL_OUTPUT => {}
             Binding::Update(x, _, _) => x.snapshot(&mut staged, out)?,
             Binding::AtomicBits(x, _) => tags.copy_words(x, out, 0, len)?,
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
@@ -675,19 +756,25 @@ fn attempt(
     // until every dispatched worker reports completion.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
-        (None, _) if matches!(schedule, Schedule::Structured) => {
+        (None, _) if matches!(schedule, Schedule::Structured(_)) => {
             let shader = program
                 .structured(plan)
                 .ok_or("missing structured shader")?;
-            Some(shader.run(
-                device,
-                n,
-                &table,
-                inputs.ok_or("missing shader input")?,
-                &mut staged,
-                &mut tags,
-                report.as_mut().ok_or("missing structured completion counters")?,
-            )?)
+            Some(
+                shader.run(
+                    device,
+                    n,
+                    &table,
+                    inputs.ok_or("missing shader input")?,
+                    &mut staged,
+                    &mut tags,
+                    report
+                        .as_mut()
+                        .ok_or("missing structured completion counters")?,
+                    &sources,
+                    active,
+                )?,
+            )
         }
         (Some((_, settings)), Some(shader)) if shader.enabled(settings.compile) => {
             Some(shader.run(
@@ -744,6 +831,19 @@ fn attempt(
     if status != 0 {
         return Ok(status);
     }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    if let Schedule::Structured(Some(key)) = schedule {
+        let shader = program
+            .structured(plan)
+            .ok_or("missing structured shader")?;
+        if plan
+            .replay
+            .validated(key, device, bindings, shader, program)?
+        {
+            COMPILED.set(Some(route));
+            return Ok(0);
+        }
+    }
     if !plan.formats.is_empty() {
         let mut log = device.scratch_empty::<i32>(tag_len - journal)?;
         log.copy_from(&tags, 0, journal, tag_len - journal)?;
@@ -780,7 +880,7 @@ fn attempt(
             _ => {}
         }
     }
-    if !matches!(schedule, Schedule::Original) {
+    if compiled {
         COMPILED.set(Some(route));
     }
     Ok(0)
@@ -837,8 +937,7 @@ impl Job<'_> {
         // Warp CPU programs can intentionally sequence dependent lanes.
         // Keep the normal conflict checks for parallel programs and all
         // accelerators. Serial boundaries retain staged data and atomics.
-        let serial = std::env::var_os("GPU_EXECUTION_CPU_ORDERED")
-            .is_some_and(|s| s == "1");
+        let serial = std::env::var_os("GPU_EXECUTION_CPU_ORDERED").is_some_and(|s| s == "1");
         let limit_ticks = if serial { MAX_TICKS * 16 } else { MAX_TICKS };
         // A serial chain is one owner. Reduction packets also use tags to
         // mark first contributions, so they still need per-worker resets.

@@ -4,6 +4,16 @@
 //! exclusively. Large packets normally use a stable scatter index and a
 //! segmented tree. FP32 sums round each update in lane and slot order.
 use super::Job;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub(super) struct DevicePacket<'a> {
+    pub device: &'a crate::Device,
+    pub registers: &'a crate::Buffer<f64>,
+    pub tags: &'a crate::Buffer<i32>,
+    pub staged: &'a mut crate::Buffer<f64>,
+    pub staged_len: usize,
+    pub packet: usize,
+    pub active: usize,
+}
 impl Job<'_> {
     pub(super) fn flush_lane(&mut self, lane: usize) {
         let tags = self.tags.host();
@@ -236,6 +246,20 @@ mod gpu {
     }
     impl Job<'_> {
         pub(in crate::checked) fn flush_device(&mut self, width: usize, wide: bool) -> Result<()> {
+            let single_float = self.staged_len == 1 && self.active * width <= 32_768
+                && self.code.as_chunks::<{ execution_ir::WORDS }>().0.iter().all(|inst| {
+                    !execution_ir::packet_atomic(inst[0])
+                        || (inst[0] == execution_ir::op::F_ATOMIC_ADD
+                            && self.table[inst[2] as usize * execution_ir::HEADER + 7] == 1)
+                });
+            super::DevicePacket {
+                device: self.device, registers: self.registers, tags: self.tags, staged: self.staged,
+                staged_len: self.staged_len, packet: self.packet, active: self.active,
+            }.flush(width, wide, single_float)
+        }
+    }
+    impl super::DevicePacket<'_> {
+        pub(in crate::checked) fn flush(&mut self, width: usize, wide: bool, single_float: bool) -> Result<()> {
             let d = self.device;
             let gpu = d.accelerator().ok_or("expected accelerator")?;
             if width > execution_ir::PACKET {
@@ -267,11 +291,7 @@ mod gpu {
             // can be launched with either FP32 or FP64 storage.
             if self.staged_len == 1
                 && size <= 32_768
-                && self.code.as_chunks::<{ execution_ir::WORDS }>().0.iter().all(|inst| {
-                    !execution_ir::packet_atomic(inst[0])
-                        || (inst[0] == execution_ir::op::F_ATOMIC_ADD
-                            && self.table[inst[2] as usize * execution_ir::HEADER + 7] == 1)
-                })
+                && single_float
             {
                 scalar_sum32::launch(
                     &gpu.client,

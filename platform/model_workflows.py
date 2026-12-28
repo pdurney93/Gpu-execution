@@ -1,20 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run a pinned external model's workflow in an isolated reference or candidate process."""
 import argparse
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 from statistics import median
 import sys
 from time import perf_counter
 
 import numpy as np
 
+from benchmark_device import adapter_key
 
-def darcy(device, output, reference, *, no_cuda_graph=False):
+
+def darcy(device, output, reference, *, no_cuda_graph=False, grid=(9, 17)):
+    import warp as wp
     from working_tests.validate_npf662_confined import make_case, make_gpu_model
 
-    case = make_case(shape=(3, 9, 17), spacing=(2., 3., 1.), variant="masked",
+    case = make_case(shape=(3, *grid), spacing=(2., 3., 1.), variant="masked",
                      end_heads=(12., 9.), contrast=(-1., 1.), source=-.2, seed=561,
                      layer_kz=(.1, .2, 3.))
     with make_gpu_model(case=case, device=device) as model:
@@ -22,9 +27,13 @@ def darcy(device, output, reference, *, no_cuda_graph=False):
         if no_cuda_graph:
             from DARCY_WARP_PACKAGE.solvers.npf662_kcycle import NPF662KCycleControls
             options["npf_kcycle_controls"] = NPF662KCycleControls(use_cuda_graph=False)
+        wp.synchronize_device(device)
+        start = perf_counter()
         heads, info = model.solve(acceptance_mode="independent", npf_preconditioner="kcycle",
                                   npf_final_relative_tolerance=1.e-11, npf_layout="packed",
                                   npf_krylov_method="fgmres", **options)
+        wp.synchronize_device(device)
+        solve = perf_counter() - start
     assert info["converged"] and info["independent_acceptance"]["independent_accepted"]
     assert info["krylov_method"] == "FGMRES" and info["npf_layout"] == "packed"
     assert all(row["true_residual"] <= row["target"] for row in info["linear_history"])
@@ -33,11 +42,12 @@ def darcy(device, output, reference, *, no_cuda_graph=False):
         np.save(output / "heads.npy", values)
     else:
         np.testing.assert_allclose(values, np.load(output / "heads.npy"), atol=1.e-8, rtol=0.)
+    return dict(solve_s=solve, iterations=[int(row["iterations"]) for row in info["linear_history"]])
 
 
-def run(model, device, output, reference, *, no_cuda_graph=False):
+def run(model, device, output, reference, *, no_cuda_graph=False, grid=None):
     if model == "dw":
-        darcy(device, output, reference, no_cuda_graph=no_cuda_graph)
+        return darcy(device, output, reference, no_cuda_graph=no_cuda_graph, grid=grid or (9, 17))
     elif model == "fw":
         from test_hancock_pressure import test_masked_shoreline_lake_and_disconnected_pools
         test_masked_shoreline_lake_and_disconnected_pools(device)
@@ -55,21 +65,34 @@ def main():
     parser.add_argument("model", choices=["dw", "fw", "gravity", "rw"])
     parser.add_argument("repo", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--device", default="vulkan:0")
+    parser.add_argument("--device", help="default vulkan:0, or cpu with --reference")
     parser.add_argument("--reference", action="store_true")
     parser.add_argument("--no-cuda-graph", action="store_true",
                         help="disable DarcyWarp K-cycle graph capture and its pinned CPU buffers")
+    parser.add_argument("--grid", type=int, nargs=2, metavar=("NY", "NX"),
+                        help="DarcyWarp grid in each of three layers (default 9 17)")
+    parser.add_argument("--cuda-target", type=Path,
+                        help="compare DarcyWarp solve times against a same-card CUDA timing report")
     parser.add_argument("--repeat", type=int, default=0,
-                        help="time additional untraced candidate runs after verification and warm-up")
+                        help="time additional untraced runs after verification and warm-up")
     args = parser.parse_args()
     if args.no_cuda_graph and args.model != "dw":
         parser.error("--no-cuda-graph only applies to dw")
-    if args.repeat < 0 or (args.reference and args.repeat):
-        parser.error("--repeat requires a nonnegative count and a candidate run")
+    if args.grid and (args.model != "dw" or min(args.grid) < 2):
+        parser.error("--grid requires dw and two dimensions of at least 2")
+    if args.repeat < 0:
+        parser.error("--repeat requires a nonnegative count")
+    device = args.device or ("cpu" if args.reference else "vulkan:0")
+    if args.reference and device != "cpu" and not re.fullmatch(r"cuda:[0-9]+", device):
+        parser.error("use cpu or cuda:N with --reference")
+    if not args.reference and device.startswith("cuda:"):
+        parser.error("use --reference for native CUDA comparisons")
+    if args.cuda_target and (args.model != "dw" or args.reference or not args.repeat
+                             or not re.fullmatch(r"vulkan:[0-9]+", device)):
+        parser.error("--cuda-target requires dw, --repeat and a physical Vulkan device")
     root = args.repo.resolve(strict=True)
     output = args.output.resolve() / args.model
     output.mkdir(exist_ok=True, parents=True)
-    device = "cpu" if args.reference else args.device
     package = root / {"dw": "DARCY_WARP_PACKAGE", "rw": "richardswarp"}.get(args.model, "src/floodwarp")
     if not args.reference:
         # Build the complete package, including device-only branches.
@@ -84,14 +107,34 @@ def main():
             GPU_EXECUTION_GPU_ONLY="0" if device in ("vulkan-software", "cpu") else "1",
         )
     import warp as wp
+    if ("Rust" in getattr(wp, "__implementation__", "")) == args.reference:
+        parser.error("use separate GPU Execution and NVIDIA Warp environments")
+    if args.reference and device.startswith("cuda:"):
+        wp.config.enable_backward = False
     sys.path[:0] = [str(root), str(package.parent), str(root / "tests")]
     wp.init()
+    shape = [3, *(args.grid or (9, 17))]
+    adapter = None
+    if args.model == "dw" and args.repeat and device.startswith(("cuda:", "vulkan:")):
+        adapter = adapter_key(wp, device)
+    if args.cuda_target:
+        if args.cuda_target.resolve() == output / "timing.json":
+            parser.error("save a separate copy of the CUDA timing report")
+        target = json.loads(args.cuda_target.read_text())
+        heads = output / "heads.npy"
+        if not (target.get("model") == "dw" and target.get("reference")
+                and target.get("device", "").startswith("cuda:")
+                and adapter and adapter == target.get("adapter") and shape == target.get("shape")
+                and args.no_cuda_graph == target.get("no_cuda_graph")
+                and heads.is_file() and sha256(heads.read_bytes()).hexdigest() == target.get("heads_sha256")
+                and target.get("solves") and target.get("median_solve_s", 0) > 0):
+            parser.error("use matching CUDA heads, host, card, grid and graph settings")
     if args.reference:
         assert wp.__version__ == "1.17.0"
     else:
         wp.start_kernel_trace(wp.get_device(device))
     try:
-        run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph)
+        run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph, grid=args.grid)
         wp.synchronize_device(device)
     finally:
         if not args.reference:
@@ -106,22 +149,41 @@ def main():
             assert all(row["backend"] == "vulkan" and row["software"] == (device == "vulkan-software")
                        for row in trace)
         print(sum(row["launches"] for row in trace), "launches")
-        if args.repeat:
-            samples = []
-            for _ in range(args.repeat + 1):
-                wp.synchronize_device(device)
-                before = wp.launch_count(device)
-                start = perf_counter()
-                run(args.model, device, output, False, no_cuda_graph=args.no_cuda_graph)
-                wp.synchronize_device(device)
-                elapsed = perf_counter() - start
-                if wp.launch_count(device) <= before:
-                    raise RuntimeError("no launches during timed model run")
-                samples.append(elapsed)
-            report = dict(model=args.model, device=device, no_cuda_graph=args.no_cuda_graph,
-                          warmup_s=samples[0], samples_s=samples[1:], median_s=median(samples[1:]))
-            (output / "timing.json").write_text(json.dumps(report, indent=2, allow_nan=False))
-            print(f"Warm median {report['median_s']:.6f} s")
+    if args.repeat:
+        samples = []
+        solves = []
+        for _ in range(args.repeat + 1):
+            wp.synchronize_device(device)
+            before = None if args.reference else wp.launch_count(device)
+            stats = wp.device_stats(device) if args.model == "dw" and not args.reference else None
+            start = perf_counter()
+            result = run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph,
+                         grid=args.grid)
+            wp.synchronize_device(device)
+            elapsed = perf_counter() - start
+            if before is not None and wp.launch_count(device) <= before:
+                raise RuntimeError("no launches during timed model run")
+            samples.append(elapsed)
+            if result is not None:
+                if stats is not None:
+                    after = wp.device_stats(device)
+                    result.update({k: after[k] - stats[k] for k in ("dispatches", "synchronizations", "d2h_count")})
+                solves.append(result)
+        report = dict(model=args.model, device=device, reference=args.reference, no_cuda_graph=args.no_cuda_graph,
+                      warmup_s=samples[0], samples_s=samples[1:], median_s=median(samples[1:]))
+        if solves:
+            report.update(shape=shape, adapter=adapter, solves=solves[1:],
+                          heads_sha256=sha256((output / "heads.npy").read_bytes()).hexdigest(),
+                          median_solve_s=median(s["solve_s"] for s in solves[1:]))
+            print(f"Warm solve median {report['median_solve_s']:.6f} s")
+            if args.cuda_target:
+                if len({tuple(s["iterations"]) for s in solves + target["solves"]}) != 1:
+                    parser.error("the solvers took different iteration paths")
+                ratio = report["median_solve_s"] / target["median_solve_s"]
+                report.update(solve_time_over_cuda=ratio, meets_cuda_target=ratio <= 1.)
+                print(f"Vulkan / CUDA solve time {ratio:.3f}x, target met: {ratio <= 1.}")
+        (output / "timing.json").write_text(json.dumps(report, indent=2, allow_nan=False))
+        print(f"Warm median {report['median_s']:.6f} s")
     print(args.model, device, "passed")
 
 

@@ -359,6 +359,8 @@ struct Array {
     retain_grad: bool,
     window: Option<Rc<window::Window>>,
     host_view: Rc<mirror::Mirror>,
+    // Shared by every reshape and dtype alias of the same storage.
+    revision: Rc<std::cell::Cell<u64>>,
     storage: Rc<RefCell<Storage>>,
     dims: Vec<usize>,
     dtype_name: String,
@@ -388,9 +390,14 @@ impl Array {
         self.storage.try_borrow().map_err(alias_error)
     }
     fn data_mut(&self) -> PyResult<RefMut<'_, Storage>> {
+        let storage = self.typed_storage()?;
+        self.revision.set(self.revision.get().saturating_add(1));
+        Ok(storage)
+    }
+    // Metadata changes and read-only transfers preserve the byte contents.
+    // All writers, including graph replay, must use data_mut instead.
+    fn typed_storage(&self) -> PyResult<RefMut<'_, Storage>> {
         let mut storage = self.storage.try_borrow_mut().map_err(alias_error)?;
-        // The sole mutable storage borrow, also used by alias writes,
-        // copies, fills and generated launches during graph replay.
         #[cfg(feature = "vulkan")]
         readback::invalidate();
         storage.activate(&self.dtype_name)?;
@@ -399,7 +406,7 @@ impl Array {
     #[allow(dead_code)]
     fn prepare(&self, py: Python<'_>) -> PyResult<()> {
         self.import_view(py)?;
-        let mut storage = self.data_mut()?;
+        let mut storage = self.typed_storage()?;
         let lanes = width(&self.dtype_name);
         match &mut *storage {
             Storage::F64(b) => b.reshape_records(&self.dims, lanes),
@@ -431,6 +438,7 @@ impl Array {
             gradient: None,
             retain_grad: false,
             host_view: self.host_view.clone(),
+            revision: self.revision.clone(),
             window: self.window.clone(),
             dims,
             dtype_name: self.dtype_name.clone(),
@@ -653,6 +661,7 @@ impl Array {
             gradient: None,
             retain_grad: false,
             host_view: Default::default(),
+            revision: Default::default(),
             window: None,
             storage: Rc::new(RefCell::new(storage)),
             dims,
@@ -781,6 +790,7 @@ impl Array {
                 gradient: None,
                 retain_grad: false,
                 host_view: Default::default(),
+                revision: Default::default(),
                 window: None,
                 storage: Rc::new(RefCell::new(Storage::Annotation)),
                 dims: vec![0; ndim.unwrap_or(1)],

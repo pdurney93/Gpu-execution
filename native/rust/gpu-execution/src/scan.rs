@@ -81,6 +81,27 @@ fn offsets(input: &Buffer<i32>, base: i32, mask: bool) -> Result<(Buffer<i32>, i
 }
 
 impl Buffer<i32> {
+    /// Internal scan for generated occupancy counts. The caller proves
+    /// all terms are nonnegative and their sum fits in i32. No CPU read
+    /// of the root is needed when capacity is known before dispatch.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(crate) fn scan_occupancy(&self, out: &mut Self) -> Result<()> {
+        let d = self.device();
+        out.check(d, self.len(), true, "occupancy offsets")?;
+        let groups = self.len().div_ceil(BLOCK);
+        if groups == 0 {
+            return Ok(());
+        }
+        let starts = if groups == 1 {
+            d.scratch(1, 0i32)?
+        } else {
+            let mut starts = d.scratch_empty(groups)?;
+            summaries(self, false)?.scan_occupancy(&mut starts)?;
+            starts
+        };
+        expand(d, groups, self, &starts, out)
+    }
+
     /// Write base plus the exclusive prefix of non-negative counts.
     /// Return the exclusive end. A negative count or overflow leaves out intact.
     pub fn exclusive_scan(&self, out: &mut Self, base: i32) -> Result<i32> {

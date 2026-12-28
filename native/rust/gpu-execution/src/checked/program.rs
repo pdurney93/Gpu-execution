@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A verification result belongs to immutable instruction and literal
-//! slices. No array, device, launch dimension or scalar value is cached.
+//! slices. A bounded replay cache keeps layout proofs, never device buffers.
 use super::{Binding, Device, Result};
 use execution_ir::{Layout, WORDS};
 use std::{borrow::Cow, sync::OnceLock};
@@ -50,6 +50,8 @@ pub(super) struct Verification {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) shader: Option<super::shader::Plan>,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) replay: super::shader::Replay,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     structured: Option<OnceLock<Option<super::shader::Structured>>>,
 }
 #[derive(Clone, Copy)]
@@ -62,6 +64,8 @@ pub(super) enum StructuredPolicy {
     Short,
     Chunked,
     Stencil,
+    Gather,
+    Scalar,
     Tuned,
     Fixed(super::ShaderBudget),
 }
@@ -79,27 +83,32 @@ impl StructuredPolicy {
         match self {
             Self::Fixed(value) => return Ok(value),
             Self::Tuned => {}
-            Self::Environment | Self::Short | Self::Chunked | Self::Stencil => {
-                match std::env::var(KEY).as_deref() {
-                    Err(std::env::VarError::NotPresent)
-                        if matches!(self, Self::Stencil) && n >= 65_536 =>
-                    {
-                        return Ok(ShaderBudget::Large)
-                    }
-                    Err(std::env::VarError::NotPresent)
-                        if matches!(self, Self::Chunked)
-                            || (matches!(self, Self::Short) && n >= 256) =>
-                    {
-                        return Ok(ShaderBudget::Compact)
-                    }
-                    Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
-                    Ok("auto") => {}
-                    Ok(value) => {
-                        return ShaderBudget::parse(KEY, value).map_err(structured_setting_error)
-                    }
-                    Err(_) => return Err("invalid GPU_EXECUTION_STRUCTURED_SHADER".into()),
+            Self::Environment
+            | Self::Short
+            | Self::Chunked
+            | Self::Stencil
+            | Self::Gather
+            | Self::Scalar => match std::env::var(KEY).as_deref() {
+                Err(std::env::VarError::NotPresent)
+                    if (matches!(self, Self::Stencil) && n >= 65_536)
+                        || matches!(self, Self::Gather)
+                        || (matches!(self, Self::Scalar) && n == 1) =>
+                {
+                    return Ok(ShaderBudget::Large)
                 }
-            }
+                Err(std::env::VarError::NotPresent)
+                    if matches!(self, Self::Chunked)
+                        || (matches!(self, Self::Short) && (n == 1 || n >= 256)) =>
+                {
+                    return Ok(ShaderBudget::Compact)
+                }
+                Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
+                Ok("auto") => {}
+                Ok(value) => {
+                    return ShaderBudget::parse(KEY, value).map_err(structured_setting_error)
+                }
+                Err(_) => return Err("invalid GPU_EXECUTION_STRUCTURED_SHADER".into()),
+            },
         }
         #[cfg(feature = "vulkan")]
         if device.tuned_gather(n, false) {
@@ -148,7 +157,56 @@ fn stencil_candidate(registers: u32, code: &[u32]) -> bool {
         && ops.len() <= 320
         && ops.iter().any(|op| op[0] == I_MOD)
         && ops.iter().any(|op| op[0] == LOAD)
-        && ops.iter().any(|op| op[0] == STORE)
+        && ops
+            .iter()
+            .any(|op| matches!(op[0], STORE | execution_ir::op::F_ATOMIC_ADD))
+        && !ops
+            .iter()
+            .enumerate()
+            .any(|(pc, op)| matches!(op[0], BRANCH_ZERO | JUMP) && (op[1] as usize) <= pc)
+}
+
+// Short indirect stencils load a row ID, then gather neighbouring
+// coefficients. Repeated smoothing passes can use very small grids.
+fn gather_candidate(registers: u32, code: &[u32]) -> bool {
+    use execution_ir::op::{
+        BOUNDS, BRANCH_ZERO, F_ATOMIC_ADD, JUMP, LANE_GET, LOAD, MOV, SIZE, STORE, TID, TILE_SUM,
+        W_ATOMIC_ADD,
+    };
+    let (ops, tail) = code.as_chunks::<WORDS>();
+    if !tail.is_empty() || registers > 64 || ops.len() > 768 {
+        return false;
+    }
+    let has = |opcode| ops.iter().any(|op| op[0] == opcode);
+    // Short per-row vectors can contribute several metrics per worker.
+    if has(LANE_GET) && has(F_ATOMIC_ADD) {
+        return true;
+    }
+    if registers > 24 || ops.len() > 256 {
+        return false;
+    }
+    if has(W_ATOMIC_ADD) || has(execution_ir::op::F_ATOMIC_MAX) || has(F_ATOMIC_ADD) {
+        return true;
+    }
+    if ops.len() > 160 {
+        return false;
+    }
+    if has(TILE_SUM)
+        || (ops.len() <= 96 && has(STORE) && ops.iter().any(|op| op[0] == SIZE && op[3] == 1))
+    {
+        return true;
+    }
+    // Include coarse grids where even a single workgroup can reuse an
+    // indirect map. A loaded index is bounds checked before the gather.
+    let gather = ops.windows(3).any(|w| {
+        w[0][0] == LOAD
+            && w[1][0] == BOUNDS
+            && w[2][0] == LOAD
+            && w[0][1] == w[1][1]
+            && w[1][1] == w[2][3]
+    });
+    (gather || matches!(ops, [[TID, ..], [BOUNDS, ..], [LOAD, ..], [MOV, ..], ..]))
+        && (has(STORE) || has(F_ATOMIC_ADD))
         && !ops
             .iter()
             .enumerate()
@@ -160,10 +218,19 @@ impl Program<'static> {
     /// can be reused across launches without extending borrowed lifetimes.
     pub fn owned(registers: u32, code: Vec<u32>, constants: Vec<f64>) -> Self {
         Self {
-            structured_shader: if chunked_loop(&code) {
+            structured_shader: if gather_candidate(registers, &code) {
+                StructuredPolicy::Gather
+            } else if chunked_loop(&code) {
                 StructuredPolicy::Chunked
             } else if code.len() < 32 * WORDS {
                 StructuredPolicy::Short
+            } else if registers <= 8
+                && code.len() <= 160 * WORDS
+                && !code
+                    .chunks_exact(WORDS)
+                    .any(|op| op[0] == execution_ir::op::TID)
+            {
+                StructuredPolicy::Scalar
             } else if stencil_candidate(registers, &code) {
                 StructuredPolicy::Stencil
             } else {
@@ -294,10 +361,20 @@ impl<'a> Program<'a> {
         super::RETRY.set(None);
         crate::launch_size(&[n])?;
         let status = super::attempt(
-            self, device, n, bindings, aliases, windows, super::buffer_limit(device),
+            self,
+            device,
+            n,
+            bindings,
+            aliases,
+            windows,
+            super::buffer_limit(device),
             super::Schedule::Original,
         )?;
-        if status == 0 { Ok(()) } else { Err(super::failed(status)) }
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(super::failed(status))
+        }
     }
     // Avoid cloning potentially large instruction streams for CPU,
     // disabled, or uncalibrated executions. A rejected verified
@@ -309,7 +386,11 @@ impl<'a> Program<'a> {
     ) -> Option<&'p super::shader::Structured> {
         let slot = plan.structured.as_ref()?;
         if slot.get().is_none() {
-            let _ = slot.set(super::shader::Structured::new(&self.code, self.registers));
+            let _ = slot.set(super::shader::Structured::compile(
+                &self.code,
+                self.registers,
+                &self.constants,
+            ));
         }
         slot.get()?.as_ref()
     }
@@ -334,16 +415,30 @@ impl<'a> Program<'a> {
                     }
                     let text = String::from_utf8(bytes.iter().map(|&x| x as u8).collect())
                         .map_err(|_| "expected a UTF-8 diagnostic")?;
-                    if !text.contains("%d") || text.matches('%').count() != 1
-                        || formats.insert(inst[2], text.clone()).is_some_and(|old| old != text) {
+                    if !text.contains("%d")
+                        || text.matches('%').count() != 1
+                        || formats
+                            .insert(inst[2], text.clone())
+                            .is_some_and(|old| old != text)
+                    {
                         return Err("invalid or ambiguous diagnostic format".into());
                     }
                 }
                 spatial |= (op::MESH_EVAL_POSITION..=op::MESH_AABB_QUERY_NEXT).contains(&inst[0]);
                 extended |= matches!(
                     inst[0],
-                    op::LOG | op::LOG2 | op::POW | op::POW32 | op::ACOS | op::EXP | op::SIN | op::COS
-                        | op::ATAN | op::TAN | op::TANH | op::CBRT
+                    op::LOG
+                        | op::LOG2
+                        | op::POW
+                        | op::POW32
+                        | op::ACOS
+                        | op::EXP
+                        | op::SIN
+                        | op::COS
+                        | op::ATAN
+                        | op::TAN
+                        | op::TANH
+                        | op::CBRT
                 );
                 wide |= (op::W_FROM_INT..=op::W_ATOMIC_MAX).contains(&inst[0]);
                 if execution_ir::packet_atomic(inst[0]) {
@@ -382,6 +477,8 @@ impl<'a> Program<'a> {
                 formats,
                 queue,
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                replay: Default::default(),
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 shader: match queue {
                     Some(candidate) => {
                         super::shader::Plan::new(&self.code, self.registers, candidate)
@@ -389,7 +486,18 @@ impl<'a> Program<'a> {
                     None => None,
                 },
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-                structured: if !self.grid_stride && !packets {
+                structured: if !self.grid_stride
+                    && (!packets
+                        || self.code.as_chunks::<WORDS>().0.iter().all(|op| {
+                            !execution_ir::packet_atomic(op[0])
+                                || matches!(
+                                    op[0],
+                                    execution_ir::op::TILE_SUM
+                                        | execution_ir::op::F_ATOMIC_MAX
+                                        | execution_ir::op::W_ATOMIC_ADD
+                                        | execution_ir::op::F_ATOMIC_ADD
+                                )
+                        })) {
                     Some(OnceLock::new())
                 } else {
                     None
@@ -434,7 +542,7 @@ impl<'a> Program<'a> {
 // most once. Count the longest path, retaining room for a full packet on
 // backedges or if analysis would cost more than one quantum of storage.
 fn packet_bound(code: &[[u32; WORDS]]) -> usize {
-    use execution_ir::{packet_atomic, op, PACKET, QUANTUM};
+    use execution_ir::{op, packet_atomic, PACKET, QUANTUM};
     if code.len() > QUANTUM as usize {
         return PACKET;
     }

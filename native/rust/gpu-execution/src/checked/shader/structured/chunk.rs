@@ -60,6 +60,98 @@ fn independent(code: &[Inst], first: usize, unavailable: u128) -> Option<u128> {
 }
 
 impl Chunk {
+    // Symbolically evaluate only the small integer prelude and epilogue.
+    // The existing chunk verifier proves the induction, accumulator, and
+    // that the suffix cannot read any loop scratch register.
+    pub(super) fn plain_sum(&self, constants: &[f64]) -> bool {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Expr {
+            Zero,
+            One,
+            Width,
+            Lane,
+            Count,
+            Begin,
+            Next,
+            End,
+            Total,
+            Unknown,
+        }
+        use Expr::*;
+        let [body] = self.body.as_slice() else {
+            return false;
+        };
+        let &[[MOV, copy, i, _], [BOUNDS, b, 0, 0], [LOAD, term, 0, index]] = body.block.as_slice()
+        else {
+            return false;
+        };
+        if i as usize != self.index || copy != b || copy != index || term as usize != self.term {
+            return false;
+        }
+        let mut r = [Unknown; 96];
+        let mut stored = false;
+        for (phase, ops) in std::iter::once(self.prefix.as_slice())
+            .chain(self.suffix.iter().map(|s| s.block.as_slice()))
+            .enumerate()
+        {
+            if phase == 1 {
+                if r[self.index] != Begin
+                    || r[self.limit] != End
+                    || r[self.sum] != Zero
+                    || r[self.step] != One
+                    || r[self.positive] != One
+                {
+                    return false;
+                }
+                r[self.index] = Unknown;
+                r[self.sum] = Total;
+            }
+            for &[op, d, a, b] in ops {
+                let (d, a, b) = (d as usize, a as usize, b as usize);
+                // A constant-true branch falls through. The only permitted
+                // jump is the final exit, after the result was stored.
+                match op {
+                    BRANCH_ZERO if r[a] == One => continue,
+                    JUMP if phase > 0
+                        && d as i32 == self.suffix.last().unwrap().next
+                        && phase == self.suffix.len()
+                        && stored =>
+                    {
+                        continue
+                    }
+                    BOUNDS if phase > 0 && a == 2 && b == 0 && r[d] == Lane => continue,
+                    STORE if phase > 0 && a == 2 && r[b] == Lane && r[d] == Total => {
+                        stored = true;
+                        continue;
+                    }
+                    _ => {}
+                }
+                let value = match op {
+                    LITERAL => match constants.get(a).copied() {
+                        Some(x) if x.to_bits() == 0 => Zero,
+                        Some(1.) => One,
+                        Some(256.) => Width,
+                        _ => return false,
+                    },
+                    LOAD if a == 1 && r[b] == Zero => Count,
+                    TID => Lane,
+                    MOV => r[a],
+                    I_DIV if r[b] == One && matches!(r[a], Zero | Lane) => r[a],
+                    I_MOD if r[a] == Lane && r[b] == One => Zero,
+                    I_MUL if r[a] == Lane && r[b] == Width => Begin,
+                    I_ADD if r[a] == Begin && r[b] == Width => Next,
+                    I_ADD if r[a] == Begin && r[b] == Zero => Begin,
+                    MIN if r[a] == Next && r[b] == Count => End,
+                    EQ if r[a] == Zero && r[b] == Zero => One,
+                    GT if r[a] == One && r[b] == Zero => One,
+                    _ => return false,
+                };
+                r[d] = value;
+            }
+        }
+        stored
+    }
+
     pub(super) fn use_workgroup(&self, n: usize) -> bool {
         // A short, read-only dot product already has enough independent
         // workers on large grids. Avoid a barrier and a serial shared-memory
@@ -197,6 +289,11 @@ pub(super) fn execute(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
+    source0: &[f64],
+    source1: &[f64],
+    source2: &[f64],
+    source3: &[f64],
+    #[comptime] slots: [usize; 4],
     #[comptime] plan: Chunk,
 ) {
     let lane = UNIT_POS as usize;
@@ -217,6 +314,11 @@ pub(super) fn execute(
         partials,
         report,
         count,
+        source0,
+        source1,
+        source2,
+        source3,
+        slots,
         comptime!(plan.prefix.clone()),
     );
     let begin = r[comptime!(plan.index)];
@@ -258,6 +360,11 @@ pub(super) fn execute(
                 count,
                 owner,
                 comptime!(plan.body[0].first),
+                source0,
+                source1,
+                source2,
+                source3,
+                slots,
                 comptime!(plan.body.clone()),
             );
             if result == comptime!(plan.suffix[0].first) {
@@ -288,6 +395,11 @@ pub(super) fn execute(
                 count,
                 owner,
                 comptime!(plan.suffix[0].first),
+                source0,
+                source1,
+                source2,
+                source3,
+                slots,
                 comptime!(plan.suffix.clone()),
             );
             if result != comptime!(plan.suffix.last().unwrap().next) {

@@ -30,6 +30,82 @@ def shift(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
 
 
 @wp.kernel
+def gather_five(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64),
+                c: wp.array(dtype=wp.float64), d: wp.array(dtype=wp.float64),
+                e: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    out[i] = a[i] + b[i] * c[i] - d[i] + e[i]
+
+
+@wp.kernel
+def permute_output(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    out[out.shape[0] - 1 - i] = x[i]
+
+
+@wp.kernel
+def sparse_output(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    if i % 2 == 0:
+        out[i] = x[i]
+
+
+def check_window_replay(device):
+    values = np.arange(516, dtype=np.float64)
+    root = wp.array(values.copy(), device=device)
+    view = root[1:514]
+    result = wp.zeros_like(view)
+    with wp.ScopedCapture(device=device) as capture:
+        wp.launch(scale, 513, inputs=[view, result], device=device)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(result.numpy(), 2 * values[1:514])
+    before = wp.device_stats(device)["d2d_bytes"]
+    wp.capture_launch(capture.graph)
+    if str(device).startswith("vulkan:") and "GPU_EXECUTION_STRUCTURED_SHADER" not in os.environ:
+        assert wp.device_stats(device)["d2d_bytes"] - before < 513 * 8
+
+    # A write through another view, a reshape, or the child itself must
+    # be observed by exactly the same captured command.
+    root[2:5].fill_(7.)
+    values[2:5] = 7.
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(result.numpy(), 2 * values[1:514])
+    root.reshape((2, 258)).fill_(6.)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(result.numpy(), np.full(513, 12.))
+    check_structured_launch(add, 513, [view, view], device)
+    with np.testing.assert_raises(ValueError):
+        wp.launch(shift, 513, inputs=[view, view], device=device)
+    wp.capture_launch(capture.graph)
+    np.testing.assert_array_equal(result.numpy(), np.full(513, 18.))
+    np.testing.assert_array_equal(root.numpy()[1:514], np.full(513, 9.))
+
+
+def check_input_bindings(device):
+    # The first four immutable FP64 inputs can be bound directly. The
+    # fifth still uses the packed bank. Rebind all slots on the second run.
+    values = [np.arange(513, dtype=np.float64) + j for j in range(5)]
+    inputs = [wp.array(value.copy(), device=device) for value in values]
+    out = wp.zeros_like(inputs[0])
+    for order in ([0, 1, 2, 3, 4], [4, 2, 3, 0, 1]):
+        a, b, c, d, e = [values[j] for j in order]
+        check_structured_launch(gather_five, 513, [inputs[j] for j in order] + [out], device)
+        np.testing.assert_array_equal(out.numpy(), a + b * c - d + e)
+    short = wp.zeros(512, dtype=wp.float64, device=device)
+    before = out.numpy().copy()
+    with np.testing.assert_raises(ValueError):
+        wp.launch(gather_five, 513, inputs=[short, *inputs[1:], out], device=device)
+    np.testing.assert_array_equal(out.numpy(), before)
+    # A permutation is valid but cannot claim the per-lane overwrite path.
+    wp.launch(permute_output, 513, inputs=[inputs[0], out], device=device)
+    expected = values[0][::-1].copy()
+    np.testing.assert_array_equal(out.numpy(), expected)
+    wp.launch(sparse_output, 513, inputs=[inputs[1], out], device=device)
+    expected[::2] = values[1][::2]
+    np.testing.assert_array_equal(out.numpy(), expected)
+
+
+@wp.kernel
 def partial_energy(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
     tid = wp.tid()
     begin = tid * 256
@@ -276,6 +352,8 @@ def check_layouts(device):
 def main():
     wp.init()
     device = wp.get_device(os.getenv("GPU_EXECUTION_DEVICE", "cpu"))
+    check_window_replay(device)
+    check_input_bindings(device)
     check_chunked_loop(device)
     check_grid_power(device)
     check_layouts(device)

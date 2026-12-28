@@ -1,5 +1,7 @@
 # Benchmarking resident kernels
 
+For end-to-end hydrology runs, see the [GTX 1050 solver comparison](vulkan-solver-performance.md).
+
 Use a recent stable Rust toolchain and a working Vulkan driver. Run from
 the repository root. Cargo can build all three precision modes together.
 Check the driver on the machine that will run the model.

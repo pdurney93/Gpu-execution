@@ -11,9 +11,15 @@ use cubecl::prelude::*;
 use execution_ir::{op::*, Grid, Queue, WORDS};
 
 mod structured;
-pub(super) use structured::Structured;
+pub(super) use structured::{Key, Replay, Structured};
 
 type Inst = [u32; WORDS];
+
+// These markers are emitted only by the verified shader compiler.
+const PACKET_REDUCE: u32 = u32::MAX;
+const IMMEDIATE: u32 = u32::MAX - 1;
+// Reuse the packet storage budget for a bitmask and one value per bin.
+const BINS: usize = 2 * execution_ir::PACKET;
 
 // A mask and a column of finite extrema per active lane. This covers
 // solver controls without depending on native 64-bit atomic floating
@@ -365,6 +371,11 @@ fn block(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
+    source0: &[f64],
+    source1: &[f64],
+    source2: &[f64],
+    source3: &[f64],
+    #[comptime] slots: [usize; 4],
     #[comptime] ops: Vec<Inst>,
 ) -> i32 {
     let mut target = 0i32;
@@ -376,6 +387,8 @@ fn block(
         let b = comptime!(ops[i][3] as usize);
         if comptime!(op == TID) {
             r[d] = (owner - 1i32) as f64;
+        } else if comptime!(op == IMMEDIATE) {
+            r[d] = comptime!(a as f64);
         } else if comptime!(op == LITERAL) {
             r[d] = input[a];
         } else if comptime!(op == RNG_INIT) {
@@ -389,6 +402,61 @@ fn block(
             let state = pcg(r[d] as u32);
             r[d] = state as f64;
             r[b] = (state >> 8) as f64 / 16777216.0f64;
+        } else if comptime!(op == PACKET_REDUCE) {
+            let base = comptime!(a * 8);
+            let index = r[b];
+            let lane = ABSOLUTE_POS;
+            let mask = partials[lane] as u32;
+            if target == 0i32
+                && mask.count_ones() < execution_ir::PACKET as u32
+                && index >= 0.0f64
+                && index < BINS as f64
+                && index < bind[base + 1usize] as f64
+                && index == index.floor()
+            {
+                let bit = 1u32 << index as u32;
+                if mask & bit == 0u32 {
+                    partials[lane + (1usize + index as usize) * count as usize] = r[d];
+                    partials[lane] = (mask | bit) as f64;
+                } else {
+                    target = -5i32;
+                }
+            } else {
+                target = -5i32;
+            }
+        } else if comptime!(op == F_ATOMIC_ADD) {
+            let base = comptime!(a * 8);
+            let index = r[b];
+            if target == 0i32
+                && index >= 0.0f64
+                && index < bind[base + 1usize] as f64
+                && index == index.floor()
+            {
+                let pos = bind[base + 2usize] as usize + index as usize;
+                let lane = (owner - 1i32) as usize;
+                tags[pos].store(execution_ir::SUM);
+                partials[lane] = 1.0f64;
+                partials[lane + count as usize] = pos as f64;
+                partials[lane + 2usize * count as usize] = r[d];
+            } else {
+                target = -2i32;
+            }
+        } else if comptime!(op == W_ATOMIC_ADD) {
+            // Only lane zero may touch this isolated word. A second
+            // contributor invalidates the trial before publication.
+            let base = comptime!(a * 8);
+            let index = r[b];
+            if target == 0i32
+                && owner == 1i32
+                && index >= 0.0f64
+                && index < bind[base + 1usize] as f64
+                && index == index.floor()
+            {
+                let pos = bind[base + 2usize] as usize + index as usize;
+                staged[pos] = f64::from_bits(staged[pos].to_bits() + r[d].to_bits());
+            } else {
+                target = -5i32;
+            }
         } else if comptime!(op == PRINT_I32) {
             target = -7i32;
         } else if comptime!(op == BRANCH_ZERO) {
@@ -413,13 +481,28 @@ fn block(
             let index = r[b];
             let width = comptime!(a % 256);
             if index >= 0.0f64 && index < width as f64 && index.floor() == index {
-                let lane = comptime!(a / 256) + index as usize;
-                if comptime!(op == LANE_GET) {
-                    let value = r[lane];
-                    r[d] = value;
+                // Keep short vectors in registers. A dynamic subscript
+                // can spill the entire private register file to memory.
+                if comptime!(width <= 16) {
+                    let source = r[d];
+                    #[unroll]
+                    for j in 0..width {
+                        if j == index as usize {
+                            let lane = comptime!(a / 256 + j);
+                            if comptime!(op == LANE_GET) {
+                                r[d] = r[lane];
+                            } else {
+                                r[lane] = source;
+                            }
+                        }
+                    }
                 } else {
-                    let value = r[d];
-                    r[lane] = value;
+                    let lane = comptime!(a / 256) + index as usize;
+                    if comptime!(op == LANE_GET) {
+                        r[d] = r[lane];
+                    } else {
+                        r[lane] = r[d];
+                    }
                 }
             } else {
                 target = -2i32;
@@ -455,7 +538,15 @@ fn block(
             {
                 let local = index as usize;
                 let pos = bind[base + 2usize] as usize + local;
-                if comptime!(op == LOAD) {
+                if comptime!(op == LOAD && a == slots[0]) {
+                    r[d] = source0[local];
+                } else if comptime!(op == LOAD && a == slots[1]) {
+                    r[d] = source1[local];
+                } else if comptime!(op == LOAD && a == slots[2]) {
+                    r[d] = source2[local];
+                } else if comptime!(op == LOAD && a == slots[3]) {
+                    r[d] = source3[local];
+                } else if comptime!(op == LOAD) {
                     let kind = bind[base + 3usize];
                     if kind == 0u32 {
                         r[d] = input[bind[base] as usize + local];
@@ -473,7 +564,13 @@ fn block(
                         }
                     }
                 } else if comptime!(op == STORE) {
-                    if bind[base + 3usize] == 2u32 {
+                    if bind[base + 3usize] == crate::checked::FULL_OUTPUT {
+                        if local == (owner - 1i32) as usize {
+                            staged[pos] = r[d];
+                        } else {
+                            target = -3i32;
+                        }
+                    } else if bind[base + 3usize] == 2u32 {
                         let value = r[d];
                         if value >= -2147483648.0f64
                             && value < 2147483648.0f64
@@ -543,105 +640,119 @@ fn block(
                 );
             }
         } else {
-            let x = r[a];
-            let y = r[comptime!(if op < ADD { 0 } else { b })];
-            if comptime!(op == MOV) {
-                r[d] = x;
-            } else if comptime!(op == BYTE || op == INT || op == SHORT || op == USHORT) {
-                if x >= -2147483648.0f64 && x < 2147483648.0f64 {
-                    let bits = x as i32;
-                    if comptime!(op == BYTE) {
-                        r[d] = (bits & 255i32) as f64;
-                    } else if comptime!(op == USHORT) {
-                        r[d] = (bits & 65535i32) as f64;
-                    } else if comptime!(op == SHORT) {
-                        r[d] = (((bits & 65535i32) ^ 32768i32) - 32768i32) as f64;
-                    } else {
-                        r[d] = bits as f64;
-                    }
-                } else {
-                    target = -6i32;
-                }
-            } else if comptime!(op == FLOAT) {
-                let mut narrowed = x as f32;
-                if narrowed.is_nan() {
-                    narrowed = f32::NAN;
-                }
-                r[d] = narrowed as f64;
-            } else if comptime!(op == NEG) {
-                r[d] = -x;
-            } else if comptime!(op == ABS) {
-                r[d] = x.abs();
-            } else if comptime!(op == SQRT) {
-                r[d] = x.sqrt();
-            } else if comptime!(op == FINITE) {
-                r[d] = (x.abs() <= f64::MAX) as u32 as f64;
-            } else if comptime!(op == NOT) {
-                r[d] = (x == 0.0f64) as u32 as f64;
-            } else if comptime!(op == ADD || op == I_ADD) {
-                r[d] = x + y;
-            } else if comptime!(op == SUB || op == I_SUB) {
-                r[d] = x - y;
-            } else if comptime!(op == MUL || op == I_MUL) {
-                r[d] = x * y;
-            } else if comptime!(op == DIV) {
-                r[d] = x / y;
-            } else if comptime!(op == POW) {
-                r[d] = crate::math::pow64(x, y);
-            } else if comptime!(op == MIN) {
-                r[d] = x.min(y);
-            } else if comptime!(op == MAX) {
-                r[d] = x.max(y);
-            } else if comptime!(op == EQ) {
-                r[d] = (x == y) as u32 as f64;
-            } else if comptime!(op == NE) {
-                r[d] = (x != y) as u32 as f64;
-            } else if comptime!(op == LT) {
-                r[d] = (x < y) as u32 as f64;
-            } else if comptime!(op == LE) {
-                r[d] = (x <= y) as u32 as f64;
-            } else if comptime!(op == GT) {
-                r[d] = (x > y) as u32 as f64;
-            } else if comptime!(op == GE) {
-                r[d] = (x >= y) as u32 as f64;
+            let error = arithmetic(r, comptime!(ops[i]));
+            if error != 0i32 {
+                target = error;
+            }
+        }
+    }
+    target
+}
+
+#[cube]
+fn arithmetic(r: &mut Array<f64>, #[comptime] inst: Inst) -> i32 {
+    let op = comptime!(inst[0]);
+    let d = comptime!(inst[1] as usize);
+    let a = comptime!(inst[2] as usize);
+    let b = comptime!(inst[3] as usize);
+    let mut target = 0i32;
+    let x = r[a];
+    let y = r[comptime!(if op < ADD { 0 } else { b })];
+    if comptime!(op == MOV) {
+        r[d] = x;
+    } else if comptime!(op == BYTE || op == INT || op == SHORT || op == USHORT) {
+        if x >= -2147483648.0f64 && x < 2147483648.0f64 {
+            let bits = x as i32;
+            if comptime!(op == BYTE) {
+                r[d] = (bits & 255i32) as f64;
+            } else if comptime!(op == USHORT) {
+                r[d] = (bits & 65535i32) as f64;
+            } else if comptime!(op == SHORT) {
+                r[d] = (((bits & 65535i32) ^ 32768i32) - 32768i32) as f64;
             } else {
-                if x >= -2147483648.0f64
-                    && x < 2147483648.0f64
-                    && y >= -2147483648.0f64
-                    && y < 2147483648.0f64
-                {
-                    let left = x as i32;
-                    let right = y as i32;
-                    if comptime!(op == I_AND) {
-                        r[d] = (left & right) as f64;
-                    } else if comptime!(op == I_OR) {
-                        r[d] = (left | right) as f64;
-                    } else if comptime!(op == I_XOR) {
-                        r[d] = (left ^ right) as f64;
-                    } else if comptime!(op == I_SHL || op == I_SHR) {
-                        if right < 0i32 || right >= 32i32 {
-                            target = -6i32;
-                        } else if comptime!(op == I_SHL) {
-                            r[d] = (left << right) as f64;
-                        } else {
-                            r[d] = (left >> right) as f64;
-                        }
-                    } else if right == 0i32 || (left == i32::MIN && right == -1i32) {
-                        target = -6i32;
-                    } else if comptime!(op == I_DIV) {
-                        r[d] = (left / right) as f64;
-                    } else {
-                        r[d] = (left % right) as f64;
-                    }
+                r[d] = bits as f64;
+            }
+        } else {
+            target = -6i32;
+        }
+    } else if comptime!(op == FLOAT) {
+        let mut narrowed = x as f32;
+        if narrowed.is_nan() {
+            narrowed = f32::NAN;
+        }
+        r[d] = narrowed as f64;
+    } else if comptime!(op == NEG) {
+        r[d] = -x;
+    } else if comptime!(op == ABS) {
+        r[d] = x.abs();
+    } else if comptime!(op == SQRT) {
+        r[d] = x.sqrt();
+    } else if comptime!(op == FINITE) {
+        r[d] = (x.abs() <= f64::MAX) as u32 as f64;
+    } else if comptime!(op == NOT) {
+        r[d] = (x == 0.0f64) as u32 as f64;
+    } else if comptime!(op == ADD || op == I_ADD) {
+        r[d] = x + y;
+    } else if comptime!(op == SUB || op == I_SUB) {
+        r[d] = x - y;
+    } else if comptime!(op == MUL || op == I_MUL) {
+        r[d] = x * y;
+    } else if comptime!(op == DIV) {
+        r[d] = x / y;
+    } else if comptime!(op == POW) {
+        r[d] = crate::math::pow64(x, y);
+    } else if comptime!(op == MIN) {
+        r[d] = x.min(y);
+    } else if comptime!(op == MAX) {
+        r[d] = x.max(y);
+    } else if comptime!(op == EQ) {
+        r[d] = (x == y) as u32 as f64;
+    } else if comptime!(op == NE) {
+        r[d] = (x != y) as u32 as f64;
+    } else if comptime!(op == LT) {
+        r[d] = (x < y) as u32 as f64;
+    } else if comptime!(op == LE) {
+        r[d] = (x <= y) as u32 as f64;
+    } else if comptime!(op == GT) {
+        r[d] = (x > y) as u32 as f64;
+    } else if comptime!(op == GE) {
+        r[d] = (x >= y) as u32 as f64;
+    } else {
+        if x >= -2147483648.0f64
+            && x < 2147483648.0f64
+            && y >= -2147483648.0f64
+            && y < 2147483648.0f64
+        {
+            let left = x as i32;
+            let right = y as i32;
+            if comptime!(op == I_AND) {
+                r[d] = (left & right) as f64;
+            } else if comptime!(op == I_OR) {
+                r[d] = (left | right) as f64;
+            } else if comptime!(op == I_XOR) {
+                r[d] = (left ^ right) as f64;
+            } else if comptime!(op == I_SHL || op == I_SHR) {
+                if right < 0i32 || right >= 32i32 {
+                    target = -6i32;
+                } else if comptime!(op == I_SHL) {
+                    r[d] = (left << right) as f64;
                 } else {
-                    target = -6i32;
+                    r[d] = (left >> right) as f64;
                 }
+            } else if right == 0i32 || (left == i32::MIN && right == -1i32) {
+                target = -6i32;
+            } else if comptime!(op == I_DIV) {
+                r[d] = (left / right) as f64;
+            } else {
+                r[d] = (left % right) as f64;
             }
-            if comptime!(op == I_ADD || op == I_SUB || op == I_MUL) {
-                if !(r[d] >= -2147483648.0f64 && r[d] < 2147483648.0f64) {
-                    target = -6i32;
-                }
-            }
+        } else {
+            target = -6i32;
+        }
+    }
+    if comptime!(op == I_ADD || op == I_SUB || op == I_MUL) {
+        if !(r[d] >= -2147483648.0f64 && r[d] < 2147483648.0f64) {
+            target = -6i32;
         }
     }
     target
@@ -679,6 +790,11 @@ fn direct(
             partials,
             report,
             count,
+            input,
+            input,
+            input,
+            input,
+            comptime!([usize::MAX; 4]),
             comptime!(plan.prefix.clone()),
         );
         let index = comptime!(plan.index);
@@ -704,6 +820,11 @@ fn direct(
                         partials,
                         report,
                         count,
+                        input,
+                        input,
+                        input,
+                        input,
+                        comptime!([usize::MAX; 4]),
                         comptime!(plan.body[j].clone()),
                     );
                     if result < 0i32 {

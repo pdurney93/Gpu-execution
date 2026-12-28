@@ -13,6 +13,23 @@ pub trait Array: sealed::Supported {
     fn host_input(&self) -> Option<&[f64]> {
         None
     }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_indices(&self) -> Option<&Buffer<i32>> {
+        None
+    }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_word(&mut self) -> Option<cubecl::prelude::BufferArg> {
+        None
+    }
+    /// Only same-device immutable FP64 inputs can skip numerical packing.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_input(&self) -> Option<&Buffer<f64>> {
+        None
+    }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_output(&mut self) -> Option<&mut Buffer<f64>> {
+        None
+    }
     fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()>;
     fn commit(&mut self, source: &Buffer<f64>, start: usize) -> Result<()>;
     fn publish(&mut self, staged: &mut Buffer<f64>, start: usize) -> Result<()> {
@@ -135,6 +152,14 @@ array!(
             _ => None,
         }
     },
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_input(&self) -> Option<&Buffer<f64>> {
+        Some(self)
+    },
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_output(&mut self) -> Option<&mut Buffer<f64>> {
+        Some(self)
+    },
     fn publish(&mut self, staged: &mut Buffer<f64>, start: usize) -> Result<()> {
         // Only the sole full-bank FP64 writer can take the staged allocation.
         // Keep each buffer's own shape, session and recycling policy.
@@ -150,7 +175,14 @@ array!(
     }
 );
 array!(f32, 1);
-array!(i32, 2);
+array!(
+    i32,
+    2,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_indices(&self) -> Option<&Buffer<i32>> {
+        Some(self)
+    }
+);
 array!(u8, 3);
 array!(u16, 4);
 array!(i16, 5);
@@ -176,6 +208,13 @@ macro_rules! word_array {
                 n: usize,
             ) -> Result<[u32; HEADER]> {
                 describe(self, device, rank, width, n, $kind)
+            }
+            // The checked shader uses one FP64 slot per 64-bit word,
+            // loading and storing only bitwise representations.
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            fn device_word(&mut self) -> Option<cubecl::prelude::BufferArg> {
+                self.invalidate();
+                Some(self.arg())
             }
             fn snapshot(&self, target: &mut Buffer<f64>, start: usize) -> Result<()> {
                 target.copy_same_layout(self, start, 0, self.len(), |dst, src| {

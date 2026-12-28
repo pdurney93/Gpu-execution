@@ -34,7 +34,88 @@ support up to two FP64 power operations using the same implementation as
 the device interpreter. All candidates still undergo instruction and
 binding checks. The engine checks completion and ownership before
 publishing the results.
+
+Short indirect gathers and tile sums with up to 160 instructions and
+24 registers can also use the larger shader budget. The scheduler
+considers up to 256 instructions for floating-point atomic sums,
+atomic maxima and isolated 64-bit counters. For short vector lookups
+with floating-point sums the limits are 768 instructions and 64
+registers. The compiler still checks the actual control flow and
+bindings before using these paths.
+
+For one isolated FP64
+tile sum the scheduler can fuse production and reduction when a single
+packet window covers all workers. Each group of 256 must contribute to
+its own output. Eight lanes each sum 32 consecutive terms in order, then
+one lane adds the eight partials in order. A partial final group folds
+only its active lanes. A missing contribution or
+unexpected destination triggers a checked retry.
+
+On devices with at least 11 storage bindings, structured shaders can
+read up to four nonempty immutable FP64 arrays directly. Extra inputs
+use the existing packing logic. Writes remain staged. Devices with fewer
+bindings use the checked fallback. If the program always stores to a
+write-only FP64 output with one element per worker, the runtime can
+skip the initial copy. Every store must then target its own worker's
+index. A permutation retries with the original snapshot and checks.
+
+An exact read alias of a staged writer can share the writer's ownership
+checks. A conflicting access still triggers a checked retry. A contiguous
+Vulkan slice can reuse its packed copy while both the parent and slice
+versions match. Mutating the parent through another view invalidates
+the cached copy, including during graph replay. CPU and strided slices
+continue to refresh on each import.
+
+A verified sum of consecutive 256-element FP64 chunks can bypass the
+completion readback. The verifier checks the induction variable, source
+access, addition order and output mapping. The runtime checks array
+dimensions, scalar count, device and launch size on each invocation.
+A short final chunk leaves the unused output tail unchanged.
+
+An isolated 64-bit counter update is handled in the shader when only
+worker zero contributes. Any other contributor causes a checked retry.
+For an unconditional final FP64 atomic addition, an eligible shader can
+emit one contribution per worker into the original ordered reduction.
+For one FP64 sum or maximum instruction, a worker may contribute to
+up to eight distinct destinations among the first 16 cells. This
+includes conditional maxima followed by an early exit. A bit mask
+records occupied cells. The shader compacts values in worker order before the
+32-way FP64 fold. A fixed bound on the number of contributions lets
+the prefix scan run entirely on the device. Only the final writer
+claims each destination. A repeated cell in one worker, a packet spill,
+a larger index or a conflicting access discards the trial and retries
+the original program.
 Set ``GPU_EXECUTION_STRUCTURED_SHADER=0`` to compare the interpreter.
+
+**Reusing a checked access pattern**
+
+The first successful structured launch can certify later launches of
+the same program. The compiler follows register dependencies through
+branches and loops. It requires addresses, branches, tile destinations
+and checked integer arithmetic to depend only on the launch size,
+shapes, exact integer parameters and unchanged integer index buffers.
+A floating-point value that controls any of these decisions prevents
+multi-worker replay. This includes a value carried around a loop.
+For a single worker, a forward branch may also depend on a floating-point
+value if every possible path has proven bounds and only infallible
+arithmetic. The verifier checks both paths even when only one ran.
+
+The runtime checks the device, shapes, aliases and index versions on
+each call. The program keeps at most 64 access patterns. The cache
+contains no user buffers. On the first successful check the runtime
+discards the staged result and computes the published result with the
+same shader that will handle subsequent launches. This keeps FP64
+rounding consistent between the first run and later runs. A cache hit
+binds the current values directly and skips the staging copy and
+completion readback. The output
+remains ordered with subsequent device work. A failed launch or a
+discarded optimization never certifies an access pattern.
+
+For an indexed scatter, a stable inverse map groups contributors by
+destination. Both the row selector and the destination map must still
+match. The direct reduction handles groups of up to 32 terms and keeps
+the prior destination value in its original position in the sum.
+Larger groups use the ordinary checked reduction.
 
 The ahead-of-time path (AOT) generates Rust for the selected project and
 builds a cached extension. Use it for supported explicit adjoints. Both
