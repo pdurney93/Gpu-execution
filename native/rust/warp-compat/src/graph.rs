@@ -7,7 +7,37 @@
 mod indirect;
 use super::*;
 use pyo3::types::PyDict;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
+
+// Per recording thread. Counting a predicate read here avoids changing the
+// dispatch path, unlike the exact kernel trace which expands fused commands.
+#[derive(Default)]
+struct Counters {
+    captures: u64,
+    capture_ns: u64,
+    replays: u64,
+    replay_ns: u64,
+    condition_reads: u64,
+    condition_ns: u64,
+    indirect_branches: u64,
+    skipped_conditions: u64,
+}
+thread_local! {
+    static COUNTERS: RefCell<Counters> = RefCell::default();
+}
+#[pyfunction]
+fn graph_stats() -> HashMap<&'static str, u64> {
+    COUNTERS.with_borrow(|c| HashMap::from([
+        ("captures", c.captures),
+        ("capture_ns", c.capture_ns),
+        ("replays", c.replays),
+        ("replay_ns", c.replay_ns),
+        ("condition_reads", c.condition_reads),
+        ("condition_ns", c.condition_ns),
+        ("indirect_branches", c.indirect_branches),
+        ("skipped_conditions", c.skipped_conditions),
+    ]))
+}
 
 type Plan = Rc<[Op]>;
 pub(super) fn transfer(op: records::Transfer) -> PyResult<()> {
@@ -114,7 +144,15 @@ fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
     array.prepare(py)?;
     let storage = array.data()?;
     match &*storage {
-        Storage::I32(x) => Ok(x.read().map_err(value_error)?[0] != 0),
+        Storage::I32(x) => {
+            let start = Instant::now();
+            let result = x.read().map_err(value_error)?[0] != 0;
+            COUNTERS.with_borrow_mut(|c| {
+                c.condition_reads += 1;
+                c.condition_ns += start.elapsed().as_nanos() as u64;
+            });
+            Ok(result)
+        }
         _ => Err(value_error("expected one int32 condition")),
     }
 }
@@ -150,6 +188,7 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
             Op::While(test, body) => {
                 #[cfg(feature = "vulkan")]
                 if indirect::conditional(py, test, body, &[], true)? {
+                    COUNTERS.with_borrow_mut(|c| c.indirect_branches += 1);
                     continue;
                 }
                 while check_condition(py, test)? {
@@ -160,6 +199,7 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
             Op::Conditional(test, yes, no) => {
                 #[cfg(feature = "vulkan")]
                 if indirect::conditional(py, test, yes, no, false)? {
+                    COUNTERS.with_borrow_mut(|c| c.indirect_branches += 1);
                     continue;
                 }
                 let branch = if check_condition(py, test)? { yes } else { no };
@@ -188,7 +228,7 @@ impl Graph {
 #[pyclass(unsendable)]
 struct ScopedCapture {
     target: String,
-    entered: bool,
+    started: Option<Instant>,
     graph: Option<Py<Graph>>,
 }
 #[pymethods]
@@ -202,14 +242,14 @@ impl ScopedCapture {
         open(&target)?;
         Ok(Self {
             target,
-            entered: false,
+            started: None,
             graph: None,
         })
     }
     fn __enter__(mut slf: PyRefMut<'_, Self>) -> PyResult<PyRefMut<'_, Self>> {
         outside("nested ScopedCapture")?;
         slf.graph = None;
-        slf.entered = true;
+        slf.started = Some(Instant::now());
         RECORD.set(Some(Capture {
             target: slf.target.clone(),
             operations: Vec::new(),
@@ -223,10 +263,7 @@ impl ScopedCapture {
         _value: &Bound<'_, PyAny>,
         _trace: &Bound<'_, PyAny>,
     ) -> PyResult<bool> {
-        if !self.entered {
-            return Err(no_capture());
-        }
-        self.entered = false;
+        let started = self.started.take().ok_or_else(no_capture)?;
         let finished = RECORD.take().ok_or_else(no_capture)?;
         if ty.is_none() {
             self.graph = Some(Py::new(
@@ -236,6 +273,10 @@ impl ScopedCapture {
                     commands: finished.operations.into(),
                 },
             )?);
+            COUNTERS.with_borrow_mut(|c| {
+                c.captures += 1;
+                c.capture_ns += started.elapsed().as_nanos() as u64;
+            });
         }
         Ok(false)
     }
@@ -246,10 +287,17 @@ impl ScopedCapture {
 }
 #[pyfunction]
 fn capture_launch(py: Python<'_>, graph: &Graph) -> PyResult<()> {
+    check_device(&graph.target)?;
     if active() {
         return append(&graph.target, Op::Replay(graph.commands.clone()));
     }
-    replay(py, &graph.commands)
+    let started = Instant::now();
+    replay(py, &graph.commands)?;
+    COUNTERS.with_borrow_mut(|c| {
+        c.replays += 1;
+        c.replay_ns += started.elapsed().as_nanos() as u64;
+    });
+    Ok(())
 }
 fn graph_body(
     target: &str,
@@ -375,10 +423,15 @@ pub fn copy_bound(
         check_device(&stream.target)?;
     }
     if active() {
-        let target = dest.try_borrow()?.target.clone();
-        if src.try_borrow()?.target != target {
-            return Err(unsupported("cross-device graph copies"));
-        }
+        let dst = dest.try_borrow()?;
+        let source = src.try_borrow()?;
+        let target = if dst.target == source.target || source.is_staging() {
+            dst.target.clone()
+        } else if dst.is_staging() {
+            source.target.clone()
+        } else {
+            return Err(unsupported("cross-device capture requires explicit host staging"));
+        };
         return append(
             &target,
             Op::Copy(
@@ -550,6 +603,7 @@ fn load_module(
     Ok(())
 }
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(graph_stats, m)?)?;
     m.add_class::<ScopedCapture>()?;
     m.add_class::<Graph>()?;
     m.add_class::<Launch>()?;

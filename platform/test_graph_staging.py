@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Run with GPU_EXECUTION_GPU_ONLY=1 and a physical Vulkan device."""
+import gc
+import os
+import unittest
+
+import numpy as np
+import warp as wp
+
+
+@wp.kernel
+def double_values(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    out[i] = wp.float64(2.) * a[i]
+
+
+@unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1", "requires GPU-only enforcement")
+class Staging(unittest.TestCase):
+    def setUp(self):
+        self.device = os.environ["GPU_EXECUTION_DEVICE"]
+
+    def test_guard(self):
+        with self.assertRaisesRegex(ValueError, "GPU-only"):
+            wp.empty(2, device="cpu")
+        with self.assertRaisesRegex(ValueError, "host"):
+            wp.zeros(2, device=self.device, pinned=True)
+        buffer = wp.zeros(2, dtype=wp.float64, device="cpu", pinned=True)
+        report = wp.empty_like(buffer, pinned=True)
+        with self.assertRaisesRegex(ValueError, "GPU-only"):
+            wp.launch(double_values, 2, inputs=[buffer, report], device="cpu")
+        with self.assertRaises(ValueError):
+            wp.launch(double_values, 2, inputs=[buffer, report], device=self.device)
+        self.assertTrue(buffer.is_staging and report.is_staging)
+        self.assertFalse(buffer.pinned or report.pinned)
+        np.testing.assert_array_equal(buffer.numpy(), [0., 0.])
+
+    def test_transfer_lifetime(self):
+        a = wp.zeros(4, dtype=wp.float64, device=self.device)
+        b = wp.empty_like(a)
+        host = wp.empty(6, dtype=wp.float64, device="cpu", pinned=True)
+        report = wp.zeros_like(host, pinned=True)
+        inputs = host.numpy()[1:5]
+        values = report.numpy()
+        values[:] = -1
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.copy(a, host, src_offset=1, count=4)
+            wp.launch(double_values, 4, inputs=[a, b], device=self.device)
+            wp.copy(report, b, dest_offset=1, count=4)
+        del host, report, a, b
+        gc.collect()
+        for i in (1., -5., 9.):
+            inputs[:] = np.arange(4) + i
+            wp.capture_launch(cap.graph)
+            np.testing.assert_array_equal(values, [-1., *(2 * inputs), -1.])
+        del cap
+        gc.collect()
+        np.testing.assert_array_equal(values[1:5], 2 * inputs)
+
+    def test_nested(self):
+        flag = wp.zeros(1, dtype=wp.int32, device=self.device)
+        out = wp.zeros(3, dtype=wp.float64, device=self.device)
+        src = wp.zeros_like(out)
+        stage = wp.zeros_like(out, device="cpu", pinned=True)
+
+        def step():
+            out.fill_(7.)
+            flag.zero_()
+
+        def invalid():
+            wp.launch(double_values, 4, inputs=[src, out], device=self.device)
+
+        def body():
+            wp.capture_if(flag, step)
+            for _ in range(4):
+                wp.capture_if(flag, invalid)
+
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.capture_while(flag, body)
+            wp.copy(stage, out)
+        before = wp.graph_stats()
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(stage.numpy(), [0.] * 3)
+        flag.fill_(1)
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(stage.numpy(), [7.] * 3)
+        self.assertEqual(wp.graph_stats()["replays"] - before["replays"], 2)
+        with wp.ScopedCapture(device=self.device) as bad:
+            wp.capture_if(flag, invalid)
+        flag.fill_(1)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(bad.graph)
+        np.testing.assert_array_equal(out.numpy(), [7.] * 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

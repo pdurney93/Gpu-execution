@@ -45,6 +45,14 @@ counters!(
     validation_dispatches,
     indirect_submissions,
     predicate_dispatches,
+    replay_hits,
+    replay_misses,
+    replay_evictions,
+    replay_unsupported_binding,
+    replay_dynamic_access,
+    replay_scatter_fallback,
+    resident_hits,
+    resident_misses,
     synchronizations
 );
 
@@ -164,6 +172,13 @@ fn unavailable<T>(_: std::sync::PoisonError<T>) -> String {
     "scratch pool unavailable".into()
 }
 
+fn host_storage<T: Element>(len: usize) -> Result<Storage<T>> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(len).map_err(|e| e.to_string())?;
+    values.resize(len, T::default());
+    Ok(Storage::Cpu(values))
+}
+
 impl Device {
     /// Change the session's scratch retention limits. Live buffers keep
     /// their leases. A zero limit disables caching and evicts idle buffers.
@@ -183,6 +198,15 @@ impl Device {
             cached_entries: pool.cached.len(),
         })
     }
+    /// Allocate ordinary transfer storage without selecting a CPU execution
+    /// device. Session checks still reject dispatch and numerical operations.
+    pub fn host_staging<T: Element>(len: usize) -> Result<Buffer<T>> {
+        if len > u32::MAX as usize / size_of::<T>() {
+            return Err("staging buffer exceeds 32-bit byte addressing".into());
+        }
+        Self::cpu().allocate(len, || host_storage(len))
+    }
+
     /// Allocate without a host upload. CPU storage is safely default-initialized.
     /// Overwrite all elements before reading device storage.
     pub fn empty<T: Element>(&self, len: usize) -> Result<Buffer<T>> {
@@ -195,10 +219,7 @@ impl Device {
                     len.max(1),
                 )));
             }
-            let mut values = Vec::new();
-            values.try_reserve_exact(len).map_err(|e| e.to_string())?;
-            values.resize(len, T::default());
-            Ok(Storage::Cpu(values))
+            host_storage(len)
         })
     }
 

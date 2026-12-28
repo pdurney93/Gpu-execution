@@ -15,39 +15,65 @@ import numpy as np
 from benchmark_device import adapter_key
 
 
-def darcy(device, output, reference, *, no_cuda_graph=False, grid=(9, 17)):
-    import warp as wp
-    from working_tests.validate_npf662_confined import make_case, make_gpu_model
+def darcy_case(grid):
+    from working_tests.validate_npf662_confined import make_case
 
-    case = make_case(shape=(3, *grid), spacing=(2., 3., 1.), variant="masked",
+    return make_case(shape=(3, *grid), spacing=(2., 3., 1.), variant="masked",
                      end_heads=(12., 9.), contrast=(-1., 1.), source=-.2, seed=561,
                      layer_kz=(.1, .2, 3.))
+
+
+def darcy_options(levels, graph):
+    from DARCY_WARP_PACKAGE.solvers.npf662_kcycle import NPF662KCycleControls
+
+    controls = NPF662KCycleControls(levels=levels, use_cuda_graph=graph)
+    return dict(acceptance_mode="independent", npf_preconditioner="kcycle",
+                npf_final_relative_tolerance=1.e-11, npf_layout="packed",
+                npf_krylov_method="fgmres", npf_kcycle_controls=controls)
+
+
+def check_darcy(info, levels, graph):
+    history = info["linear_history"]
+    if not (info["converged"] and info["independent_acceptance"]["independent_accepted"]
+            and info["krylov_method"] == "FGMRES" and info["npf_layout"] == "packed"
+            and history and all(row["true_residual"] <= row["target"] for row in history)):
+        raise ValueError("DarcyWarp failed independent acceptance or a linear residual check")
+    mg = info["multigrid"]
+    if mg["controls"]["levels"] != levels or mg["controls"]["use_cuda_graph"] != graph:
+        raise ValueError("solver settings differ from the requested controls")
+    if info["fgmres_graph_solves"] != (len(history) if graph else 0):
+        errors = [row.get("restart_graph_error") for row in history]
+        raise ValueError(f"unexpected restart graph execution, capture errors {errors}")
+
+
+def darcy(device, output, reference, *, no_cuda_graph=False, grid=(9, 17), levels=5):
+    import warp as wp
+    from working_tests.validate_npf662_confined import make_gpu_model
+
+    case = darcy_case(grid)
+    graph = not no_cuda_graph and device != "cpu"
+    options = darcy_options(levels, graph)
     with make_gpu_model(case=case, device=device) as model:
-        options = {}
-        if no_cuda_graph:
-            from DARCY_WARP_PACKAGE.solvers.npf662_kcycle import NPF662KCycleControls
-            options["npf_kcycle_controls"] = NPF662KCycleControls(use_cuda_graph=False)
         wp.synchronize_device(device)
         start = perf_counter()
-        heads, info = model.solve(acceptance_mode="independent", npf_preconditioner="kcycle",
-                                  npf_final_relative_tolerance=1.e-11, npf_layout="packed",
-                                  npf_krylov_method="fgmres", **options)
+        heads, info = model.solve(**options)
         wp.synchronize_device(device)
         solve = perf_counter() - start
-    assert info["converged"] and info["independent_acceptance"]["independent_accepted"]
-    assert info["krylov_method"] == "FGMRES" and info["npf_layout"] == "packed"
-    assert all(row["true_residual"] <= row["target"] for row in info["linear_history"])
+    check_darcy(info, levels, graph)
     values = heads[case.active != 0]
     if reference:
         np.save(output / "heads.npy", values)
     else:
         np.testing.assert_allclose(values, np.load(output / "heads.npy"), atol=1.e-8, rtol=0.)
-    return dict(solve_s=solve, iterations=[int(row["iterations"]) for row in info["linear_history"]])
+    return dict(solve_s=solve, iterations=[int(row["iterations"]) for row in info["linear_history"]],
+                graph_solves=info["fgmres_graph_solves"], readbacks=info["krylov_scalar_readbacks"],
+                unknowns=info["multigrid"]["unknowns"], cycle=info["multigrid"]["cycle_kind"],
+                storage=info["multigrid"]["storage_order"])
 
 
-def run(model, device, output, reference, *, no_cuda_graph=False, grid=None):
+def run(model, device, output, reference, *, no_cuda_graph=False, grid=None, levels=5):
     if model == "dw":
-        return darcy(device, output, reference, no_cuda_graph=no_cuda_graph, grid=grid or (9, 17))
+        return darcy(device, output, reference, no_cuda_graph=no_cuda_graph, grid=grid or (9, 17), levels=levels)
     elif model == "fw":
         from test_hancock_pressure import test_masked_shoreline_lake_and_disconnected_pools
         test_masked_shoreline_lake_and_disconnected_pools(device)
@@ -71,6 +97,7 @@ def main():
                         help="disable DarcyWarp K-cycle graph capture and its pinned CPU buffers")
     parser.add_argument("--grid", type=int, nargs=2, metavar=("NY", "NX"),
                         help="DarcyWarp grid in each of three layers (default 9 17)")
+    parser.add_argument("--levels", type=int, default=5, help="packed multigrid level cap (production 9)")
     parser.add_argument("--cuda-target", type=Path,
                         help="compare DarcyWarp solve times against a same-card CUDA timing report")
     parser.add_argument("--repeat", type=int, default=0,
@@ -80,6 +107,8 @@ def main():
         parser.error("--no-cuda-graph only applies to dw")
     if args.grid and (args.model != "dw" or min(args.grid) < 2):
         parser.error("--grid requires dw and two dimensions of at least 2")
+    if args.levels < 1:
+        parser.error("use a positive hierarchy depth")
     if args.repeat < 0:
         parser.error("--repeat requires a nonnegative count")
     device = args.device or ("cpu" if args.reference else "vulkan:0")
@@ -125,7 +154,7 @@ def main():
         if not (target.get("model") == "dw" and target.get("reference")
                 and target.get("device", "").startswith("cuda:")
                 and adapter and adapter == target.get("adapter") and shape == target.get("shape")
-                and args.no_cuda_graph == target.get("no_cuda_graph")
+                and args.no_cuda_graph == target.get("no_cuda_graph") and args.levels == target.get("levels")
                 and heads.is_file() and sha256(heads.read_bytes()).hexdigest() == target.get("heads_sha256")
                 and target.get("solves") and target.get("median_solve_s", 0) > 0):
             parser.error("use matching CUDA heads, host, card, grid and graph settings")
@@ -134,7 +163,7 @@ def main():
     else:
         wp.start_kernel_trace(wp.get_device(device))
     try:
-        run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph, grid=args.grid)
+        run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph, grid=args.grid, levels=args.levels)
         wp.synchronize_device(device)
     finally:
         if not args.reference:
@@ -158,7 +187,7 @@ def main():
             stats = wp.device_stats(device) if args.model == "dw" and not args.reference else None
             start = perf_counter()
             result = run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph,
-                         grid=args.grid)
+                         grid=args.grid, levels=args.levels)
             wp.synchronize_device(device)
             elapsed = perf_counter() - start
             if before is not None and wp.launch_count(device) <= before:
@@ -172,12 +201,13 @@ def main():
         report = dict(model=args.model, device=device, reference=args.reference, no_cuda_graph=args.no_cuda_graph,
                       warmup_s=samples[0], samples_s=samples[1:], median_s=median(samples[1:]))
         if solves:
-            report.update(shape=shape, adapter=adapter, solves=solves[1:],
+            report.update(shape=shape, adapter=adapter, levels=args.levels, solves=solves[1:],
                           heads_sha256=sha256((output / "heads.npy").read_bytes()).hexdigest(),
                           median_solve_s=median(s["solve_s"] for s in solves[1:]))
             print(f"Warm solve median {report['median_solve_s']:.6f} s")
             if args.cuda_target:
-                if len({tuple(s["iterations"]) for s in solves + target["solves"]}) != 1:
+                if len({(tuple(s["iterations"]), tuple(s["unknowns"]), s["cycle"])
+                        for s in solves + target["solves"]}) != 1:
                     parser.error("the solvers took different iteration paths")
                 ratio = report["median_solve_s"] / target["median_solve_s"]
                 report.update(solve_time_over_cuda=ratio, meets_cuda_target=ratio <= 1.)

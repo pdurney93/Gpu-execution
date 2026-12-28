@@ -5,6 +5,7 @@
 //! or kernel argument is retained between calls.
 use super::*;
 use crate::checked::{Binding, Program};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -164,9 +165,14 @@ impl Replay {
         program: &Program<'_>,
     ) -> Result<bool> {
         if !self.0.lock().is_ok_and(|cache| cache.contains(key)) {
+            device.0.metrics.replay_misses.fetch_add(1, Relaxed);
             return Ok(false);
         }
-        key.launch(device, bindings, plan, &program.constants, &program.code)
+        let launched = key.launch(device, bindings, plan, &program.constants, &program.code)?;
+        if launched {
+            device.0.metrics.replay_hits.fetch_add(1, Relaxed);
+        }
+        Ok(launched)
     }
 
     // Called after all workers have passed the staged dispatch. Always
@@ -184,14 +190,17 @@ impl Replay {
         if !(independent(ops, &program.constants, &key)
             || (key.n == 1 && scalar_paths(ops, &program.constants, &key)))
         {
+            device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
         }
         if !key.launch(device, bindings, plan, &program.constants, &program.code)? {
+            device.0.metrics.replay_scatter_fallback.fetch_add(1, Relaxed);
             return Ok(false);
         }
         if let Ok(mut cache) = self.0.lock() {
             if cache.len() == 64 {
                 cache.remove(0);
+                device.0.metrics.replay_evictions.fetch_add(1, Relaxed);
             }
             cache.push(key);
         }

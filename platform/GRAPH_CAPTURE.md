@@ -53,3 +53,27 @@ Both kernels ran in standard mode. The 17,000 launches and additional
 array clears accounted for 18,001 dispatches. Device counters reported
 nine synchronizations, 1,024 bytes uploaded, 199,680 bytes read back
 and 66,560 bytes peak logical storage. No physical GPU was tested.
+
+## Explicit host transfers in GPU-only mode
+
+The Rust bridge accepts `device="cpu", pinned=True` on `empty`, `zeros`
+and their `_like` variants for plain transfer buffers. The pin request
+is a hint. These arrays report `is_staging=True` and `pinned=False`.
+Uploads submit owned values to the device queue. A download completes
+before returning because existing NumPy views can already see the
+destination. The bridge makes no promise of page locking or asynchronous
+downloads. CPU numerical launches remain forbidden in GPU-only mode.
+
+Captures retain the transfer endpoints. Replay reads current source
+contents, including edits through an exported NumPy slice. A captured
+device fill or copy obeys branch ordering. The per-thread
+`wp.graph_stats()` counters distinguish successful outer graph launches,
+capture and replay wall time, indirect branches and host predicate reads.
+A model's own convergence report count excludes bridge predicate reads.
+
+Run the transfer and rollback tests with the portable wheel installed.
+
+```sh
+GPU_EXECUTION_RUNTIME=portable GPU_EXECUTION_GPU_ONLY=1 GPU_EXECUTION_DEVICE=vulkan:0 \
+  WARP_FLOAT=f64 WARP_ORDERED=0 WARP_CHECKED=1 python -B platform/test_graph_staging.py
+```

@@ -40,7 +40,7 @@ fn full(
     // plain Python int and float to Warp defaults and preserves typed scalars.
     let value_type = value.get_type();
     let dtype = dtype.or(Some(value_type.as_any()));
-    let mut a = empty(py, shape, dtype, device, false)?;
+    let mut a = empty(py, shape, dtype, device, false, false)?;
     a.fill_(value)?;
     Ok(a)
 }
@@ -52,7 +52,7 @@ fn ones(
     device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Array> {
     // ones has a fixed float32 default, independent of its fill value.
-    let mut a = empty(py, shape, dtype, device, false)?;
+    let mut a = empty(py, shape, dtype, device, false, false)?;
     a.fill_(&1i32.into_pyobject(py)?.into_any())?;
     Ok(a)
 }
@@ -503,6 +503,14 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
         validation_dispatches,
         indirect_submissions,
         predicate_dispatches,
+        replay_hits,
+        replay_misses,
+        replay_evictions,
+        replay_unsupported_binding,
+        replay_dynamic_access,
+        replay_scatter_fallback,
+        resident_hits,
+        resident_misses,
         synchronizations
     ))
 }

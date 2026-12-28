@@ -17,6 +17,7 @@ pub(super) fn overlap(py: Python<'_>, a: &Py<PyAny>, b: &Py<PyAny>) -> PyResult<
 
 #[derive(Default)]
 pub(super) struct Mirror {
+    pub(super) staging: bool,
     current: RefCell<Option<Entry>>,
 }
 

@@ -58,6 +58,7 @@ impl Device {
                 let entry = pool.cached.remove(i);
                 pool.total -= bytes;
                 self.0.metrics.scratch_hits.fetch_add(1, Relaxed);
+                self.0.metrics.resident_hits.fetch_add(1, Relaxed);
                 let Ok(image) = entry.storage.downcast::<Image<T>>() else {
                     unreachable!()
                 };
@@ -74,6 +75,7 @@ impl Device {
                 });
             }
         }
+        self.0.metrics.resident_misses.fetch_add(1, Relaxed);
         let buffer = self.upload(values)?;
         Ok(Resident {
             buffer,

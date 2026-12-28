@@ -286,7 +286,11 @@ fn dispatch_bounded(
                 // A successful checked dispatch can certify the same access
                 // pattern for subsequent launches with new FP64 values.
                 let proof = if device.1.is_none() {
-                    verified.replay.key(device, n, bindings, plan, aliases)?
+                    let key = verified.replay.key(device, n, bindings, plan, aliases)?;
+                    if key.is_none() {
+                        device.0.metrics.replay_unsupported_binding.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    key
                 } else {
                     None
                 };

@@ -613,6 +613,32 @@ impl Array {
         initialize: bool,
     ) -> PyResult<Self> {
         let device = open(&target)?;
+        Self::storage_on(py, dims, ty, target, data, initialize, Some(&device))
+    }
+
+    // A transfer-only allocation does not register or enable CPU dispatch.
+    // The NumPy mirror owns escaped views. Uploads enter the device queue,
+    // while downloads finish before a previously exported view can be read.
+    fn staging(
+        py: Python<'_>, dims: Vec<usize>, ty: String, target: &str, initialize: bool,
+    ) -> PyResult<Self> {
+        graph::outside("staging allocation")?;
+        if target != "cpu" {
+            return Err(value_error("pinned applies only to host buffers"));
+        }
+        let mut array = if gpu_only()? {
+            Self::storage_on(py, dims, ty, "cpu".to_owned(), None, initialize, None)?
+        } else {
+            Self::allocate_storage(py, dims, ty, "cpu".to_owned(), None, initialize)?
+        };
+        Rc::get_mut(&mut array.host_view).expect("fresh mirror").staging = true;
+        Ok(array)
+    }
+
+    fn storage_on(
+        py: Python<'_>, dims: Vec<usize>, ty: String, target: String,
+        data: Option<&Bound<'_, PyAny>>, initialize: bool, device: Option<&Device>,
+    ) -> PyResult<Self> {
         let components = width(&ty);
         let len = array_size(&dims)?
             .checked_mul(components)
@@ -628,16 +654,17 @@ impl Array {
         };
         macro_rules! allocate {
             ($ty:ty,$kind:ident) => {{
-                let mut buf = if let Some(values) = values {
-                    let host = typed::<$ty>(&values)?;
-                    if host.len() != len {
-                        return Err(value_error("array data and shape disagree"));
+                let mut buf = match (device, &values) {
+                    (None, _) => Device::host_staging::<$ty>(len),
+                    (Some(device), Some(values)) => {
+                        let host = typed::<$ty>(values)?;
+                        if host.len() != len {
+                            return Err(value_error("array data and shape disagree"));
+                        }
+                        device.from_vec(host)
                     }
-                    device.from_vec(host)
-                } else if initialize {
-                    device.zeros(len)
-                } else {
-                    device.empty(len)
+                    (Some(device), None) if initialize => device.zeros(len),
+                    (Some(device), None) => device.empty(len),
                 }
                 .map_err(value_error)?;
                 buf.reshape_records(&dims, components)
@@ -872,6 +899,15 @@ impl Array {
         self.retain_grad &= value.is_some();
         self.gradient = value;
         Ok(())
+    }
+    #[getter]
+    fn pinned(&self) -> bool {
+        // This backend uses ordinary host storage and queued device writes.
+        false
+    }
+    #[getter]
+    fn is_staging(&self) -> bool {
+        self.host_view.staging
     }
     #[getter]
     fn device(&self) -> DeviceInfo {
@@ -1152,14 +1188,20 @@ impl Array {
     }
 }
 
-#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
+#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false,*,pinned=false))]
 fn zeros(
     py: Python<'_>,
     shape: &Bound<'_, PyAny>,
     dtype: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
     requires_grad: bool,
+    pinned: bool,
 ) -> PyResult<Array> {
+    if pinned {
+        let target = allocation_target(device, None)?;
+        return Array::staging(py, crate::shape(shape)?, dtype_name(py, dtype)?, &target, true)?
+            .with_gradient(py, requires_grad);
+    }
     Array::new(
         py,
         None,
@@ -1184,14 +1226,20 @@ fn zeros_like(
 ) -> PyResult<Array> {
     allocate_like(py, src, device, pinned, true)?.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
 }
-#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false))]
+#[pyfunction(signature=(shape,dtype=None,device=None,requires_grad=false,*,pinned=false))]
 fn empty(
     py: Python<'_>,
     shape: &Bound<'_, PyAny>,
     dtype: Option<&Bound<'_, PyAny>>,
     device: Option<&Bound<'_, PyAny>>,
     requires_grad: bool,
+    pinned: bool,
 ) -> PyResult<Array> {
+    if pinned {
+        let target = allocation_target(device, None)?;
+        return Array::staging(py, crate::shape(shape)?, dtype_name(py, dtype)?, &target, false)?
+            .with_gradient(py, requires_grad);
+    }
     if let Some(class) = dtype {
         if class.hasattr("__warp_record__")?
             && !class.hasattr("__warp_columns__")?
@@ -1223,6 +1271,16 @@ fn empty_like(
     allocate_like(py, src, device, pinned, false)?.with_gradient(py, requires_grad.unwrap_or(src.requires_grad()))
 }
 
+fn allocation_target(device: Option<&Bound<'_, PyAny>>, source: Option<&Array>) -> PyResult<String> {
+    if let Some(device) = device {
+        return Ok(device.str()?.to_str()?.to_owned());
+    }
+    if let Some(source) = source {
+        return Ok(source.target.clone());
+    }
+    Ok(context::default_device())
+}
+
 fn allocate_like(
     py: Python<'_>,
     src: &Array,
@@ -1230,16 +1288,18 @@ fn allocate_like(
     pinned: bool,
     initialize: bool,
 ) -> PyResult<Array> {
+    if pinned {
+        let target = allocation_target(device, Some(src))?;
+        if src.record_dtype(py)?.is_some() {
+            return Err(unsupported("record staging requires plain numerical storage"));
+        }
+        return Array::staging(py, src.dims.clone(), src.dtype_name.clone(), &target, initialize);
+    }
     let target = if device.is_some() {
         device_name(device)?
     } else {
         src.target.clone()
     };
-    // All host transfers are synchronous. Accept the allocation hint on
-    // host buffers only. No promise of CUDA page-locked memory is made.
-    if pinned && target != "cpu" {
-        return Err(value_error("pinned applies only to host buffers"));
-    }
     if src.record_dtype(py)?.is_some() { return src.like_records(py,target); }
     Array::allocate(
         py,
@@ -1296,7 +1356,14 @@ fn copy(
         if dest.device().same_session(src.device()) {
             return dest.copy_from(src, d, s, n).map_err(value_error);
         }
+        if src.device().target() == Target::Cpu && n == dest.len() {
+            return dest.write(&src.host()[s..s + n]).map_err(value_error);
+        }
         let input = src.read().map_err(value_error)?;
+        if dest.device().target() == Target::Cpu {
+            dest.host_mut()[d..d+n].copy_from_slice(&input[s..s+n]);
+            return Ok(());
+        }
         if n == dest.len() {
             return dest.write(&input[s..s + n]).map_err(value_error);
         }
@@ -1308,7 +1375,7 @@ fn copy(
         return Err(value_error("copy dtype mismatch"));
     }
     src.import_view(py)?;
-    drop(src.data_mut()?);
+    drop(src.typed_storage()?);
     if n != dest.size() {
         dest.import_view(py)?;
     }
