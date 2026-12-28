@@ -4,6 +4,7 @@
 //! Forward exits may leave any number of enclosing loops. No operation
 //! or branch target is loaded from an instruction buffer on the device.
 use super::*;
+mod chunk;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -19,8 +20,10 @@ struct Section {
 pub(in crate::checked) struct Structured {
     slots: usize,
     large: bool,
+    fuel: u32,
     sections: Vec<Section>,
     finish: i32,
+    chunk: Option<chunk::Chunk>,
 }
 
 impl Structured {
@@ -32,6 +35,8 @@ impl Structured {
             || slots > 96
             || !(2..=2560).contains(&ops.len())
             || ops.last()?[0] != END
+            // pow64 expands to a sizeable polynomial and special cases.
+            || ops.iter().filter(|op| op[0] == POW).count() > 2
         {
             return None;
         }
@@ -56,6 +61,7 @@ impl Structured {
                 | SUB
                 | MUL
                 | DIV
+                | POW
                 | MIN
                 | MAX
                 | EQ
@@ -129,6 +135,13 @@ impl Structured {
             || ops.len() > 320
             || loops.len() > 4
             || starts.len() > 40;
+        // A 256-element chunk can take more than one quantum even with a
+        // short loop body. Keep the same hard cap as the large shader path.
+        let fuel = if large || super::super::program::chunked_loop(code) {
+            8 * execution_ir::QUANTUM
+        } else {
+            execution_ir::QUANTUM
+        };
         let starts: Vec<_> = starts.into_iter().collect();
         let mut sections = Vec::new();
         for pair in starts.windows(2) {
@@ -163,6 +176,13 @@ impl Structured {
         Some(Self {
             slots: slots as usize,
             large,
+            fuel,
+            chunk: match loops.as_slice() {
+                &[(head, last)] if fuel >= 32_768 => {
+                    chunk::Chunk::new(ops, slots, head, last, &sections)
+                }
+                _ => None,
+            },
             sections,
             finish: (finish + 1) as i32,
         })
@@ -176,6 +196,29 @@ impl Structured {
             ShaderBudget::Large => true,
         }
     }
+    pub(in crate::checked) fn prepare(
+        device: &Device,
+        n: usize,
+        len: usize,
+    ) -> Result<(Buffer<i32>, Buffer<i32>)> {
+        let gpu = device.accelerator().ok_or("expected an accelerator")?;
+        let tags = device.scratch_empty::<i32>(len)?;
+        // Slot zero is the sticky error code. Spread large grids' completion
+        // atomics over 64 counters to avoid a single contended address.
+        let counters = if n >= 65_536 { 64 } else { 1 };
+        let report = device.scratch_empty::<i32>(1 + counters)?;
+        initialize::launch(
+            &gpu.client,
+            crate::accelerator::count(len.max(report.len())),
+            CubeDim::new_1d(crate::LANES),
+            tags.arg(),
+            report.arg(),
+        );
+        device.submitted();
+        Ok((tags, report))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::checked) fn run(
         &self,
         device: &Device,
@@ -184,43 +227,78 @@ impl Structured {
         input: &Buffer<f64>,
         staged: &mut Buffer<f64>,
         tags: &mut Buffer<i32>,
+        report: &mut Buffer<i32>,
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected an accelerator")?;
         let bind = device.resident(table)?;
-        let report = device.scratch(2, 0i32)?;
+        let counters = report.len() - 1;
         // Shared arithmetic emitter takes this binding. Reduction opcodes
         // are excluded, so no lane accesses the placeholder.
         let partials = device.scratch_empty::<f64>(1)?;
-        let launch = device.plan_launch(
-            n,
-            &[n],
-            Kernel {
-                id: 0,
-                family: Family::StructuredGather,
-                precision: Precision::F64,
-                multiple: false,
-                tiled: false,
-            },
-        )?;
-        execute::launch(
-            &gpu.client,
-            launch.count,
-            launch.dim,
-            bind.arg(),
-            input.arg(),
-            staged.arg(),
-            tags.arg(),
-            partials.arg(),
-            report.arg(),
-            n as u32,
-            self.clone(),
-        );
+        if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
+            chunk.use_workgroup(n)
+                && table.chunks_exact(execution_ir::HEADER).all(|h| h[3] != 2)
+        }) {
+            chunk::execute::launch(
+                &gpu.client,
+                CubeCount::Static(n as u32, 1, 1),
+                CubeDim::new_1d(128),
+                bind.arg(),
+                input.arg(),
+                staged.arg(),
+                tags.arg(),
+                partials.arg(),
+                report.arg(),
+                n as u32,
+                chunk.clone(),
+            );
+        } else {
+            let launch = device.plan_launch(
+                n,
+                &[n],
+                Kernel {
+                    id: 0,
+                    family: Family::StructuredGather,
+                    precision: Precision::F64,
+                    multiple: false,
+                    tiled: false,
+                },
+            )?;
+            execute::launch(
+                &gpu.client,
+                launch.count,
+                launch.dim,
+                bind.arg(),
+                input.arg(),
+                staged.arg(),
+                tags.arg(),
+                partials.arg(),
+                report.arg(),
+                n as u32,
+                self.clone(),
+            );
+        }
         device.submitted();
         let status = report.read()?;
-        if status[1] != n as i32 {
+        if status[1..]
+            .iter()
+            .enumerate()
+            .any(|(i, &done)| done as usize != n / counters + usize::from(i < n % counters))
+        {
             return Err("incomplete structured dispatch".into());
         }
         Ok(status[0])
+    }
+}
+
+#[cube(launch)]
+fn initialize(tags: &mut [i32], report: &mut [i32]) {
+    let lane = ABSOLUTE_POS;
+    if lane < tags.len() {
+        tags[lane] = crate::checked::machine::UNTOUCHED;
+    }
+    if lane < report.len() {
+        report[lane] = 0i32;
     }
 }
 
@@ -311,13 +389,7 @@ fn execute(
             r[i] = 0.0f64;
         }
         let mut fuel = Array::<u32>::new(1usize);
-        // The large route can contain several nested sweeps. Bound
-        // even this opt-in trial well below the scheduler watchdog.
-        fuel[0usize] = comptime!(if plan.large {
-            8 * execution_ir::QUANTUM
-        } else {
-            execution_ir::QUANTUM
-        });
+        fuel[0usize] = comptime!(plan.fuel);
         let result = region(
             &mut r,
             &mut fuel,
@@ -335,7 +407,7 @@ fn execute(
         if result != comptime!(plan.finish) {
             report[0].fetch_max(result.abs().max(1i32));
         }
-        report[1].fetch_add(1i32);
+        report[1usize + (lane & (report.len() - 2usize))].fetch_add(1i32);
     }
 }
 
@@ -463,7 +535,7 @@ mod tests {
         bad[9][1] = 13;
         assert!(Structured::new(bad.as_flattened(), 17).is_none());
         bad = NESTED;
-        bad[16][0] = POW;
+        bad[16][0] = ACOS;
         assert!(Structured::new(bad.as_flattened(), 17).is_none());
     }
 

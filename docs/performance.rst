@@ -42,6 +42,32 @@ only with the same execution mode. A software Vulkan adapter is useful
 for checking dispatch, numerical results and regressions on the same
 host. Use the physical adapter for GPU throughput and memory measurements.
 
+Measure a FloodWarp pressure solve
+---------------------------------
+
+Use the native release wheel and the FloodWarp checkout at revision
+``702f1b1e`` with its numerical dependencies installed. Run each size and
+device in a fresh process. Check available device memory before increasing
+the grid. The example covers 100,000 cells. Use ``1000 1000`` and
+``2000 2500`` for one and five million cells.
+
+.. code-block:: console
+
+   python platform/benchmark_basin.py ../floodwarp --device cpu --shape 250 400 --output cpu.json
+   python platform/benchmark_basin.py ../floodwarp --device vulkan:0 --shape 250 400 --output gpu.json
+   "$WARP_REFERENCE_PYTHON" platform/benchmark_basin.py ../floodwarp --reference --device cpu --shape 250 400 --output reference.json
+
+The last command uses a separate NVIDIA Warp 1.17.0 installation as a
+compiled CPU reference. Each sample restarts a fully wet standing wave,
+advances one implicit midpoint step with diagonal preconditioning and
+checks the true residual, mean water depth and analytical wave shape.
+The warm median excludes the
+first sample. Wall time includes resetting state and reading results.
+The solver timer covers the synchronized graph replay. The grid spacing
+is fixed, so the wavelength and iteration count can change with grid size.
+Compare devices at the same shape. These timings cover the pressure
+experiment alone.
+
 Where work is reused
 --------------------
 

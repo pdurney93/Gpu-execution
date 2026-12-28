@@ -467,6 +467,9 @@ impl Array {
             if b.device().target() == Target::Cpu {
                 bytemuck::cast_slice_mut(b.host_mut()).copy_from_slice(bytes);
                 Ok(())
+            } else if let Ok(values) = bytemuck::try_cast_slice::<u8, T>(bytes) {
+                // The immutable snapshot already has the required alignment.
+                b.write(values).map_err(value_error)
             } else {
                 let mut host = vec![T::zeroed(); b.len()];
                 bytemuck::cast_slice_mut(&mut host).copy_from_slice(bytes);

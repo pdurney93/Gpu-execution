@@ -170,6 +170,18 @@ and test modules must be installed or available in the checkout.
 "$GPU_EXECUTION_PYTHON" platform/model_workflows.py dw ../DarcyWarp results --device vulkan:0
 ```
 
+DarcyWarp's default packed FGMRES graph requests pinned CPU buffers.
+Use `--no-cuda-graph` for the `dw` workflow to disable that graph when
+GPU-only execution rejects the allocation. This keeps GPU-only enforcement,
+the head comparison and the solver's acceptance checks enabled. Record this
+setting separately from the default graph result.
+
+Add `--repeat 3` to a candidate command for synchronized wall timings.
+After the trace checks, the runner performs one untraced warm-up and three
+timed runs, including model setup and output checks. The per-model output
+directory contains `timing.json` and a separate `trace.json`. Use separate
+output directories for CPU and GPU comparisons with matching solver options.
+
 | Case | External checkout and revision | Assertions |
 |---|---|---|
 | dw | Lincoln-Environmental/DarcyWarp 10ce6aef | Masked three-layer packed FGMRES, independent acceptance, residual targets, active heads against the reference |

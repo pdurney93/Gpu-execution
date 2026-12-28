@@ -30,6 +30,106 @@ def shift(x: wp.array(dtype=wp.float64), y: wp.array(dtype=wp.float64)):
 
 
 @wp.kernel
+def partial_energy(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    tid = wp.tid()
+    begin = tid * 256
+    end = wp.min(begin + 256, x.shape[0])
+    total = wp.float64(0.)
+    for i in range(begin, end):
+        value = x[i] + x[i] * x[i]
+        total += value * value + x[i]
+    out[tid] = total
+
+
+@wp.kernel
+def partial_sum(x: wp.array(dtype=wp.float64), count: int, out: wp.array(dtype=wp.float64)):
+    tid = wp.tid()
+    begin = tid * 256
+    end = wp.min(begin + 256, count)
+    total = wp.float64(0.)
+    for i in range(begin, end):
+        total += x[i]
+    out[tid] = total
+
+
+@wp.kernel
+def grid_power(x: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    col = i % 257
+    left = x[i]
+    right = x[i]
+    if col > 0:
+        left = x[i - 1]
+    if col < 256 and i + 1 < x.shape[0]:
+        right = x[i + 1]
+    out[i] = (wp.pow(left, wp.float64(3.0))
+              + wp.pow(wp.abs(right), wp.float64(7.0) / wp.float64(3.0)))
+
+
+def check_structured_launch(kernel, dim, inputs, device):
+    wp.start_kernel_trace(device=device)
+    wp.launch(kernel, dim=dim, inputs=inputs, device=device)
+    row, = wp.stop_kernel_trace()
+    if row["backend"] == "vulkan" and "GPU_EXECUTION_STRUCTURED_SHADER" not in os.environ:
+        assert row["execution_path"] == "compiled_device_structured", row
+        assert "retry_from" not in row, row
+
+
+def check_grid_power(device):
+    # Uneven final row and one extra worker in the first completion counter.
+    indices = np.arange(65_537)
+    values = (indices % 17 - 8).astype(np.float64)
+    x = wp.array(values.copy(), device=device)
+    out = wp.zeros_like(x)
+    check_structured_launch(grid_power, len(values), [x, out], device)
+    left = np.where(indices % 257 == 0, values, np.roll(values, 1))
+    right = np.where(indices % 257 == 256, values, np.roll(values, -1))
+    right[-1] = values[-1]
+    np.testing.assert_allclose(out.numpy(), left ** 3 + np.abs(right) ** (7 / 3),
+                               rtol=1e-12, atol=1e-12)
+    short = wp.zeros(len(values) - 1, dtype=wp.float64, device=device)
+    try:
+        wp.launch(grid_power, len(values), inputs=[x, short], device=device)
+    except ValueError as error:
+        assert "outside" in str(error), error
+    else:
+        raise AssertionError("out-of-range grid result accepted")
+    np.testing.assert_array_equal(short.numpy(), np.zeros(len(values) - 1))
+
+
+def check_chunked_loop(device):
+    values = np.arange(513, dtype=np.float64) % 13
+    x = wp.array(values.copy(), device=device)
+    out = wp.zeros(3, dtype=wp.float64, device=device)
+    check_structured_launch(partial_energy, 3, [x, out], device)
+    expected = (values + values * values) ** 2 + values
+    np.testing.assert_array_equal(out.numpy(), np.add.reduceat(expected, [0, 256, 512]))
+    check_structured_launch(partial_sum, 3, [x, 511, out], device)
+    np.testing.assert_array_equal(out.numpy(), [values[:256].sum(), values[256:511].sum(), 0.])
+    # A partial workgroup, an empty chunk and cancellation-sensitive terms.
+    terms = np.resize(np.array([1.e18, 1., -1.e18, 3.]), 32 * 256 + 141)
+    source = wp.array(terms.copy(), device=device)
+    totals = wp.zeros(34, dtype=wp.float64, device=device)
+    check_structured_launch(partial_sum, 34, [source, len(terms), totals], device)
+    expected = []
+    for start in range(0, 34 * 256, 256):
+        total = 0.
+        for term in terms[start:start + 256]:
+            total += term
+        expected.append(total)
+    np.testing.assert_array_equal(totals.numpy(), expected)
+    # An out-of-range store by the last worker must discard earlier writes.
+    short = wp.zeros(2, dtype=wp.float64, device=device)
+    try:
+        wp.launch(partial_energy, dim=3, inputs=[x, short], device=device)
+    except ValueError as error:
+        assert "outside" in str(error), error
+    else:
+        raise AssertionError("out-of-range partial result accepted")
+    np.testing.assert_array_equal(short.numpy(), np.zeros(2))
+
+
+@wp.kernel
 def duplicate(a: wp.array(dtype=Any), b: wp.array(dtype=Any)):
     i = wp.tid()
     b[i] = a[i] + a[i]
@@ -115,6 +215,17 @@ def read_state(handle: wp.array(dtype=State), out: wp.array(dtype=wp.float64)):
 
 
 def check_layouts(device):
+    for dtype in (np.float64, np.float32, np.int32):
+        source = np.arange(128, dtype=dtype)[::-2]
+        dest = wp.zeros(64, dtype=dtype, device=device)
+        dest.assign(source)
+        expected = source.copy()
+        source.fill(0)
+        np.testing.assert_array_equal(dest.numpy(), expected)
+        with np.testing.assert_raises(ValueError):
+            dest.assign(np.arange(65, dtype=dtype))
+        np.testing.assert_array_equal(dest.numpy(), expected)
+
     values = np.arange(64, dtype=np.float64)
     x = wp.array(values.copy(), device=device)
     sums = wp.zeros(2, dtype=wp.float64, device=device)
@@ -165,6 +276,8 @@ def check_layouts(device):
 def main():
     wp.init()
     device = wp.get_device(os.getenv("GPU_EXECUTION_DEVICE", "cpu"))
+    check_chunked_loop(device)
+    check_grid_power(device)
     check_layouts(device)
     n = 513
     values = np.arange(n, dtype=np.float64)

@@ -577,6 +577,16 @@ fn attempt(
     if !plan.formats.is_empty() {
         size(&mut tag_len, 2 * DIAGNOSTIC_LIMIT + 1)?;
     }
+    // Initialize structured completion counters and tags in one dispatch,
+    // before any atomic bindings are copied into the tag bank.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let (mut tags, mut report) = if matches!(schedule, Schedule::Structured) {
+        let (tags, report) = shader::Structured::prepare(device, n, tag_len.max(1))?;
+        (tags, Some(report))
+    } else {
+        (device.scratch(tag_len.max(1), machine::UNTOUCHED)?, None)
+    };
+    #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
 
     if let Some(inputs) = packed.as_mut().filter(|_| !prefix.is_empty()) {
@@ -676,6 +686,7 @@ fn attempt(
                 inputs.ok_or("missing shader input")?,
                 &mut staged,
                 &mut tags,
+                report.as_mut().ok_or("missing structured completion counters")?,
             )?)
         }
         (Some((_, settings)), Some(shader)) if shader.enabled(settings.compile) => {

@@ -586,6 +586,8 @@ fn block(
                 r[d] = x * y;
             } else if comptime!(op == DIV) {
                 r[d] = x / y;
+            } else if comptime!(op == POW) {
+                r[d] = crate::math::pow64(x, y);
             } else if comptime!(op == MIN) {
                 r[d] = x.min(y);
             } else if comptime!(op == MAX) {

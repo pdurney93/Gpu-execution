@@ -4,21 +4,27 @@ import argparse
 import json
 import os
 from pathlib import Path
+from statistics import median
 import sys
+from time import perf_counter
 
 import numpy as np
 
 
-def darcy(device, output, reference):
+def darcy(device, output, reference, *, no_cuda_graph=False):
     from working_tests.validate_npf662_confined import make_case, make_gpu_model
 
     case = make_case(shape=(3, 9, 17), spacing=(2., 3., 1.), variant="masked",
                      end_heads=(12., 9.), contrast=(-1., 1.), source=-.2, seed=561,
                      layer_kz=(.1, .2, 3.))
     with make_gpu_model(case=case, device=device) as model:
+        options = {}
+        if no_cuda_graph:
+            from DARCY_WARP_PACKAGE.solvers.npf662_kcycle import NPF662KCycleControls
+            options["npf_kcycle_controls"] = NPF662KCycleControls(use_cuda_graph=False)
         heads, info = model.solve(acceptance_mode="independent", npf_preconditioner="kcycle",
                                   npf_final_relative_tolerance=1.e-11, npf_layout="packed",
-                                  npf_krylov_method="fgmres")
+                                  npf_krylov_method="fgmres", **options)
     assert info["converged"] and info["independent_acceptance"]["independent_accepted"]
     assert info["krylov_method"] == "FGMRES" and info["npf_layout"] == "packed"
     assert all(row["true_residual"] <= row["target"] for row in info["linear_history"])
@@ -29,9 +35,9 @@ def darcy(device, output, reference):
         np.testing.assert_allclose(values, np.load(output / "heads.npy"), atol=1.e-8, rtol=0.)
 
 
-def run(model, device, output, reference):
+def run(model, device, output, reference, *, no_cuda_graph=False):
     if model == "dw":
-        darcy(device, output, reference)
+        darcy(device, output, reference, no_cuda_graph=no_cuda_graph)
     elif model == "fw":
         from test_hancock_pressure import test_masked_shoreline_lake_and_disconnected_pools
         test_masked_shoreline_lake_and_disconnected_pools(device)
@@ -51,7 +57,15 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--device", default="vulkan:0")
     parser.add_argument("--reference", action="store_true")
+    parser.add_argument("--no-cuda-graph", action="store_true",
+                        help="disable DarcyWarp K-cycle graph capture and its pinned CPU buffers")
+    parser.add_argument("--repeat", type=int, default=0,
+                        help="time additional untraced candidate runs after verification and warm-up")
     args = parser.parse_args()
+    if args.no_cuda_graph and args.model != "dw":
+        parser.error("--no-cuda-graph only applies to dw")
+    if args.repeat < 0 or (args.reference and args.repeat):
+        parser.error("--repeat requires a nonnegative count and a candidate run")
     root = args.repo.resolve(strict=True)
     output = args.output.resolve() / args.model
     output.mkdir(exist_ok=True, parents=True)
@@ -77,7 +91,7 @@ def main():
     else:
         wp.start_kernel_trace(wp.get_device(device))
     try:
-        run(args.model, device, output, args.reference)
+        run(args.model, device, output, args.reference, no_cuda_graph=args.no_cuda_graph)
         wp.synchronize_device(device)
     finally:
         if not args.reference:
@@ -92,6 +106,22 @@ def main():
             assert all(row["backend"] == "vulkan" and row["software"] == (device == "vulkan-software")
                        for row in trace)
         print(sum(row["launches"] for row in trace), "launches")
+        if args.repeat:
+            samples = []
+            for _ in range(args.repeat + 1):
+                wp.synchronize_device(device)
+                before = wp.launch_count(device)
+                start = perf_counter()
+                run(args.model, device, output, False, no_cuda_graph=args.no_cuda_graph)
+                wp.synchronize_device(device)
+                elapsed = perf_counter() - start
+                if wp.launch_count(device) <= before:
+                    raise RuntimeError("no launches during timed model run")
+                samples.append(elapsed)
+            report = dict(model=args.model, device=device, no_cuda_graph=args.no_cuda_graph,
+                          warmup_s=samples[0], samples_s=samples[1:], median_s=median(samples[1:]))
+            (output / "timing.json").write_text(json.dumps(report, indent=2, allow_nan=False))
+            print(f"Warm median {report['median_s']:.6f} s")
     print(args.model, device, "passed")
 
 

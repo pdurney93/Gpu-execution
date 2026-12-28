@@ -60,6 +60,8 @@ pub(super) struct Verification {
 pub(super) enum StructuredPolicy {
     Environment,
     Short,
+    Chunked,
+    Stencil,
     Tuned,
     Fixed(super::ShaderBudget),
 }
@@ -77,17 +79,27 @@ impl StructuredPolicy {
         match self {
             Self::Fixed(value) => return Ok(value),
             Self::Tuned => {}
-            Self::Environment | Self::Short => match std::env::var(KEY).as_deref() {
-                Err(std::env::VarError::NotPresent) if matches!(self, Self::Short) && n >= 256 => {
-                    return Ok(ShaderBudget::Compact)
+            Self::Environment | Self::Short | Self::Chunked | Self::Stencil => {
+                match std::env::var(KEY).as_deref() {
+                    Err(std::env::VarError::NotPresent)
+                        if matches!(self, Self::Stencil) && n >= 65_536 =>
+                    {
+                        return Ok(ShaderBudget::Large)
+                    }
+                    Err(std::env::VarError::NotPresent)
+                        if matches!(self, Self::Chunked)
+                            || (matches!(self, Self::Short) && n >= 256) =>
+                    {
+                        return Ok(ShaderBudget::Compact)
+                    }
+                    Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
+                    Ok("auto") => {}
+                    Ok(value) => {
+                        return ShaderBudget::parse(KEY, value).map_err(structured_setting_error)
+                    }
+                    Err(_) => return Err("invalid GPU_EXECUTION_STRUCTURED_SHADER".into()),
                 }
-                Err(std::env::VarError::NotPresent) => return Ok(ShaderBudget::Disabled),
-                Ok("auto") => {}
-                Ok(value) => {
-                    return ShaderBudget::parse(KEY, value).map_err(structured_setting_error)
-                }
-                Err(_) => return Err("invalid GPU_EXECUTION_STRUCTURED_SHADER".into()),
-            },
+            }
         }
         #[cfg(feature = "vulkan")]
         if device.tuned_gather(n, false) {
@@ -99,13 +111,61 @@ impl StructuredPolicy {
     }
 }
 
+// A partial reduction can launch just a few workers, each scanning a
+// contiguous chunk. Recognize min(end, array length or scalar count)
+// as a scheduling hint only. Verification and dynamic bounds still apply.
+pub(super) fn chunked_loop(code: &[u32]) -> bool {
+    use execution_ir::op::{I_ADD, JUMP, LOAD, MIN, SIZE};
+    let (ops, tail) = code.as_chunks::<WORDS>();
+    if !tail.is_empty() || ops.len() > 128 {
+        return false;
+    }
+    let mut edges = ops
+        .iter()
+        .enumerate()
+        .filter(|(pc, op)| op[0] == JUMP && (op[1] as usize) < *pc);
+    let Some((end, jump)) = edges.next() else {
+        return false;
+    };
+    let start = jump[1] as usize;
+    edges.next().is_none()
+        && ops[..start].windows(2).any(|pair| {
+            let [_, dst, ..] = pair[0];
+            let [op, _, a, b] = pair[1];
+            matches!(pair[0][0], SIZE | I_ADD) && op == MIN && (a == dst || b == dst)
+        })
+        && ops[start..end].iter().any(|op| op[0] == LOAD)
+}
+
+// Limit automatic expansion to modest, loop-free kernels that compute
+// grid coordinates and read and write arrays. The structured verifier
+// still decides whether all instructions and branches are supported.
+fn stencil_candidate(registers: u32, code: &[u32]) -> bool {
+    use execution_ir::op::{BRANCH_ZERO, I_MOD, JUMP, LOAD, STORE};
+    let (ops, tail) = code.as_chunks::<WORDS>();
+    registers <= 32
+        && tail.is_empty()
+        && ops.len() <= 320
+        && ops.iter().any(|op| op[0] == I_MOD)
+        && ops.iter().any(|op| op[0] == LOAD)
+        && ops.iter().any(|op| op[0] == STORE)
+        && !ops
+            .iter()
+            .enumerate()
+            .any(|(pc, op)| matches!(op[0], BRANCH_ZERO | JUMP) && (op[1] as usize) <= pc)
+}
+
 impl Program<'static> {
     /// Own a dynamic kernel's instructions so verification and shader plans
     /// can be reused across launches without extending borrowed lifetimes.
     pub fn owned(registers: u32, code: Vec<u32>, constants: Vec<f64>) -> Self {
         Self {
-            structured_shader: if code.len() < 32 * WORDS {
+            structured_shader: if chunked_loop(&code) {
+                StructuredPolicy::Chunked
+            } else if code.len() < 32 * WORDS {
                 StructuredPolicy::Short
+            } else if stencil_candidate(registers, &code) {
+                StructuredPolicy::Stencil
             } else {
                 StructuredPolicy::Environment
             },

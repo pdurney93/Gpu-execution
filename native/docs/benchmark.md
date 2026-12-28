@@ -502,16 +502,28 @@ establish the best settings for a physical device.
 Set `GPU_EXECUTION_STRUCTURED_SHADER=1` to compile small, nested
 non-queue gather loops directly on the accelerator. A Rust
 `Program::with_structured_shader(true)` or `false` overrides this
-setting. This option is off by default. It accepts verified programs
-of 32–320 instructions with up to 48 registers, four natural loops
-and 40 block boundaries. Aliases, reductions and grid-stride loops
+setting. Borrowed programs default to the checked schedule. The
+compact budget accepts verified loops of up to 320 instructions
+with up to 48 registers, four natural loops and 40 block boundaries.
+Aliases, packet reductions and grid-stride loops
 keep their existing routes. A successful trial records
-`compiled_device_structured`. If a worker needs more than one
-instruction quantum, or a check fails, the engine discards staged
+`compiled_device_structured`. If a worker exceeds its instruction
+budget, or a check fails, the engine discards staged
 changes and retries the checked schedule on the same device.
 Traces retain `retry_from` and `retry_reason` for discarded attempts.
 Device errors propagate. Compare complete warmed solves with the
 option off and on before choosing a setting for physical hardware.
+
+With the variable unset, portable owned programs automatically consider
+short kernels at 256 workers, chunked loops at any launch size and
+eligible loop-free grid kernels at 65,536 workers. Chunked loops have
+an eight-quantum budget. For eligible sums over unit-stride ranges of
+up to 256 cells, a workgroup computes independent terms in parallel
+and adds them in the original order. This schedule applies to 32
+through 65,535 chunks. Simple read-only loops with one block of up
+to eight instructions switch back to one thread per chunk at 1,024
+chunks. Set `GPU_EXECUTION_STRUCTURED_SHADER=0` for
+the interpreter baseline. Compare cold and warm timings separately.
 
 With `GPU_EXECUTION_STRUCTURED_SHADER=auto`, only a winning compact
 `structured_gather` profile can request this route. Explicit `large`
