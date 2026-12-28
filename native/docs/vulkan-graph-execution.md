@@ -128,3 +128,60 @@ Use `--profile` to measure individual portable host launches separately.
 The profiler leaves fusion and indirect paths enabled. A kernel's host
 time can include a wait for earlier dispatches. Recorded sequences count
 as a group in the graph counters, outside individual launch timings.
+
+## FloodWarp and RichardsWarp
+
+FloodWarp revision `702f1b1e` uses 32 logical lanes for CUDA partials
+and a single logical worker per chunk on Vulkan. The Vulkan path below
+uses the original arithmetic order. A 128-thread workgroup can evaluate
+two rounds of independent terms and fold them in order on one lane.
+The direct path requires verified bounds, per-term independence, stable
+branch decisions and a successful checked dispatch. A 257-term chunk
+takes the existing checked retry. A separate proof recognizes the lane
+guard in a contiguous final sum after the compiler folds integer constants.
+
+These synchronized pressure solve medians use one warm-up and two timed
+samples per backend, CUDA followed by Vulkan, standing wave, one step,
+diagonal preconditioning. The [new baseline](../../platform/results/graph-gtx1050/flood-initial.json)
+includes direct replay from `15ee4e4` plus the initial staging changes.
+[Ordered replay](../../platform/results/graph-gtx1050/flood-ordered.json)
+also includes the conditional proof and final-sum fix. The comparison
+spans separate screens. Treat the magnitude as preliminary.
+
+| Cells | Iterations | Initial CUDA ms | Initial Vulkan ms | Later CUDA ms | Ordered Vulkan ms |
+|---:|---:|---:|---:|---:|---:|
+| 100,000 | 16 | 5.13 | 74.96 | 5.78 | 33.33 |
+| 1,000,000 | 9 | 30.43 | 245.74 | 33.20 | 138.14 |
+| 5,000,000 | 5 | 110.97 | 768.29 | 105.12 | 511.89 |
+
+Every depth field matched CUDA exactly. The true residual ratios differ
+slightly in their low digits, with the largest ratio below 0.91. The
+analytical and mass error limits remain 3e-10 and 2e-14. On the earlier
+`0023b9c` build, `--steps 2 --roughness 0.035` took 34 iterations on
+100,000 cells and passed the same checks. The first step starts from
+rest. The second exercises friction with nonzero flow.
+
+The implicit fixture requires fully wet cells. The separate explicit
+Hancock test uses the repository's perennial channel with dry banks,
+boundary stage, infiltration, initial momentum and Manning coefficients
+0.035 and 0.06. Over two seconds the 128 × 256 dense solver accepted
+three steps and rejected one CFL trial. At `0023b9c` the warm native
+CUDA graph took 1.93 ms and the Vulkan model loop took 111.63 ms.
+FloodWarp selects the graph loop only on devices reporting CUDA.
+Identical restarts reproduced the depth and both momentum arrays within
+each runtime. Maximum cross-backend error was 9.66e-11. Both passed the
+model's mass budget. The snapshots use a new output path per backend.
+
+```sh
+"$ref" -B platform/benchmark_hancock.py "$fw" --reference --duration 2 \
+  --output "$work/hancock-cuda.json"
+"$py" -B platform/benchmark_hancock.py "$fw" --duration 2 \
+  --cuda-target "$work/hancock-cuda.json" --output "$work/hancock-vulkan.json"
+```
+
+RichardsWarp `c33641ce` passed the BDF2 transient fixture on physical
+Vulkan after a forced failure following an internal acceptance.
+The [workflow](../../platform/results/graph-gtx1050/richards.json)
+checks temporal rollback and exact replay. It recorded 561 launches
+in the separate diagnostic pass. Reproduce with
+`platform/model_workflows.py rw "$rw" "$work" --device vulkan:0 --repeat 1`.

@@ -1,0 +1,11 @@
+{
+  "model": "rw",
+  "device": "vulkan:0",
+  "reference": false,
+  "no_cuda_graph": false,
+  "warmup_s": 0.3333973450062331,
+  "samples_s": [
+    0.31688661201042123
+  ],
+  "median_s": 0.31688661201042123
+}

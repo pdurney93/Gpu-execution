@@ -5,16 +5,16 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Chunk {
-    slots: usize,
-    prefix: Vec<Inst>,
-    body: Vec<Section>,
-    suffix: Vec<Section>,
-    index: usize,
-    limit: usize,
-    step: usize,
-    positive: usize,
-    sum: usize,
-    term: usize,
+    pub(super) slots: usize,
+    pub(super) prefix: Vec<Inst>,
+    pub(super) body: Vec<Section>,
+    pub(super) suffix: Vec<Section>,
+    pub(super) index: usize,
+    pub(super) limit: usize,
+    pub(super) step: usize,
+    pub(super) positive: usize,
+    pub(super) sum: usize,
+    pub(super) term: usize,
 }
 
 // Only verified scalar instructions. Exclude atomics, indirect register
@@ -538,6 +538,23 @@ mod tests {
                     }
                     assert_eq!(out.read()?, sums);
                     assert_eq!(x.read()?, values.iter().map(|v| -v).collect::<Vec<_>>());
+                    if width == 256 {
+                        let before = device.stats();
+                        kernel.execute(
+                            &device,
+                            34,
+                            &mut [
+                                Binding::Update(&mut x, 1, 1),
+                                Binding::Update(&mut out, 1, 1),
+                            ],
+                        )?;
+                        let after = device.stats();
+                        assert_eq!(after.replay_hits, before.replay_hits + 1);
+                        assert_eq!(after.d2h_count, before.d2h_count);
+                        assert_eq!(after.dispatches, before.dispatches + 1);
+                        assert_eq!(out.read()?, sums.iter().map(|v| -v).collect::<Vec<_>>());
+                        assert_eq!(x.read()?, values);
+                    }
                 }
             }
         }

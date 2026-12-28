@@ -48,7 +48,6 @@ impl Replay {
         aliases: &[(usize, usize)],
     ) -> Result<Option<Key>> {
         if plan.packet.is_some()
-            || plan.chunk.is_some()
             || plan.slots > 24
             || plan.finish > 256
             || bindings.len() > 24
@@ -287,6 +286,28 @@ impl Key {
         }
         params.extend_from_slice(constants);
         let params = device.resident(&params)?;
+        if let Some(chunk) = plan.chunk.as_ref().filter(|c| c.use_workgroup(self.n)) {
+            let prefix = Section {
+                first: 1,
+                next: 1 + chunk.prefix.len() as i32,
+                block: chunk.prefix.clone(),
+                nested: Vec::new(),
+            };
+            ordered::launch(
+                &gpu.client,
+                CubeCount::Static(self.n as u32, 1, 1),
+                CubeDim::new_1d(128),
+                params.arg(),
+                input,
+                indices,
+                output,
+                self.ports.clone(),
+                chunk.clone(),
+                vec![prefix],
+            );
+            device.submitted();
+            return Ok(true);
+        }
         #[cfg(feature = "vulkan")]
         batch::observe(device, self, plan, bindings, &params);
         let (count, dim) = if plan.tile.is_some() {
@@ -511,6 +532,7 @@ fn execute(
             input,
             indices,
             output,
+            ABSOLUTE_POS as u32,
             1i32,
             comptime!(ports.clone()),
             comptime!(plan.body.sections.to_vec()),
@@ -523,6 +545,80 @@ fn execute(
             let out = output.index_mut(slot);
             out[CUBE_POS] = total;
         }
+    }
+}
+
+// The checked cooperative pass verified the exact loop window (including
+// its <= 256 length), term ownership and guard outcomes. The replay proof
+// makes all three independent of changing FP64 data. Keep the term order
+// and the serial fold used by that pass, including a short final window.
+#[cube(launch)]
+fn ordered(
+    params: &[f64],
+    input: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
+    output: &mut Sequence<Box<[f64]>>,
+    #[comptime] ports: Vec<Port>,
+    #[comptime] plan: chunk::Chunk,
+    #[comptime] prefix: Vec<Section>,
+) {
+    let mut r = Array::<f64>::new(comptime!(plan.slots));
+    let mut terms: Shared<[f64]> = Shared::new_slice(256usize);
+    #[unroll]
+    for j in 0..comptime!(plan.slots) {
+        r[j] = 0.0f64;
+    }
+    let owner = CUBE_POS as u32;
+    region(
+        &mut r,
+        params,
+        input,
+        indices,
+        output,
+        owner,
+        1i32,
+        comptime!(ports.clone()),
+        comptime!(prefix),
+    );
+    let begin = r[comptime!(plan.index)];
+    let len = (r[comptime!(plan.limit)] - begin).max(0.0f64) as usize;
+    let lane = UNIT_POS as usize;
+    for round in 0..2usize {
+        let pos = lane + round * 128usize;
+        if pos < len {
+            r[comptime!(plan.index)] = begin + pos as f64;
+            region(
+                &mut r,
+                params,
+                input,
+                indices,
+                output,
+                owner,
+                comptime!(plan.body[0].first),
+                comptime!(ports.clone()),
+                comptime!(plan.body.clone()),
+            );
+            terms[pos] = r[comptime!(plan.term)];
+        }
+    }
+    sync_cube();
+    if lane == 0usize {
+        let mut total = r[comptime!(plan.sum)];
+        for j in 0..len {
+            total += terms[j];
+        }
+        r[comptime!(plan.sum)] = total;
+        region(
+            &mut r,
+            params,
+            input,
+            indices,
+            output,
+            owner,
+            comptime!(plan.suffix[0].first),
+            comptime!(ports.clone()),
+            comptime!(plan.suffix.clone()),
+        );
     }
 }
 
@@ -542,6 +638,7 @@ fn region(
     input: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     output: &mut Sequence<Box<[f64]>>,
+    worker: u32,
     start: i32,
     #[comptime] ports: Vec<Port>,
     #[comptime] sections: Vec<Section>,
@@ -560,7 +657,7 @@ fn region(
                     let a = comptime!(sections[i].block[j][2] as usize);
                     let b = comptime!(sections[i].block[j][3] as usize);
                     if comptime!(op == TID) {
-                        r[d] = ABSOLUTE_POS as f64;
+                        r[d] = worker as f64;
                     } else if comptime!(op == IMMEDIATE) {
                         r[d] = comptime!(a as f64);
                     } else if comptime!(op == LITERAL) {
@@ -621,6 +718,7 @@ fn region(
                     input,
                     indices,
                     output,
+                    worker,
                     cursor,
                     comptime!(ports.clone()),
                     comptime!(sections[i].nested.clone()),
