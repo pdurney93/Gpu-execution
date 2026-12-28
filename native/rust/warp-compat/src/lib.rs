@@ -17,6 +17,7 @@ mod records;
 mod scalars;
 mod spatial;
 mod trace;
+mod profile;
 #[cfg(feature = "vulkan")]
 mod tuning;
 mod utils;
@@ -1132,6 +1133,10 @@ impl Array {
 }
 impl Array {
     fn zero_(&mut self, py: Python<'_>) -> PyResult<()> {
+        if self.is_staging() {
+            self.numpy(py)?.call_method1("fill", (0,))?;
+            return self.import_view(py);
+        }
         if let Storage::Records(cols)=&*self.data()? {return cols.clear(py);}
         match &mut *self.data_mut()? {
             Storage::F64(b) => b.fill(0.),
@@ -1150,6 +1155,12 @@ impl Array {
         self.export_view(py)
     }
     fn fill_(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
+        if self.is_staging() {
+            let py = value.py();
+            let scalar = binding::scalar(base(&self.dtype_name), value)?;
+            self.numpy(py)?.call_method1("fill", (scalar,))?;
+            return self.import_view(py);
+        }
         match &mut *self.data_mut()? {
             Storage::F64(b) => b.fill(value.extract()?),
             Storage::F32(b) => b.fill(value.extract()?),
@@ -1886,6 +1897,7 @@ fn warp(m: &Bound<'_, PyModule>) -> PyResult<()> {
     context::register(m)?;
     utils::register(m)?;
     trace::register(m)?;
+    profile::register(m)?;
     let np = m.py().import("numpy")?;
     for name in ["float64", "float32", "int32", "uint32"] {
         m.add(name, np.getattr(name)?)?;

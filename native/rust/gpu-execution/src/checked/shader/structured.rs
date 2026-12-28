@@ -8,6 +8,8 @@ mod bins;
 mod chunk;
 mod partial;
 mod replay;
+#[cfg(feature = "vulkan")]
+pub use replay::batch;
 pub(in crate::checked) use replay::{Key, Replay};
 mod tile;
 use std::collections::BTreeSet;

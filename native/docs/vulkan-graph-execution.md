@@ -90,6 +90,41 @@ work=$(mktemp -d)
 "$ref" -B platform/model_workflows.py dw "$dw" "$work/cpu" \
   --reference --device cpu --grid 129 257 --levels 5 --no-cuda-graph
 "$py" -B platform/benchmark_darcy.py "$dw" --reference-python "$ref" \
-  --grid 129 257 --levels 5 --heads "$work/cpu/heads.npy" \
+  --grid 129 257 --levels 5 --heads "$work/cpu/dw/heads.npy" \
   --repeat 2 --output "$work/comparison.json"
 ```
+
+## Reusable dispatch sequences
+
+Set `GPU_EXECUTION_SEQUENCES=on` before capture to record runs of at least
+six compatible generated kernels. On the first actual execution, a run
+collects only direct dispatches certified by the checked access proof.
+It re-encodes their descriptors into a CubeCL wgpu graph without applying
+the operations twice. The graph retains the exact device handles,
+including immutable parameter images. Replays check session, allocation
+identity and index versions. A failed guard returns to checked execution.
+A failed backend submission propagates its error. No user code is invoked
+inside CubeCL capture. The Rust plan still visits non-recordable operations
+and control flow. wgpu reuses resolved bindings and pipelines but records
+commands on each submission.
+
+The [sequence screen](../../platform/results/graph-gtx1050/sequences.csv)
+used the first working wheel as `--vulkan-baseline` and selected
+`--modes cuda-on vulkan-base-on vulkan-seq-on vulkan-plain-on`. Base is
+the initial graph bridge. Plain includes the new bounded conditional
+proof, scalar shader selection and skipping identical inactive predicates.
+Seq enables wgpu recording on top of plain.
+
+| Persistent, ms | CUDA | Base | Plain | Seq | Seq dispatches reused | Base → Seq host copies |
+|---|---:|---:|---:|---:|---:|---:|
+| 459 cells | 26.53 | 125.29 | 88.24 | 79.67 | 1,035 | 368 → 230 |
+| 99,459 cells | 519.25 | 1232.51 | 956.25 | 1072.57 | 4,774 | 554 → 393 |
+
+There were no warm invalidations or recaptures. The large case's
+independent acceptance took 169 and 514 ms with sequences. The numerical
+solution phase took 707 and 709 ms, versus 624 and 878 ms with plain
+replay. Keep recordings opt-in pending more stable whole-solve evidence.
+Use `--profile` to measure individual portable host launches separately.
+The profiler leaves fusion and indirect paths enabled. A kernel's host
+time can include a wait for earlier dispatches. Recorded sequences count
+as a group in the graph counters, outside individual launch timings.

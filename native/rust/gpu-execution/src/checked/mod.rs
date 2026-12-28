@@ -20,6 +20,9 @@ mod program;
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
 mod shader;
 pub use program::Program;
+#[cfg(feature = "vulkan")]
+#[doc(hidden)]
+pub use shader::batch::{Candidate, Lease, Observation, Sequence};
 mod storage;
 pub use execution_ir::op;
 pub use storage::{Array, Binding};

@@ -164,6 +164,12 @@ array!(
         // Only the sole full-bank FP64 writer can take the staged allocation.
         // Keep each buffer's own shape, session and recycling policy.
         if start == 0 && self.len() == staged.len() {
+            #[cfg(feature = "vulkan")]
+            if let crate::Storage::Gpu(raw) = &self.storage {
+                if raw.in_use() {
+                    return self.commit(staged, start);
+                }
+            }
             staged.check(self.device(), self.len(), true, "checked staging")?;
             self.invalidate();
             staged.invalidate();

@@ -191,7 +191,8 @@ fn gather_candidate(registers: u32, code: &[u32]) -> bool {
     if ops.len() > 160 {
         return false;
     }
-    if has(TILE_SUM)
+    if (registers <= 8 && ops.len() <= 64 && has(TID) && has(SIZE) && has(STORE))
+        || has(TILE_SUM)
         || (ops.len() <= 96 && has(STORE) && ops.iter().any(|op| op[0] == SIZE && op[3] == 1))
     {
         return true;
@@ -224,8 +225,8 @@ impl Program<'static> {
                 StructuredPolicy::Chunked
             } else if code.len() < 32 * WORDS {
                 StructuredPolicy::Short
-            } else if registers <= 8
-                && code.len() <= 160 * WORDS
+            } else if registers <= 24
+                && code.len() <= 320 * WORDS
                 && !code
                     .chunks_exact(WORDS)
                     .any(|op| op[0] == execution_ir::op::TID)

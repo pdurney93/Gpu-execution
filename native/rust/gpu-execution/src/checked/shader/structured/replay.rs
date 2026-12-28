@@ -4,6 +4,8 @@
 //! every scalar, the launch extent and all array shapes. No allocation
 //! or kernel argument is retained between calls.
 use super::*;
+#[cfg(feature = "vulkan")]
+pub mod batch;
 use crate::checked::{Binding, Program};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -188,13 +190,17 @@ impl Replay {
     ) -> Result<bool> {
         let ops = program.code.as_chunks::<WORDS>().0;
         if !(independent(ops, &program.constants, &key)
-            || (key.n == 1 && scalar_paths(ops, &program.constants, &key)))
+            || bounded_paths(ops, &program.constants, &key))
         {
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
         }
         if !key.launch(device, bindings, plan, &program.constants, &program.code)? {
-            device.0.metrics.replay_scatter_fallback.fetch_add(1, Relaxed);
+            device
+                .0
+                .metrics
+                .replay_scatter_fallback
+                .fetch_add(1, Relaxed);
             return Ok(false);
         }
         if let Ok(mut cache) = self.0.lock() {
@@ -281,6 +287,8 @@ impl Key {
         }
         params.extend_from_slice(constants);
         let params = device.resident(&params)?;
+        #[cfg(feature = "vulkan")]
+        batch::observe(device, self, plan, bindings, &params);
         let (count, dim) = if plan.tile.is_some() {
             (CubeCount::Static(self.n.div_ceil(256) as u32, 1, 1), 256)
         } else {
@@ -320,34 +328,80 @@ impl Key {
     }
 }
 
-// A single worker has no ownership conflicts. Allow a data-dependent
-// branch (e.g. reporting a norm only if it is finite) when all paths
-// are acyclic and every address is provably valid, even on paths that
-// were not taken during the checked launch.
-fn scalar_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
-    let as_index = |v: f64| (v == v as u32 as f64).then_some(v as u32);
+// Consider both successors of every payload-dependent branch. A mutable
+// port, including any read alias of it, may only be accessed by its owning
+// lane. This permits conditional overwrites without certifying an untaken
+// indirect access, loop, reduction or integer operation.
+fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Index {
+        Known(u32),
+        Lane,
+        Unknown,
+    }
+    use Index::*;
+
+    fn constant(v: f64) -> Index {
+        if v >= 0. && v == v as i32 as f64 {
+            Known(v as u32)
+        } else {
+            Unknown
+        }
+    }
+    fn valid(index: Index, n: usize, bound: u32) -> bool {
+        match index {
+            Known(i) => i < bound,
+            Lane => n <= bound as usize,
+            Unknown => false,
+        }
+    }
     let mut incoming = vec![None; ops.len()];
-    incoming[0] = Some([None; 24]);
+    incoming[0] = Some([Unknown; 24]);
     for (pc, &[op, d, a, b]) in ops.iter().enumerate() {
         let Some(mut reg) = incoming[pc] else {
             continue;
         };
         let (d, a, b) = (d as usize, a as usize, b as usize);
-        let valid = |idx: usize, bound: u32| reg[idx].is_some_and(|i| i < bound);
+        let mut jump = false;
+        let mut advance = true;
         match op {
             END => continue,
-            JUMP | BRANCH_ZERO if d > pc => {}
-            BOUNDS if valid(d, key.shapes[a][1 + b]) => {}
-            STORE if valid(b, key.shapes[a][0]) => {}
-            LOAD if matches!(key.ports[a], Port::Scalar { .. }) && valid(b, 1) => {
-                reg[d] = as_index(key.scalar(a))
+            JUMP if d > pc => {
+                jump = true;
+                advance = false;
             }
-            LOAD if valid(b, key.shapes[a][0]) => reg[d] = None,
-            TID => reg[d] = Some(0),
-            LITERAL => reg[d] = as_index(constants[a]),
+            BRANCH_ZERO if d > pc => {
+                jump = matches!(reg[a], Unknown | Lane | Known(0));
+                advance = reg[a] != Known(0);
+            }
+            BOUNDS if valid(reg[d], key.n, key.shapes[a][1 + b]) => {}
+            STORE if valid(reg[b], key.n, key.shapes[a][0]) && (key.n == 1 || reg[b] == Lane) => {}
+            LOAD if matches!(key.ports[a], Port::Scalar { .. }) && reg[b] == Known(0) => {
+                reg[d] = constant(key.scalar(a))
+            }
+            LOAD if valid(reg[b], key.n, key.shapes[a][0])
+                && (key.n == 1 || reg[b] == Lane || !matches!(key.ports[a], Port::Output(_))) =>
+            {
+                reg[d] = Unknown
+            }
+            SIZE => reg[d] = Known(key.shapes[a][1 + b]),
+            TID => reg[d] = if key.n == 1 { Known(0) } else { Lane },
+            LITERAL => reg[d] = constant(constants[a]),
             MOV => reg[d] = reg[a],
-            ADD | SUB | MUL | DIV | NEG | ABS | SQRT | FINITE | NOT | MIN | MAX | EQ..=GE => {
-                reg[d] = None
+            NOT => {
+                reg[d] = match reg[a] {
+                    Known(v) => Known(u32::from(v == 0)),
+                    _ => Unknown,
+                }
+            }
+            EQ | NE => {
+                reg[d] = match (reg[a], reg[b]) {
+                    (Known(x), Known(y)) => Known(u32::from((x == y) == (op == EQ))),
+                    _ => Unknown,
+                }
+            }
+            ADD | SUB | MUL | DIV | NEG | ABS | SQRT | FINITE | MIN | MAX | LT..=GE => {
+                reg[d] = Unknown
             }
             _ => return false,
         }
@@ -355,14 +409,14 @@ fn scalar_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
             let known = incoming[next].get_or_insert(reg);
             for (r, value) in known.iter_mut().zip(reg) {
                 if *r != value {
-                    *r = None;
+                    *r = Unknown;
                 }
             }
         };
-        if matches!(op, JUMP | BRANCH_ZERO) {
+        if jump {
             merge(d);
         }
-        if op != JUMP {
+        if advance {
             merge(pc + 1);
         }
     }
@@ -628,6 +682,33 @@ fn accumulate(values: &[f64], offsets: &[i32], members: &[i32], out: &mut [f64])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conditional_replay_checks_every_possible_write() {
+        let mut key = Key {
+            n: 17,
+            ports: vec![Port::Input(0), Port::Output(0)],
+            indices: vec![],
+            shapes: vec![[17, 17, 0, 0]; 2],
+            scalars: vec![],
+        };
+        let mut code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [BRANCH_ZERO, 5, 1, 0],
+            [LITERAL, 2, 0, 0],
+            [STORE, 1, 1, 0],
+            [END, 0, 0, 0],
+        ];
+        assert!(bounded_paths(&code, &[0.], &key));
+        code[4][3] = 2;
+        assert!(!bounded_paths(&code, &[0.], &key)); // every lane writes zero
+        code[4][3] = 1;
+        assert!(!bounded_paths(&code, &[0.], &key)); // payload address
+        code[4][3] = 0;
+        key.shapes[1][0] = 16;
+        assert!(!bounded_paths(&code, &[0.], &key)); // short output
+    }
 
     #[test]
     fn floating_data_cannot_control_replay() {

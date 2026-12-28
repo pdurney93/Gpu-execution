@@ -127,6 +127,11 @@ impl Chunk {
                     _ => {}
                 }
                 let value = match op {
+                    // The prefix still has the original bytecode. Suffix
+                    // sections have already folded small positive literals.
+                    IMMEDIATE if a == 0 => Zero,
+                    IMMEDIATE if a == 1 => One,
+                    IMMEDIATE if a == 256 => Width,
                     LITERAL => match constants.get(a).copied() {
                         Some(x) if x.to_bits() == 0 => Zero,
                         Some(1.) => One,

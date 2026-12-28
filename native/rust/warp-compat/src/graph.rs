@@ -5,6 +5,9 @@
 #[cfg(feature = "vulkan")]
 #[path = "indirect.rs"]
 mod indirect;
+#[cfg(feature = "vulkan")]
+#[path = "sequence.rs"]
+mod sequence;
 use super::*;
 use pyo3::types::PyDict;
 use std::{cell::RefCell, rc::Rc, time::Instant};
@@ -21,6 +24,10 @@ struct Counters {
     condition_ns: u64,
     indirect_branches: u64,
     skipped_conditions: u64,
+    sequence_invalidations: u64,
+    sequence_replays: u64,
+    sequence_dispatches: u64,
+    sequence_captures: u64,
 }
 thread_local! {
     static COUNTERS: RefCell<Counters> = RefCell::default();
@@ -36,6 +43,10 @@ fn graph_stats() -> HashMap<&'static str, u64> {
         ("condition_ns", c.condition_ns),
         ("indirect_branches", c.indirect_branches),
         ("skipped_conditions", c.skipped_conditions),
+        ("sequence_invalidations", c.sequence_invalidations),
+        ("sequence_replays", c.sequence_replays),
+        ("sequence_dispatches", c.sequence_dispatches),
+        ("sequence_captures", c.sequence_captures),
     ]))
 }
 
@@ -70,7 +81,17 @@ pub(super) fn generated(py: Python<'_>, cmd: generated::Command) -> PyResult<()>
     RECORD.set(Some(recording));
     result
 }
+fn finalize(ops: Vec<Op>) -> Plan {
+    #[cfg(feature = "vulkan")]
+    if std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() == Ok("on") {
+        return sequence::group(ops);
+    }
+    ops.into()
+}
+
 enum Op {
+    #[cfg(feature = "vulkan")]
+    Block(Box<sequence::Block>),
     Generated(Box<generated::Command>),
     Pair(
         Box<generated::Command>,
@@ -158,8 +179,20 @@ fn check_condition(py: Python<'_>, condition: &Py<Array>) -> PyResult<bool> {
 }
 
 fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
+    // Only a run of empty, untaken branches can reuse a predicate snapshot.
+    // Even a fill through an alias or a child graph ends that run.
+    let mut inactive: Option<&Py<Array>> = None;
     for op in plan {
+        if let (Some(previous), Op::Conditional(test, _, no)) = (inactive.take(), op) {
+            if no.is_empty() && previous.is(test) {
+                inactive = Some(test);
+                COUNTERS.with_borrow_mut(|c| c.skipped_conditions += 1);
+                continue;
+            }
+        }
         match op {
+            #[cfg(feature = "vulkan")]
+            Op::Block(block) => block.run(py)?,
             Op::Generated(cmd) => cmd.launch(py)?,
             Op::Pair(a, b, fused) => {
                 if trace::active() {
@@ -202,8 +235,13 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
                     COUNTERS.with_borrow_mut(|c| c.indirect_branches += 1);
                     continue;
                 }
-                let branch = if check_condition(py, test)? { yes } else { no };
-                replay(py, branch)?;
+                if check_condition(py, test)? {
+                    replay(py, yes)?;
+                } else if no.is_empty() {
+                    inactive = Some(test);
+                } else {
+                    replay(py, no)?;
+                }
             }
         }
     }
@@ -270,7 +308,7 @@ impl ScopedCapture {
                 py,
                 Graph {
                     target: finished.target,
-                    commands: finished.operations.into(),
+                    commands: finalize(finished.operations),
                 },
             )?);
             COUNTERS.with_borrow_mut(|c| {
@@ -339,7 +377,7 @@ fn record_branch(
     let result = f.call(args, kwargs);
     let complete = RECORD.replace(previous).ok_or_else(no_capture)?;
     result?;
-    Ok(complete.operations.into())
+    Ok(finalize(complete.operations))
 }
 
 #[pyfunction(signature=(condition,on_true=None,on_false=None,*args,**kwargs))]

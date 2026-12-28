@@ -14,6 +14,13 @@ def double_values(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)
     out[i] = wp.float64(2.) * a[i]
 
 
+@wp.kernel
+def advance(a: wp.array(dtype=wp.float64), index: wp.array(dtype=wp.int32),
+            out: wp.array(dtype=wp.float64), offset: wp.float64):
+    i = wp.tid()
+    out[i] = a[index[i]] + offset
+
+
 @unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1", "requires GPU-only enforcement")
 class Staging(unittest.TestCase):
     def setUp(self):
@@ -32,6 +39,10 @@ class Staging(unittest.TestCase):
             wp.launch(double_values, 2, inputs=[buffer, report], device=self.device)
         self.assertTrue(buffer.is_staging and report.is_staging)
         self.assertFalse(buffer.pinned or report.pinned)
+        view = buffer.numpy()
+        buffer.fill_(5.)
+        np.testing.assert_array_equal(view, [5., 5.])
+        buffer.zero_()
         np.testing.assert_array_equal(buffer.numpy(), [0., 0.])
 
     def test_transfer_lifetime(self):
@@ -55,6 +66,35 @@ class Staging(unittest.TestCase):
         del cap
         gc.collect()
         np.testing.assert_array_equal(values[1:5], 2 * inputs)
+
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    def test_sequence(self):
+        order = np.arange(32, dtype=np.int32)
+        indices = wp.array(order, device=self.device)
+        a = wp.zeros(32, dtype=wp.float64, device=self.device)
+        b = wp.empty_like(a)
+        offset = np.array(1., dtype=np.float64)
+        with wp.ScopedCapture(device=self.device) as cap:
+            for _ in range(5):
+                wp.launch(advance, 32, inputs=[a, indices, b, offset], device=self.device)
+                wp.launch(advance, 32, inputs=[b, indices, a, offset], device=self.device)
+        offset[...] = 8.
+        first = wp.graph_stats()
+        for value in (2., 5., -7.):
+            a.fill_(value)
+            wp.capture_launch(cap.graph)
+            np.testing.assert_array_equal(a.numpy(), [value + 10.] * 32)
+        stats = wp.graph_stats()
+        self.assertGreater(stats["sequence_replays"], first["sequence_replays"])
+        indices.assign(order + 1)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), [3.] * 32)
+        np.testing.assert_array_equal(b.numpy(), [2.] * 32)
+        indices.assign(order[::-1].copy())
+        a.assign(order.astype(np.float64))
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), order + 10.)
 
     def test_nested(self):
         flag = wp.zeros(1, dtype=wp.int32, device=self.device)

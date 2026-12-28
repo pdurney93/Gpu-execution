@@ -114,6 +114,31 @@ mod tests {
     }
 
     #[test]
+    fn folded_lane_guard_preserves_the_sum_proof() {
+        let mut ops = code();
+        // A single logical lane stores if tid % 1 == 0 at tid / 1.
+        ops.splice(
+            22..23,
+            [
+                [LITERAL, 7, 2, 0],
+                [I_MOD, 8, 0, 7],
+                [LITERAL, 9, 1, 0],
+                [EQ, 10, 8, 9],
+                [BRANCH_ZERO, 30, 10, 0],
+                [I_DIV, 8, 0, 7],
+                [STORE, 6, 2, 8],
+                [JUMP, 30, 0, 0],
+            ],
+        );
+        let values = [256., 0., 1.];
+        let plan = Structured::compile(ops.as_flattened(), 11, &values).unwrap();
+        assert!(plan.chunk.unwrap().plain_sum(&values));
+        ops[22][2] = 0;
+        let changed = Structured::compile(ops.as_flattened(), 11, &values).unwrap();
+        assert!(!changed.chunk.unwrap().plain_sum(&values));
+    }
+
+    #[test]
     #[ignore = "requires an explicit accelerator"]
     fn ordered_sum_no_readback_and_invalid_count() -> Result<()> {
         let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;

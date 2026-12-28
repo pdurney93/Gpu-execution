@@ -235,6 +235,22 @@ impl<T: CubeElement> RawBuffer<T> {
         buf.write(client, data);
         buf
     }
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn retain(&self) -> Self {
+        Self {
+            handle: self.handle.clone(),
+            len: self.len,
+            element: std::marker::PhantomData,
+        }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn in_use(&self) -> bool {
+        // Ask CubeCL about external owners, including our own recordings.
+        // A false negative only invalidates the recording on its next use.
+        !self.handle.clone().can_mut()
+    }
+
     pub fn handle(&self) -> Handle {
         self.handle.clone()
     }

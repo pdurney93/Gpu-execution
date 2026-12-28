@@ -257,7 +257,7 @@ pub(super) struct Command {
     pub(super) target: String,
     dims: Vec<usize>,
     plan: adjoint::Product,
-    flat: Vec<Py<PyAny>>,
+    pub(super) flat: Vec<Py<PyAny>>,
     reverse: bool,
     block: Option<usize>,
 }
@@ -392,6 +392,10 @@ pub(super) fn launch<'py>(
             }
             _ => None,
         });
+        if !field.array && graph::active() {
+            // Freeze mutable NumPy scalars alongside the rest of a captured invocation.
+            obj = binding::scalar(field.ty, &obj)?;
+        }
         flat.push(obj.unbind());
     }
     let cmd = Command {
@@ -585,6 +589,20 @@ impl Command {
         }))
     }
 
+    #[cfg(feature = "vulkan")]
+    pub(super) fn can_record_sequence(&self) -> bool {
+        let p = &self.plan.plan;
+        !self.reverse
+            && self.target.starts_with("vulkan")
+            && p.atomic_i32.is_empty()
+            && p.launch.snapshots.is_empty()
+            && p.launch.atomic_bits.is_empty()
+            && p.launch.append.is_none()
+            && p.launch.ballot.is_none()
+            && p.arguments.iter().all(|a| !a.array || (a.width == 1 &&
+                (a.ty == "f64" || (a.ty == "i32" && !a.writable))))
+    }
+
     fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {
         let plan = &self.plan.plan;
         let launch = &plan.launch;
@@ -632,6 +650,7 @@ impl Command {
     }
 
     fn run(&self, py: Python<'_>, device: &Device) -> PyResult<()> {
+        let mut profile = profile::begin(device);
         let flat = self
             .flat
             .iter()
@@ -643,7 +662,7 @@ impl Command {
         let n = self.workers(&flat)?;
         let plan = &self.plan.plan;
         let launch = &plan.launch;
-        let mut arrays: Vec<Option<PyRef<'_, Array>>> = Vec::new();
+        let mut arrays: Vec<Option<PyRef<'_, Array>>> = Vec::with_capacity(flat.len());
         let mut aliases = Vec::new();
         let mut owner: Vec<usize> = (0..flat.len()).collect();
         for (i, (field, v)) in plan.arguments.iter().zip(&flat).enumerate() {
@@ -689,7 +708,10 @@ impl Command {
                 aliases.push((i, owner[owner[i]]));
             }
         }
-        self.execute(device, n, &flat, &arrays, &aliases, &owner)?;
+        self.execute(device, n, &flat, &arrays, &aliases, &owner, profile.as_mut())?;
+        if let Some(sample) = profile {
+            sample.finish(device, &self.meta.key, n);
+        }
         for (arg, a) in plan.arguments.iter().zip(&arrays) {
             if arg.writable {
                 if let Some(a) = a {
@@ -700,6 +722,7 @@ impl Command {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn execute(
         &self,
         device: &Device,
@@ -708,6 +731,7 @@ impl Command {
         arrays: &[Option<PyRef<'_, Array>>],
         aliases: &[(usize, usize)],
         owner: &[usize],
+        profile: Option<&mut profile::Sample>,
     ) -> PyResult<()> {
         let plan = &self.plan.plan;
         let launch = &plan.launch;
@@ -721,9 +745,9 @@ impl Command {
                 scratch(&*array.data()?)
             })
             .collect::<PyResult<Vec<_>>>()?;
-        let mut updates = vec![];
-        let mut inputs = vec![];
-        let mut staged = Vec::new();
+        let mut updates = Vec::with_capacity(arrays.len());
+        let mut inputs = Vec::with_capacity(arrays.len());
+        let mut staged = Vec::with_capacity(arrays.len());
         for (i, (field, a)) in plan.arguments.iter().zip(arrays).enumerate() {
             let mut update = if field.writable && owner[i] == i {
                 a.as_ref().map(|x| x.data_mut()).transpose()?
@@ -761,7 +785,7 @@ impl Command {
                 a.as_ref().map(|x| x.data()).transpose()?
             });
         }
-        let mut bindings = Vec::new();
+        let mut bindings = Vec::with_capacity(arrays.len() + self.dims.len() + snapshots.len());
         for (i, (((arg, update), input), stage)) in plan
             .arguments
             .iter()
@@ -816,6 +840,9 @@ impl Command {
                 plan.arguments[slot].rank as u32,
                 1,
             ));
+        }
+        if let Some(sample) = profile {
+            sample.bound();
         }
         plan.program
             .execute_with_aliases(device, n, &mut bindings, aliases)

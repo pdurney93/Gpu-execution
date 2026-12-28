@@ -122,6 +122,7 @@ def worker(args):
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
+         sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
          device=device, graph_supported=bool(wp.is_conditional_graph_supported()))
     persistent = None
     with ExitStack() as stack:
@@ -148,12 +149,16 @@ def worker(args):
                 wp.synchronize_device(device)
                 setup = perf_counter() - start
                 pre = stats()
+                profiling = args.profile and not native
+                if profiling:
+                    wp.start_execution_profile()
                 cpu = thread_time()
                 tick = perf_counter()
                 heads, info = model.solve(**options)
                 wp.synchronize_device(device)
                 solve = perf_counter() - tick
                 thread = thread_time() - cpu
+                profile = wp.stop_execution_profile() if profiling else None
                 post = stats()
             wp.synchronize_device(device)
             wall = perf_counter() - start
@@ -174,7 +179,7 @@ def worker(args):
                 "independent_acceptance_seconds", "solution_retrieval_seconds",
                 "krylov_synchronization_seconds")}
             peak = wp.get_mempool_used_mem_high(device) if native else final["peak_bytes"]
-            emit("solve", kind=kind, created=created, setup_s=setup, solve_s=solve, wall_s=wall,
+            emit("solve", kind=kind, created=created, profile=profile, setup_s=setup, solve_s=solve, wall_s=wall,
                  main_thread_s=thread, model_times=timing, peak_bytes=peak,
                  retained_bytes=final.get("allocated_bytes"), solve_counters=counters,
                  workflow_counters=changes(before, final), layout=info["npf_layout"],
@@ -234,6 +239,12 @@ def compare(args):
                 env.pop("PYTHONPATH", None)
             else:
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
+                if mode == "vulkan-seq-on":
+                    env["GPU_EXECUTION_SEQUENCES"] = "on"
+                elif mode == "vulkan-plain-on":
+                    env["GPU_EXECUTION_SEQUENCES"] = "off"
+                elif mode == "vulkan-base-on":
+                    env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
             proc = subprocess.Popen([str(python), "-Bu", __file__, *sys.argv[1:], "--worker", mode],
                                     text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
             procs[mode] = proc
@@ -297,19 +308,24 @@ def main():
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--levels", type=int, default=5)
     parser.add_argument("--restart", type=int)
+    parser.add_argument("--profile", action="store_true", help="diagnostic portable host times, preserves optimized paths")
     parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--kinds", nargs="+", choices=["fresh", "persistent"], default=["fresh", "persistent"])
     parser.add_argument("--heads", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     modes = ["cuda-on", "cuda-off", "vulkan-on", "vulkan-off"]
-    parser.add_argument("--modes", nargs="+", choices=modes, default=modes)
-    parser.add_argument("--worker", choices=modes, help=argparse.SUPPRESS)
+    extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-base-on"]
+    parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")
+    parser.add_argument("--modes", nargs="+", choices=modes + extras, default=modes)
+    parser.add_argument("--worker", choices=modes + extras, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if min(*args.grid, args.repeat, args.levels) < 1 or args.output.exists():
         parser.error("use positive dimensions, levels, repetitions and a new output path")
     if len(set(args.modes)) != len(args.modes):
         parser.error("duplicate worker")
+    if "vulkan-base-on" in args.modes and not args.vulkan_baseline:
+        parser.error("vulkan-base-on requires --vulkan-baseline")
     if args.worker:
         worker(args)
     else:
