@@ -9,70 +9,18 @@ from pathlib import Path
 import subprocess
 import sys
 from statistics import median
-from time import perf_counter, sleep, thread_time
+from time import perf_counter, thread_time
 
 import numpy as np
 
-from benchmark_device import adapter_key
+from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
 from model_workflows import check_darcy, darcy_case, darcy_options
-
-
-class CaptureTimer:
-    """Observe native Warp capture without adding any stream waits."""
-
-    def __init__(self, implementation):
-        self.implementation = implementation
-        self.elapsed = 0.
-        self.count = 0
-
-    def __call__(self, *args, **kwargs):
-        return TimedScope(self, self.implementation(*args, **kwargs))
-
-
-class TimedScope:
-    def __init__(self, timer, capture):
-        self.timer = timer
-        self.capture = capture
-
-    def __enter__(self):
-        self.start = perf_counter()
-        return self.capture.__enter__()
-
-    def __exit__(self, *args):
-        result = self.capture.__exit__(*args)
-        self.timer.elapsed += perf_counter() - self.start
-        if args[0] is None:
-            self.timer.count += 1
-        return result
-
-
-class ReplayTimer:
-    def __init__(self, implementation):
-        self.implementation = implementation
-        self.count = 0
-        self.elapsed = 0.
-
-    def __call__(self, *args, **kwargs):
-        start = perf_counter()
-        result = self.implementation(*args, **kwargs)
-        self.elapsed += perf_counter() - start
-        self.count += 1
-        return result
-
-
-def changes(before, after):
-    return {key: value - before[key] for key, value in after.items()
-            if key not in ("peak_bytes", "allocated_bytes")}
 
 
 def readback_summary(history):
     fields = ("iterations", "restarts", "true_residual", "target", "device_restart",
               "restart_graph_error", "scalar_readbacks", "stopping", "initial_residual")
     return [{key: row.get(key) for key in fields} for row in history]
-
-
-def emit(event, **payload):
-    print("DW_JSON " + json.dumps(dict(event=event, **payload), allow_nan=False), flush=True)
 
 
 def worker(args):
@@ -191,30 +139,6 @@ def worker(args):
                  graphs=info["fgmres_graph_solves"], readbacks=info["krylov_scalar_readbacks"],
                  accepted=bool(info["independent_acceptance"]["independent_accepted"]),
                  max_error=float(np.max(np.abs(values - reference))))
-
-
-def receive(proc, expected):
-    for line in proc.stdout:
-        if line.startswith("DW_JSON "):
-            row = json.loads(line[8:])
-            if row.pop("event") != expected:
-                raise RuntimeError("worker protocol mismatch")
-            return row
-        print(line.rstrip(), file=sys.stderr)
-    raise RuntimeError(f"benchmark worker exited with status {proc.wait()}")
-
-
-def cool(limit, pci):
-    if limit is None:
-        return None
-    address = "%04x:%02x:%02x.0" % tuple(pci)
-    for _ in range(60):
-        t = int(subprocess.check_output(["nvidia-smi", "-i", address, "--query-gpu=temperature.gpu",
-                                         "--format=csv,noheader,nounits"]))
-        if t <= limit:
-            return t
-        sleep(2)
-    raise RuntimeError(f"cooling required ({t} C)")
 
 
 def compare(args):

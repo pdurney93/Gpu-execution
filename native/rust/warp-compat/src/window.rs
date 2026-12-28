@@ -34,6 +34,19 @@ fn dense(dims: &[usize]) -> Vec<usize> {
     steps
 }
 impl Array {
+    #[cfg(feature = "vulkan")]
+    pub(super) fn recording_root(&self) -> Option<&Self> {
+        match &self.window {
+            None => Some(self),
+            Some(view) if self.dtype_name == "float64"
+                && view.root.dtype_name == "float64"
+                && view.start == 0
+                && view.steps.is_none()
+                && self.size().checked_mul(8) == Some(view.span) => Some(&view.root),
+            _ => None,
+        }
+    }
+
     pub(super) fn allocation_root(&self) -> PyResult<Option<Self>> {
         self.window
             .as_ref()

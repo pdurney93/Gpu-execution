@@ -185,3 +185,48 @@ The [workflow](../../platform/results/graph-gtx1050/richards.json)
 checks temporal rollback and exact replay. It recorded 561 launches
 in the separate diagnostic pass. Reproduce with
 `platform/model_workflows.py rw "$rw" "$work" --device vulkan:0 --repeat 1`.
+
+### Device-controlled pressure iteration
+
+With `GPU_EXECUTION_SEQUENCES=on` the bridge can record a complete
+verified body with scalar i32 writes, ordered reductions and dense FP64
+prefixes. The latter bind the exact length at the allocation start. A
+different view of the same root in the recording, a changed index proof,
+an escaped host mirror or an unsupported operation disqualifies this path.
+The first ordinary execution validates commands. A device shader snapshots
+the predicate before each iteration and computes zero-sized grids when
+inactive. One scalar read checks completion per bounded batch. The graph
+can submit inactive grids, so indirect submissions are counted separately
+from confirmed launches. Cancellation is checked at the batch boundary.
+`GPU_EXECUTION_INDIRECT=off` retains static replay and host decisions.
+
+Run the comparison with the portable Python, adding `--roughness 0.035
+--steps 2` for the drag case. No changes to the model are needed.
+
+```sh
+GPU_EXECUTION_SEQUENCES=on python -B platform/benchmark_basin.py /path/to/FloodWarp \
+    --device vulkan:0 --reference-python /path/to/native-warp/bin/python \
+    --shape 250 400 --repeat 4 --output paired.json
+```
+
+[Paired raw data](../../platform/results/graph-gtx1050/pressure-batches.json)
+include the first solve, alternating warm order and measured counter deltas.
+The solver timer includes the synchronized pressure graph, excluding the
+restart, readback and external acceptance. All depth differences from the
+same-card CUDA field were zero. Values in ms are medians. CUDA is from
+the indirect comparison. Static and plain Vulkan have their own matched
+controls in the raw data. The first two indirect runs have four warm
+samples each. Other comparisons have two. These are short screens.
+
+| Grid | Iterations | CUDA | Plain VK | Static VK | Indirect VK | Host predicate reads, static / indirect |
+|---|---:|---:|---:|---:|---:|---:|
+| 250 × 400 | 16 | 5.80 | 26.36 | 23.57 | 24.53 | 17 / 2 |
+| 1000 × 1000 | 9 | 28.75 | 141.17 | 126.29 | 120.20 | 10 / 2 |
+| 2000 × 2500 | 5 | 115.74 | — | — | 497.49 | — / 1 |
+| 250 × 400, rough, two steps | 34 | 11.41 | — | — | 56.53 | — / 5 |
+
+On 1M cells, prefix binding reduced warm device copies from 256 MB
+to 48 MB. On 100k cells the static and indirect results give no reliable
+evidence for preferring indirect. At 5M cells the warm workflow still
+performed 47 downloads including one host predicate check. Large checked
+kernels can require many independently validated windows.

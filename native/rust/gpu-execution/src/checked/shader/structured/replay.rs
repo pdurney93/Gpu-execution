@@ -36,6 +36,7 @@ enum Port {
     Input(usize),
     Output(usize),
     Word(usize),
+    Flag(usize),
 }
 
 impl Replay {
@@ -63,6 +64,7 @@ impl Replay {
             ports: Vec::with_capacity(bindings.len()),
         };
         let (mut inputs, mut outputs) = (0, 0);
+        let mut flags = 0;
         let mut alias_count = 0;
         for (slot, arg) in bindings.iter().enumerate() {
             let (array, rank, port) = match arg {
@@ -110,6 +112,10 @@ impl Replay {
                     };
                     (*x, rank, port)
                 }
+                Binding::Update(x, rank, 1) if n == 1 && x.device_indices().is_some() => {
+                    flags += 1;
+                    (&**x, rank, Port::Flag(flags - 1))
+                }
                 Binding::Update(x, rank, 1) if x.device_input().is_some() => {
                     outputs += 1;
                     (&**x, rank, Port::Output(outputs - 1))
@@ -149,8 +155,8 @@ impl Replay {
         // Allow a parameter buffer and CubeCL's scalar/metadata bindings.
         let gpu = device.accelerator().ok_or("expected accelerator")?;
         if (plan.scatter.is_some() && outputs != 1)
-            || outputs == 0
-            || inputs + outputs + key.indices.len() + 3 > gpu.storage_bindings
+            || outputs + flags == 0
+            || inputs + outputs + flags + key.indices.len() + 3 > gpu.storage_bindings
         {
             return Ok(None);
         }
@@ -188,7 +194,8 @@ impl Replay {
         program: &Program<'_>,
     ) -> Result<bool> {
         let ops = program.code.as_chunks::<WORDS>().0;
-        if !(independent(ops, &program.constants, &key)
+        let flags = key.ports.iter().any(|p| matches!(p, Port::Flag(_)));
+        if !((!flags && independent(ops, &program.constants, &key))
             || bounded_paths(ops, &program.constants, &key))
         {
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
@@ -251,6 +258,7 @@ impl Key {
         let mut input = SequenceArg::new();
         let mut output = SequenceArg::new();
         let mut indices = SequenceArg::new();
+        let mut flags = SequenceArg::new();
         let mut dummy = None;
         // Bind the actual storage on every replay. There is no packing,
         // ownership buffer, commit copy or host completion readback.
@@ -272,6 +280,11 @@ impl Key {
                     }
                 }
                 Binding::Alias(..) => {}
+                Binding::Update(x, ..) if x.device_indices().is_some() => {
+                    let flag = x.device_flag().ok_or("expected a writable flag")?;
+                    flag.invalidate();
+                    flags.push(flag.arg());
+                }
                 Binding::Update(x, ..) if x.device_input().is_none() => {
                     output.push(x.device_word().ok_or("expected a 64-bit word")?);
                 }
@@ -286,6 +299,8 @@ impl Key {
         }
         params.extend_from_slice(constants);
         let params = device.resident(&params)?;
+        #[cfg(feature = "vulkan")]
+        batch::observe(device, self, plan, bindings, &params);
         if let Some(chunk) = plan.chunk.as_ref().filter(|c| c.use_workgroup(self.n)) {
             let prefix = Section {
                 first: 1,
@@ -301,6 +316,7 @@ impl Key {
                 input,
                 indices,
                 output,
+                flags,
                 self.ports.clone(),
                 chunk.clone(),
                 vec![prefix],
@@ -308,8 +324,6 @@ impl Key {
             device.submitted();
             return Ok(true);
         }
-        #[cfg(feature = "vulkan")]
-        batch::observe(device, self, plan, bindings, &params);
         let (count, dim) = if plan.tile.is_some() {
             (CubeCount::Static(self.n.div_ceil(256) as u32, 1, 1), 256)
         } else {
@@ -323,6 +337,7 @@ impl Key {
             input,
             indices,
             output,
+            flags,
             self.n as u32,
             self.ports.clone(),
             plan.clone(),
@@ -358,6 +373,7 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
     enum Index {
         Known(u32),
         Lane,
+        Predicate,
         Unknown,
     }
     use Index::*;
@@ -373,7 +389,7 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
         match index {
             Known(i) => i < bound,
             Lane => n <= bound as usize,
-            Unknown => false,
+            Predicate | Unknown => false,
         }
     }
     let mut incoming = vec![None; ops.len()];
@@ -392,11 +408,15 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
                 advance = false;
             }
             BRANCH_ZERO if d > pc => {
-                jump = matches!(reg[a], Unknown | Lane | Known(0));
+                jump = matches!(reg[a], Unknown | Lane | Predicate | Known(0));
                 advance = reg[a] != Known(0);
             }
             BOUNDS if valid(reg[d], key.n, key.shapes[a][1 + b]) => {}
-            STORE if valid(reg[b], key.n, key.shapes[a][0]) && (key.n == 1 || reg[b] == Lane) => {}
+            STORE
+                if valid(reg[b], key.n, key.shapes[a][0])
+                    && (key.n == 1 || reg[b] == Lane)
+                    && (!matches!(key.ports[a], Port::Flag(_))
+                        || matches!(reg[d], Predicate | Known(_))) => {}
             LOAD if matches!(key.ports[a], Port::Scalar { .. }) && reg[b] == Known(0) => {
                 reg[d] = constant(key.scalar(a))
             }
@@ -409,28 +429,34 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
             TID => reg[d] = if key.n == 1 { Known(0) } else { Lane },
             LITERAL => reg[d] = constant(constants[a]),
             MOV => reg[d] = reg[a],
+            INT if matches!(reg[a], Known(_) | Predicate) => reg[d] = reg[a],
             NOT => {
                 reg[d] = match reg[a] {
                     Known(v) => Known(u32::from(v == 0)),
-                    _ => Unknown,
+                    _ => Predicate,
                 }
             }
             EQ | NE => {
                 reg[d] = match (reg[a], reg[b]) {
                     (Known(x), Known(y)) => Known(u32::from((x == y) == (op == EQ))),
-                    _ => Unknown,
+                    _ => Predicate,
                 }
             }
-            ADD | SUB | MUL | DIV | NEG | ABS | SQRT | FINITE | MIN | MAX | LT..=GE => {
-                reg[d] = Unknown
-            }
+            FINITE | LT..=GE => reg[d] = Predicate,
+            ADD | SUB | MUL | DIV | NEG | ABS | SQRT | MIN | MAX => reg[d] = Unknown,
             _ => return false,
         }
         let mut merge = |next: usize| {
             let known = incoming[next].get_or_insert(reg);
             for (r, value) in known.iter_mut().zip(reg) {
                 if *r != value {
-                    *r = Unknown;
+                    *r = if matches!(*r, Predicate | Known(0 | 1))
+                        && matches!(value, Predicate | Known(0 | 1))
+                    {
+                        Predicate
+                    } else {
+                        Unknown
+                    };
                 }
             }
         };
@@ -516,6 +542,7 @@ fn execute(
     input: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     output: &mut Sequence<Box<[f64]>>,
+    flags: &mut Sequence<Box<[i32]>>,
     count: u32,
     #[comptime] ports: Vec<Port>,
     #[comptime] plan: Structured,
@@ -532,6 +559,7 @@ fn execute(
             input,
             indices,
             output,
+            flags,
             ABSOLUTE_POS as u32,
             1i32,
             comptime!(ports.clone()),
@@ -558,6 +586,7 @@ fn ordered(
     input: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     output: &mut Sequence<Box<[f64]>>,
+    flags: &mut Sequence<Box<[i32]>>,
     #[comptime] ports: Vec<Port>,
     #[comptime] plan: chunk::Chunk,
     #[comptime] prefix: Vec<Section>,
@@ -575,6 +604,7 @@ fn ordered(
         input,
         indices,
         output,
+        flags,
         owner,
         1i32,
         comptime!(ports.clone()),
@@ -593,6 +623,7 @@ fn ordered(
                 input,
                 indices,
                 output,
+                flags,
                 owner,
                 comptime!(plan.body[0].first),
                 comptime!(ports.clone()),
@@ -614,6 +645,7 @@ fn ordered(
             input,
             indices,
             output,
+            flags,
             owner,
             comptime!(plan.suffix[0].first),
             comptime!(ports.clone()),
@@ -625,7 +657,7 @@ fn ordered(
 impl Port {
     fn index(self) -> usize {
         match self {
-            Self::Input(i) | Self::Index(i) | Self::Word(i) | Self::Output(i) => i,
+            Self::Input(i) | Self::Index(i) | Self::Word(i) | Self::Output(i) | Self::Flag(i) => i,
             Self::Scalar { .. } => 0,
         }
     }
@@ -638,6 +670,7 @@ fn region(
     input: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     output: &mut Sequence<Box<[f64]>>,
+    flags: &mut Sequence<Box<[i32]>>,
     worker: u32,
     start: i32,
     #[comptime] ports: Vec<Port>,
@@ -680,14 +713,21 @@ fn region(
                         out[ABSOLUTE_POS] = r[d];
                     } else if comptime!(op == STORE) {
                         let slot = comptime!(ports[a].index());
-                        let out = output.index_mut(slot);
-                        out[r[b] as usize] = r[d];
+                        if comptime!(matches!(ports[a], Port::Flag(_))) {
+                            let flag = flags.index_mut(slot);
+                            flag[r[b] as usize] = r[d] as i32;
+                        } else {
+                            let out = output.index_mut(slot);
+                            out[r[b] as usize] = r[d];
+                        }
                     } else if comptime!(op == LOAD) {
                         let slot = comptime!(ports[a].index());
                         if comptime!(matches!(ports[a], Port::Input(_))) {
                             r[d] = input[slot][r[b] as usize];
                         } else if comptime!(matches!(ports[a], Port::Index(_))) {
                             r[d] = indices[slot][r[b] as usize] as f64;
+                        } else if comptime!(matches!(ports[a], Port::Flag(_))) {
+                            r[d] = flags[slot][r[b] as usize] as f64;
                         } else if comptime!(matches!(ports[a], Port::Output(_))) {
                             r[d] = output[slot][r[b] as usize];
                         } else if comptime!(matches!(ports[a], Port::Scalar { tile_width: true })) {
@@ -718,6 +758,7 @@ fn region(
                     input,
                     indices,
                     output,
+                    flags,
                     worker,
                     cursor,
                     comptime!(ports.clone()),

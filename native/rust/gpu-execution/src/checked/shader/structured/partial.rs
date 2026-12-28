@@ -38,6 +38,8 @@ impl Structured {
         // Bounds and disjoint writes are known. There is no speculative
         // branch, completion readback or write to the unused output tail.
         dst.invalidate();
+        #[cfg(feature = "vulkan")]
+        super::replay::batch::observe_sum(device, n, len, src, dst);
         sum::launch(
             &gpu.client,
             crate::accelerator::count(n),
@@ -52,7 +54,7 @@ impl Structured {
 }
 
 #[cube(launch)]
-fn sum(src: &[f64], dst: &mut [f64], count: u32) {
+pub(super) fn sum(src: &[f64], dst: &mut [f64], count: u32) {
     let lane = ABSOLUTE_POS;
     let first = lane * 256usize;
     if first < count as usize {

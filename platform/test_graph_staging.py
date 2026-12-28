@@ -21,6 +21,11 @@ def advance(a: wp.array(dtype=wp.float64), index: wp.array(dtype=wp.int32),
     out[i] = a[index[i]] + offset
 
 
+@wp.kernel
+def update_flag(a: wp.array(dtype=wp.float64), flag: wp.array(dtype=wp.int32)):
+    flag[0] = int(a[0] < wp.float64(60.))
+
+
 @unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1", "requires GPU-only enforcement")
 class Staging(unittest.TestCase):
     def setUp(self):
@@ -95,6 +100,45 @@ class Staging(unittest.TestCase):
         a.assign(order.astype(np.float64))
         wp.capture_launch(cap.graph)
         np.testing.assert_array_equal(a.numpy(), order + 10.)
+
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    def test_indirect_iteration(self):
+        indices = wp.array(np.arange(32, dtype=np.int32), device=self.device)
+        parent = wp.array(np.r_[np.zeros(32), -9., -8., -7.], device=self.device)
+        a = parent[:32]
+        b = wp.zeros_like(a)
+        flag = wp.zeros(1, dtype=wp.int32, device=self.device)
+
+        def body():
+            for _ in range(3):
+                wp.launch(advance, 32, inputs=[a, indices, b, 1.], device=self.device)
+                wp.launch(advance, 32, inputs=[b, indices, a, 1.], device=self.device)
+            wp.launch(update_flag, 1, inputs=[a, flag], device=self.device)
+
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.capture_while(flag, body)
+        flag.fill_(1)
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), [60.] * 32)
+        a.fill_(5.)
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), [5.] * 32)
+        flag.fill_(1)
+        before = wp.device_stats(self.device)
+        wp.capture_launch(cap.graph)
+        after = wp.device_stats(self.device)
+        np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        np.testing.assert_array_equal(parent.numpy(), [65.] * 32 + [-9., -8., -7.])
+        self.assertGreater(after["indirect_submissions"], before["indirect_submissions"])
+        self.assertLess(after["d2h_count"] - before["d2h_count"], 10)
+        indices.assign(np.arange(32, dtype=np.int32) + 1)
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        flag.fill_(1)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        np.testing.assert_array_equal(parent.numpy(), [65.] * 32 + [-9., -8., -7.])
 
     def test_nested(self):
         flag = wp.zeros(1, dtype=wp.int32, device=self.device)

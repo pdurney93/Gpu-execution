@@ -18,6 +18,10 @@ pub trait Array: sealed::Supported {
         None
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_flag(&mut self) -> Option<&mut Buffer<i32>> {
+        None
+    }
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     fn device_word(&mut self) -> Option<cubecl::prelude::BufferArg> {
         None
     }
@@ -186,6 +190,10 @@ array!(
     2,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     fn device_indices(&self) -> Option<&Buffer<i32>> {
+        Some(self)
+    },
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn device_flag(&mut self) -> Option<&mut Buffer<i32>> {
         Some(self)
     }
 );

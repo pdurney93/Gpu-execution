@@ -224,7 +224,18 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
                     COUNTERS.with_borrow_mut(|c| c.indirect_branches += 1);
                     continue;
                 }
-                while check_condition(py, test)? {
+                loop {
+                    // Only a complete, previously checked body with a
+                    // certified predicate writer can be batched.
+                    #[cfg(feature = "vulkan")]
+                    if let [Op::Block(block)] = &**body {
+                        if block.gated(py, test, true)? {
+                            py.check_signals()?;
+                            if !check_condition(py, test)? {break;}
+                            continue;
+                        }
+                    }
+                    if !check_condition(py, test)? {break;}
                     py.check_signals()?;
                     replay(py, body)?;
                 }
@@ -234,6 +245,10 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
                 if indirect::conditional(py, test, yes, no, false)? {
                     COUNTERS.with_borrow_mut(|c| c.indirect_branches += 1);
                     continue;
+                }
+                #[cfg(feature = "vulkan")]
+                if let [Op::Block(block)] = &**yes {
+                    if no.is_empty() && block.gated(py, test, false)? {continue;}
                 }
                 if check_condition(py, test)? {
                     replay(py, yes)?;

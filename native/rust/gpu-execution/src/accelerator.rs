@@ -245,6 +245,19 @@ impl<T: CubeElement> RawBuffer<T> {
     }
 
     #[cfg(feature = "vulkan")]
+    pub(crate) fn prefix(&self, len: usize) -> Option<Self> {
+        if len == 0 || len > self.len {
+            return None;
+        }
+        let remaining = (self.len - len) * size_of::<T>();
+        Some(Self {
+            handle: self.handle.clone().offset_end(remaining as u64),
+            len,
+            element: std::marker::PhantomData,
+        })
+    }
+
+    #[cfg(feature = "vulkan")]
     pub(crate) fn in_use(&self) -> bool {
         // Ask CubeCL about external owners, including our own recordings.
         // A false negative only invalidates the recording on its next use.
@@ -279,7 +292,8 @@ impl<T: CubeElement> RawBuffer<T> {
     pub fn arg(&self) -> BufferArg {
         // SAFETY: new allocates exactly len T elements. Retyping consumes
         // the old handle and checks the byte extent before changing len.
-        // No offset or suballocation is exposed here. The cloned handle
+        // Prefixes preserve the start and trim the end by whole T values.
+        // The cloned handle
         // retains the complete allocation while queued work uses it.
         unsafe { BufferArg::from_raw_parts(self.handle.clone(), self.len) }
     }

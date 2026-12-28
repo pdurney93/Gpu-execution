@@ -7,12 +7,91 @@ import os
 from pathlib import Path
 import re
 from statistics import median
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from time import perf_counter
 
 import numpy as np
 
-from benchmark_device import adapter_key
+from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
+
+
+def alternate(args):
+    """Keep each graph alive and reverse the order of the warm pairs."""
+    workers = {}
+    samples = []
+    metadata = {}
+    with TemporaryDirectory() as scratch:
+        path = Path(scratch)
+        oracle = path / "depth.npy"
+        try:
+            for name in ("cuda", "vulkan"):
+                env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+                filename = path / (name + ".json")
+                cmd = [__file__, str(args.repo), "--shape", *map(str, args.shape),
+                       "--repeat", str(args.repeat), "--roughness", str(args.roughness),
+                       "--steps", str(args.steps), "--output", str(filename), "--paired",
+                       "--device", name + ":" + args.device.split(":")[1]]
+                if name == "cuda":
+                    env.pop("PYTHONPATH", None)
+                    python = args.reference_python
+                    cmd.extend(["--reference", "--save-depth", str(oracle)])
+                else:
+                    python = sys.executable
+                    env["CUDA_VISIBLE_DEVICES"] = "-1"
+                    cmd.extend(["--compare-depth", str(oracle)])
+                    if args.profile:
+                        cmd.append("--profile")
+                proc = subprocess.Popen([str(python), "-Bu", *cmd], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, text=True, env=env)
+                workers[name] = proc
+                metadata[name] = receive(proc, "ready")
+            adapter = metadata["cuda"]["adapter"]
+            if not adapter or adapter != metadata["vulkan"]["adapter"]:
+                raise ValueError("expected the same host and physical GPU")
+            iterations = None
+            for rnd in range(args.repeat + 1):
+                temperature = cool(args.max_temperature, adapter["pci"])
+                order = list(workers)
+                if rnd > 0 and rnd % 2 == 0:
+                    order.reverse()
+                for pos, name in enumerate(order):
+                    proc = workers[name]
+                    proc.stdin.write("run\n")
+                    proc.stdin.flush()
+                    sample = receive(proc, "solve")
+                    sample.update(mode=name, round=rnd, position=pos, temperature_c=temperature)
+                    if iterations is None:
+                        iterations = sample["iterations"]
+                    if iterations != sample["iterations"]:
+                        raise ValueError("pressure iteration counts differ")
+                    samples.append(sample)
+                    print(rnd, name, round(1000 * sample["solve_s"], 3), "ms",
+                          iterations, "iterations", flush=True)
+        finally:
+            for proc in workers.values():
+                proc.stdin.close()
+            for proc in workers.values():
+                try:
+                    proc.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    proc.wait()
+        reports = {}
+        for name, proc in workers.items():
+            if proc.returncode:
+                raise RuntimeError(f"{name} worker failed")
+            reports[name] = json.loads((path / (name + ".json")).read_text())
+            reports[name].pop("samples")
+        times = {}
+        for mode in workers:
+            times[mode] = [s["solve_s"] for s in samples if s["round"] and s["mode"] == mode]
+        throughput = median(a / b for a, b in zip(times["cuda"], times["vulkan"], strict=True))
+        with args.output.open("x") as stream:
+            json.dump(dict(reports=reports, samples=samples, throughput=throughput),
+                      stream, indent=2, allow_nan=False)
+        print(f"Matched Vulkan throughput {throughput:.2%}")
 
 
 def main():
@@ -27,6 +106,9 @@ def main():
     parser.add_argument("--roughness", type=float, default=0.)
     parser.add_argument("--steps", type=int, default=1)
     parser.add_argument("--profile", action="store_true", help="collect portable enqueue times without tracing")
+    parser.add_argument("--reference-python", type=Path, help="alternate with a native CUDA worker")
+    parser.add_argument("--paired", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
@@ -41,6 +123,11 @@ def main():
         parser.error("use positive steps and finite nonnegative roughness")
     if min(args.shape) < 2 or args.repeat < 1 or args.output.exists():
         parser.error("use dimensions >= 2, positive repetitions and a new output file")
+    if args.reference_python:
+        if (not args.device.startswith("vulkan:") or args.cuda_target or args.compare_depth
+                or args.save_depth or args.paired):
+            parser.error("paired mode needs a Vulkan device and manages its own CUDA depth oracle")
+        return alternate(args)
     root = args.repo.resolve(strict=True)
     package = root / "src/floodwarp"
     source = root / "validation/warp_gravity.py"
@@ -52,17 +139,35 @@ def main():
             GPU_EXECUTION_SOURCES=os.pathsep.join(map(str, [package, source])),
             WARP_IMPORT_ROOTS=str(package), WARP_CHECKED="1", WARP_ORDERED="0", WARP_FLOAT="f64",
         )
+    started = perf_counter()
     import warp as wp
     native = "Rust" in getattr(wp, "__implementation__", "")
     if native == args.reference or (args.reference and wp.__version__ != "1.17.0"):
         parser.error("use separate GPU Execution and NVIDIA Warp 1.17.0 environments")
     if args.device.startswith("cuda:"):
         wp.config.enable_backward = False
-    from validation.warp_gravity import ImplicitBasin
-
     wp.init()
+    runtime_s = perf_counter() - started
+    started = perf_counter()
+    from validation.warp_gravity import ImplicitBasin
+    import_s = perf_counter() - started
+    if not native and args.device != "cpu":
+        capture = CaptureTimer(wp.ScopedCapture)
+        replay = ReplayTimer(wp.capture_launch)
+        wp.ScopedCapture = capture
+        wp.capture_launch = replay
+
+    def counters():
+        if native:
+            return dict(**wp.device_stats(args.device), **wp.graph_stats())
+        if args.device == "cpu":
+            return {}
+        return dict(captures=capture.count, replays=replay.count,
+                    capture_ns=round(capture.elapsed * 1e9), replay_ns=round(replay.elapsed * 1e9))
     ny, nx = args.shape
-    reference = np.load(args.compare_depth, allow_pickle=False) if args.compare_depth else None
+    reference = None
+    if args.compare_depth and not args.paired:
+        reference = np.load(args.compare_depth, allow_pickle=False)
     if reference is not None and (reference.shape != (ny, nx) or reference.dtype != np.float64):
         parser.error("depth reference must be an FP64 array of the requested shape")
     adapter = None if args.device == "cpu" else adapter_key(wp, args.device)
@@ -81,12 +186,25 @@ def main():
     frequency = 2. * np.sqrt(9.80665 * (np.sin(np.pi / (2 * nx)) ** 2
                                       + np.sin(np.pi / (2 * ny)) ** 2)) / dx
     expected = 1. + (depth - 1.) * np.cos(args.steps * 2. * np.arctan(0.5 * dt * frequency))
+    started = perf_counter()
     model = ImplicitBasin(depth=depth, bed=np.zeros_like(depth), dx=dx, dt=dt,
                           rough=args.roughness, device=args.device, multigrid=False)
+    wp.synchronize_device(args.device)
+    construction_s = perf_counter() - started
+    if args.paired:
+        emit("ready", adapter=adapter)
     samples = []
     for index in range(args.repeat + 1):
+        if args.paired:
+            if sys.stdin.readline().strip() != "run":
+                raise RuntimeError("expected a paired solve")
+            if args.compare_depth and index == 0:
+                reference = np.load(args.compare_depth, allow_pickle=False)
+                if reference.shape != depth.shape or reference.dtype != depth.dtype:
+                    raise ValueError("invalid CUDA oracle")
         wp.synchronize_device(args.device)
         before = wp.launch_count(args.device) if native else None
+        graph = counters()
         if args.profile and native:
             wp.start_execution_profile()
         start = perf_counter()
@@ -105,20 +223,34 @@ def main():
                       mean_mass_error=drift, launches=launches)
         if profile is not None:
             sample["profile"] = profile
+        if graph:
+            sample["counters"] = changes(graph, counters())
+            if sample["counters"]["replays"] != args.steps:
+                raise ValueError("pressure graph replay count mismatch")
+        if args.paired and args.save_depth and index == 0:
+            with args.save_depth.open("xb") as stream:
+                np.save(stream, final, allow_pickle=False)
+            reference = final.copy()
         if reference is not None:
             np.testing.assert_allclose(final, reference, rtol=0., atol=3.e-10)
             sample["max_depth_difference"] = float(np.max(np.abs(final - reference)))
-        print(index, {k: v for k, v in sample.items() if k != "profile"}, flush=True)
+        if args.paired:
+            emit("solve", **sample)
+        else:
+            print(index, {k: v for k, v in sample.items() if k not in ("profile", "counters")}, flush=True)
         samples.append(sample)
-    if args.save_depth:
+    if args.save_depth and not args.paired:
         with args.save_depth.open("xb") as stream:
             np.save(stream, final, allow_pickle=False)
     report = dict(shape=args.shape, roughness=args.roughness, steps=args.steps, device=args.device, adapter=adapter, samples=samples, reference=args.reference,
+                  runtime_init_s=runtime_s, model_import_s=import_s, construction_s=construction_s,
+                  sequences=os.getenv("GPU_EXECUTION_SEQUENCES") if native else None,
+                  indirect=os.getenv("GPU_EXECUTION_INDIRECT") if native else None,
                   warm_solve_median_s=median(s["solve_s"] for s in samples[1:]),
                   warm_median_s=median(s["wall_s"] for s in samples[1:]),
                   stats=wp.device_stats(args.device) if native else None)
     if args.save_depth:
-        report["depth_sha256"] = sha256(final.tobytes()).hexdigest()
+        report["depth_sha256"] = sha256((reference if args.paired else final).tobytes()).hexdigest()
     if args.cuda_target:
         if len({s["iterations"] for s in samples + target["samples"]}) != 1:
             parser.error("the solvers did not perform the same number of iterations")

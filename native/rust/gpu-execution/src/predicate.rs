@@ -64,6 +64,11 @@ pub struct IndirectPlan {
     shapes: Shapes,
 }
 impl IndirectPlan {
+    #[cfg(feature = "vulkan")]
+    pub(crate) fn count(&self, n: usize) -> Result<CubeCount> {
+        self.yes.dispatch_count(n)
+    }
+
     pub fn update<T: Element>(&mut self, test: &Buffer<T>) -> Result<(&Device, &Device)> {
         if TypeId::of::<T>() != TypeId::of::<u32>() && TypeId::of::<T>() != TypeId::of::<i32>() {
             return Err("expected an int32 or uint32 condition".into());

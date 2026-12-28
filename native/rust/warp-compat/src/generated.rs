@@ -590,6 +590,10 @@ impl Command {
     }
 
     #[cfg(feature = "vulkan")]
+    pub(super) fn extent(&self) -> usize {
+        gpu_execution::launch_size(&self.dims).unwrap_or(1)
+    }
+    #[cfg(feature = "vulkan")]
     pub(super) fn can_record_sequence(&self) -> bool {
         let p = &self.plan.plan;
         !self.reverse
@@ -600,7 +604,7 @@ impl Command {
             && p.launch.append.is_none()
             && p.launch.ballot.is_none()
             && p.arguments.iter().all(|a| !a.array || (a.width == 1 &&
-                (a.ty == "f64" || (a.ty == "i32" && !a.writable))))
+                (a.ty == "f64" || a.ty == "i32")))
     }
 
     fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {
