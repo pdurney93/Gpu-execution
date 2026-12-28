@@ -1,5 +1,8 @@
 # Vulkan solver performance on the GTX 1050
 
+See [graph-enabled performance](vulkan-graph-execution.md) for the matched
+CUDA and Vulkan graph comparison, including persistent models.
+
 The target for each grid is a warm Vulkan solve time at or below native
 CUDA on the same GPU, with the same solver settings and numerical checks.
 The latest [DarcyWarp measurements](#darcywarp-direct-replay) compare
