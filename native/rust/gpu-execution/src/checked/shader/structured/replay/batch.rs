@@ -159,6 +159,12 @@ pub(super) fn observe(
                 };
                 flags.push(buffer.retain());
             }
+            (Port::Flag(_), Binding::Atomic(x, _)) => {
+                let Some(buffer) = raw(x) else {
+                    return;
+                };
+                flags.push(buffer.retain());
+            }
             (Port::Output(_), Binding::Update(x, ..)) => {
                 let Some(buffer) = x.device_input().and_then(raw) else {
                     return;

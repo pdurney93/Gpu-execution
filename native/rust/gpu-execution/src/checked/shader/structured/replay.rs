@@ -49,8 +49,8 @@ impl Replay {
         aliases: &[(usize, usize)],
     ) -> Result<Option<Key>> {
         if plan.packet.is_some()
-            || plan.slots > 24
-            || plan.finish > 256
+            || plan.slots > 32
+            || plan.finish > 320
             || bindings.len() > 24
             || n >= execution_ir::GROUP_MAX as usize
         {
@@ -67,7 +67,7 @@ impl Replay {
         let mut flags = 0;
         let mut alias_count = 0;
         for (slot, arg) in bindings.iter().enumerate() {
-            let (array, rank, port) = match arg {
+            let (array, rank, width, port) = match arg {
                 Binding::Scalar(v) => {
                     // Noninteger coefficients are payloads just like FP64 buffers.
                     key.scalars.push(if *v == *v as i32 as f64 {
@@ -93,9 +93,9 @@ impl Replay {
                         return Ok(None);
                     }
                     outputs += 1;
-                    (&**x, rank, Port::Word(outputs - 1))
+                    (&**x, rank, 1, Port::Word(outputs - 1))
                 }
-                Binding::Input(x, rank, 1) => {
+                Binding::Input(x, rank, width) => {
                     let port = if let Some(index) = x.device_indices() {
                         let mut cache = index
                             .index_cache
@@ -110,19 +110,31 @@ impl Replay {
                     } else {
                         return Ok(None);
                     };
-                    (*x, rank, port)
+                    (*x, rank, *width, port)
                 }
                 Binding::Update(x, rank, 1) if n == 1 && x.device_indices().is_some() => {
                     flags += 1;
-                    (&**x, rank, Port::Flag(flags - 1))
+                    (&**x, rank, 1, Port::Flag(flags - 1))
                 }
-                Binding::Update(x, rank, 1) if x.device_input().is_some() => {
+                // A captured scalar flag can use the atomic storage class
+                // even when its program only contains ordinary stores.
+                // bounded_paths refuses all atomic instructions.
+                Binding::Atomic(x, rank) if n == 1 => {
+                    flags += 1;
+                    (
+                        &**x as &dyn crate::checked::storage::Array,
+                        rank,
+                        1,
+                        Port::Flag(flags - 1),
+                    )
+                }
+                Binding::Update(x, rank, width) if x.device_input().is_some() => {
                     outputs += 1;
-                    (&**x, rank, Port::Output(outputs - 1))
+                    (&**x, rank, *width, Port::Output(outputs - 1))
                 }
                 _ => return Ok(None),
             };
-            let h = array.describe(device, *rank, 1, n)?;
+            let h = array.describe(device, *rank, width, n)?;
             if matches!(port, Port::Word(_))
                 && !matches!(
                     h[7],
@@ -195,8 +207,9 @@ impl Replay {
     ) -> Result<bool> {
         let ops = program.code.as_chunks::<WORDS>().0;
         let flags = key.ports.iter().any(|p| matches!(p, Port::Flag(_)));
-        if !((!flags && independent(ops, &program.constants, &key))
-            || bounded_paths(ops, &program.constants, &key))
+        if !fixed_components(&plan.body.sections)
+            || !((!flags && independent(ops, &program.constants, &key))
+                || bounded_paths(ops, &program.constants, &key))
         {
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
@@ -280,6 +293,10 @@ impl Key {
                     }
                 }
                 Binding::Alias(..) => {}
+                Binding::Atomic(flag, _) => {
+                    flag.invalidate();
+                    flags.push(flag.arg());
+                }
                 Binding::Update(x, ..) if x.device_indices().is_some() => {
                     let flag = x.device_flag().ok_or("expected a writable flag")?;
                     flag.invalidate();
@@ -364,10 +381,28 @@ impl Key {
     }
 }
 
+// The direct shader handles scalar registers. Only allow vector accesses
+// when compilation has already lowered every component to a register move.
+fn fixed_components(sections: &[Section]) -> bool {
+    for section in sections {
+        if section
+            .block
+            .iter()
+            .any(|inst| matches!(inst[0], LANE_GET | LANE_SET))
+            || !fixed_components(&section.nested)
+        {
+            return false;
+        }
+    }
+    true
+}
+
 // Consider both successors of every payload-dependent branch. A mutable
 // port, including any read alias of it, may only be accessed by its owning
 // lane. This permits conditional overwrites without certifying an untaken
-// indirect access, loop, reduction or integer operation.
+// indirect access or reduction. Revisit backward jumps in program order
+// with concrete induction variables. No dynamic loop can exceed the
+// proof budget, even if it is never taken during the validating launch.
 fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum Index {
@@ -393,17 +428,25 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
         }
     }
     let mut incoming = vec![None; ops.len()];
-    incoming[0] = Some([Unknown; 24]);
-    for (pc, &[op, d, a, b]) in ops.iter().enumerate() {
-        let Some(mut reg) = incoming[pc] else {
+    incoming[0] = Some([Unknown; 32]);
+    let mut pc = 0;
+    let mut budget = execution_ir::QUANTUM;
+    while pc < ops.len() {
+        let Some(mut reg) = incoming[pc].take() else {
+            pc += 1;
             continue;
         };
+        if budget == 0 {
+            return false;
+        }
+        budget -= 1;
+        let [op, d, a, b] = ops[pc];
         let (d, a, b) = (d as usize, a as usize, b as usize);
         let mut jump = false;
         let mut advance = true;
         match op {
-            END => continue,
-            JUMP if d > pc => {
+            END => return true,
+            JUMP if d > pc || (d < pc && key.n == 1) => {
                 jump = true;
                 advance = false;
             }
@@ -436,13 +479,35 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
                     _ => Predicate,
                 }
             }
-            EQ | NE => {
+            LANE_GET => reg[d] = Unknown,
+            I_ADD | I_SUB | I_MUL => {
+                let (Known(x), Known(y)) = (reg[a], reg[b]) else {
+                    return false;
+                };
+                let value = match op {
+                    I_ADD => x.checked_add(y),
+                    I_SUB => x.checked_sub(y),
+                    _ => x.checked_mul(y),
+                };
+                let Some(v) = value.filter(|value| *value <= i32::MAX as u32) else {
+                    return false;
+                };
+                reg[d] = Known(v);
+            }
+            EQ..=GE => {
                 reg[d] = match (reg[a], reg[b]) {
-                    (Known(x), Known(y)) => Known(u32::from((x == y) == (op == EQ))),
+                    (Known(x), Known(y)) => Known(u32::from(match op {
+                        EQ => x == y,
+                        NE => x != y,
+                        LT => x < y,
+                        LE => x <= y,
+                        GT => x > y,
+                        _ => x >= y,
+                    })),
                     _ => Predicate,
                 }
             }
-            FINITE | LT..=GE => reg[d] = Predicate,
+            FINITE => reg[d] = Predicate,
             ADD | SUB | MUL | DIV | NEG | ABS | SQRT | MIN | MAX => reg[d] = Unknown,
             _ => return false,
         }
@@ -466,6 +531,7 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
         if advance {
             merge(pc + 1);
         }
+        pc = if jump && d < pc { d } else { pc + 1 };
     }
     true
 }
@@ -478,6 +544,77 @@ impl Key {
             .count();
         f64::from_bits(self.scalars[offset])
     }
+}
+
+// An optional straight-line FP expression may repeat a read from the
+// immediately dominating block. Prove the same immutable port and the
+// same unchanged address register. Any other effects, including integer
+// conversions, stay on the ordinary checked route.
+fn optional_expression(ops: &[Inst], pc: usize, end: usize, key: &Key) -> Option<u32> {
+    if end <= pc + 1 || end >= ops.len() {
+        return None;
+    }
+    let mut start = 0;
+    for (i, &[op, dst, ..]) in ops.iter().enumerate() {
+        if matches!(op, JUMP | BRANCH_ZERO) {
+            if i < pc {
+                start = start.max(i + 1);
+            }
+            if dst as usize <= pc {
+                start = start.max(dst as usize);
+            }
+        }
+    }
+    let mut writes = 0;
+    for pos in pc + 1..end {
+        let [op, dst, slot, index] = ops[pos];
+        match op {
+            JUMP if dst as usize == end && pos + 1 == end => {}
+            MOV | LITERAL | NEG | ABS | SQRT | FINITE | NOT | ADD..=GE => writes |= 1 << dst,
+            BOUNDS | LOAD if matches!(key.ports[slot as usize], Port::Input(_)) => {
+                let address = if op == BOUNDS { dst } else { index };
+                let mut repeated = false;
+                for i in (start..pos).rev() {
+                    let [previous, d, a, b] = ops[i];
+                    if !matches!(previous, BOUNDS | BRANCH_ZERO)
+                        && (d == address
+                            || !matches!(
+                                previous,
+                                TID | LITERAL
+                                    | SIZE
+                                    | LOAD
+                                    | MOV
+                                    | NEG
+                                    | ABS
+                                    | SQRT
+                                    | FINITE
+                                    | NOT
+                                    | ADD..=I_MOD
+                            ))
+                    {
+                        break;
+                    }
+                    if i < pc
+                        && op == previous
+                        && slot == a
+                        && index == b
+                        && (op == LOAD || d == dst)
+                    {
+                        repeated = true;
+                        break;
+                    }
+                }
+                if !repeated {
+                    return None;
+                }
+                if op == LOAD {
+                    writes |= 1 << dst;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(writes)
 }
 
 // Propagate registers which might depend on changing data to a fixed
@@ -500,6 +637,18 @@ fn independent(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
                 END => continue,
                 JUMP => None,
                 BRANCH_ZERO if !dynamic(a) => None,
+                BRANCH_ZERO => {
+                    let Some(writes) = optional_expression(ops, pc, dst as usize, key) else {
+                        return false;
+                    };
+                    // Either path may run on the next invocation. Mark
+                    // every possible result as payload at the merge point.
+                    let next = &mut incoming[dst as usize];
+                    let joined = Some(next.unwrap_or_default() | mask | writes);
+                    changed |= *next != joined;
+                    *next = joined;
+                    continue;
+                }
                 BOUNDS if !dynamic(dst) => None,
                 STORE | TILE_SUM | F_ATOMIC_ADD | W_ATOMIC_ADD if !dynamic(b) => None,
                 TID | SIZE => Some(false),
@@ -509,8 +658,17 @@ fn independent(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
                     Port::Scalar { .. } => !exact(key.scalar(a as usize)),
                     _ => true,
                 }),
+                // Only fixed components reach this point. Every component
+                // of a written vector is conservatively treated as payload.
+                LANE_GET => Some(true),
+                LANE_SET => {
+                    for i in 0..(a % 256) {
+                        mask |= 1u32 << (a / 256 + i);
+                    }
+                    None
+                }
                 MOV | NOT => Some(dynamic(a)),
-                ADD | SUB | MUL | DIV | NEG | ABS | SQRT | FINITE => Some(true),
+                ADD | SUB | MUL | DIV | NEG | ABS | SQRT | FINITE | POW | FLOAT => Some(true),
                 MIN | MAX | EQ..=GE => Some(dynamic(a) || dynamic(b)),
                 I_ADD..=I_MOD if !dynamic(a) && !dynamic(b) => Some(false),
                 _ => return false,
@@ -847,6 +1005,76 @@ mod tests {
         code[4][3] = 0;
         key.shapes[1][0] = 16;
         assert!(!bounded_paths(&code, &[0.], &key)); // short output
+    }
+
+    #[test]
+    fn certified_single_worker_loops_check_the_entire_range() {
+        let key = Key {
+            n: 1,
+            ports: vec![Port::Input(0), Port::Flag(0)],
+            indices: vec![],
+            shapes: vec![[4, 4, 0, 0], [1, 1, 0, 0]],
+            scalars: vec![],
+        };
+        let mut code = [
+            [TID, 0, 0, 0],
+            [LITERAL, 1, 0, 0],
+            [LITERAL, 2, 1, 0],
+            [MOV, 3, 0, 0],
+            [LT, 4, 3, 2],
+            [BRANCH_ZERO, 12, 4, 0],
+            [LOAD, 5, 0, 3],
+            [BRANCH_ZERO, 10, 5, 0],
+            [FINITE, 6, 5, 0],
+            [STORE, 6, 1, 0],
+            [I_ADD, 3, 3, 1],
+            [JUMP, 4, 0, 0],
+            [END, 0, 0, 0],
+        ];
+        assert!(bounded_paths(&code, &[1., 4.], &key));
+        assert!(!bounded_paths(&code, &[1., 5.], &key));
+        assert!(!bounded_paths(&code, &[0., 4.], &key));
+        assert!(!bounded_paths(&code, &[2147483648., 4.], &key));
+        code[9][1] = 5;
+        assert!(!bounded_paths(&code, &[1., 4.], &key));
+        code[9][1] = 6;
+        code[10][3] = 5;
+        assert!(!bounded_paths(&code, &[1., 4.], &key));
+    }
+
+    #[test]
+    fn optional_reads_need_an_identical_dominating_access() {
+        let key = Key {
+            n: 8,
+            ports: vec![Port::Input(0), Port::Output(0)],
+            indices: vec![],
+            shapes: vec![[8, 8, 0, 0]; 2],
+            scalars: vec![],
+        };
+        let mut code = [
+            [TID, 0, 0, 0],
+            [BOUNDS, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [FINITE, 2, 1, 0],
+            [BRANCH_ZERO, 8, 2, 0],
+            [BOUNDS, 0, 0, 0],
+            [LOAD, 3, 0, 0],
+            [ADD, 1, 1, 3],
+            [STORE, 1, 1, 0],
+            [END, 0, 0, 0],
+        ];
+        assert!(independent(&code, &[], &key));
+        code[6][2] = 1;
+        assert!(!independent(&code, &[], &key));
+        code[6][2] = 0;
+        code[8][3] = 3;
+        assert!(!independent(&code, &[], &key));
+        code[8][3] = 0;
+        code[3] = [MOV, 0, 1, 0];
+        code[4][2] = 1;
+        assert!(!independent(&code, &[], &key));
+        code[3] = [BRANCH_ZERO, 4, 0, 0];
+        assert!(!independent(&code, &[], &key));
     }
 
     #[test]

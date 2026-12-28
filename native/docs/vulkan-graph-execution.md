@@ -230,3 +230,54 @@ to 48 MB. On 100k cells the static and indirect results give no reliable
 evidence for preferring indirect. At 5M cells the warm workflow still
 performed 47 downloads including one host predicate check. Large checked
 kernels can require many independently validated windows.
+
+### Scalar and vector direct replay
+
+The compiler folds known vector components inside a basic block. Replay
+can bind FP64 records directly after checking the scalar extent and the
+logical dimensions. For a single worker, bounded interpretation of exact
+integer induction variables checks every iteration and every feasible
+payload branch. The proof rejects overflow, unknown writes to i32 flags
+and loops exceeding its fixed budget. A conditional floating expression
+can repeat a read already proved in the dominating block only with the
+same unmodified address. All results of the optional path are treated
+as dynamic. The ordinary staged path remains available.
+
+During a 24-column diagnostic on the original solver the warm rotation
+count fell from 360 dispatches and 24 downloads to 24 dispatches and
+zero downloads. The full small model recorded 31 rotations with zero
+downloads in the ungrouped command profile. In the large case on
+the release wheel, 4,857 dispatches ran through the sequence cache,
+with 104 predicate reads and 296 total downloads per warm solve.
+The `physical_rows` phase still took 106.69 ms on the calling thread
+including waits and used 688 dispatches and 32 downloads in that profile.
+
+[Darcy raw rows](../../platform/results/graph-gtx1050/scalar-vector.csv)
+cover five levels, independent acceptance and two alternating warm rounds.
+The restart-3 test is a separate single-round correctness screen. Times
+are milliseconds for persistent models with graphs enabled.
+
+| Cells | CUDA | Vulkan direct | Vulkan sequences | Numerical phase CUDA / sequences |
+|---:|---:|---:|---:|---:|
+| 459 | 21.10 | 62.54 | 58.31 | — |
+| 99,459 | 473.42 | 732.67 | 734.97 | 259.2 / 577.8 |
+
+The large case is inconclusive for static recordings. Independent
+acceptance alone took about 207 ms on CUDA and 142 ms on Vulkan.
+An earlier Nsight trace of the pressure-batch revision with sequences
+enabled recorded 874.02 ms elapsed, 444.47 ms of GPU coverage and
+394.51 ms before submissions. Of 404.03 ms in semaphore waits, 370.65
+ms overlapped GPU execution. Fourteen gaps over 1 ms contained 268.12
+ms before host submission. This timing includes model-level host work.
+
+[Pressure raw data](../../platform/results/graph-gtx1050/pressure-vectors.json)
+use the same pressure graph and the same ordered fold. All depth
+differences were zero. The previous column is the indirect result from
+the preceding screen. Runs across versions were separate.
+
+| Grid | Previous VK | Vector VK | CUDA | Paired throughput |
+|---|---:|---:|---:|---:|
+| 250 × 400 | 24.53 | 20.23 | 5.79 | 28.6% |
+| 1000 × 1000 | 120.20 | 111.09 | 30.22 | 27.2% |
+| 2000 × 2500 | 497.49 | 355.53 | 114.27 | 32.2% |
+| 250 × 400 rough, two steps | 56.53 | 36.88 | 12.53 | 34.1% |

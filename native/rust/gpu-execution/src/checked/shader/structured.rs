@@ -244,8 +244,16 @@ impl Structured {
             // its basic block. No branch can bypass the literal here.
             for i in 1..body.len() {
                 let [op, d, vector, index] = body[i];
-                let [prev, dst, literal, _] = body[i - 1];
-                if matches!(op, LANE_GET | LANE_SET) && prev == LITERAL && dst == index {
+                if matches!(op, LANE_GET | LANE_SET) {
+                    // A read/modify/write may compute the new component
+                    // between the literal index and the write. Stop at any
+                    // possible clobber, including an unfurled vector write.
+                    let literal = body[..i].iter().rev().find(|&&[code, dst, ..]| {
+                        !matches!(code, TID | LITERAL | SIZE | LOAD | BOUNDS | MOV
+                            | NEG | ABS | SQRT | FINITE | NOT | ADD..=I_MOD)
+                            || (dst == index && code != BOUNDS)
+                    });
+                    let Some(&[LITERAL, _, literal, _]) = literal else {continue};
                     if let Some(&v) = constants.get(literal as usize) {
                         let lane = v as u32;
                         if lane < vector % 256 && v == lane as f64 {

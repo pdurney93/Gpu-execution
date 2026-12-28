@@ -96,7 +96,7 @@ fn compile(
             let Some(root) = a.recording_root() else {
                 return Ok(None);
             };
-            if root.host_view.active() || !matches!(a.dtype_name.as_str(), "float64" | "int32") {
+            if root.host_view.active() || !matches!(base(&a.dtype_name), "float64" | "int32") {
                 return Ok(None);
             }
             if seen.insert(Rc::as_ptr(&a.storage)) {

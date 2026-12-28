@@ -598,13 +598,12 @@ impl Command {
         let p = &self.plan.plan;
         !self.reverse
             && self.target.starts_with("vulkan")
-            && p.atomic_i32.is_empty()
+            && (p.atomic_i32.is_empty() || self.extent() == 1)
             && p.launch.snapshots.is_empty()
             && p.launch.atomic_bits.is_empty()
             && p.launch.append.is_none()
             && p.launch.ballot.is_none()
-            && p.arguments.iter().all(|a| !a.array || (a.width == 1 &&
-                (a.ty == "f64" || a.ty == "i32")))
+            && p.arguments.iter().all(|a| !a.array || a.ty == "f64" || (a.ty == "i32" && a.width == 1))
     }
 
     fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {
