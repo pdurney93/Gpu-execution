@@ -13,7 +13,7 @@ license-files = ["native/LICENSE", "LICENSE", "native/THIRD_PARTY_NOTICES.md", "
 readme = "platform/python/README.md"
 
 [project.urls]
-Repository = "https://github.com/pdurney93/Gpu-execution/tree/standalone-gpu-platform"
+Repository = "https://github.com/pdurney93/Gpu-execution/tree/main"
 Issues = "https://github.com/pdurney93/Gpu-execution/issues"
 
 [project.scripts]

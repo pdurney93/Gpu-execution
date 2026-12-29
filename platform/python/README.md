@@ -16,7 +16,7 @@ Rust with Cargo, a C++17 compiler, a linker and CPython 3.10+ with development
 headers. The wheel contains engine source. First use compiles native code
 and downloads Cargo dependencies. Vulkan also needs a loader and a driver.
 
-From the [project root](https://github.com/pdurney93/Gpu-execution/tree/standalone-gpu-platform)
+From the [project root](https://github.com/pdurney93/Gpu-execution/tree/main)
 run the following commands.
 
 ```sh
@@ -51,4 +51,4 @@ results against a reference before deployment. Use `vulkan-software` for Mesa
 CPU emulation. Set `GPU_EXECUTION_CACHE` to a private, writable directory
 to relocate the build cache.
 
-[Compatibility and usage](https://github.com/pdurney93/Gpu-execution/blob/standalone-gpu-platform/platform/REPOSITORIES.md)
+[Compatibility and usage](https://github.com/pdurney93/Gpu-execution/blob/main/platform/REPOSITORIES.md)

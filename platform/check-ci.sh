@@ -6,6 +6,6 @@ cd "$(dirname "$0")/.."
 
 command -v cargo >/dev/null || { echo 'Cargo is required' >&2; exit 1; }
 cargo test --locked --workspace --features warp,views
-bash platform/check-standalone.sh
-bash platform/check-hydrology.sh
+# validate-export runs the complete standalone suite on the exported tree.
+bash platform/check-hydrology.sh --catchment-only
 bash platform/validate-export.sh

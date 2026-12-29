@@ -10,6 +10,8 @@ if [[ ! -f native/rust/dw-cli/Cargo.toml ]]; then
 fi
 command -v cargo >/dev/null || { echo 'Cargo is required' >&2; exit 1; }
 
-cargo test --locked -p dw-coupling -p dw-cli -p dw-core --no-fail-fast
+if [[ ${1:-} != --catchment-only ]]; then
+    cargo test --locked -p dw-coupling -p dw-cli -p dw-core --no-fail-fast
+fi
 cargo run --locked -p dw-cli --features vulkan -- \
     catchment --steps 100 --device vulkan-software --compare-cpu

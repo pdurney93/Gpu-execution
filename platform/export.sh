@@ -19,11 +19,7 @@ git -C "$root" archive "$revision" -- \
     tar -xf -
 printf '%s\n' "$revision" > SOURCE_REVISION
 
-# Keep the workspace metadata and release settings identical. Cargo prunes
-# unused lock entries using the pinned resolution from the source checkout.
-sed -e '/^members = /d' -e 's/^default-members = /members = /' Cargo.toml > Cargo.toml.new
-mv Cargo.toml.new Cargo.toml
-cargo tree --workspace --depth 0 > /dev/null
+python3 platform/standalone.py
 if grep -q '^name = "dw-' Cargo.lock; then
     echo 'Unexpected application dependency in platform lockfile' >&2
     exit 1

@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
+from runpy import run_path
 
 from setuptools import setup
 from setuptools.command.bdist_wheel import bdist_wheel
@@ -16,22 +16,7 @@ from setuptools.command.build_py import build_py
 from setuptools.command.sdist import sdist
 
 
-def standalone(root):
-    manifest = root / "Cargo.toml"
-    text = manifest.read_text(encoding="utf-8")
-    if "default-members =" in text:
-        # Drop the historical solver members. Cargo removes only unreachable
-        # lock entries and reconciles version-qualified dependency names.
-        prefix, members = text.split("default-members =", 1)
-        text = prefix.split("members =", 1)[0] + "members =" + members
-        manifest.unlink()  # The sdist command can use hard links.
-        manifest.write_text(text, encoding="utf-8")
-        lock = root / "Cargo.lock"
-        original = lock.read_bytes()
-        lock.unlink()
-        lock.write_bytes(original)
-        subprocess.run(["cargo", "tree", "-p", "warp-import", "--depth", "0"],
-                       cwd=root, check=True, stdout=subprocess.DEVNULL)
+standalone = run_path("platform/standalone.py")["standalone"]
 
 
 class SourceDistribution(sdist):
@@ -85,7 +70,7 @@ def native_tools(dest, profile):
         shutil.copy(target / profile / source, path)
         with path.open("rb") as stream:
             h = hashlib.sha256()
-            for block in iter(lambda: stream.read(1024 * 1024), b""):
+            while block := stream.read(1024 * 1024):
                 h.update(block)
             hashes[name] = h.hexdigest()
     (dest / "sha256.json").write_text(json.dumps(hashes), encoding="ascii")
@@ -103,16 +88,15 @@ class BuildPython(build_py):
         elif binaries.exists():
             raise RuntimeError("use a clean build directory for a source wheel after a native build")
         self.run_command("egg_info")
-        with TemporaryDirectory() as temp:
-            src = Path(temp)
-            for name in self.get_finalized_command("egg_info").filelist.files:
-                path = Path(name)
-                if path.parts[:2] == ("native", "rust") or name in {"Cargo.toml", "Cargo.lock"}:
-                    dest = src / path
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(path, dest)
-            standalone(src)
-            shutil.copytree(src, Path(self.build_lib) / "gpu_execution/_engine", dirs_exist_ok=True)
+        src = Path(self.build_lib) / "gpu_execution/_engine"
+        for name in self.get_finalized_command("egg_info").filelist.files:
+            path = Path(name)
+            if path.parts[:2] == ("native", "rust") or name in {"Cargo.toml", "Cargo.lock"}:
+                dest = src / path
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, dest)
+        standalone(src)
+
 
 
 setup(cmdclass={"build": Build, "bdist_wheel": Wheel, "build_py": BuildPython, "sdist": SourceDistribution})
