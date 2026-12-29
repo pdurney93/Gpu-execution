@@ -27,6 +27,13 @@ def update_flag(a: wp.array(dtype=wp.float64), flag: wp.array(dtype=wp.int32)):
 
 
 @wp.kernel
+def relax(values: wp.array(dtype=wp.float64), neighbors: wp.array(dtype=wp.int32),
+          ids: wp.array(dtype=wp.int32)):
+    i = ids[wp.tid()]
+    values[i] = values[neighbors[i]] + wp.float64(1.)
+
+
+@wp.kernel
 def guarded_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float64)):
     i = wp.tid()
     x = a[i]
@@ -254,6 +261,35 @@ class Staging(unittest.TestCase):
         with self.assertRaises(ValueError):
             wp.capture_launch(cap.graph)
         np.testing.assert_array_equal(dst.numpy(), np.arange(31) + 5.)
+
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SWEEPS") == "on", "requires alternating sweeps")
+    def test_alternating_colors(self):
+        n = 37
+        red = np.arange(0, 2 * n, 2, dtype=np.int32)
+        even = wp.array(red, device=self.device)
+        odd = wp.array(red + 1, device=self.device)
+        neighbors = wp.array(np.arange(2 * n, dtype=np.int32) ^ 1, device=self.device)
+        state = wp.zeros(2 * n, dtype=wp.float64, device=self.device)
+        with wp.ScopedCapture(device=self.device) as cap:
+            for _ in range(5):
+                for phase in (even, odd):
+                    wp.launch(relax, n, inputs=[state, neighbors, phase], device=self.device)
+        wp.capture_launch(cap.graph)
+        for start in (1., 2.):
+            data = np.arange(2 * n, dtype=np.float64) * start
+            state.assign(data)
+            before = wp.graph_stats()
+            wp.capture_launch(cap.graph)
+            after = wp.graph_stats()
+            self.assertEqual(after["sequence_dispatches"] - before["sequence_dispatches"], 1)
+            data[::2] = data[1::2] + 9.
+            data[1::2] += 10.
+            np.testing.assert_array_equal(state.numpy(), data)
+        red[0] = 2 * n
+        even.assign(red)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(state.numpy(), data)
 
     def test_transpose_revisions(self):
         data = np.arange(55, dtype=np.float64).reshape(5, 11)

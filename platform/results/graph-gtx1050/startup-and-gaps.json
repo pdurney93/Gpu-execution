@@ -1,0 +1,744 @@
+{
+  "confirm9-129-257-L5": {
+    "vulkan-static-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.5848614150017966,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.49138769300770946,
+      "sequences": "on",
+      "sweeps": "off",
+      "translation": {
+        "compile_ns": 430006278,
+        "hits": 131,
+        "lookup_ns": 100476088,
+        "misses": 9
+      }
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.0887973759963643,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3739698859862983,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 275571934,
+        "hits": 131,
+        "lookup_ns": 70657435,
+        "misses": 9
+      }
+    }
+  },
+  "g9-basin": [
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 423,
+          "host_union_ns": 2193200
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 152,
+          "host_union_ns": 155936
+        },
+        "vkCreateComputePipelines": {
+          "count": 33,
+          "host_union_ns": 5229535
+        },
+        "vkCreateShaderModule": {
+          "count": 33,
+          "host_union_ns": 1045858
+        },
+        "vkQueueSubmit": {
+          "count": 137,
+          "host_union_ns": 2028530
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 457,
+          "host_union_ns": 700437186
+        }
+      },
+      "elapsed_ns": 2879688693,
+      "range": "first",
+      "unavailable": "missing VULKAN_WORKLOAD"
+    },
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 40,
+          "host_union_ns": 132727
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 106,
+          "host_union_ns": 55601
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkQueueSubmit": {
+          "count": 14,
+          "host_union_ns": 218078
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 53,
+          "host_union_ns": 330947437
+        }
+      },
+      "elapsed_ns": 533335330,
+      "range": "measure",
+      "unavailable": "missing VULKAN_WORKLOAD"
+    },
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 40,
+          "host_union_ns": 127094
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 106,
+          "host_union_ns": 58209
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkQueueSubmit": {
+          "count": 14,
+          "host_union_ns": 190738
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 17,
+          "host_union_ns": 320619185
+        }
+      },
+      "elapsed_ns": 517294372,
+      "range": "measure",
+      "unavailable": "missing VULKAN_WORKLOAD"
+    }
+  ],
+  "g9-darcy": [
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 3226,
+          "host_union_ns": 7774829
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 385,
+          "host_union_ns": 663461
+        },
+        "vkCreateComputePipelines": {
+          "count": 85,
+          "host_union_ns": 51108161
+        },
+        "vkCreateShaderModule": {
+          "count": 85,
+          "host_union_ns": 2347574
+        },
+        "vkQueueSubmit": {
+          "count": 1097,
+          "host_union_ns": 17066583
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 4660,
+          "host_union_ns": 400966700
+        }
+      },
+      "elapsed_ns": 5486911736,
+      "gaps": {
+        "after_submit_ns": 22961215,
+        "before_submit_ns": 4997849497,
+        "count": 3547,
+        "total_ns": 5031335370
+      },
+      "gpu_union_ns": 450156809,
+      "over_1ms": {
+        "after_submit_ns": 10864073,
+        "before_submit_ns": 4827356683,
+        "count": 109,
+        "total_ns": 4842955006
+      },
+      "range": "first",
+      "tail_ns": 5419557,
+      "wait_overlap_ns": 369397082
+    },
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 1955,
+          "host_union_ns": 3893856
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 277,
+          "host_union_ns": 672421
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkQueueSubmit": {
+          "count": 734,
+          "host_union_ns": 10212124
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 2953,
+          "host_union_ns": 388242473
+        }
+      },
+      "elapsed_ns": 750608919,
+      "gaps": {
+        "after_submit_ns": 15522239,
+        "before_submit_ns": 295254391,
+        "count": 2122,
+        "total_ns": 317212322
+      },
+      "gpu_union_ns": 429704446,
+      "over_1ms": {
+        "after_submit_ns": 7112868,
+        "before_submit_ns": 166365496,
+        "count": 16,
+        "total_ns": 175381853
+      },
+      "range": "measure",
+      "tail_ns": 3692151,
+      "wait_overlap_ns": 361489583
+    },
+    {
+      "api": {
+        "vkBeginCommandBuffer": {
+          "count": 1889,
+          "host_union_ns": 3187033
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 276,
+          "host_union_ns": 563461
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkQueueSubmit": {
+          "count": 722,
+          "host_union_ns": 10099267
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 3355,
+          "host_union_ns": 381653283
+        }
+      },
+      "elapsed_ns": 713026693,
+      "range": "measure",
+      "unavailable": "incomplete Vulkan workload correlations"
+    }
+  ],
+  "sweep9-129-257-L5": {
+    "cuda-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 0.8479496770014521,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.496522368004662,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "vulkan-static-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.4193725709919818,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3597768309991807,
+      "sequences": "on",
+      "sweeps": "off",
+      "translation": {
+        "compile_ns": 410025107,
+        "hits": 131,
+        "lookup_ns": 97234555,
+        "misses": 9
+      }
+    },
+    "vulkan-sweeps-indirect-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "auto",
+      "model_import_s": 1.1333759919943986,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3833334200026002,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 338089276,
+        "hits": 131,
+        "lookup_ns": 93834599,
+        "misses": 9
+      }
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.2498895960015943,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3886146180011565,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 361625372,
+        "hits": 131,
+        "lookup_ns": 97339005,
+        "misses": 9
+      }
+    }
+  },
+  "sweep9-9-17-L5": {
+    "cuda-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 0.977506369992625,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.40468733799934853,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "vulkan-static-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.0392676860064967,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.33359265900799073,
+      "sequences": "on",
+      "sweeps": "off",
+      "translation": {
+        "compile_ns": 276714220,
+        "hits": 131,
+        "lookup_ns": 70291762,
+        "misses": 9
+      }
+    },
+    "vulkan-sweeps-indirect-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "auto",
+      "model_import_s": 1.4842720909946365,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.37840885200421326,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 383917595,
+        "hits": 131,
+        "lookup_ns": 87086951,
+        "misses": 9
+      }
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.0347766620106995,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3517965560022276,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 274286288,
+        "hits": 131,
+        "lookup_ns": 68240232,
+        "misses": 9
+      }
+    }
+  },
+  "tiled9-129-257-L5": {
+    "cuda-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 0.8528906339925015,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.5086512339912588,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "cuda-tiled-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 1.2585395659989445,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.47037802399427164,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.5046988219983177,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.42290909800794907,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 387883319,
+        "hits": 131,
+        "lookup_ns": 96801481,
+        "misses": 9
+      }
+    }
+  },
+  "tiled9-33-65-L5": {
+    "cuda-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 1.0268982369889272,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.4446124520036392,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "cuda-tiled-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 1.1027386850037146,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.35095312900375575,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.13747227199201,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.3773632749944227,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 299516542,
+        "hits": 131,
+        "lookup_ns": 75583236,
+        "misses": 9
+      }
+    }
+  },
+  "tiled9-9-17-L5": {
+    "cuda-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 0.9209401289990637,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.4061415720061632,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "cuda-tiled-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "cuda:0",
+      "graph_supported": true,
+      "indirect": null,
+      "model_import_s": 1.1223487289971672,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.4091389649984194,
+      "sequences": null,
+      "sweeps": null,
+      "translation": null
+    },
+    "vulkan-sweeps-on": {
+      "adapter": {
+        "host": "fa2c8cc4f28176bbeed4b736df569a34c79cd3723e9ec42f9674b4d46ac6b8b8",
+        "pci": [
+          0,
+          1,
+          0
+        ]
+      },
+      "device": "vulkan:0",
+      "graph_supported": true,
+      "indirect": "off",
+      "model_import_s": 1.4990582749887835,
+      "packed_sha256": "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81",
+      "runtime_init_s": 0.4021535009960644,
+      "sequences": "on",
+      "sweeps": "on",
+      "translation": {
+        "compile_ns": 399176529,
+        "hits": 131,
+        "lookup_ns": 98010022,
+        "misses": 9
+      }
+    }
+  }
+}

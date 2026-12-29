@@ -77,6 +77,10 @@ def worker(args, root):
     start = perf_counter()
     from working_tests.validate_npf662_confined import make_gpu_model
     options = darcy_options(args.levels, graph)
+    tiled = mode.startswith("cuda-tiled-")
+    if tiled:
+        from DARCY_WARP_PACKAGE.solvers.npf662_newton import NPF662NewtonControls
+        options["npf_newton_controls"] = NPF662NewtonControls(tiled_reductions=True)
     if args.restart:
         options["krylov_restart"] = args.restart
     case = darcy_case(args.grid)
@@ -96,6 +100,8 @@ def worker(args, root):
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
+         translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
+         sweeps=os.environ.get("GPU_EXECUTION_SWEEPS") if not native else None,
          packed_sha256=sha256((package / "solvers/npf662_packed.py").read_bytes()).hexdigest(),
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
          indirect=os.environ.get("GPU_EXECUTION_INDIRECT", "auto") if not native else None,
@@ -143,6 +149,8 @@ def worker(args, root):
             wall = perf_counter() - start
             final = stats()
             check_darcy(info, args.levels, graph)
+            if bool(info["tiled_reductions"]) != tiled:
+                raise ValueError("unexpected metric reduction path")
             counters = changes(pre, post)
             if graph and counters["replays"] < info["fgmres_graph_solves"]:
                 raise ValueError("restart graph was requested but not replayed")
@@ -166,7 +174,7 @@ def worker(args, root):
                  hierarchy={k: mg[k] for k in ("controls", "smoother", "cycle_kind", "precision",
                             "unknowns", "actual_levels", "storage_order", "hierarchy_reused",
                             "graph_capture_failed", "applications", "cycles", "allocated_device_bytes")},
-                 workspace_reused=info["workspace_reused"], preconditioner=info["preconditioner"],
+                 tiled=bool(info["tiled_reductions"]), workspace_reused=info["workspace_reused"], preconditioner=info["preconditioner"],
                  graphs=info["fgmres_graph_solves"], readbacks=info["krylov_scalar_readbacks"],
                  accepted=bool(info["independent_acceptance"]["independent_accepted"]),
                  max_error=float(np.max(np.abs(values - reference))))
@@ -194,10 +202,16 @@ def compare(args):
                 env.pop("PYTHONPATH", None)
             else:
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
-                if mode == "vulkan-seq-on":
+                if mode in ("vulkan-sweeps-on", "vulkan-sweeps-indirect-on"):
+                    env["GPU_EXECUTION_SEQUENCES"] = "on"
+                    env["GPU_EXECUTION_INDIRECT"] = "off" if mode == "vulkan-sweeps-on" else "auto"
+                    env["GPU_EXECUTION_SWEEPS"] = "on"
+                elif mode == "vulkan-seq-on":
+                    env["GPU_EXECUTION_SWEEPS"] = "off"
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
                     env["GPU_EXECUTION_INDIRECT"] = "auto"
                 elif mode == "vulkan-static-on":
+                    env["GPU_EXECUTION_SWEEPS"] = "off"
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
                     env["GPU_EXECUTION_INDIRECT"] = "off"
                 elif mode in ("vulkan-plain-on", "vulkan-physical-on", "vulkan-transpose-on"):
@@ -276,6 +290,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     modes = ["cuda-on", "cuda-off", "vulkan-on", "vulkan-off"]
     extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-static-on", "vulkan-base-on"]
+    extras.extend(["cuda-tiled-on", "cuda-tiled-off"])
+    extras.extend(["vulkan-sweeps-on", "vulkan-sweeps-indirect-on"])
     extras.extend(["vulkan-physical-on", "vulkan-transpose-on"])
     parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")
     parser.add_argument("--modes", nargs="+", choices=modes + extras, default=modes)

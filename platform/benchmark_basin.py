@@ -250,6 +250,7 @@ def main():
         with args.save_depth.open("xb") as stream:
             np.save(stream, final, allow_pickle=False)
     report = dict(shape=args.shape, roughness=args.roughness, steps=args.steps, device=args.device, adapter=adapter, samples=samples, reference=args.reference,
+                  translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
                   runtime_init_s=runtime_s, model_import_s=import_s, construction_s=construction_s,
                   sequences=os.getenv("GPU_EXECUTION_SEQUENCES") if native else None,
                   indirect=os.getenv("GPU_EXECUTION_INDIRECT") if native else None,

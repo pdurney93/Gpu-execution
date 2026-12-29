@@ -6,7 +6,33 @@ use gpu_execution::checked::Binding;
 use std::sync::Arc;
 use warp_import::derivative;
 
+#[cfg(feature = "portable")]
+#[derive(Default)]
+struct Translation {
+    lookup_ns: u64,
+    compile_ns: u64,
+    hits: u64,
+    misses: u64,
+}
+#[cfg(feature = "portable")]
+thread_local! {
+    static TRANSLATION: RefCell<Translation> = RefCell::default();
+}
+
+#[cfg(feature = "portable")]
+#[pyfunction]
+fn translation_stats() -> HashMap<&'static str, u64> {
+    TRANSLATION.with_borrow(|t| HashMap::from([
+        ("lookup_ns", t.lookup_ns),
+        ("compile_ns", t.compile_ns),
+        ("hits", t.hits),
+        ("misses", t.misses),
+    ]))
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(feature = "portable")]
+    m.add_function(wrap_pyfunction!(translation_stats, m)?)?;
     let declarations = PyModule::from_code(
         m.py(),
         pyo3::ffi::c_str!(include_str!("declarations.py")),
@@ -132,6 +158,7 @@ impl Declaration {
                 return Err("kernel not selected for this run".into());
             }
         }
+        let lookup = std::time::Instant::now();
         let code = function.getattr("__code__").map_err(py_error)?;
         let path: std::path::PathBuf = code
             .getattr("co_filename")
@@ -171,8 +198,19 @@ impl Declaration {
             .get_or_init(Default::default)
             .lock()
             .map_err(|_| "portable module cache unavailable")?;
-        if !last.as_ref().is_some_and(|m| m.current(&input)) {
-            *last = Some(Module::compile(input)?);
+        let hit = last.as_ref().is_some_and(|m| m.current(&input));
+        TRANSLATION.with_borrow_mut(|t| {
+            t.lookup_ns += lookup.elapsed().as_nanos() as u64;
+            t.hits += u64::from(hit);
+        });
+        if !hit {
+            let start = std::time::Instant::now();
+            let compiled = Module::compile(input);
+            TRANSLATION.with_borrow_mut(|t| {
+                t.compile_ns += start.elapsed().as_nanos() as u64;
+                t.misses += 1;
+            });
+            *last = Some(compiled?);
         }
         let module = last.as_ref().ok_or("missing portable module")?;
         let id = linked_entry(&module.linked, function, key, choices)?;

@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+mod sweeps;
+
 enum Operation {
     Sum(u32),
     Copy {
@@ -353,7 +355,12 @@ impl Dispatch {
         }
     }
 
-    fn encode(&self, client: &Client, counts: &mut std::vec::IntoIter<CubeCount>) {
+    fn encode(
+        &self,
+        client: &Client,
+        counts: &mut std::vec::IntoIter<CubeCount>,
+        run: &[Candidate],
+    ) {
         let count = counts.next().expect("one dispatch per operation");
         let dim = CubeDim::new_1d(crate::LANES);
         let (plan, ports, params, scatter, counter) = match &self.operation {
@@ -421,6 +428,28 @@ impl Dispatch {
         }
         for x in &self.flags {
             flags.push(x.arg());
+        }
+        if run.len() > 1 {
+            let mut second = SequenceArg::new();
+            for (x, _) in &run[1].0.indices {
+                second.push(x.arg());
+            }
+            sweeps::alternate::launch(
+                client,
+                count,
+                dim,
+                params.arg(),
+                input,
+                indices,
+                second,
+                output,
+                flags,
+                self.n as u32,
+                (run.len() / 2) as u32,
+                ports.clone(),
+                plan.clone(),
+            );
+            return;
         }
         if let Some(chunk) = plan.chunk.as_ref().filter(|c| c.use_workgroup(self.n)) {
             let prefix = Section {
@@ -503,6 +532,7 @@ impl<T: crate::Element> Buffer<T> {
 pub struct Sequence {
     graph: Graph,
     sizes: Vec<usize>,
+    spans: Vec<usize>,
     gated: Option<(Graph, crate::IndirectPlan)>,
     uses: HashMap<usize, Use>,
     // Keep the underlying handles (including immutable uniforms) alive,
@@ -595,20 +625,35 @@ impl Sequence {
             }
         }
         let mut sizes = Vec::with_capacity(commands.len());
-        for command in &commands {
-            command.0.sizes(&mut sizes);
+        let mut spans = Vec::new();
+        let combine = std::env::var("GPU_EXECUTION_SWEEPS").as_deref() == Ok("on");
+        let limit = device
+            .accelerator()
+            .ok_or("missing Vulkan session")?
+            .storage_bindings;
+        let mut pos = 0;
+        while pos < commands.len() {
+            let span = if combine {
+                sweeps::span(&commands[pos..], limit)
+            } else {
+                1
+            };
+            commands[pos].0.sizes(&mut sizes);
+            spans.push(span);
+            pos += span;
         }
         let counts = sizes
             .iter()
             .copied()
             .map(crate::accelerator::count)
             .collect();
-        let Some(graph) = Self::capture(&commands, counts)? else {
+        let Some(graph) = Self::capture(&commands, &spans, counts)? else {
             return Ok(None);
         };
         Ok(Some(Self {
             graph,
             sizes,
+            spans,
             gated: None,
             uses,
             commands,
@@ -616,7 +661,11 @@ impl Sequence {
         }))
     }
 
-    fn capture(commands: &[Candidate], counts: Vec<CubeCount>) -> Result<Option<Graph>> {
+    fn capture(
+        commands: &[Candidate],
+        spans: &[usize],
+        counts: Vec<CubeCount>,
+    ) -> Result<Option<Graph>> {
         let device = &commands[0].0.device;
         let _record = crate::memory::time_host(&device.0.metrics.graph_record_ns);
         let client = &device
@@ -633,8 +682,12 @@ impl Sequence {
             .start_capture()
             .map_err(|e| format!("opening graph failed: {e:?}"))?;
         let mut counts = counts.into_iter();
-        for Candidate(c) in commands {
-            c.encode(client, &mut counts);
+        let mut pos = 0;
+        for &span in spans {
+            commands[pos]
+                .0
+                .encode(client, &mut counts, &commands[pos..pos + span]);
+            pos += span;
         }
         let graph = client
             .stop_capture()
@@ -760,7 +813,7 @@ impl Sequence {
                 for &size in &self.sizes {
                     counts.push(grids.count(size)?);
                 }
-                let Some(graph) = Self::capture(&self.commands, counts)? else {
+                let Some(graph) = Self::capture(&self.commands, &self.spans, counts)? else {
                     return Ok(false);
                 };
                 self.gated = Some((graph, grids));

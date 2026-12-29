@@ -372,3 +372,42 @@ worker per trace and set `NSYS_NVTX_PROFILER_REGISTER_ONLY=0`.
 The report separates API intervals, GPU union, wait overlap and the
 part of each idle interval before the next submission. Incomplete
 queue correlations produce a diagnostic instead of a timing estimate.
+
+### Repeated workgroups and CUDA metric controls
+
+`GPU_EXECUTION_SEQUENCES=on GPU_EXECUTION_SWEEPS=on` allows one workgroup
+to execute up to eight repeated pairs of certified map operations. The
+program, parameters, sizes, inputs and destinations must match. Only
+the two sets of read-only index tables may alternate. Every original
+allocation and version guard still runs. A uniform storage barrier
+separates every colour, including inactive lanes. The hardware regression
+changes the input twice and then injects an invalid index.
+
+[Alternating sweep trials](../../platform/results/graph-gtx1050/sweeps.csv)
+reduced 9,160 dispatches to 8,081 on the large static recording. The
+initial 734.43 to 681.62 ms screen did not hold up at that magnitude.
+In four more balanced rounds the medians were 730.68 and 723.01 ms,
+with two wins each. Keep this option experimental. Use
+`--modes vulkan-static-on vulkan-sweeps-on` for the within-Vulkan
+comparison. The small two-round screen went from 83.09 to 76.32 ms.
+
+The same CSV includes a separate screen of graph-enabled CUDA with
+and without the model's optional tiled metrics. Every worker verifies
+the model's reported selection. The default remained the faster
+median for these cases and keeps the original physical-metric path.
+
+| Cells | Default CUDA ms | Tiled CUDA ms | Static VK with sweeps ms |
+|---|---:|---:|---:|
+| 459 | 23.51 | 23.54 | 50.83 |
+| 6,435 | 39.04 | 40.67 | 86.09 |
+| 99,459 | 444.34 | 463.47 | 722.03 |
+
+[Startup and Nsight records](../../platform/results/graph-gtx1050/startup-and-gaps.json)
+include module translation counters, separate from model import time
+which includes them. The first complete warm large Darcy trace took
+750.61 ms with 429.70 ms GPU coverage and 295.25 ms before submissions.
+Sixteen gaps above 1 ms included 166.37 ms before submissions. Of
+388.24 ms in semaphore waits, 361.49 ms overlapped GPU work. The trace
+recorded 734 submissions and 1,955 command buffers. The other warm
+interval lacked complete correlations. The 5M basin trace contained
+host APIs only. No GPU times have been inferred for those intervals.
