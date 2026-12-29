@@ -25,6 +25,10 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
         }
         ("field", step) => plan.field(step.parse()?)?,
         ("gradient", "") => plan.log_gradient()?,
+        #[cfg(feature = "hydrology")]
+        ("low", "") => plan.low_field()?,
+        #[cfg(feature = "hydrology")]
+        ("channels", step) => plan.channel_state(step.parse()?)?.into_flattened(),
         ("pair", step) => {
             let (mut tangent, source) = plan.endpoint_derivatives(step.parse()?)?;
             tangent.extend(source);

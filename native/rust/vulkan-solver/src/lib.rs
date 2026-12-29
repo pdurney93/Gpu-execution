@@ -6,8 +6,12 @@ mod calibration;
 pub use calibration::{Calibration, Observation};
 mod context;
 mod diffusion;
-pub use diffusion::{Exchange, Grid, Mobility, Period};
+pub use diffusion::{Analysis, Exchange, Grid, Mobility, Period};
 mod engine;
+#[cfg(feature = "hydrology")]
+mod hydrology;
+#[cfg(feature = "hydrology")]
+pub use hydrology::{DrainControls, Reach};
 mod model;
 mod rebind;
 mod schedule;
@@ -757,7 +761,11 @@ impl Plan {
             Some(data) => data.history,
             None => m.levels[0][18] as usize,
         };
-        let packed = unsafe { self.engine.read(start + step * m.rows, m.rows)? };
+        self.read_ordered(start + step * m.rows)
+    }
+    fn read_ordered(&self, start: usize) -> Result<Vec<f64>> {
+        let m = &self.model;
+        let packed = unsafe { self.engine.read(start, m.rows)? };
         let mut result = Vec::with_capacity(m.rows);
         for &row in &m.indices[..m.rows] {
             result.push(packed[row as usize]);

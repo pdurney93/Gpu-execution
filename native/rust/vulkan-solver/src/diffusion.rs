@@ -4,6 +4,18 @@
 //! the same connectivity, dimension, tangent and bounds checks before upload.
 use crate::{Plan, Result};
 
+/// Typed extensions are mutually exclusive. A routed experiment supplies
+/// a slice of ordered reaches per period. The drain plane has one steady step.
+#[derive(Clone, Copy)]
+pub enum Analysis<'a> {
+    Forward,
+    Calibration(&'a crate::Calibration<'a>),
+    #[cfg(feature = "hydrology")]
+    Routed(&'a [&'a [crate::Reach]]),
+    #[cfg(feature = "hydrology")]
+    Drain(crate::DrainControls),
+}
+
 /// Arrays cover the complete x-fastest lattice, including inactive sites.
 pub struct Grid<'a> {
     pub shape: [usize; 3],
@@ -86,13 +98,26 @@ impl Grid<'_> {
     /// Encode the transport format. Full physical validation happens at
     /// plan creation, so serialized inputs are checked identically on reload.
     pub fn encode(&self, periods: &[Period<'_>]) -> Result<Vec<u8>> {
-        self.encode_series(periods, None)
+        self.encode_with(periods, Analysis::Forward)
     }
-    pub(crate) fn encode_series(
+    pub fn plan_with(
         &self,
         periods: &[Period<'_>],
-        calibration: Option<&crate::Calibration<'_>>,
-    ) -> Result<Vec<u8>> {
+        analysis: Analysis<'_>,
+        restart: usize,
+        lines: bool,
+        pci: &str,
+    ) -> Result<Plan> {
+        Plan::from_bytes(
+            &self.encode_with(periods, analysis)?,
+            restart,
+            lines,
+            "auto",
+            pci,
+        )
+    }
+
+    pub fn encode_with(&self, periods: &[Period<'_>], analysis: Analysis<'_>) -> Result<Vec<u8>> {
         let [nx, ny, nz] = self.shape;
         let n = nx.saturating_mul(ny).saturating_mul(nz);
         if !(1..=16_000_000).contains(&n)
@@ -112,7 +137,26 @@ impl Grid<'_> {
                 _ => return Err("invalid cell state".into()),
             }
         }
-        if free == 0 || fixed == 0 {
+        let anchored = match analysis {
+            Analysis::Forward | Analysis::Calibration(_) => true,
+            #[cfg(feature = "hydrology")]
+            Analysis::Routed(series) => {
+                if self.mobility.is_none() || series.len() != periods.len() || series[0].is_empty()
+                {
+                    return Err("expected mobility and one nonempty reach series per period".into());
+                }
+                false
+            }
+            #[cfg(feature = "hydrology")]
+            Analysis::Drain(_) => {
+                if self.mobility.is_none() || nz != 1 || periods.len() != 1 || periods[0].transient
+                {
+                    return Err("expected a steady drain plane with mobility".into());
+                }
+                false
+            }
+        };
+        if free == 0 || (anchored && fixed == 0) {
             return Err("expected unknown and prescribed sites".into());
         }
         let mut bytes = if self.mobility.is_some() {
@@ -157,7 +201,7 @@ impl Grid<'_> {
         for f in self.faces {
             plane(&mut bytes, f, n)?;
         }
-        if let Some(request) = calibration {
+        if let Analysis::Calibration(request) = analysis {
             if request.observations.len() != periods.len() {
                 return Err("expected one observation per period".into());
             }
@@ -180,6 +224,11 @@ impl Grid<'_> {
             }
         }
         bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
+        #[cfg(feature = "hydrology")]
+        if let Analysis::Routed(series) = analysis {
+            bytes[7] = b'7';
+            bytes.extend(u32::try_from(series[0].len())?.to_le_bytes());
+        }
         if let Some(m) = &self.mobility {
             if m.bottom.len() != free + fixed || m.signed_thickness.len() != free + fixed {
                 return Err("wrong mobility length".into());
@@ -187,7 +236,20 @@ impl Grid<'_> {
             plane(&mut bytes, m.bottom, free + fixed)?;
             plane(&mut bytes, m.signed_thickness, free + fixed)?;
         }
-        for p in periods {
+        #[cfg(feature = "hydrology")]
+        if let Analysis::Drain(controls) = analysis {
+            bytes[7] = b'6';
+            plane(
+                &mut bytes,
+                &[
+                    controls.initial_shift,
+                    controls.median_principal,
+                    controls.max_displacement,
+                ],
+                3,
+            )?;
+        }
+        for (_step, p) in periods.iter().enumerate() {
             if p.prescribed.len() != fixed {
                 return Err("wrong prescribed length".into());
             }
@@ -236,6 +298,15 @@ impl Grid<'_> {
                 return Err("yield requires mobility".into());
             }
             plane(&mut bytes, p.prescribed, fixed)?;
+            #[cfg(feature = "hydrology")]
+            if let Analysis::Routed(series) = analysis {
+                if series[_step].len() != series[0].len() {
+                    return Err("reach count changed".into());
+                }
+                for reach in series[_step] {
+                    plane(&mut bytes, &reach.record(free)?, crate::streams::WIDTH)?;
+                }
+            }
         }
         Ok(bytes)
     }

@@ -41,7 +41,7 @@ impl Grid<'_> {
         periods: &[Period<'_>],
         experiment: &Calibration<'_>,
     ) -> Result<Vec<u8>> {
-        self.encode_series(periods, Some(experiment))
+        self.encode_with(periods, crate::Analysis::Calibration(experiment))
     }
 }
 

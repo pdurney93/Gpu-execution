@@ -71,8 +71,8 @@ calling application's responsibility.
 Each free connected component must touch a prescribed value through
 positive faces on the ordinary path. The optional hydrology feature adds
 upstream saturation, integrated storage and yield, the directed plane
-extension and routed chain exchanges. The latter two use the extended
-file interface and have separate grounding checks. It does not implement
+extension and routed chain exchanges. The latter two have separate
+grounding checks and are accessible with Grid::plan_with. It does not implement
 a general package translator. It cannot guarantee convergence on arbitrary
 nonlinear inputs or provide the production sparse recovery stack.
 
@@ -159,3 +159,26 @@ Run the end-to-end check from this directory with
 ```sh
 FINITE_VOLUME_BIN="$PWD/target/release/finite-volume" python ../../../platform/test_finite_volume.py
 ```
+
+
+## Channels and drain planes
+
+With the hydrology feature, Analysis::Routed accepts a slice of reach
+arrays, one per period, alongside Grid::mobility. A reach owns a unique
+free row. The chain starts at a root and follows consecutive reaches.
+Use the bed conductance and the full Manning discharge coefficient.
+Changing the number of reaches or moving a reach to a new row requires
+a new plan. The solver checks permanent restraint independently of
+storage and stream exchange even if all variable horizontal faces dry.
+Channel storage, branching networks and stream adjoints are outside
+this path. Plan::channel_state retrieves per-reach values for one step.
+Session.channel_state returns the same data as a flat reach-major array.
+
+Analysis::Drain accepts the initial shift, typical saturated principal
+and displacement cap derived from the grid, material and layer geometry.
+This is the existing one-layer steady continuation method for initially
+wet sites at drain switches. A shift cannot qualify an ungrounded
+solution. Use DW_VK_HEAD_PAIR=1 before plan creation for compensated
+iterates. Retrieve the correction with Plan::low_field or Session.low_field
+and keep both terms for switch classification. The typed examples in
+tests/api.rs exercise both extensions without a prepared model file.

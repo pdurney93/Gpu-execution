@@ -250,3 +250,108 @@ fn rebind_rebuilds_factors_and_rejects_layout_changes() {
     assert!((after[0] - 7.).abs() < 1e-11 && (after[1] - 8.).abs() < 1e-11);
     assert_eq!(plan.allocated_bytes(), bytes);
 }
+
+#[cfg(feature = "hydrology")]
+#[test]
+#[ignore = "Vulkan FP64"]
+fn typed_chain_and_steady_plane() {
+    use gpu_execution_fvm::{Analysis, DrainControls, Mobility, Reach};
+    let grid = Grid {
+        shape: [2, 1, 2],
+        state: &[1; 4],
+        initial: &[2.1; 4],
+        faces: [&[1., 0., 1., 0.], &[0.; 4], &[1., 1., 0., 0.]],
+        mobility: Some(Mobility {
+            bottom: &[0., 0., -10., -10.],
+            signed_thickness: &[10., 10., -10., -10.],
+        }),
+    };
+    let root = Reach {
+        row: 0,
+        root: true,
+        top: 1.,
+        thickness: 1.,
+        bed_conductance: 1.,
+        manning_factor: 1.,
+        inflow: 1.,
+        lateral: 0.,
+        tolerance: 1e-7,
+        max_iterations: 100,
+    };
+    let reaches = [
+        root,
+        Reach {
+            row: 1,
+            root: false,
+            inflow: 0.,
+            ..root
+        },
+    ];
+    let timeline = [
+        Period {
+            transfer: &[0., 0., 1., 1.],
+            ambient: &[2.; 4],
+            ..Default::default()
+        },
+        Period {
+            transient: true,
+            transfer: &[0., 0., 1., 1.],
+            ambient: &[2.; 4],
+            storage: &[0., 0., 1., 1.],
+            ..Default::default()
+        },
+    ];
+    let mut plan = grid
+        .plan_with(
+            &timeline,
+            Analysis::Routed(&[&reaches, &reaches]),
+            8,
+            true,
+            &pci(),
+        )
+        .unwrap();
+    assert!(plan.channel_state(0).is_err());
+    plan.run().unwrap();
+    for step in 0..2 {
+        let records = plan.channel_state(step).unwrap();
+        assert_eq!(records.len(), 2);
+        for record in records {
+            for (value, expected) in record.into_iter().zip([1., 1., 0., 1., 10. / 13.]) {
+                assert!((value - expected).abs() < 1e-4);
+            }
+        }
+    }
+    assert!(plan.channel_state(2).is_err());
+    let plane = Grid {
+        shape: [2, 1, 1],
+        state: &[1, 1],
+        initial: &[10.; 2],
+        faces: [&[1., 0.], &[0.; 2], &[0.; 2]],
+        mobility: Some(Mobility {
+            bottom: &[0.; 2],
+            signed_thickness: &[10.; 2],
+        }),
+    };
+    let load = Period {
+        source: &[0.75, 0.],
+        transfer: &[0., 1.],
+        ambient: &[10.; 2],
+        exchanges: &[Exchange::Threshold {
+            row: 0,
+            c: 1.,
+            level: 10.,
+        }],
+        ..Default::default()
+    };
+    let controls = DrainControls {
+        initial_shift: 0.08,
+        median_principal: 1.,
+        max_displacement: 50.,
+    };
+    let mut steady = plane
+        .plan_with(&[load], Analysis::Drain(controls), 4, false, &pci())
+        .unwrap();
+    steady.run().unwrap();
+    let field = steady.field(0).unwrap();
+    assert!((field[0] - 10.5).abs() < 1e-10 && (field[1] - 10.25).abs() < 1e-10);
+}

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Optional constitutive laws and numerical outputs. A chain is a contiguous
+//! sequence of reaches starting with a root. The upstream boundary and the
+//! channel itself may change each period, but a reach stays on one free site.
+use crate::{Plan, Result};
+
+#[derive(Clone, Copy)]
+pub struct Reach {
+    pub row: usize,
+    pub root: bool,
+    pub top: f64,
+    pub thickness: f64,
+    pub bed_conductance: f64,
+    /// Discharge divided by depth to the power 5/3 for the wet channel.
+    pub manning_factor: f64,
+    pub inflow: f64,
+    pub lateral: f64,
+    pub tolerance: f64,
+    pub max_iterations: u32,
+}
+
+impl Reach {
+    pub(crate) fn record(&self, rows: usize) -> Result<[f64; 10]> {
+        if self.row >= rows {
+            return Err("invalid reach row".into());
+        }
+        Ok([
+            self.row as f64,
+            u8::from(self.root) as f64,
+            self.top,
+            self.thickness,
+            self.bed_conductance,
+            self.manning_factor,
+            self.inflow,
+            self.lateral,
+            self.tolerance,
+            self.max_iterations as f64,
+        ])
+    }
+}
+
+/// Positive correction scales for an initially wet, steady, single layer
+/// drain problem. These enter the correction only. All physical decisions
+/// use the unshifted residual and a separate component restraint check.
+#[derive(Clone, Copy)]
+pub struct DrainControls {
+    pub initial_shift: f64,
+    pub median_principal: f64,
+    pub max_displacement: f64,
+}
+
+impl Plan {
+    /// Return upstream flow, depth, exchange into the stream, outflow
+    /// and the local derivative for each reach in input order.
+    pub fn channel_state(&mut self, step: usize) -> Result<Vec<[f64; 5]>> {
+        let Some(s) = &self.model.schedule else {
+            return Err("missing channel schedule".into());
+        };
+        if !self.ready || s.reaches == 0 || step >= self.steps() {
+            return Err("no completed channel state for this endpoint".into());
+        }
+        let width = s.reaches * crate::streams::OUTPUTS;
+        // SAFETY: schedule validation reserves this width at every step.
+        let data = unsafe { self.engine.read(s.exchanges + step * width, width)? };
+        Ok(data.as_chunks::<5>().0.to_vec())
+    }
+
+    /// Return the low part of a compensated plane, in free-row order.
+    /// Preserve this field separately when testing a boundary switch.
+    pub fn low_field(&mut self) -> Result<Vec<f64>> {
+        if !self.ready || !self.engine.head_pair {
+            return Err("no completed compensated field".into());
+        }
+        self.read_ordered(self.model.levels[0][19] as usize)
+    }
+}

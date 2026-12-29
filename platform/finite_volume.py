@@ -50,15 +50,26 @@ class Session:
         self._child.stdin.flush()
         return self._receive()
 
-    def _field(self, command, planes=1):
+    def _values(self, command, length):
         data = self._call(command)
-        if len(data) != self.settings['levels'][0]*8*planes:
+        if len(data) != length*8:
             raise RuntimeError('wrong field length')
         values = array('d')
         values.frombytes(data)
         if sys.byteorder != 'little':
             values.byteswap()
         return values
+
+    def _field(self, command, planes=1):
+        return self._values(command, self.settings['levels'][0]*planes)
+
+    def low_field(self):
+        """Low-order terms for a compensated solve, in the same order as field."""
+        return self._field('low')
+
+    def channel_state(self, step):
+        """Reach-major upstream flow, depth, exchange, outflow and derivative."""
+        return self._values(f'channels {int(step)}', self.settings['reaches']*5)
 
     def run(self):
         """Restore initial values and return forward and derivative reports."""
