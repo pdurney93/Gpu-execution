@@ -71,6 +71,7 @@ def worker(args):
 
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
+         indirect=os.environ.get("GPU_EXECUTION_INDIRECT", "auto") if not native else None,
          device=device, graph_supported=bool(wp.is_conditional_graph_supported()))
     persistent = None
     with ExitStack() as stack:
@@ -165,6 +166,10 @@ def compare(args):
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
                 if mode == "vulkan-seq-on":
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
+                    env["GPU_EXECUTION_INDIRECT"] = "auto"
+                elif mode == "vulkan-static-on":
+                    env["GPU_EXECUTION_SEQUENCES"] = "on"
+                    env["GPU_EXECUTION_INDIRECT"] = "off"
                 elif mode == "vulkan-plain-on":
                     env["GPU_EXECUTION_SEQUENCES"] = "off"
                 elif mode == "vulkan-base-on":
@@ -239,7 +244,7 @@ def main():
     parser.add_argument("--heads", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     modes = ["cuda-on", "cuda-off", "vulkan-on", "vulkan-off"]
-    extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-base-on"]
+    extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-static-on", "vulkan-base-on"]
     parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")
     parser.add_argument("--modes", nargs="+", choices=modes + extras, default=modes)
     parser.add_argument("--worker", choices=modes + extras, help=argparse.SUPPRESS)

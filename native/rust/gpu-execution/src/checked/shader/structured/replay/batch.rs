@@ -13,24 +13,128 @@ use std::rc::Rc;
 
 enum Operation {
     Sum(u32),
+    Copy {
+        from: u32,
+        to: u32,
+    },
+    Fill(f64),
     Direct {
         plan: Structured,
         ports: Vec<Port>,
         params: RawBuffer<f64>,
+        scatter: Option<Box<Scatter>>,
+        counter: Option<(usize, RawBuffer<i64>)>,
     },
 }
+struct Scatter {
+    groups: Arc<crate::GroupedRows>,
+    values: Buffer<f64>,
+}
+
+#[cube(launch)]
+fn transfer(input: &[f64], output: &mut [f64], from: u32, to: u32, length: u32) {
+    let i = ABSOLUTE_POS;
+    if i < length as usize {
+        output[to as usize + i] = input[from as usize + i];
+    }
+}
+
+#[cube(launch)]
+fn fill(output: &mut [f64], value: f64) {
+    let i = ABSOLUTE_POS;
+    if i < output.len() {
+        output[i] = value;
+    }
+}
+
 struct Dispatch {
     device: Device,
     operation: Operation,
     n: usize,
     flags: Vec<RawBuffer<i32>>,
     input: Vec<RawBuffer<f64>>,
-    indices: Vec<(RawBuffer<i32>, Arc<()>)>,
+    indices: Vec<(RawBuffer<i32>, Version)>,
     output: Vec<RawBuffer<f64>>,
 }
 
 /// A single direct execution, opaque to the graph front end.
 pub struct Candidate(Box<Dispatch>);
+
+impl Candidate {
+    /// Only same-session, disjoint, checked device ranges qualify.
+    pub fn copy(
+        src: &Buffer<f64>,
+        dst: &Buffer<f64>,
+        from: usize,
+        to: usize,
+        n: usize,
+    ) -> Option<Self> {
+        if n == 0
+            || from.checked_add(n)? > src.len()
+            || to.checked_add(n)? > dst.len()
+            || !src.device().same_session(dst.device())
+            || src.allocation_id() == dst.allocation_id()
+        {
+            return None;
+        }
+        let op = Operation::Copy {
+            from: from.try_into().ok()?,
+            to: to.try_into().ok()?,
+        };
+        Self::memory(dst, vec![raw(src)?.retain()], op, n)
+    }
+
+    pub fn fill(dst: &Buffer<f64>, value: f64) -> Option<Self> {
+        if dst.is_empty() {
+            return None;
+        }
+        Self::memory(dst, vec![], Operation::Fill(value), dst.len())
+    }
+
+    fn memory(
+        dst: &Buffer<f64>,
+        input: Vec<RawBuffer<f64>>,
+        operation: Operation,
+        n: usize,
+    ) -> Option<Self> {
+        let device = dst.device();
+        if device.1.is_some()
+            || !matches!(
+                device.target(),
+                Target::Vulkan | Target::VulkanIndex(_) | Target::VulkanSoftware | Target::Arc
+            )
+        {
+            return None;
+        }
+        Some(Self(Box::new(Dispatch {
+            device: device.clone(),
+            operation,
+            n,
+            input,
+            output: vec![raw(dst)?.retain()],
+            indices: vec![],
+            flags: vec![],
+        })))
+    }
+
+    /// A complete overwrite as the first use needs no incoming window.
+    pub fn initializes(&self, key: usize) -> Option<bool> {
+        if self.0.input.iter().any(|x| id(x) == key) {
+            return Some(false);
+        }
+        let output = self.0.output.iter().find(|x| id(x) == key)?;
+        Some(
+            matches!(
+                self.0.operation,
+                Operation::Fill(_) | Operation::Copy { to: 0, .. }
+            ) && self.0.n == output.len(),
+        )
+    }
+
+    pub fn writes(&self, key: usize) -> bool {
+        self.0.output.iter().any(|x| id(x) == key)
+    }
+}
 thread_local! {
     static OBSERVE: RefCell<Option<Vec<Candidate>>> = const { RefCell::new(None) };
 }
@@ -124,8 +228,9 @@ pub(super) fn observe(
     plan: &Structured,
     bindings: &[Binding<'_>],
     params: &Buffer<f64>,
+    groups: Option<&Arc<crate::GroupedRows>>,
 ) {
-    if !OBSERVE.with_borrow(Option::is_some) || plan.scatter.is_some() || device.1.is_some() {
+    if !OBSERVE.with_borrow(Option::is_some) || device.1.is_some() {
         return;
     }
     if !matches!(
@@ -138,6 +243,7 @@ pub(super) fn observe(
     let mut indices = Vec::new();
     let mut output = Vec::new();
     let mut flags = Vec::new();
+    let mut counter = None;
     for (port, binding) in key.ports.iter().zip(bindings) {
         match (port, binding) {
             (Port::Scalar { .. }, _) | (_, Binding::Alias(..)) => {}
@@ -151,7 +257,7 @@ pub(super) fn observe(
                 let Some(buffer) = x.device_indices().and_then(raw) else {
                     return;
                 };
-                indices.push((buffer.retain(), key.indices[i].0.clone()));
+                indices.push((buffer.retain(), key.indices[i].clone()));
             }
             (Port::Flag(_), Binding::Update(x, ..)) => {
                 let Some(buffer) = x.device_indices().and_then(raw) else {
@@ -171,16 +277,42 @@ pub(super) fn observe(
                 };
                 output.push(buffer.retain());
             }
+            (&Port::Word(position), Binding::Update(x, ..)) => {
+                let Some(word) = x.signed_counter().and_then(raw) else {
+                    return;
+                };
+                if counter.replace((position, word.retain())).is_some() || groups.is_some() {
+                    return;
+                }
+            }
             _ => return,
         }
     }
     let Some(values) = raw(params) else { return };
+    let scatter = if let Some(groups) = groups {
+        if plan.tile.is_some() || plan.chunk.is_some() || output.len() != 1 {
+            return;
+        }
+        // Do not retain a pooled scratch handle after the caller returns
+        // it to the free list. The graph owns this lease until eviction.
+        let Ok(values) = device.scratch_empty::<f64>(key.n) else {
+            return;
+        };
+        Some(Box::new(Scatter {
+            groups: groups.clone(),
+            values,
+        }))
+    } else {
+        None
+    };
     let command = Dispatch {
         device: device.clone(),
         operation: Operation::Direct {
             plan: plan.clone(),
             ports: key.ports.clone(),
             params: values.retain(),
+            scatter,
+            counter,
         },
         n: key.n,
         flags,
@@ -210,9 +342,38 @@ impl Dispatch {
         self.n
     }
 
-    fn encode(&self, client: &Client, count: CubeCount) {
+    fn sizes(&self, sizes: &mut Vec<usize>) {
+        sizes.push(self.extent());
+        if let Operation::Direct {
+            scatter: Some(scatter),
+            ..
+        } = &self.operation
+        {
+            sizes.push(scatter.groups.groups());
+        }
+    }
+
+    fn encode(&self, client: &Client, counts: &mut std::vec::IntoIter<CubeCount>) {
+        let count = counts.next().expect("one dispatch per operation");
         let dim = CubeDim::new_1d(crate::LANES);
-        let (plan, ports, params) = match &self.operation {
+        let (plan, ports, params, scatter, counter) = match &self.operation {
+            Operation::Copy { from, to } => {
+                transfer::launch(
+                    client,
+                    count,
+                    dim,
+                    self.input[0].arg(),
+                    self.output[0].arg(),
+                    *from,
+                    *to,
+                    self.n as u32,
+                );
+                return;
+            }
+            Operation::Fill(value) => {
+                fill::launch(client, count, dim, self.output[0].arg(), *value);
+                return;
+            }
             Operation::Sum(len) => {
                 partial::sum::launch(
                     client,
@@ -228,7 +389,9 @@ impl Dispatch {
                 plan,
                 ports,
                 params,
-            } => (plan, ports, params),
+                scatter,
+                counter,
+            } => (plan, ports, params, scatter, counter),
         };
         let mut input = SequenceArg::new();
         let mut indices = SequenceArg::new();
@@ -240,8 +403,21 @@ impl Dispatch {
         for (x, _) in &self.indices {
             indices.push(x.arg());
         }
-        for x in &self.output {
-            output.push(x.arg());
+        if let Some(scatter) = scatter {
+            output.push(scatter.values.arg());
+        } else if let Some((slot, word)) = counter {
+            // Preserve the port order used by the validated direct shader.
+            for x in &self.output[..*slot] {
+                output.push(x.arg());
+            }
+            output.push(word.arg());
+            for x in &self.output[*slot..] {
+                output.push(x.arg());
+            }
+        } else {
+            for x in &self.output {
+                output.push(x.arg());
+            }
         }
         for x in &self.flags {
             flags.push(x.arg());
@@ -286,6 +462,17 @@ impl Dispatch {
             ports.clone(),
             plan.clone(),
         );
+        if let Some(scatter) = scatter {
+            accumulate::launch(
+                client,
+                counts.next().expect("one fold per scatter"),
+                CubeDim::new_1d(crate::LANES),
+                scatter.values.arg(),
+                scatter.groups.offsets().arg(),
+                scatter.groups.members().arg(),
+                self.output[0].arg(),
+            );
+        }
     }
 }
 
@@ -294,11 +481,13 @@ impl Dispatch {
 pub enum Lease<'a> {
     Values(&'a mut Buffer<f64>),
     Index(&'a mut Buffer<i32>),
+    Counter(&'a mut Buffer<i64>),
 }
 enum Use {
     Values(bool),
     Flag,
-    Index(Arc<()>),
+    Counter,
+    Index(Version),
 }
 fn id<T: crate::Element>(raw: &RawBuffer<T>) -> usize {
     raw.handle().memory.descriptor().id.value
@@ -313,6 +502,7 @@ impl<T: crate::Element> Buffer<T> {
 
 pub struct Sequence {
     graph: Graph,
+    sizes: Vec<usize>,
     gated: Option<(Graph, crate::IndirectPlan)>,
     uses: HashMap<usize, Use>,
     // Keep the underlying handles (including immutable uniforms) alive,
@@ -383,24 +573,42 @@ impl Sequence {
                     return Ok(None);
                 }
             }
+            if let Operation::Direct {
+                counter: Some((_, word)),
+                ..
+            } = &c.operation
+            {
+                if !matches!(
+                    uses.insert(id(word), Use::Counter),
+                    None | Some(Use::Counter)
+                ) {
+                    return Ok(None);
+                }
+            }
             for (buffer, version) in &c.indices {
                 let last = uses.insert(id(buffer), Use::Index(version.clone()));
                 match last {
                     None => {}
-                    Some(Use::Index(v)) if Arc::ptr_eq(&v, version) => {}
+                    Some(Use::Index(v)) if &v == version => {}
                     _ => return Ok(None),
                 }
             }
         }
-        let counts = commands
+        let mut sizes = Vec::with_capacity(commands.len());
+        for command in &commands {
+            command.0.sizes(&mut sizes);
+        }
+        let counts = sizes
             .iter()
-            .map(|c| crate::accelerator::count(c.0.extent()))
+            .copied()
+            .map(crate::accelerator::count)
             .collect();
         let Some(graph) = Self::capture(&commands, counts)? else {
             return Ok(None);
         };
         Ok(Some(Self {
             graph,
+            sizes,
             gated: None,
             uses,
             commands,
@@ -410,6 +618,7 @@ impl Sequence {
 
     fn capture(commands: &[Candidate], counts: Vec<CubeCount>) -> Result<Option<Graph>> {
         let device = &commands[0].0.device;
+        let _record = crate::memory::time_host(&device.0.metrics.graph_record_ns);
         let client = &device
             .accelerator()
             .ok_or("expected Vulkan session")?
@@ -423,8 +632,9 @@ impl Sequence {
         client
             .start_capture()
             .map_err(|e| format!("opening graph failed: {e:?}"))?;
-        for (Candidate(c), count) in commands.iter().zip(counts) {
-            c.encode(client, count);
+        let mut counts = counts.into_iter();
+        for Candidate(c) in commands {
+            c.encode(client, &mut counts);
         }
         let graph = client
             .stop_capture()
@@ -433,7 +643,14 @@ impl Sequence {
     }
 
     pub fn writes(&self, key: usize) -> bool {
-        matches!(self.uses.get(&key), Some(Use::Flag | Use::Values(true)))
+        matches!(
+            self.uses.get(&key),
+            Some(Use::Flag | Use::Counter | Use::Values(true))
+        )
+    }
+
+    pub fn dispatches(&self) -> usize {
+        self.sizes.len()
     }
 
     pub fn replay(
@@ -442,6 +659,7 @@ impl Sequence {
         predicate: Option<(usize, usize)>,
     ) -> Result<bool> {
         let device = &self.commands[0].0.device;
+        let binding = crate::memory::time_host(&device.0.metrics.graph_binding_ns);
         Device::check_target(device.target())?;
         if predicate.is_some_and(|(key, _)| !matches!(self.uses.get(&key), Some(Use::Flag))) {
             return Ok(false);
@@ -452,6 +670,17 @@ impl Sequence {
         let mut seen = std::collections::HashSet::with_capacity(leases.len());
         for lease in leases.iter() {
             let key = match lease {
+                Lease::Counter(buffer) => {
+                    let Some(key) = buffer.allocation_id() else {
+                        return Ok(false);
+                    };
+                    if !device.same_session(buffer.device())
+                        || !matches!(self.uses.get(&key), Some(Use::Counter))
+                    {
+                        return Ok(false);
+                    }
+                    key
+                }
                 Lease::Values(buffer) => {
                     if !device.same_session(buffer.device()) {
                         return Ok(false);
@@ -482,15 +711,11 @@ impl Sequence {
                     let Some(Use::Index(expected)) = self.uses.get(&key) else {
                         return Ok(false);
                     };
-                    let cache = buffer
+                    let mut cache = buffer
                         .index_cache
                         .lock()
                         .map_err(|_| "index proof unavailable")?;
-                    if !cache
-                        .identity
-                        .as_ref()
-                        .is_some_and(|v| Arc::ptr_eq(v, expected))
-                    {
+                    if &Version::current(&mut cache) != expected {
                         return Ok(false);
                     }
                     key
@@ -503,6 +728,7 @@ impl Sequence {
         let mut test = None;
         for lease in leases {
             match lease {
+                Lease::Counter(buffer) => buffer.invalidate(),
                 Lease::Values(buffer) => {
                     if buffer.allocation_id().is_some_and(|id| self.writes(id)) {
                         buffer.invalidate();
@@ -519,7 +745,8 @@ impl Sequence {
                 }
             }
         }
-        let n = self.commands.len();
+        drop(binding);
+        let n = self.dispatches();
         if let Some((_, batch)) = predicate {
             let Some(condition) = test else {
                 return Ok(false);
@@ -528,10 +755,9 @@ impl Sequence {
                 return Err("invalid predicate batch".into());
             }
             if self.gated.is_none() {
-                let sizes: Vec<_> = self.commands.iter().map(|c| c.0.extent()).collect();
-                let grids = device.indirect_plan(&sizes)?;
+                let grids = device.indirect_plan(&self.sizes)?;
                 let mut counts = Vec::with_capacity(n);
-                for size in sizes {
+                for &size in &self.sizes {
                     counts.push(grids.count(size)?);
                 }
                 let Some(graph) = Self::capture(&self.commands, counts)? else {
@@ -540,6 +766,7 @@ impl Sequence {
                 self.gated = Some((graph, grids));
             }
             let (graph, grids) = self.gated.as_mut().unwrap();
+            let _submit = crate::memory::time_host(&device.0.metrics.graph_submit_ns);
             for _ in 0..batch {
                 grids.update(condition)?;
                 // SAFETY: same leases and ordering as below. The only extra
@@ -549,6 +776,7 @@ impl Sequence {
                 device.0.metrics.indirect_submissions.fetch_add(n, Relaxed);
             }
         } else {
+            let _submit = crate::memory::time_host(&device.0.metrics.graph_submit_ns);
             // SAFETY: the graph is local to its recording thread. Captured
             // dispatches use only these leased allocations and retained,
             // immutable parameter buffers. The same unpinned session orders

@@ -603,7 +603,8 @@ impl Command {
             && p.launch.atomic_bits.is_empty()
             && p.launch.append.is_none()
             && p.launch.ballot.is_none()
-            && p.arguments.iter().all(|a| !a.array || a.ty == "f64" || (a.ty == "i32" && a.width == 1))
+            && p.arguments.iter().all(|a| !a.array || a.ty == "f64"
+                || (a.width == 1 && (a.ty == "i32" || (a.ty == "i64" && a.writable))))
     }
 
     fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {

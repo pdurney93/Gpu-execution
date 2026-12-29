@@ -764,6 +764,7 @@ fn attempt(
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
         (None, _) if matches!(schedule, Schedule::Structured(_)) => {
+            let _validation = crate::memory::time_host(&device.0.metrics.checked_shader_ns);
             let shader = program
                 .structured(plan)
                 .ok_or("missing structured shader")?;

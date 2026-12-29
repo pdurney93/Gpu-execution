@@ -140,6 +140,76 @@ class Staging(unittest.TestCase):
         np.testing.assert_array_equal(a.numpy(), [65.] * 32)
         np.testing.assert_array_equal(parent.numpy(), [65.] * 32 + [-9., -8., -7.])
 
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    def test_conditional_offsets_and_copies(self):
+        n = 32
+        root = wp.array(np.arange(n + 5, dtype=np.float64), device=self.device)
+        window = root[3:3 + n]
+        source = wp.zeros(n, dtype=wp.float64, device=self.device)
+        scratch = wp.zeros_like(source)
+        flag = wp.zeros(1, dtype=wp.int32, device=self.device)
+
+        def work():
+            scratch.zero_()
+            wp.copy(window, source)
+            wp.launch(double_values, n, inputs=[window, scratch], device=self.device)
+            wp.copy(window, scratch)
+            source.fill_(-5.)
+            wp.launch(double_values, n, inputs=[window, scratch], device=self.device)
+            wp.launch(update_flag, 1, inputs=[scratch, flag], device=self.device)
+
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.capture_if(flag, work)
+        for k in (1., 7., 23.):
+            source.fill_(k)
+            flag.fill_(1)
+            wp.capture_launch(cap.graph)
+            expected = np.arange(n + 5, dtype=np.float64)
+            expected[3:3 + n] = 2. * k
+            np.testing.assert_array_equal(root.numpy(), expected)
+            np.testing.assert_array_equal(window.numpy(), expected[3:3 + n])
+            np.testing.assert_array_equal(source.numpy(), np.full(n, -5.))
+            np.testing.assert_array_equal(scratch.numpy(), np.full(n, 4. * k))
+        root.fill_(13.)
+        source.fill_(11.)
+        scratch.fill_(9.)
+        flag.zero_()
+        before = wp.graph_stats()
+        wp.capture_launch(cap.graph)
+        after = wp.graph_stats()
+        self.assertGreater(after["indirect_branches"], before["indirect_branches"])
+        self.assertEqual(after["condition_reads"], before["condition_reads"])
+        np.testing.assert_array_equal(root.numpy(), np.full(n + 5, 13.))
+        np.testing.assert_array_equal(source.numpy(), np.full(n, 11.))
+        np.testing.assert_array_equal(scratch.numpy(), np.full(n, 9.))
+        self.assertEqual(flag.numpy()[0], 0)
+
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    def test_repeated_scalar_proof(self):
+        src = wp.array(np.array([4., 8.]), device=self.device)
+        dst = wp.zeros(1, dtype=wp.float64, device=self.device)
+        index = wp.zeros(1, dtype=wp.int32, device=self.device)
+        with wp.ScopedCapture(device=self.device) as cap:
+            for value in range(6):
+                wp.launch(advance, 1, inputs=[src, index, dst, float(value)], device=self.device)
+        index.fill_(1)
+        wp.capture_launch(cap.graph)
+        before = wp.graph_stats()
+        index.fill_(1)
+        wp.capture_launch(cap.graph)
+        self.assertGreater(wp.graph_stats()["sequence_replays"], before["sequence_replays"])
+        self.assertEqual(dst.numpy()[0], 13.)
+        index.fill_(0)
+        wp.capture_launch(cap.graph)
+        self.assertGreater(wp.graph_stats()["sequence_invalidations"], before["sequence_invalidations"])
+        self.assertEqual(dst.numpy()[0], 9.)
+        index.assign(np.array([2], dtype=np.int32))
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        self.assertEqual(dst.numpy()[0], 9.)
+        index.fill_(0)
+        self.assertEqual(index.numpy()[0], 0)
+
     def test_nested(self):
         flag = wp.zeros(1, dtype=wp.int32, device=self.device)
         out = wp.zeros(3, dtype=wp.float64, device=self.device)

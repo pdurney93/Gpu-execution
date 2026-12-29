@@ -53,8 +53,46 @@ counters!(
     replay_scatter_fallback,
     resident_hits,
     resident_misses,
+    parameter_lookup_ns,
+    parameter_upload_ns,
+    proof_lookup_ns,
+    checked_shader_ns,
+    graph_record_ns,
+    graph_submit_ns,
+    graph_binding_ns,
     synchronizations
 );
+
+thread_local! {
+    static TIMING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Device {
+    /// Enable host-side timers on the calling thread. These intervals
+    /// include any blocking inside the measured call. No extra waits.
+    pub fn time_execution(enabled: bool) {
+        TIMING.set(enabled);
+    }
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub(crate) struct Timer<'a>(&'a AtomicUsize, std::time::Instant);
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+impl Drop for Timer<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(self.1.elapsed().as_nanos() as usize, Relaxed);
+    }
+}
+
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+pub(crate) fn time_host(counter: &AtomicUsize) -> Option<Timer<'_>> {
+    if TIMING.get() {
+        Some(Timer(counter, std::time::Instant::now()))
+    } else {
+        None
+    }
+}
 
 pub(super) struct Limits {
     bytes: Result<usize>,
@@ -423,6 +461,14 @@ impl<T: Element> Buffer<T> {
                 self.owner.0.metrics.dispatches.fetch_add(1, Relaxed);
             }
         }
+        // Remember the complete value of a one-element index buffer.
+        // Other writes discard this proof via invalidate(). A fill always
+        // issues the write, even when restoring a previous mode.
+        if self.len == 1 {
+            if let Ok(cache) = self.index_cache.get_mut() {
+                cache.filled = (&value as &dyn Any).downcast_ref::<i32>().copied();
+            }
+        }
         Ok(())
     }
     /// A temporary copy with the same shape, for transactional launches.
@@ -638,6 +684,7 @@ pub use accelerated::Ops;
 
 #[derive(Default)]
 pub(super) struct IndexValidation {
+    pub(super) filled: Option<i32>,
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
     signed_end: Option<(usize, usize)>,

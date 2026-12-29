@@ -98,7 +98,13 @@ impl StructuredPolicy {
                 }
                 Err(std::env::VarError::NotPresent)
                     if matches!(self, Self::Chunked)
-                        || (matches!(self, Self::Short) && (n == 1 || n >= 256)) =>
+                        || (matches!(self, Self::Short)
+                            && (n == 1 || n >= 256
+                                // A tiny map can be part of a much larger
+                                // recorded sequence. Use the same shader
+                                // when validating and when replaying it.
+                                || (cfg!(feature = "vulkan")
+                                    && std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() == Ok("on")))) =>
                 {
                     return Ok(ShaderBudget::Compact)
                 }

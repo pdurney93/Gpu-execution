@@ -42,6 +42,7 @@ impl<T: Element> Deref for Resident<T> {
 }
 impl Device {
     pub(crate) fn resident<T: Exact>(&self, values: &[T]) -> Result<Resident<T>> {
+        let lookup = super::time_host(&self.0.metrics.parameter_lookup_ns);
         let bytes = std::mem::size_of_val(values);
         if let Ok(mut pool) = self.0.pool.lock() {
             for i in (0..pool.cached.len()).rev() {
@@ -76,6 +77,8 @@ impl Device {
             }
         }
         self.0.metrics.resident_misses.fetch_add(1, Relaxed);
+        drop(lookup);
+        let _upload = super::time_host(&self.0.metrics.parameter_upload_ns);
         let buffer = self.upload(values)?;
         Ok(Resident {
             buffer,

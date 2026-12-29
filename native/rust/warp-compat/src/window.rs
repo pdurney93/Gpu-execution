@@ -40,11 +40,16 @@ impl Array {
             None => Some(self),
             Some(view) if self.dtype_name == "float64"
                 && view.root.dtype_name == "float64"
-                && view.start == 0
+                && view.start.is_multiple_of(8)
                 && view.steps.is_none()
                 && self.size().checked_mul(8) == Some(view.span) => Some(&view.root),
             _ => None,
         }
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(super) fn recording_offset(&self) -> usize {
+        self.window.as_ref().map_or(0, |view| view.start / 8)
     }
 
     pub(super) fn allocation_root(&self) -> PyResult<Option<Self>> {

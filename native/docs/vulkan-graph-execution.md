@@ -281,3 +281,41 @@ the preceding screen. Runs across versions were separate.
 | 1000 × 1000 | 120.20 | 111.09 | 30.22 | 27.2% |
 | 2000 × 2500 | 497.49 | 355.53 | 114.27 | 32.2% |
 | 250 × 400 rough, two steps | 56.53 | 36.88 | 12.53 | 34.1% |
+
+### Complete conditional columns
+
+Mixed sequences can now retain same-session FP64 fills and copies, an
+isolated lane-zero 64-bit counter and the ordered scatter pair. Each
+scatter owns its temporary lease and reuses the verified inverse map.
+The same predicate gates the map, the fold, and all other commands.
+An unaligned dense window uses a guarded transfer at each necessary
+boundary, skipping the import on a proven full overwrite. Prefixes
+continue to bind directly. Aliased roots disqualify the recording.
+An explicit one-element i32 fill carries an exact value proof until
+the next write. All other index contents use the existing version tokens.
+
+[Alternating raw samples](../../platform/results/graph-gtx1050/mixed-commands.csv)
+include a separate diagnostic run named prof7. The table uses the two
+untraced warm rounds only. Both graphs and the workspace persist.
+Static denotes `--modes vulkan-static-on`, which records sequences but
+keeps host control. Indirect uses `vulkan-seq-on`. Plain Vulkan uses
+`vulkan-plain-on` with the solver graph still enabled.
+
+| Cells | CUDA ms | Plain ms | Static ms | Indirect ms | Predicate reads static / indirect |
+|---|---:|---:|---:|---:|---:|
+| 459 | 21.49 | 64.22 | 67.89 | 68.65 | 49 / 33 |
+| 99,459 | 444.50 | 755.79 | 722.38 | 813.54 | 104 / 54 |
+
+Reject enabling this indirect strategy globally. The large case still
+invalidated 18 recordings per solve. The full graph uses checked host
+decisions for restart and for any column without a current certificate.
+The matched restart-3 control also passed. A separate
+[pressure screen](../../platform/results/graph-gtx1050/pressure-mixed.json)
+confirmed identical depth and a 16.94 ms warm median on 250 × 400.
+
+In the instrumented large solve, sequence recording took 30.24 ms,
+binding checks 1.76 ms and replay submission 56.26 ms. Parameter lookup
+and uploads took 1.62 and 0.89 ms. Proof lookup took 2.37 ms. Checked
+structured shader calls included 217.32 ms of host time including waits.
+These are nested host intervals. In particular, the checked shader time
+includes waiting on earlier GPU work. `--profile` enables these timers.

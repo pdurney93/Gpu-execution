@@ -511,6 +511,13 @@ fn device_stats(device: Option<&Bound<'_, PyAny>>) -> PyResult<HashMap<&'static 
         replay_scatter_fallback,
         resident_hits,
         resident_misses,
+        parameter_lookup_ns,
+        parameter_upload_ns,
+        proof_lookup_ns,
+        checked_shader_ns,
+        graph_record_ns,
+        graph_submit_ns,
+        graph_binding_ns,
         synchronizations
     ))
 }

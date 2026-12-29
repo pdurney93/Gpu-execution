@@ -13,10 +13,26 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 pub(in crate::checked) struct Replay(Mutex<Vec<Key>>);
 
-struct Version(Arc<()>);
+#[derive(Clone)]
+enum Version {
+    Allocation(Arc<()>),
+    Scalar(i32),
+}
 impl PartialEq for Version {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        match (self, other) {
+            (Self::Allocation(a), Self::Allocation(b)) => Arc::ptr_eq(a, b),
+            (Self::Scalar(a), Self::Scalar(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl Version {
+    fn current(cache: &mut crate::memory::IndexValidation) -> Self {
+        match cache.filled {
+            Some(value) => Self::Scalar(value),
+            None => Self::Allocation(cache.identity.get_or_insert_with(|| Arc::new(())).clone()),
+        }
     }
 }
 
@@ -48,6 +64,7 @@ impl Replay {
         plan: &Structured,
         aliases: &[(usize, usize)],
     ) -> Result<Option<Key>> {
+        let _lookup = crate::memory::time_host(&device.0.metrics.proof_lookup_ns);
         if plan.packet.is_some()
             || plan.slots > 32
             || plan.finish > 320
@@ -101,8 +118,7 @@ impl Replay {
                             .index_cache
                             .lock()
                             .map_err(|_| "index cache unavailable")?;
-                        let token = cache.identity.get_or_insert_with(|| Arc::new(())).clone();
-                        key.indices.push(Version(token));
+                        key.indices.push(Version::current(&mut cache));
                         Port::Index(key.indices.len() - 1)
                     } else if x.device_input().is_some() {
                         inputs += 1;
@@ -183,10 +199,12 @@ impl Replay {
         plan: &Structured,
         program: &Program<'_>,
     ) -> Result<bool> {
+        let lookup = crate::memory::time_host(&device.0.metrics.proof_lookup_ns);
         if !self.0.lock().is_ok_and(|cache| cache.contains(key)) {
             device.0.metrics.replay_misses.fetch_add(1, Relaxed);
             return Ok(false);
         }
+        drop(lookup);
         let launched = key.launch(device, bindings, plan, &program.constants, &program.code)?;
         if launched {
             device.0.metrics.replay_hits.fetch_add(1, Relaxed);
@@ -317,7 +335,14 @@ impl Key {
         params.extend_from_slice(constants);
         let params = device.resident(&params)?;
         #[cfg(feature = "vulkan")]
-        batch::observe(device, self, plan, bindings, &params);
+        batch::observe(
+            device,
+            self,
+            plan,
+            bindings,
+            &params,
+            scatter.as_ref().map(|(groups, _)| groups),
+        );
         if let Some(chunk) = plan.chunk.as_ref().filter(|c| c.use_workgroup(self.n)) {
             let prefix = Section {
                 first: 1,

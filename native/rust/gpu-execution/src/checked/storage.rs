@@ -25,6 +25,10 @@ pub trait Array: sealed::Supported {
     fn device_word(&mut self) -> Option<cubecl::prelude::BufferArg> {
         None
     }
+    #[cfg(feature = "vulkan")]
+    fn signed_counter(&self) -> Option<&Buffer<i64>> {
+        None
+    }
     /// Only same-device immutable FP64 inputs can skip numerical packing.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     fn device_input(&self) -> Option<&Buffer<f64>> {
@@ -207,9 +211,10 @@ array!(u32, 6);
 pub(super) const SIGNED: u32 = 7;
 pub(super) const UNSIGNED: u32 = 8;
 macro_rules! word_array {
-    ($ty:ty, $kind:expr) => {
+    ($ty:ty, $kind:expr $(, $extra:item)*) => {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
+            $($extra)*
             #[cfg(feature = "vulkan")]
             fn elements(&self) -> usize {
                 self.len()
@@ -247,7 +252,10 @@ macro_rules! word_array {
         }
     };
 }
-word_array!(i64, SIGNED);
+word_array!(i64, SIGNED,
+    #[cfg(feature = "vulkan")]
+    fn signed_counter(&self) -> Option<&Buffer<i64>> {Some(self)}
+);
 word_array!(u64, UNSIGNED);
 
 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]

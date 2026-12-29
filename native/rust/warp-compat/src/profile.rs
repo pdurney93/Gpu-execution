@@ -19,12 +19,14 @@ fn start_execution_profile() -> PyResult<()> {
             return Err(value_error("already profiling execution"));
         }
         *recording = Some(HashMap::new());
+        Device::time_execution(true);
         Ok(())
     })
 }
 
 #[pyfunction]
 fn stop_execution_profile() -> PyResult<Samples> {
+    Device::time_execution(false);
     PROFILE
         .take()
         .ok_or_else(|| value_error("no execution profile"))
@@ -75,6 +77,10 @@ impl Sample {
                 h2d_bytes,
                 resident_hits,
                 resident_misses,
+                parameter_lookup_ns,
+                parameter_upload_ns,
+                proof_lookup_ns,
+                checked_shader_ns,
                 replay_hits,
                 replay_misses,
                 replay_dynamic_access,

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Compile only contiguous runs of certified dispatches. Host effects,
-//! dynamic validation, window transfers and nested control split a run.
+//! dynamic validation, unproven transfers and nested control split a run.
 use super::*;
 use gpu_execution::checked::{Candidate, Lease, Observation, Sequence};
 use std::collections::HashSet;
@@ -32,7 +32,7 @@ impl Range {
         }
         let mut storage = Vec::with_capacity(arrays.len());
         for a in &arrays {
-            storage.push(a.recording_root().unwrap().typed_storage()?);
+            storage.push(a.typed_storage()?);
         }
         let mut leases = Vec::with_capacity(arrays.len());
         for (b, (_, expected)) in storage.iter_mut().zip(&self.arrays) {
@@ -42,6 +42,9 @@ impl Range {
                 }
                 Storage::I32(x) if x.allocation_id() == Some(*expected) => {
                     leases.push(Lease::Index(x))
+                }
+                Storage::I64(x) if x.allocation_id() == Some(*expected) => {
+                    leases.push(Lease::Counter(x))
                 }
                 _ => return Ok(false),
             }
@@ -55,16 +58,73 @@ impl Range {
         }
         for (a, (_, id)) in arrays.iter().zip(&self.arrays) {
             if self.sequence.writes(*id) {
-                let root = a.recording_root().unwrap();
-                root.revision.set(root.revision.get().saturating_add(1));
+                a.revision.set(a.revision.get().saturating_add(1));
             }
         }
         COUNTERS.with_borrow_mut(|c| {
             let count = predicate.map_or(1, |(_, n)| n as u64);
             c.sequence_replays += count;
-            c.sequence_dispatches += self.len as u64 * count;
+            c.sequence_dispatches += self.sequence.dispatches() as u64 * count;
         });
         Ok(true)
+    }
+}
+
+fn arguments<'a, 'py>(py: Python<'py>, op: &'a Op) -> Vec<&'a Bound<'py, Array>> {
+    match op {
+        Op::Generated(cmd) | Op::Pair(_, _, cmd) => cmd
+            .flat
+            .iter()
+            .filter_map(|value| value.bind(py).cast::<Array>().ok())
+            .collect(),
+        Op::Fill(dst, _) => vec![dst.bind(py)],
+        Op::Copy(dst, src, ..) => vec![dst.bind(py), src.bind(py)],
+        _ => vec![],
+    }
+}
+
+fn memory(py: Python<'_>, op: &Op) -> PyResult<Option<Candidate>> {
+    let dst = match op {
+        Op::Fill(dst, _) | Op::Copy(dst, ..) => dst.bind(py).try_borrow()?,
+        _ => return Ok(None),
+    };
+    if dst.gradient.is_some() || dst.dtype_name != "float64" || !dst.target.starts_with("vulkan:") {
+        return Ok(None);
+    }
+    let data = dst.data()?;
+    let Storage::F64(output) = &*data else {
+        return Ok(None);
+    };
+    match op {
+        Op::Fill(_, value) => {
+            let scalar = match value {
+                None => 0.,
+                Some(v) => v.bind(py).extract::<f64>()?,
+            };
+            Ok(Candidate::fill(output, scalar))
+        }
+        Op::Copy(_, src, to, from, count) => {
+            let src = src.bind(py).try_borrow()?;
+            if src.gradient.is_some()
+                || src.dtype_name != "float64"
+                || src.target != dst.target
+                || src.interval().overlaps(&dst.interval())
+            {
+                return Ok(None);
+            }
+            let data = src.data()?;
+            let Storage::F64(input) = &*data else {
+                return Ok(None);
+            };
+            Ok(Candidate::copy(
+                input,
+                output,
+                *from,
+                *to,
+                count.unwrap_or(src.size()),
+            ))
+        }
+        _ => Ok(None),
     }
 }
 
@@ -83,20 +143,20 @@ fn compile(
     let mut seen = HashSet::new();
     let mut owners = HashSet::new();
     let mut windows = Vec::new();
+    let mut imports = Vec::new();
+    let mut exports = Vec::new();
     for op in &ops[start..start + len] {
-        let Op::Generated(cmd) = op else {
-            return Ok(None);
-        };
-        largest = largest.max(cmd.extent());
-        for value in &cmd.flat {
-            let Ok(handle) = value.bind(py).cast::<Array>() else {
-                continue;
-            };
+        if let Op::Generated(cmd) | Op::Pair(_, _, cmd) = op {
+            largest = largest.max(cmd.extent());
+        }
+        for handle in arguments(py, op) {
             let a = handle.try_borrow()?;
             let Some(root) = a.recording_root() else {
                 return Ok(None);
             };
-            if root.host_view.active() || !matches!(base(&a.dtype_name), "float64" | "int32") {
+            if root.host_view.active()
+                || !matches!(base(&a.dtype_name), "float64" | "int32" | "int64")
+            {
                 return Ok(None);
             }
             if seen.insert(Rc::as_ptr(&a.storage)) {
@@ -111,17 +171,52 @@ fn compile(
                     let Some(scratch) = buffer.allocation_id() else {
                         return Ok(None);
                     };
-                    windows.push((scratch, root.storage.clone()));
+                    let offset = a.recording_offset();
+                    if offset == 0 {
+                        windows.push((scratch, root.storage.clone()));
+                    } else {
+                        // The offset need not meet storage binding alignment.
+                        // Transfer once per group on the same predicate as the
+                        // body. Keep the parent exclusive until publication.
+                        let parent = root.data()?;
+                        let Storage::F64(parent) = &*parent else {
+                            return Ok(None);
+                        };
+                        let n = a.size();
+                        if !commands
+                            .iter()
+                            .find_map(|c| c.initializes(scratch))
+                            .unwrap_or(false)
+                        {
+                            let Some(read) = Candidate::copy(parent, buffer, offset, 0, n) else {
+                                return Ok(None);
+                            };
+                            imports.push(read);
+                        }
+                        if commands.iter().any(|c| c.writes(scratch)) {
+                            let Some(write) = Candidate::copy(buffer, parent, 0, offset, n) else {
+                                return Ok(None);
+                            };
+                            exports.push(write);
+                        }
+                        arrays.push((handle.clone().unbind(), scratch));
+                    }
                 }
                 let id = match &*root.data()? {
                     Storage::F64(x) => x.allocation_id(),
                     Storage::I32(x) => x.allocation_id(),
+                    Storage::I64(x) => x.allocation_id(),
                     _ => None,
                 };
                 let Some(id) = id else {
                     return Ok(None);
                 };
-                arrays.push((handle.clone().unbind(), id));
+                let owner = if let Some(parent) = a.allocation_root()? {
+                    Py::new(py, parent)?
+                } else {
+                    handle.clone().unbind()
+                };
+                arrays.push((owner, id));
             }
         }
     }
@@ -136,8 +231,9 @@ fn compile(
         };
         prefixes.push((*key, buffer));
     }
-    let Some(sequence) = Sequence::record_prefixes(commands, &prefixes).map_err(value_error)?
-    else {
+    imports.extend(commands);
+    imports.extend(exports);
+    let Some(sequence) = Sequence::record_prefixes(imports, &prefixes).map_err(value_error)? else {
         return Ok(None);
     };
     COUNTERS.with_borrow_mut(|c| c.sequence_captures += 1);
@@ -196,12 +292,18 @@ impl Block {
             let mut commands = Vec::new();
             let mut ranges = Vec::new();
             for (pos, op) in self.ops.iter().enumerate() {
-                let Op::Generated(cmd) = op else {
-                    unreachable!()
+                let observed = match op {
+                    Op::Generated(cmd) | Op::Pair(_, _, cmd) => {
+                        let observe = Observation::begin();
+                        cmd.launch(py)?;
+                        observe.finish()
+                    }
+                    _ => {
+                        replay(py, std::slice::from_ref(op))?;
+                        memory(py, op)?
+                    }
                 };
-                let observe = Observation::begin();
-                cmd.launch(py)?;
-                if let Some(c) = observe.finish() {
+                if let Some(c) = observed {
                     commands.push(c);
                 } else if !commands.is_empty() {
                     if let Some(range) = compile(
@@ -254,7 +356,12 @@ pub(super) fn group(ops: Vec<Op>) -> Plan {
         }
     }
     for op in ops {
-        if matches!(&op, Op::Generated(cmd) if cmd.can_record_sequence()) {
+        let recordable = match &op {
+            Op::Generated(cmd) | Op::Pair(_, _, cmd) => cmd.can_record_sequence(),
+            Op::Fill(..) | Op::Copy(..) => true,
+            _ => false,
+        };
+        if recordable {
             run.push(op);
         } else {
             flush(&mut plan, &mut run);
