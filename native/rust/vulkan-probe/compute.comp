@@ -10,6 +10,9 @@ layout(set=0,binding=3,std430) readonly buffer Neighbours { uint keys[]; };
 layout(set=0,binding=4,std430) buffer Work { double tmp[]; };
 layout(set=0,binding=5,std430) buffer Partials { double p[]; };
 layout(set=0,binding=6,std430) buffer Totals { double q[]; };
+#if defined(PROLONG) || defined(DIRECTION)
+layout(set=0,binding=7,std430) readonly buffer Control { double parameters[]; };
+#endif
 #if defined(REDUCE) || defined(TREE)
 shared double terms[256];
 double input_at(uint i) {
@@ -49,6 +52,12 @@ void main() {
     if (i >= n) return;
 #ifdef ADD
     z[i] += x[i];
+#elif defined(PROLONG)
+    z[i] += parameters[12]*y[keys[i]];
+#elif defined(DIRECTION)
+    double value = x[i];
+    if (parameters[1] > 0.0lf) value += (y[0]/parameters[2])*z[i];
+    z[i] = value;
 #elif defined(AXPY)
     z[i] += 0.125lf * x[i];
 #elif defined(TRIAD)

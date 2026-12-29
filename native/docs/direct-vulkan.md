@@ -125,3 +125,60 @@ flux, and split the interpreted Hancock path into smaller compiled
 regions. Check whole-application behavior before enabling fusion by
 default. Native conditional loops, a production ash backend, alternate
 subgroup reductions and cross-vendor performance remain unqualified.
+
+## Isolated application kernels
+
+[Matched release control](../../platform/results/expansion-gtx1050/control24.json)
+on the same GPU at 79 °C. Each graph or command buffer executes 100
+dependent launches over 100,003 elements with 128 threads per group.
+Four warm rounds alternate order. All values matched the independent
+FP64 recurrence exactly, including the final partial workgroup.
+Synchronized median wall times are in microseconds.
+
+| Unmodified kernel | CUDA graph | Exporting bridge | Same SPIR-V via ash | Independent GLSL via ash | Current bridge control |
+|---|---:|---:|---:|---:|---:|
+| DarcyWarp `_prolong` |5622.70|6467.75|5975.16|5977.66|6192.20|
+| FloodWarp pressure `_direction` |4583.79|5300.27|4678.11|4847.78|4682.05|
+
+The exporting bridge (5387665) recorded 100 individual replay hits.
+The current bridge (G24, `candidate` in this file) replayed one cached
+sequence with 100 dispatches and one synchronization. Its flow pass
+affects transactional preparation only. Both bridges had one Rust
+graph replay per sample. Neither provides per-dispatch timestamps.
+Generated and independent Vulkan GPU intervals were 5891 and 5895 µs
+for prolongation and 4554 and 4795 µs for the direction update. The
+exporting bridge had 493 and 622 µs more wall time than direct replay
+of its own binaries. The newer sequence path closes much of that gap.
+Neither kernel shows a material benefit from rewriting its shader by
+hand. These tests use controlled dyadic input, an irregular parent
+table and the taken direction branch. Their timings apply only to
+these two kernels.
+
+Use the reproduction commands above with `prolong direction` in the
+GLSL build loop. Supply the two unmodified checkouts to the benchmark.
+For a fresh export set `GPU_EXECUTION_SPIRV_CACHE` to an empty directory,
+use the exporting wheel as `--bridge`, omit `--candidate` and
+`--generated`, and let the workers exit. Export and validate both
+binaries before running the matched comparison.
+
+```bash
+python platform/export_vulkan.py "$cache" "$dir/generated_prolong.spv" execute_666475bf
+python platform/export_vulkan.py "$cache" "$dir/generated_direction.spv" execute_34e4287c
+for f in "$dir"/generated_*.spv
+do
+  spirv-val --target-env vulkan1.3 "$f"
+done
+.venv/bin/python -Bu platform/benchmark_direct.py --darcy "$dw" --flood "$fw" \
+  --bridge "$exporting" --candidate "$unpacked" --reference-python .venv-reference/bin/python \
+  --probe "$src/target/release/vulkan-probe" --shaders "$dir" --generated \
+  --cases prolong:100 direction:100 --n 100003 --repeat 4 --output "$dir/application.json"
+```
+
+The runner supplies the matching physical address order, metadata
+extent and scalar image. The qualified hashes guard this specific
+layout. The independent and exported shaders passed a separate
+validation-layer run at 1,031 elements. Applying the installed layer
+to the entire process tree also reported unknown device-create
+extension structs and a descriptor pool with zero pool sizes in the
+wgpu workers. These diagnostics remain unresolved. Performance runs
+used no validation layer.

@@ -27,6 +27,8 @@ struct Runner {
     staging: vk::Buffer,
     bindings: Bindings,
     addresses: [u32; 8],
+    prolong: [u32; 10],
+    direction: [u32; 12],
     pipelines: HashMap<String, vk::Pipeline>,
     output: usize,
     scalar: Option<usize>,
@@ -74,7 +76,7 @@ unsafe fn bind(ctx: &mut Context, buffers: &[vk::Buffer]) -> Result<Bindings> {
     }
     let constants = [vk::PushConstantRange::default()
         .stage_flags(vk::ShaderStageFlags::COMPUTE)
-        .size(32)];
+        .size(48)];
     let layout = d.create_pipeline_layout(
         &vk::PipelineLayoutCreateInfo::default()
             .set_layouts(&sets)
@@ -99,7 +101,15 @@ impl Runner {
         for _ in 0..2 {
             buffers.push(ctx.allocate(8 * n.div_ceil(256) as u64, false)?);
         }
-        let staging = ctx.allocate(size + 8, true)?;
+        // Separate scalar storage for the application probes. Only the
+        // qualified parameter offsets below are read by the generated code.
+        let mut params = [0.0f64; 16];
+        params[1] = 1.0;
+        params[2] = 4.0;
+        params[12] = 0.125;
+        let param_bytes = std::mem::size_of_val(&params) as u64;
+        buffers.push(ctx.allocate(param_bytes, false)?);
+        let staging = ctx.allocate((size + 8).max(param_bytes), true)?;
         let bindings = bind(&mut ctx, &buffers)?;
         let mut runner = Self {
             ctx,
@@ -109,6 +119,8 @@ impl Runner {
             staging,
             bindings,
             addresses: [0; 8],
+            prolong: [0; 10],
+            direction: [0; 12],
             pipelines: HashMap::new(),
             output: 2,
             scalar: None,
@@ -116,6 +128,10 @@ impl Runner {
             record_ns: 0,
             compile_ns: 0,
         };
+        let ptr = runner.ctx.map(staging)?;
+        std::ptr::copy_nonoverlapping(params.as_ptr(), ptr.cast::<f64>(), params.len());
+        runner.ctx.unmap(staging);
+        runner.copy(staging, runner.buffers[7], param_bytes)?;
         for index in [0, 1, 3] {
             let ptr = runner.ctx.map(staging)?;
             for i in 0..n as usize {
@@ -143,23 +159,28 @@ impl Runner {
             std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.cast::<u32>(), data.len());
             runner.ctx.unmap(staging);
             runner.copy(staging, info, 24)?;
-            for (index, buffer) in [
-                runner.buffers[1],
-                runner.buffers[0],
-                runner.buffers[2],
-                info,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let address = runner.ctx.device.get_buffer_device_address(
-                    &vk::BufferDeviceAddressInfo::default().buffer(buffer),
-                );
-                if address == 0 || address % 8 != 0 {
-                    return Err("invalid buffer address".into());
+            let b = &runner.buffers;
+            // Replay SPIR-V uses the parameter image, FP64 inputs, index
+            // arrays, outputs and metadata in order. Each shader reads n
+            // from metadata[0]. The direction parameters are unused.
+            for (words, slots) in [
+                (&mut runner.addresses[..], &[b[1], b[0], b[2], info][..]),
+                (&mut runner.prolong[..], &[b[7], b[1], b[3], b[2], info][..]),
+                (
+                    &mut runner.direction[..],
+                    &[b[7], b[0], b[1], b[7], b[2], info][..],
+                ),
+            ] {
+                for (index, &buffer) in slots.iter().enumerate() {
+                    let address = runner.ctx.device.get_buffer_device_address(
+                        &vk::BufferDeviceAddressInfo::default().buffer(buffer),
+                    );
+                    if address == 0 || address % 8 != 0 {
+                        return Err("invalid buffer address".into());
+                    }
+                    words[2 * index] = address as u32;
+                    words[2 * index + 1] = (address >> 32) as u32;
                 }
-                runner.addresses[2 * index] = address as u32;
-                runner.addresses[2 * index + 1] = (address >> 32) as u32;
             }
         }
         Ok(runner)
@@ -222,22 +243,20 @@ impl Runner {
 
     unsafe fn dispatch(&mut self, name: &str, n: u32, stage: u32) -> Result<()> {
         let bindings = self.bindings;
-        let generated = name == "generated";
+        let entry = match name {
+            "generated" => "execute_6bcfe278",
+            "generated_direction" => "execute_34e4287c",
+            "generated_prolong" => "execute_666475bf",
+            _ => "main",
+        };
+        let generated = entry != "main";
         if generated && !self.ctx.physical_addresses {
             return Err(
                 "shader requires Vulkan 1.3 physical storage addresses and Vulkan memory model"
                     .into(),
             );
         }
-        let pipeline = self.pipeline(
-            name,
-            if generated {
-                "execute_6bcfe278"
-            } else {
-                "main"
-            },
-            bindings,
-        )?;
+        let pipeline = self.pipeline(name, entry, bindings)?;
         let c = &self.ctx;
         let groups = if matches!(name, "reduce" | "tree") {
             n.div_ceil(256)
@@ -258,10 +277,11 @@ impl Runner {
             &[],
         );
         let short = [n, stage];
-        let constants = if generated {
-            bytes(&self.addresses)
-        } else {
-            bytes(&short)
+        let constants = match name {
+            "generated_direction" => bytes(&self.direction),
+            "generated_prolong" => bytes(&self.prolong),
+            "generated" => bytes(&self.addresses),
+            _ => bytes(&short),
         };
         c.device.cmd_push_constants(
             c.work,
@@ -288,9 +308,16 @@ impl Runner {
         let n = self.n;
         for _ in 0..reps {
             match kind {
-                "add" | "generated" | "axpy" | "triad" | "stencil" | "gather" => {
-                    self.dispatch(kind, n, 0)?
-                }
+                "prolong"
+                | "direction"
+                | "generated_direction"
+                | "generated_prolong"
+                | "add"
+                | "generated"
+                | "axpy"
+                | "triad"
+                | "stencil"
+                | "gather" => self.dispatch(kind, n, 0)?,
                 "relax" | "smooth" => {
                     let sweeps = if kind == "smooth" { 5 } else { 1 };
                     for _ in 0..sweeps {

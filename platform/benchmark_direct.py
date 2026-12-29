@@ -16,6 +16,11 @@ from benchmark_device import adapter_key, changes, cool
 
 CASES = ["add", "axpy", "triad", "dot", "stencil", "gather", "relax",
          "project", "smooth", "flux", "water"]
+GENERATED = {
+    "add": ("generated", "f4f33c73219cf0fa1ca8434a3e5af1455c45a1e62c45ef360818c0fb1a205341"),
+    "prolong": ("generated_prolong", "bd8fc71e8d6c9bd9969828ef89200f6b88d052945463db8914d892924b5eb173"),
+    "direction": ("generated_direction", "56bdcb150443c588b0ac9497d99a7c876f0f06137ad80612cb8b0d7cdaca8ed0"),
+}
 SOURCES = Path(__file__).with_name("vulkan_cases.py").resolve()
 
 
@@ -30,6 +35,11 @@ def oracle(n, kind, reps):
     z = x.copy()
     if kind == "add":
         z += reps*x
+    elif kind == "prolong":
+        z += (reps/8)*y[keys.ravel()[:n]]
+    elif kind == "direction":
+        for _ in range(reps):
+            z = x + z/8
     elif kind == "axpy":
         z += (reps/8)*x
     elif kind == "triad":
@@ -67,13 +77,31 @@ def oracle(n, kind, reps):
     return z
 
 
+def repositories(args):
+    paths = []
+    for name in ("darcy", "flood"):
+        path = getattr(args, name)
+        if path:
+            paths.extend(["--" + name, str(path.resolve(strict=True))])
+    return paths
+
+
 def worker(args):
     cuda = args.worker == "cuda"
     device = ("cuda:" if cuda else "vulkan:") + str(args.ordinal)
+    sources = [SOURCES]
+    if args.darcy:
+        sources.append(args.darcy / "DARCY_WARP_PACKAGE")
+        sys.path.insert(0, str(args.darcy))
+    if args.flood:
+        sources.append(args.flood / "src/floodwarp")
+        sys.path.insert(0, str(args.flood / "src"))
     if not cuda:
+        if len(sources) > 1:
+            os.environ["WARP_IMPORT_ROOTS"] = os.pathsep.join(map(str, sources[1:]))
         os.environ.update(GPU_EXECUTION_RUNTIME="portable", GPU_EXECUTION_DEVICE=device,
                           GPU_EXECUTION_GPU_ONLY="1", WARP_CHECKED="1", WARP_FLOAT="f64",
-                          WARP_ORDERED="0", GPU_EXECUTION_SOURCES=str(SOURCES))
+                          WARP_ORDERED="0", GPU_EXECUTION_SOURCES=os.pathsep.join(map(str, sources)))
     init = perf_counter_ns()
     import warp as wp
     if wp.__version__ != "1.17.0" or cuda == ("Rust" in getattr(wp, "__implementation__", "")):
@@ -88,8 +116,20 @@ def worker(args):
     n = args.n
     host_x, host_y, host_keys = vectors(n)
     x, y, indices = (wp.array(v, device=device) for v in (host_x, host_y, host_keys))
-    del host_x, host_y, host_keys
     z = wp.empty_like(x)
+    application = {}
+    digests = {}
+    if args.darcy:
+        from DARCY_WARP_PACKAGE.solvers import npf662_packed
+        parent = wp.array(host_keys.ravel()[:n].copy(), device=device)
+        application["prolong"] = npf662_packed._prolong, [z, parent, y, wp.float64(0.125)]
+        digests["prolong"] = sha256(Path(npf662_packed.__file__).read_bytes()).hexdigest()
+    if args.flood:
+        from floodwarp import _surface_pressure
+        stats = wp.array(np.array([0., 1., 4.]), device=device)
+        application["direction"] = _surface_pressure._direction, [x, z, y, stats]
+        digests["direction"] = sha256(Path(_surface_pressure.__file__).read_bytes()).hexdigest()
+    del host_x, host_y, host_keys
     tmp = wp.empty_like(x)
     sums = []
     length = n
@@ -100,7 +140,7 @@ def worker(args):
         start_event = wp.Event(device=device, enable_timing=True)
         end_event = wp.Event(device=device, enable_timing=True)
     wp.synchronize_device(device)
-    print("VKPROBE", json.dumps(dict(adapter=adapter, init_ns=perf_counter_ns()-init,
+    print("VKPROBE", json.dumps(dict(adapter=adapter, sources=digests, init_ns=perf_counter_ns()-init,
                                     translation=wp.translation_stats() if not cuda else None)), flush=True)
     commands = []
     for line in sys.stdin:
@@ -113,6 +153,7 @@ def worker(args):
                        triad=(k.triad, [x, y, z]), stencil=(k.stencil, [x, z]),
                        gather=(k.gather, [x, indices, z]), flux=(k.flux, [z, y, tmp]),
                        dot=(k.dot, [x, y, tmp]), project=(k.project, [x, z, tmp]))
+            ops.update(application)
             commands = []
             if kind in ("relax", "smooth"):
                 for _ in range(5 if kind == "smooth" else 1):
@@ -212,7 +253,10 @@ def run(args, scratch):
     metadata = {}
     records = []
     try:
-        for name, python in (("cuda", args.reference_python), ("bridge", sys.executable)):
+        runtimes = {"cuda": args.reference_python, "bridge": sys.executable}
+        if args.candidate:
+            runtimes["candidate"] = sys.executable
+        for name, python in runtimes.items():
             output = scratch / f"{name}.bin"
             outputs[name] = output
             env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
@@ -220,14 +264,26 @@ def run(args, scratch):
                 env.pop("PYTHONPATH", None)
             else:
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
+                root = args.candidate if name == "candidate" else args.bridge
+                if root:
+                    env["PYTHONPATH"] = str(root.resolve(strict=True))
+                if name == "candidate":
+                    env["GPU_EXECUTION_COMPILER"] = "flow"
             cmd = [str(python), "-Bu", __file__, "--worker", name, "--ordinal", str(args.ordinal),
-                   "--n", str(args.n), "--checkpoint", str(output)]
+                   "--n", str(args.n), "--checkpoint", str(output), *repositories(args)]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
             procs[name] = proc
             metadata[name] = json.loads(receive(proc))
         adapter = metadata["cuda"]["adapter"]
-        if adapter != metadata["bridge"]["adapter"]:
-            raise ValueError("GPU or host differs")
+        for name in runtimes:
+            if metadata[name]["adapter"] != adapter or metadata[name]["sources"] != metadata["cuda"]["sources"]:
+                raise ValueError("GPU, host or model sources differ")
+        for name, root in (("bridge", args.bridge), ("candidate", args.candidate)):
+            if root:
+                binary = root / "warp.so"
+                if not binary.exists():
+                    binary = root / "gpu_execution/_native/warp.so"
+                metadata[name]["binary"] = sha256(binary.read_bytes()).hexdigest()
         pci = "%04x:%02x:%02x.0" % tuple(adapter["pci"])
         outputs["direct"] = scratch / "direct.bin"
         procs["direct"] = subprocess.Popen([str(args.probe), str(args.shaders), str(args.n), pci,
@@ -240,34 +296,40 @@ def run(args, scratch):
         metadata["kernels"] = sha256(SOURCES.read_bytes()).hexdigest()
         metadata["shaders"] = {f.stem: sha256(f.read_bytes()).hexdigest()
                                for f in sorted(args.shaders.glob("*.spv"))}
-        if args.generated and metadata["shaders"].get("generated") != (
-                "f4f33c73219cf0fa1ca8434a3e5af1455c45a1e62c45ef360818c0fb1a205341"):
-            raise ValueError("unqualified generated shader or binding layout")
         for case in args.cases:
             kind, _, loops = case.partition(":")
             reps = int(loops or 1)
-            if kind not in CASES or not 1 <= reps <= 1000:
+            if kind not in CASES and kind not in metadata["cuda"]["sources"]:
+                raise ValueError("unknown case or missing model repository")
+            if not 1 <= reps <= 1000:
                 raise ValueError(case)
             expected = oracle(args.n, kind, reps)
             if not np.isfinite(expected).all():
                 raise ValueError("non-finite oracle")
             variants = ["cuda", "bridge", "direct"]
-            if args.generated and kind == "add":
+            if args.generated and kind in GENERATED:
+                shader, digest = GENERATED[kind]
+                if metadata["shaders"].get(shader) != digest:
+                    raise ValueError("unqualified generated shader or binding layout")
                 variants.append("generated")
+            if args.candidate:
+                variants.append("candidate")
             if kind in ("dot",):
                 variants.append("tree")
             if args.control:
                 variants.append("eager")
-            for name in ("cuda", "bridge"):
+            for name in runtimes:
                 if request(procs[name], f"{kind} {reps} graph") != "ready":
                     raise RuntimeError("capture failed")
             # Each direct variant keeps a separate prerecorded buffer.
             for name in variants[2:]:
+                if name in runtimes:
+                    continue
                 if name == "eager":
                     if name not in procs:
                         outputs[name] = scratch / "eager.bin"
                         proc = subprocess.Popen([str(args.reference_python), "-Bu", __file__, "--worker", "cuda",
-                            "--n", str(args.n), "--ordinal", str(args.ordinal), "--checkpoint", str(outputs[name])],
+                            "--n", str(args.n), "--ordinal", str(args.ordinal), "--checkpoint", str(outputs[name]), *repositories(args)],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                             env={k:v for k,v in os.environ.items() if k != "PYTHONPATH"})
                         procs[name] = proc
@@ -284,6 +346,8 @@ def run(args, scratch):
                         if receive(procs[name], True) != "ready":
                             raise RuntimeError("variant initialization failed")
                     op = kind if name == "direct" else name
+                    if name == "generated":
+                        op = GENERATED[kind][0]
                     reply = request(procs[name], f"{op} {reps}", True)
                 if reply != "ready":
                     raise RuntimeError(reply)
@@ -293,7 +357,7 @@ def run(args, scratch):
                 status = gpu_status(pci)
                 order = variants if rnd == 0 or rnd % 2 else list(reversed(variants))
                 for position, name in enumerate(order):
-                    result = json.loads(request(procs[name], "run", name not in ("cuda", "bridge", "eager")))
+                    result = json.loads(request(procs[name], "run", name not in runtimes and name != "eager"))
                     actual = np.fromfile(outputs[name], dtype=np.float64)
                     tol = 2e-13 if kind in ("flux", "water") else 0.
                     np.testing.assert_allclose(actual, expected, rtol=0., atol=tol, equal_nan=False)
@@ -322,7 +386,11 @@ def run(args, scratch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--worker", choices=["cuda", "bridge"], help=argparse.SUPPRESS)
+    parser.add_argument("--darcy", type=Path, help="DarcyWarp checkout for the prolong case")
+    parser.add_argument("--flood", type=Path, help="FloodWarp checkout for the direction case")
+    parser.add_argument("--bridge", type=Path, help="baseline extension or unpacked wheel directory")
+    parser.add_argument("--candidate", type=Path, help="additional unpacked compiler candidate")
+    parser.add_argument("--worker", choices=["cuda", "bridge", "candidate"], help=argparse.SUPPRESS)
     parser.add_argument("--n", type=int, default=100003)
     parser.add_argument("--cases", nargs="+", default=CASES)
     parser.add_argument("--reference-python", type=Path)
@@ -333,7 +401,7 @@ def main():
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--control", action="store_true")
-    parser.add_argument("--generated", action="store_true", help="include the qualified CubeCL add SPIR-V")
+    parser.add_argument("--generated", action="store_true", help="include qualified generated SPIR-V for supported cases")
     parser.add_argument("--max-temperature", type=int)
     args = parser.parse_args()
     if not 2 <= args.n <= 8000000 or args.repeat < 1:
