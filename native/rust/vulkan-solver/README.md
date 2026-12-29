@@ -126,8 +126,8 @@ adjacency, row order, hierarchy offsets, deduplicated field addresses,
 period kinds, derivative layouts and shader choices can reuse the graph.
 A mismatch leaves the old plan intact. A transfer error disables the
 plan. A successful update invalidates every endpoint and the next run
-reassembles factors. Build a fresh plan if changing a value also changes
-field sharing. Rebinding saves pipeline creation and recording, but
+reassembles factors. Independent slots stay separate if their values become equal.
+If one shared plane splits into distinct values, build a fresh plan. Rebinding saves pipeline creation and recording, but
 currently rebuilds the host maps and uploads the numerical inputs.
 
 ## Persistent Python session

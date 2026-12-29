@@ -43,12 +43,12 @@ class ClientTest(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     plan.rebind(path)
                 self.assertEqual(list(plan.field(0)), [12])
-                # Eight now aliases the second prescribed field. Replaying
-                # the original addresses would silently corrupt that step.
+                # The new source equals the second prescribed field.
+                # Preserve separate slots so that it can change again.
                 path.write_bytes(calibration(8))
-                with self.assertRaisesRegex(RuntimeError, 'layout changed'):
-                    plan.rebind(path)
-                self.assertEqual(list(plan.field(1)), [10])
+                plan.rebind(path)
+                plan.run()
+                self.assertEqual(list(plan.field(1)), [11])
                 path.write_bytes(calibration(6))
                 plan.rebind(path)
                 with self.assertRaises(RuntimeError):
@@ -57,6 +57,14 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual(list(plan.field(0)), [13])
                 self.assertEqual(list(plan.field(1)), [10.5])
                 updated = plan.log_gradient()
+            # Construct with the two fields already sharing one slot.
+            path.write_bytes(calibration(8))
+            with Session(binary, path, 4) as plan:
+                plan.run()
+                path.write_bytes(calibration(6))
+                with self.assertRaisesRegex(RuntimeError, 'shared fields diverged'):
+                    plan.rebind(path)
+                self.assertEqual(list(plan.field(1)), [11])
             with Session(binary, path, 4, gradient_only=True) as plan:
                 self.assertEqual(len(plan.run()), 4)
                 self.assertEqual(updated, plan.log_gradient())

@@ -67,7 +67,7 @@ impl Plan {
             return Err("rebuild plan after failed transfer".into());
         }
         let lines = self.model.levels[0][27] != 0;
-        let next = Model::decode(input, self.model.restart, lines)?;
+        let next = Model::decode_for(input, self.model.restart, lines, Some(&self.model))?;
         if !self.model.compatible(&next) {
             return Err("input layout changed, build a new plan".into());
         }

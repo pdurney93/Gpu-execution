@@ -110,7 +110,16 @@ impl Model {
     pub fn load(path: &str, restart: usize, lines: bool) -> Result<Self> {
         Self::decode(std::fs::File::open(path)?, restart, lines)
     }
-    pub fn decode(mut file: impl crate::Source, restart: usize, lines: bool) -> Result<Self> {
+    pub fn decode(file: impl crate::Source, restart: usize, lines: bool) -> Result<Self> {
+        Self::decode_for(file, restart, lines, None)
+    }
+
+    pub fn decode_for(
+        mut file: impl crate::Source,
+        restart: usize,
+        lines: bool,
+        bound_model: Option<&Self>,
+    ) -> Result<Self> {
         let mut header = [0; 20];
         file.read_exact(&mut header)?;
         let wet_series = matches!(&header[..8], b"DWVK000A" | b"DWVK000B");
@@ -491,6 +500,14 @@ impl Model {
             None
         };
         let schedule = if scheduled {
+            let layout = if let Some(old) = bound_model {
+                if n != old.rows || cells != old.cells {
+                    return Err("input layout changed, build a new plan".into());
+                }
+                old.schedule.as_ref()
+            } else {
+                None
+            };
             Some(Schedule::read(
                 &mut file,
                 &mut levels[0],
@@ -498,6 +515,7 @@ impl Model {
                 &input[scale..scale + n],
                 fixed.len() - 1,
                 header[7],
+                layout,
             )?)
         } else {
             None

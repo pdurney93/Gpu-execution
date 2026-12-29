@@ -40,6 +40,18 @@ pub struct Step {
 }
 
 impl Step {
+    fn addresses(&self, yields: usize) -> [i32; 7] {
+        [
+            self.source,
+            self.gross,
+            self.storage,
+            self.ghb,
+            self.ghb_head,
+            self.offsets,
+            self.prescribed - yields as i32,
+        ]
+    }
+
     // Stage borrows otherwise unused parent/child slots for field addresses.
     // Other commands retain the original level parameters.
     pub fn bind(&self, p: &mut Params, endpoint: i32) {
@@ -90,6 +102,33 @@ impl Fields {
     }
 }
 
+// Replay the original packing decisions while decoding new inputs. Two
+// independent slots may acquire equal values. A previously shared slot
+// cannot split because its address is baked into multiple recordings.
+fn retain_bound(
+    buffer: &mut [f64],
+    region: Range<usize>,
+    cursor: &mut usize,
+    position: usize,
+) -> Result<usize> {
+    if position == *cursor {
+        if position != region.start {
+            buffer.copy_within(region.clone(), position);
+        }
+        *cursor += region.len();
+    } else {
+        if position + region.len() > *cursor {
+            return Err("invalid prior schedule offset".into());
+        }
+        for i in 0..region.len() {
+            if buffer[position + i].to_bits() != buffer[region.start + i].to_bits() {
+                return Err("input layout changed, shared fields diverged".into());
+            }
+        }
+    }
+    Ok(position)
+}
+
 fn count(file: &mut impl crate::Source) -> Result<usize> {
     let mut bytes = [0; 4];
     file.read_exact(&mut bytes)?;
@@ -104,6 +143,7 @@ impl Schedule {
         principal: &[f64],
         fixed: usize,
         version: u8,
+        layout: Option<&Self>,
     ) -> Result<Self> {
         let directed = version == b'6';
         let routed = version == b'7';
@@ -142,6 +182,17 @@ impl Schedule {
         let end = exchanges + streams::OUTPUTS * reaches * steps;
         if end > i32::MAX as usize {
             return Err("schedule offset overflow".into());
+        }
+        if let Some(old) = layout {
+            if old.steps.len() != steps
+                || old.fixed != fixed
+                || old.upload != upload
+                || old.reaches != reaches
+                || old.directed != directed
+                || old.convertible != convertible
+            {
+                return Err("input layout changed, build a new plan".into());
+            }
         }
         p[19] = base as i32;
         let mut forcing = principal.to_vec();
@@ -245,6 +296,16 @@ impl Schedule {
                 exchange_end,
                 len + routing,
             ];
+            let bound = if let Some(old) = layout {
+                let previous = &old.steps[records.len()];
+                let last = previous.offsets as usize - old.upload + n;
+                if previous.transient != transient || old.forcing[last] != entries as f64 {
+                    return Err("period kind or exchange count changed".into());
+                }
+                Some(previous.addresses(yield_count))
+            } else {
+                None
+            };
             let mut addresses = [0; 7];
             for (slot, pair) in bounds.windows(2).enumerate() {
                 let range = begin + pair[0]..begin + pair[1];
@@ -253,6 +314,13 @@ impl Schedule {
                 let pos = if steps == 1 {
                     cursor = range.end;
                     range.start
+                } else if let Some(prior) = bound {
+                    retain_bound(
+                        &mut forcing,
+                        range,
+                        &mut cursor,
+                        prior[slot] as usize - upload,
+                    )?
                 } else {
                     fields.retain(&mut forcing, range, &mut cursor)
                 };
@@ -296,6 +364,17 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stable_slots_compare_all_bits() {
+        let mut buffer = [0., 4., 0., 4., -0., 4., 0., 4.];
+        let mut cursor = 2;
+        assert_eq!(retain_bound(&mut buffer, 2..4, &mut cursor, 0).unwrap(), 0);
+        assert!(retain_bound(&mut buffer, 4..6, &mut cursor, 0).is_err());
+        assert_eq!(cursor, 2);
+        assert_eq!(retain_bound(&mut buffer, 6..8, &mut cursor, 2).unwrap(), 2);
+        assert_eq!(cursor, 4);
+    }
 
     #[test]
     fn compact_only_identical_fields_including_signed_zero() {
