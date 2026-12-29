@@ -545,22 +545,22 @@ termination checks between batches. The stability regression exercises
 64 changed inputs without retained growth or another recording.
 
 [Darcy raw trials](../../platform/results/graph-gtx1050/final-darcy.csv)
-give these median solve times in ms over the three recorded rounds,
-including round zero. These use `solve_s`, which includes independent
+give these median solve times in ms over the two warm rounds,
+excluding round zero. These use `solve_s`, which includes independent
 acceptance. The CSV separates numerical solution, verification,
 construction and workflow time. Small fresh CUDA graphs have large
 capture costs and individual trials have substantial noise.
 
 | Cells | Levels | Model | CUDA off | CUDA on | Vulkan off | Vulkan on |
 |---:|---:|---|---:|---:|---:|---:|
-|459|2|fresh|89.82|161.15|103.01|106.30|
-|459|2|persistent|286.09|77.27|258.55|189.29|
-|6,435|4|fresh|162.86|310.45|160.57|139.41|
-|6,435|4|persistent|158.22|41.18|143.36|93.73|
-|99,459|5|fresh|716.70|625.01|954.64|898.18|
-|99,459|5|persistent|692.22|569.06|843.16|844.67|
-|99,459|6|fresh|726.25|754.02|888.08|979.57|
-|99,459|6|persistent|634.81|503.65|791.22|783.02|
+|459|2|fresh|89.37|143.15|99.63|101.77|
+|459|2|persistent|177.38|49.13|215.70|118.73|
+|6,435|4|fresh|160.74|224.09|152.39|136.92|
+|6,435|4|persistent|184.07|39.14|130.59|90.46|
+|99,459|5|fresh|645.98|615.05|896.71|853.01|
+|99,459|5|persistent|755.66|606.95|810.92|825.57|
+|99,459|6|fresh|661.63|731.00|883.24|975.14|
+|99,459|6|persistent|614.67|463.39|741.70|716.15|
 
 The six-level runs use the normal cap of nine. The short restart
 fixture is separate. At five levels Vulkan graph replay did little
