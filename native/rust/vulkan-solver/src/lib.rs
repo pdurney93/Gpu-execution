@@ -552,7 +552,7 @@ unsafe fn solve(
         .join(",");
     writeln!(
         log,
-        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"linear":[{}],{}}}"#,
+        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
         stats.gpu_ns,
         stats.submit_ns,
         stats.wait_ns,
@@ -566,6 +566,8 @@ unsafe fn solve(
         r[10],
         r[11],
         r[12],
+        r[13],
+        r[14] == 1.,
         history.join(","),
         e.c.basis_stats()
     )?;
