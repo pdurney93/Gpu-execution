@@ -194,7 +194,6 @@ fn trial(i: usize, base: &[f64], delta: &[f64], out: &mut [f64], alpha: f64) {
 struct State {
     width: usize,
     inverse: Buffer<i32>,
-    links: Buffer<i32>,
     inputs: Buffer<f64>,
     parts: Buffer<f64>,
     stats: Buffer<f64>,
@@ -243,7 +242,7 @@ impl State {
             CubeCount::Static(n.div_ceil(256) as u32, 1, 1),
             dim,
             self.inverse.arg(),
-            self.links.arg(),
+            w.op.links().arg(),
             w.fields.arg(),
             self.inputs.arg(),
             h.arg(),
@@ -376,7 +375,7 @@ pub(super) fn run(
     batch: usize,
 ) -> Result<()> {
     let start = Instant::now();
-    let mut s = cartesian::read(File::open(model)?)?;
+    let s = cartesian::read(File::open(model)?)?;
     let setup_cpu_ns = start.elapsed().as_nanos();
     let n = s.order.len();
     if d.accelerator().is_none() {
@@ -400,11 +399,7 @@ pub(super) fn run(
     drop(s.levels);
     // Physical boundary conditions retain distinct indices. The
     // correction at every prescribed site is exactly zero.
-    let links = d.upload(&s.links)?;
-    for j in &mut s.links {
-        *j = (*j).max(-2);
-    }
-    let op = PackedStencil::new(d, &s.order, &s.links)?;
+    let op = PackedStencil::with_prescribed(d, &s.order, &s.links, s.inputs.len() - n)?;
     drop(s.links);
     let initial = d.upload(&s.initial)?;
     let inputs = d.upload(&s.inputs)?;
@@ -412,14 +407,13 @@ pub(super) fn run(
     for (i, &t) in s.order.iter().enumerate() {
         inverse[t as usize] = i as i32;
     }
-    let mut w = Workspace::new(d, &s.order, &s.fields, op, plan, d.empty(n)?, restart)?;
+    let mut w = Workspace::new(d, &s.fields, op, plan, d.empty(n)?, restart)?;
     drop(s.fields);
     drop(s.inputs);
     drop(s.initial);
     let mut state = State {
         width: 6,
         inverse: d.upload(&inverse)?,
-        links,
         inputs,
         parts: d.empty(7 * 8 * n.div_ceil(256))?,
         stats: d.empty(7)?,

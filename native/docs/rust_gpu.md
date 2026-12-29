@@ -369,6 +369,14 @@ j is `links[j*n+t]`. A value of -1 omits the edge. A value of -2
 represents a homogeneous exterior correction. Opposite edges can have
 different weights. Rebuild the object if topology or permutation changes.
 
+`PackedStencil::with_prescribed` accepts a count of distinct exterior
+sites. Encode site p as `-2-p`. The constructor checks every signed
+index against the supplied count. All these sites have zero correction.
+Physical kernels can look up the actual values through `links()` and
+normalization kernels can reuse `order()`. Both are read-only borrows
+of the uploaded buffers. Keep the stencil alive through graph replay.
+The original constructor still rejects indices below -2.
+
 Supply one buffer with k planes of weights, a diagonal shift plane and a
 divisor plane in packed order. These values can change on device between
 calls. The caller owns finite-value and nonzero-divisor checks. For each
@@ -557,8 +565,8 @@ cargo run --release --locked -p gpu-execution --features vulkan \
 ```
 
 The two optional numbers are the restart length (default 24) and the
-maximum columns per batch (1, 2 or 4, default 1). Four-column mode accumulates four
-accepted corrections per pass in the original order. It consumes only
+maximum columns per batch (1, 2 or 4, default 1). All modes accumulate
+four accepted corrections per pass in the original order. This consumes only
 accepted Z columns and uses single-vector updates for the remainder.
 The executable alternates ordinary dispatch and recorded batches,
 requires bitwise identical solutions, and writes one little-endian FP64
@@ -617,3 +625,12 @@ restoration and ends after synchronization. It includes the Rust
 Hessenberg work, line search and physical decisions. The repeated
 solution readback and bit comparison are outside the numerical timer.
 Peak logical buffer counts exclude driver pools and command storage.
+
+For a regression run with the same input and expected arithmetic,
+replace `--native /path/to/dw-vulkan` with
+`--baseline platform/results/reductions-gtx1050/diffusion-primary.json`.
+The driver re-exports the fixture and checks its hash, the existing
+iterative graph control, every true residual, iteration counts and the
+new independent physical audit. Output must match the verified shared
+heads byte for byte. Only new shared timings are recorded. Use fresh
+controls when the algorithm or arithmetic changes.

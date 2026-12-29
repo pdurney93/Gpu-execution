@@ -176,7 +176,6 @@ struct Workspace {
     op: PackedStencil,
     fields: Buffer<f64>,
     plan: TwoColourCycle,
-    order: Buffer<i32>,
     scale: Buffer<f64>,
     rhs: Buffer<f64>,
     b: Buffer<f64>,
@@ -258,14 +257,13 @@ impl Block {
 impl Workspace {
     fn new(
         d: &Device,
-        order: &[i32],
         fields: &[f64],
         op: PackedStencil,
         plan: TwoColourCycle,
         rhs: Buffer<f64>,
         restart: usize,
     ) -> Result<Self> {
-        let n = order.len();
+        let n = op.order().len();
         let scale = &fields[fields.len() - n..];
         Ok(Workspace {
             #[cfg(feature = "vulkan")]
@@ -275,7 +273,6 @@ impl Workspace {
             op,
             fields: d.upload(fields)?,
             plan,
-            order: d.upload(order)?,
             scale: d.upload(scale)?,
             rhs,
             b: d.empty(n)?,
@@ -322,7 +319,7 @@ impl Workspace {
                 continue_basis(
                     self.rhs.device(),
                     self.rhs.len(),
-                    &self.order,
+                    self.op.order(),
                     &self.w,
                     &self.scale,
                     &mut self.v[j],
@@ -450,7 +447,7 @@ impl Workspace {
                 initialize(
                     d,
                     n,
-                    &self.order,
+                    self.op.order(),
                     if iterations == 0 { &self.rhs } else { &self.w },
                     &self.scale,
                     &mut self.v[first],
@@ -475,23 +472,21 @@ impl Workspace {
             }
             let y = block.coefficients()?;
             let mut j = 0;
-            if batch == 4 {
-                while j + 4 <= y.len() {
-                    add_four(
-                        d,
-                        n,
-                        &mut self.x,
-                        &self.z[j],
-                        &self.z[j + 1],
-                        &self.z[j + 2],
-                        &self.z[j + 3],
-                        y[j],
-                        y[j + 1],
-                        y[j + 2],
-                        y[j + 3],
-                    )?;
-                    j += 4;
-                }
+            while j + 4 <= y.len() {
+                add_four(
+                    d,
+                    n,
+                    &mut self.x,
+                    &self.z[j],
+                    &self.z[j + 1],
+                    &self.z[j + 2],
+                    &self.z[j + 3],
+                    y[j],
+                    y[j + 1],
+                    y[j + 2],
+                    y[j + 3],
+                )?;
+                j += 4;
             }
             for k in j..y.len() {
                 add(d, n, &mut self.x, &self.z[k], y[k])?;
@@ -627,7 +622,6 @@ fn main() -> Result<()> {
     }
     let mut w = Workspace::new(
         &d,
-        &s.order,
         &s.fields,
         op,
         cycle.plan,

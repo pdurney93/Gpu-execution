@@ -22,7 +22,24 @@ impl PackedStencil {
     /// `links[k*n+t]` is the packed neighbour of t in direction k.
     /// -1 omits the face, -2 imposes a zero exterior correction.
     pub fn new(device: &Device, order: &[i32], links: &[i32]) -> Result<Self> {
+        Self::with_prescribed(device, order, links, 1)
+    }
+
+    /// Keep distinct exterior indices for physical evaluations that share
+    /// this correction topology. Index p in 0..prescribed is encoded as
+    /// -2-p. All prescribed sites have zero correction. With prescribed=0
+    /// only free neighbours and absent faces (-1) are allowed.
+    pub fn with_prescribed(
+        device: &Device,
+        order: &[i32],
+        links: &[i32],
+        prescribed: usize,
+    ) -> Result<Self> {
         let n = order.len();
+        if prescribed > i32::MAX as usize {
+            return Err("too many prescribed sites".into());
+        }
+        let count = prescribed as i32;
         if n == 0
             || !links.len().is_multiple_of(n)
             || !(1..=16).contains(&(links.len() / n))
@@ -50,7 +67,7 @@ impl PackedStencil {
             visited[row as usize] = true;
         }
         for &j in links {
-            if j < -2 || j >= n as i32 {
+            if j < -1 - count || j >= n as i32 {
                 return Err("invalid packed neighbour".into());
             }
         }
@@ -59,6 +76,16 @@ impl PackedStencil {
             links: device.upload(links)?,
             width: links.len() / n,
         })
+    }
+
+    /// Immutable logical-to-packed map for dependent kernels on this device.
+    pub fn order(&self) -> &Buffer<i32> {
+        &self.order
+    }
+
+    /// Immutable direction planes, including original signed exterior indices.
+    pub fn links(&self) -> &Buffer<i32> {
+        &self.links
     }
 
     fn check(&self, fields: &Buffer<f64>, x: &Buffer<f64>, out: &Buffer<f64>) -> Result<()> {
@@ -321,6 +348,13 @@ mod tests {
             assert!(PackedStencil::new(&d, &order, &links).is_err());
         }
         let a = PackedStencil::new(&d, &[2, 0, 1], &[1, 0, 1, -2, 2, -1])?;
+        let links = [1, 0, 1, -4, 2, -1];
+        assert!(PackedStencil::with_prescribed(&d, &[2, 0, 1], &links, 2).is_err());
+        assert!(PackedStencil::with_prescribed(&d, &[0], &[-2], 0).is_err());
+        assert!(PackedStencil::with_prescribed(&d, &[0], &[-1], usize::MAX).is_err());
+        let indexed = PackedStencil::with_prescribed(&d, &[2, 0, 1], &links, 3)?;
+        assert_eq!(indexed.links().read()?, links);
+        assert_eq!(indexed.order().read()?, [2, 0, 1]);
         let mut c = d.upload(&[1., 3., 4., 2., 4., 6., 4., 1., 2., 2., 1., 2.])?;
         let x = d.upload(&[1., 2., 4.])?;
         let v = d.upload(&[1., 2., 3.])?;
@@ -330,6 +364,8 @@ mod tests {
         a.apply_dot(&c, &x, &mut y, &v, &mut work, &mut dot)?;
         assert_eq!(y.read()?, [8., 2.5, -3.]);
         assert_eq!(dot.read()?, [4.]);
+        indexed.apply(&c, &x, &mut y)?;
+        assert_eq!(y.read()?, [8., 2.5, -3.]);
         let foreign = Device::cpu().zeros(1)?;
         let mut wrong = TiledDot::new(&d, 2)?;
         assert!(a
@@ -368,6 +404,7 @@ mod tests {
                 links.push(match i % 19 {
                     0 => -1,
                     1 => -2,
+                    2 => -5,
                     _ => ((i * 31 + 3) % n) as i32,
                 });
                 fields.push((i % 73) as f64 / 53.);
@@ -381,7 +418,7 @@ mod tests {
             }
             let mut expected = Vec::new();
             for d in [&Device::cpu(), &device] {
-                let a = PackedStencil::new(d, &order, &links)?;
+                let a = PackedStencil::with_prescribed(d, &order, &links, 4)?;
                 let c = d.upload(&fields)?;
                 let x = d.upload(&x)?;
                 let mut work = TiledDot::new(d, n)?;
