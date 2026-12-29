@@ -409,7 +409,11 @@ impl Key {
             params.push(-0.0);
             let capacity = packet_window(program.window_registers.max(program.registers));
             params.push(capacity as f64);
-            packet = plan.packet_launch(self.n > capacity);
+            packet = if let Some(slot) = plan.tile {
+                plan.tile_launch(self.n, capacity, self.shapes[slot][0] as usize)
+            } else {
+                plan.packet_launch(self.n > capacity)
+            };
             &packet
         } else {
             plan
@@ -912,11 +916,18 @@ fn execute(
     }
     if comptime!(plan.tile.is_some()) {
         let capacity = params[params.len() - 1usize] as u32;
-        let total = tile::reduce(r[comptime!(plan.slots)], count, capacity);
-        if UNIT_POS == 0 && ABSOLUTE_POS < count as usize {
+        let width = comptime!(if plan.short_tiles { 32usize } else { 256usize });
+        let total = tile::reduce(
+            r[comptime!(plan.slots)],
+            count,
+            capacity,
+            comptime!(plan.short_tiles),
+        );
+        let dest = CUBE_POS * (256usize / width) + UNIT_POS as usize;
+        if (UNIT_POS as usize) < 256usize / width && dest * width < count as usize {
             let slot = comptime!(ports[plan.tile.unwrap()].index());
             let out = output.index_mut(slot);
-            out[CUBE_POS] = total;
+            out[dest] = total;
         }
     }
 }

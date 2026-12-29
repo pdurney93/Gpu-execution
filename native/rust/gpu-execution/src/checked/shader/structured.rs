@@ -60,6 +60,7 @@ pub(in crate::checked) struct Structured {
     slots: usize,
     guarded: bool,
     separate_products: bool,
+    short_tiles: bool,
     typed: bool,
     affine: bool,
     large: bool,
@@ -81,6 +82,19 @@ impl Structured {
     fn packet_launch(&self, multiple: bool) -> Self {
         let mut plan = self.clone();
         plan.separate_products = multiple;
+        plan
+    }
+
+    // The destination extent proposes a grouping, never a proof. The
+    // checked trial still verifies every destination before publication.
+    // Replay keys include both the input count and all binding shapes.
+    fn tile_launch(&self, n: usize, capacity: usize, outputs: usize) -> Self {
+        let mut plan = self.packet_launch(n > capacity);
+        // Below a full workgroup favour the existing padded 256-wide path.
+        plan.short_tiles = n >= 256 && outputs == n.div_ceil(32);
+        // Both forms previously retried in the interpreter even within
+        // one packet window. Preserve the product rounding in that case.
+        plan.separate_products |= plan.short_tiles || self.counter.is_some();
         plan
     }
 
@@ -283,7 +297,10 @@ impl Structured {
             return Err("compiler_guarded_tile");
         }
         if let Some((pc, slot)) = tile {
-            if counter.is_some()
+            // A separate integer counter uses the existing checked
+            // lane-zero update. Multiple contributors retry the whole
+            // launch, including the tile and any ordinary writes.
+            if counter == Some(slot)
                 || loops.iter().any(|&(a, b)| a <= pc && pc <= b)
                 || ops
                     .iter()
@@ -471,6 +488,7 @@ impl Structured {
                 && replay::typed::eligible(&sections),
             guarded,
             separate_products: false,
+            short_tiles: false,
             large,
             fuel: if packet.is_some() || scatter.is_some() {
                 execution_ir::QUANTUM
@@ -787,7 +805,7 @@ impl Structured {
                 direct_args(sources),
                 direct_args(indices),
                 slots.clone(),
-                self.packet_launch(n > active),
+                self.tile_launch(n, active, table[slot * execution_ir::HEADER + 1] as usize),
                 slot * execution_ir::HEADER,
             );
         } else if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
