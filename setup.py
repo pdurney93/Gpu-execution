@@ -69,9 +69,10 @@ def native_tools(dest, profile):
     command = ["cargo", "build", "--locked", "--target-dir", str(target)]
     if profile == "release":
         command.append("--release")
+    runtime = "vulkan-cache" if env.get("GPU_EXECUTION_BUILD_SPIRV_CACHE") == "1" else "vulkan"
     # Resolve the shared Vulkan dependency graph once for all three outputs.
     subprocess.run([*command, "-p", "warp-import", "-p", "gpu-execution", "-p", "warp-compat",
-                    "--features", "warp-compat/portable,warp-compat/vulkan"], env=env, check=True)
+                    "--features", f"warp-compat/portable,warp-compat/{runtime}"], env=env, check=True)
     windows = sys.platform == "win32"
     files = {"warp.pyd": "warp.dll"} if windows else {"warp.so": "libwarp.so"}
     for name in ("warp-import", "gpu-execution"):

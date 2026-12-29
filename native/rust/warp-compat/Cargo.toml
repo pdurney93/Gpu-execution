@@ -15,6 +15,7 @@ doctest = false
 portable = ["python"]
 python = ["dep:bytemuck", "dep:pyo3", "dep:warp-import", "dep:gpu-execution"]
 vulkan = ["gpu-execution?/vulkan", "dep:serde_json"]
+vulkan-cache = ["vulkan", "gpu-execution?/vulkan-cache"]
 cuda = ["gpu-execution?/cuda"]
 rocm = ["gpu-execution?/rocm"]
 

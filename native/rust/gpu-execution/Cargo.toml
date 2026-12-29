@@ -8,6 +8,7 @@ description = "Typed Rust kernels and resident buffers for CPU, Vulkan, CUDA and
 [features]
 views = ["dep:bytemuck"]
 vulkan = ["dep:cubecl", "cubecl/vulkan", "dep:serde", "dep:serde_json", "dep:tempfile", "dep:rustix", "gpu-execution-macros/accelerator"]
+vulkan-cache = ["vulkan", "cubecl/persistence"]
 cuda = ["dep:cubecl", "cubecl/cuda", "gpu-execution-macros/accelerator"]
 rocm = ["dep:cubecl", "cubecl/rocm", "gpu-execution-macros/accelerator"]
 spatial = []

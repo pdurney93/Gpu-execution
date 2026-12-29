@@ -411,3 +411,39 @@ Sixteen gaps above 1 ms included 166.37 ms before submissions. Of
 recorded 734 submissions and 1,955 command buffers. The other warm
 interval lacked complete correlations. The 5M basin trace contained
 host APIs only. No GPU times have been inferred for those intervals.
+
+## Optional persistent SPIR-V
+
+Build the portable native wheel with
+`GPU_EXECUTION_NATIVE_WHEEL=release GPU_EXECUTION_BUILD_SPIRV_CACHE=1`
+or use the Rust feature `warp-compat/vulkan-cache`. Before opening the
+first device, set `GPU_EXECUTION_SPIRV_CACHE` to a private, trusted
+absolute directory. Leave it unset to skip this integration. Stop all
+workers and use an empty directory to measure a cold cache. The default
+wheel omits the persistence dependency and its build cost.
+
+CubeCL stores compiled shader artifacts, keyed by specialized code,
+layout and launch settings. The platform scopes the store by adapter
+inventory, driver and limits, compiler, build and source fingerprint,
+precision and execution settings. Ambiguous device identities with
+different capabilities or drivers are refused. These are compiled
+artifacts and should never be shared with untrusted writers. The
+application still creates pipelines, prepares graphs and validates
+new bindings in each process.
+
+The [fresh-process measurements](../../platform/results/graph-gtx1050/spirv-startup.json)
+use a cache-enabled release build of the sweep milestone. Each cell is
+the first solve in a new worker with the same translated model. These
+are single screens, including graph preparation. The first series had
+variable build load. Prefer the isolated second series shown here.
+
+| Workload | Cache off ms | Populate ms | Reopen ms | Next warm solve ms after reopen |
+|---|---:|---:|---:|---:|
+| Darcy 99,459, cap 5, static sequences | 5096.28 | 6313.77 | 1278.78 | 691.28 |
+| Basin 250 × 400, indirect loop | 1661.73 | 1608.91 | 67.01 | 17.19 |
+
+The extra Rust release build with persistence took 12 min 20 s on this
+host with previously built dependencies available. Populating the
+store can also slow a one-shot run. Reopening saved 75% and 96% of
+first-solve time respectively in this screen. No warm throughput
+improvement is inferred from these startup measurements.

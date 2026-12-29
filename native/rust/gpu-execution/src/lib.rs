@@ -49,6 +49,8 @@ pub use gpu_execution_macros::{import_warp, warp_source};
 pub use target::Target;
 #[cfg(feature = "vulkan")]
 mod vulkan;
+#[cfg(all(feature = "vulkan-cache", any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "android")))]
+mod spirv_cache;
 #[cfg(feature = "vulkan")]
 pub use vulkan::{vulkan_adapters, VulkanAdapter};
 

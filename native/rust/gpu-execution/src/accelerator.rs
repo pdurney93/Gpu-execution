@@ -74,6 +74,8 @@ impl Accelerator {
         if let Some(device) = devices.get(&key) {
             return device.clone();
         }
+        #[cfg(all(feature = "vulkan-cache", any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "android")))]
+        crate::spirv_cache::configure(&adapters)?;
         let device = Self::init_vulkan(target, adapter);
         devices.insert(key, device.clone());
         device
