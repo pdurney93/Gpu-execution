@@ -17,9 +17,26 @@ pub(super) use structured::{Key, Replay, Structured};
 
 type Inst = [u32; WORDS];
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Source {
+    Bank,
+    Float(usize),
+    Index(usize),
+}
+impl Source {
+    fn position(self) -> usize {
+        match self {
+            Self::Index(i) | Self::Float(i) => i,
+            Self::Bank => unreachable!(),
+        }
+    }
+}
+
 // These markers are emitted only by the verified shader compiler.
 const PACKET_REDUCE: u32 = u32::MAX;
 const IMMEDIATE: u32 = u32::MAX - 1;
+const PACKET_MIN: u32 = u32::MAX - 2;
+const PACKET_MAX: u32 = u32::MAX - 3;
 // Reuse the packet storage budget for a bitmask and one value per bin.
 const BINS: usize = 2 * execution_ir::PACKET;
 
@@ -157,6 +174,8 @@ impl Plan {
             partials.arg(),
             report.arg(),
             count as u32,
+            SequenceArg::new(),
+            SequenceArg::new(),
             self.clone(),
         );
         device.submitted();
@@ -373,11 +392,9 @@ fn block(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
-    source0: &[f64],
-    source1: &[f64],
-    source2: &[f64],
-    source3: &[f64],
-    #[comptime] slots: [usize; 4],
+    direct: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
+    #[comptime] slots: Vec<Source>,
     #[comptime] ops: Vec<Inst>,
 ) -> i32 {
     let mut target = 0i32;
@@ -404,6 +421,38 @@ fn block(
             let state = pcg(r[d] as u32);
             r[d] = state as f64;
             r[b] = (state >> 8) as f64 / 16777216.0f64;
+        } else if comptime!(op == PACKET_MIN || op == PACKET_MAX) {
+            // Preserve lane and slot order with the same token and packet
+            // layout as the interpreter. Retry before an instruction can
+            // cross the interpreter's packet flush boundary.
+            let index = r[b];
+            let base = comptime!(a * 8);
+            let lane = ABSOLUTE_POS;
+            let pending = partials[lane] as usize;
+            if target == 0i32
+                && pending + 1usize < execution_ir::PACKET
+                && index >= 0.0f64
+                && index < bind[base + 1usize] as f64
+                && index == index.floor()
+            {
+                let pos = bind[base + 2usize] as usize + index as usize;
+                let token = comptime!(if op == PACKET_MIN {
+                    execution_ir::MINIMUM
+                } else {
+                    execution_ir::MAXIMUM
+                });
+                let prior = tags[pos].fetch_max(token);
+                if prior == crate::checked::machine::UNTOUCHED || prior == token {
+                    let dst = lane + (1usize + pending * 2usize) * count as usize;
+                    partials[dst] = pos as f64;
+                    partials[dst + count as usize] = r[d];
+                    partials[lane] = (pending + 1usize) as f64;
+                } else {
+                    target = -5i32;
+                }
+            } else {
+                target = -5i32;
+            }
         } else if comptime!(op == PACKET_REDUCE) {
             let base = comptime!(a * 8);
             let index = r[b];
@@ -540,14 +589,12 @@ fn block(
             {
                 let local = index as usize;
                 let pos = bind[base + 2usize] as usize + local;
-                if comptime!(op == LOAD && a == slots[0]) {
-                    r[d] = source0[local];
-                } else if comptime!(op == LOAD && a == slots[1]) {
-                    r[d] = source1[local];
-                } else if comptime!(op == LOAD && a == slots[2]) {
-                    r[d] = source2[local];
-                } else if comptime!(op == LOAD && a == slots[3]) {
-                    r[d] = source3[local];
+                if comptime!(op == LOAD && matches!(slots.get(a), Some(Source::Float(_)))) {
+                    let slot = comptime!(slots[a].position());
+                    r[d] = direct[slot][local];
+                } else if comptime!(op == LOAD && matches!(slots.get(a), Some(Source::Index(_)))) {
+                    let slot = comptime!(slots[a].position());
+                    r[d] = indices[slot][local] as f64;
                 } else if comptime!(op == LOAD) {
                     let kind = bind[base + 3usize];
                     if kind == 0u32 {
@@ -689,6 +736,12 @@ fn arithmetic(r: &mut Array<f64>, #[comptime] inst: Inst) -> i32 {
         r[d] = x.abs();
     } else if comptime!(op == SQRT) {
         r[d] = x.sqrt();
+    } else if comptime!(op == LOG) {
+        r[d] = crate::math::log64(x);
+    } else if comptime!(op == FLOOR) {
+        r[d] = x.floor();
+    } else if comptime!(op == POW32) {
+        r[d] = crate::math::pow32_rounded(x as f32, y as f32) as f64;
     } else if comptime!(op == FINITE) {
         r[d] = (x.abs() <= f64::MAX) as u32 as f64;
     } else if comptime!(op == NOT) {
@@ -769,6 +822,8 @@ fn direct(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
+    direct: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
     #[comptime] plan: Plan,
 ) {
     let lane = ABSOLUTE_POS;
@@ -792,11 +847,9 @@ fn direct(
             partials,
             report,
             count,
-            input,
-            input,
-            input,
-            input,
-            comptime!([usize::MAX; 4]),
+            direct,
+            indices,
+            comptime!(Vec::new()),
             comptime!(plan.prefix.clone()),
         );
         let index = comptime!(plan.index);
@@ -822,11 +875,9 @@ fn direct(
                         partials,
                         report,
                         count,
-                        input,
-                        input,
-                        input,
-                        input,
-                        comptime!([usize::MAX; 4]),
+                        direct,
+                        indices,
+                        comptime!(Vec::new()),
                         comptime!(plan.body[j].clone()),
                     );
                     if result < 0i32 {

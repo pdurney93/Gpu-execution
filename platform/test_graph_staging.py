@@ -3,6 +3,7 @@
 import gc
 import os
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 import warp as wp
@@ -99,7 +100,7 @@ class Staging(unittest.TestCase):
         gc.collect()
         np.testing.assert_array_equal(values[1:5], 2 * inputs)
 
-    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
     def test_sequence(self):
         order = np.arange(32, dtype=np.int32)
         indices = wp.array(order, device=self.device)
@@ -128,7 +129,8 @@ class Staging(unittest.TestCase):
         wp.capture_launch(cap.graph)
         np.testing.assert_array_equal(a.numpy(), order + 10.)
 
-    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_INDIRECT") == "off", "requires indirect grids")
     def test_indirect_iteration(self):
         indices = wp.array(np.arange(32, dtype=np.int32), device=self.device)
         parent = wp.array(np.r_[np.zeros(32), -9., -8., -7.], device=self.device)
@@ -157,7 +159,31 @@ class Staging(unittest.TestCase):
         np.testing.assert_array_equal(a.numpy(), [65.] * 32)
         np.testing.assert_array_equal(parent.numpy(), [65.] * 32 + [-9., -8., -7.])
         self.assertGreater(after["indirect_submissions"], before["indirect_submissions"])
-        self.assertLess(after["d2h_count"] - before["d2h_count"], 10)
+        if os.getenv("GPU_EXECUTION_INDIRECT_BATCH") == "1":
+            self.assertEqual(after["d2h_count"] - before["d2h_count"], 10)
+        else:
+            self.assertLess(after["d2h_count"] - before["d2h_count"], 10)
+        # The cached body must observe the refreshed predicate on each
+        # iteration, even when convergence is partway through a batch.
+        for interval in (1, 4, 32):
+            with patch.dict(os.environ, GPU_EXECUTION_INDIRECT_BATCH=str(interval)):
+                a.fill_(5.)
+                flag.fill_(1)
+                start = wp.graph_stats()["condition_reads"]
+                wp.capture_launch(cap.graph)
+                polls = wp.graph_stats()["condition_reads"] - start
+                self.assertEqual(polls, (10 + interval - 1) // interval)
+                np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        with patch.dict(os.environ, GPU_EXECUTION_INDIRECT_BATCH="0"):
+            flag.fill_(1)
+            with self.assertRaisesRegex(ValueError, "INDIRECT_BATCH"):
+                wp.capture_launch(cap.graph)
+            flag.zero_()
+        np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        # Rewarm if the interrupted replay dropped the cached block.
+        a.fill_(5.)
+        flag.fill_(1)
+        wp.capture_launch(cap.graph)
         indices.assign(np.arange(32, dtype=np.int32) + 1)
         wp.capture_launch(cap.graph)
         np.testing.assert_array_equal(a.numpy(), [65.] * 32)
@@ -167,7 +193,8 @@ class Staging(unittest.TestCase):
         np.testing.assert_array_equal(a.numpy(), [65.] * 32)
         np.testing.assert_array_equal(parent.numpy(), [65.] * 32 + [-9., -8., -7.])
 
-    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_INDIRECT") == "off", "requires indirect grids")
     def test_conditional_offsets_and_copies(self):
         n = 32
         root = wp.array(np.arange(n + 5, dtype=np.float64), device=self.device)
@@ -204,14 +231,17 @@ class Staging(unittest.TestCase):
         before = wp.graph_stats()
         wp.capture_launch(cap.graph)
         after = wp.graph_stats()
-        self.assertGreater(after["indirect_branches"], before["indirect_branches"])
-        self.assertEqual(after["condition_reads"], before["condition_reads"])
+        if os.getenv("GPU_EXECUTION_SEQUENCES") == "on":
+            self.assertGreater(after["indirect_branches"], before["indirect_branches"])
+            self.assertEqual(after["condition_reads"], before["condition_reads"])
+        else:
+            self.assertEqual(after["condition_reads"], before["condition_reads"] + 1)
         np.testing.assert_array_equal(root.numpy(), np.full(n + 5, 13.))
         np.testing.assert_array_equal(source.numpy(), np.full(n, 11.))
         np.testing.assert_array_equal(scratch.numpy(), np.full(n, 9.))
         self.assertEqual(flag.numpy()[0], 0)
 
-    @unittest.skipUnless(os.getenv("GPU_EXECUTION_SEQUENCES") == "on", "requires sequence cache")
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
     def test_repeated_scalar_proof(self):
         src = wp.array(np.array([4., 8.]), device=self.device)
         dst = wp.zeros(1, dtype=wp.float64, device=self.device)

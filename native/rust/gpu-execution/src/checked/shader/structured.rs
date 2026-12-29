@@ -16,6 +16,10 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
+// Mixed minimum and maximum contributions reuse the evaluator's ordered
+// packet fold. This sentinel is never written to an ownership tag.
+const EXTREMA: i32 = 0;
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Section {
     // Targets are one based. Zero means fallthrough and negatives are errors.
@@ -65,12 +69,16 @@ impl Structured {
 
     pub(in crate::checked) fn compile(code: &[u32], slots: u32, constants: &[f64]) -> Option<Self> {
         let (ops, tail) = code.as_chunks::<WORDS>();
+        let expanded = std::env::var("GPU_EXECUTION_EXTENDED_SHADER").as_deref() == Ok("on");
+        let slot_limit = if expanded { 256 } else { 96 };
+        let length_limit = if expanded { 4096 } else { 2560 };
         if !tail.is_empty()
-            || slots > 96
-            || !(2..=2560).contains(&ops.len())
+            || slots > slot_limit
+            || !(2..=length_limit).contains(&ops.len())
             || ops.last()?[0] != END
             // pow64 expands to a sizeable polynomial and special cases.
-            || ops.iter().filter(|op| op[0] == POW).count() > 2
+            || ops.iter().filter(|op| matches!(op[0], POW | POW32)).count() > 2
+            || ops.iter().filter(|op| op[0] == LOG).count() > 4
         {
             return None;
         }
@@ -93,6 +101,9 @@ impl Structured {
                 | NEG
                 | ABS
                 | SQRT
+                | LOG
+                | FLOOR
+                | POW32
                 | FINITE
                 | NOT
                 | ADD
@@ -138,7 +149,7 @@ impl Structured {
                 | RNG_STEP => {}
                 // An isolated final scatter uses the same segmented fold
                 // as the interpreter, with one packet entry per worker.
-                F_ATOMIC_ADD | F_ATOMIC_MAX => {
+                F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
                     let slot = ops[pc][2];
                     if op != F_ATOMIC_ADD
                         || pc + 1 != finish
@@ -150,13 +161,19 @@ impl Structured {
                                 || matches!(x[0], BRANCH_ZERO | JUMP) && x[1] as usize == finish
                         })
                     {
-                        let mode = if op == F_ATOMIC_MAX {
-                            execution_ir::MAXIMUM
-                        } else {
-                            execution_ir::SUM
+                        let mode = match op {
+                            F_ATOMIC_MAX => execution_ir::MAXIMUM,
+                            F_ATOMIC_MIN => EXTREMA,
+                            _ => execution_ir::SUM,
                         };
-                        if packet.replace((slot as usize, mode)).is_some() {
-                            return None;
+                        if let Some((previous, kind)) = packet.replace((slot as usize, mode)) {
+                            if previous != slot as usize
+                                || kind == execution_ir::SUM
+                                || mode == execution_ir::SUM
+                            {
+                                return None;
+                            }
+                            packet = Some((previous, EXTREMA));
                         }
                     } else {
                         scatter = Some(slot as usize);
@@ -209,7 +226,7 @@ impl Structured {
         if packet.is_some() && (counter.is_some() || scatter.is_some() || tile.is_some()) {
             return None;
         }
-        if starts.len() > 320 {
+        if starts.len() > if expanded { 640 } else { 320 } {
             return None;
         }
         for &(head, last) in &loops {
@@ -230,7 +247,10 @@ impl Structured {
             || starts.len() > 40;
         // A 256-element chunk can take more than one quantum even with a
         // short loop body. Keep the same hard cap as the large shader path.
-        let fuel = if large || super::super::program::chunked_loop(code) {
+        let stream = packet.is_some_and(|(_, mode)| mode == EXTREMA);
+        let fuel = if stream {
+            execution_ir::QUANTUM
+        } else if large || super::super::program::chunked_loop(code) {
             8 * execution_ir::QUANTUM
         } else {
             execution_ir::QUANTUM
@@ -249,11 +269,24 @@ impl Structured {
                     // between the literal index and the write. Stop at any
                     // possible clobber, including an unfurled vector write.
                     let literal = body[..i].iter().rev().find(|&&[code, dst, ..]| {
-                        !matches!(code, TID | LITERAL | SIZE | LOAD | BOUNDS | MOV
-                            | NEG | ABS | SQRT | FINITE | NOT | ADD..=I_MOD)
-                            || (dst == index && code != BOUNDS)
+                        !matches!(
+                            code,
+                            TID | LITERAL
+                                | SIZE
+                                | LOAD
+                                | BOUNDS
+                                | MOV
+                                | NEG
+                                | ABS
+                                | SQRT
+                                | FINITE
+                                | NOT
+                                | ADD..=I_MOD
+                        ) || (dst == index && code != BOUNDS)
                     });
-                    let Some(&[LITERAL, _, literal, _]) = literal else {continue};
+                    let Some(&[LITERAL, _, literal, _]) = literal else {
+                        continue;
+                    };
                     if let Some(&v) = constants.get(literal as usize) {
                         let lane = v as u32;
                         if lane < vector % 256 && v == lane as f64 {
@@ -268,7 +301,13 @@ impl Structured {
                 }
             }
             for op in &mut body {
-                if packet.is_some() && matches!(op[0], F_ATOMIC_ADD | F_ATOMIC_MAX) {
+                if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX) {
+                    op[0] = if op[0] == F_ATOMIC_MIN {
+                        PACKET_MIN
+                    } else {
+                        PACKET_MAX
+                    };
+                } else if packet.is_some() && matches!(op[0], F_ATOMIC_ADD | F_ATOMIC_MAX) {
                     op[0] = PACKET_REDUCE;
                 }
                 // Allow constant folding of small integer loop bounds and
@@ -435,15 +474,31 @@ impl Structured {
         tags: &mut Buffer<i32>,
         report: &mut Buffer<i32>,
         sources: &[(usize, &Buffer<f64>)],
+        indices: &[(usize, &Buffer<i32>)],
         active: usize,
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected an accelerator")?;
         let bind = device.resident(table)?;
         let counters = report.len() - 1;
-        // Only slot indices enter the compiled plan. Resolve buffers afresh
-        // for every launch and reuse the input binding for unused arguments.
-        let slots = std::array::from_fn(|i| sources.get(i).map_or(usize::MAX, |s| s.0));
-        let arg = |i: usize| sources.get(i).map_or(input, |s| s.1).arg();
+        // Only read-only ports with no staged alias may use direct
+        // bindings. The checked shader still validates every address.
+        let mut slots = vec![Source::Bank; table.len() / execution_ir::HEADER];
+        for (index, &(slot, _)) in sources.iter().enumerate() {
+            slots[slot] = Source::Float(index);
+        }
+        for (index, &(slot, _)) in indices.iter().enumerate() {
+            slots[slot] = Source::Index(index);
+        }
+        fn direct_args<T: crate::Element>(buffers: &[(usize, &Buffer<T>)]) -> SequenceArg<Box<[T]>>
+        where
+            Box<[T]>: LaunchArg<RuntimeArg = BufferArg>,
+        {
+            let mut args = SequenceArg::new();
+            for (_, buffer) in buffers {
+                args.push(buffer.arg());
+            }
+            args
+        }
         // Preserve the interpreter's window boundaries and per-lane
         // packet order. The shader may only finish in one quantum and
         // one packet per worker. A spill retries the entire transaction.
@@ -453,10 +508,13 @@ impl Structured {
                 return Ok(5);
             }
             let partials = device.scratch_empty::<f64>(active * (1 + BINS))?;
+            // Keep window boundaries and reduction order unchanged. The
+            // error is sticky, completions are additive, and only a tiny
+            // tail can write report[1] after a full (>32 lane) window.
+            // Bound work before observing a failure. Every write stays
+            // transactional until all windows have passed validation.
+            let mut pending = 0;
             for first in (0..n).step_by(active) {
-                if first != 0 {
-                    report.fill(0)?;
-                }
                 let size = active.min(n - first);
                 execute::launch(
                     &gpu.client,
@@ -470,23 +528,45 @@ impl Structured {
                     report.arg(),
                     size as u32,
                     first as u32,
-                    arg(0),
-                    arg(1),
-                    arg(2),
-                    arg(3),
-                    slots,
+                    direct_args(sources),
+                    direct_args(indices),
+                    slots.clone(),
                     self.clone(),
                 );
                 device.submitted();
-                if header[1] != 0 {
+                if mode != EXTREMA && header[1] != 0 {
                     bins::reduce(&partials, staged, tags, report, header, size, mode)?;
                 }
+                pending += size;
+                if mode != EXTREMA && first + size < n && active > 32 && pending < 8 * active {
+                    continue;
+                }
                 let result = report.read()?;
-                if result[2..].iter().sum::<i32>() != size as i32 {
+                if result[2..].iter().sum::<i32>() != pending as i32 {
                     return Err("incomplete packet dispatch".into());
                 }
                 if result[0] != 0 {
                     return Ok(result[0]);
+                }
+                if mode == EXTREMA && result[1] != 0 {
+                    let width = result[1] as usize;
+                    if width >= execution_ir::PACKET {
+                        return Ok(5);
+                    }
+                    crate::checked::packets::DevicePacket {
+                        device,
+                        registers: &partials,
+                        tags,
+                        staged_len: staged.len(),
+                        staged,
+                        packet: 0,
+                        active: size,
+                    }
+                    .flush(width, false, false)?;
+                }
+                if first + size < n {
+                    report.fill(0)?;
+                    pending = 0;
                 }
             }
             return Ok(0);
@@ -516,11 +596,9 @@ impl Structured {
                 partials.arg(),
                 report.arg(),
                 n as u32,
-                arg(0),
-                arg(1),
-                arg(2),
-                arg(3),
-                slots,
+                direct_args(sources),
+                direct_args(indices),
+                slots.clone(),
                 self.clone(),
                 slot * execution_ir::HEADER,
             );
@@ -538,11 +616,9 @@ impl Structured {
                 partials.arg(),
                 report.arg(),
                 n as u32,
-                arg(0),
-                arg(1),
-                arg(2),
-                arg(3),
-                slots,
+                direct_args(sources),
+                direct_args(indices),
+                slots.clone(),
                 chunk.clone(),
             );
         } else {
@@ -569,11 +645,9 @@ impl Structured {
                 report.arg(),
                 n as u32,
                 0,
-                arg(0),
-                arg(1),
-                arg(2),
-                arg(3),
-                slots,
+                direct_args(sources),
+                direct_args(indices),
+                slots.clone(),
                 self.clone(),
             );
         }
@@ -629,11 +703,9 @@ fn region(
     count: u32,
     owner: i32,
     start: i32,
-    source0: &[f64],
-    source1: &[f64],
-    source2: &[f64],
-    source3: &[f64],
-    #[comptime] slots: [usize; 4],
+    direct: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
+    #[comptime] slots: Vec<Source>,
     #[comptime] sections: Vec<Section>,
 ) -> i32 {
     let mut cursor = start;
@@ -655,11 +727,9 @@ fn region(
                         partials,
                         report,
                         count,
-                        source0,
-                        source1,
-                        source2,
-                        source3,
-                        slots,
+                        direct,
+                        indices,
+                        comptime!(slots.clone()),
                         comptime!(sections[i].block.clone()),
                     );
                     if cursor == 0i32 {
@@ -683,11 +753,9 @@ fn region(
                     count,
                     owner,
                     cursor,
-                    source0,
-                    source1,
-                    source2,
-                    source3,
-                    slots,
+                    direct,
+                    indices,
+                    comptime!(slots.clone()),
                     comptime!(sections[i].nested.clone()),
                 );
             }
@@ -706,11 +774,9 @@ fn execute(
     report: &mut [Atomic<i32>],
     count: u32,
     first: u32,
-    source0: &[f64],
-    source1: &[f64],
-    source2: &[f64],
-    source3: &[f64],
-    #[comptime] slots: [usize; 4],
+    direct: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
+    #[comptime] slots: Vec<Source>,
     #[comptime] plan: Structured,
 ) {
     let lane = ABSOLUTE_POS;
@@ -737,18 +803,18 @@ fn execute(
             count,
             (first as usize + lane) as i32 + 1i32,
             1i32,
-            source0,
-            source1,
-            source2,
-            source3,
-            slots,
+            direct,
+            indices,
+            comptime!(slots.clone()),
             comptime!(plan.body.sections.to_vec()),
         );
         if result != comptime!(plan.finish) {
             report[0].fetch_max(result.abs().max(1i32));
         }
         if comptime!(plan.packet.is_some()) {
-            if count <= 32u32 {
+            if comptime!(plan.packet.is_some_and(|(_, mode)| mode == EXTREMA)) {
+                report[1].fetch_max(partials[lane] as i32);
+            } else if count <= 32u32 {
                 let mask = partials[lane] as u32;
                 report[1].fetch_max(mask.count_ones() as i32);
             }
@@ -763,6 +829,104 @@ fn execute(
 mod tests {
     use super::*;
     use crate::checked::{take_compiled_path, Binding, CompiledPath, Program};
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn mixed_extrema_match_interpreter_and_reject_conflicts() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [LITERAL, 3, 1, 0],
+            [F_ATOMIC_MIN, 1, 1, 2],
+            [F_ATOMIC_MAX, 1, 1, 3],
+            [F_ATOMIC_MAX, 1, 1, 3],
+            [END, 0, 0, 0],
+        ];
+        for n in [7, 1025] {
+            let values = device.upload(&(0..n).map(|i| i as f64 - 3.5).collect::<Vec<_>>())?;
+            for dest in [17., 0., 18.] {
+                let constants = [0., dest];
+                let mut expected = vec![];
+                for budget in [ShaderBudget::Disabled, ShaderBudget::Large] {
+                    let p = Program::new(4, code.as_flattened(), &constants)
+                        .with_structured_shader_budget(budget);
+                    let mut out = device.upload(&[0.; 18])?;
+                    take_compiled_path();
+                    let status = p.execute(
+                        &device,
+                        n,
+                        &mut [
+                            Binding::Input(&values, 1, 1),
+                            Binding::Update(&mut out, 1, 1),
+                        ],
+                    );
+                    let result = out.read()?;
+                    if dest != 17. {
+                        assert!(status.is_err());
+                        assert_eq!(result, [0.; 18]);
+                    } else {
+                        status?;
+                        assert_eq!(result[0], -3.5);
+                        assert_eq!(result[17], n as f64 - 4.5);
+                        if budget == ShaderBudget::Large {
+                            assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                        }
+                    }
+                    if budget == ShaderBudget::Disabled {
+                        expected = result;
+                    } else {
+                        assert_eq!(result, expected);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn compiled_transcendentals_use_the_evaluator_math() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let values = device.upload(&[0.125, 0.55, 1., 1.125, 3.75])?;
+        // The driver may contract the polynomial in exp64 differently
+        // after inlining. Keep EXP on the existing evaluator.
+        assert!(Structured::new([[EXP, 0, 0, 0], [END, 0, 0, 0]].as_flattened(), 1).is_none());
+        for op in [FLOOR, LOG, POW32] {
+            let code = [
+                [TID, 0, 0, 0],
+                [LOAD, 1, 0, 0],
+                [LITERAL, 2, 0, 0],
+                [op, 3, 1, if op == POW32 { 2 } else { 0 }],
+                [STORE, 3, 1, 0],
+                [END, 0, 0, 0],
+            ];
+            let mut expected = Vec::new();
+            for compiled in [false, true] {
+                let p =
+                    Program::new(4, code.as_flattened(), &[2.25]).with_structured_shader(compiled);
+                let mut out = device.upload(&[0.; 5])?;
+                take_compiled_path();
+                p.execute(
+                    &device,
+                    5,
+                    &mut [
+                        Binding::Input(&values, 1, 1),
+                        Binding::Update(&mut out, 1, 1),
+                    ],
+                )?;
+                if compiled {
+                    assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                    assert_eq!(out.read()?, expected);
+                } else {
+                    expected = out.read()?;
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires an explicit accelerator"]
@@ -1416,9 +1580,9 @@ mod tests {
             let expected = run(&baseline)?;
             let before = d.stats().d2h_count;
             assert_eq!(run(&trial)?, expected);
-            if n == 4097 {
-                // A full window reads the completion report, then the
-                // test reads the result. No device count is read in between.
+            if n == 4097 || (n == 513 && fast) {
+                // A full window or a group of short windows reads one
+                // completion report, then the test reads the result.
                 assert_eq!(d.stats().d2h_count - before, 2);
             }
             assert_eq!(take_compiled_path().is_some(), fast);

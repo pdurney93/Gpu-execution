@@ -102,6 +102,7 @@ def worker(args, root):
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
          translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
          sweeps=os.environ.get("GPU_EXECUTION_SWEEPS") if not native else None,
+         typed_reads=os.environ.get("GPU_EXECUTION_TYPED_READS") if not native else None,
          packed_sha256=sha256((package / "solvers/npf662_packed.py").read_bytes()).hexdigest(),
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
          indirect=os.environ.get("GPU_EXECUTION_INDIRECT", "auto") if not native else None,
@@ -202,7 +203,12 @@ def compare(args):
                 env.pop("PYTHONPATH", None)
             else:
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
-                if mode in ("vulkan-sweeps-on", "vulkan-sweeps-indirect-on"):
+                if mode in ("vulkan-typed-on", "vulkan-packed-on"):
+                    env["GPU_EXECUTION_SEQUENCES"] = "on"
+                    env["GPU_EXECUTION_INDIRECT"] = "off"
+                    env["GPU_EXECUTION_SWEEPS"] = "off"
+                    env["GPU_EXECUTION_TYPED_READS"] = "off" if mode == "vulkan-packed-on" else "on"
+                elif mode in ("vulkan-sweeps-on", "vulkan-sweeps-indirect-on"):
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
                     env["GPU_EXECUTION_INDIRECT"] = "off" if mode == "vulkan-sweeps-on" else "auto"
                     env["GPU_EXECUTION_SWEEPS"] = "on"
@@ -291,6 +297,7 @@ def main():
     modes = ["cuda-on", "cuda-off", "vulkan-on", "vulkan-off"]
     extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-static-on", "vulkan-base-on"]
     extras.extend(["cuda-tiled-on", "cuda-tiled-off"])
+    extras.extend(["vulkan-typed-on", "vulkan-packed-on"])
     extras.extend(["vulkan-sweeps-on", "vulkan-sweeps-indirect-on"])
     extras.extend(["vulkan-physical-on", "vulkan-transpose-on"])
     parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")

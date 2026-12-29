@@ -82,6 +82,7 @@ impl Case {
             Iterative => (3, 0, 2),
             Checked => (3, 0, 3),
             StructuredGather => (8, 6, 18),
+            OrderedFold => (2, 0, 2),
             CompiledQueue | WorkQueue => (2, 1, 0),
             Atomic => (3, 1, 1),
             Reduction | SumTail => (1, 0, 1),
@@ -128,6 +129,7 @@ impl Case {
         let largest = match self.key.family {
             Family::Checked => 6 * bytes,
             Family::StructuredGather => 7 * bytes + 64,
+            Family::OrderedFold => 2 * bytes + 64,
             Family::CompiledQueue | Family::WorkQueue => 2 * bytes + 64,
             _ => bytes,
         };
@@ -152,6 +154,9 @@ impl Case {
                 self.count,
                 self.key.family,
             )?));
+        }
+        if self.key.family == Family::OrderedFold {
+            return Ok(Box::new(super::ordered::Fold::new(d, self.count)?));
         }
         if self.key.family == Family::StructuredGather {
             return Ok(Box::new(super::gather::Gather::new(d, self.count)?));
@@ -548,7 +553,7 @@ macro_rules! fields {
                     let x = &self.x;
                     let out = &mut self.out;
                     match self.spec.key.family {
-                        Graph | Readback | Checked | StructuredGather | CompiledQueue
+                        Graph | Readback | Checked | StructuredGather | OrderedFold | CompiledQueue
                         | WorkQueue => Err("unexpected array workload".into()),
                         Elementwise => affine(d, n, x, out),
                         Stencil2d => plane(d, [h, w], x, out, w as i32),

@@ -57,6 +57,7 @@ impl Options {
                 Readback,
                 Checked,
                 StructuredGather,
+                OrderedFold,
                 CompiledQueue,
                 WorkQueue,
                 Iterative,
@@ -119,6 +120,7 @@ impl Options {
                             | Readback
                             | Checked
                             | StructuredGather
+                            | OrderedFold
                             | CompiledQueue
                             | WorkQueue
                     )
@@ -139,7 +141,7 @@ impl Options {
                     }
                     if matches!(
                         family,
-                        Checked | StructuredGather | CompiledQueue | WorkQueue
+                        Checked | StructuredGather | OrderedFold | CompiledQueue | WorkQueue
                     ) && precision != Precision::F64
                     {
                         continue;
@@ -225,6 +227,9 @@ fn candidates(key: Workload, hardware: &Hardware, exhaustive: bool) -> Vec<Strat
     }
     if key.family == Family::Readback {
         return vec![Strategy::paired_reads()];
+    }
+    if key.family == Family::OrderedFold {
+        return vec![Strategy::linear(32, 1), Strategy::linear(64, 1)];
     }
     if key.family == Family::Graph {
         let mut variants = vec![Strategy::batched(4), Strategy::batched(16)];

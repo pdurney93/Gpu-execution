@@ -180,6 +180,13 @@ impl Profile {
                 || (key.rank < 3 && c.strategy.group[2] > 1)
                 || (key.rank < 2 && c.strategy.group[1] > 1)
                 || (key.family == Family::Atomic && c.strategy.items > 1)
+                || (key.family == Family::OrderedFold
+                    && (key.kernel.is_some()
+                        || key.rank != 1
+                        || key.precision != Precision::F64
+                        || key.size == Size::Tiny
+                        || !matches!(c.strategy.group, [32 | 64 | 128, 1, 1])
+                        || c.strategy.items != 1))
                 || (matches!(key.family, Family::Checked | Family::StructuredGather)
                     && (key.kernel.is_some()
                         || key.rank != 1

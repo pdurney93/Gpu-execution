@@ -96,7 +96,7 @@ work=$(mktemp -d)
 
 ## Reusable dispatch sequences
 
-Set `GPU_EXECUTION_SEQUENCES=on` before capture to record runs of at least
+The current default (`GPU_EXECUTION_SEQUENCES=auto`) records runs of at least
 six compatible generated kernels. On the first actual execution, a run
 collects only direct dispatches certified by the checked access proof.
 It re-encodes their descriptors into a CubeCL wgpu graph without applying
@@ -123,7 +123,8 @@ Seq enables wgpu recording on top of plain.
 There were no warm invalidations or recaptures. The large case's
 independent acceptance took 169 and 514 ms with sequences. The numerical
 solution phase took 707 and 709 ms, versus 624 and 878 ms with plain
-replay. Keep recordings opt-in pending more stable whole-solve evidence.
+replay. This early version kept recordings opt-in. Later revisions below
+reduce recaptures and distinguish single branches from iterative loops.
 Use `--profile` to measure individual portable host launches separately.
 The profiler leaves fusion and indirect paths enabled. A kernel's host
 time can include a wait for earlier dispatches. Recorded sequences count
@@ -447,3 +448,66 @@ host with previously built dependencies available. Populating the
 store can also slow a one-shot run. Reopening saved 75% and 96% of
 first-solve time respectively in this screen. No warm throughput
 improvement is inferred from these startup measurements.
+
+## Automatic recordings and checked shader screens
+
+The default records eligible runs and uses indirect dispatch for
+complete, proven loops. Individual generated branches use cached
+sequences with host selection. Set `GPU_EXECUTION_SEQUENCES=on` to
+also try indirect grids for those branches, `off` to run individual
+commands, or `GPU_EXECUTION_INDIRECT=off` to disable indirect execution.
+Predicate refresh, signal checks and certification still apply. No
+inactive branch may publish a result or validation failure.
+
+In the [250 × 400 pressure screen](../../platform/results/graph-gtx1050/polling-and-roughness.json),
+16 iterations with polling intervals 1, 4, 8 and 16 took 23.69, 20.98,
+19.07 and 19.76 ms respectively. The loop needed 16, 4, 2 and 1 host
+checks. CUDA took 5.35 ms. Use `--batches 1 4 16` with the paired basin
+harness to compare alternatives with the calibrated or default interval.
+The file also includes a separate two-step, roughness 0.035 comparison.
+The earlier mixed-sequence build took 41.60 ms, the newer build took
+36.83 ms and CUDA took 10.72 ms. All performed 34 iterations.
+
+[Darcy screens](../../platform/results/graph-gtx1050/binding-screens.csv)
+compare additional direct FP64 and signed int32 inputs with the previous
+four FP64 slots. Staged writes still use the original checked journal.
+On the large grid the two-round median fell from 733.16 to 679.48 ms.
+A second four-round comparison gave 761.63 and 694.58 ms, with variable
+host load and an outlier over 1.2 seconds. On 459 cells the extra slots
+cost 55.89 versus 48.74 ms. Vulkan therefore tries the extra inputs for
+medium and larger dispatches on devices with sufficient binding slots.
+Use `GPU_EXECUTION_TYPED_READS=off` or `on` for a controlled comparison.
+A subgroup ballot experiment regressed both sizes and was removed.
+Grouping completion reports for at most eight full packet windows cut
+16 downloads per large Darcy solve without changing the 32-way fold.
+
+The [Hancock channel screen](../../platform/results/graph-gtx1050/hancock-compilation.json)
+uses alternating CUDA and Vulkan workers. Vulkan normally runs a host
+loop. With `--vulkan-graph` a disposable copy of the pinned source also
+permits Vulkan in the graph capability check. The captured trial reused
+the graph and took 108.37 ms against 1.93 ms on CUDA. It still made 82
+downloads. Setting `GPU_EXECUTION_STRUCTURED_SHADER=large` and
+`GPU_EXECUTION_EXTENDED_SHADER=on` experimentally raised the expansion
+budget to 4,096 instructions and 256 registers. Nine of fourteen kernel
+and grid combinations then used checked shaders, including both major
+stencils. Profiled warm time was about 92 ms, with 33.8 s on first use.
+This is diagnostic evidence only. The extra budget remains opt-in.
+An inlined FP64 exponential changed exp(1) by one ULP on this driver
+and was removed. The direct minimum and maximum path uses the original
+ordered packet fold, and retries the checked evaluator for spills.
+
+Use `--profile` to separate per-kernel compiled paths, discarded
+schedules and transfers without adding per-kernel synchronization.
+The profiler reports maximum IR instruction, register and retained
+window sizes for each kernel and extent. Cached dispatches are counted
+at the graph level. An exact kernel trace can expand the graph and is
+unsuitable for accepting speedups.
+
+The [ordered-fold calibration](../../platform/results/graph-gtx1050/ordered-calibration.json)
+selected 32 lanes for 100,003 and 10,000,003 terms and retained 128 for
+10,003 and 1,000,003. In the [solver check](../../platform/results/graph-gtx1050/ordered-qualification.json)
+the saved profile adjusted 17 launches at 250 × 400, with medians of
+17.96 ms versus 18.35 ms untuned. No launches were adjusted at 1000 ×
+1000, where even the two equivalent workers differed by 6 ms. The small
+timing change does not establish a reliable solver speedup. Retain the
+deterministic default unless a compatible profile is loaded.

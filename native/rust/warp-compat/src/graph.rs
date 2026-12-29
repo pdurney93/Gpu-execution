@@ -83,7 +83,10 @@ pub(super) fn generated(py: Python<'_>, cmd: generated::Command) -> PyResult<()>
 }
 fn finalize(ops: Vec<Op>) -> Plan {
     #[cfg(feature = "vulkan")]
-    if std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() == Ok("on") {
+    if matches!(
+        std::env::var("GPU_EXECUTION_SEQUENCES").as_deref(),
+        Ok("auto" | "on") | Err(std::env::VarError::NotPresent)
+    ) {
         return sequence::group(ops);
     }
     ops.into()
@@ -272,10 +275,19 @@ struct Graph {
 impl Graph {
     #[getter]
     fn fused_pairs(&self) -> usize {
-        self.commands
-            .iter()
-            .filter(|op| matches!(op, Op::Pair(..)))
-            .count()
+        fn count(ops: &[Op]) -> usize {
+            let mut total = 0;
+            for op in ops {
+                match op {
+                    Op::Pair(..) => total += 1,
+                    #[cfg(feature = "vulkan")]
+                    Op::Block(block) => total += count(&block.ops),
+                    _ => {}
+                }
+            }
+            total
+        }
+        count(&self.commands)
     }
 }
 #[pyclass(unsendable)]

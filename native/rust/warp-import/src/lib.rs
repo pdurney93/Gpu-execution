@@ -1150,9 +1150,6 @@ impl Compiler<'_> {
         // Indexed copies can carry counts too large to represent in f64.
         // Limit extra compilation to kernels with an array-to-array store.
         if let Ok(t) = &mut result {
-            if self.portable {
-                return result;
-            }
             if t.generic.is_some()
                 && f.body.iter().any(|stmt| {
                     matches!(stmt, Stmt::Assign(a)
@@ -1231,6 +1228,7 @@ impl Compiler<'_> {
                 alias: self.alias,
                 constants: self.constants.clone(),
                 allow_checked: self.allow_checked,
+                portable: self.portable,
                 allow_ordered: self.allow_ordered,
                 ..Default::default()
             };

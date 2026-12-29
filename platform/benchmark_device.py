@@ -2,6 +2,7 @@
 """Match physical GPUs across separated Warp and Vulkan benchmark processes."""
 from hashlib import sha256
 import json
+from statistics import median
 import socket
 import subprocess
 import sys
@@ -95,3 +96,65 @@ def cool(limit, pci):
             return t
         sleep(2)
     raise RuntimeError(f"cooling required ({t} C)")
+
+
+def alternate_workers(args, path, commands, metric, work_keys):
+    """Run persistent workers in opposing orders, starting with a CUDA oracle."""
+    workers = {}
+    samples = []
+    metadata = {}
+    try:
+        for name, (command, env) in commands.items():
+            proc = subprocess.Popen(command, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, text=True, env=env)
+            workers[name] = proc
+            metadata[name] = receive(proc, "ready")
+        adapter = metadata["cuda"]["adapter"]
+        if not adapter or any(entry["adapter"] != adapter for entry in metadata.values()):
+            raise ValueError("expected the same host and physical GPU")
+        work = None
+        for rnd in range(args.repeat + 1):
+            temperature = cool(args.max_temperature, adapter["pci"])
+            order = list(workers)
+            if rnd > 0:
+                shift = ((rnd - 1) // 2) % len(workers)
+                order = order[shift:] + order[:shift]
+                if rnd % 2 == 0:
+                    order.reverse()
+            for pos, name in enumerate(order):
+                proc = workers[name]
+                proc.stdin.write("run\n")
+                proc.stdin.flush()
+                sample = receive(proc, "solve")
+                sample.update(mode=name, round=rnd, position=pos, temperature_c=temperature)
+                current = tuple(sample[key] for key in work_keys)
+                if work is None:
+                    work = current
+                if current != work:
+                    raise ValueError(f"different work per solve for {work_keys}")
+                samples.append(sample)
+                print(rnd, name, round(1000 * sample[metric], 3), "ms",
+                      work, flush=True)
+    finally:
+        for proc in workers.values():
+            proc.stdin.close()
+        for proc in workers.values():
+            try:
+                proc.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait()
+    reports = {}
+    for name, proc in workers.items():
+        if proc.returncode:
+            raise RuntimeError(f"{name} worker failed")
+        reports[name] = json.loads((path / (name + ".json")).read_text())
+        reports[name].pop("samples")
+    times = {}
+    for mode in workers:
+        times[mode] = [s[metric] for s in samples if s["round"] and s["mode"] == mode]
+    throughput = median(a / b for a, b in zip(times["cuda"], times["vulkan"], strict=True))
+    with args.output.open("x") as stream:
+        json.dump(dict(reports=reports, samples=samples, throughput=throughput),
+                  stream, indent=2, allow_nan=False)
+    print(f"Matched Vulkan throughput {throughput:.2%}")

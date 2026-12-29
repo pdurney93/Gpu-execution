@@ -394,7 +394,7 @@ impl Key {
             ordered::launch(
                 &gpu.client,
                 CubeCount::Static(self.n as u32, 1, 1),
-                CubeDim::new_1d(128),
+                CubeDim::new_1d(device.ordered_lanes(self.n)),
                 params.arg(),
                 input,
                 indices,
@@ -858,8 +858,9 @@ fn ordered(
     let begin = r[comptime!(plan.index)];
     let len = (r[comptime!(plan.limit)] - begin).max(0.0f64) as usize;
     let lane = UNIT_POS as usize;
-    for round in 0..2usize {
-        let pos = lane + round * 128usize;
+    let width = CUBE_DIM as usize;
+    for round in 0..(256usize / width) {
+        let pos = lane + round * width;
         if pos < len {
             r[comptime!(plan.index)] = begin + pos as f64;
             region(

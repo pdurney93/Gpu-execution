@@ -8,7 +8,7 @@ use std::collections::HashSet;
 const MINIMUM: usize = 6;
 
 pub(super) struct Block {
-    ops: Vec<Op>,
+    pub(super) ops: Vec<Op>,
     cache: RefCell<Option<Vec<Range>>>,
 }
 struct Range {
@@ -251,6 +251,12 @@ impl Block {
         if trace::active() || std::env::var("GPU_EXECUTION_INDIRECT").as_deref() == Ok("off") {
             return Ok(false);
         }
+        // A long run of skipped branches can reuse one host predicate.
+        // Prefer indirect batching for complete loops. Explicit sequence
+        // mode also allows isolated branches for adapter-specific trials.
+        if !repeat && std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() != Ok("on") {
+            return Ok(false);
+        }
         let Some(mut ranges) = self.cache.take() else {
             return Ok(false);
         };
@@ -260,14 +266,14 @@ impl Block {
                 let a = test.bind(py).try_borrow()?;
                 if a.window.is_none() && !a.host_view.active() {
                     let settings = match &*a.data()? {
-                        Storage::I32(x) => x.allocation_id().map(|id| {
+                        Storage::I32(x) => {
                             let batch = if repeat {
-                                x.device().indirect_batch(range.largest).clamp(1, 64)
+                                indirect::batch_size(x.device(), range.largest)?
                             } else {
                                 1
                             };
-                            (id, batch)
-                        }),
+                            x.allocation_id().map(|id| (id, batch))
+                        }
                         _ => None,
                     };
                     drop(a);

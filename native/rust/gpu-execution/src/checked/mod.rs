@@ -71,6 +71,12 @@ pub fn take_device_retry() -> Option<DeviceRetry> {
     RETRY.take()
 }
 
+/// Observe one dispatch without consuming the independent kernel trace.
+#[doc(hidden)]
+pub fn dispatch_evidence() -> (Option<CompiledPath>, Option<DeviceRetry>, Option<&'static str>) {
+    (COMPILED.get(), RETRY.get(), SKIP.get())
+}
+
 fn discarded(schedule: &'static str, status: i32) {
     let reason = match status {
         1 => "instruction budget",
@@ -590,6 +596,28 @@ fn attempt(
     let host = device.target() == crate::Target::Cpu;
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let mut sources = Vec::new();
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let mut indices = Vec::new();
+    // Six storage buffers, scalar arguments and binding metadata. A
+    // smaller device keeps the ordinary packed snapshot for the tail.
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let direct_limit = if matches!(schedule, Schedule::Structured(_)) {
+        device
+            .accelerator()
+            .map_or(0, |gpu| gpu.storage_bindings.saturating_sub(8))
+    } else {
+        0
+    };
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    let typed = direct_limit > 0 && match std::env::var("GPU_EXECUTION_TYPED_READS").as_deref() {
+        Ok("on") => true,
+        Ok("off") => false,
+        Ok("auto") | Err(std::env::VarError::NotPresent) => {
+            matches!(device.target(), crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc)
+                && n > 16_384 && direct_limit > 4
+        }
+        _ => return Err("GPU_EXECUTION_TYPED_READS must be auto, on or off".into()),
+    };
     for (_slot, (arg, header)) in bindings.iter().zip(headers).enumerate() {
         match arg {
             Binding::Alias(..) | Binding::SharedUpdate(..) if header[3] != 1 => {
@@ -597,14 +625,20 @@ fn attempt(
             }
             Binding::Input(x, ..) if header[3] == 0 => {
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-                if matches!(schedule, Schedule::Structured(_))
-                    && sources.len() < 4
-                    && header[1] != 0
-                {
-                    if let Some(source) = x.device_input() {
-                        header[3] = DIRECT_INPUT;
-                        sources.push((_slot, source));
-                        continue;
+                if header[1] != 0 && sources.len() + indices.len() < direct_limit {
+                    if typed {
+                        if let Some(index) = x.device_indices() {
+                            header[3] = DIRECT_INPUT;
+                            indices.push((_slot, index));
+                            continue;
+                        }
+                    }
+                    if typed || sources.len() < 4 {
+                        if let Some(source) = x.device_input() {
+                            header[3] = DIRECT_INPUT;
+                            sources.push((_slot, source));
+                            continue;
+                        }
                     }
                 }
                 if !host || x.host_input().is_none() {
@@ -780,6 +814,7 @@ fn attempt(
                         .as_mut()
                         .ok_or("missing structured completion counters")?,
                     &sources,
+                    &indices,
                     active,
                 )?,
             )

@@ -1,0 +1,158 @@
+{
+  "initialization_s": 0.146167312,
+  "elapsed_s": 2.460177774,
+  "hardware": {
+    "selector": "vulkan:0",
+    "name": "NVIDIA GeForce GTX 1050",
+    "kind": "DiscreteGpu(0)",
+    "software": false,
+    "vendor": "NVIDIA",
+    "vendor_id": 4318,
+    "device_id": 7309,
+    "pci_bus_id": "0000:01:00.0",
+    "driver": "NVIDIA 580.196.07",
+    "backend": "Vulkan / CubeCL 0.11.4 / SPIR-V",
+    "compiler": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "runtime": "9c1bb4fde2197943",
+    "fingerprint": "spirv_4318_7309",
+    "device_local_heap_bytes": 4294967296,
+    "max_allocation_bytes": 2147483644,
+    "vector_registers": null,
+    "multiprocessors": null,
+    "load_width": 128,
+    "fp32": true,
+    "fp64": true,
+    "int64": true,
+    "limits": {
+      "max_buffer_bytes": 4292870144,
+      "max_binding_bytes": 2147483644,
+      "storage_bindings": 524288,
+      "max_invocations": 1536,
+      "workgroup_size": [
+        1536,
+        1024,
+        64
+      ],
+      "workgroup_storage_bytes": 49152,
+      "max_groups_per_axis": 65535,
+      "subgroup_sizes": [
+        32,
+        32
+      ],
+      "float32_atomic": true,
+      "int64_atomic_min_max": true,
+      "int64_atomic_all": true,
+      "timestamp_query": true,
+      "subgroup": true,
+      "subgroup_barrier": true,
+      "indirect_dispatch": true
+    }
+  },
+  "result": {
+    "elapsed_s": 2.3139992,
+    "budget_exhausted": false,
+    "reused": 0,
+    "skipped_memory": 0,
+    "rejected": 0,
+    "extended_confirmations": 1,
+    "reverted": 0,
+    "trials": [
+      {
+        "workload": {
+          "family": "ordered_fold",
+          "precision": "f64",
+          "rank": 1,
+          "size": "medium",
+          "kernel": null
+        },
+        "strategy": {
+          "group": [
+            32,
+            1,
+            1
+          ],
+          "items": 1,
+          "batch": 8
+        },
+        "elements": 100003,
+        "baseline_s": 0.00019538165625,
+        "selected_s": 0.00017881328125,
+        "tested": 3,
+        "exhaustive": false,
+        "max_abs_error": 0.0
+      },
+      {
+        "workload": {
+          "family": "ordered_fold",
+          "precision": "f64",
+          "rank": 1,
+          "size": "large",
+          "kernel": null
+        },
+        "strategy": {
+          "group": [
+            128,
+            1,
+            1
+          ],
+          "items": 1,
+          "batch": 8
+        },
+        "elements": 1000003,
+        "baseline_s": 0.0017058533333333334,
+        "selected_s": 0.0017058533333333334,
+        "tested": 3,
+        "exhaustive": false,
+        "max_abs_error": 0.0
+      },
+      {
+        "workload": {
+          "family": "ordered_fold",
+          "precision": "f64",
+          "rank": 1,
+          "size": "small",
+          "kernel": null
+        },
+        "strategy": {
+          "group": [
+            128,
+            1,
+            1
+          ],
+          "items": 1,
+          "batch": 8
+        },
+        "elements": 10003,
+        "baseline_s": 0.0000307895625,
+        "selected_s": 0.0000307895625,
+        "tested": 3,
+        "exhaustive": false,
+        "max_abs_error": 0.0
+      },
+      {
+        "workload": {
+          "family": "ordered_fold",
+          "precision": "f64",
+          "rank": 1,
+          "size": "huge",
+          "kernel": null
+        },
+        "strategy": {
+          "group": [
+            32,
+            1,
+            1
+          ],
+          "items": 1,
+          "batch": 8
+        },
+        "elements": 10000003,
+        "baseline_s": 0.016382357,
+        "selected_s": 0.015042576,
+        "tested": 3,
+        "exhaustive": false,
+        "max_abs_error": 0.0
+      }
+    ]
+  }
+}

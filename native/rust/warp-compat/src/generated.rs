@@ -55,6 +55,7 @@ pub(super) struct Declaration {
     pub(super) overloads: HashMap<usize, Arc<Declaration>>,
     source: Option<String>,
     float32: Option<(usize, Arc<adjoint::Plan>)>,
+    variants: Vec<(usize, &'static str, Result<Arc<Declaration>, String>)>,
     pub(super) stamp: String,
     plans: Mutex<HashMap<Specialization, Arc<adjoint::Plan>>>,
 }
@@ -102,23 +103,7 @@ impl Module {
             |_| true,
             |translation| {
                 let id = plans.len();
-                plans.push(derivative::module_forward(translation).map(|f| {
-                    Arc::new(Declaration {
-                        rank: Some(f.product.rank),
-                        parameters: f.parameters,
-                        transfer: f.transfer,
-                        overloads: HashMap::new(),
-                        stamp: f.stamp,
-                        source: None,
-                        float32: f
-                            .float32
-                            .map(|(slot, product)| (slot, Arc::new(adjoint::Plan::from(product)))),
-                        plans: Mutex::new(HashMap::from([(
-                            (f.arity, None),
-                            Arc::new(adjoint::Plan::from(f.product)),
-                        )])),
-                    })
-                }));
+                plans.push(Declaration::from_translation(translation));
                 Some(id)
             },
         );
@@ -147,6 +132,48 @@ impl Module {
 }
 
 impl Declaration {
+    #[cfg(feature = "portable")]
+    fn from_translation(mut translation: warp_import::Translation) -> Result<Arc<Self>, String> {
+        let mut variants = Vec::new();
+        for (slot, ty, variant) in std::mem::take(&mut translation.dtype_variants) {
+            let dtype = match ty {
+                "u16" => "uint16",
+                "i32" => "int32",
+                "i64" => "int64",
+                name if warp_import::vector(name).is_some() => name,
+                _ => return Err("unsupported specialization type".into()),
+            };
+            // Preserve the base signature if an optional specialization
+            // cannot be lowered by the portable compiler.
+            variants.push((slot, dtype, Self::from_translation(variant)));
+        }
+        let f = derivative::module_forward(translation)?;
+        Ok(Arc::new(Self {
+            rank: Some(f.product.rank),
+            parameters: f.parameters,
+            transfer: f.transfer,
+            overloads: HashMap::new(),
+            stamp: f.stamp,
+            source: None,
+            variants,
+            float32: f.float32.map(|(slot, product)| (slot, Arc::new(adjoint::Plan::from(product)))),
+            plans: Mutex::new(HashMap::from([(
+                (f.arity, None),
+                Arc::new(adjoint::Plan::from(f.product)),
+            )])),
+        }))
+    }
+
+    fn specialization(&self, args: &[Bound<'_, PyAny>]) -> PyResult<&Self> {
+        for (index, dtype, alternative) in &self.variants {
+            let input = args.get(*index).ok_or_else(|| value_error("missing generic array"))?;
+            if input.extract::<PyRef<'_, Array>>()?.dtype_name == *dtype {
+                return alternative.as_deref().map_err(value_error);
+            }
+        }
+        Ok(self)
+    }
+
     #[cfg(feature = "portable")]
     pub(super) fn module(
         function: &Bound<'_, PyAny>,
@@ -273,6 +300,7 @@ pub(super) fn declare(
             stamp: warp_import::translation_id(&source),
             source: Some(source),
             float32: None,
+            variants: Vec::new(),
             plans: Mutex::default(),
         })),
         source_module: module.getattr("name")?.extract()?,
@@ -330,6 +358,7 @@ pub(super) fn launch<'py>(
         }
     }
     let active = gradients.map(|v| v.iter().map(|g| !g.is_none()).collect::<Vec<_>>());
+    let declaration = declaration.specialization(args)?;
     let mut plan = declaration.plan(key, args.len(), active)?;
     if let Some((slot, single)) = &declaration.float32 {
         let input = args
@@ -662,7 +691,9 @@ impl Command {
         }
         for &(slot, minimum) in &launch.scalar_tiles {
             if !(minimum..=1).contains(&scalar(slot)?) {
-                return Err(value_error("invalid scalar tile width"));
+                return Err(value_error(format!(
+                    "guarded tile reduction requires argument {slot} in {minimum}..=1"
+                )));
             }
         }
         if let Some(slot) = launch.width {
@@ -706,6 +737,7 @@ impl Command {
         let launch = &plan.launch;
         let mut arrays: Vec<Option<PyRef<'_, Array>>> = Vec::with_capacity(flat.len());
         let mut aliases = Vec::new();
+        let mut windows = Vec::new();
         let mut owner: Vec<usize> = (0..flat.len()).collect();
         for (i, (field, v)) in plan.arguments.iter().zip(&flat).enumerate() {
             if !field.array {
@@ -718,10 +750,7 @@ impl Command {
                 if !(field.writable || prior.writable) || !utils::conflicts(py, &a, b)? {
                     continue;
                 }
-                if !Rc::ptr_eq(&a.storage, &b.storage)
-                    || a.dims != b.dims
-                    || a.dtype_name != b.dtype_name
-                    || launch.restricted
+                if launch.restricted
                     || launch.append.is_some()
                     || [i, j].iter().any(|slot| {
                         plan.atomic_i32.contains(slot)
@@ -730,6 +759,27 @@ impl Command {
                     })
                 {
                     return Err(unsupported("overlapping generated kernel outputs"));
+                }
+                if !Rc::ptr_eq(&a.storage, &b.storage) {
+                    if field.writable != prior.writable {
+                        let (reader, writer, input, output) = if prior.writable {
+                            (i, j, &a, b)
+                        } else {
+                            (j, i, b, &a)
+                        };
+                        if let Some(offset) = input.contained_offset(output) {
+                            // Share the parent's snapshot and per-element
+                            // ownership tags. Only the writer span commits.
+                            if !windows.iter().any(|&(r, w, _)| reader == r || writer == w) {
+                                windows.push((reader, writer, offset));
+                                continue;
+                            }
+                        }
+                    }
+                    return Err(value_error("overlap requires one contained dense writer"));
+                }
+                if a.dims != b.dims || a.dtype_name != b.dtype_name {
+                    return Err(value_error("checked aliases require identical layouts"));
                 }
                 // A checked alias points to one mutable owner. The journal
                 // enforces cross-lane ownership on its physical storage.
@@ -750,9 +800,12 @@ impl Command {
                 aliases.push((i, owner[owner[i]]));
             }
         }
-        self.execute(device, n, &flat, &arrays, &aliases, &owner, profile.as_mut())?;
+        if !windows.is_empty() && !aliases.is_empty() {
+            return Err(value_error("mixed exact and partial output aliases"));
+        }
+        self.execute(device, n, &flat, &arrays, &aliases, &windows, &owner, profile.as_mut())?;
         if let Some(sample) = profile {
-            sample.finish(device, &self.meta.key, n);
+            sample.finish(device, &self.meta.key, n, &plan.program);
         }
         for (arg, a) in plan.arguments.iter().zip(&arrays) {
             if arg.writable {
@@ -772,6 +825,7 @@ impl Command {
         flat: &[Bound<'_, PyAny>],
         arrays: &[Option<PyRef<'_, Array>>],
         aliases: &[(usize, usize)],
+        windows: &[(usize, usize, usize)],
         owner: &[usize],
         profile: Option<&mut profile::Sample>,
     ) -> PyResult<()> {
@@ -860,7 +914,14 @@ impl Command {
             } else if let Some(storage) = input.as_deref() {
                 Binding::Input(checked_buffer!(storage), rank, width)
             } else {
-                Binding::Scalar(binding::scalar(arg.ty, &flat[i])?.extract()?)
+                let value = binding::scalar(arg.ty, &flat[i])?;
+                // The evaluator stores full-width integers as raw register
+                // bits, matching the ahead-of-time importer's scalar ABI.
+                Binding::Scalar(match arg.ty {
+                    "i64" => f64::from_bits(value.extract::<i64>()? as u64),
+                    "u64" => f64::from_bits(value.extract::<u64>()?),
+                    _ => value.extract()?,
+                })
             };
             bindings.push(binding);
         }
@@ -887,7 +948,7 @@ impl Command {
             sample.bound();
         }
         plan.program
-            .execute_with_aliases(device, n, &mut bindings, aliases)
+            .execute_with_views(device, n, &mut bindings, aliases, windows)
             .map_err(value_error)?;
         drop(bindings);
         // The scan verifies capacity before any writes are published.

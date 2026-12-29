@@ -33,6 +33,7 @@ gpu-execution tune --device vulkan:0 --family graph --size tiny --exhaustive
 gpu-execution tune --device vulkan:0 --family readback
 gpu-execution tune --device vulkan:0 --family checked --precision f64
 gpu-execution tune --device vulkan:0 --family structured_gather --size medium
+gpu-execution tune --device vulkan:0 --family ordered_fold --precision f64
 gpu-execution tune --device vulkan:0 --family compiled_queue --size medium
 gpu-execution tune --device vulkan:0 --family work_queue --size medium
 gpu-execution tune --device vulkan:0 --reset
@@ -77,6 +78,23 @@ device handle is rejected before staging because checked completion
 requires a direct launch. The Python tuning interface accepts
 `family="checked"` with `precision="f64"` for the evaluator, including
 programs that convert narrower input storage.
+
+The `ordered_fold` family times repeated direct replays of a verified
+FP64 map with one output per term and a left-to-right sum per range of
+up to 256 terms. The cancellation fixture checks the output array and
+every partial sum bit for bit. The tuner compares 32 and 64 lanes with
+the 128-lane default. Only term generation changes. Each group retains
+the original logical range, shared scratch and serial addition order.
+The lookup uses the range count times 256, including the last short
+range. Both ordinary and recorded dispatches use this selection.
+Recreate a recorded graph after changing the tuning profile.
+
+The `graph` family also supplies the polling interval for a certified
+recorded loop. Use `GPU_EXECUTION_INDIRECT_BATCH` for a diagnostic
+override of 1, 2, 4, 8, 16 or 32 bodies between host checks. Unset it
+to use the saved profile or the deterministic default of eight.
+Compare an isolated profile to deterministic defaults with
+`benchmark_basin.py --reference-python <python> --tuning-dir <directory>`.
 
 The FP64 `structured_gather` family compares the checked evaluator
 against compiled nested loops with linear workgroups. Each row reads

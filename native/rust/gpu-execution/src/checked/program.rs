@@ -5,6 +5,19 @@ use super::{Binding, Device, Result};
 use execution_ir::{Layout, WORDS};
 use std::{borrow::Cow, sync::OnceLock};
 
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+fn recording_sequence() -> bool {
+    #[cfg(feature = "vulkan")]
+    {
+        super::Observation::active()
+            || std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() == Ok("on")
+    }
+    #[cfg(not(feature = "vulkan"))]
+    {
+        false
+    }
+}
+
 /// A reusable checked program. Its first verified binding layout is
 /// fixed for its lifetime. Later launches can change lengths, argument
 /// values, ownership aliases and devices, subject to the usual checks.
@@ -103,8 +116,7 @@ impl StructuredPolicy {
                                 // A tiny map can be part of a much larger
                                 // recorded sequence. Use the same shader
                                 // when validating and when replaying it.
-                                || (cfg!(feature = "vulkan")
-                                    && std::env::var("GPU_EXECUTION_SEQUENCES").as_deref() == Ok("on")))) =>
+                                || recording_sequence())) =>
                 {
                     return Ok(ShaderBudget::Compact)
                 }
@@ -251,6 +263,17 @@ impl Program<'static> {
 }
 
 impl<'a> Program<'a> {
+    /// Static IR dimensions for the optional enqueue profiler. Reading
+    /// these must never force shader preparation or successful validation.
+    #[doc(hidden)]
+    pub fn profile_dimensions(&self) -> [u64; 3] {
+        [
+            (self.code.len() / WORDS) as u64,
+            self.registers as u64,
+            self.window_registers as u64,
+        ]
+    }
+
     pub const fn new(registers: u32, code: &'a [u32], constants: &'a [f64]) -> Self {
         Self {
             registers,
@@ -501,6 +524,7 @@ impl<'a> Program<'a> {
                                     op[0],
                                     execution_ir::op::TILE_SUM
                                         | execution_ir::op::F_ATOMIC_MAX
+                                        | execution_ir::op::F_ATOMIC_MIN
                                         | execution_ir::op::W_ATOMIC_ADD
                                         | execution_ir::op::F_ATOMIC_ADD
                                 )

@@ -6,6 +6,8 @@ mod calibrate;
 #[cfg(feature = "vulkan")]
 mod gather;
 #[cfg(feature = "vulkan")]
+mod ordered;
+#[cfg(feature = "vulkan")]
 mod queue;
 #[cfg(feature = "vulkan")]
 pub mod timing;
@@ -40,6 +42,7 @@ pub enum Family {
     GatherScatter,
     Checked,
     StructuredGather,
+    OrderedFold,
     CompiledQueue,
     WorkQueue,
     Atomic,
@@ -324,6 +327,31 @@ impl Policy {
             .map_err(|_| "unavailable launch policy")?;
         let profile = profile::store(dir, &state.profile.hardware, added, reset)?;
         state.apply(profile, if reset { "reset" } else { "saved" })
+    }
+}
+impl Device {
+    /// Each group covers one certified range. Only the term generator
+    /// changes width. Its serial fold always consumes positions in order.
+    pub(crate) fn ordered_lanes(&self, chunks: usize) -> u32 {
+        #[cfg(feature = "vulkan")]
+        if let Some(policy) = &self.0.policy {
+            let kernel = Kernel {
+                id: 0,
+                family: Family::OrderedFold,
+                precision: Precision::F64,
+                multiple: false,
+                tiled: false,
+            };
+            let strategy = policy.choose(kernel, chunks * 256, 1);
+            if let [width @ (32 | 64), 1, 1] = strategy.group {
+                if strategy.items == 1 {
+                    policy.selected.fetch_add(1, Ordering::Relaxed);
+                    return width;
+                }
+            }
+        }
+        let _ = chunks;
+        LANES
     }
 }
 #[cfg(feature = "vulkan")]

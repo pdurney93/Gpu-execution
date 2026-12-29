@@ -174,7 +174,7 @@ impl Chunk {
         sections: &[Section],
     ) -> Option<Self> {
         // Match a forward range, a single sum += term and the increment.
-        if ops.len() > 128 || head == 0 || last < head + 10 {
+        if slots > 128 || ops.len() > 128 || head == 0 || last < head + 10 {
             return None;
         }
         let [GT, positive, step, _] = ops[head - 1] else {
@@ -294,11 +294,9 @@ pub(super) fn execute(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
-    source0: &[f64],
-    source1: &[f64],
-    source2: &[f64],
-    source3: &[f64],
-    #[comptime] slots: [usize; 4],
+    direct: &Sequence<Box<[f64]>>,
+    indices: &Sequence<Box<[i32]>>,
+    #[comptime] slots: Vec<Source>,
     #[comptime] plan: Chunk,
 ) {
     let lane = UNIT_POS as usize;
@@ -319,11 +317,9 @@ pub(super) fn execute(
         partials,
         report,
         count,
-        source0,
-        source1,
-        source2,
-        source3,
-        slots,
+        direct,
+        indices,
+        comptime!(slots.clone()),
         comptime!(plan.prefix.clone()),
     );
     let begin = r[comptime!(plan.index)];
@@ -365,11 +361,9 @@ pub(super) fn execute(
                 count,
                 owner,
                 comptime!(plan.body[0].first),
-                source0,
-                source1,
-                source2,
-                source3,
-                slots,
+                direct,
+                indices,
+                comptime!(slots.clone()),
                 comptime!(plan.body.clone()),
             );
             if result == comptime!(plan.suffix[0].first) {
@@ -400,11 +394,9 @@ pub(super) fn execute(
                 count,
                 owner,
                 comptime!(plan.suffix[0].first),
-                source0,
-                source1,
-                source2,
-                source3,
-                slots,
+                direct,
+                indices,
+                comptime!(slots.clone()),
                 comptime!(plan.suffix.clone()),
             );
             if result != comptime!(plan.suffix.last().unwrap().next) {

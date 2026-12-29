@@ -2,6 +2,7 @@
 //! Optional enqueue-side accounting. No stream waits or changes to fusion,
 //! validation, compiled dispatch or predicate scheduling.
 use super::*;
+use gpu_execution::checked::{self, CompiledPath};
 use gpu_execution::DeviceStats;
 use std::time::Instant;
 
@@ -41,6 +42,9 @@ pub(super) fn begin(device: &Device) -> Option<Sample> {
     if !PROFILE.with_borrow(Option::is_some) {
         return None;
     }
+    checked::take_compiled_path();
+    checked::take_device_retry();
+    checked::take_skip_reason();
     Some(Sample {
         start: Instant::now(),
         before: device.stats(),
@@ -52,12 +56,37 @@ impl Sample {
         self.binding_ns = self.start.elapsed().as_nanos() as u64;
     }
 
-    pub fn finish(self, device: &Device, name: &str, n: usize) {
+    pub fn finish(self, device: &Device, name: &str, n: usize, program: &checked::Program<'_>) {
         let elapsed = self.start.elapsed().as_nanos() as u64;
         let after = device.stats();
         PROFILE.with_borrow_mut(|recording| {
             let Some(records) = recording else { return };
             let row = records.entry(format!("{name}/{n}")).or_default();
+            let dims = program.profile_dimensions();
+            for (key, size) in ["max_instructions", "max_registers", "max_window"]
+                .into_iter()
+                .zip(dims)
+            {
+                let high = row.entry(key).or_default();
+                *high = (*high).max(size);
+            }
+            let (compiled, retry, skipped) = checked::dispatch_evidence();
+            let path = match compiled {
+                _ if skipped.is_some() => "path_skipped",
+                Some(CompiledPath::Queue(_)) => "path_queue",
+                Some(CompiledPath::DirectQueue(_)) => "path_direct_queue",
+                Some(CompiledPath::DeviceStructured) => "path_structured",
+                Some(CompiledPath::StripedDots) => "path_striped_dots",
+                Some(CompiledPath::Sparse) => "path_sparse",
+                Some(CompiledPath::Stencil) => "path_stencil",
+                Some(CompiledPath::Rows) => "path_rows",
+                Some(CompiledPath::Range) => "path_range",
+                None => "path_interpreted",
+            };
+            *row.entry(path).or_default() += 1;
+            if let Some(retry) = retry {
+                *row.entry(retry.reason).or_default() += 1;
+            }
             *row.entry("calls").or_default() += 1;
             *row.entry("binding_ns").or_default() += self.binding_ns;
             *row.entry("host_ns").or_default() += elapsed;

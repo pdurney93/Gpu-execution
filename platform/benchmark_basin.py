@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 from statistics import median
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -15,86 +14,51 @@ from time import perf_counter
 import numpy as np
 
 from profile_vulkan import SolveRanges
-from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
+from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, alternate_workers, changes, emit
 
 
 def alternate(args):
     """Keep each graph alive and reverse the order of the warm pairs."""
-    workers = {}
-    samples = []
-    metadata = {}
+    commands = {}
     with TemporaryDirectory() as scratch:
         path = Path(scratch)
         oracle = path / "depth.npy"
-        try:
-            for name in ("cuda", "vulkan"):
-                env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
-                filename = path / (name + ".json")
-                cmd = [__file__, str(args.repo), "--shape", *map(str, args.shape),
-                       "--repeat", str(args.repeat), "--roughness", str(args.roughness),
-                       "--steps", str(args.steps), "--output", str(filename), "--paired",
-                       "--device", name + ":" + args.device.split(":")[1]]
-                if name == "cuda":
-                    env.pop("PYTHONPATH", None)
-                    python = args.reference_python
-                    cmd.extend(["--reference", "--save-depth", str(oracle)])
-                else:
-                    python = sys.executable
-                    env["CUDA_VISIBLE_DEVICES"] = "-1"
-                    cmd.extend(["--compare-depth", str(oracle)])
-                    if args.nvtx:
-                        cmd.append("--nvtx")
-                    if args.profile:
-                        cmd.append("--profile")
-                proc = subprocess.Popen([str(python), "-Bu", *cmd], stdin=subprocess.PIPE,
-                                        stdout=subprocess.PIPE, text=True, env=env)
-                workers[name] = proc
-                metadata[name] = receive(proc, "ready")
-            adapter = metadata["cuda"]["adapter"]
-            if not adapter or adapter != metadata["vulkan"]["adapter"]:
-                raise ValueError("expected the same host and physical GPU")
-            iterations = None
-            for rnd in range(args.repeat + 1):
-                temperature = cool(args.max_temperature, adapter["pci"])
-                order = list(workers)
-                if rnd > 0 and rnd % 2 == 0:
-                    order.reverse()
-                for pos, name in enumerate(order):
-                    proc = workers[name]
-                    proc.stdin.write("run\n")
-                    proc.stdin.flush()
-                    sample = receive(proc, "solve")
-                    sample.update(mode=name, round=rnd, position=pos, temperature_c=temperature)
-                    if iterations is None:
-                        iterations = sample["iterations"]
-                    if iterations != sample["iterations"]:
-                        raise ValueError("pressure iteration counts differ")
-                    samples.append(sample)
-                    print(rnd, name, round(1000 * sample["solve_s"], 3), "ms",
-                          iterations, "iterations", flush=True)
-        finally:
-            for proc in workers.values():
-                proc.stdin.close()
-            for proc in workers.values():
-                try:
-                    proc.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    proc.terminate()
-                    proc.wait()
-        reports = {}
-        for name, proc in workers.items():
-            if proc.returncode:
-                raise RuntimeError(f"{name} worker failed")
-            reports[name] = json.loads((path / (name + ".json")).read_text())
-            reports[name].pop("samples")
-        times = {}
-        for mode in workers:
-            times[mode] = [s["solve_s"] for s in samples if s["round"] and s["mode"] == mode]
-        throughput = median(a / b for a, b in zip(times["cuda"], times["vulkan"], strict=True))
-        with args.output.open("x") as stream:
-            json.dump(dict(reports=reports, samples=samples, throughput=throughput),
-                      stream, indent=2, allow_nan=False)
-        print(f"Matched Vulkan throughput {throughput:.2%}")
+        modes = ["cuda", "vulkan"]
+        if args.vulkan_baseline:
+            modes.append("baseline")
+        if args.tuning_dir:
+            modes.append("tuned")
+        for batch in args.batches:
+            modes.append(f"batch-{batch}")
+        for name in modes:
+            env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
+            filename = path / (name + ".json")
+            cmd = [__file__, str(args.repo), "--shape", *map(str, args.shape),
+                   "--repeat", str(args.repeat), "--roughness", str(args.roughness),
+                   "--steps", str(args.steps), "--output", str(filename), "--paired",
+                   "--device", ("cuda" if name == "cuda" else "vulkan") + ":" + args.device.split(":")[1]]
+            if name == "cuda":
+                env.pop("PYTHONPATH", None)
+                python = args.reference_python
+                cmd.extend(["--reference", "--save-depth", str(oracle)])
+            else:
+                python = sys.executable
+                if name == "baseline":
+                    env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
+                if args.tuning_dir:
+                    env.pop("GPU_EXECUTION_WORKGROUP", None)
+                    env["GPU_EXECUTION_TUNING"] = "auto" if name == "tuned" else "off"
+                    env["GPU_EXECUTION_TUNING_DIR"] = str(args.tuning_dir.resolve(strict=True))
+                if name.startswith("batch-"):
+                    env["GPU_EXECUTION_INDIRECT_BATCH"] = name.removeprefix("batch-")
+                env["CUDA_VISIBLE_DEVICES"] = "-1"
+                cmd.extend(["--compare-depth", str(oracle)])
+                if args.nvtx:
+                    cmd.append("--nvtx")
+                if args.profile:
+                    cmd.append("--profile")
+            commands[name] = ([str(python), "-Bu", *cmd], env)
+        alternate_workers(args, path, commands, "solve_s", ["iterations"])
 
 
 def main():
@@ -111,6 +75,10 @@ def main():
     parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
     parser.add_argument("--profile", action="store_true", help="collect portable enqueue times without tracing")
     parser.add_argument("--reference-python", type=Path, help="alternate with a native CUDA worker")
+    parser.add_argument("--vulkan-baseline", type=Path, help="qualify a second Vulkan build in the paired run")
+    parser.add_argument("--tuning-dir", type=Path, help="compare a saved profile with deterministic Vulkan defaults")
+    parser.add_argument("--batches", type=int, nargs="+", default=[], choices=[1, 2, 4, 8, 16, 32],
+                        help="alternate additional Vulkan workers with fixed pressure polling intervals")
     parser.add_argument("--paired", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--repeat", type=int, default=3)
@@ -127,6 +95,12 @@ def main():
         parser.error("use positive steps and finite nonnegative roughness")
     if min(args.shape) < 2 or args.repeat < 1 or args.output.exists():
         parser.error("use dimensions >= 2, positive repetitions and a new output file")
+    if args.vulkan_baseline and not args.reference_python:
+        parser.error("--vulkan-baseline needs --reference-python")
+    if args.tuning_dir and not args.reference_python:
+        parser.error("--tuning-dir needs --reference-python")
+    if args.batches and (not args.reference_python or len(set(args.batches)) != len(args.batches)):
+        parser.error("--batches needs distinct polling intervals and --reference-python")
     if args.reference_python:
         if (not args.device.startswith("vulkan:") or args.cuda_target or args.compare_depth
                 or args.save_depth or args.paired):
@@ -249,10 +223,17 @@ def main():
     if args.save_depth and not args.paired:
         with args.save_depth.open("xb") as stream:
             np.save(stream, final, allow_pickle=False)
-    report = dict(shape=args.shape, roughness=args.roughness, steps=args.steps, device=args.device, adapter=adapter, samples=samples, reference=args.reference,
+    tuning = None
+    if native and args.device.startswith("vulkan:") and hasattr(wp, "tuning_profile"):
+        status = wp.tuning_profile(args.device)
+        tuning = {k: status[k] for k in ("cache", "enabled", "adjusted_launches")}
+    report = dict(shape=args.shape, roughness=args.roughness, steps=args.steps, tuning=tuning,
+                  device=args.device, adapter=adapter, samples=samples, reference=args.reference,
+                  runtime_sha256=sha256(Path(wp.__file__).read_bytes()).hexdigest(),
                   translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
                   runtime_init_s=runtime_s, model_import_s=import_s, construction_s=construction_s,
                   sequences=os.getenv("GPU_EXECUTION_SEQUENCES") if native else None,
+                  indirect_batch=os.getenv("GPU_EXECUTION_INDIRECT_BATCH") if native else None,
                   indirect=os.getenv("GPU_EXECUTION_INDIRECT") if native else None,
                   warm_solve_median_s=median(s["solve_s"] for s in samples[1:]),
                   warm_median_s=median(s["wall_s"] for s in samples[1:]),

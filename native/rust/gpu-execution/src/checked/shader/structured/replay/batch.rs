@@ -149,6 +149,10 @@ pub struct Observation {
     thread: PhantomData<Rc<()>>,
 }
 impl Observation {
+    pub(crate) fn active() -> bool {
+        OBSERVE.with_borrow(Option::is_some)
+    }
+
     pub fn begin() -> Self {
         let active = OBSERVE.with_borrow_mut(|slot| {
             if slot.is_some() {
@@ -461,7 +465,7 @@ impl Dispatch {
             ordered::launch(
                 client,
                 count,
-                dim,
+                CubeDim::new_1d(self.device.ordered_lanes(self.n)),
                 params.arg(),
                 input,
                 indices,
