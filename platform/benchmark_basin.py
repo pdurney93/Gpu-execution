@@ -14,7 +14,7 @@ from time import perf_counter
 import numpy as np
 
 from profile_vulkan import SolveRanges
-from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, alternate_workers, changes, emit
+from benchmark_device import NativeGraphs, adapter_key, alternate_workers, changes, emit
 
 
 def alternate(args):
@@ -129,19 +129,15 @@ def main():
     started = perf_counter()
     from validation.warp_gravity import ImplicitBasin
     import_s = perf_counter() - started
-    if not native and args.device != "cpu":
-        capture = CaptureTimer(wp.ScopedCapture)
-        replay = ReplayTimer(wp.capture_launch)
-        wp.ScopedCapture = capture
-        wp.capture_launch = replay
+    cuda_graphs = NativeGraphs(wp) if args.device.startswith("cuda:") else None
 
     def counters():
         if native:
             return dict(**wp.device_stats(args.device), **wp.graph_stats())
         if args.device == "cpu":
             return {}
-        return dict(captures=capture.count, replays=replay.count,
-                    capture_ns=round(capture.elapsed * 1e9), replay_ns=round(replay.elapsed * 1e9))
+        return cuda_graphs.counters()
+
     ny, nx = args.shape
     reference = None
     if args.compare_depth and not args.paired:
@@ -194,6 +190,11 @@ def main():
         ranges.stop()
         profile = wp.stop_execution_profile() if args.profile and native else None
         launches = wp.launch_count(args.device) - before if native else None
+        current = counters()
+        peak = current.get("peak_bytes")
+        if cuda_graphs:
+            peak = wp.get_mempool_used_mem_high(args.device)
+        verification = perf_counter()
         error = float(np.max(np.abs(final - expected)))
         drift = abs(float(np.mean(final - depth)))
         if not ((not native or launches > 0) and iterations > 0 and fraction <= 1.01
@@ -201,13 +202,16 @@ def main():
             raise ValueError((launches, iterations, fraction, error, drift))
         sample = dict(wall_s=elapsed, solve_s=solve, iterations=int(iterations),
                       residual_ratio=float(fraction), max_error=error,
-                      mean_mass_error=drift, launches=launches)
+                      mean_mass_error=drift, launches=launches, peak_bytes=peak,
+                      retained_bytes=current.get("allocated_bytes"))
         if profile is not None:
             sample["profile"] = profile
         if graph:
-            sample["counters"] = changes(graph, counters())
+            sample["counters"] = changes(graph, current)
             if sample["counters"]["replays"] != args.steps:
                 raise ValueError("pressure graph replay count mismatch")
+            if index and sample["counters"]["captures"]:
+                raise ValueError("pressure graph recaptured on a warm restart")
         if args.paired and args.save_depth and index == 0:
             with args.save_depth.open("xb") as stream:
                 np.save(stream, final, allow_pickle=False)
@@ -215,6 +219,7 @@ def main():
         if reference is not None:
             np.testing.assert_allclose(final, reference, rtol=0., atol=3.e-10)
             sample["max_depth_difference"] = float(np.max(np.abs(final - reference)))
+        sample["verification_s"] = perf_counter() - verification
         if args.paired:
             emit("solve", **sample)
         else:

@@ -170,11 +170,18 @@ and test modules must be installed or available in the checkout.
 "$GPU_EXECUTION_PYTHON" platform/model_workflows.py dw ../DarcyWarp results --device vulkan:0
 ```
 
-DarcyWarp's default packed FGMRES graph requests pinned CPU buffers.
-Use `--no-cuda-graph` for the `dw` workflow to disable that graph when
-GPU-only execution rejects the allocation. This keeps GPU-only enforcement,
-the head comparison and the solver's acceptance checks enabled. Record this
-setting separately from the default graph result.
+DarcyWarp's packed FGMRES graph requests pinned CPU buffers. The portable
+runtime accepts explicit host staging for settings and reports in GPU-only
+mode. The buffer exposes `is_staging=True` and `pinned=False`. It owns
+ordinary host memory with a shared NumPy mirror. Device uploads are queued
+and downloads complete before returning to the caller. CPU numerical
+launches remain prohibited. Use `--no-cuda-graph` for the diagnostic control
+and supply the same `--levels` cap in both runs (five by default).
+
+Use [the matched graph benchmarks](../native/docs/vulkan-graph-execution.md)
+for alternating CUDA and Vulkan runs. The Darcy harness verifies workspace
+and graph reuse on persistent solves. The pressure and Hancock harnesses
+also check the complete fields against the paired CUDA solution.
 
 Add `--repeat 3` to a candidate command for synchronized wall timings.
 After the trace checks, the runner performs one untraced warm-up and three

@@ -32,7 +32,6 @@ impl Mirror {
         Some(entry.as_ref()?.owner.clone_ref(py))
     }
 
-    #[cfg(feature = "vulkan")]
     pub(super) fn active(&self) -> bool {
         self.current.borrow().is_some()
     }

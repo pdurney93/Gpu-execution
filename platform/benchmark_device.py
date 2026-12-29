@@ -65,6 +65,21 @@ class ReplayTimer:
         return result
 
 
+class NativeGraphs:
+    """Count calls in a dedicated native Warp benchmark worker."""
+
+    def __init__(self, wp):
+        self.capture = CaptureTimer(wp.ScopedCapture)
+        self.replay = ReplayTimer(wp.capture_launch)
+        wp.ScopedCapture = self.capture
+        wp.capture_launch = self.replay
+
+    def counters(self):
+        return dict(captures=self.capture.count, replays=self.replay.count,
+                    capture_ns=round(self.capture.elapsed * 1e9),
+                    replay_ns=round(self.replay.elapsed * 1e9))
+
+
 def changes(before, after):
     return {key: value - before[key] for key, value in after.items()
             if key not in ("peak_bytes", "allocated_bytes")}

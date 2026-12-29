@@ -17,7 +17,7 @@ from time import perf_counter, thread_time
 import numpy as np
 
 from profile_vulkan import SolveRanges
-from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
+from benchmark_device import NativeGraphs, adapter_key, changes, cool, emit, receive
 from model_workflows import check_darcy, darcy_case, darcy_options
 
 
@@ -87,16 +87,11 @@ def worker(args, root):
     import_s = perf_counter() - start
     initial = case.initial.copy()
     reference = np.load(args.heads, allow_pickle=False)
-    capture = CaptureTimer(wp.ScopedCapture)
-    replay = ReplayTimer(wp.capture_launch)
-    if native:
-        wp.ScopedCapture = capture
-        wp.capture_launch = replay
+    cuda_graphs = NativeGraphs(wp) if native else None
 
     def stats():
         if native:
-            return dict(captures=capture.count, replays=replay.count,
-                        capture_ns=round(capture.elapsed * 1e9), replay_ns=round(replay.elapsed * 1e9))
+            return cuda_graphs.counters()
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
@@ -149,12 +144,17 @@ def worker(args, root):
             wp.synchronize_device(device)
             wall = perf_counter() - start
             final = stats()
+            verification = perf_counter()
             check_darcy(info, args.levels, graph)
             if bool(info["tiled_reductions"]) != tiled:
                 raise ValueError("unexpected metric reduction path")
             counters = changes(pre, post)
             if graph and counters["replays"] < info["fgmres_graph_solves"]:
                 raise ValueError("restart graph was requested but not replayed")
+            if graph and bool(counters["captures"]) != created:
+                raise ValueError("unexpected graph capture or failure to reuse the original graph")
+            if not graph and (counters["captures"] or counters["replays"]):
+                raise ValueError("unexpected graph work in the disabled control")
             if not native and counters["dispatches"] <= 0:
                 raise ValueError("missing physical device work")
             if not created and not info["workspace_reused"]:
@@ -169,6 +169,7 @@ def worker(args, root):
             peak = wp.get_mempool_used_mem_high(device) if native else final["peak_bytes"]
             emit("solve", kind=kind, created=created, profile=profile, setup_s=setup, solve_s=solve, wall_s=wall,
                  main_thread_s=thread, model_times=timing, peak_bytes=peak,
+                 verification_s=perf_counter() - verification,
                  retained_bytes=final.get("allocated_bytes"), solve_counters=counters,
                  workflow_counters=changes(before, final), layout=info["npf_layout"],
                  history=readback_summary(info["linear_history"]), restart=info["krylov_restart"],
@@ -258,7 +259,12 @@ def compare(args):
             for mode in modes:
                 group = [s for s in samples if s["kind"] == kind and s["mode"] == mode and s["round"]]
                 times[mode] = [s["solve_s"] for s in group]
-                entry = dict(median_s=median(times[mode]), wall_s=median(s["wall_s"] for s in group))
+                entry = dict(median_s=median(times[mode]), wall_s=median(s["wall_s"] for s in group),
+                             setup_s=median(s["setup_s"] for s in group),
+                             verification_s=median(s["verification_s"] for s in group),
+                             peak_bytes=max(s["peak_bytes"] for s in group),
+                             phases_s={name: median(s["model_times"][name] for s in group)
+                                       for name in group[0]["model_times"]})
                 summary.setdefault(kind, {})[mode] = entry
             if "cuda-on" in times:
                 for mode in modes:

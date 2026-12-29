@@ -5,10 +5,10 @@ CUDA and Vulkan graph comparison, including persistent models.
 
 The target for each grid is a warm Vulkan solve time at or below native
 CUDA on the same GPU, with the same solver settings and numerical checks.
-The latest [DarcyWarp measurements](#darcywarp-direct-replay) compare
-three builds in alternating order. The [previous pass](#follow-up-on-the-same-card)
-contains the latest FloodWarp measurements. Earlier tables describe
-intermediate builds and their own baselines.
+The historical [DarcyWarp measurements](#darcywarp-direct-replay) compare
+three graph-disabled builds in alternating order. The
+[earlier FloodWarp pass](#follow-up-on-the-same-card) predates the new
+ordered reductions and device-controlled graph replay.
 
 ## Test setup
 

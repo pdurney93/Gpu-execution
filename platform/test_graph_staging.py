@@ -169,17 +169,34 @@ class Staging(unittest.TestCase):
             with patch.dict(os.environ, GPU_EXECUTION_INDIRECT_BATCH=str(interval)):
                 a.fill_(5.)
                 flag.fill_(1)
+                predicates = wp.device_stats(self.device)["predicate_dispatches"]
                 start = wp.graph_stats()["condition_reads"]
                 wp.capture_launch(cap.graph)
                 polls = wp.graph_stats()["condition_reads"] - start
                 self.assertEqual(polls, (10 + interval - 1) // interval)
+                refreshes = wp.device_stats(self.device)["predicate_dispatches"] - predicates
+                self.assertEqual(refreshes, interval * polls)
                 np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        # A recorded loop owns its grids and its predicate. Replaying
+        # with changing values must not retain fresh allocations.
+        with patch.dict(os.environ, GPU_EXECUTION_INDIRECT_BATCH="4"):
+            wp.synchronize_device(self.device)
+            live = wp.device_stats(self.device)["allocated_bytes"]
+            captures = wp.graph_stats()["sequence_captures"]
+            for index in range(64):
+                initial = 54. + (index % 5)
+                a.fill_(initial)
+                flag.fill_(1)
+                wp.capture_launch(cap.graph)
+            np.testing.assert_array_equal(a.numpy(), [initial + 6.] * 32)
+            self.assertEqual(wp.graph_stats()["sequence_captures"], captures)
+            self.assertEqual(wp.device_stats(self.device)["allocated_bytes"], live)
         with patch.dict(os.environ, GPU_EXECUTION_INDIRECT_BATCH="0"):
             flag.fill_(1)
             with self.assertRaisesRegex(ValueError, "INDIRECT_BATCH"):
                 wp.capture_launch(cap.graph)
             flag.zero_()
-        np.testing.assert_array_equal(a.numpy(), [65.] * 32)
+        np.testing.assert_array_equal(a.numpy(), [initial + 6.] * 32)
         # Rewarm if the interrupted replay dropped the cached block.
         a.fill_(5.)
         flag.fill_(1)

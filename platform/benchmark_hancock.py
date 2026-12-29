@@ -13,7 +13,7 @@ from time import perf_counter
 
 import numpy as np
 
-from benchmark_device import adapter_key, alternate_workers, changes, emit
+from benchmark_device import NativeGraphs, adapter_key, alternate_workers, changes, emit
 
 
 def alternate(args):
@@ -106,6 +106,7 @@ def benchmark(args, root, package, saved):
     if not adapter:
         raise ValueError("cannot identify physical adapter")
     init_s = perf_counter() - start
+    cuda_graphs = NativeGraphs(wp) if args.reference else None
     case = dict(shape=args.shape, duration=args.duration, adapter=adapter, mode="dense",
                 source=sha256((root / "validation/hancock_channel.py").read_bytes()).hexdigest())
     target = None
@@ -139,7 +140,7 @@ def benchmark(args, root, package, saved):
         model.time, model.steps = initial["time"], initial["steps"]
         model.ctrl.assign(initial["control"])
         wp.synchronize_device(device)
-        before = None if args.reference else wp.device_stats(device)
+        before = cuda_graphs.counters() if cuda_graphs else wp.device_stats(device)
         if not args.reference:
             before.update(wp.graph_stats())
             if args.profile:
@@ -148,13 +149,16 @@ def benchmark(args, root, package, saved):
         result = model.run_device_loop(duration=args.duration)
         wp.synchronize_device(device)
         wall = perf_counter() - tick
-        counts = {}
         profile = None
         if args.reference:
-            if not result["cuda_graph"] or (rnd and result["graph_capture_seconds"]):
+            counts = changes(before, cuda_graphs.counters())
+            peak = wp.get_mempool_used_mem_high(device)
+            if (not result["cuda_graph"] or counts["replays"] != 1
+                    or (rnd and (counts["captures"] or result["graph_capture_seconds"]))):
                 raise RuntimeError("native CUDA did not reuse its graph")
         else:
             after = wp.device_stats(device)
+            peak = after["peak_bytes"]
             after.update(wp.graph_stats())
             counts = changes(before, after)
             if args.profile:
@@ -164,6 +168,7 @@ def benchmark(args, root, package, saved):
                 raise RuntimeError("conditional graph was not reused")
             if counts["dispatches"] <= 0:
                 raise RuntimeError("missing Vulkan dispatches")
+        verification = perf_counter()
         state = np.stack((model.get_water_depth(), *model.get_momentum()))
         budget = model.cumulative_accounting()
         if (state.dtype != np.float64 or not np.isfinite(state).all() or state[0].min() < 0.
@@ -178,13 +183,15 @@ def benchmark(args, root, package, saved):
                                       "dt_max_s", "host_state_syncs", "graph_capture_seconds", "compilation_seconds")}
         row.update(cuda_graph=args.reference and result["cuda_graph"],
                    vulkan_graph=args.vulkan_graph, profile=profile)
-        row.update(wall_s=wall, total_s=perf_counter() - start, residual_m3=budget["residual"], counters=counts)
+        row.update(wall_s=wall, total_s=perf_counter() - start, residual_m3=budget["residual"],
+                   counters=counts, peak_bytes=peak)
         if target:
             np.testing.assert_allclose(state, expected, rtol=0., atol=1.e-10, equal_nan=False)
             row["max_error"] = float(np.max(np.abs(state - expected)))
             for key in ("steps", "rejected_cfl_trials"):
                 if row[key] != target["samples"][0][key]:
                     raise ValueError(f"different Hancock {key}")
+        row["verification_s"] = perf_counter() - verification
         if args.paired:
             if args.reference and not rnd:
                 oracle = args.output.with_name("oracle.json")

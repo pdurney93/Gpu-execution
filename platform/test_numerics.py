@@ -152,8 +152,16 @@ def check():
     if device == "cpu":
         assert paths["prior_value"] == "compiled_cpu_sparse", paths
     else:
-        assert paths["ordered"] == "compiled_device", paths
+        # File-backed and ahead-of-time builds have different lowering
+        # contracts. Check the exact path for each, including GPU residency.
+        portable = hasattr(wp, "translation_stats")
+        expected_path = "checked_device_interpreter" if portable else "compiled_device"
+        assert paths["ordered"] == expected_path, paths
+        assert paths["hash_out"] == expected_path, paths
         assert paths["checked"] == "checked_device_interpreter", paths
+        assert all(row["device"] == device for row in rows)
+        if device.startswith("vulkan:"):
+            assert all(row["backend"] == "vulkan" and not row["software"] for row in rows)
     print("Numerics passed", device, paths)
 
 

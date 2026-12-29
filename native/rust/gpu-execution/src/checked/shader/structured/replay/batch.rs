@@ -533,11 +533,19 @@ impl<T: crate::Element> Buffer<T> {
     }
 }
 
+struct Gated {
+    graph: Graph,
+    // These bindings are referenced by both the predicate writer and
+    // the indirect dispatches. Keep their storage leased until graph drop.
+    _grids: crate::IndirectPlan,
+    predicate: usize,
+}
+
 pub struct Sequence {
     graph: Graph,
     sizes: Vec<usize>,
     spans: Vec<usize>,
-    gated: Option<(Graph, crate::IndirectPlan)>,
+    gated: Option<Gated>,
     uses: HashMap<usize, Use>,
     // Keep the underlying handles (including immutable uniforms) alive,
     // even if the ordinary resident cache evicts a parameter image.
@@ -651,7 +659,7 @@ impl Sequence {
             .copied()
             .map(crate::accelerator::count)
             .collect();
-        let Some(graph) = Self::capture(&commands, &spans, counts)? else {
+        let Some(graph) = Self::capture(&commands, &spans, counts, None)? else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -669,6 +677,7 @@ impl Sequence {
         commands: &[Candidate],
         spans: &[usize],
         counts: Vec<CubeCount>,
+        predicate: Option<(&mut crate::IndirectPlan, &Buffer<i32>)>,
     ) -> Result<Option<Graph>> {
         let device = &commands[0].0.device;
         let _record = crate::memory::time_host(&device.0.metrics.graph_record_ns);
@@ -685,6 +694,12 @@ impl Sequence {
         client
             .start_capture()
             .map_err(|e| format!("opening graph failed: {e:?}"))?;
+        if let Some((grids, condition)) = predicate {
+            if let Err(error) = grids.encode(condition) {
+                let _ = client.stop_capture();
+                return Err(error);
+            }
+        }
         let mut counts = counts.into_iter();
         let mut pos = 0;
         for &span in spans {
@@ -804,32 +819,43 @@ impl Sequence {
         }
         drop(binding);
         let n = self.dispatches();
-        if let Some((_, batch)) = predicate {
+        if let Some((key, batch)) = predicate {
             let Some(condition) = test else {
                 return Ok(false);
             };
             if !(1..=64).contains(&batch) {
                 return Err("invalid predicate batch".into());
             }
-            if self.gated.is_none() {
-                let grids = device.indirect_plan(&self.sizes)?;
+            if self.gated.as_ref().is_none_or(|g| g.predicate != key) {
+                let mut grids = device.indirect_plan(&self.sizes)?;
                 let mut counts = Vec::with_capacity(n);
                 for &size in &self.sizes {
                     counts.push(grids.count(size)?);
                 }
-                let Some(graph) = Self::capture(&self.commands, &self.spans, counts)? else {
+                let Some(graph) = Self::capture(
+                    &self.commands,
+                    &self.spans,
+                    counts,
+                    Some((&mut grids, condition)),
+                )?
+                else {
                     return Ok(false);
                 };
-                self.gated = Some((graph, grids));
+                self.gated = Some(Gated {
+                    graph,
+                    _grids: grids,
+                    predicate: key,
+                });
             }
-            let (graph, grids) = self.gated.as_mut().unwrap();
+            let graph = &self.gated.as_ref().unwrap().graph;
             let _submit = crate::memory::time_host(&device.0.metrics.graph_submit_ns);
             for _ in 0..batch {
-                grids.update(condition)?;
-                // SAFETY: same leases and ordering as below. The only extra
-                // binding is the persistent grid owned alongside this graph.
+                // SAFETY: the predicate is one of the checked flag leases
+                // retained by the commands. Each replay refreshes its grids
+                // before any dependent dispatch, even in a partial batch.
                 unsafe { graph.replay() }.map_err(|e| format!("indirect replay failed: {e:?}"))?;
-                device.0.metrics.dispatches.fetch_add(n, Relaxed);
+                device.0.metrics.dispatches.fetch_add(n + 1, Relaxed);
+                device.0.metrics.predicate_dispatches.fetch_add(1, Relaxed);
                 device.0.metrics.indirect_submissions.fetch_add(n, Relaxed);
             }
         } else {

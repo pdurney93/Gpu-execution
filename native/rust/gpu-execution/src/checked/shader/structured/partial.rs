@@ -164,6 +164,29 @@ mod tests {
         assert_eq!(out.read()?, [512., 512., 2., 9.]);
         assert!(apply(514., &mut out).is_err());
         assert_eq!(out.read()?, [512., 512., 2., 9.]);
+        let values: Vec<f64> = [1e18, 1., -1e18, 3.]
+            .into_iter()
+            .cycle()
+            .take(271)
+            .collect();
+        let terms = device.upload(&values)?;
+        for tail in 1..=15 {
+            let len = 256 + tail;
+            kernel.execute(
+                &device,
+                2,
+                &mut [
+                    Binding::Input(&terms, 1, 1),
+                    Binding::Scalar(len as f64),
+                    Binding::Update(&mut out, 1, 1),
+                ],
+            )?;
+            let mut expected = [0., 0., 2., 9.];
+            for (index, value) in values[..len].iter().enumerate() {
+                expected[index / 256] += value;
+            }
+            assert_eq!(out.read()?, expected);
+        }
         Ok(())
     }
 }

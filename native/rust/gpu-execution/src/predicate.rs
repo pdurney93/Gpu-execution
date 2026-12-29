@@ -70,6 +70,19 @@ impl IndirectPlan {
     }
 
     pub fn update<T: Element>(&mut self, test: &Buffer<T>) -> Result<(&Device, &Device)> {
+        self.encode(test)?;
+        self.yes.0.metrics.dispatches.fetch_add(1, Relaxed);
+        self.yes
+            .0
+            .metrics
+            .predicate_dispatches
+            .fetch_add(1, Relaxed);
+        Ok((&self.yes, &self.no))
+    }
+
+    // Recording this launch does not run it. Count the dispatch only when
+    // the recording is submitted, just like its dependent indirect grids.
+    pub(crate) fn encode<T: Element>(&mut self, test: &Buffer<T>) -> Result<()> {
         if TypeId::of::<T>() != TypeId::of::<u32>() && TypeId::of::<T>() != TypeId::of::<i32>() {
             return Err("expected an int32 or uint32 condition".into());
         }
@@ -100,13 +113,7 @@ impl IndirectPlan {
                 values.arg(),
             ),
         }
-        self.yes.0.metrics.dispatches.fetch_add(1, Relaxed);
-        self.yes
-            .0
-            .metrics
-            .predicate_dispatches
-            .fetch_add(1, Relaxed);
-        Ok((&self.yes, &self.no))
+        Ok(())
     }
 }
 
