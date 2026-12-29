@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Stable FP64 sums and extrema for a short vector of metrics. Compact
 //! only occupied entries to preserve the interpreter's 32-way folds.
+mod segmented;
 use super::*;
 use crate::{accelerator::count, LANES};
 
@@ -286,6 +287,7 @@ fn publish(
     runs: u32,
     bins: u32,
     windows: u32,
+    #[comptime] segmented: bool,
 ) {
     let bin = ABSOLUTE_POS;
     if bin < bins as usize {
@@ -294,9 +296,14 @@ fn publish(
         let mut acc = staged[dest];
         for window in 0usize..windows as usize {
             let i = (window * bins as usize + bin) * runs as usize;
-            let first = starts[i];
-            if first < starts[i + runs as usize] {
-                acc = combine(acc, values[first as usize], operation.runtime());
+            let mut first = i;
+            let mut end = i + starts[i + runs as usize - 1usize] as usize;
+            if !comptime!(segmented) {
+                first = starts[i] as usize;
+                end = starts[i + runs as usize] as usize;
+            }
+            if first < end {
+                acc = combine(acc, values[first], operation.runtime());
                 any = true;
             }
         }
@@ -348,6 +355,16 @@ pub(super) fn reduce(
         crate::checked::expansion::note("batched_windows");
     }
     let counts = d.scratch_empty::<i32>(size + 1)?;
+    // A smaller final window uses the evaluator's existing tiny-packet
+    // rules. Retain those rules and all mixed-destination schedules.
+    let segmented = !stream
+        && n > 32
+        && runs <= 2048
+        && matches!(
+            d.target(),
+            crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc
+        )
+        && std::env::var("GPU_EXECUTION_REDUCER").as_deref() == Ok("segmented");
     let mut starts = d.scratch_empty(size + 1)?;
     let capacity = if stream {
         n * execution_ir::PACKET
@@ -355,7 +372,7 @@ pub(super) fn reduce(
         n * bins.min(execution_ir::PACKET)
     };
     debug_assert!(capacity <= i32::MAX as usize);
-    let values = d.scratch_empty::<f64>(capacity)?;
+    let values = d.scratch_empty::<f64>(if segmented { size } else { capacity })?;
     if stream {
         for emit in [false, true] {
             stream_bins::launch(
@@ -394,6 +411,62 @@ pub(super) fn reduce(
             batched,
         );
         d.submitted();
+        if segmented {
+            crate::checked::expansion::note("segmented_windows");
+            let rows = CubeCount::Static((windows * bins) as u32, 1, 1);
+            segmented::prefix::launch(
+                &gpu.client,
+                rows.clone(),
+                CubeDim::new_1d(128),
+                masks.arg(),
+                starts.arg(),
+                runs as u32,
+            );
+            d.submitted();
+            segmented::roots::launch(
+                &gpu.client,
+                count(size),
+                lanes,
+                packet.arg(),
+                masks.arg(),
+                starts.arg(),
+                values.arg(),
+                n as u32,
+                runs as u32,
+                width as u32,
+                bins as u32,
+                mode,
+            );
+            d.submitted();
+            segmented::finish::launch(
+                &gpu.client,
+                rows,
+                CubeDim::new_1d(64),
+                starts.arg(),
+                values.arg(),
+                runs as u32,
+                mode,
+            );
+            d.submitted();
+            publish::launch(
+                &gpu.client,
+                count(bins),
+                lanes,
+                mode,
+                starts.arg(),
+                values.arg(),
+                staged.arg(),
+                tags.arg(),
+                report.arg(),
+                base,
+                runs as u32,
+                bins as u32,
+                windows as u32,
+                true,
+            );
+            d.submitted();
+            return Ok(());
+        }
         // Popcounts are nonnegative. Even a failed trial can set at most
         // PACKET distinct bits per lane, bounded by the checked bank size.
         counts.scan_occupancy(&mut starts)?;
@@ -477,6 +550,7 @@ pub(super) fn reduce(
                     runs as u32,
                     bins as u32,
                     windows as u32,
+                    false,
                 );
                 d.submitted();
             }
@@ -576,6 +650,10 @@ mod tests {
                         assert_eq!(bits, expected);
                         if std::env::var("GPU_EXECUTION_REDUCER").as_deref() == Ok("windows") {
                             assert!(stats.contains_key("batched_windows"));
+                        } else if std::env::var("GPU_EXECUTION_REDUCER").as_deref()
+                            == Ok("segmented")
+                        {
+                            assert!(stats.contains_key("segmented_windows"));
                         }
                     } else {
                         expected = bits;

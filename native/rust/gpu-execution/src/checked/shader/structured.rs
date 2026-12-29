@@ -680,8 +680,10 @@ impl Structured {
                 && table
                     .chunks_exact(execution_ir::HEADER)
                     .all(|row| row[3] != 2)
-                && std::env::var("GPU_EXECUTION_REDUCER").as_deref() == Ok("windows")
-            {
+                && matches!(
+                    std::env::var("GPU_EXECUTION_REDUCER").as_deref(),
+                    Ok("windows" | "segmented")
+                ) {
                 bins::batch(active, n, bins)
             } else {
                 1
