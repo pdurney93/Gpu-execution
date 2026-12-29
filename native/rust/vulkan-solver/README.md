@@ -206,3 +206,17 @@ when gradient_only=True. No forward solve occurs. The GPU still rebuilds
 the local branch and factors from the stored endpoints and checks each
 true residual. Invalid input leaves the previous solution available.
 A failed derivative solve invalidates exports until a new complete run.
+
+The tangent and adjoint true-residual target defaults to 1e-11 relative
+to the initial norm. For more sensitive objectives, set
+DW_VK_TIGHT_DERIVATIVES=1 before creating the plan to select 1e-12.
+This changes only the derivative linear systems. The setting is reported
+as derivative_rtol and is fixed for the lifetime of the recordings.
+Retain the independent transpose and finite-difference checks. Tighter
+residual targets can cost extra iterations or trigger stagnation.
+
+From the repository root run `bash platform/check-finite-volume.sh host`
+to build and test both feature sets. Add `device` in place of `host` for
+GPU tests and the persistent Python session. The shader toolchain is
+required for both. The direct workspace is also in the standalone source
+export, separate from the five-crate compatibility workspace.

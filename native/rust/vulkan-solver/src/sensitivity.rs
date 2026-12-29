@@ -182,7 +182,11 @@ impl Pair {
                     }
                 }
                 cmd.launch("seed", p, p[0]);
-                cmd.launch("seed_norm", p, 256);
+                // The seed offset is dead during the norm reduction.
+                // Tighten only the tangent and transpose solve if requested.
+                let mut norm = p;
+                norm[30] = i32::from(e.tight_derivatives);
+                cmd.launch("seed_norm", norm, 256);
                 let init = cmd.finish(true)?;
                 let mut cmd = e.record()?;
                 let mut output = p;

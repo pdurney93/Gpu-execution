@@ -34,6 +34,7 @@ pub struct Engine {
     pub coarse: bool,
     pub directed: bool,
     pub head_pair: bool,
+    pub tight_derivatives: bool,
     pub planes: bool,
     pub reencode: bool,
     pub reuse: bool,
@@ -289,6 +290,8 @@ impl Engine {
             z_width,
             directed,
             head_pair,
+            tight_derivatives: model.sensitivity.is_some()
+                && std::env::var("DW_VK_TIGHT_DERIVATIVES").as_deref() == Ok("1"),
             buffer_bytes: sizes,
             pipeline_s,
             batch,

@@ -232,7 +232,7 @@ void main() {
     double l2=finalSum(0), loss=0.5LF*finalSum(1);
     if(lane==0) {
         beta=sqrt(l2);
-        target=1.e-11LF*beta;
+        target=(p.offset==1 ? 1.e-12LF : 1.e-11LF)*beta;
         estimate=target;
         iterations=0.0LF;
         s[15]=loss;
