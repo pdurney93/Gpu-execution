@@ -214,3 +214,28 @@ outputs, or smaller workgroup or storage limits, select ordinary left
 folds. Width, rank, count, input, output, alias and access checks still
 apply. The device suite covered cancellation, late failures, rollback
 and output tails. It passed 32 shader tests and 40 host tests.
+
+## Replaying consecutive commands
+
+On DarcyWarp a40ecde with platform 3c98c49, replaying certified command
+sequences cut median warm numerical time **7.2%**. Each linked file contains
+a cold run and two restored warm solves. Run order was
+[plain](sequence-base1.json), [replay](sequence-replay1.json),
+[replay](sequence-replay2.json), [plain](sequence-base2.json).
+Use the benchmark above with one mode per invocation, `--device-acceptance
+--repeat 2` and `--modes vulkan-plain-on` or `--modes vulkan-on`.
+Keeping both Vulkan workers resident exhausted VRAM on this display GPU.
+Separate processes let each worker release its resources first.
+
+| Four warm samples | Median numerical s | Dispatches | Explicit D2D MB | Peak MB |
+|---|---:|---:|---:|---:|
+| Plain graph execution | 2.234 | 11879 | 2387.44 | 1072 |
+| Command sequences | 2.072 | 11375 | 38.31 | 1109 |
+
+Each warm solve replayed 135 sequences covering 6533 dispatches. Snapshot
+and view publication still happen at dependency boundaries. D2D counts
+separately issued device copies only. Compiled import and export dispatches
+also move data. Both modes performed 92 condition reads, 286 downloads
+and 294 synchronisations. All warm samples at 86–88 °C reproduced the
+same active-head digest with 1.78e-15 m maximum saved-head error.
+These device-acceptance rounds exclude independent audit.
