@@ -23,6 +23,8 @@ def alternate(args):
         modes = ["cuda", "vulkan"]
         if args.compare_pointwise:
             modes.append("pointwise")
+        if args.vulkan_baseline:
+            modes.append("baseline")
         for name in modes:
             env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
             cmd = [__file__, str(args.repo), "--shape", *map(str, args.shape),
@@ -35,6 +37,13 @@ def alternate(args):
                 cmd.append("--reference")
             else:
                 python = sys.executable
+                if name == "baseline":
+                    root = args.vulkan_baseline.resolve(strict=True)
+                    if not (root / "gpu_execution/_native/sha256.json").is_file():
+                        raise ValueError("expected an unpacked native wheel for the baseline")
+                    env["PYTHONPATH"] = str(root)
+                    env["GPU_EXECUTION_GROUP_TRANSFERS"] = "off"
+                    env["GPU_EXECUTION_COMPILER"] = "reference"
                 if args.compare_pointwise:
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -55,6 +64,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--vulkan-baseline", type=Path, help="alternate an additional Vulkan wheel with native CUDA")
     parser.add_argument("--compare-pointwise", action="store_true",
                         help="compare Vulkan pointwise fusion off and on against the same CUDA graph")
     parser.add_argument("--max-temperature", type=int)
@@ -67,6 +77,8 @@ def main():
     pairs.add_argument("--reference", action="store_true", help="use CUDA and save a checkpoint")
     pairs.add_argument("--cuda-target", type=Path, help="compare to a same-card CUDA JSON and checkpoint")
     args = parser.parse_args()
+    if args.vulkan_baseline and not args.reference_python:
+        parser.error("--vulkan-baseline needs --reference-python")
     if args.compare_pointwise and not args.reference_python:
         parser.error("--compare-pointwise needs --reference-python")
     saved = args.output.with_suffix(".npy")
@@ -217,8 +229,21 @@ def benchmark(args, root, package, saved):
     if args.reference and not args.paired:
         with saved.open("xb") as stream:
             np.save(stream, state, allow_pickle=False)
-    report = dict(device=device, solver_sha256=sha256((package / "full_swe_solver.py").read_bytes()).hexdigest(),
+    build = None
+    if not args.reference:
+        import gpu_execution
+        native = Path(gpu_execution.__file__).resolve().parent / "_native"
+        build = json.loads((native / "sha256.json").read_text())
+        for binary, expected_hash in build.items():
+            if sha256((native / binary).read_bytes()).hexdigest() != expected_hash:
+                raise ValueError("native wheel identity mismatch")
+    report = dict(device=device, binaries=build, solver_sha256=sha256((package / "full_swe_solver.py").read_bytes()).hexdigest(),
                   case=case, samples=samples, init_s=init_s, setup_s=setup_s,
+                  settings={key: value for key, value in os.environ.items()
+                            if key in ("GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_COMPILER",
+                                       "GPU_EXECUTION_SEQUENCES", "GPU_EXECUTION_TYPED_READS",
+                                       "GPU_EXECUTION_SWEEPS", "GPU_EXECUTION_INDIRECT",
+                                       "GPU_EXECUTION_INDIRECT_BATCH")} if not args.reference else None,
                   shader=os.getenv("GPU_EXECUTION_STRUCTURED_SHADER") if not args.reference else None,
                   extended=os.getenv("GPU_EXECUTION_EXTENDED_SHADER") if not args.reference else None,
                   pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not args.reference else None,

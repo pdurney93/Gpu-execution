@@ -26,6 +26,8 @@ pub use program::Program;
 #[doc(hidden)]
 pub use shader::batch::{Candidate, Lease, Observation, Sequence};
 mod storage;
+#[cfg(feature = "vulkan")]
+mod transfers;
 pub use execution_ir::op;
 pub use storage::{Array, Binding};
 
@@ -751,7 +753,28 @@ fn attempt(
             }
         }
     }
-    for (arg, header) in bindings.iter().zip(table.as_chunks::<HEADER>().0.iter()) {
+    #[cfg(feature = "vulkan")]
+    let grouped = matches!(
+        device.target(),
+        crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc
+    ) && windows.is_empty()
+        && matches!(schedule, Schedule::Structured(_))
+        && std::env::var("GPU_EXECUTION_GROUP_TRANSFERS").as_deref() == Ok("on");
+    #[cfg(feature = "vulkan")]
+    let snapshots = if grouped {
+        transfers::Transfers::plan(device, bindings, &table, true)
+    } else {
+        transfers::Transfers::default()
+    };
+    for (_slot, (arg, header)) in bindings
+        .iter()
+        .zip(table.as_chunks::<HEADER>().0.iter())
+        .enumerate()
+    {
+        #[cfg(feature = "vulkan")]
+        if snapshots.includes(_slot) {
+            continue;
+        }
         let (start, len, out) = (header[0] as usize, header[1] as usize, header[2] as usize);
         match arg {
             Binding::Scalar(_)
@@ -774,6 +797,8 @@ fn attempt(
             Binding::Atomic(x, _) => tags.copy_from(x, out, 0, len)?,
         }
     }
+    #[cfg(feature = "vulkan")]
+    snapshots.snapshot(device, bindings, &table, &mut staged)?;
     // Only the parent is authoritative at launch. Commit still publishes
     // exactly the writer's span and only after successful execution.
     for &(parent, _, _) in windows {
@@ -950,10 +975,25 @@ fn attempt(
             .write_all(output.as_bytes())
             .map_err(|e| e.to_string())?;
     }
-    for (arg, header) in bindings
+    #[cfg(feature = "vulkan")]
+    let publication = if grouped {
+        transfers::Transfers::plan(device, bindings, &table, false)
+    } else {
+        transfers::Transfers::default()
+    };
+    #[cfg(feature = "vulkan")]
+    let published = publication.mask;
+    #[cfg(feature = "vulkan")]
+    publication.publish(device, bindings, &table, &staged)?;
+    for (_slot, (arg, header)) in bindings
         .iter_mut()
         .zip(table.as_chunks::<HEADER>().0.iter())
+        .enumerate()
     {
+        #[cfg(feature = "vulkan")]
+        if _slot < 64 && published & (1u64 << _slot) != 0 {
+            continue;
+        }
         let out = header[2] as usize;
         match arg {
             Binding::Update(x, _, _) => x.publish(&mut staged, out)?,

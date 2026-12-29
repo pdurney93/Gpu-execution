@@ -126,6 +126,16 @@ def cool(limit, pci):
     raise RuntimeError(f"cooling required ({t} C)")
 
 
+def conditions(pci):
+    """Sample hardware outside solve times for same-card NVIDIA comparisons."""
+    address = "%04x:%02x:%02x.0" % tuple(pci)
+    keys = ["name", "pci.bus_id", "driver_version", "temperature.gpu", "clocks.sm",
+            "clocks.mem", "pstate", "power.draw", "memory.used"]
+    text = subprocess.check_output(["nvidia-smi", "-i", address, "--query-gpu=" + ",".join(keys),
+                                    "--format=csv,noheader"], text=True)
+    return dict(zip(keys, text.strip().split(", "), strict=True))
+
+
 def alternate_workers(args, path, commands, metric, work_keys):
     """Run persistent workers in opposing orders, starting with a CUDA oracle."""
     workers = {}
@@ -143,6 +153,7 @@ def alternate_workers(args, path, commands, metric, work_keys):
         work = None
         for rnd in range(args.repeat + 1):
             temperature = cool(args.max_temperature, adapter["pci"])
+            hardware = conditions(adapter["pci"]) if temperature is not None else None
             trial = {}
             order = list(workers)
             if rnd > 0:
@@ -155,7 +166,7 @@ def alternate_workers(args, path, commands, metric, work_keys):
                 proc.stdin.write("run\n")
                 proc.stdin.flush()
                 sample = receive(proc, "solve")
-                sample.update(mode=name, round=rnd, position=pos, temperature_c=temperature)
+                sample.update(mode=name, round=rnd, position=pos, temperature_c=temperature, round_start=hardware)
                 current = tuple(sample[key] for key in work_keys)
                 if work is None:
                     work = current
@@ -165,6 +176,9 @@ def alternate_workers(args, path, commands, metric, work_keys):
                 trial[name] = sample
                 print(rnd, name, round(1000 * sample[metric], 3), "ms",
                       work, flush=True)
+            if "baseline" in trial and "state_sha256" in trial["vulkan"]:
+                if trial["baseline"]["state_sha256"] != trial["vulkan"]["state_sha256"]:
+                    raise ValueError("different Vulkan results between candidate and baseline")
             if "pointwise" in trial:
                 check_pointwise(trial["vulkan"], trial["pointwise"])
     finally:

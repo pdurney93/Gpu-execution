@@ -17,7 +17,7 @@ from time import perf_counter, thread_time
 import numpy as np
 
 from profile_vulkan import SolveRanges
-from benchmark_device import NativeGraphs, adapter_key, changes, check_pointwise, cool, emit, receive
+from benchmark_device import NativeGraphs, adapter_key, changes, check_pointwise, conditions, cool, emit, receive
 from model_workflows import check_darcy, darcy_case, darcy_options
 
 
@@ -238,7 +238,9 @@ def compare(args):
         for kind in args.kinds:
             for rnd in range(args.repeat + 1):
                 trial = {}
-                temp = cool(args.max_temperature, metadata[modes[0]]["adapter"]["pci"])
+                pci = metadata[modes[0]]["adapter"]["pci"]
+                temp = cool(args.max_temperature, pci)
+                hardware = conditions(pci) if temp is not None else None
                 order = modes.copy()
                 if rnd:
                     shift = ((rnd - 1) // 2) % len(modes)
@@ -250,7 +252,7 @@ def compare(args):
                     proc.stdin.write(kind + "\n")
                     proc.stdin.flush()
                     row = receive(proc, "solve")
-                    row.update(mode=mode, round=rnd, position=position, temperature_c=temp)
+                    row.update(mode=mode, round=rnd, position=position, temperature_c=temp, round_start=hardware)
                     samples.append(row)
                     trial[mode] = row
                     hist = [(r["iterations"], r["restarts"]) for r in row["history"]]
