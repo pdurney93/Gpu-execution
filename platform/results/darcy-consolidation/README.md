@@ -186,3 +186,40 @@ difference was 1.41e-11 m across the complete histories. The default
 CUDA mixed hierarchy with the matched tolerance took 2.040 s solving,
 172 Newton and 592 Krylov iterations. Earlier runs with a 1e-7 gate
 use a different definition. The warm static controls above are unchanged.
+
+[Hāwea, 1,807 steps and 419 reaches](hawea-matched.json) used the
+same prepared input, prescribed stages, FP64 and a relative limit of
+2e-6. Both runs were uninterrupted with precompiled kernels. Use
+DarcyWarp 29ffda3 and GPU Execution 8a87724 for the audited definition
+above. Vulkan used automatic settings. CUDA used the fastest successful
+prefix configuration with the following solver options.
+
+```python
+from DARCY_WARP_PACKAGE.solvers.npf662_newton import NPF662NewtonControls
+
+solver_options = dict(
+    npf_layout="packed", krylov_restart=40, npf_final_relative_tolerance=2.e-6,
+    npf_newton_controls=NPF662NewtonControls(
+        inner_forcing=1.e-5, reuse_trial_state=True, timestep_predictor=True,
+        tiled_reductions=True),
+)
+```
+
+| Backend | Setup s | Solve s | Retrieval s | Independent s | Run s | Wall including report s |
+|---|---:|---:|---:|---:|---:|---:|
+| Warp CUDA | 11.789 | 65.724 | 0.757 | 285.291 | 416.809 | 441.790 |
+| Direct Vulkan | 121.685 | 48.142 | 5.300 | 238.986 | 460.758 | 490.746 |
+
+Vulkan used 43 schedules. Both runs completed without sparse recovery.
+The active head RMS difference was 5.53e-6 m, with a peak of 0.008079 m
+at period 157, step 6. The 200 ms board samples include the desktop.
+Python peak RSS excludes the worker. Some CPU regression work overlapped
+the runs, so treat host timings as indicative. The two GPU paths ran
+serially on the same card.
+
+These figures include explicitly requested independent audits. Production
+device mode uses the GPU physical and local checks. With GPU Execution
+f3294ba and DarcyWarp 54acc15, an eight-step integration check took
+0.593 s of Vulkan solve time and 1.222 s on CUDA, with zero independent
+audit time on both. The full production wall time cannot be inferred by
+subtracting audit time from the table.
