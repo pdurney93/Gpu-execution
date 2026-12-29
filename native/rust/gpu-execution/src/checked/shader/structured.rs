@@ -72,6 +72,7 @@ pub(in crate::checked) struct Structured {
     overwrite: Vec<usize>,
     scatter: Option<usize>,
     packet: Option<(usize, i32)>,
+    other_destinations: Vec<usize>,
     counter: Option<u32>,
 }
 
@@ -161,6 +162,7 @@ impl Structured {
         let mut counter = None;
         let mut scatter = None;
         let mut packet = None;
+        let mut other_destinations = Vec::new();
         let mut guarded = false;
         for (pc, &[op, d, ..]) in ops[..finish].iter().enumerate() {
             match op {
@@ -250,8 +252,13 @@ impl Structured {
                             _ => execution_ir::SUM,
                         };
                         if let Some((previous, _)) = packet.replace((slot as usize, mode)) {
-                            if previous != slot as usize {
-                                return Err("compiler_packet_destinations");
+                            // The stream encoding stores absolute addresses
+                            // in the checked staging allocation. Destinations
+                            // in different bindings require a joint sort.
+                            if previous != slot as usize
+                                && !other_destinations.contains(&(slot as usize))
+                            {
+                                other_destinations.push(slot as usize);
                             }
                             packet = Some((previous, EXTREMA));
                         }
@@ -487,7 +494,9 @@ impl Structured {
                 && std::env::var("GPU_EXECUTION_TYPED_REPLAY").as_deref() == Ok("on")
                 && replay::typed::eligible(&sections),
             guarded,
-            separate_products: false,
+            // These streams previously ran in the evaluator, which rounds
+            // each multiplication independently of subsequent additions.
+            separate_products: !other_destinations.is_empty(),
             short_tiles: false,
             large,
             fuel: if packet.is_some() || scatter.is_some() {
@@ -496,6 +505,7 @@ impl Structured {
                 fuel
             },
             packet,
+            other_destinations,
             counter,
             scatter,
             tile: tile.map(|(_, slot)| slot as usize),
@@ -637,8 +647,15 @@ impl Structured {
         // one packet per worker. A spill retries the entire transaction.
         if let Some((slot, mode)) = self.packet {
             let header = &table[slot * execution_ir::HEADER..];
+            // Only floating destinations determine packet rounding. Read-only
+            // indices and masks may have different storage types.
             if header[7] != 0 {
                 return Ok(5);
+            }
+            for &other in &self.other_destinations {
+                if table[other * execution_ir::HEADER + 7] != 0 {
+                    return Ok(5);
+                }
             }
             let bins = BINS.min(header[1] as usize);
             // Never reorder integer atomics across a dispatch boundary.
@@ -695,7 +712,8 @@ impl Structured {
                 // Small destination sets can be grouped entirely on device.
                 // Retain the evaluator's tiny-packet and general sort paths
                 // for short tails and wider scatters respectively.
-                let sorted = mode == EXTREMA && (size <= 256 || header[1] > 32);
+                let sorted = !self.other_destinations.is_empty()
+                    || (mode == EXTREMA && (size <= 256 || header[1] > 32));
                 if !sorted && header[1] != 0 {
                     crate::checked::expansion::phase(device, "reduction");
                     bins::reduce(&partials, staged, tags, report, header, size, active, mode)?;
@@ -1015,8 +1033,8 @@ fn execute(
         if comptime!(plan.packet.is_some()) {
             partials[lane] = 0.0f64;
         }
-        let mut r = Array::<f64>::new(comptime!(plan.slots + usize::from(plan.scatter.is_some())));
-        if comptime!(plan.scatter.is_some()) {
+        let mut r = Array::<f64>::new(comptime!(plan.slots + usize::from(plan.separate_products)));
+        if comptime!(plan.separate_products) {
             r[comptime!(plan.slots)] = negative_zero;
         }
         #[unroll]
@@ -1063,6 +1081,76 @@ fn execute(
 mod tests {
     use super::*;
     use crate::checked::{take_compiled_path, Binding, CompiledPath, Program};
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn joint_packet_keeps_binding_order_and_rollback() -> Result<()> {
+        use crate::checked::ShaderBudget;
+        let d = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LITERAL, 2, 0, 0],
+            [LITERAL, 3, 1, 0],
+            [LOAD, 4, 4, 0],
+            [I_MOD, 4, 4, 3],
+            [F_ATOMIC_ADD, 1, 1, 2],
+            [F_ATOMIC_ADD, 1, 2, 4],
+            [F_ATOMIC_MAX, 1, 3, 2],
+            [END, 0, 0, 0],
+        ];
+        // Force 516 lanes per packet with a tiny final window. In the
+        // failing case only the very last lane exceeds the second output.
+        for (n, bins) in [(7, 3), (1037, 11), (1037, 1037)] {
+            let terms: Vec<_> = [1.0e18, 1., -1.0e18, 3., -0.2, 0.1]
+                .into_iter()
+                .cycle()
+                .take(n)
+                .collect();
+            let input = d.upload(&terms)?;
+            let indices = d.upload(&(0..n as i32).collect::<Vec<_>>())?;
+            let constants = [0., bins as f64];
+            let mut results = Vec::new();
+            let initial = vec![9.; bins.min(n - 1)];
+            for budget in [ShaderBudget::Disabled, ShaderBudget::Large] {
+                let kernel = Program::new(5, code.as_flattened(), &constants)
+                    .with_window_registers(8100)
+                    .with_structured_shader_budget(budget);
+                let mut total = d.upload(&[5.])?;
+                let mut groups = d.upload(&initial)?;
+                let mut peak = d.upload(&[-8.])?;
+                take_compiled_path();
+                let status = kernel.execute(
+                    &d,
+                    n,
+                    &mut [
+                        Binding::Input(&input, 1, 1),
+                        Binding::Update(&mut total, 1, 1),
+                        Binding::Update(&mut groups, 1, 1),
+                        Binding::Update(&mut peak, 1, 1),
+                        Binding::Input(&indices, 1, 1),
+                    ],
+                );
+                if bins == n {
+                    assert!(status.is_err());
+                    assert_eq!(total.read()?, [5.]);
+                    assert_eq!(groups.read()?, initial);
+                    assert_eq!(peak.read()?, [-8.]);
+                } else {
+                    status?;
+                    if budget == ShaderBudget::Large {
+                        assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                    }
+                    results.push((total.read()?, groups.read()?, peak.read()?));
+                }
+            }
+            if bins != n {
+                assert_eq!(results[0], results[1]);
+                assert_eq!(results[1].2, [1.0e18]);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires an explicit accelerator"]
