@@ -1,5 +1,8 @@
 # Checked Vulkan graph execution
 
+See the [per-kernel expansion measurements](vulkan-execution-expansion.md)
+for later compiler and checked execution results.
+
 ## Same-card protocol
 
 All hardware results here use one GeForce GTX 1050 (4 GiB, PCI
