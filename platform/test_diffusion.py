@@ -8,6 +8,30 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+import benchmark_diffusion
+
+
+class Controls(unittest.TestCase):
+    def test_replay_requires_matching_work_and_verified_residuals(self):
+        path = Path(__file__).parent / 'results/reductions-gtx1050/diffusion-restart.json'
+        report = json.loads(path.read_text())
+        work = benchmark_diffusion.checked_control(report)
+        self.assertEqual(work, (8, 145, 6))
+        trial = report['shared'][0]
+        raw = trial['raw']
+        self.assertEqual(benchmark_diffusion.inspect(raw, 3, work), trial['median_s'])
+        row = report['trials'][0]['raw']['runs'][1]
+        row['krylov_restarts'] += 1
+        with self.assertRaisesRegex(ValueError, 'unstable control'):
+            benchmark_diffusion.checked_control(report)
+        row['krylov_restarts'] -= 1
+        row['sparse_recovery_solves'] = 1
+        with self.assertRaisesRegex(ValueError, 'iterative graph'):
+            benchmark_diffusion.checked_control(report)
+        raw['samples'][-1]['result']['steps'][0]['true_norms'][-1] = float('nan')
+        with self.assertRaisesRegex(ValueError, 'true residual'):
+            benchmark_diffusion.inspect(raw, 3, work)
+
 
 def write_case(path, state, head, source, faces, diagonal):
     n = len(state)
