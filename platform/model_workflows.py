@@ -15,11 +15,11 @@ import numpy as np
 from benchmark_device import adapter_key
 
 
-def darcy_case(grid):
+def darcy_case(grid, contrast=1.):
     from working_tests.validate_npf662_confined import make_case
 
     return make_case(shape=(3, *grid), spacing=(2., 3., 1.), variant="masked",
-                     end_heads=(12., 9.), contrast=(-1., 1.), source=-.2, seed=561,
+                     end_heads=(12., 9.), contrast=(-contrast, contrast), source=-.2, seed=561,
                      layer_kz=(.1, .2, 3.))
 
 

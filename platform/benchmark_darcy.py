@@ -111,7 +111,7 @@ def worker(args, root):
         options["npf_newton_controls"] = NPF662NewtonControls(tiled_reductions=True)
     if args.restart:
         options["krylov_restart"] = args.restart
-    case = darcy_case(args.grid)
+    case = darcy_case(args.grid, args.contrast)
     import_s = perf_counter() - start
     initial = case.initial.copy()
     reference = np.load(args.heads, allow_pickle=False)
@@ -123,6 +123,7 @@ def worker(args, root):
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
     emit("ready", adapter=adapter, runtime_sha256=sha256(Path(wp.__file__).read_bytes()).hexdigest(), runtime_init_s=runtime_s, model_import_s=import_s,
+         initial_sha256=sha256(initial.tobytes()).hexdigest(),
          translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
          sweeps=os.environ.get("GPU_EXECUTION_SWEEPS") if not native else None,
          pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not native else None,
@@ -246,7 +247,7 @@ def compare(args):
                   solver_revision=tracked_revision(args.repo, "DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
                   platform_revision=tracked_revision(Path(__file__).resolve().parent, Path(__file__).name),
                   driver_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
-                  seed=561, final_relative_tolerance=1.e-11, source_sha256=digests, heads_sha256=sha256(args.heads.read_bytes()).hexdigest(),
+                  seed=561, contrast=args.contrast, final_relative_tolerance=1.e-11, source_sha256=digests, heads_sha256=sha256(args.heads.read_bytes()).hexdigest(),
                   workers=metadata, samples=samples)
     try:
         for mode in modes:
@@ -287,6 +288,8 @@ def compare(args):
                                     text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
             procs[mode] = proc
             metadata[mode] = receive(proc, "ready")
+            if metadata[mode]["initial_sha256"] != metadata[modes[0]]["initial_sha256"]:
+                raise ValueError("different initial heads")
             if metadata[mode]["adapter"] != metadata[modes[0]]["adapter"]:
                 raise ValueError("different GPU or host")
         for kind in args.kinds:
@@ -362,6 +365,8 @@ def main():
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--levels", type=int, default=5)
     parser.add_argument("--restart", type=int)
+    parser.add_argument("--contrast", type=float, default=1.,
+                        help="symmetric log10 conductivity range, use 2 for the 161 x 257 restart case")
     parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
     parser.add_argument("--device-acceptance", action="store_true",
                         help="use device physical acceptance and still check every true residual and reference head")
@@ -384,6 +389,8 @@ def main():
     args = parser.parse_args()
     if min(*args.grid, args.repeat, args.levels) < 1 or args.output.exists():
         parser.error("use positive dimensions, levels, repetitions and a new output path")
+    if not np.isfinite(args.contrast) or args.contrast < 0.:
+        parser.error("contrast must be finite and nonnegative")
     if len(set(args.modes)) != len(args.modes):
         parser.error("duplicate worker")
     if "vulkan-base-on" in args.modes and not args.vulkan_baseline:
