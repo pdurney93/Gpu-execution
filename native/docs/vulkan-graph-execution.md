@@ -511,3 +511,28 @@ the saved profile adjusted 17 launches at 250 × 400, with medians of
 1000, where even the two equivalent workers differed by 6 ms. The small
 timing change does not establish a reliable solver speedup. Retain the
 deterministic default unless a compatible profile is loaded.
+
+### Repeated minima and maxima
+
+The checked shader now groups mixed FP64 extrema on the device for
+windows above 256 workers and at most 32 destinations. Each run counts
+occupied slots, scans the counts and writes the original lane and slot
+order. The existing 32-way reduction reads the destination's operation
+from the ownership tag. Conflicts, spills and invalid destinations
+remain transactional. A short tail still uses the evaluator's packet
+rules. Tests cover two report batches, repeated destinations, short
+tails and failure rollback.
+
+In the [paired Hancock runs](../../platform/results/graph-gtx1050/extrema.json)
+both versions used the extended shader budget and the disposable
+graph fixture. The median of three warm Vulkan solves fell from 77.41
+to 68.32 ms with 82 to 58 downloads. Each build alternated with CUDA
+separately. The new build's CUDA control was 1.94 ms. Maximum field
+error stayed at 9.66e-11. First execution took 17.25 seconds on Vulkan.
+The diagnostic run counted one download per trial for each of
+`adaptive_predict` and `contact_faces`, down from four apiece.
+
+An [alternating Darcy control](../../platform/results/graph-gtx1050/extrema-control.csv)
+gave 717.33 versus 669.01 ms on the large persistent problem. That
+workload primarily uses the original sum schedule. Two rounds show
+no evident regression and cannot attribute a Darcy speedup to extrema.

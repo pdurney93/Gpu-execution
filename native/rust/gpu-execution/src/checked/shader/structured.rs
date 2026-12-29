@@ -509,8 +509,8 @@ impl Structured {
             }
             let partials = device.scratch_empty::<f64>(active * (1 + BINS))?;
             // Keep window boundaries and reduction order unchanged. The
-            // error is sticky, completions are additive, and only a tiny
-            // tail can write report[1] after a full (>32 lane) window.
+            // error is sticky and completions are additive. Mixed extrema
+            // only need the packet width on the original sorted path.
             // Bound work before observing a failure. Every write stays
             // transactional until all windows have passed validation.
             let mut pending = 0;
@@ -534,11 +534,24 @@ impl Structured {
                     self.clone(),
                 );
                 device.submitted();
-                if mode != EXTREMA && header[1] != 0 {
+                // Small destination sets can be grouped entirely on device.
+                // Retain the evaluator's tiny-packet and general sort paths
+                // for short tails and wider scatters respectively.
+                let sorted = mode == EXTREMA && (size <= 256 || header[1] > 32);
+                if !sorted && header[1] != 0 {
                     bins::reduce(&partials, staged, tags, report, header, size, mode)?;
                 }
                 pending += size;
-                if mode != EXTREMA && first + size < n && active > 32 && pending < 8 * active {
+                let remaining = n - (first + size);
+                // A tiny tail needs its own packet width to reproduce the
+                // evaluator's small-packet cutoff exactly.
+                let independent_tail = mode == EXTREMA && remaining <= 256;
+                if !sorted
+                    && !independent_tail
+                    && remaining > 0
+                    && active > 32
+                    && pending < 8 * active
+                {
                     continue;
                 }
                 let result = report.read()?;
@@ -548,7 +561,7 @@ impl Structured {
                 if result[0] != 0 {
                     return Ok(result[0]);
                 }
-                if mode == EXTREMA && result[1] != 0 {
+                if sorted && result[1] != 0 {
                     let width = result[1] as usize;
                     if width >= execution_ir::PACKET {
                         return Ok(5);
@@ -845,16 +858,26 @@ mod tests {
             [F_ATOMIC_MAX, 1, 1, 3],
             [END, 0, 0, 0],
         ];
-        for n in [7, 1025] {
+        // A retained width of 8,100 registers forces 516 lanes per window.
+        // Include a tiny tail and a run spanning two batches of reports.
+        for (n, window, reports) in [
+            (7, 4, 1),
+            (1025, 4, 1),
+            (1025, 8100, 1),
+            (1040, 8100, 2),
+            (4600, 8100, 2),
+        ] {
             let values = device.upload(&(0..n).map(|i| i as f64 - 3.5).collect::<Vec<_>>())?;
             for dest in [17., 0., 18.] {
                 let constants = [0., dest];
                 let mut expected = vec![];
                 for budget in [ShaderBudget::Disabled, ShaderBudget::Large] {
                     let p = Program::new(4, code.as_flattened(), &constants)
+                        .with_window_registers(window)
                         .with_structured_shader_budget(budget);
                     let mut out = device.upload(&[0.; 18])?;
                     take_compiled_path();
+                    let before = device.stats().d2h_count;
                     let status = p.execute(
                         &device,
                         n,
@@ -873,6 +896,7 @@ mod tests {
                         assert_eq!(result[17], n as f64 - 4.5);
                         if budget == ShaderBudget::Large {
                             assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                            assert_eq!(device.stats().d2h_count - before, reports + 1);
                         }
                     }
                     if budget == ShaderBudget::Disabled {

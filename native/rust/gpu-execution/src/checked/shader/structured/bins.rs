@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Stable FP64 sums and maxima for a short vector of metrics. Each lane contributes
-//! at most once per bin. Compact only occupied entries: inserting zeros
-//! would change the boundaries of the interpreter's 32-way folds.
+//! Stable FP64 sums and extrema for a short vector of metrics. Compact
+//! only occupied entries to preserve the interpreter's 32-way folds.
 use super::*;
 use crate::{accelerator::count, LANES};
 
@@ -43,10 +42,55 @@ fn compact(packet: &[f64], masks: &[u32], starts: &[i32], values: &mut [f64], n:
     }
 }
 
+// Mixed extrema already carry an exact destination and slot number.
+// Count and compact the same consecutive lane runs in two passes.
+// Each nonempty run emits terms in (lane, slot) order, including ties.
+#[cube(launch)]
+fn stream_bins(
+    packet: &[f64],
+    counts: &mut [i32],
+    starts: &[i32],
+    values: &mut [f64],
+    base: u32,
+    n: u32,
+    runs: u32,
+    #[comptime] emit: bool,
+) {
+    let i = ABSOLUTE_POS;
+    if i < counts.len() {
+        let mut offset = 0usize;
+        let mut work = i + 1usize < counts.len();
+        if comptime!(emit) {
+            offset = starts[i] as usize;
+            work = work && counts[i] > 0i32;
+        }
+        if work {
+            let key = base as usize + i / runs as usize;
+            let first = i % runs as usize * 32usize;
+            for lane in first..(first + 32usize).min(n as usize) {
+                for slot in 0..packet[lane] as usize {
+                    let pos = lane + (1usize + 2usize * slot) * n as usize;
+                    if packet[pos] as usize == key {
+                        if comptime!(emit) {
+                            values[offset] = packet[pos + n as usize];
+                        }
+                        offset += 1usize;
+                    }
+                }
+            }
+        }
+        if comptime!(!emit) {
+            counts[i] = offset as i32;
+        }
+    }
+}
+
 #[cube]
-fn combine(x: f64, y: f64, #[comptime] mode: i32) -> f64 {
-    if comptime!(mode == execution_ir::MAXIMUM) {
+fn combine(x: f64, y: f64, mode: i32) -> f64 {
+    if mode == execution_ir::MAXIMUM {
         x.max(y)
+    } else if mode == execution_ir::MINIMUM {
+        x.min(y)
     } else {
         x + y
     }
@@ -54,7 +98,7 @@ fn combine(x: f64, y: f64, #[comptime] mode: i32) -> f64 {
 
 #[cube(launch)]
 fn fold(
-    #[comptime] mode: i32,
+    #[comptime] operation: i32,
     starts: &[i32],
     values: &mut [f64],
     staged: &mut [f64],
@@ -76,6 +120,11 @@ fn fold(
         if first < end && (stride == 1u32 || end - start > stride as usize) {
             let mut total = values[first];
             let dest = base as usize + bin;
+            let mode = if comptime!(operation == EXTREMA) {
+                tags[dest].load()
+            } else {
+                operation.runtime()
+            };
             let tiny = n <= 32u32 && n * report[1].load() as u32 <= 32u32;
             if tiny {
                 total = combine(staged[dest], total, mode);
@@ -86,8 +135,8 @@ fn fold(
                 j += stride as usize;
             }
             if end - start <= span {
-                // Only the final leader claims this cell. The producer
-                // dispatch has finished, including all ordinary accesses.
+                // Only the final leader publishes this cell. Mixed extrema
+                // already claimed it during generation of the packets.
                 let prior = tags[dest].fetch_max(mode);
                 if prior != crate::checked::machine::UNTOUCHED && prior != mode {
                     report[0].fetch_max(5i32);
@@ -113,47 +162,79 @@ pub(super) fn reduce(
     mode: i32,
 ) -> Result<()> {
     let base = header[2];
-    let bins = BINS.min(header[1] as usize);
+    let stream = mode == EXTREMA;
+    let bins = if stream {
+        header[1] as usize
+    } else {
+        BINS.min(header[1] as usize)
+    };
     let d = packet.device();
     let gpu = d.accelerator().ok_or("expected accelerator")?;
     let lanes = CubeDim::new_1d(LANES);
     let runs = n.div_ceil(32);
     let size = runs * bins;
-    let masks = d.scratch_empty::<u32>(size)?;
     let counts = d.scratch_empty::<i32>(size + 1)?;
     let mut starts = d.scratch_empty(size + 1)?;
-    count_bins::launch(
-        &gpu.client,
-        count(size + 1),
-        lanes,
-        packet.arg(),
-        counts.arg(),
-        masks.arg(),
-        n as u32,
-        runs as u32,
-    );
-    d.submitted();
-    // Popcounts are nonnegative. Even a failed trial can set at most
-    // PACKET distinct bits per lane, bounded by the checked bank size.
-    let capacity = n * bins.min(execution_ir::PACKET);
+    let capacity = if stream {
+        n * execution_ir::PACKET
+    } else {
+        n * bins.min(execution_ir::PACKET)
+    };
     debug_assert!(capacity <= i32::MAX as usize);
-    counts.scan_occupancy(&mut starts)?;
     let values = d.scratch_empty::<f64>(capacity)?;
-    compact::launch(
-        &gpu.client,
-        count(size * 32),
-        lanes,
-        packet.arg(),
-        masks.arg(),
-        starts.arg(),
-        values.arg(),
-        n as u32,
-        runs as u32,
-    );
-    d.submitted();
+    if stream {
+        for emit in [false, true] {
+            stream_bins::launch(
+                &gpu.client,
+                count(size + 1),
+                lanes,
+                packet.arg(),
+                counts.arg(),
+                starts.arg(),
+                values.arg(),
+                base,
+                n as u32,
+                runs as u32,
+                emit,
+            );
+            d.submitted();
+            if !emit {
+                counts.scan_occupancy(&mut starts)?;
+            }
+        }
+    } else {
+        let masks = d.scratch_empty::<u32>(size)?;
+        count_bins::launch(
+            &gpu.client,
+            count(size + 1),
+            lanes,
+            packet.arg(),
+            counts.arg(),
+            masks.arg(),
+            n as u32,
+            runs as u32,
+        );
+        d.submitted();
+        // Popcounts are nonnegative. Even a failed trial can set at most
+        // PACKET distinct bits per lane, bounded by the checked bank size.
+        counts.scan_occupancy(&mut starts)?;
+        compact::launch(
+            &gpu.client,
+            count(size * 32),
+            lanes,
+            packet.arg(),
+            masks.arg(),
+            starts.arg(),
+            values.arg(),
+            n as u32,
+            runs as u32,
+        );
+        d.submitted();
+    }
     let mut stride = 1usize;
     loop {
-        let groups = n.div_ceil(stride * 32);
+        let terms = if stream { capacity } else { n };
+        let groups = terms.div_ceil(stride * 32);
         fold::launch(
             &gpu.client,
             count(groups * bins),
