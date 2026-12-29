@@ -6,7 +6,7 @@ import struct
 import tempfile
 import unittest
 
-from finite_volume import Session
+from finite_volume import Session, write_input
 
 
 def calibration(source=4.0):
@@ -18,6 +18,22 @@ def calibration(source=4.0):
     for q, rate, fixed in ((source, 0, 10), (0, 2, 8)):
         data.extend(struct.pack('<2I8d', int(rate > 0), 0, q, abs(q), rate, 0, 0, 0, 0, fixed))
     return data
+
+
+class InputTest(unittest.TestCase):
+    def test_calibration_bytes(self):
+        import numpy as np
+        state = np.array([[[1, 2]]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'series'
+            write_input(path, state=state, initial=[10, 10],
+                        faces=(2.*(state == 1), state*0, state*0),
+                        periods=[dict(source=[4], prescribed=[10]),
+                                 dict(source=[0], prescribed=[8], storage=[2], transient=True)],
+                        calibration=(([.25], [.25], [.25]), [1], [([.5], [11], [2]), ([0], [8], [1])]))
+            self.assertEqual(path.read_bytes(), calibration())
+
+
 
 
 @unittest.skipUnless(os.environ.get('FINITE_VOLUME_BIN'), 'requires FP64 Vulkan worker')
