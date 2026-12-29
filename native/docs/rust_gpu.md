@@ -322,3 +322,34 @@ FP64 slice during development. The reduction now uses disjoint storage
 buffer regions with explicit barriers. All 24 generated SPIR-V variants
 passed `spirv-val --target-env vulkan1.3`. Recheck the generated modules
 and rerun the numerical tests when changing the pinned compiler version.
+
+### FP64 dot products and projection
+
+Rust callers can allocate a `gpu_execution::reduction::TiledDot` workspace
+once per vector length. `dot(x, y, result)` writes one scalar. For a squared
+norm pass the same vector twice. `project(w, basis, next, coefficient, result)`
+updates w by fused multiply-add with the negative coefficient. It writes the
+dot product of the updated vector with `Some(next)`, or its squared norm
+with `None`. Pass references, including mutable references to w and result.
+Chain calls by alternating two one-element buffers. All operands must
+belong to the same device. Shape checks precede any update.
+
+The CPU and Vulkan paths use an explicit order. Zero-pad each 256-term
+tile and reduce eight groups of 32 with strides 16, 8, 4, 2 and 1. Keep
+eight FP64 partials per tile. Each of 256 final lanes adds tiles 256 apart
+in ascending order, adding the eight partials in each tile left to right.
+Reduce the final lanes by the same tree and eight-way ordered sum.
+A fixed 32-wide subgroup can exchange values by shuffle. A shared-memory
+implementation reproduces the order on other supported Vulkan devices.
+A product or projection uses two dispatches and no host scalar transfers.
+It has its own rounding contract. Checked Warp kernels and existing Rust
+reductions retain their previous order and do not select this path.
+
+Run the cancellation test and a steady allocation benchmark with a
+physical FP64 adapter. Replace the index after checking device selection.
+
+```sh
+DW_TEST_DEVICE=vulkan:0 cargo test -p gpu-execution --features vulkan --lib \
+  projection_matches_cpu -- --ignored
+cargo run -p gpu-execution --release --features vulkan --example tiled_dot -- vulkan:0 1000003 20
+```
