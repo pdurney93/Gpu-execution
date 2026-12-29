@@ -206,7 +206,7 @@ impl Model {
             }
         }
         drop(state);
-        if n == 0 || (fixed.len() == 1 && !directed && !routed) {
+        if n == 0 || (fixed.len() == 1 && !scheduled) {
             return Err("requires free rows and prescribed heads".into());
         }
         // Two maps, six faces, parent and child tables, and coarse links.
@@ -233,6 +233,7 @@ impl Model {
         let work = offset(&mut doubles, n);
         let partials = offset(&mut doubles, n.div_ceil(256) * 9);
         let mut z_size = restart * n;
+        let mut unrestrained = Vec::new();
         let mut levels: Vec<Params> = Vec::new();
         let mut previous: Vec<(u32, u8)> = Vec::new();
         let mut count = n;
@@ -264,7 +265,7 @@ impl Model {
                 read_field(&mut file, &mut data)?;
                 for (t, site) in order.iter().enumerate() {
                     let diagonal = data[site.id as usize];
-                    if !diagonal.is_finite() || diagonal < 0. || (!directed && diagonal == 0.) {
+                    if !diagonal.is_finite() || diagonal < 0. || (!scheduled && diagonal == 0.) {
                         return Err("nonpositive principal diagonal".into());
                     }
                     input[scale + t] = diagonal;
@@ -321,7 +322,7 @@ impl Model {
                         }
                     }
                     if !diagonal.is_finite()
-                        || (!directed && diagonal == 0.)
+                        || (!scheduled && diagonal == 0.)
                         || (diagonal - input[scale + t]).abs() > 8. * f64::EPSILON * diagonal
                     {
                         return Err("inconsistent principal diagonal".into());
@@ -330,21 +331,37 @@ impl Model {
                         frontier.push(t);
                     }
                 }
-                while let Some(t) = frontier.pop() {
-                    for k in 0..6 {
-                        let slot = k * count + t;
-                        let j = indices[adj as usize + slot];
-                        if j >= 0 && !grounded[j as usize] && input[base + slot] > 0. {
-                            grounded[j as usize] = true;
-                            frontier.push(j as usize);
+                // First flood from all prescribed neighbours together. Only
+                // components left over need a per-period restraint check.
+                // Directed and routed plans have separate grounding proofs.
+                for root in 0..=grounded.len() {
+                    if root > 0 {
+                        if grounded[root - 1] {
+                            continue;
+                        }
+                        if !scheduled {
+                            return Err("ungrounded free component".into());
+                        }
+                        grounded[root - 1] = true;
+                        frontier.push(root - 1);
+                    }
+                    let mut rows = Vec::new();
+                    while let Some(t) = frontier.pop() {
+                        if root > 0 {
+                            rows.push(indices[n + t] as usize);
+                        }
+                        for k in 0..6 {
+                            let slot = k * count + t;
+                            let j = indices[adj as usize + slot];
+                            if j >= 0 && !grounded[j as usize] && input[base + slot] > 0. {
+                                grounded[j as usize] = true;
+                                frontier.push(j as usize);
+                            }
                         }
                     }
-                }
-                // A drain plane must prove current positive-conductance
-                // connectivity to a physical anchor on device. Its ground
-                // can switch with head, so C0 alone cannot certify the graph.
-                if check_ground && grounded.contains(&false) {
-                    return Err("ungrounded free component".into());
+                    if !rows.is_empty() {
+                        unrestrained.push(rows);
+                    }
                 }
             }
             if directed {
@@ -520,6 +537,29 @@ impl Model {
         } else {
             None
         };
+        if let Some(s) = &schedule {
+            for step in &s.steps {
+                let transfer = step.ghb as usize - s.upload;
+                let storage = step.storage as usize - s.upload;
+                for rows in &unrestrained {
+                    let mut anchored = false;
+                    for &r in rows {
+                        // A convertible cell can dry. Never count its capacity,
+                        // yield or a switching exchange as a permanent datum.
+                        let confined = !s.convertible || s.forcing[2 * n + s.fixed + r] < 0.;
+                        if s.forcing[transfer + r] > 0.
+                            || (step.transient && confined && s.forcing[storage + r] > 0.)
+                        {
+                            anchored = true;
+                            break;
+                        }
+                    }
+                    if !anchored {
+                        return Err("ungrounded free component with singular diagonal".into());
+                    }
+                }
+            }
+        }
         if routed {
             crate::streams::bind(schedule.as_ref().unwrap(), &levels[0], &mut indices, &input)?;
         }

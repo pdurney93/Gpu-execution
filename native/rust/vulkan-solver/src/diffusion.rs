@@ -137,15 +137,14 @@ impl Grid<'_> {
                 _ => return Err("invalid cell state".into()),
             }
         }
-        let anchored = match analysis {
-            Analysis::Forward | Analysis::Calibration(_) => true,
+        match analysis {
+            Analysis::Forward | Analysis::Calibration(_) => {}
             #[cfg(feature = "hydrology")]
             Analysis::Routed(series) => {
                 if self.mobility.is_none() || series.len() != periods.len() || series[0].is_empty()
                 {
                     return Err("expected mobility and one nonempty reach series per period".into());
                 }
-                false
             }
             #[cfg(feature = "hydrology")]
             Analysis::Drain(_) => {
@@ -153,11 +152,10 @@ impl Grid<'_> {
                 {
                     return Err("expected a steady drain plane with mobility".into());
                 }
-                false
             }
         };
-        if free == 0 || (anchored && fixed == 0) {
-            return Err("expected unknown and prescribed sites".into());
+        if free == 0 {
+            return Err("expected unknown sites".into());
         }
         let mut bytes = if self.mobility.is_some() {
             if !cfg!(feature = "hydrology") {

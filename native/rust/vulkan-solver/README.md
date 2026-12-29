@@ -68,8 +68,11 @@ The slice constructor stages a temporary host payload. Prefer Plan::load
 for very large files. Independent physical qualification remains the
 calling application's responsibility.
 
-Each free connected component must touch a prescribed value through
-positive faces on the ordinary path. The optional hydrology feature adds
+Static inputs require a prescribed neighbour in every positive-face
+component. Scheduled components without one must have a positive linear
+transfer or confined transient storage in each period. Convertible
+capacity and switching exchanges cannot certify that restraint. A steady
+step cannot borrow a previous storage anchor. The optional hydrology feature adds
 upstream saturation, integrated storage and yield, the directed plane
 extension and routed chain exchanges. The latter two have separate
 grounding checks and are accessible with Grid::plan_with. It does not implement

@@ -379,3 +379,60 @@ fn typed_chain_and_steady_plane() {
     let field = steady.field(0).unwrap();
     assert!((field[0] - 10.5).abs() < 1e-10 && (field[1] - 10.25).abs() < 1e-10);
 }
+
+#[test]
+fn a_later_steady_step_cannot_borrow_transient_grounding() {
+    let grid = Grid {
+        shape: [3, 1, 1],
+        state: &[1, 1, 1],
+        initial: &[9.; 3],
+        faces: [&[1., 0., 0.], &[0.; 3], &[0.; 3]],
+        mobility: None,
+    };
+    let steps = [
+        Period {
+            transient: true,
+            storage: &[1.; 3],
+            ..Default::default()
+        },
+        Period {
+            transfer: &[1., 0., 0.],
+            ..Default::default()
+        },
+    ];
+    let error = grid.plan(&steps, 4, false, "").err().unwrap();
+    assert!(error.to_string().contains("ungrounded free component"));
+}
+
+#[test]
+#[ignore = "requires FP64 Vulkan"]
+fn transfer_and_storage_anchor_disconnected_components() -> gpu_execution_fvm::Result<()> {
+    let grid = Grid {
+        shape: [3, 1, 1],
+        state: &[1, 1, 1],
+        initial: &[9.; 3],
+        faces: [&[1., 0., 0.], &[0.; 3], &[0.; 3]],
+        mobility: None,
+    };
+    let steps = [
+        Period {
+            transfer: &[1., 0., 1.],
+            ambient: &[8., 0., 7.],
+            ..Default::default()
+        },
+        Period {
+            transient: true,
+            storage: &[1.; 3],
+            source: &[0., 0., 1.],
+            ..Default::default()
+        },
+    ];
+    let mut plan = grid.plan(&steps, 4, false, &pci())?;
+    plan.run()?;
+    for (i, expected) in [[8., 8., 7.], [8., 8., 8.]].iter().enumerate() {
+        for (a, b) in plan.field(i)?.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-9);
+        }
+    }
+    Ok(())
+}
