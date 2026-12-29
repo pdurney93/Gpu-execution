@@ -377,3 +377,44 @@ without repeatable wall savings. Its 2.724 and 11.291 ms medians did
 not justify maintaining the additional kernel. The rejected executable
 and patch hashes identify the diagnostic trial only. The published
 implementation uses separate sweeps.
+
+### One complete frozen FGMRES solve
+
+The [shared example](../../../native/rust/gpu-execution/examples/flexible.rs)
+and [Warp graph control](../../benchmark_flexible.py) use the same FP64
+equation, preconditioner and two ordered MGS passes as the native probe.
+No physical solve or hierarchy setup is timed here. The CUDA control uses
+the production restart graph with fixture adapters. Rust keeps the small
+rotations, back substitution and acceptance decisions on the host.
+All times below are warm wall medians in milliseconds on the GTX 1050.
+Each shared trial alternates against ordinary one-column execution in
+the same process, six warm pairs. The other backends ran separately.
+MF6 and compiler jobs were paused during these measurements. The GPU
+reached 84 °C without a sampled thermal slowdown.
+
+| Input | Native wall / GPU | CUDA graph | Single replay, ordinary → recorded | Four columns, ordinary → recorded in batches | Downloads, single → four |
+|---|---:|---:|---:|---:|---:|
+| [Primary, first equation](linear-primary.json) | 20.68 / 19.93 | 22.28 | 22.41 → 19.87 | 20.13 → 19.45 | 5 → 2 |
+| [High contrast, fifth equation](linear-restart.json) | 40.57 / 39.57 | 44.21 | 46.17 → 40.44 | 46.55 → 40.68 | 25 → 8 |
+
+Each arrow uses its own paired one-column control. Replay saved 12.4%
+on the restarted case. Batching alone took 19.75 and 41.46 ms.
+Fusing the true residual and squared norm alone took 21.77 and 46.12 ms
+versus 23.19 and 47.22 ms. Timings from separate pairs are noisy.
+These effects do not add. Four-column batches launched 24 columns for
+23 accepted iterations in the hard case, with one restart. The primary
+case needed four iterations and no restart. The host processes products
+in order and discards unused columns. Every paired correction was bitwise
+repeatable. Independent serial residuals met the original targets and
+relative infinity errors against the native correction stayed below
+5.6e-15. The largest logical allocation totals were 188.3 and 63.0 MB.
+
+To reproduce, build the release flexible example with the Vulkan feature.
+Generate the three files using the native first_product test with
+DW_PROBE_NEWTON=0 and DW_PROBE_RESTART=24, or 4 and 16 for the harder
+input. Set DW_PROBE_OUTPUT, DW_PROBE_CYCLE and DW_PROBE_LINEAR to the
+same prefix followed by .ell, .rb and .fs. Point DW_PROBE_INPUT to
+the corresponding original fixture. Run the Warp graph control with
+the prefix, output JSON path and --repeat 6. Run the flexible example
+with vulkan:0, the same prefix, 6 and one of replay, batch4, replay4 or
+fused. Each file includes the exact source revisions and binary hashes.
