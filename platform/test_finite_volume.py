@@ -38,6 +38,22 @@ class InputTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('FINITE_VOLUME_BIN'), 'requires FP64 Vulkan worker')
 class ClientTest(unittest.TestCase):
+    def test_damped_single_row(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "damped"
+            state = np.array([[[2, 1, 2]]])
+            write_input(path, state=state, initial=[[[200., 0., 300.]]],
+                        faces=(np.array([[[1., 1., 0.]]]), state*0, state*0),
+                        periods=[dict(source=[20.], prescribed=[200., 300.])])
+            with Session(os.environ["FINITE_VOLUME_BIN"], path, 3) as plan:
+                report, = plan.run()
+                self.assertAlmostEqual(plan.field(0)[0], 260.)
+                self.assertTrue(all(step["iterations"] == 1 for step in report["linear"]))
+                self.assertLess(report["linear"][0]["alpha"], 1.)
+                self.assertEqual(report["linear"][-1]["alpha"], 1.)
+
     def test_session(self):
         binary = os.environ['FINITE_VOLUME_BIN']
         with tempfile.TemporaryDirectory() as directory:
