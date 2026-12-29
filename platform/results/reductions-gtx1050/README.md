@@ -300,3 +300,43 @@ The measurements used ordinary CubeCL dispatch, with no sequence
 capture. The checked-solver timings above do not use this API.
 [Reproduction and semantics](../../../native/docs/rust_gpu.md#fp64-dot-products-and-projection)
 include the separate cancellation, tail and shared-memory tests.
+
+### Actual first Arnoldi product
+
+The [direct probe](https://github.com/pdurney93/DarcyWarp/blob/5553db50ca7da198bb181a20b99521e79480d4f1/vulkan/README.md#exporting-a-matched-operator-probe)
+exported the first normalized vector, preconditioned vector, signed links,
+coefficients and expected outputs on the masked seed-561 problems. The
+[Rust example and graph control](../../../native/docs/rust_gpu.md#packed-fp64-operator-and-fused-product)
+at ba577a6 reproduced **every FP64 output bit**, including the scalar.
+The CUDA and Vulkan paths use the same FP64 tree.
+
+| Free rows | Native wall / GPU μs | Warp CUDA wall / GPU μs | Rust separate wall μs | Rust fused wall μs |
+|---|---:|---:|---:|---:|
+| [590,202](packed-product.json) | 930 / 848 | 1214 / 1192 | 1089 | 981 |
+| [2,949,306](packed-product-large.json) | 4155 / 4024 | 5541 / 5475 | 4494 | 4071 |
+
+Each process performed one warmup and 20 measured replays per
+variant. Medians exclude round zero. The direct probe, CUDA graph and
+typed Rust example ran in that order, with Rust alternating separate
+and fused calls. The GTX 1050 reached 82 °C without sampled slowdown.
+Rust used the release example with features `vulkan,warp,views`.
+Both typed paths used the same buffers, with peak logical storage of
+68.6 and 342.9 MB respectively. Fusion removed one dispatch and a read
+of the action vector, saving 9.9% and 9.4% of wall time. No allocation
+or download occurred in the timed Rust intervals.
+
+The CUDA control is a graph over the same exported operator and dot.
+The production solver uses its own layout. No preconditioner, remaining
+projections, convergence checks or importer are timed here. The Rust
+baseline for the individual fusion change is the separate product
+on identical inputs. Small differences between the two fused Vulkan
+implementations merit caution given the different process order,
+clocks and timer boundaries.
+
+A separate checked-compiler experiment built packet occupancy masks
+with one subgroup ballot per bin. It passed 33 device shader tests,
+including rollback, plus FloodWarp and RichardsWarp. Warm numerical
+time was 1.862 s versus 1.803 s for the segmented control in a later
+profile. The first trial overlapped compilation and took 2.170 s.
+The small reduction in physical-row host waits did not establish a
+solver benefit. The specialization was removed.
