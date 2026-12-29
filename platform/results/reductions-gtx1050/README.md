@@ -568,3 +568,13 @@ contrast, all three frozen systems and the analytic cases. The current
 test binary passed 44 host tests and 36 selected GPU tests. The earlier
 37 included the private transposed-mask experiment. A fresh small
 graph CUDA and ash comparison also passed.
+
+The [post-change CPU and Vulkan checks](frozen-validation.json) use
+the same byte-verified ELL, cycle and equation files as the frozen
+comparisons above. Run `flexible cpu PREFIX 1 batch4` and
+`flexible vulkan:0 PREFIX 1 replay4`. The primary correction needed
+four iterations and the later high-contrast correction needed 23 with
+one restart on both devices. The largest relative infinity error
+against the direct correction was 8.24e-15. All independently evaluated
+norms met their targets. The CPU here is the shared library’s CPU
+device. These checks are independent of the DarcyWarp Rust backend.

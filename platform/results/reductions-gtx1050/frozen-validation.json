@@ -1,0 +1,213 @@
+{
+  "platform_revision": "f60844c56aefaee7dd18d749765c8654a086119a",
+  "binary_sha256": "e16e7e19b67fd9b71fc2902bd62f466aba5be832d2742fb596c353992eacca88",
+  "compiler": "rustc 1.101.0 (4fe83d837 2026-12-22) edition 2021 feature vulkan opt-level 3 ThinLTO codegen-units 1 strip debuginfo, direct relink of gpu_execution and flexible at platform revision against locked Cargo release dependencies",
+  "scope": "Correctness only. One warm ordinary and trial from restored zero corrections. CPU batch4, physical Vulkan replay4 with Khronos 1.4.313 synchronization validation. No timing comparison.",
+  "cases": [
+    {
+      "case": "primary",
+      "fixture": {
+        "newton": 0,
+        "input": "2e319d95b2edd28e091a6336d60222a3ef37f696b3cc2c01b596118933b7c535",
+        "seed": 561,
+        "shape": [
+          3,
+          385,
+          513
+        ],
+        "contrast": 1
+      },
+      "sha256": {
+        "ell": "cb779cfc90d6785d88480fb69aeb3fff3aaefb2d37c62675721339294113264e",
+        "rb": "76519d280625c736eba30da9b3dff12d66a1dfb342c8f425b4af5e2a5b31277f",
+        "fs": "7f0b7bc8a7be3c2e1906c0e008bdc5645835273202046a704768a58e1109e433"
+      },
+      "records": [
+        {
+          "adapter": "cpu",
+          "samples": [
+            {
+              "trial": true,
+              "iterations": 4,
+              "batch": 4,
+              "replay": false,
+              "replays": 0,
+              "launched": 4,
+              "true_norms": [
+                33.791806554745826,
+                0.3148032667235937
+              ],
+              "verified_norm": 0.31480326672359354,
+              "relative_inf": 7.609514403349575e-15
+            },
+            {
+              "trial": false,
+              "iterations": 4,
+              "batch": 1,
+              "replay": false,
+              "replays": 0,
+              "launched": 4,
+              "true_norms": [
+                33.791806554745826,
+                0.3148032667235937
+              ],
+              "verified_norm": 0.31480326672359354,
+              "relative_inf": 7.609514403349575e-15
+            }
+          ]
+        },
+        {
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "samples": [
+            {
+              "trial": true,
+              "iterations": 4,
+              "batch": 4,
+              "replay": true,
+              "replays": 1,
+              "launched": 4,
+              "true_norms": [
+                33.791806554745826,
+                0.31480326672359243
+              ],
+              "verified_norm": 0.31480326672359193,
+              "relative_inf": 5.5078389967101686e-15
+            },
+            {
+              "trial": false,
+              "iterations": 4,
+              "batch": 1,
+              "replay": false,
+              "replays": 0,
+              "launched": 4,
+              "true_norms": [
+                33.791806554745826,
+                0.31480326672359243
+              ],
+              "verified_norm": 0.31480326672359193,
+              "relative_inf": 5.5078389967101686e-15
+            }
+          ]
+        }
+      ],
+      "n": 590202,
+      "restart": 24,
+      "target": 0.33791806554745824,
+      "budget": 2000,
+      "levels": [
+        590202,
+        98816,
+        12416,
+        3136,
+        800,
+        208,
+        56
+      ],
+      "reference_norm": 0.31480326672359293
+    },
+    {
+      "case": "restart",
+      "fixture": {
+        "newton": 4,
+        "input": "7b34921f08b31eb32e41f0511cae4e6046603d3c0c32568f362c2df643c79e76",
+        "seed": 561,
+        "shape": [
+          3,
+          161,
+          257
+        ],
+        "contrast": 2
+      },
+      "sha256": {
+        "ell": "1535e837783e3fe8af37240bda378555fc40dccb2aa186a61402fab22a9b0da1",
+        "rb": "cebfc87bbe11f9ba2b1016b660b4fc6d5bc2a013b83c84e1ed4b2771fb6866ab",
+        "fs": "28137ef13ededc8d008819fd048483f567af847fbd9608f1723b0428c6d5eca0"
+      },
+      "records": [
+        {
+          "adapter": "cpu",
+          "samples": [
+            {
+              "trial": true,
+              "iterations": 23,
+              "batch": 4,
+              "replay": false,
+              "replays": 0,
+              "launched": 24,
+              "true_norms": [
+                1.1503550699925984e-07,
+                3.3939828277559825e-09,
+                9.349718405445306e-10
+              ],
+              "verified_norm": 9.349718405444681e-10,
+              "relative_inf": 8.234805650754772e-15
+            },
+            {
+              "trial": false,
+              "iterations": 23,
+              "batch": 1,
+              "replay": false,
+              "replays": 0,
+              "launched": 23,
+              "true_norms": [
+                1.1503550699925984e-07,
+                3.3939828277559825e-09,
+                9.349718405445306e-10
+              ],
+              "verified_norm": 9.349718405444681e-10,
+              "relative_inf": 8.234805650754772e-15
+            }
+          ]
+        },
+        {
+          "adapter": "NVIDIA GeForce GTX 1050",
+          "samples": [
+            {
+              "trial": true,
+              "iterations": 23,
+              "batch": 4,
+              "replay": true,
+              "replays": 6,
+              "launched": 24,
+              "true_norms": [
+                1.1503550699925984e-07,
+                3.3939828277563684e-09,
+                9.349718405439391e-10
+              ],
+              "verified_norm": 9.349718405438475e-10,
+              "relative_inf": 3.552730437897059e-15
+            },
+            {
+              "trial": false,
+              "iterations": 23,
+              "batch": 1,
+              "replay": false,
+              "replays": 0,
+              "launched": 23,
+              "true_norms": [
+                1.1503550699925984e-07,
+                3.3939828277563684e-09,
+                9.349718405439391e-10
+              ],
+              "verified_norm": 9.349718405438475e-10,
+              "relative_inf": 3.552730437897059e-15
+            }
+          ]
+        }
+      ],
+      "n": 123162,
+      "restart": 16,
+      "target": 1.1503550699925983e-09,
+      "budget": 2000,
+      "levels": [
+        123162,
+        20736,
+        2624,
+        672,
+        176,
+        48
+      ],
+      "reference_norm": 9.349718405445095e-10
+    }
+  ]
+}
