@@ -182,3 +182,53 @@ to the entire process tree also reported unknown device-create
 extension structs and a descriptor pool with zero pool sizes in the
 wgpu workers. These diagnostics remain unresolved. Performance runs
 used no validation layer.
+
+## Fused FP64 reduction controls
+
+Build the standard probe and shaders above, then add these six trusted
+variants. The optional shuffle variant requires a 32-lane subgroup
+with relative shuffle support in compute. Omit shuffle from both commands
+and from verification on other devices.
+
+```bash
+for order in serial shared shuffle
+do
+  for operation in dot project
+  do
+    file="$dir/${order}_${operation}.spv"
+    glslangValidator --target-env vulkan1.1 -V -D${order^^} -D${operation^^} \
+      -o "$file" "$src/fold.comp"
+    spirv-val --target-env vulkan1.1 "$file"
+  done
+done
+probe="$src/target/release/vulkan-probe"
+.venv/bin/python -Bu platform/verify_direct_folds.py "$probe" "$dir" 0000:01:00.0 --shuffle
+GPU_EXECUTION_RUNTIME=portable .venv/bin/python -Bu platform/benchmark_direct.py \
+  --reference-python .venv-reference/bin/python --probe "$probe" \
+  --shaders "$dir" --n 1000003 --repeat 6 --cases dot project \
+  --folds serial shared shuffle --output "$dir/folds.json"
+```
+
+Replace the verification PCI address with the selected device. The probe
+accepts an optional last file containing X then Y in native FP64 order.
+Verification includes cancellation, non-dyadic products, partial tiles,
+multiple passes, in-place projection updates and repeated command replay.
+Use synchronization validation during verification only.
+
+All fused paths write the same updated vector as the separate map,
+then reduce rounded products directly into one partial per 256 elements.
+The initial product array needs no device traffic. The probe keeps the
+unused scratch allocation for other operations. Each subsequent dispatch
+consumes the prior level after a compute barrier. There is one host wait
+for the recorded sequence, with restoration and verification timed separately.
+
+* `serial` reproduces `reduce_ordered` including a short final row.
+  A group loads eight consecutive rows. XOR the low three column bits
+  with the row index to distribute simultaneous shared-memory reads.
+  The eight writers each perform a left fold. The preferred workgroup
+  has 256 threads, falling back to 128 on smaller hardware.
+* `shared` and `shuffle` specify a different reduction order at each level.
+  Each 32-lane group adds at offsets 16, 8, 4, 2 and 1, with zero padding,
+  followed by a left fold of the eight leaders. They share an oracle.
+  Only the first level uses the same tree as Warp's 256-element tile.
+  These controls do not modify the checked runtime or its packet semantics.

@@ -304,6 +304,15 @@ def run(args, scratch):
             raise RuntimeError("direct Vulkan initialization failed")
         metadata["gpu"] = subprocess.check_output(["nvidia-smi", "-i", pci,
             "--query-gpu=name,driver_version,pci.bus_id,memory.total", "--format=csv,noheader"], text=True).strip()
+        repo = SOURCES.parents[1]
+        if (repo / ".git").exists():
+            metadata["revision"] = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            metadata["source_changes"] = subprocess.check_output(
+                ["git", "status", "--porcelain", "--", "native/rust/vulkan-probe",
+                 "platform/benchmark_direct.py", "platform/vulkan_cases.py"], cwd=repo, text=True).splitlines()
+        metadata["probe_sha256"] = sha256(args.probe.read_bytes()).hexdigest()
+        metadata["driver_sha256"] = sha256(Path(__file__).read_bytes()).hexdigest()
         metadata["kernels"] = sha256(SOURCES.read_bytes()).hexdigest()
         metadata["shaders"] = {f.stem: sha256(f.read_bytes()).hexdigest()
                                for f in sorted(args.shaders.glob("*.spv"))}
@@ -327,6 +336,8 @@ def run(args, scratch):
                 variants.append("candidate")
             if kind in ("dot",):
                 variants.append("tree")
+            if kind in ("project", "dot"):
+                variants.extend(args.folds)
             if args.control:
                 variants.append("eager")
             for name in runtimes:
@@ -361,6 +372,8 @@ def run(args, scratch):
                         if receive(procs[name], True) != "ready":
                             raise RuntimeError("variant initialization failed")
                     op = kind if name == "direct" else name
+                    if name in args.folds:
+                        op = name + "_" + kind
                     if name == "generated":
                         op = GENERATED[kind][0]
                     reply = request(procs[name], f"{op} {reps}", True)
@@ -416,6 +429,8 @@ def main():
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--control", action="store_true")
+    parser.add_argument("--folds", nargs="+", choices=["serial", "shared", "shuffle"], default=[],
+                        help="fused 256-term folds, serial preserves order and the others use 32-way trees")
     parser.add_argument("--generated", action="store_true", help="include qualified generated SPIR-V for supported cases")
     parser.add_argument("--max-temperature", type=int)
     args = parser.parse_args()

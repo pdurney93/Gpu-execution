@@ -90,7 +90,7 @@ unsafe fn bind(ctx: &mut Context, buffers: &[vk::Buffer]) -> Result<Bindings> {
 impl Runner {
     unsafe fn new(dir: PathBuf, n: u32, pci: &str) -> Result<Self> {
         let mut ctx = Context::open(pci)?;
-        if n < 2 || n > 8_000_000 || n.div_ceil(128) > ctx.limit {
+        if !(2..=8_000_000).contains(&n) || n.div_ceil(128) > ctx.limit {
             return Err("grid outside probe limits".into());
         }
         let size = n as u64 * 8;
@@ -186,6 +186,23 @@ impl Runner {
         Ok(runner)
     }
 
+    // Verification can supply two contiguous FP64 vectors in place of
+    // the exactly representable, throughput-oriented default inputs.
+    unsafe fn vectors(&mut self, path: &Path) -> Result<()> {
+        let size = self.n as usize * 8;
+        let input = std::fs::read(path)?;
+        if input.len() != 2 * size {
+            return Err("expected two complete FP64 vectors".into());
+        }
+        for (index, data) in input.chunks_exact(size).enumerate() {
+            let ptr = self.ctx.map(self.staging)?;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr.cast::<u8>(), size);
+            self.ctx.unmap(self.staging);
+            self.copy(self.staging, self.buffers[index], size as u64)?;
+        }
+        Ok(())
+    }
+
     unsafe fn copy(&mut self, from: vk::Buffer, to: vk::Buffer, size: u64) -> Result<()> {
         let c = &self.ctx;
         c.begin(c.transfer)?;
@@ -219,10 +236,18 @@ impl Runner {
         let d = &self.ctx.device;
         let module =
             d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)?;
-        let stage = vk::PipelineShaderStageCreateInfo::default()
+        let mut stage = vk::PipelineShaderStageCreateInfo::default()
             .stage(vk::ShaderStageFlags::COMPUTE)
             .module(module)
             .name(&entry);
+        let entries = [vk::SpecializationMapEntry::default().constant_id(0).size(4)];
+        let width = [self.ctx.fold_width];
+        let spec = vk::SpecializationInfo::default()
+            .map_entries(&entries)
+            .data(bytes(&width));
+        if name.starts_with("serial_") {
+            stage = stage.specialization_info(&spec);
+        }
         let info = vk::ComputePipelineCreateInfo::default()
             .layout(bindings.layout)
             .stage(stage);
@@ -258,7 +283,12 @@ impl Runner {
         }
         let pipeline = self.pipeline(name, entry, bindings)?;
         let c = &self.ctx;
-        let groups = if matches!(name, "reduce" | "tree") {
+        let groups = if name.starts_with("serial_") {
+            n.div_ceil(2048)
+        } else if name.starts_with("shuffle_")
+            || name.starts_with("shared_")
+            || matches!(name, "reduce" | "tree")
+        {
             n.div_ceil(256)
         } else {
             n.div_ceil(128)
@@ -333,12 +363,26 @@ impl Runner {
                         self.output = 4;
                     }
                 }
-                "dot" | "project" | "tree" => {
-                    self.dispatch(if kind == "project" { "project" } else { "dot" }, n, 0)?;
+                "serial_dot" | "serial_project" | "shared_dot" | "shared_project"
+                | "shuffle_dot" | "shuffle_project" | "dot" | "project" | "tree" => {
+                    if kind.starts_with("shuffle_") && !self.ctx.shuffle32 {
+                        return Err("requires 32-lane relative subgroup shuffle".into());
+                    }
+                    let fold = match kind {
+                        "dot" | "project" | "tree" => {
+                            self.dispatch(if kind == "project" { "project" } else { "dot" }, n, 0)?;
+                            if kind == "tree" {
+                                "tree"
+                            } else {
+                                "reduce"
+                            }
+                        }
+                        _ => kind,
+                    };
                     let mut len = n;
                     let mut stage = 0;
                     while len > 1 {
-                        self.dispatch(if kind == "tree" { "tree" } else { "reduce" }, len, stage)?;
+                        self.dispatch(fold, len, stage)?;
                         self.scalar = Some(if stage == 1 { 6 } else { 5 });
                         len = len.div_ceil(256);
                         stage += 1;
@@ -394,12 +438,15 @@ impl Runner {
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
-    if args.len() != 5 {
-        return Err("usage: vulkan-probe TRUSTED_SHADER_DIR ELEMENTS PCI OUTPUT".into());
+    if !(5..=6).contains(&args.len()) {
+        return Err("usage: vulkan-probe TRUSTED_SHADER_DIR ELEMENTS PCI OUTPUT [XY]".into());
     }
     // SAFETY: the fixed shader suite is built locally. Only known operations
     // and validated extents can select a shader. All handles belong to ctx.
     let mut runner = unsafe { Runner::new(PathBuf::from(&args[1]), args[2].parse()?, &args[3])? };
+    if let Some(input) = args.get(5) {
+        unsafe { runner.vectors(Path::new(input))? };
+    }
     println!("ready");
     for line in io::stdin().lock().lines() {
         let line = line?;

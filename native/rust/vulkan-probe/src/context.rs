@@ -22,6 +22,8 @@ pub struct Context {
     pub peak: u64,
     pub range: u32,
     pub physical_addresses: bool,
+    pub shuffle32: bool,
+    pub fold_width: u32,
     pub limit: u32,
     pub cache: vk::PipelineCache,
     pub pipelines: Vec<vk::Pipeline>,
@@ -59,7 +61,10 @@ impl Context {
                 continue;
             }
             let mut bus = vk::PhysicalDevicePCIBusInfoPropertiesEXT::default();
-            let mut details = vk::PhysicalDeviceProperties2::default().push_next(&mut bus);
+            let mut subgroup = vk::PhysicalDeviceSubgroupProperties::default();
+            let mut details = vk::PhysicalDeviceProperties2::default()
+                .push_next(&mut bus)
+                .push_next(&mut subgroup);
             instance.get_physical_device_properties2(adapter, &mut details);
             let p = details.properties;
             if !matches!(
@@ -88,12 +93,19 @@ impl Context {
                 .enumerate()
             {
                 if q.queue_flags.contains(vk::QueueFlags::COMPUTE) {
-                    selection = Some((adapter, p, i as u32, q.timestamp_valid_bits));
+                    let shuffle32 = subgroup.subgroup_size == 32
+                        && subgroup
+                            .supported_stages
+                            .contains(vk::ShaderStageFlags::COMPUTE)
+                        && subgroup
+                            .supported_operations
+                            .contains(vk::SubgroupFeatureFlags::SHUFFLE_RELATIVE);
+                    selection = Some((adapter, p, i as u32, q.timestamp_valid_bits, shuffle32));
                     break;
                 }
             }
         }
-        let Some((adapter, p, family, valid)) = selection else {
+        let Some((adapter, p, family, valid, shuffle32)) = selection else {
             instance.destroy_instance(None);
             return Err(
                 "no matching physical FP64 adapter with PCI identity and Vulkan 1.2".into(),
@@ -102,8 +114,8 @@ impl Context {
         let l = p.limits;
         if l.max_compute_work_group_invocations < 128
             || l.max_compute_work_group_size[0] < 128
-            || l.max_per_stage_descriptor_storage_buffers < 7
-            || l.max_compute_shared_memory_size < 2048
+            || l.max_per_stage_descriptor_storage_buffers < 8
+            || l.max_compute_shared_memory_size < 16 * 1024
         {
             instance.destroy_instance(None);
             return Err("insufficient compute limits".into());
@@ -149,6 +161,16 @@ impl Context {
             memory,
             queue,
             physical_addresses,
+            shuffle32,
+            fold_width: if l
+                .max_compute_work_group_invocations
+                .min(l.max_compute_work_group_size[0])
+                >= 256
+            {
+                256
+            } else {
+                128
+            },
             pool: vk::CommandPool::null(),
             work: vk::CommandBuffer::null(),
             transfer: vk::CommandBuffer::null(),
