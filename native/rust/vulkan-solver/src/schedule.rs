@@ -27,6 +27,7 @@ pub struct Schedule {
     pub exchanges: usize,
 }
 
+#[derive(PartialEq, Eq)]
 pub struct Step {
     pub source: i32,
     gross: i32,

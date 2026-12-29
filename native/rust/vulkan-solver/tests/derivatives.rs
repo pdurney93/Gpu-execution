@@ -1,4 +1,3 @@
-#![cfg(feature = "hydrology")]
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One free cell has h=10+4/2=12. Equal half resistances of 1/4 give
 //! dc/d(log K_free)=1. The second pair has zero forcing in both directions.
@@ -158,6 +157,7 @@ fn shared_permeability_overwrites_on_replay() {
 // contribute half the flux to each endpoint's log-K derivative.
 #[test]
 #[ignore = "requires a Vulkan device with shaderFloat64"]
+#[cfg(feature = "hydrology")]
 fn convertible_donor_transpose_and_undefined_switch() {
     let path = std::env::temp_dir().join(format!("dw-wet-gradient-{}", std::process::id()));
     let heads = path.with_extension("heads");

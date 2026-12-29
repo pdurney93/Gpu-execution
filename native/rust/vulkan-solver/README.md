@@ -63,7 +63,7 @@ gross rates separately when a net inflow hides cancellation. Tests in
 The plan owns buffers, recorded commands, descriptors and pipelines.
 A run restores the original field, executes all periods, then any requested
 tangent and reverse sweeps. Endpoints remain on the device until requested.
-A failed solve invalidates exports. Construct a new plan for changed inputs.
+A failed solve invalidates exports. Use rebind for compatible changes.
 The slice constructor stages a temporary host payload. Prefer Plan::load
 for very large files. Independent physical qualification remains the
 calling application's responsibility.
@@ -102,3 +102,30 @@ A and B. All formats preserve original free-row order on output.
 Plan::write_results also emits the low term when enabled, routed
 exchanges and derivative planes in the source format. See the pinned
 [format and numerical guide](https://github.com/pdurney93/DarcyWarp/blob/b057a7c39c8f848f413b7e23cb7627b64393756e/vulkan/README.md).
+
+## Repeated fits and sensitivities
+
+Grid::calibration accepts a static log diffusivity direction, three
+positive half-resistance planes and one Observation per period. Use
+harmonic faces without barriers. Each face derivative with respect to
+its own log diffusivity is c²r. The prescribed side is held fixed.
+A steady step disconnects the derivative history. Exact switches can
+make the local derivative undefined and fail the sweep.
+
+StepReport::loss holds one half the sum of squared errors after weighting
+by inverse sigma at this endpoint. Sum across time. Request
+Plan::endpoint_derivatives for a tangent and source gradient per endpoint,
+or Plan::log_gradient for the static gradient accumulated by the GPU.
+DW_VK_GRADIENT_ONLY=1 keeps one rolling adjoint and the static gradient
+and omits endpoint derivatives. The analytical calibration test shows
+the full series including the reverse storage term.
+
+Plan::rebind accepts the output of Grid::encode or Grid::encode_calibration.
+It decodes and checks a replacement on the CPU. Only matching signed
+adjacency, row order, hierarchy offsets, deduplicated field addresses,
+period kinds, derivative layouts and shader choices can reuse the graph.
+A mismatch leaves the old plan intact. A transfer error disables the
+plan. A successful update invalidates every endpoint and the next run
+reassembles factors. Build a fresh plan if changing a value also changes
+field sharing. Rebinding saves pipeline creation and recording, but
+currently rebuilds the host maps and uploads the numerical inputs.

@@ -148,3 +148,105 @@ fn switching_donor() {
         assert!((plan.field(step).unwrap()[0] - expected).abs() < 1e-9);
     }
 }
+
+#[test]
+#[ignore = "Vulkan FP64"]
+fn analytical_transient_objective_and_gradient() {
+    use gpu_execution_fvm::{Calibration, Observation};
+    let grid = Grid {
+        shape: [2, 1, 1],
+        state: &[1, 2],
+        initial: &[10.; 2],
+        faces: [&[2., 0.], &[0.; 2], &[0.; 2]],
+        mobility: None,
+    };
+    let periods = [
+        Period {
+            prescribed: &[10.],
+            source: &[4.],
+            ..Default::default()
+        },
+        Period {
+            transient: true,
+            prescribed: &[8.],
+            storage: &[2.],
+            ..Default::default()
+        },
+    ];
+    let experiment = Calibration {
+        half_resistance: [&[0.25]; 3],
+        log_direction: &[1.],
+        observations: &[
+            Observation {
+                source_direction: &[0.5],
+                target: &[11.],
+                inverse_sigma: &[2.],
+            },
+            Observation {
+                source_direction: &[],
+                target: &[8.],
+                inverse_sigma: &[1.],
+            },
+        ],
+    };
+    let mut plan = grid
+        .calibration(&periods, &experiment, 4, false, &pci())
+        .unwrap();
+    assert!(plan.log_gradient().is_err());
+    for _ in 0..2 {
+        let reports = plan.run().unwrap();
+        assert_eq!(reports[0].loss, Some(2.));
+        assert_eq!(reports[1].loss, Some(2.));
+        assert_eq!(
+            plan.endpoint_derivatives(0).unwrap(),
+            (vec![-0.75], vec![2.5])
+        );
+        assert_eq!(
+            plan.endpoint_derivatives(1).unwrap(),
+            (vec![-0.875], vec![0.5])
+        );
+        assert!(plan.endpoint_derivatives(2).is_err());
+        assert_eq!(plan.log_gradient().unwrap(), vec![-6.]);
+    }
+}
+
+#[test]
+#[ignore = "Vulkan FP64"]
+fn rebind_rebuilds_factors_and_rejects_layout_changes() {
+    let mut grid = bar();
+    let mut p = Period {
+        prescribed: &[1.],
+        source: &[0., 1.],
+        ..Default::default()
+    };
+    let mut plan = grid
+        .plan(std::slice::from_ref(&p), 4, false, &pci())
+        .unwrap();
+    let bytes = plan.allocated_bytes();
+    plan.run().unwrap();
+    let before = plan.field(0).unwrap();
+    assert!((before[1] - 3.).abs() < 1e-11);
+    let two = [
+        Period {
+            prescribed: &[0.],
+            ..Default::default()
+        },
+        Period {
+            prescribed: &[1.],
+            ..Default::default()
+        },
+    ];
+    assert!(plan.rebind(&grid.encode(&two).unwrap()).is_err());
+    assert!(plan.rebind(&[0; 23]).is_err());
+    assert_eq!(plan.field(0).unwrap(), before);
+    grid.faces[0] = &[2., 4., 0., 0.];
+    p.source = &[0., 4.];
+    p.prescribed = &[5.];
+    let payload = grid.encode(&[p]).unwrap();
+    plan.rebind(&payload).unwrap();
+    assert!(plan.field(0).is_err());
+    plan.run().unwrap();
+    let after = plan.field(0).unwrap();
+    assert!((after[0] - 7.).abs() < 1e-11 && (after[1] - 8.).abs() < 1e-11);
+    assert_eq!(plan.allocated_bytes(), bytes);
+}

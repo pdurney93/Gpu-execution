@@ -300,15 +300,20 @@ impl Engine {
             reuse: model.schedule.is_none() && std::env::var("DW_VK_REUSE").as_deref() == Ok("1"),
             sizes: table,
         };
-        e.upload(0, bytes(&model.input))?;
         e.upload(1, bytes(&model.indices))?;
+        e.install(model)?;
+        Ok(e)
+    }
+
+    pub(super) unsafe fn install(&self, model: &Model) -> Result<()> {
+        self.upload(0, bytes(&model.input))?;
         if let Some(data) = &model.sensitivity {
-            e.upload_at(0, data.base * 8, bytes(&data.input))?;
+            self.upload_at(0, data.base * 8, bytes(&data.input))?;
         }
         if let Some(schedule) = &model.schedule {
-            e.upload_at(0, schedule.upload * 8, bytes(&schedule.forcing))?;
+            self.upload_at(0, schedule.upload * 8, bytes(&schedule.forcing))?;
         }
-        Ok(e)
+        Ok(())
     }
 
     unsafe fn upload(&self, slot: usize, data: &[u8]) -> Result<()> {

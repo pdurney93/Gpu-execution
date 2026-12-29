@@ -218,6 +218,7 @@ pub unsafe fn run(
     m: &Model,
     run: usize,
     log: &mut impl std::io::Write,
+    results: &mut [crate::StepReport],
 ) -> Result<()> {
     let steps = g.assembly.len();
     for (pair, series) in g.pairs.chunks_exact(steps).enumerate() {
@@ -240,6 +241,9 @@ pub unsafe fn run(
                 };
                 let r: [f64; REPORT] = stats.report;
                 stats.run(e, store)?;
+                if reverse == 1 && m.sensitivity.as_ref().unwrap().shared_k {
+                    results[step].loss = Some(r[15]);
+                }
                 let seconds = start.elapsed().as_secs_f64();
                 writeln!(
                     log,

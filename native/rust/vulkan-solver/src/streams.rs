@@ -57,7 +57,15 @@ pub fn bind(schedule: &Schedule, p: &Params, indices: &mut Vec<i32>, input: &[f6
     let height = &schedule.forcing[2 * n + schedule.fixed..3 * n + 2 * schedule.fixed];
     let mut grounded = vec![false; n];
     let mut stack = Vec::new();
-    let neighbour = |i: usize, k: usize| {
+    fn neighbour(
+        i: usize,
+        k: usize,
+        p: &Params,
+        indices: &[i32],
+        input: &[f64],
+        height: &[f64],
+    ) -> i32 {
+        let n = p[0] as usize;
         let slot = k * n + i;
         let j = indices[p[2] as usize + slot];
         if j == -1 || input[p[3] as usize + slot] <= 0. {
@@ -72,16 +80,23 @@ pub fn bind(schedule: &Schedule, p: &Params, indices: &mut Vec<i32>, input: &[f6
             return -1;
         }
         j
-    };
+    }
     for (i, ground) in grounded.iter_mut().enumerate() {
-        if anchored[indices[n + i] as usize] || (0..6).any(|k| neighbour(i, k) < -1) {
+        let mut fixed = anchored[indices[n + i] as usize];
+        for k in 0..6 {
+            if fixed {
+                break;
+            }
+            fixed = neighbour(i, k, p, indices, input, height) < -1;
+        }
+        if fixed {
             *ground = true;
             stack.push(i);
         }
     }
     while let Some(i) = stack.pop() {
         for k in 0..6 {
-            let j = neighbour(i, k);
+            let j = neighbour(i, k, p, indices, input, height);
             if j >= 0 && !grounded[j as usize] {
                 grounded[j as usize] = true;
                 stack.push(j as usize);

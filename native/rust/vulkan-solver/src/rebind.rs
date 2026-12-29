@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The recorded graph contains absolute offsets, counts and specialization
+//! decisions. Equal buffer sizes alone are insufficient for reuse.
+use crate::{model::Model, Plan, Result};
+
+impl Model {
+    fn compatible(&self, other: &Self) -> bool {
+        let series = match (&self.schedule, &other.schedule) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.steps == b.steps
+                    && a.upload == b.upload
+                    && a.forcing.len() == b.forcing.len()
+                    && a.history == b.history
+                    && a.fixed == b.fixed
+                    && a.convertible == b.convertible
+                    && a.directed == b.directed
+                    && a.reaches == b.reaches
+                    && a.exchanges == b.exchanges
+                    && a.shared_bytes == b.shared_bytes
+            }
+            _ => false,
+        };
+        let derivatives = match (&self.sensitivity, &other.sensitivity) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.base == b.base
+                    && a.input.len() == b.input.len()
+                    && a.history == b.history
+                    && a.pairs == b.pairs
+                    && a.shared_k == b.shared_k
+                    && a.gradient_only == b.gradient_only
+                    && a.output_len == b.output_len
+            }
+            _ => false,
+        };
+        series
+            && derivatives
+            && self.planes == other.planes
+            && self.rows == other.rows
+            && self.cells == other.cells
+            && self.restart == other.restart
+            && self.z_size == other.z_size
+            && self.doubles == other.doubles
+            && self.input.len() == other.input.len()
+            && self.levels == other.levels
+            && self.indices == other.indices
+    }
+}
+
+impl Plan {
+    /// Replace numerical inputs while keeping all Vulkan allocations, bindings,
+    /// pipelines and recordings. This includes new face coefficients, initial
+    /// state, forcing and derivative seeds. Revalidates the entire host model.
+    ///
+    /// A layout or decoding error leaves the old solution available. A device
+    /// transfer failure disables execution to prevent mixing two input sets.
+    pub fn rebind(&mut self, bytes: &[u8]) -> Result<()> {
+        if self.transfer_failed {
+            return Err("rebuild plan after failed transfer".into());
+        }
+        let lines = self.model.levels[0][27] != 0;
+        let next = Model::decode(std::io::Cursor::new(bytes), self.model.restart, lines)?;
+        if !self.model.compatible(&next) {
+            return Err("input layout changed, build a new plan".into());
+        }
+        self.ready = false;
+        self.transfer_failed = true;
+        // SAFETY: all prior submissions are fenced. The decoder verified
+        // every slice, and compatibility proves the same device ranges.
+        unsafe {
+            self.engine.install(&next)?;
+        }
+        self.model = next;
+        // The first run must rebuild Galerkin factors even when the steady
+        // reuse option is enabled and the previous plan was converged.
+        self.completed = 0;
+        self.transfer_failed = false;
+        Ok(())
+    }
+}

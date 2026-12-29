@@ -2,11 +2,14 @@
 //! Persistent FP64 finite-volume problems, flexible GMRES and recorded V-cycles.
 //! Derived from the AGPL-3.0-only direct Vulkan reference. See ORIGIN.md.
 //! No Warp importer or application kernel recognition is involved.
+mod calibration;
+pub use calibration::{Calibration, Observation};
 mod context;
 mod diffusion;
 pub use diffusion::{Exchange, Grid, Mobility, Period};
 mod engine;
 mod model;
+mod rebind;
 mod schedule;
 mod sensitivity;
 mod streams;
@@ -558,6 +561,7 @@ unsafe fn solve(
     )?;
     Ok(StepReport {
         step,
+        loss: None,
         outer: history.len(),
         krylov,
         restarts,
@@ -589,6 +593,8 @@ impl Source for std::io::Cursor<&[u8]> {
 #[derive(Clone, Debug)]
 pub struct StepReport {
     pub step: usize,
+    /// Half squared weighted error for a shared calibration series.
+    pub loss: Option<f64>,
     pub outer: usize,
     pub krylov: u32,
     pub restarts: usize,
@@ -610,6 +616,7 @@ pub struct Plan {
     model: Model,
     completed: usize,
     ready: bool,
+    transfer_failed: bool,
     settings: Vec<u8>,
 }
 
@@ -689,6 +696,7 @@ impl Plan {
                 model,
                 completed: 0,
                 ready: false,
+                transfer_failed: false,
                 settings: log,
             })
         }
@@ -709,6 +717,9 @@ impl Plan {
         self.run_logged(&mut std::io::sink())
     }
     pub fn run_logged(&mut self, log: &mut impl Write) -> Result<Vec<StepReport>> {
+        if self.transfer_failed {
+            return Err("rebuild plan after failed transfer".into());
+        }
         self.ready = false;
         let mut results = Vec::with_capacity(self.steps());
         // SAFETY: this exclusive handle serializes all access to the fenced queue.
@@ -723,7 +734,14 @@ impl Plan {
                     log,
                 )?);
             }
-            sensitivity::run(&self.engine, &self.graph, &self.model, self.completed, log)?;
+            sensitivity::run(
+                &self.engine,
+                &self.graph,
+                &self.model,
+                self.completed,
+                log,
+                &mut results,
+            )?;
         }
         self.completed += 1;
         self.ready = true;

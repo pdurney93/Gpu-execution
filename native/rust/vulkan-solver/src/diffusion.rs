@@ -86,6 +86,13 @@ impl Grid<'_> {
     /// Encode the transport format. Full physical validation happens at
     /// plan creation, so serialized inputs are checked identically on reload.
     pub fn encode(&self, periods: &[Period<'_>]) -> Result<Vec<u8>> {
+        self.encode_series(periods, None)
+    }
+    pub(crate) fn encode_series(
+        &self,
+        periods: &[Period<'_>],
+        calibration: Option<&crate::Calibration<'_>>,
+    ) -> Result<Vec<u8>> {
         let [nx, ny, nz] = self.shape;
         let n = nx.saturating_mul(ny).saturating_mul(nz);
         if !(1..=16_000_000).contains(&n)
@@ -149,6 +156,28 @@ impl Grid<'_> {
         drop(diag);
         for f in self.faces {
             plane(&mut bytes, f, n)?;
+        }
+        if let Some(request) = calibration {
+            if request.observations.len() != periods.len() {
+                return Err("expected one observation per period".into());
+            }
+            bytes[7] = if self.mobility.is_some() { b'B' } else { b'9' };
+            bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
+            for r in request.half_resistance {
+                if r.len() != free {
+                    return Err("wrong resistance length".into());
+                }
+                plane(&mut bytes, r, free)?;
+            }
+            plane(&mut bytes, request.log_direction, free)?;
+            for obs in request.observations {
+                if obs.target.len() != free || obs.inverse_sigma.len() != free {
+                    return Err("wrong observation length".into());
+                }
+                for a in [obs.source_direction, obs.target, obs.inverse_sigma] {
+                    plane(&mut bytes, a, free)?;
+                }
+            }
         }
         bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
         if let Some(m) = &self.mobility {
