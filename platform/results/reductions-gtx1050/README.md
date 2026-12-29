@@ -340,3 +340,40 @@ time was 1.862 s versus 1.803 s for the segmented control in a later
 profile. The first trial overlapped compilation and took 2.170 s.
 The small reduction in physical-row host waits did not establish a
 solver benefit. The specialization was removed.
+
+### Frozen two-colour V-cycle
+
+The input is the actual first unscaled right hand side and assembled
+hierarchy. The [native producer](https://github.com/pdurney93/DarcyWarp/blob/4b633d2a63dc358f735c0c13ec48cecd7d1ff66a/vulkan/src/packed_product.rs)
+verified that replay at a different column offset returned exactly the
+solver correction. The [shared API](../../../native/docs/rust_gpu.md)
+and Warp graph control took exactly the same FP64RB01 file. Every
+measured backend matched the full correction to within 9.08e-16
+relative infinity error. The shared path was bitwise repeatable across
+replays, without timed allocations or downloads. It used independent
+direction-major buffers and a gather transfer, without FP64 atomics.
+
+Warm wall medians in milliseconds exclude sample zero. Each link
+includes the cold trial, file and executable hashes, device samples
+and exact revisions. GPU time comes from Vulkan timestamps or CUDA
+events. The Rust column uses synchronized host wall time.
+
+| Free rows | Native wall / GPU | Warp graph wall / GPU | Shared Rust Vulkan wall | Native / shared dispatches | Shared buffer MB |
+|---:|---:|---:|---:|---:|---:|
+| [590,202](cycle-primary.json) | 2.301 / 2.122 | 2.194 / 2.127 | 2.673 | 39 / 57 | 79.47 |
+| [2,949,306](cycle-large.json) | 10.737 / 10.416 | 9.898 / 9.802 | 10.492 | 46 / 64 | 396.87 |
+
+The graph control is a Warp implementation of the frozen hierarchy,
+separate from a complete production solve. The shared API is explicit,
+outside checked import. Concurrent CPU compilation and MF6 runs affected
+host scheduling, especially in the [small control](cycle-small.json).
+Its 6.021 ms shared median included 2.179 ms median host submission,
+whereas a separate alternating-order trial took 1.00 to 1.54 ms.
+Avoid inferring a hardware limit from those timings.
+
+A trial grouped all 15 bottom sweeps into one 256-lane workgroup.
+It passed exact cross-lane and fallback checks, but saved 14 launches
+without repeatable wall savings. Its 2.724 and 11.291 ms medians did
+not justify maintaining the additional kernel. The rejected executable
+and patch hashes identify the diagnostic trial only. The published
+implementation uses separate sweeps.
