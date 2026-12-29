@@ -319,3 +319,56 @@ and uploads took 1.62 and 0.89 ms. Proof lookup took 2.37 ms. Checked
 structured shader calls included 217.32 ms of host time including waits.
 These are nested host intervals. In particular, the checked shader time
 includes waiting on earlier GPU work. `--profile` enables these timers.
+
+### Repeated inputs and isolated status flags
+
+[Release samples](../../platform/results/graph-gtx1050/status-and-layout.csv)
+cover two alternating warm rounds per case. The bridge keeps an exact
+host snapshot for explicitly assigned Vulkan i32 tables up to 1 MiB.
+A repeated identical assignment preserves the allocation proof. Every
+other write invalidates it. On 99,459 cells this reduced invalidations
+from 18 to 4 per solve. Both transposed and contiguous windows now
+check root and scratch revisions before a transfer. This also preserves
+immutable transposed index tables across launches.
+
+| Cells | CUDA ms | Plain ms | Static ms | Indirect ms | Predicate reads static / indirect |
+|---|---:|---:|---:|---:|---:|
+| 459 | 20.46 | 67.50 | 52.98 | 53.01 | 49 / 24 |
+| 99,459 | 430.26 | 755.43 | 724.21 | 737.50 | 104 / 28 |
+
+A separate run of the same harness with
+`--modes vulkan-plain-on vulkan-physical-on vulkan-transpose-on`
+uses disposable, source-digest-guarded copies of the packed solver. It
+tests default cell-major, contiguous [direction, cell] indexing and
+[cell, direction] with a transposed backing array. The last variant
+still packs changed views. The large medians were 709.80, 747.78 and
+778.09 ms. Keep cell-major. Small medians were 86.17, 71.84 and
+68.42 ms, with a 28 ms spread between the two baseline samples.
+
+An isolated FP64 atomic maximum of a fixed positive integer can reduce
+to an atomic marker and one conditional publication. The proof checks
+the exact target, rejects aliases and other reads or writes of the
+target, and checks both successors of changing conditions. This cut
+the pressure commit from 18 dispatches and one download to three
+dispatches and no download. The ordered dot product remains unchanged.
+
+[Pressure samples](../../platform/results/graph-gtx1050/pressure-status.json)
+had zero maximum depth difference from CUDA. The rough case slowed in
+this screen. With just two warm rounds and substantial CUDA variation,
+a matched within-Vulkan control is needed to attribute the difference.
+
+| Grid | CUDA ms | Vulkan ms | Paired throughput |
+|---|---:|---:|---:|
+| 250 × 400 | 5.12 | 16.08 | 31.8% |
+| 1000 × 1000 | 27.94 | 88.07 | 31.7% |
+| 2000 × 2500 | 115.97 | 307.11 | 37.7% |
+| 250 × 400 rough, two steps | 12.73 | 41.93 | 30.2% |
+
+For diagnosis, add `--nvtx` on Linux with NVTX installed, profile
+with `nsys profile --sample=none --cpuctxsw=none --trace=vulkan,nvtx
+--vulkan-gpu-workload=individual --export=sqlite`, then run
+`python platform/profile_vulkan.py trace.sqlite`. Use one Vulkan
+worker per trace and set `NSYS_NVTX_PROFILER_REGISTER_ONLY=0`.
+The report separates API intervals, GPU union, wait overlap and the
+part of each idle interval before the next submission. Incomplete
+queue correlations produce a diagnostic instead of a timing estimate.

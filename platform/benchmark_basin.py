@@ -14,6 +14,7 @@ from time import perf_counter
 
 import numpy as np
 
+from profile_vulkan import SolveRanges
 from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
 
 
@@ -41,6 +42,8 @@ def alternate(args):
                     python = sys.executable
                     env["CUDA_VISIBLE_DEVICES"] = "-1"
                     cmd.extend(["--compare-depth", str(oracle)])
+                    if args.nvtx:
+                        cmd.append("--nvtx")
                     if args.profile:
                         cmd.append("--profile")
                 proc = subprocess.Popen([str(python), "-Bu", *cmd], stdin=subprocess.PIPE,
@@ -105,6 +108,7 @@ def main():
     parser.add_argument("--shape", type=int, nargs=2, metavar=("NY", "NX"), required=True)
     parser.add_argument("--roughness", type=float, default=0.)
     parser.add_argument("--steps", type=int, default=1)
+    parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
     parser.add_argument("--profile", action="store_true", help="collect portable enqueue times without tracing")
     parser.add_argument("--reference-python", type=Path, help="alternate with a native CUDA worker")
     parser.add_argument("--paired", action="store_true", help=argparse.SUPPRESS)
@@ -194,6 +198,7 @@ def main():
     if args.paired:
         emit("ready", adapter=adapter)
     samples = []
+    ranges = SolveRanges(args.nvtx and native)
     for index in range(args.repeat + 1):
         if args.paired:
             if sys.stdin.readline().strip() != "run":
@@ -207,10 +212,12 @@ def main():
         graph = counters()
         if args.profile and native:
             wp.start_execution_profile()
+        ranges.start()
         start = perf_counter()
         final, solve, iterations, fraction = model.run(depth, args.steps)
         wp.synchronize_device(args.device)
         elapsed = perf_counter() - start
+        ranges.stop()
         profile = wp.stop_execution_profile() if args.profile and native else None
         launches = wp.launch_count(args.device) - before if native else None
         error = float(np.max(np.abs(final - expected)))

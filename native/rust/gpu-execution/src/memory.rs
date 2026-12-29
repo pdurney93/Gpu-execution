@@ -685,6 +685,7 @@ pub use accelerated::Ops;
 #[derive(Default)]
 pub(super) struct IndexValidation {
     pub(super) filled: Option<i32>,
+    uploaded: Option<Box<[i32]>>,
     rows: Option<(usize, usize, bool)>,
     offsets: Option<(usize, usize)>,
     signed_end: Option<(usize, usize)>,
@@ -708,6 +709,35 @@ impl<T: Element> Buffer<T> {
         if let Ok(cache) = self.index_cache.get_mut() {
             *cache = IndexValidation::default();
         }
+    }
+}
+
+impl Buffer<i32> {
+    /// Refresh a small host-supplied index table. A byte-identical image
+    /// preserves every access proof. Any intervening write drops the image
+    /// along with the rest of IndexValidation, including device-side writes.
+    #[doc(hidden)]
+    pub fn refresh_indices(&mut self, values: &[i32]) -> Result<()> {
+        Device::check_target(self.owner.target())?;
+        const MAX_IMAGE_BYTES: usize = 1 << 20;
+        if values.is_empty() || std::mem::size_of_val(values) > MAX_IMAGE_BYTES {
+            return self.write(values);
+        }
+        if self
+            .index_cache
+            .get_mut()
+            .is_ok_and(|cache| cache.uploaded.as_deref() == Some(values))
+        {
+            return Ok(());
+        }
+        self.write(values)?;
+        if let Ok(cache) = self.index_cache.get_mut() {
+            cache.uploaded = Some(values.into());
+            if let [value] = values {
+                cache.filled = Some(*value);
+            }
+        }
+        Ok(())
     }
 }
 

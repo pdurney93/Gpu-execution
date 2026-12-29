@@ -488,6 +488,12 @@ impl Array {
         match &mut *self.data_mut()? {
             Storage::F64(b) => replace(b, bytes),
             Storage::F32(b) => replace(b, bytes),
+            Storage::I32(b) if self.target.starts_with("vulkan:") => {
+                match bytemuck::try_cast_slice::<u8, i32>(bytes) {
+                    Ok(values) => b.refresh_indices(values).map_err(value_error),
+                    Err(_) => replace(b, bytes),
+                }
+            }
             Storage::I32(b) => replace(b, bytes),
             Storage::I64(b) => replace(b, bytes),
             Storage::U64(b) => replace(b, bytes),

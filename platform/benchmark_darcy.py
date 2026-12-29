@@ -6,13 +6,17 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 from statistics import median
+from tempfile import TemporaryDirectory
 from time import perf_counter, thread_time
 
 import numpy as np
 
+from profile_vulkan import SolveRanges
 from benchmark_device import CaptureTimer, ReplayTimer, adapter_key, changes, cool, emit, receive
 from model_workflows import check_darcy, darcy_case, darcy_options
 
@@ -23,12 +27,34 @@ def readback_summary(history):
     return [{key: row.get(key) for key in fields} for row in history]
 
 
-def worker(args):
+def layout_fixture(root, target, physical):
+    """Reindex just the packed hierarchy in a private copy of revision 10ce6aef."""
+    source = Path("DARCY_WARP_PACKAGE/solvers/npf662_packed.py")
+    original = (root / source).read_bytes()
+    if sha256(original).hexdigest() != "926d4d3181ef8c9bb8617cb8001ebf9632fffc5fb9f1fa9a9c00a212ede4de81":
+        raise ValueError("layout experiment requires the qualified packed solver source")
+    for directory in ("DARCY_WARP_PACKAGE", "working_tests", "tests/working_tests"):
+        if (root / directory).is_dir():
+            shutil.copytree(root / directory, target / directory,
+                            ignore=shutil.ignore_patterns("__pycache__"))
+    text = original.decode().replace("direction_major = wp.get_device(w.device).is_cuda",
+                                     "direction_major = True")
+    if physical:
+        # Warp kernels now address [direction, cell] directly. NumPy topology
+        # construction and every mathematical expression stay in source order.
+        kernels, model = text.split("def _level(")
+        kernels = kernels.replace("weights.shape[1]", "weights.shape[0]").replace("w.shape[1]", "w.shape[0]")
+        kernels = re.sub(r"\b(adj|weights|w)\[([ipj]), ([^\]]+)\]", r"\1[\3, \2]", kernels)
+        kernels = kernels.replace("coarse_weights, p, a,", "coarse_weights, a, p,")
+        text = kernels + "def _level(" + model.replace("device).transpose()", "device)")
+    (target / source).write_text(text)
+
+
+def worker(args, root):
     mode = args.worker
     native = mode.startswith("cuda")
     graph = mode.endswith("-on")
     device = ("cuda:" if native else "vulkan:") + str(args.ordinal)
-    root = args.repo.resolve(strict=True)
     package = root / "DARCY_WARP_PACKAGE"
     if not native:
         os.environ.update(GPU_EXECUTION_SOURCES=str(package), GPU_EXECUTION_DEVICE=device,
@@ -70,9 +96,11 @@ def worker(args):
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
+         packed_sha256=sha256((package / "solvers/npf662_packed.py").read_bytes()).hexdigest(),
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
          indirect=os.environ.get("GPU_EXECUTION_INDIRECT", "auto") if not native else None,
          device=device, graph_supported=bool(wp.is_conditional_graph_supported()))
+    ranges = SolveRanges(args.nvtx and not native)
     persistent = None
     with ExitStack() as stack:
         for line in sys.stdin:
@@ -102,10 +130,12 @@ def worker(args):
                 if profiling:
                     wp.start_execution_profile()
                 cpu = thread_time()
+                ranges.start()
                 tick = perf_counter()
                 heads, info = model.solve(**options)
                 wp.synchronize_device(device)
                 solve = perf_counter() - tick
+                ranges.stop()
                 thread = thread_time() - cpu
                 profile = wp.stop_execution_profile() if profiling else None
                 post = stats()
@@ -170,7 +200,7 @@ def compare(args):
                 elif mode == "vulkan-static-on":
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
                     env["GPU_EXECUTION_INDIRECT"] = "off"
-                elif mode == "vulkan-plain-on":
+                elif mode in ("vulkan-plain-on", "vulkan-physical-on", "vulkan-transpose-on"):
                     env["GPU_EXECUTION_SEQUENCES"] = "off"
                 elif mode == "vulkan-base-on":
                     env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
@@ -237,6 +267,7 @@ def main():
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--levels", type=int, default=5)
     parser.add_argument("--restart", type=int)
+    parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
     parser.add_argument("--profile", action="store_true", help="diagnostic portable host times, preserves optimized paths")
     parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--repeat", type=int, default=2)
@@ -245,6 +276,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     modes = ["cuda-on", "cuda-off", "vulkan-on", "vulkan-off"]
     extras = ["vulkan-seq-on", "vulkan-plain-on", "vulkan-static-on", "vulkan-base-on"]
+    extras.extend(["vulkan-physical-on", "vulkan-transpose-on"])
     parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")
     parser.add_argument("--modes", nargs="+", choices=modes + extras, default=modes)
     parser.add_argument("--worker", choices=modes + extras, help=argparse.SUPPRESS)
@@ -255,8 +287,12 @@ def main():
         parser.error("duplicate worker")
     if "vulkan-base-on" in args.modes and not args.vulkan_baseline:
         parser.error("vulkan-base-on requires --vulkan-baseline")
-    if args.worker:
-        worker(args)
+    if args.worker in ("vulkan-physical-on", "vulkan-transpose-on"):
+        with TemporaryDirectory(prefix="packed-layout-") as temporary:
+            layout_fixture(args.repo, Path(temporary), args.worker == "vulkan-physical-on")
+            worker(args, Path(temporary))
+    elif args.worker:
+        worker(args, args.repo.resolve(strict=True))
     else:
         compare(args)
 

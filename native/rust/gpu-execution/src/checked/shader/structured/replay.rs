@@ -6,6 +6,7 @@
 use super::*;
 #[cfg(feature = "vulkan")]
 pub mod batch;
+mod signal;
 use crate::checked::{Binding, Program};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -65,7 +66,9 @@ impl Replay {
         aliases: &[(usize, usize)],
     ) -> Result<Option<Key>> {
         let _lookup = crate::memory::time_host(&device.0.metrics.proof_lookup_ns);
-        if plan.packet.is_some()
+        if plan
+            .packet
+            .is_some_and(|(_, mode)| mode != execution_ir::MAXIMUM || !aliases.is_empty())
             || plan.slots > 32
             || plan.finish > 320
             || bindings.len() > 24
@@ -225,10 +228,13 @@ impl Replay {
     ) -> Result<bool> {
         let ops = program.code.as_chunks::<WORDS>().0;
         let flags = key.ports.iter().any(|p| matches!(p, Port::Flag(_)));
-        if !fixed_components(&plan.body.sections)
-            || !((!flags && independent(ops, &program.constants, &key))
-                || bounded_paths(ops, &program.constants, &key))
-        {
+        let safe = if plan.packet.is_some() {
+            signal::verify(ops, &program.constants, &key)
+        } else {
+            (!flags && independent(ops, &program.constants, &key))
+                || bounded_paths(ops, &program.constants, &key)
+        };
+        if !safe || !fixed_components(&plan.body.sections) {
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
         }
@@ -334,6 +340,41 @@ impl Key {
         }
         params.extend_from_slice(constants);
         let params = device.resident(&params)?;
+        if plan.packet.is_some() {
+            let report = signal::marker(code.as_chunks::<WORDS>().0, constants)
+                .ok_or("missing certified status update")?;
+            let Binding::Update(array, ..) = &mut bindings[report.slot] else {
+                return Err("missing status buffer".into());
+            };
+            let status = array.device_output().ok_or("expected FP64 status")?;
+            let any = device.scratch(1, 0u32)?;
+            signal::collect::launch(
+                &gpu.client,
+                crate::accelerator::count(self.n),
+                CubeDim::new_1d(crate::LANES),
+                params.arg(),
+                input,
+                indices,
+                output,
+                flags,
+                any.arg(),
+                self.n as u32,
+                self.ports.clone(),
+                plan.clone(),
+            );
+            device.submitted();
+            signal::publish::launch(
+                &gpu.client,
+                CubeCount::Static(1, 1, 1),
+                CubeDim::new_1d(1),
+                any.arg(),
+                status.arg(),
+                report.index,
+                report.value,
+            );
+            device.submitted();
+            return Ok(true);
+        }
         #[cfg(feature = "vulkan")]
         batch::observe(
             device,
@@ -429,6 +470,17 @@ fn fixed_components(sections: &[Section]) -> bool {
 // with concrete induction variables. No dynamic loop can exceed the
 // proof budget, even if it is never taken during the validating launch.
 fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
+    check_paths(ops, constants, key, 0, 0, None)
+}
+
+fn check_paths(
+    ops: &[Inst],
+    constants: &[f64],
+    key: &Key,
+    start: usize,
+    lanes: u32,
+    report: Option<signal::Marker>,
+) -> bool {
     #[derive(Clone, Copy, PartialEq)]
     enum Index {
         Known(u32),
@@ -453,8 +505,14 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
         }
     }
     let mut incoming = vec![None; ops.len()];
-    incoming[0] = Some([Unknown; 32]);
-    let mut pc = 0;
+    incoming[start] = Some(std::array::from_fn::<_, 32, _>(|i| {
+        if lanes & (1 << i) != 0 {
+            Lane
+        } else {
+            Unknown
+        }
+    }));
+    let mut pc = start;
     let mut budget = execution_ir::QUANTUM;
     while pc < ops.len() {
         let Some(mut reg) = incoming[pc].take() else {
@@ -480,6 +538,10 @@ fn bounded_paths(ops: &[Inst], constants: &[f64], key: &Key) -> bool {
                 advance = reg[a] != Known(0);
             }
             BOUNDS if valid(reg[d], key.n, key.shapes[a][1 + b]) => {}
+            F_ATOMIC_MAX
+                if report.is_some_and(|m| {
+                    m.slot == a && reg[b] == Known(m.index) && reg[d] == Known(m.value)
+                }) => {}
             STORE
                 if valid(reg[b], key.n, key.shapes[a][0])
                     && (key.n == 1 || reg[b] == Lane)
@@ -886,6 +948,11 @@ fn region(
                         }
                     } else if comptime!(op == SIZE) {
                         r[d] = params[comptime!(a * 4 + 1 + b)];
+                    } else if comptime!(op == PACKET_REDUCE) {
+                        // Only the isolated constant-maximum schedule can
+                        // reach this opcode. Its last register is private.
+                        let marker = r.len() - 1usize;
+                        r[marker] = 1.0f64;
                     } else if comptime!(op == W_ATOMIC_ADD) {
                         let slot = comptime!(ports[a].index());
                         let out = output.index_mut(slot);

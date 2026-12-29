@@ -288,19 +288,12 @@ impl Window {
         if !self.start.is_multiple_of(scalar) {
             return Err(value_error("misaligned view offset"));
         }
-        let offset = self.start / scalar;
-        let layout = if let Some(steps) = &self.steps {
-            Some(
-                gpu_execution::StridedLayout::at_scalar_offset(&child.dims, steps, offset, lanes)
-                    .map_err(value_error)?,
-            )
-        } else {
-            None
-        };
         {
             let versions = || (self.root.revision.get(), child.revision.get());
+            // Strided views cannot be reshaped. The window owns its immutable
+            // mapping, and either a parent or scratch write changes a revision.
             // CPU windows may share writable NumPy mirrors outside the runtime.
-            let reusable = child.target.starts_with("vulkan:") && self.steps.is_none();
+            let reusable = child.target.starts_with("vulkan:") && !self.root.host_view.active();
             if reusable && !store && self.synced.get() == Some(versions())
                 && self.root.revision.get() != u64::MAX && child.revision.get() != u64::MAX
             {
@@ -308,6 +301,15 @@ impl Window {
                 drop(child.typed_storage()?);
                 return Ok(());
             }
+            let offset = self.start / scalar;
+            let layout = if let Some(steps) = &self.steps {
+                Some(
+                    gpu_execution::StridedLayout::at_scalar_offset(&child.dims, steps, offset, lanes)
+                        .map_err(value_error)?,
+                )
+            } else {
+                None
+            };
             let mut root = if store { self.root.data_mut()? } else { self.root.typed_storage()? };
             let mut scratch = if store { child.typed_storage()? } else { child.data_mut()? };
             macro_rules! copy {

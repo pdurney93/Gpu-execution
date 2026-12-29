@@ -26,6 +26,26 @@ def update_flag(a: wp.array(dtype=wp.float64), flag: wp.array(dtype=wp.int32)):
     flag[0] = int(a[0] < wp.float64(60.))
 
 
+@wp.kernel
+def guarded_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    x = a[i]
+    if not wp.isfinite(x) or x < wp.float64(0.):
+        wp.atomic_max(failed, 2, wp.float64(1.))
+        return
+    a[i] = x + wp.float64(7.)
+
+
+@wp.kernel
+def invalid_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    x = a[i]
+    if x < wp.float64(0.):
+        wp.atomic_max(failed, 9, wp.float64(1.))
+        return
+    a[i] = x + wp.float64(7.)
+
+
 @unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1", "requires GPU-only enforcement")
 class Staging(unittest.TestCase):
     def setUp(self):
@@ -209,6 +229,80 @@ class Staging(unittest.TestCase):
         self.assertEqual(dst.numpy()[0], 9.)
         index.fill_(0)
         self.assertEqual(index.numpy()[0], 0)
+
+    def test_unchanged_index_refresh(self):
+        ids = np.arange(31, dtype=np.int32)
+        indices = wp.zeros(31, dtype=wp.int32, device=self.device)
+        indices.assign(ids)
+        src = wp.array(ids.astype(np.float64), device=self.device)
+        dst = wp.zeros_like(src)
+        with wp.ScopedCapture(device=self.device) as cap:
+            for shift in range(6):
+                wp.launch(advance, 31, inputs=[src, indices, dst, float(shift)], device=self.device)
+        wp.capture_launch(cap.graph)
+        before = wp.device_stats(self.device)
+        indices.assign(ids.copy())
+        after = wp.device_stats(self.device)
+        self.assertEqual(after["h2d_count"], before["h2d_count"])
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(dst.numpy(), ids + 5.)
+        indices.fill_(3)
+        indices.assign(ids)
+        np.testing.assert_array_equal(indices.numpy(), ids)
+        ids[-1] = 31
+        indices.assign(ids)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(dst.numpy(), np.arange(31) + 5.)
+
+    def test_transpose_revisions(self):
+        data = np.arange(55, dtype=np.float64).reshape(5, 11)
+        root = wp.array(data, device=self.device)
+        view = root.transpose()
+        other = root.transpose()
+        np.testing.assert_array_equal(view.numpy(), data.T)
+        before = wp.device_stats(self.device)
+        np.testing.assert_array_equal(view.numpy(), data.T)
+        after = wp.device_stats(self.device)
+        self.assertEqual(after["dispatches"], before["dispatches"])
+        other.fill_(-3.)
+        np.testing.assert_array_equal(view.numpy(), np.full((11, 5), -3.))
+        root.assign(data)
+        np.testing.assert_array_equal(view.numpy(), data.T)
+        row = view[4]
+        row.fill_(5.)
+        expected = data.copy()
+        expected[:, 4] = 5.
+        np.testing.assert_array_equal(view.numpy(), expected.T)
+        np.testing.assert_array_equal(root.numpy(), expected)
+
+    def test_conditional_maximum(self):
+        a = wp.array(np.ones(513), device=self.device)
+        status = wp.zeros(4, dtype=wp.float64, device=self.device)
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.launch(guarded_shift, 513, inputs=[a, status], device=self.device)
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(status.numpy(), [0., 0., 0., 0.])
+        for prior, expected in ((0., 1.), (3., 3.)):
+            inputs = np.arange(513, dtype=np.float64)
+            inputs[[7, 126, 512]] = -1.
+            a.assign(inputs)
+            status.fill_(prior)
+            before = wp.device_stats(self.device)
+            wp.capture_launch(cap.graph)
+            after = wp.device_stats(self.device)
+            if os.environ.get("GPU_EXECUTION_STRUCTURED_SHADER") not in ("0", "1", "auto"):
+                self.assertEqual(after["d2h_count"], before["d2h_count"])
+                self.assertGreater(after["replay_hits"], before["replay_hits"])
+            np.testing.assert_array_equal(status.numpy(), [prior, prior, expected, prior])
+            np.testing.assert_array_equal(a.numpy(), np.where(inputs < 0., inputs, inputs + 7.))
+        a.fill_(1.)
+        wp.launch(invalid_shift, 513, inputs=[a, status], device=self.device)
+        a.assign(inputs)
+        with self.assertRaises(ValueError):
+            wp.launch(invalid_shift, 513, inputs=[a, status], device=self.device)
+        np.testing.assert_array_equal(a.numpy(), inputs)
+        np.testing.assert_array_equal(status.numpy(), [3., 3., 3., 3.])
 
     def test_nested(self):
         flag = wp.zeros(1, dtype=wp.int32, device=self.device)
