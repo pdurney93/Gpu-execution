@@ -1132,28 +1132,52 @@ fn region(
     cursor
 }
 
-// Recognize a scatter to map[rows[tid]]. The key must be computed
-// unconditionally, before any branch, and survive until the final add.
-// Other writes and all aliases are excluded from this schedule.
+// Recognize map[rows[tid]] even if unrelated computations and branches
+// separate the two loads. Only unconditional definitions establish an
+// address. Every possible clobber kills it, including a conditional move.
+// Key::launch also requires distinct versioned integer inputs. The staged
+// proof covers all bounds before any inverse map can be used.
 fn scatter_map(ops: &[Inst]) -> Option<(usize, usize)> {
-    let [[TID, t, ..], [BOUNDS, ..], [LOAD, r, rows, i], [MOV, copy, from, _], [BOUNDS, ..], [LOAD, dest, map, j], body @ .., [F_ATOMIC_ADD, _, _, at], [END, ..]] =
-        ops
-    else {
+    #[derive(Clone, Copy)]
+    enum Address {
+        Unknown,
+        Thread,
+        Row(usize),
+        Destination(usize, usize),
+    }
+    use Address::*;
+    let [body @ .., [F_ATOMIC_ADD, _, _, at], [END, ..]] = ops else {
         return None;
     };
-    if t != i
-        || r != from
-        || copy != j
-        || dest != at
-        || body.iter().any(|[op, d, ..]| match *op {
-            BOUNDS | JUMP | BRANCH_ZERO => false,
-            STORE => true,
-            _ => d == dest,
-        })
-    {
-        return None;
+    let mut regs = [Unknown; 32];
+    let mut join = 0;
+    for (pc, &[op, d, a, b]) in body.iter().enumerate() {
+        let value = match op {
+            BOUNDS => continue,
+            JUMP | BRANCH_ZERO => {
+                let target = d as usize;
+                if target <= pc || target > body.len() {
+                    return None;
+                }
+                join = join.max(target);
+                continue;
+            }
+            TID => Thread,
+            MOV => *regs.get(a as usize)?,
+            LOAD => match *regs.get(b as usize)? {
+                Thread => Row(a as usize),
+                Row(rows) => Destination(a as usize, rows),
+                _ => Unknown,
+            },
+            LITERAL | SIZE | NEG..=I_SHR | POW32 | LANE_GET => Unknown,
+            _ => return None,
+        };
+        *regs.get_mut(d as usize)? = if pc < join { Unknown } else { value };
     }
-    Some((*map as usize, *rows as usize))
+    match *regs.get(*at as usize)? {
+        Destination(map, rows) => Some((map, rows)),
+        _ => None,
+    }
 }
 
 #[cube(launch)]
@@ -1455,6 +1479,32 @@ mod tests {
     }
 
     #[test]
+    fn scatter_provenance_survives_only_unrelated_branches() {
+        let mut code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 2, 0],
+            [BRANCH_ZERO, 5, 0, 0],
+            [MOV, 3, 0, 0],
+            [JUMP, 6, 0, 0],
+            [MOV, 3, 1, 0],
+            [LOAD, 2, 4, 1],
+            [F_ATOMIC_ADD, 3, 5, 2],
+            [END, 0, 0, 0],
+        ];
+        assert_eq!(scatter_map(&code), Some((4, 2)));
+        for replacement in [
+            [MOV, 1, 0, 0],   // possible change to the row
+            [JUMP, 7, 0, 0],  // bypass the second lookup
+            [JUMP, 8, 0, 0],  // bypass the update
+            [JUMP, 1, 0, 0],  // loop
+            [STORE, 3, 5, 1], // extra write
+        ] {
+            code[3] = replacement;
+            assert_eq!(scatter_map(&code), None);
+        }
+    }
+
+    #[test]
     #[ignore = "requires an explicit accelerator"]
     fn replay_selected_scatter() -> Result<()> {
         let gpu = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
@@ -1463,9 +1513,15 @@ mod tests {
             [BOUNDS, 0, 0, 0],
             [LOAD, 1, 0, 0],
             [MOV, 0, 1, 0],
+            // Select the payload in a different order, while retaining
+            // the two-level destination map across this branch.
+            [BRANCH_ZERO, 7, 0, 0],
+            [TID, 2, 0, 0],
+            [JUMP, 8, 0, 0],
+            [MOV, 2, 0, 0],
             [BOUNDS, 0, 1, 0],
             [LOAD, 1, 1, 0],
-            [LOAD, 2, 2, 0],
+            [LOAD, 2, 2, 2],
             [F_ATOMIC_ADD, 2, 3, 1],
             [END, 0, 0, 0],
         ];
