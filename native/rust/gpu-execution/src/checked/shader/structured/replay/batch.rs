@@ -706,7 +706,7 @@ impl Sequence {
         commands: &[Candidate],
         spans: &[usize],
         counts: Vec<CubeCount>,
-        predicate: Option<(&mut crate::IndirectPlan, &Buffer<i32>)>,
+        mut predicate: Option<(&mut crate::IndirectPlan, &Buffer<i32>)>,
     ) -> Result<Option<Graph>> {
         let device = &commands[0].0.device;
         let _record = crate::memory::time_host(&device.0.metrics.graph_record_ns);
@@ -720,6 +720,16 @@ impl Sequence {
         client
             .graph_prepare()
             .map_err(|e| format!("graph preparation failed: {e:?}"))?;
+        // The regular commands already ran, but a newly gated sequence
+        // has private, potentially lazy grid allocations. Materialize
+        // them before opening CubeCL's allocation-free capture window.
+        // Do not warm the body here: it may change caller-owned values.
+        if let Some((grids, condition)) = predicate.as_mut() {
+            if let Err(error) = grids.update(*condition) {
+                let _ = client.stop_capture();
+                return Err(error);
+            }
+        }
         client
             .start_capture()
             .map_err(|e| format!("opening graph failed: {e:?}"))?;

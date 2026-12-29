@@ -434,6 +434,38 @@ class Staging(unittest.TestCase):
         np.testing.assert_array_equal(scratch.numpy(), np.full(n, 9.))
         self.assertEqual(flag.numpy()[0], 0)
 
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_INDIRECT") == "off", "requires indirect grids")
+    @patch.dict(os.environ, GPU_EXECUTION_SEQUENCES="on")
+    def test_fresh_indirect_grids_do_not_execute_the_body_during_capture(self):
+        # Each new sequence needs a different shape table and private
+        # grids. A warmup that runs the body would double an increment.
+        sizes = (33, 257, 523, 1025, 1301, 2083, 3077)
+        pairs = []
+        for size in sizes:
+            src = wp.array(np.full(size, 3.), device=self.device)
+            pairs.append((src, wp.zeros_like(src)))
+        flag = wp.zeros(1, dtype=wp.int32, device=self.device)
+
+        def increment():
+            for n, (source, result) in zip(sizes, pairs):
+                wp.launch(add_lane, n, inputs=[source, result], device=self.device)
+            wp.launch(update_flag, 1, inputs=[pairs[0][1], flag], device=self.device)
+
+        with wp.ScopedCapture(device=self.device) as cap:
+            wp.capture_if(flag, increment)
+        expected = 0.
+        for enabled in (1, 1, 0, 1, 0):
+            before = wp.graph_stats()
+            flag.fill_(enabled)
+            wp.capture_launch(cap.graph)
+            expected += 3. * enabled
+            for n, (_, result) in zip(sizes, pairs):
+                np.testing.assert_array_equal(result.numpy(), np.full(n, expected))
+            if not enabled:
+                after = wp.graph_stats()
+                self.assertEqual(after["condition_reads"], before["condition_reads"])
+                self.assertGreater(after["indirect_branches"], before["indirect_branches"])
+
     @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
     def test_repeated_scalar_proof(self):
         src = wp.array(np.array([4., 8.]), device=self.device)
