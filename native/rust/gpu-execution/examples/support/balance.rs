@@ -12,16 +12,7 @@ use std::{
     time::Instant,
 };
 
-// As in TiledDot, order logical lanes explicitly on a 32-wide subgroup.
-// The fallback uses shared memory for the same five additions.
-#[cube]
-fn lane(#[comptime] shuffle: bool) -> usize {
-    if comptime!(shuffle) {
-        PLANE_POS as usize * 32usize + UNIT_POS_PLANE as usize
-    } else {
-        UNIT_POS as usize
-    }
-}
+use gpu_execution::reduction::tile_lane as lane;
 
 #[cube]
 fn combine(a: f64, b: f64, #[comptime] peak: bool) -> f64 {

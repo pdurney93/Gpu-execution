@@ -213,12 +213,25 @@ pub(crate) mod gpu {
     use super::{Buffer, Result, TiledDot};
     use cubecl::prelude::*;
 
-    // Order the logical lanes explicitly. Subgroups need not be laid
-    // out in increasing local invocation order.
+    // CubeCL 0.11.4 emits SubgroupId as a member decoration, which
+    // fails SPIR-V validation. Derive rank by integer scan instead.
+    // Each full 32-wide subgroup claims one disjoint logical block.
+    // Claim order need not be deterministic. Every block still reads
+    // the same rows and stores the same ordered partial at its own index.
     #[cube]
-    pub(crate) fn lane(#[comptime] shuffle: bool) -> usize {
+    pub fn lane(#[comptime] shuffle: bool) -> usize {
         if comptime!(shuffle) {
-            PLANE_POS as usize * 32usize + UNIT_POS_PLANE as usize
+            let counter = Shared::<[Atomic<u32>]>::new_slice(1usize);
+            if UNIT_POS == 0u32 {
+                counter[0usize].store(0u32);
+            }
+            sync_cube();
+            let rank = plane_exclusive_sum(1u32);
+            let mut start = 0u32;
+            if rank == 0u32 {
+                start = counter[0usize].fetch_add(32u32);
+            }
+            (plane_shuffle(start, 0u32) + rank) as usize
         } else {
             UNIT_POS as usize
         }

@@ -341,6 +341,12 @@ in ascending order, adding the eight partials in each tile left to right.
 Reduce the final lanes by the same tree and eight-way ordered sum.
 A fixed 32-wide subgroup can exchange values by shuffle. A shared-memory
 implementation reproduces the order on other supported Vulkan devices.
+On the shuffle path an integer exclusive scan gives each invocation its
+rank. One invocation per subgroup claims a disjoint 32-entry slice with
+a shared integer counter. The slice determines both the source rows and
+the partial slot, so scheduling cannot permute the FP64 operations.
+This avoids an invalid SubgroupId member decoration in CubeCL 0.11.4.
+The cancellation fixture exercises both trees on the GTX 1050.
 A product or projection uses two dispatches and no host scalar transfers.
 It has its own rounding contract. Checked Warp kernels and existing Rust
 reductions retain their previous order and do not select this path.
@@ -550,8 +556,8 @@ cargo run --release --locked -p gpu-execution --features vulkan \
     --example flexible -- vulkan:0 /tmp/input 3 diffusion /tmp/heads 24 4
 ```
 
-The two optional numbers are the restart length and the maximum
-columns per batch (1, 2 or 4). Four-column mode accumulates four
+The two optional numbers are the restart length (default 24) and the
+maximum columns per batch (1, 2 or 4, default 1). Four-column mode accumulates four
 accepted corrections per pass in the original order. It consumes only
 accepted Z columns and uses single-vector updates for the remainder.
 The executable alternates ordinary dispatch and recorded batches,

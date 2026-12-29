@@ -5,6 +5,9 @@
 //! CubeCL 0.11's SPIR-V backend has a known shared-pointer lowering issue.
 use crate::{kernel, Buffer, Element, Result};
 pub(crate) mod projection;
+#[cfg(feature = "vulkan")]
+#[doc(hidden)]
+pub use projection::gpu::lane as tile_lane;
 pub use projection::TiledDot;
 mod striped;
 pub use striped::{check_striped_dots, try_striped_dots};

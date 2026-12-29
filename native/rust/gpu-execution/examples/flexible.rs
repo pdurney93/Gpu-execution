@@ -577,7 +577,7 @@ fn main() -> Result<()> {
     if variant.as_deref() == Some("diffusion") {
         let output = args.next().ok_or("expected output file")?;
         let restart = args.next().as_deref().unwrap_or("24").parse()?;
-        let batch = args.next().as_deref().unwrap_or("4").parse()?;
+        let batch = args.next().as_deref().unwrap_or("1").parse()?;
         if repeat == 0
             || !(1..=64).contains(&restart)
             || !matches!(batch, 1 | 2 | 4)
