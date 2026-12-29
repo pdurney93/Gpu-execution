@@ -58,7 +58,160 @@ fn bytes<T>(data: &[T]) -> &[u8] {
     // Only used with plain integer and IEEE arrays, never struct padding.
     unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), std::mem::size_of_val(data)) }
 }
+unsafe fn bindings(
+    c: &mut Context,
+    buffers: &[vk::Buffer],
+    sizes: &[usize],
+) -> Result<(vk::Buffer, vk::PipelineLayout, vk::DescriptorSet)> {
+    let staging = c.allocate(CHUNK as u64, true)?;
+    let d = &c.device;
+    let mut bindings = Vec::new();
+    for i in 0..sizes.len() {
+        bindings.push(
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(i as u32)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::COMPUTE),
+        );
+    }
+    let set_layout = d.create_descriptor_set_layout(
+        &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+        None,
+    )?;
+    c.set_layouts.push(set_layout);
+    let layout = d.create_pipeline_layout(
+        &vk::PipelineLayoutCreateInfo::default()
+            .set_layouts(&[set_layout])
+            .push_constant_ranges(&[vk::PushConstantRange::default()
+                .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                .size(128)]),
+        None,
+    )?;
+    c.layouts.push(layout);
+    let set = d.allocate_descriptor_sets(
+        &vk::DescriptorSetAllocateInfo::default()
+            .descriptor_pool(c.descriptors)
+            .set_layouts(&[set_layout]),
+    )?[0];
+    for (i, &buffer) in buffers.iter().enumerate() {
+        let info = [vk::DescriptorBufferInfo::default()
+            .buffer(buffer)
+            .range(sizes[i] as u64)];
+        d.update_descriptor_sets(
+            &[vk::WriteDescriptorSet::default()
+                .dst_set(set)
+                .dst_binding(i as u32)
+                .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                .buffer_info(&info)],
+            &[],
+        );
+    }
+    Ok((staging, layout, set))
+}
+
+unsafe fn make_pipeline(
+    c: &mut Context,
+    layout: vk::PipelineLayout,
+    blob: &[u8],
+    project: bool,
+    block: u32,
+) -> Result<vk::Pipeline> {
+    let d = &c.device;
+    let code = ash::util::read_spv(&mut Cursor::new(blob))?;
+    let module =
+        d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)?;
+    let entries = [vk::SpecializationMapEntry::default()
+        .constant_id(0)
+        .offset(0)
+        .size(4)];
+    let val = block.to_ne_bytes();
+    let spec = vk::SpecializationInfo::default()
+        .map_entries(&entries)
+        .data(&val);
+    let mut stage = vk::PipelineShaderStageCreateInfo::default()
+        .stage(vk::ShaderStageFlags::COMPUTE)
+        .module(module)
+        .name(c"main");
+    if project {
+        stage = stage.specialization_info(&spec);
+    }
+    let result = d.create_compute_pipelines(
+        c.cache,
+        &[vk::ComputePipelineCreateInfo::default()
+            .layout(layout)
+            .stage(stage)],
+        None,
+    );
+    d.destroy_shader_module(module, None);
+    let pipeline = result.map_err(|(_, err)| err)?[0];
+    c.pipelines.push(pipeline);
+    Ok(pipeline)
+}
+
 impl Engine {
+    // Explicit finite volumes share device selection, pipelines, command
+    // recording, fencing and reports, without allocating a Krylov basis.
+    pub(super) unsafe fn explicit(
+        pci: &str,
+        prefix: &str,
+        fields: usize,
+        indices: &[i32],
+        threads: usize,
+    ) -> Result<Self> {
+        let mut c = Context::open(pci)?;
+        if !cfg!(target_endian = "little")
+            || threads.div_ceil(256) > c.limit as usize
+            || fields > i32::MAX as usize
+            || indices.len() > i32::MAX as usize
+        {
+            return Err("explicit problem exceeds device limits".into());
+        }
+        let sizes = [8 * fields, 4 * indices.len(), 8, 8, 8 * REPORT, 4096];
+        let mut buffers = Vec::new();
+        for size in sizes {
+            buffers.push(c.allocate(size as u64, false)?);
+        }
+        let start = Instant::now();
+        let (staging, layout, set) = bindings(&mut c, &buffers, &sizes)?;
+        let mut pipelines = HashMap::new();
+        for &(name, _, _, _, blob) in SHADERS {
+            if name.starts_with(prefix) {
+                pipelines.insert(name, make_pipeline(&mut c, layout, blob, false, 256)?);
+            }
+        }
+        if pipelines.is_empty() {
+            return Err("missing explicit shaders".into());
+        }
+        let e = Self {
+            mapped: c.map(staging)?,
+            c,
+            set,
+            layout,
+            buffers,
+            staging,
+            pipelines,
+            buffer_bytes: sizes,
+            pipeline_s: start.elapsed().as_secs_f64(),
+            mode: "explicit".into(),
+            z_width: 64,
+            block: 256,
+            head_pair: false,
+            tight_derivatives: false,
+            directed: false,
+            planes: false,
+            batch: 1,
+            column: false,
+            split: false,
+            coarse: false,
+            reencode: false,
+            reuse: false,
+            sizes: Vec::new(),
+        };
+        e.upload(1, bytes(indices))?;
+        Ok(e)
+    }
+
     pub unsafe fn new(model: &Model, mode: &str, pci: &str) -> Result<Self> {
         if !cfg!(target_endian = "little") {
             return Err("little endian host required".into());
@@ -141,51 +294,8 @@ impl Engine {
             };
             buffers.push(buffer);
         }
-        let staging = c.allocate(CHUNK as u64, true)?;
         let start = Instant::now();
-        let d = &c.device;
-        let mut bindings = Vec::new();
-        for i in 0..sizes.len() {
-            bindings.push(
-                vk::DescriptorSetLayoutBinding::default()
-                    .binding(i as u32)
-                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                    .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::COMPUTE),
-            );
-        }
-        let set_layout = d.create_descriptor_set_layout(
-            &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
-            None,
-        )?;
-        c.set_layouts.push(set_layout);
-        let layout = d.create_pipeline_layout(
-            &vk::PipelineLayoutCreateInfo::default()
-                .set_layouts(&[set_layout])
-                .push_constant_ranges(&[vk::PushConstantRange::default()
-                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
-                    .size(128)]),
-            None,
-        )?;
-        c.layouts.push(layout);
-        let set = d.allocate_descriptor_sets(
-            &vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(c.descriptors)
-                .set_layouts(&[set_layout]),
-        )?[0];
-        for (i, &buffer) in buffers.iter().enumerate() {
-            let info = [vk::DescriptorBufferInfo::default()
-                .buffer(buffer)
-                .range(sizes[i] as u64)];
-            d.update_descriptor_sets(
-                &[vk::WriteDescriptorSet::default()
-                    .dst_set(set)
-                    .dst_binding(i as u32)
-                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                    .buffer_info(&info)],
-                &[],
-            );
-        }
+        let (staging, layout, set) = bindings(&mut c, &buffers, &sizes)?;
         let lines = model.levels[0][27] != 0;
         let planes = model.planes && std::env::var("DW_VK_PLANES").as_deref() != Ok("0");
         let column = c.group_size >= 1024 && mode == "lanes" && block == 256 && model.rows <= 4096;
@@ -206,6 +316,9 @@ impl Engine {
         let directed = model.directed();
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         for &(name, reduction, width, variant, blob) in SHADERS {
+            if name.starts_with("tr_") || name.starts_with("sw_") {
+                continue;
+            }
             let select = match name {
                 "column" if !column => continue,
                 "route" | "slope" if !streams => continue,
@@ -246,34 +359,13 @@ impl Engine {
             {
                 continue;
             }
-            let code = ash::util::read_spv(&mut Cursor::new(blob))?;
-            let module =
-                d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)?;
-            let entries = [vk::SpecializationMapEntry::default()
-                .constant_id(0)
-                .offset(0)
-                .size(4)];
-            let val = block.to_ne_bytes();
-            let spec = vk::SpecializationInfo::default()
-                .map_entries(&entries)
-                .data(&val);
-            let mut stage = vk::PipelineShaderStageCreateInfo::default()
-                .stage(vk::ShaderStageFlags::COMPUTE)
-                .module(module)
-                .name(c"main");
-            if name == "project" && mode == "lanes" {
-                stage = stage.specialization_info(&spec);
-            }
-            let result = d.create_compute_pipelines(
-                c.cache,
-                &[vk::ComputePipelineCreateInfo::default()
-                    .layout(layout)
-                    .stage(stage)],
-                None,
-            );
-            d.destroy_shader_module(module, None);
-            let pipeline = result.map_err(|(_, err)| err)?[0];
-            c.pipelines.push(pipeline);
+            let pipeline = make_pipeline(
+                &mut c,
+                layout,
+                blob,
+                name == "project" && mode == "lanes",
+                block,
+            )?;
             pipelines.insert(name, pipeline);
         }
         let pipeline_s = start.elapsed().as_secs_f64();
@@ -319,13 +411,13 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) unsafe fn replace_directions(&self, offset: usize, values: &[f64]) -> Result<()> {
+    pub(super) unsafe fn write_fields(&self, offset: usize, values: &[f64]) -> Result<()> {
         if offset
             .checked_add(values.len())
-            .ok_or("invalid sensitivity range")?
+            .ok_or("invalid field range")?
             > self.buffer_bytes[0] / 8
         {
-            return Err("sensitivity upload exceeds buffer".into());
+            return Err("field upload exceeds buffer".into());
         }
         self.upload_at(0, 8 * offset, bytes(values))
     }

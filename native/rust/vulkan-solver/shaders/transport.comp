@@ -1,0 +1,147 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// Conservative SSPRK2 transport. Equations and face orientation follow
+// DarcyWarp dev _transport_core/transport/cpu_backend.py.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+#define faces p.red
+#define entries p.adj
+#define stage p.weight
+#define accepted p.anchor
+#define candidate p.b
+#define intermediate (max(accepted,candidate)+p.n)
+#define factors (intermediate+p.n)
+#define rates (factors+p.n)
+#define ledger (rates+faces)
+#define faceIds (12*p.n)
+#define pointers (faceIds+3*faces)
+#define internal (10*p.n)
+
+int donor(int f,double q) { return indices[faceIds+3*f+(q>=0.0LF?0:1)]; }
+double value(int i) {return d[(stage==0?accepted:intermediate)+i];}
+double traceValue(int f,double q) {
+    int cell=donor(f,q);
+    if(cell<0) return d[internal+faces+f];
+    double x=value(cell);
+    if(p.x==0) return x;
+    int axis=indices[faceIds+3*f+2];
+    int offset=6*p.n+6*cell+2*axis;
+    int lower=indices[offset], upper=indices[offset+1];
+    if(lower<0 || upper<0) return x;
+    double left=x-value(lower), right=value(upper)-x;
+    if(left*right<=0.0LF) return x;
+    double distance=d[7*p.n+3*upper+axis]-d[7*p.n+3*lower+axis];
+    double central=0.5LF*d[4*p.n+3*cell+axis]*(value(upper)-value(lower))/distance;
+    double bound=min(min(abs(left),abs(right)),max(x,0.0LF));
+    return x+(q>=0.0LF?1.0LF:-1.0LF)*sign(left)*min(bound,abs(central));
+}
+
+#if defined(TR_UPDATE) || defined(TR_REPORT)
+// Min and max are taken over wet cells. The two stage transfers have
+// equal weight in the accepted state. Trees avoid floating atomics.
+shared double sums[256];
+void reduceAccount(int channel,double v0) {
+    sums[lane]=v0;
+    barrier();
+    for(int width=128;width>0;width>>=1) {
+        if(lane<width) {
+            double a=sums[lane], b=sums[lane+width];
+            sums[lane]=channel==8?min(a,b):(channel==9?max(a,b):a+b);
+        }
+        barrier();
+    }
+    if(lane==0) {
+#ifdef TR_UPDATE
+        int dst=ledger+(stage*10+channel)*blocks+group;
+        d[dst]=sums[0];
+#else
+        s[channel+1]=sums[0];
+#endif
+    }
+    barrier();
+}
+#endif
+void main() {
+    int i=id;
+    double dt=packDouble2x32(uvec2(p.diag,p.inv));
+#if defined(TR_FLUX)
+    if(i>=faces) return;
+    double q=d[internal+i];
+    double dispersive=0.0LF;
+    for(int j=indices[pointers+i];j<indices[pointers+i+1];j++)
+        dispersive+=d[internal+3*faces+j]*value(indices[pointers+faces+1+j]);
+    d[rates+i]=q*traceValue(i,q)+dispersive+d[internal+2*faces+i];
+#elif defined(TR_LIMIT)
+    if(i>=p.n) return;
+    double outgoing=d[p.n+i]*value(i);
+    for(int k=0;k<6;k++) {
+        int f=indices[6*i+k];
+        outgoing+=max(0.0LF,d[rates+f]*((k&1)==1?1.0LF:-1.0LF));
+    }
+    double available=max(0.0LF,d[i]*value(i)+dt*(d[2*p.n+i]+d[3*p.n+i]));
+    d[factors+i]=d[i]>0.0LF && dt*outgoing>available
+        ? (1.0LF-8.881784197001252e-16LF)*available/(dt*outgoing) : 1.0LF;
+#elif defined(TR_UPDATE)
+    double income=0.0LF, expense=0.0LF, extracted=0.0LF, limited=0.0LF;
+    double before=0.0LF, after=0.0LF, injection=0.0LF, loading=0.0LF;
+    double lo=1.e300LF, hi=-1.e300LF;
+    if(i<p.n && d[i]>0.0LF) {
+        double div=0.0LF;
+        for(int k=0;k<6;k++) {
+            int f=indices[6*i+k];
+            double raw=d[rates+f];
+            int cell=donor(f,raw);
+            double factor=cell<0?1.0LF:d[factors+cell];
+            double flux=raw*factor*((k&1)==1?1.0LF:-1.0LF);
+            if(cell==i && factor<1.0LF) limited+=1.0LF;
+            if(indices[faceIds+3*f]<0 || indices[faceIds+3*f+1]<0) {
+                expense+=max(0.0LF,flux);
+                income+=max(0.0LF,-flux);
+            }
+            div+=flux;
+        }
+        injection=d[2*p.n+i];
+        loading=d[3*p.n+i];
+        extracted=d[p.n+i]*value(i)*d[factors+i];
+        double next=(d[i]*value(i)+dt*(injection+loading-extracted-div))/d[i];
+        if(stage==0) {
+            d[intermediate+i]=next;
+        } else {
+            double old=d[accepted+i];
+            next=0.5LF*(old+next);
+            d[candidate+i]=next;
+            before=old*d[i];
+            after=next*d[i];
+            lo=next;
+            hi=next;
+        }
+    } else if(i<p.n) d[(stage==0?intermediate:candidate)+i]=0.0LF;
+    reduceAccount(0,income*dt*0.5LF);
+    reduceAccount(1,expense*dt*0.5LF);
+    reduceAccount(2,injection*dt*0.5LF);
+    reduceAccount(3,extracted*dt*0.5LF);
+    reduceAccount(4,loading*dt*0.5LF);
+    reduceAccount(5,limited);
+    if(stage==1) {
+        reduceAccount(6,before);
+        reduceAccount(7,after);
+        reduceAccount(8,lo);
+        reduceAccount(9,hi);
+    }
+#elif defined(TR_REPORT)
+    if(lane==0) s[0]=0.0LF;
+    for(int ch=0;ch<10;ch++) {
+        double x=ch==8?1.e300LF:(ch==9?-1.e300LF:0.0LF);
+        for(int j=lane;j<blocks;j+=256) {
+            double v1=d[ledger+(10+ch)*blocks+j];
+            if(ch<6) v1+=d[ledger+ch*blocks+j];
+            x=ch==8?min(x,v1):(ch==9?max(x,v1):x+v1);
+        }
+        reduceAccount(ch,x);
+    }
+#elif defined(TR_SAMPLE)
+    if(i<p.parent) d[rates+i]=d[accepted+int(d[factors+i])];
+#endif
+}

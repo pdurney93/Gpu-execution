@@ -160,7 +160,7 @@ impl Plan {
         self.ready = false;
         self.transfer_failed = true;
         unsafe {
-            self.engine.replace_directions(data.base + 3 * n, payload)?;
+            self.engine.write_fields(data.base + 3 * n, payload)?;
         }
         self.transfer_failed = false;
         // The recorded seed stage reinstalls archived field values and active
@@ -204,7 +204,7 @@ impl Plan {
         // SAFETY: the decoder allocated exactly one in-place plane per step.
         // All transfers occur between fenced submissions with exclusive access.
         unsafe {
-            self.engine.replace_directions(data.history, rhs)?;
+            self.engine.write_fields(data.history, rhs)?;
             self.transfer_failed = false;
             crate::sensitivity::run(
                 &self.engine,

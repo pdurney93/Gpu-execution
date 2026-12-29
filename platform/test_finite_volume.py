@@ -38,6 +38,32 @@ class InputTest(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get('FINITE_VOLUME_BIN'), 'requires FP64 Vulkan worker')
 class ClientTest(unittest.TestCase):
+    def test_resident_transport(self):
+        import numpy as np
+        from python.gpu_execution.transport import Transport
+
+        # Single cell of volume two with prescribed concentration 3 at the
+        # inlet. dt=1 advances by half a residence time at each stage.
+        with Transport(volume=[2], extraction=[0], injection=[0], loading=[0],
+                       widths=[1]*3, centres=[0]*3, discharge=[1, 1, 0, 0, 0, 0],
+                       inflow=[3, 0, 0, 0, 0, 0], offset=[0]*6, cell_faces=range(6),
+                       neighbours=[-1]*6, left=[-1, 0]*3, right=[0, -1]*3,
+                       axis=[0, 0, 1, 1, 2, 2], indptr=[0]*7,
+                       indices=[], coefficients=[]) as plan:
+            plan.reset([1])
+            report = plan.trial(1., 'upwind')
+            self.assertAlmostEqual(report['mass_after'], 3.5)
+            self.assertAlmostEqual(report['boundary_in'], 3)
+            self.assertAlmostEqual(report['boundary_out'], 1.5)
+            np.testing.assert_equal(plan.field(), [1])
+            value = 1.
+            for _ in range(4):
+                plan.trial(1., 'muscl')
+                plan.accept()
+                value = 3 + (value - 3) * .625
+                np.testing.assert_allclose(plan.sample([0]), [value])
+            np.testing.assert_allclose(plan.field(), [value])
+
     def test_damped_single_row(self):
         import numpy as np
 

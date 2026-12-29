@@ -27,33 +27,11 @@ def executable():
     return source if source.is_file() else None
 
 
-class Session:
-    """Single-client context manager. Files use the documented DWVK format."""
+class _Worker:
+    """Framed local worker shared by prepared finite-volume sessions."""
 
-    def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
-        env = os.environ.copy()
-        env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
-        env['DW_VK_LINEARIZE'] = str(int(linearize))
-        env['DW_VK_LINES'] = str(int(lines))
-        env['DW_VK_GRADIENT_ONLY'] = str(int(gradient_only))
-        if pci is not None:
-            env['DW_VK_PCI'] = pci
-        if head_pair is not None:
-            env['DW_VK_HEAD_PAIR'] = str(int(head_pair))
-        if tight_derivatives is not None:
-            env['DW_VK_TIGHT_DERIVATIVES'] = str(int(tight_derivatives))
-        if plane_limit is not None:
-            env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
-        self._child = subprocess.Popen(
-            [Path(binary).resolve(strict=True), '--session',
-             Path(inputs).resolve(strict=True), str(restart)],
-            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        try:
-            self.settings = json.loads(self._receive())
-        except BaseException:
-            self.close()
-            raise
+    def _open(self, args, env=None):
+        self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
     def _receive(self):
         header = self._child.stdout.readline()
@@ -84,6 +62,50 @@ class Session:
         if sys.byteorder != 'little':
             values.byteswap()
         return values
+
+    def close(self):
+        if not self._child.stdin.closed:
+            try:
+                self._child.stdin.close()
+            except BrokenPipeError:
+                pass
+        self._child.stdout.close()
+        self._child.wait()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+class Session(_Worker):
+    """Single-client context manager. Files use the documented DWVK format."""
+
+    def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
+        env = os.environ.copy()
+        env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
+        env['DW_VK_LINEARIZE'] = str(int(linearize))
+        env['DW_VK_LINES'] = str(int(lines))
+        env['DW_VK_GRADIENT_ONLY'] = str(int(gradient_only))
+        if pci is not None:
+            env['DW_VK_PCI'] = pci
+        if head_pair is not None:
+            env['DW_VK_HEAD_PAIR'] = str(int(head_pair))
+        if tight_derivatives is not None:
+            env['DW_VK_TIGHT_DERIVATIVES'] = str(int(tight_derivatives))
+        if plane_limit is not None:
+            env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
+        self._open(
+            [Path(binary).resolve(strict=True), '--session',
+             Path(inputs).resolve(strict=True), str(restart)],
+            env=env)
+        try:
+            self.settings = json.loads(self._receive())
+        except BaseException:
+            self.close()
+            raise
 
     def _field(self, command, planes=1):
         return self._values(command, self.settings['levels'][0]*planes)
@@ -215,21 +237,6 @@ class Session:
         self._child.stdin.write(memoryview(data).cast('B'))
         self._child.stdin.flush()
         return [json.loads(row) for row in self._receive().splitlines()]
-
-    def close(self):
-        if not self._child.stdin.closed:
-            try:
-                self._child.stdin.close()
-            except BrokenPipeError:
-                pass
-        self._child.stdout.close()
-        self._child.wait()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_):
-        self.close()
 
 
 def write_input(path, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):

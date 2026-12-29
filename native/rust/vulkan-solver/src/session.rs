@@ -125,3 +125,86 @@ fn reseed(plan: &mut Plan, input: &mut impl io::Read) -> Result<Vec<u8>> {
     plan.differentiate_logged(&planes[0], &observations, &mut response)?;
     Ok(response)
 }
+
+/// # Safety
+/// All byte patterns must be valid values and the type must have no padding.
+unsafe trait Plain: Default + Copy {}
+unsafe impl Plain for f64 {}
+unsafe impl Plain for i32 {}
+fn read_values<T: Plain>(input: &mut impl io::Read, len: usize) -> Result<Vec<T>> {
+    // Only native little-endian f64 and i32 payloads are used by this worker.
+    if !cfg!(target_endian = "little") {
+        return Err("little endian host required".into());
+    }
+    let mut data = vec![T::default(); len];
+    unsafe {
+        input.read_exact(std::slice::from_raw_parts_mut(
+            data.as_mut_ptr().cast(),
+            std::mem::size_of_val(data.as_slice()),
+        ))?;
+    }
+    Ok(data)
+}
+
+pub fn transport(pci: &str) -> Result<()> {
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let header = read_values::<i32>(&mut input, 3)?;
+    let [n, f, k] = [header[0] as usize, header[1] as usize, header[2] as usize];
+    if !(1..=16_000_000).contains(&n) || !(n..=6 * n).contains(&f) || k > i32::MAX as usize {
+        return Err("invalid transport size".into());
+    }
+    let mut plan = {
+        let ids = read_values::<i32>(&mut input, 12 * n + 4 * f + 1 + k)?;
+        let data = read_values::<f64>(&mut input, 10 * n + 3 * f + k)?;
+        gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
+    };
+    frame(
+        &mut output,
+        "ok",
+        format!(
+            r#"{{"device":{:?},"allocated_bytes":{}}}"#,
+            plan.device(),
+            plan.allocated_bytes()
+        )
+        .as_bytes(),
+    )?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let name = line.trim_end();
+        if name == "accept" {
+            plan.accept()?;
+            continue;
+        }
+        let result = match name.split_once(' ').unwrap_or((name, "")) {
+            ("reset", "") => plan
+                .reset(&read_values::<f64>(&mut input, n)?)
+                .map(|_| Vec::new()),
+            ("field", "") => plan.field(),
+            ("sample", count) => {
+                let count = count.parse::<usize>()?;
+                if count > n {
+                    return Err("too many observations".into());
+                }
+                plan.sample(&read_values::<f64>(&mut input, count)?)
+            }
+            (mode @ ("muscl" | "upwind"), step) => {
+                plan.trial(step.parse()?, mode == "muscl").map(Vec::from)
+            }
+            _ => Err("unknown transport command".into()),
+        };
+        match result {
+            Ok(values) => {
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 8) };
+                frame(&mut output, "ok", bytes)?;
+            }
+            Err(err) => frame(&mut output, "error", err.to_string().as_bytes())?,
+        }
+    }
+    Ok(())
+}

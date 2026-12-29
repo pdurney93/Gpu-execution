@@ -17,9 +17,11 @@ mod rebind;
 mod schedule;
 mod sensitivity;
 mod streams;
+mod transport;
 use engine::{Commands, Engine, Replay, REPORT};
 use model::{Model, Params};
 use std::{env, io::Write, time::Instant};
+pub use transport::Transport;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 unsafe fn relax(cmd: &mut Commands<'_>, mut p: Params, red: bool, start: bool) {
