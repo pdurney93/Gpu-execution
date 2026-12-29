@@ -6,6 +6,7 @@
 use super::*;
 mod bins;
 mod chunk;
+pub(in crate::checked) mod flow;
 #[cfg(test)]
 mod guard_tests;
 mod partial;
@@ -27,6 +28,7 @@ struct Section {
     // Targets are one based. Zero means fallthrough and negatives are errors.
     first: i32,
     next: i32,
+    cost: u32,
     block: Vec<Inst>,
     nested: Vec<Section>,
 }
@@ -370,6 +372,7 @@ impl Structured {
             sections.push(Section {
                 first: (from + 1) as i32,
                 next: (to + 1) as i32,
+                cost: body.len() as u32,
                 block: body,
                 nested: vec![],
             });
@@ -387,6 +390,7 @@ impl Structured {
                 sections.push(Section {
                     first,
                     next: (to + 1) as i32,
+                    cost: 0,
                     block: vec![],
                     nested,
                 });
@@ -794,7 +798,7 @@ fn region(
         let first = comptime!(sections[i].first);
         if comptime!(sections[i].nested.is_empty()) {
             if cursor == first {
-                let cost = comptime!(sections[i].block.len() as u32);
+                let cost = comptime!(sections[i].cost);
                 if fuel[0usize] >= cost {
                     fuel[0usize] -= cost;
                     cursor = block(

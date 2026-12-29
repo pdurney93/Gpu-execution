@@ -13,7 +13,7 @@ use execution_ir::{op::*, Grid, Queue, WORDS};
 mod structured;
 #[cfg(feature = "vulkan")]
 pub use structured::batch;
-pub(super) use structured::{Key, Replay, Structured};
+pub(super) use structured::{flow::Cache as FlowCache, Key, Replay, Structured};
 
 type Inst = [u32; WORDS];
 

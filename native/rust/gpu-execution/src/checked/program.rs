@@ -65,6 +65,8 @@ pub(super) struct Verification {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) replay: super::shader::Replay,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    pub(super) flow: super::shader::FlowCache,
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     structured: Option<OnceLock<std::result::Result<super::shader::Structured, &'static str>>>,
 }
 #[derive(Clone, Copy)]
@@ -516,6 +518,8 @@ impl<'a> Program<'a> {
                 queue,
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 replay: Default::default(),
+                #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+                flow: Default::default(),
                 #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
                 shader: match queue {
                     Some(candidate) => {

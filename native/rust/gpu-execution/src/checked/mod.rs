@@ -863,6 +863,12 @@ fn attempt(
             let shader = program
                 .structured(plan)
                 .ok_or("missing structured shader")?;
+            let specialized = if std::env::var("GPU_EXECUTION_COMPILER").as_deref() == Ok("flow") {
+                plan.flow.specialize(shader, n, bindings, &table)
+            } else {
+                None
+            };
+            let shader = specialized.as_ref().unwrap_or(shader);
             Some(
                 shader.run(
                     device,

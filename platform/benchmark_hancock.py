@@ -42,7 +42,7 @@ def alternate(args):
                     if not (root / "gpu_execution/_native/sha256.json").is_file():
                         raise ValueError("expected an unpacked native wheel for the baseline")
                     env["PYTHONPATH"] = str(root)
-                    env["GPU_EXECUTION_GROUP_TRANSFERS"] = "off"
+                    env["GPU_EXECUTION_GROUP_TRANSFERS"] = args.baseline_transfers
                     env["GPU_EXECUTION_COMPILER"] = "reference"
                 if args.compare_pointwise:
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
@@ -64,6 +64,7 @@ def main():
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--baseline-transfers", choices=("on", "off"), default="off")
     parser.add_argument("--vulkan-baseline", type=Path, help="alternate an additional Vulkan wheel with native CUDA")
     parser.add_argument("--compare-pointwise", action="store_true",
                         help="compare Vulkan pointwise fusion off and on against the same CUDA graph")

@@ -476,6 +476,7 @@ impl Dispatch {
             let prefix = Section {
                 first: 1,
                 next: 1 + chunk.prefix.len() as i32,
+                cost: chunk.prefix.len() as u32,
                 block: chunk.prefix.clone(),
                 nested: vec![],
             };

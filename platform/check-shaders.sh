@@ -12,4 +12,5 @@ if [[ "$DW_TEST_DEVICE" == vulkan-software ]]; then
     # shaders. Physical qualification includes both rollback checks.
     options+=(--skip ordered_terms_tail_retry_and_rollback --skip tile_order_retry_and_rollback)
 fi
-"${suite[@]}" checked::shader:: -- "${options[@]}"
+GPU_EXECUTION_COMPILER=flow GPU_EXECUTION_GROUP_TRANSFERS=on \
+    "${suite[@]}" checked::shader:: -- "${options[@]}"
