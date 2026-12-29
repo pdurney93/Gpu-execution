@@ -1,0 +1,125 @@
+# Compiled reductions on the GTX 1050
+
+On the 4 GiB GTX 1050 at 0000:01:00.0 (driver 580.196.07, i7-8750H),
+compiling the remaining wide reductions and certifying more graph bindings
+cut the warm numerical solve from **20.770 to 2.028 seconds** on unmodified
+DarcyWarp [8721f55](https://github.com/pdurney93/DarcyWarp/commit/8721f55a9e808a05707dd93a2cb802a6f2fb8d6f).
+That is 10.24× on this workload. The before build already contains the new
+importer and 256-lane tile support. The original platform could not run
+this revision unmodified.
+
+| Platform and evidence | Numerical s | Wall s | Dispatches | Downloads | Syncs | Peak MB |
+|---|---:|---:|---:|---:|---:|---:|
+| [dc54ce3](before.json) | 20.770 | 21.770 | 114366 | 13736 | 13744 | 1019 |
+| [283f4b4](scatter.json) | 2.338 | 3.049 | 13228 | 499 | 507 | 1074 |
+| [26a74e6](after.json) | 2.028 | 2.749 | 11879 | 286 | 294 | 1068 |
+
+Medians of two warm persistent runs with independent acceptance. All had
+the same active-head SHA-256, physical RMS 4.75e-15 and maximum error
+1.78e-15 m against saved CUDA heads. All seven true residuals passed at
+4, 11, 11, 12, 11, 12 and 10 Krylov iterations and zero restarts. Inputs
+were restored before each warm run. The first warm solve captured one
+additional graph. Numerical time excludes restoration, preparation and
+verification. Wall time includes restoration and independent acceptance.
+The separate saved-head check has its own timer. Cold samples include
+first-use shader compilation. Peak is runtime accounting in decimal MB.
+
+## What changed
+
+Compiled tiles keep the evaluator's ordered folds, including workgroups
+crossing 32 MiB packet boundaries and short tails. One 256-thread group
+can also run eight independent 32-lane reductions. Scatter uses separate
+value generation and ordered indexed gather. A proven inverse membership
+map is needed for replay. When proof fails, execution returns to checked
+staging. Optional reads of an index that is already unconditionally
+validated can share that proof. Invalid bounds, competing writes and
+alias changes still require transactional checks or fallback.
+
+Separate [before](before-profile.json) and [after](after-profile.json)
+profiles used device acceptance. Interpreted launches fell from 1000 to
+20 out of 5749. The table counts dispatches and synchronisations across
+the indicated grid. Host completion timers can include earlier GPU work.
+
+| Grid | Dispatches before → after | Syncs before → after |
+|---|---:|---:|
+| 838 projections | 82962 → 838 | 10894 → 0 |
+| 71 Jacobian products with first dot | 10430 → 206 | 1065 → 0 |
+| Fine restriction, 295100 | 3124 → 142 | 426 → 0 |
+| Normalise RHS, 590202 | 426 → 213 | 71 → 0 |
+| Coarse initialisation, 104 | 639 → 71 | 71 → 0 |
+
+The 16 physical row calls still use 2544 dispatches. Each solve has 92
+graph condition reads. The next candidates are compact ordered multi-bin
+reductions, elimination of repeated staging copies and certified loop
+predicates. Enabling the existing [blocked scan and paired folds](blocked.json)
+cut dispatches to 10427 but took 2.065 s. [Typed affine replay](typed.json)
+took 2.020 s. [Transaction batches with sequences and paired folds](transactions.json)
+took 3.817 s with six retries and a different low-bit head hash. All
+passed the head and residual gates. These screens do not support a change
+of default.
+
+## Link to the original baseline
+
+For the historical [b4f4db03 profile](../darcy-dev-gtx1050/README.md)
+the old importer needed a compatibility copy. The first two rows use that
+copy and the local profiling driver, with no embedded Git revision.
+The original installed warp.so SHA-256 was
+`848a84e5ed9940e35f56fee3fe20483743b862d889104c90904429b99408806a`.
+The last row uses the unmodified b4f4db03 export. Source digests identify
+exports even when the source directory has no tracked Git revision.
+
+| Stage | Numerical s | Dispatches | Downloads | Syncs |
+|---|---:|---:|---:|---:|
+| [f98bbdf checkout, one warm control](original.json) | 18.407 | 118369 | 11975 | 11983 |
+| [Tile development build, 6692cf1 stage](tiles.json) | 3.283 | 16517 | 857 | 865 |
+| [dc54ce3, separated packet products](rounded.json) | 2.385 | 12696 | 431 | 439 |
+| [26a74e6, stock source](stock.json) | 2.218 | 12389 | 360 | 368 |
+
+The intermediate tile result differed at roundoff scale. For previously
+interpreted products the compiler now rounds before accumulation. Keeping
+the established single-window contraction restored the original head hash
+in both final rows. All runs used device acceptance with the same separate
+saved-head comparison.
+
+## Matched backend comparison
+
+[Three interleaved warm solves](paired.json) on 8721f55 gave 0.691 s CUDA
+and 2.055 s shared Vulkan with device acceptance, or 33.6% of CUDA
+throughput. They used the same driver, initial heads, masked confined
+3 × 385 × 513 case, seed 561, restart 24, FP64 physical rows, flexible
+GMRES, seven red-black Galerkin levels and final relative tolerance 1e-11.
+Peak allocations were 474 MB CUDA and 1068 MB shared Vulkan. The independent
+[direct Vulkan experiment](https://github.com/pdurney93/DarcyWarp/blob/626f6faad329f75433e8e050d950c312e24e8eb7/vulkan/results/README.md)
+took 0.492 s versus 0.677 s CUDA on this case and GPU with 348 MB of
+explicit Vulkan allocations. That separate trial used a specialised
+confined solver. The memory counters have different coverage. None of the
+screens determines a hardware ceiling. The GPU drives the display and
+temperature, boost and driver state can change between runs.
+
+## Reproduce
+
+Build and install the portable Vulkan runtime for the target revision.
+Use Warp 1.17.0 in a separate reference interpreter. Set DW to the
+DarcyWarp checkout, CUDA_PY to that interpreter, and OUT to a fresh output
+directory. From the platform root run the following.
+
+```sh
+export DARCY_FLOAT=float64 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+"$CUDA_PY" platform/model_workflows.py dw "$DW" "$OUT" --reference \
+    --device cuda:0 --grid 385 513 --levels 9
+export GPU_EXECUTION_COMPILER=flow GPU_EXECUTION_GROUP_TRANSFERS=on
+python platform/benchmark_darcy.py "$DW" --reference-python "$CUDA_PY" \
+    --grid 385 513 --levels 9 --heads "$OUT/dw/heads.npy" --restart 24 \
+    --modes vulkan-on --kinds persistent --repeat 2 --max-temperature 88 \
+    --output "$OUT/after.json"
+python platform/execution_expansion.py platform/results/reductions-gtx1050/after-profile.json \
+    --out "$OUT/expansion.json"
+```
+
+For paired runs use `--modes cuda-on vulkan-on --device-acceptance --repeat 3`.
+For expansion data use `--profile --device-acceptance --repeat 1`. The
+reference heads here were generated on the earlier solver revision. Last
+bits can vary on CUDA. Physical shader tests on 26a74e6 passed 30 cases.
+Graph staging passed 13 with one alternating-sweep option skipped.
+Portable graph checks passed, as did the FloodWarp channel and gravity
+fixtures (159 and 2468 launches) and RichardsWarp rollback (561).
