@@ -24,6 +24,18 @@ report = run_mf6_model("model.dw", "results", device="vulkan:0",
                        acceptance_mode="independent")
 ```
 
+With DarcyWarp dev installed, use the same interface from the shell.
+
+```sh
+dw check --device vulkan
+dw prepare path/to/mf6 model.dw
+dw run model.dw results --device vulkan
+```
+
+The old GPU Execution dw-cli application was retired at ffb541d.
+Its final source is available at [5b04ed0](https://github.com/pdurney93/Gpu-execution/tree/5b04ed0/native/rust/dw-cli).
+The current model CLI belongs to DarcyWarp.
+
 Use a raw MF6 directory in place of model.dw if desired. Select a physical
 adapter with DW_VK_PCI. Normal NPF model construction, solve and
 solve_transient_npf use the same direct client on Vulkan. Unsupported

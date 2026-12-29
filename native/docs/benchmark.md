@@ -1,5 +1,9 @@
 # Benchmarking resident kernels
 
+> Historical qualification at or before 5b04ed0. The application crates
+> and their commands were retired in ffb541d. Use the
+> [DarcyWarp CLI and direct worker](../../README.md) for current runs.
+
 For end-to-end hydrology runs, see the [GTX 1050 solver comparison](vulkan-solver-performance.md).
 
 Use a recent stable Rust toolchain and a working Vulkan driver. Run from

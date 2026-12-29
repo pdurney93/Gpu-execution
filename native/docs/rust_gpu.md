@@ -1,5 +1,9 @@
 > Historical notes for archive/cubecl-static (1527845). The active solver is documented in [direct finite volumes](../rust/vulkan-solver/README.md). Commands below refer to that archive.
 
+> Historical qualification at or before 5b04ed0. The application crates
+> and their commands were retired in ffb541d. Use the
+> [DarcyWarp CLI and direct worker](../../README.md) for current runs.
+
 # Experimental native Rust GPU backend
 
 The native 2D solver can run FP64 multigrid through Vulkan, CUDA or

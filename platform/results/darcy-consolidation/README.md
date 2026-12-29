@@ -129,3 +129,29 @@ Supply solver_options={"npf_compensated_head": True} for the historical
 DVCLOSE 1e-6 for the tight regional references. Use saved GWF storage
 flows for the Freyberg CBC comparison. Compare solve_seconds per step,
 excluding retention, reference setup, output and verification.
+
+## Hāwea restart and fixed-stage streams
+
+DarcyWarp 64bdfd4 and GPU Execution 36020bd completed the prepared
+Hāwea model (setup 8a38d823cb714f149bd31cb2db5563b3, 3 × 235 × 170,
+32,436 active cells) on the GTX 1050. Use the direct release worker and
+the default resident controls. The measured run resumed after step 40
+following the GHB restraint fix. The initial and resumed logs cover all
+1,807 accepted steps including the steady-to-transient transition.
+
+| Backend | Setup s | Solve s | Retrieval s | Independent audit s | Outer / Krylov |
+|---|---:|---:|---:|---:|---:|
+| Rust CPU, one worker | 9.75 | 483.68 | 86.60 | disabled | 5038 / 74587 |
+| Direct Vulkan | 166.22 | 52.87 | 5.49 | 311.11 | 5258 / 48257 |
+
+The CPU report recorded 650.97 s wall. The Vulkan resumed invocation
+recorded 573.17 s for the remaining 1,767 steps. No uninterrupted
+Vulkan wall measurement was made. Concurrent jobs and different
+verification settings preclude an end-to-end speedup claim. GPU peak
+allocation was 74,634,240 bytes. No Krylov restarts, stalled linear
+solves or sparse recoveries were reported on Vulkan. Maximum independently
+checked relative imbalance was 1.986e-6 and head-equivalent RMS was
+9.936e-7 m. All 5,421 saved layer records matched CPU time and layer
+indices. Maximum head difference from Rust CPU was 0.005376 m and RMS
+over the full grid history was 2.8815e-6 m. This is a cross-backend
+comparison. An independent MF6 comparison would need the original inputs.

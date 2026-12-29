@@ -1,5 +1,9 @@
 # Rust CPU solver
 
+> Historical qualification at or before 5b04ed0. The application crates
+> and their commands were retired in ffb541d. Use the
+> [DarcyWarp CLI and direct worker](../../README.md) for current runs.
+
 > This reference describes the original CPU project. For this checkout,
 > start in `native/` and follow the [GPU guide](rust_gpu.md). Historical
 > tools and benchmarks link to the original personal fork.
