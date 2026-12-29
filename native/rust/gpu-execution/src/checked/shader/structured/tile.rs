@@ -20,6 +20,7 @@ pub(super) fn execute(
     report: &mut [Atomic<i32>],
     count: u32,
     capacity: u32,
+    negative_zero: f64,
     direct: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     #[comptime] slots: Vec<Source>,
@@ -28,7 +29,8 @@ pub(super) fn execute(
 ) {
     let lane = ABSOLUTE_POS;
     let local = UNIT_POS as usize;
-    let mut r = Array::<f64>::new(comptime!(plan.slots + 2));
+    let mut r = Array::<f64>::new(comptime!(plan.slots + 3));
+    r[comptime!(plan.slots + 2)] = negative_zero;
     #[unroll]
     for i in 0..comptime!(plan.slots + 1) {
         r[i] = 0.0f64;
@@ -271,6 +273,46 @@ mod tests {
                 assert!(trial.is_err());
                 assert_eq!(result.read()?, [17., 19.]);
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn tile_product_rounds_before_subtraction() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [LOAD, 2, 1, 0],
+            [LOAD, 3, 2, 0],
+            [MUL, 1, 1, 2],
+            [SUB, 3, 3, 1],
+            [LITERAL, 4, 0, 0],
+            [I_DIV, 4, 0, 4],
+            [TILE_SUM, 3, 3, 4],
+            [END, 0, 0, 0],
+        ];
+        let a = device.upload(&[1. + f64::EPSILON; 773])?;
+        let b = device.upload(&[1. - f64::EPSILON; 773])?;
+        let c = device.upload(&[1.; 773])?;
+        let mut out = device.upload(&[7.; 4])?;
+        let kernel = Program::new(5, code.as_flattened(), &[256.])
+            .with_window_registers(7900)
+            .with_structured_shader(true);
+        for _ in 0..2 {
+            kernel.execute(
+                &device,
+                773,
+                &mut [
+                    Binding::Input(&a, 1, 1),
+                    Binding::Input(&b, 1, 1),
+                    Binding::Input(&c, 1, 1),
+                    Binding::Update(&mut out, 1, 1),
+                ],
+            )?;
+            assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            assert_eq!(out.read()?, [0.; 4]);
         }
         Ok(())
     }

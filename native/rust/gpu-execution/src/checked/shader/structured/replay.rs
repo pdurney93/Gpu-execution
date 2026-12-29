@@ -402,9 +402,10 @@ impl Key {
             params.extend(data);
         }
         params.extend_from_slice(constants);
-        if plan.tile.is_some() {
+        if plan.tile.is_some() || plan.scatter.is_some() {
             // Graph capture retains this exact parameter image. Keep the
             // packet extent after the addressable literals on every replay.
+            params.push(-0.0);
             params.push(packet_window(program.window_registers.max(program.registers)) as f64);
         }
         let params = device.resident(&params)?;
@@ -510,6 +511,7 @@ impl Key {
                 values.arg(),
                 groups.offsets().arg(),
                 groups.members().arg(),
+                params.arg(),
                 out.arg(),
             );
             device.submitted();
@@ -864,10 +866,15 @@ fn execute(
     #[comptime] ports: Vec<Port>,
     #[comptime] plan: Structured,
 ) {
-    let mut r = Array::<f64>::new(comptime!(plan.slots + 2));
+    let mut r = Array::<f64>::new(comptime!(
+        plan.slots + 2 + usize::from(plan.tile.is_some() || plan.scatter.is_some())
+    ));
     #[unroll]
     for i in 0..comptime!(plan.slots + 2) {
         r[i] = 0.0f64;
+    }
+    if comptime!(plan.tile.is_some() || plan.scatter.is_some()) {
+        r[comptime!(plan.slots + 2)] = params[params.len() - 2usize];
     }
     if ABSOLUTE_POS < count as usize {
         if comptime!(plan.typed) {
@@ -1133,25 +1140,44 @@ fn scatter_map(ops: &[Inst]) -> Option<(usize, usize)> {
 }
 
 #[cube(launch)]
-fn accumulate(values: &[f64], offsets: &[i32], members: &[i32], out: &mut [f64]) {
+fn accumulate(values: &[f64], offsets: &[i32], members: &[i32], params: &[f64], out: &mut [f64]) {
     let i = ABSOLUTE_POS;
     if i < out.len() {
         let start = offsets[i] as usize;
         let end = offsets[i + 1] as usize;
         if start < end {
-            // Match the checked packet tree. Tiny launches fold into
-            // the old value, larger launches add the completed group.
-            let mut sum = values[members[start] as usize];
-            if values.len() <= 32usize {
-                sum = out[i] + sum;
+            // The inverse map is stable and certified at most 32 wide.
+            // Restart its left fold at every original window, skipping
+            // windows without contributions. A tiny last packet folds
+            // directly into the previous result instead of adding a root.
+            let capacity = params[params.len() - 1usize] as usize;
+            let mut prior = out[i];
+            let mut pos = start;
+            while pos < end {
+                let member = members[pos] as usize;
+                let first = member - member % capacity;
+                let limit = (first + capacity).min(values.len());
+                let tiny = limit - first <= 32usize;
+                let mut sum = values[member];
+                if tiny {
+                    sum = prior + sum;
+                }
+                pos += 1usize;
+                while pos < end {
+                    let next = members[pos] as usize;
+                    if next >= limit {
+                        break;
+                    }
+                    sum += values[next];
+                    pos += 1usize;
+                }
+                if tiny {
+                    prior = sum;
+                } else {
+                    prior += sum;
+                }
             }
-            for j in start + 1usize..end {
-                sum += values[members[j] as usize];
-            }
-            if values.len() > 32usize {
-                sum = out[i] + sum;
-            }
-            out[i] = sum;
+            out[i] = prior;
         }
     }
 }
@@ -1426,8 +1452,11 @@ mod tests {
             [F_ATOMIC_ADD, 2, 3, 1],
             [END, 0, 0, 0],
         ];
-        let p = Program::owned(3, code.as_flattened().to_vec(), vec![]);
-        for size in [16, 250, 513] {
+        let p = Program::owned(3, code.as_flattened().to_vec(), vec![]).with_window_registers(7900);
+        let reference = Program::new(3, code.as_flattened(), &[])
+            .with_window_registers(7900)
+            .with_structured_shader(false);
+        for size in [16, 250, 513, 546, 561, 562, 2197] {
             let ids = gpu.upload(&(0..size as i32).rev().collect::<Vec<_>>())?;
             let mut map = gpu.upload(&(0..size as i32).map(|x| x / 4).collect::<Vec<_>>())?;
             let data = gpu.upload(
@@ -1449,7 +1478,19 @@ mod tests {
                 )
             };
             run(&map, &mut out)?;
-            let expected = out.read()?;
+            let mut original = gpu.upload(&vec![1.; out.len()])?;
+            reference.execute(
+                &gpu,
+                size,
+                &mut [
+                    Binding::Input(&ids, 1, 1),
+                    Binding::Input(&map, 1, 1),
+                    Binding::Input(&data, 1, 1),
+                    Binding::Update(&mut original, 1, 1),
+                ],
+            )?;
+            let expected = original.read()?;
+            assert_eq!(out.read()?, expected);
             for repeat in 0..2 {
                 out.write(&vec![1.; out.len()])?;
                 let before = gpu.stats();
@@ -1460,7 +1501,10 @@ mod tests {
                 }
                 assert_eq!(out.read()?, expected);
             }
-            map.write(&vec![-1; size])?;
+            let mut invalid = map.read()?;
+            // The reversed selector does not reach this key until the last lane.
+            invalid[0] = -1;
+            map.write(&invalid)?;
             assert!(run(&map, &mut out).is_err());
             assert_eq!(out.read()?, expected);
         }

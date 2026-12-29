@@ -521,6 +521,7 @@ impl Dispatch {
                 scatter.values.arg(),
                 scatter.groups.offsets().arg(),
                 scatter.groups.members().arg(),
+                params.arg(),
                 self.output[0].arg(),
             );
         }

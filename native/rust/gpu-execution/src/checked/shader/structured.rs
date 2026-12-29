@@ -345,7 +345,9 @@ impl Structured {
                 }
             }
             for op in &mut body {
-                if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX | F_ATOMIC_ADD) {
+                if (tile.is_some() || scatter.is_some()) && op[0] == MUL {
+                    op[0] = PACKET_PRODUCT;
+                } else if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX | F_ATOMIC_ADD) {
                     op[0] = match op[0] {
                         F_ATOMIC_MIN => PACKET_MIN,
                         F_ATOMIC_MAX => PACKET_MAX,
@@ -442,7 +444,7 @@ impl Structured {
                 && replay::typed::eligible(&sections),
             guarded,
             large,
-            fuel: if packet.is_some() {
+            fuel: if packet.is_some() || scatter.is_some() {
                 execution_ir::QUANTUM
             } else {
                 fuel
@@ -495,7 +497,7 @@ impl Structured {
         }
         let capacity = packet_window(window);
         if self.tile.is_none() {
-            return self.scatter.is_none() || n <= capacity;
+            return self.scatter.is_none() || capacity > 0;
         }
         let hw = &gpu.client.properties().hardware;
         // A workgroup may contain at most one packet boundary.
@@ -518,7 +520,7 @@ impl Structured {
             return "compiler_short_tile";
         }
         let capacity = packet_window(window);
-        if (self.tile.is_some() && capacity < 256) || (self.scatter.is_some() && n > capacity) {
+        if (self.tile.is_some() && capacity < 256) || (self.scatter.is_some() && capacity == 0) {
             return "compiler_packet_window";
         }
         "compiler_tile_geometry"
@@ -565,7 +567,6 @@ impl Structured {
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected an accelerator")?;
         let bind = device.resident(table)?;
-        let counters = report.len() - 1;
         // Only read-only ports with no staged alias may use direct
         // bindings. The checked shader still validates every address.
         let mut slots = vec![Source::Bank; table.len() / execution_ir::HEADER];
@@ -615,6 +616,7 @@ impl Structured {
                     report.arg(),
                     size as u32,
                     first as u32,
+                    -0.0,
                     direct_args(sources),
                     direct_args(indices),
                     slots.clone(),
@@ -684,9 +686,55 @@ impl Structured {
             if table[slot * execution_ir::HEADER + 7] != 0 {
                 return Ok(5);
             }
+            // Validate once per original packet window. Keep all tags,
+            // including ordinary ownership tokens, live across the entire
+            // launch. A failure in the last group discards earlier folds.
+            let partials = device.scratch_empty::<f64>(3 * active)?;
+            for first in (0..n).step_by(active) {
+                let size = active.min(n - first);
+                if first != 0 {
+                    report.fill(0)?;
+                }
+                crate::checked::expansion::phase(device, "numerical");
+                execute::launch(
+                    &gpu.client,
+                    crate::accelerator::count(size),
+                    CubeDim::new_1d(crate::LANES),
+                    bind.arg(),
+                    input.arg(),
+                    staged.arg(),
+                    tags.arg(),
+                    partials.arg(),
+                    report.arg(),
+                    size as u32,
+                    first as u32,
+                    -0.0,
+                    direct_args(sources),
+                    direct_args(indices),
+                    slots.clone(),
+                    self.clone(),
+                );
+                device.submitted();
+                crate::checked::expansion::phase(device, "completion");
+                let status = completion(report, size)?;
+                if status != 0 {
+                    return Ok(status);
+                }
+                crate::checked::expansion::phase(device, "reduction");
+                crate::checked::packets::DevicePacket {
+                    device,
+                    registers: &partials,
+                    tags,
+                    staged_len: staged.len(),
+                    staged,
+                    packet: 0,
+                    active: size,
+                }
+                .flush(1, false, false)?;
+            }
+            return Ok(0);
         }
-        let partials =
-            device.scratch_empty::<f64>(if self.scatter.is_some() { 3 * n } else { 1 })?;
+        let partials = device.scratch_empty::<f64>(1)?;
         if let Some(slot) = self.tile {
             if table[slot * execution_ir::HEADER + 3] != 1
                 || table[slot * execution_ir::HEADER + 7] != 0
@@ -707,6 +755,7 @@ impl Structured {
                 report.arg(),
                 n as u32,
                 active as u32,
+                -0.0,
                 direct_args(sources),
                 direct_args(indices),
                 slots.clone(),
@@ -757,6 +806,7 @@ impl Structured {
                 report.arg(),
                 n as u32,
                 0,
+                -0.0,
                 direct_args(sources),
                 direct_args(indices),
                 slots.clone(),
@@ -765,35 +815,25 @@ impl Structured {
         }
         device.submitted();
         crate::checked::expansion::phase(device, "completion");
-        if self.scatter.is_none() {
-            if let Some(batch) = reports {
-                batch.save(report, n, false)?;
-                return Ok(0);
-            }
+        if let Some(batch) = reports {
+            batch.save(report, n, false)?;
+            return Ok(0);
         }
-        let status = report.read()?;
-        if status[1..]
-            .iter()
-            .enumerate()
-            .any(|(i, &done)| done as usize != n / counters + usize::from(i < n % counters))
-        {
-            return Err("incomplete structured dispatch".into());
-        }
-        if status[0] == 0 && self.scatter.is_some() {
-            crate::checked::expansion::phase(device, "reduction");
-            crate::checked::packets::DevicePacket {
-                device,
-                registers: &partials,
-                tags,
-                staged_len: staged.len(),
-                staged,
-                packet: 0,
-                active: n,
-            }
-            .flush(1, false, false)?;
-        }
-        Ok(status[0])
+        completion(report, n)
     }
+}
+
+fn completion(report: &Buffer<i32>, n: usize) -> Result<i32> {
+    let counters = report.len() - 1;
+    let status = report.read()?;
+    if status[1..]
+        .iter()
+        .enumerate()
+        .any(|(i, &done)| done as usize != n / counters + usize::from(i < n % counters))
+    {
+        return Err("incomplete structured dispatch".into());
+    }
+    Ok(status[0])
 }
 
 #[cube(launch)]
@@ -894,6 +934,7 @@ fn execute(
     report: &mut [Atomic<i32>],
     count: u32,
     first: u32,
+    negative_zero: f64,
     direct: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     #[comptime] slots: Vec<Source>,
@@ -904,7 +945,10 @@ fn execute(
         if comptime!(plan.packet.is_some()) {
             partials[lane] = 0.0f64;
         }
-        let mut r = Array::<f64>::new(comptime!(plan.slots));
+        let mut r = Array::<f64>::new(comptime!(plan.slots + usize::from(plan.scatter.is_some())));
+        if comptime!(plan.scatter.is_some()) {
+            r[comptime!(plan.slots)] = negative_zero;
+        }
         #[unroll]
         for i in 0..comptime!(plan.slots) {
             r[i] = 0.0f64;
@@ -1109,8 +1153,12 @@ mod tests {
             [F_ATOMIC_ADD, 1, 1, 3],
             [END, 0, 0, 0],
         ];
-        let kernel = Program::new(4, code.as_flattened(), &[3.]).with_structured_shader(true);
-        let original = Program::new(4, code.as_flattened(), &[3.]).with_structured_shader(false);
+        let kernel = Program::new(4, code.as_flattened(), &[3.])
+            .with_window_registers(7900)
+            .with_structured_shader(true);
+        let original = Program::new(4, code.as_flattened(), &[3.])
+            .with_window_registers(7900)
+            .with_structured_shader(false);
         let values: Vec<_> = (0..1025)
             .map(|i| match i % 9 {
                 0 => 1e18,

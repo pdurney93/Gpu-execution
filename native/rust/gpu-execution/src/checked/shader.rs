@@ -39,6 +39,7 @@ const PACKET_MIN: u32 = u32::MAX - 2;
 const PACKET_MAX: u32 = u32::MAX - 3;
 const PACKET_SUM: u32 = u32::MAX - 4;
 const RETRY_ORIGINAL: u32 = u32::MAX - 5;
+const PACKET_PRODUCT: u32 = u32::MAX - 6;
 // Reuse the packet storage budget for a bitmask and one value per bin.
 const BINS: usize = 2 * execution_ir::PACKET;
 
@@ -490,7 +491,9 @@ fn block(
                 && index == index.floor()
             {
                 let pos = bind[base + 2usize] as usize + index as usize;
-                let lane = (owner - 1i32) as usize;
+                // Owner IDs span the launch. The staged packet is local
+                // to this window, including an unaligned last window.
+                let lane = ABSOLUTE_POS;
                 tags[pos].store(execution_ir::SUM);
                 partials[lane] = 1.0f64;
                 partials[lane + count as usize] = pos as f64;
@@ -768,6 +771,11 @@ fn arithmetic(r: &mut Array<f64>, #[comptime] inst: Inst) -> i32 {
         r[d] = x + y;
     } else if comptime!(op == SUB || op == I_SUB) {
         r[d] = x - y;
+    } else if comptime!(op == PACKET_PRODUCT) {
+        // The evaluator rounds MUL before ADD/SUB. A runtime negative
+        // zero preserves both signs of zero and keeps the driver from
+        // contracting this product with its consumer. A literal folds away.
+        r[d] = fma(x, y, r[r.len() - 1usize]);
     } else if comptime!(op == MUL || op == I_MUL) {
         r[d] = x * y;
     } else if comptime!(op == DIV) {
