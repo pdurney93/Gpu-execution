@@ -11,7 +11,7 @@ revision=$(git -C "$root" rev-parse --verify HEAD)
 mkdir -- "$1"
 cd -- "$1"
 git -C "$root" archive "$revision" -- \
-    Cargo.toml Cargo.lock pyproject.toml setup.py MANIFEST.in README.md docs LICENSE native/LICENSE native/THIRD_PARTY_NOTICES.md \
+    Cargo.toml Cargo.lock AGENTS.md ARCHITECTURE.md CONSOLIDATION.md pyproject.toml setup.py MANIFEST.in README.md docs LICENSE native/LICENSE native/THIRD_PARTY_NOTICES.md \
     native/third_party_licenses platform ':(exclude)platform/export.sh' \
     native/rust/{execution-ir,gpu-execution,gpu-execution-macros,warp-compat,warp-import,vulkan-solver} \
     ':(exclude)native/rust/warp-import/tests/common' \

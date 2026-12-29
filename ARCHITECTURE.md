@@ -1,0 +1,98 @@
+# Production execution architecture
+
+## Contract
+
+The production implementation is [finite-volume](native/rust/vulkan-solver/README.md).
+Its independent Cargo workspace uses ash and validated SPIR-V. The root
+Cargo workspace supports [optional general Warp import](platform/architecture.md).
+The architectures do not exchange device pointers. No compiler or CPU
+fallback is selected by the direct client.
+
+1. DarcyWarp dev builds Cartesian or layered operators. MF6 workspaces
+   and prepared .dw files use the same stress translator, source ledger,
+   output and checkpoint loop. Its solvers/shared_diffusion.py maps
+   active, prescribed and free rows, harmonic faces, package rates,
+   storage, yield, reach records and sensitivities. Unknowns are packed
+   in x-fastest order. Separate gross rates preserve cancellation.
+2. [The Python client](platform/python/gpu_execution/finite_volume.py)
+   encodes one DWVK input per compatible schedule. The Rust equivalent
+   is Grid::encode_with in src/diffusion.rs. Both use the decoder in
+   src/model.rs and src/schedule.rs. The native session owns one device,
+   graph, buffers and pipelines. Rebind validates all addresses, layouts,
+   signed adjacency and aliases. Changed topology needs a fresh plan.
+3. src/lib.rs and src/engine.rs execute packed V-cycle preconditioning,
+   two-pass modified Gram-Schmidt FGMRES with distinct V and Z, true
+   residual checks, damping and backtracking. Preserve the full FP64
+   path. Ordered subgroup reductions are capability-selected with a
+   shared-memory alternative. Retain physical and local gates. A small
+   global residual cannot certify a weak or disconnected component.
+4. The application uses point smoothing for the measured static case,
+   vertical lines on multilayer storage or mobility plans, and restart
+   8 for chains or 24 otherwise unless explicitly selected. A single wet
+   steady drain plane at its switches can use directed continuation and
+   a compensated retry. Explicit head pairs preserve the low field and
+   drain classification. Unsupported controls fail explicitly.
+5. Session.run restores the physical initial field once per schedule.
+   A transient step consumes the previous accepted endpoint. A steady
+   step drops storage coupling. MF6 groups up to 256 steps within a
+   schedule size estimate, splitting on topology and barrier changes.
+   Session.trajectory retrieves the packed history and requested derivative
+   planes in one response. Independent audits and checkpoint publication
+   remain chronological. Device work can finish ahead of published output.
+6. For shared log-K, half resistance determines the harmonic face
+   derivative. src/sensitivity.rs runs chronological tangents and reverse
+   storage coupling. Weights are inverse standard deviations in half the
+   weighted squared error. Rolling mode skips tangent and individual
+   source gradients. Session.differentiate changes seeds on an accepted
+   trajectory. Rebind and solve again for changed physical parameters.
+   Use the qualified 1e-12 derivative target for sensitive applications.
+   The attempted 1e-13 target stagnated. Never relax true residual checks.
+
+## Capability and integration status
+
+| Capability | Public path and qualification |
+|---|---|
+| Static confined and layered NPF | DarcyWarp create_solver with dim=3 and device="vulkan:0". A single layer is supported. The distinct legacy 2D API still needs binding. |
+| Storage, yield, convertible, wetting and drying | Native scheduled mobility and DarcyWarp solve_transient_npf. Test active dry transitions separately for new package combinations. |
+| Prescribed, forcing, GHB, DRN, RIV | Repeated exchanges retain entry order. Scheduled GHB or confined storage can restrain a component without CHD. Each period must qualify. |
+| MF6 histories and restart | Raw and prepared input, chronological HDS, checkpoint and audit. Tested Freyberg, interrupted four-step resume, regional 1503 and compensated 1504. |
+| Streams | Rectangular active chains with unique free rows, returned in package order. Branches, storage, evaporation, diversions and stream adjoints remain outstanding. |
+| Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. No directed or barrier derivatives. |
+| Missing direct operators | EVT, reducing wells and vertical pass-through links need explicit native treatment. Heat diffusion alone does not qualify general advective heat or solute transport. |
+| FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |
+
+## Evidence and reproduction
+
+See [the original release receipts](platform/results/finite-volume-gtx1050/README.md)
+for the 0.494 s primary, 0.0687 s dry history, 0.704 s Freyberg and
+0.421 s transient line warm medians. The 59.43 s and 122.98 s regional
+values are single cold runs. The [application measurements](platform/results/darcy-consolidation/README.md)
+give settings and separate cold stage timings. Use the direct installation
+instructions in README.md. For a change to the worker protocol, run
+platform/test_finite_volume.py with FINITE_VOLUME_BIN set to the physical
+release worker. Run DarcyWarp tests/test_shared_diffusion.py in its FP64
+environment. The complete release test command is
+`bash platform/check-finite-volume.sh device`. The old regional identity
+driver requires external historical data. New application checks use dev's
+own translation and independent reference.
+
+## Retired routes
+
+| Archive tag | Commit | Reason |
+|---|---|---|
+| archive/standalone-gpu-platform | b46a93c | Starting point and physical benchmark receipts |
+| archive/cubecl-static | 1527845 | Superseded static example, frozen FGMRES driver and Cartesian translator. Similar throughput on static cases did not justify maintaining a second groundwater solver. |
+| archive/legacy-applications | 5b04ed0 | Old dw-core, dw-gpu, dw-cli, dw-coupling and Vulkan probe. The direct context already descends from the probe. DarcyWarp owns CPU flow. Independent soil, sparse transport and local-inertia checks survive under native/reference. |
+
+The commit IDs remain reachable from main. Archive tags were created
+locally and verified by git bundle. Remote tag publication and deletion
+of the old heads still require Git credentials. The two feature/rust
+heads are ancestors of main. The agent-push-cheap and agent-push-eff-host
+patches were included through earlier squash merges. Confirm tips before
+retirement. Preserve JSON receipts and original numerical data.
+
+The 954 ms debug importer run was a compatibility check. The portable
+compiler retains general kernels and transactional replay. It never
+selects an application solver. The static high-contrast experiment and
+the four-step dry vertical-line experiment have different equations.
+Avoid using either to predict the other.

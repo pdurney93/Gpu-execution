@@ -1,11 +1,43 @@
 # GPU Execution
 
+Use the [direct Rust Vulkan finite-volume solver](native/rust/vulkan-solver/README.md)
+for production groundwater flow, resident histories and adjoints.
+See [architecture and current limitations](ARCHITECTURE.md) and
+[physical release measurements](platform/results/darcy-consolidation/README.md).
+
+## Install the direct worker alongside DarcyWarp
+
+Use current stable Rust, glslangValidator, spirv-val and a Vulkan 1.2
+driver with shaderFloat64. Run from this checkout in the DarcyWarp dev
+Python environment. The direct wheel leaves NVIDIA Warp installed.
+
+```sh
+GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip install --no-cache-dir .
+export DARCY_FLOAT=float64
+python -c "from gpu_execution.finite_volume import executable; print(executable())"
+```
+
+```python
+from DARCY_WARP_PACKAGE.mf6_import import run_mf6_model
+
+report = run_mf6_model("model.dw", "results", device="vulkan:0",
+                       acceptance_mode="independent")
+```
+
+Use a raw MF6 directory in place of model.dw if desired. Select a physical
+adapter with DW_VK_PCI. Normal NPF model construction, solve and
+solve_transient_npf use the same direct client on Vulkan. Unsupported
+equations raise an error. See [the original qualification](platform/results/finite-volume-gtx1050/README.md)
+for solver controls and cold versus warm definitions.
+
+## Optional Warp compiler
+
 Run supported NVIDIA Warp kernels from a Python repository on Vulkan or CPU.
 The runner follows local imports, translates kernels to Rust and compiles
 a Python extension. The Vulkan backend uses CubeCL and SPIR-V. Model code
 keeps its existing `import warp as wp` calls.
 
-## Install and verify
+### Install the importer in a separate environment
 
 The Linux and Windows CI artifacts include native wheels with a compiled
 Rust engine. The Linux x86-64 wheel targets Ubuntu 24.04 with glibc 2.39.
@@ -30,7 +62,7 @@ The wheel includes the engine sources, so you can use it outside this
 checkout. Cargo downloads dependencies during setup and the first build.
 Keep the native toolchain available.
 
-## Run your repository
+### Run a Warp repository
 
 Install the model's other dependencies in the bridge environment. For a
 Python script, the first `import warp` follows local imports and builds the
@@ -55,17 +87,6 @@ Run only trusted code. A successful preflight covers kernel translation.
 Host API compatibility, numerical agreement and accelerator performance
 require workload tests. Mesa `vulkan-software` runs on the CPU.
 
-## Direct finite-volume plans
-
-For Cartesian diffusion and repeated sensitivity solves, the
-[standalone Rust and ash library](native/rust/vulkan-solver/README.md)
-has its own Cargo workspace and a [persistent Python client](platform/finite_volume.py).
-It supports scheduled boundaries and storage, optional nonlinear mobility,
-directed drain planes, channel chains and shared-parameter gradients.
-See the [GTX 1050 evidence and limitations](platform/results/finite-volume-gtx1050/README.md).
-Select this route explicitly from the source checkout or standalone export.
-The Warp importer and wheel retain their existing dependencies.
-
 ## Guides
 
 - [Install, run and troubleshoot](docs/index.rst) · [Kernel support and limitations](platform/REPOSITORIES.md)
@@ -79,9 +100,7 @@ python -m pip install -r docs/requirements.txt
 sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
-The full Git checkout includes historical solver crates. From that checkout,
-`bash platform/export.sh ../gpu-platform` extracts the committed standalone
-sources and tests into a new directory. Python packages include only the
-five engine crates.
+Run `bash platform/export.sh ../gpu-platform` to extract the committed
+solver, compiler, guides and standalone checks into a new directory.
 
 [AGPL-3.0-only](native/LICENSE) · [Third-party notices](native/THIRD_PARTY_NOTICES.md)

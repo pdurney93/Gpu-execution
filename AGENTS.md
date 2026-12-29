@@ -1,0 +1,27 @@
+# Working on GPU Execution
+
+Work on pdurney93/Gpu-execution main. Read [the architecture](ARCHITECTURE.md)
+and the [integration records](platform/results/darcy-consolidation/README.md)
+before proposing a solver. The maintained production finite-volume solver is
+in native/rust/vulkan-solver. Keep numerical algorithms there. Keep domain
+preparation and independent qualification in the client application.
+DarcyWarp dev is the groundwater reference. Leave its experimental Vulkan
+branch and all upstream reference repositories unchanged.
+
+* The root Cargo workspace is the optional Warp compiler. Keep its tests
+  and compatibility contract separate. Never redirect a failed production
+  plan to the compiler or CPU. Preserve explicit overrides and diagnostics.
+* Reuse Grid, Period, Plan, Session and their rebind and differentiate APIs.
+  Batch steps with compatible topology. Keep storage history and Krylov
+  vectors resident. Fetch outputs together. Check every endpoint before
+  publishing it. Preserve two-part heads through budgets and checkpoints.
+* Use explicit code without lambdas. Preserve attribution, especially
+  native/rust/vulkan-solver/ORIGIN.md and native/THIRD_PARTY_NOTICES.md.
+* Only locked release builds qualify performance. Run targeted regressions
+  for changed behavior. Reuse archived controls for unchanged solvers.
+  Compare physical hardware, identical data, settings, convergence and
+  work counts. Report preparation, solve, transfer, independent audit,
+  cold wall, warm repeats, memory and thermal slowdown separately.
+* Validate before committing and publishing incremental changes. Update
+  the capability table and receipts as coverage changes. Check archival
+  tags and remote branch identities before any branch retirement.

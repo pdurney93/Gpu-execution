@@ -2,9 +2,8 @@
 
 This independent Cargo workspace provides a Rust library and a thin file
 driver. Its only Rust dependency is ash. It shares neither compiler state
-nor buffers with the Warp importer or CubeCL. Choosing this path is
-explicit. It does not change the checked compiler, its transactional
-guarantees or the existing static diffusion implementation.
+nor buffers with the Warp importer or CubeCL. DarcyWarp selects this path on Vulkan. The checked compiler has its own
+transactional guarantees.
 
 ## Build and test
 
