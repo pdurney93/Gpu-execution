@@ -276,9 +276,47 @@ mod tests {
         Ok(())
     }
 
+    fn mirrored_bottom(d: &Device) -> Result<()> {
+        // Couple opposite lanes across workgroup boundaries and use
+        // dyadic data to check every colour transition exactly.
+        for red in [63, 128, 129] {
+            let n = 2 * red;
+            let mut links = Vec::new();
+            let mut b = Vec::new();
+            for i in 0..n {
+                links.push((n - 1 - i) as i32);
+                b.push((i % 17) as f64);
+            }
+            let one = [TwoColourLevel {
+                red,
+                links: &links,
+                weights: &vec![1.; n],
+                diagonal: &vec![2.; n],
+                children: &[],
+                gain: 1.,
+            }];
+            let mut plan = TwoColourCycle::new(d, &one, 7)?;
+            let mut x = d.upload(&vec![f64::NAN; n])?;
+            let rhs = d.upload(&b)?;
+            plan.apply(&rhs, &mut x)?;
+            let got = x.read()?;
+            for t in 0..red {
+                let mut a = b[t] * 0.5;
+                let mut c = 0.;
+                for _ in 0..7 {
+                    c = (b[n - 1 - t] + a) * 0.5;
+                    a = (b[t] + c) * 0.5;
+                }
+                assert_eq!([got[t], got[n - 1 - t]], [a, c]);
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn topology_and_transfer_guards() -> Result<()> {
-        two_level(&Device::cpu())
+        two_level(&Device::cpu())?;
+        mirrored_bottom(&Device::cpu())
     }
 
     #[cfg(feature = "vulkan")]
@@ -287,6 +325,7 @@ mod tests {
     fn replay_overwrites_all_live_rows() -> Result<()> {
         let d = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
         assert_ne!(d.target(), Target::Cpu);
-        two_level(&d)
+        two_level(&d)?;
+        mirrored_bottom(&d)
     }
 }

@@ -63,7 +63,7 @@ impl TiledDot {
         }
     }
 
-    /// Replace a one-element buffer with dot(x, y). Pass the same input
+    /// Replace the first element with dot(x, y). Pass the same input
     /// twice for a squared norm. No readback or implicit host fence.
     pub fn dot(
         &mut self,
@@ -74,11 +74,16 @@ impl TiledDot {
         let d = self.partials.device();
         x.check(d, self.len, true, "left vector")?;
         y.check(d, self.len, true, "right vector")?;
-        scalar.check(d, 1, true, "dot result")?;
+        scalar.check(d, 1, false, "dot result")?;
         #[cfg(feature = "vulkan")]
         if d.target() != Target::Cpu {
             return gpu::run(self, None, x, Some(y), scalar);
         }
+        scalar.host_mut()[0] = self.cpu_product(x, y);
+        Ok(())
+    }
+
+    fn cpu_product(&mut self, x: &Buffer<f64>, y: &Buffer<f64>) -> f64 {
         let mut terms = [0.; 32];
         for ((a, b), out) in x
             .host()
@@ -92,8 +97,7 @@ impl TiledDot {
             }
             *out = tree(terms);
         }
-        self.finish(scalar);
-        Ok(())
+        self.finish()
     }
 
     /// Update w with fma(-coefficient, basis, w), then replace scalar with
@@ -127,7 +131,53 @@ impl TiledDot {
         self.dot(w, next.unwrap_or(w), scalar)
     }
 
-    fn finish(&mut self, scalar: &mut Buffer<f64>) {
+    /// Run ordered modified Gram-Schmidt passes. Seed products[0]
+    /// with dot(w, basis[0]) first, e.g. using a fused operator.
+    /// Each pass records one coefficient per vector, in basis order.
+    /// The last slot after the coefficients receives the squared norm of
+    /// the final vector. Any remaining slots are unchanged. No host fence.
+    pub fn project_passes(
+        &mut self,
+        w: &mut Buffer<f64>,
+        basis: &[Buffer<f64>],
+        passes: usize,
+        products: &mut Buffer<f64>,
+    ) -> Result<()> {
+        let d = self.partials.device().clone();
+        let count = passes
+            .checked_mul(basis.len())
+            .ok_or("projection size overflow")?;
+        if count == 0 || count >= i32::MAX as usize {
+            return Err("expected a positive projection count with i32 slots".into());
+        }
+        products.check(&d, count + 1, false, "projection products")?;
+        w.check(&d, self.len, true, "projected vector")?;
+        for v in basis {
+            v.check(&d, self.len, true, "basis vector")?;
+        }
+        for index in 0..count {
+            let x = &basis[index % basis.len()];
+            let next = if index + 1 < count {
+                Some(&basis[(index + 1) % basis.len()])
+            } else {
+                None
+            };
+            #[cfg(feature = "vulkan")]
+            if d.target() != Target::Cpu {
+                gpu::update(self, w, x, next, products, index as u32)?;
+                gpu::complete_at(self, products, index as u32 + 1)?;
+                continue;
+            }
+            let a = -products.host()[index];
+            for (y, b) in w.host_mut().iter_mut().zip(x.host()) {
+                *y = a.mul_add(*b, *y);
+            }
+            products.host_mut()[index + 1] = self.cpu_product(w, next.unwrap_or(w));
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> f64 {
         self.partials.host_mut()[self.len.div_ceil(32)..].fill(0.);
         let mut totals = [0.; 256];
         for (k, block) in self.partials.host().chunks_exact(8).enumerate() {
@@ -137,7 +187,7 @@ impl TiledDot {
         for (terms, out) in totals.chunks_exact(32).zip(&mut leaders) {
             *out = tree(terms.try_into().unwrap());
         }
-        scalar.host_mut()[0] = serial(&leaders);
+        serial(&leaders)
     }
 }
 
@@ -218,6 +268,7 @@ pub(crate) mod gpu {
         basis: &[f64],
         next: &[f64],
         scalar: &[f64],
+        index: u32,
         partials: &mut [f64],
         #[comptime] norm: bool,
         #[comptime] shuffle: bool,
@@ -226,7 +277,7 @@ pub(crate) mod gpu {
         let i = CUBE_POS * 256usize + local;
         let mut term = 0.0f64;
         if i < w.len() {
-            let value = fma(-scalar[0usize], basis[i], w[i]);
+            let value = fma(-scalar[index as usize], basis[i], w[i]);
             w[i] = value;
             if comptime!(norm) {
                 term = value * value;
@@ -241,7 +292,7 @@ pub(crate) mod gpu {
     }
 
     #[cube(launch)]
-    fn finish(partials: &[f64], scalar: &mut [f64], #[comptime] shuffle: bool) {
+    fn finish(partials: &[f64], scalar: &mut [f64], index: u32, #[comptime] shuffle: bool) {
         let local = lane(shuffle);
         let mut leaders: Shared<[f64]> = Shared::new_slice(8usize);
         let mut k = local * 8usize;
@@ -266,8 +317,39 @@ pub(crate) mod gpu {
             for j in 1usize..8usize {
                 result += leaders[j];
             }
-            scalar[0usize] = result;
+            scalar[index as usize] = result;
         }
+    }
+
+    pub(super) fn update(
+        work: &mut TiledDot,
+        w: &mut Buffer<f64>,
+        x: &Buffer<f64>,
+        next: Option<&Buffer<f64>>,
+        coefficient: &Buffer<f64>,
+        index: u32,
+    ) -> Result<()> {
+        let d = x.device();
+        let gpu = d.accelerator().ok_or("missing accelerator")?;
+        let blocks = crate::accelerator::count(work.len.div_ceil(256) * crate::LANES as usize);
+        let lanes = CubeDim::new_1d(256);
+        work.partials.invalidate();
+        w.invalidate();
+        project::launch(
+            &gpu.client,
+            blocks,
+            lanes,
+            w.arg(),
+            x.arg(),
+            next.unwrap_or(x).arg(),
+            coefficient.arg(),
+            index,
+            work.partials.arg(),
+            next.is_none(),
+            work.shuffle,
+        );
+        d.submitted();
+        Ok(())
     }
 
     pub(super) fn run(
@@ -277,41 +359,32 @@ pub(crate) mod gpu {
         next: Option<&Buffer<f64>>,
         scalar: &mut Buffer<f64>,
     ) -> Result<()> {
+        if let Some((w, coefficient)) = update {
+            self::update(work, w, x, next, coefficient, 0)?;
+            return complete(work, scalar);
+        }
         let d = x.device();
         let gpu = d.accelerator().ok_or("missing accelerator")?;
         let blocks = crate::accelerator::count(work.len.div_ceil(256) * crate::LANES as usize);
         let lanes = CubeDim::new_1d(256);
         work.partials.invalidate();
-        if let Some((w, coefficient)) = update {
-            w.invalidate();
-            project::launch(
-                &gpu.client,
-                blocks,
-                lanes,
-                w.arg(),
-                x.arg(),
-                next.unwrap_or(x).arg(),
-                coefficient.arg(),
-                work.partials.arg(),
-                next.is_none(),
-                work.shuffle,
-            );
-        } else {
-            dot::launch(
-                &gpu.client,
-                blocks,
-                lanes,
-                x.arg(),
-                next.unwrap_or(x).arg(),
-                work.partials.arg(),
-                work.shuffle,
-            );
-        }
+        dot::launch(
+            &gpu.client,
+            blocks,
+            lanes,
+            x.arg(),
+            next.unwrap_or(x).arg(),
+            work.partials.arg(),
+            work.shuffle,
+        );
         d.submitted();
         complete(work, scalar)
     }
 
     pub(crate) fn complete(work: &TiledDot, scalar: &mut Buffer<f64>) -> Result<()> {
+        complete_at(work, scalar, 0)
+    }
+    pub(super) fn complete_at(work: &TiledDot, scalar: &mut Buffer<f64>, index: u32) -> Result<()> {
         let d = work.partials.device();
         let gpu = d.accelerator().ok_or("missing accelerator")?;
         scalar.invalidate();
@@ -321,6 +394,7 @@ pub(crate) mod gpu {
             CubeDim::new_1d(256),
             work.partials.arg(),
             scalar.arg(),
+            index,
             work.shuffle,
         );
         d.submitted();
@@ -331,6 +405,30 @@ pub(crate) mod gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn two_pass(d: &Device) -> Result<()> {
+        let mut op = TiledDot::new(d, 3)?;
+        let basis = [d.upload(&[1., 0., 0.])?, d.upload(&[0.5, 0.5, 0.])?];
+        let mut w = d.upload(&[2., 4., 3.])?;
+        let mut h = d.upload(&[99.; 6])?;
+        op.dot(&w, &basis[0], &mut h)?;
+        assert!(op.project_passes(&mut w, &basis, 3, &mut h).is_err());
+        assert!(op.project_passes(&mut w, &basis, 0, &mut h).is_err());
+        assert_eq!(w.read()?, [2., 4., 3.]);
+        let before = d.stats();
+        op.project_passes(&mut w, &basis, 2, &mut h)?;
+        let after = d.stats();
+        assert_eq!(after.allocations, before.allocations);
+        assert_eq!(after.d2h_count, before.d2h_count);
+        assert_eq!(w.read()?, [-0.75, 2.25, 3.]);
+        assert_eq!(h.read()?, [2., 2., -1., 1.5, 14.625, 99.]);
+        Ok(())
+    }
+
+    #[test]
+    fn ordered_coefficients() -> Result<()> {
+        two_pass(&Device::cpu())
+    }
 
     #[test]
     fn cancellation_and_invalid_shape() -> Result<()> {
@@ -367,6 +465,7 @@ mod tests {
     fn projection_matches_cpu_including_short_and_multi_pass_tails() -> Result<()> {
         let d = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
         assert_ne!(d.target(), Target::Cpu);
+        two_pass(&d)?;
         let cpu = Device::cpu();
         for n in [1, 31, 32, 33, 255, 256, 257, 65535, 65536, 65537, 590202] {
             let mut x = Vec::new();

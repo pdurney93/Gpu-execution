@@ -430,3 +430,19 @@ cargo run --release --locked -p gpu-execution --features vulkan \
     --example two_colour -- vulkan:0 first.rb 20
 python platform/benchmark_two_colour.py first.rb cuda.json --repeat 20
 ```
+
+### Ordered projection passes
+
+`TiledDot::dot` and `PackedStencil::apply_dot` write element zero of
+a nonempty result vector. Use this to seed `TiledDot::project_passes`
+with the dot of the current vector and the first basis vector. Supply
+an ordered basis, a positive pass count and room for
+`passes * basis.len() + 1` FP64 values. Each update forms the next
+dot after its own fused subtraction, including at pass boundaries.
+The last product is the squared norm. The prefix contains all
+coefficients in pass order. Extra slots are untouched.
+
+This explicitly selected operation validates all dimensions and device
+sessions up front. It avoids a scalar readback per projection and leaves
+the order of the two-stage tree unchanged. Summing pass contributions
+and choosing stopping and recovery policy remain the caller's job.

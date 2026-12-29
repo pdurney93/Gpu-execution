@@ -105,6 +105,7 @@ impl PackedStencil {
 
     /// Apply and form the first projection against a logical vector without
     /// reading the result back from global memory. Same order as TiledDot.
+    /// The product goes to element zero. Extra slots can hold later projections.
     pub fn apply_dot(
         &self,
         fields: &Buffer<f64>,
@@ -122,7 +123,7 @@ impl PackedStencil {
         let d = work.partials.device();
         x.check(d, n, true, "projection input")?;
         basis.check(d, n, true, "logical basis")?;
-        scalar.check(d, 1, true, "projection result")?;
+        scalar.check(d, 1, false, "projection result")?;
         #[cfg(feature = "vulkan")]
         if d.target() != Target::Cpu {
             return gpu::run(self, fields, x, out, Some((basis, work, scalar)));
