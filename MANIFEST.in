@@ -6,4 +6,6 @@ recursive-include native/rust/gpu-execution-macros *.rs Cargo.toml
 recursive-include native/rust/warp-compat *.rs *.py Cargo.toml
 recursive-include native/rust/warp-import *.rs Cargo.toml
 recursive-include native/rust/gpu-execution/warp-native *.h *.md *.txt
+recursive-include native/rust/vulkan-solver Cargo.toml Cargo.lock *.rs *.comp *.glsl *.md
 prune native/rust/*/tests
+prune native/rust/vulkan-solver/target

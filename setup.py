@@ -30,6 +30,8 @@ class Build(build):
         super().finalize_options()
         if os.getenv("GPU_EXECUTION_NATIVE_WHEEL"):
             self.build_lib = self.build_platlib
+            if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct":
+                self.build_lib += "-direct"
 
 
 class Wheel(bdist_wheel):
@@ -37,11 +39,13 @@ class Wheel(bdist_wheel):
         super().finalize_options()
         self.native = os.getenv("GPU_EXECUTION_NATIVE_WHEEL")
         if self.native:
-            if self.native not in ("debug", "release") or sys.platform not in ("linux", "win32"):
-                raise ValueError("select debug or release on Linux or Windows")
+            if self.native not in ("debug", "release", "direct") or sys.platform not in ("linux", "win32"):
+                raise ValueError("select debug, release or direct on Linux or Windows")
             self.root_is_pure = False
 
     def get_tag(self):
+        if self.native == "direct":
+            return "py3", "none", super().get_tag()[2]
         if self.native:
             return "cp310", "abi3", super().get_tag()[2]
         return super().get_tag()
@@ -52,17 +56,28 @@ def native_tools(dest, profile):
     env.setdefault("PYO3_PYTHON", sys.executable)
     target = Path(env.get("CARGO_TARGET_DIR", "target")).absolute()
     command = ["cargo", "build", "--locked", "--target-dir", str(target)]
+    direct = profile == "direct"
+    if direct:
+        profile = "release"
     if profile == "release":
         command.append("--release")
-    runtime = "vulkan-cache" if env.get("GPU_EXECUTION_BUILD_SPIRV_CACHE") == "1" else "vulkan"
-    # Resolve the shared Vulkan dependency graph once for all three outputs.
-    subprocess.run([*command, "-p", "warp-import", "-p", "gpu-execution", "-p", "warp-compat",
-                    "--features", f"warp-compat/portable,warp-compat/{runtime}"], env=env, check=True)
     windows = sys.platform == "win32"
-    files = {"warp.pyd": "warp.dll"} if windows else {"warp.so": "libwarp.so"}
-    for name in ("warp-import", "gpu-execution"):
-        binary = name + (".exe" if windows else "")
-        files[binary] = binary
+    files = {}
+    if direct:
+        manifest = Path("native/rust/vulkan-solver/Cargo.toml")
+        subprocess.run([*command, "--manifest-path", str(manifest), "--features", "hydrology"],
+                       env=env, check=True)
+        worker = "finite-volume.exe" if windows else "finite-volume"
+        files[worker] = worker
+    else:
+        runtime = "vulkan-cache" if env.get("GPU_EXECUTION_BUILD_SPIRV_CACHE") == "1" else "vulkan"
+        # Resolve the shared Vulkan dependency graph once for all three outputs.
+        subprocess.run([*command, "-p", "warp-import", "-p", "gpu-execution", "-p", "warp-compat",
+                        "--features", f"warp-compat/portable,warp-compat/{runtime}"], env=env, check=True)
+        files = {"warp.pyd": "warp.dll"} if windows else {"warp.so": "libwarp.so"}
+        for name in ("warp-import", "gpu-execution"):
+            binary = name + (".exe" if windows else "")
+            files[binary] = binary
     dest.mkdir(parents=True, exist_ok=True)
     hashes = {}
     for name, source in files.items():
@@ -77,7 +92,17 @@ def native_tools(dest, profile):
 
 
 class BuildPython(build_py):
+    def find_package_modules(self, package, package_dir):
+        modules = super().find_package_modules(package, package_dir)
+        if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct":
+            return [m for m in modules if m[1] in ("__init__", "finite_volume", "toolchain")]
+        return modules
+
     def run(self):
+        direct = os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct"
+        if direct:
+            self.py_modules = []
+            self.distribution.entry_points = {}
         super().run()
         if self.editable_mode:
             return
@@ -87,10 +112,14 @@ class BuildPython(build_py):
             native_tools(binaries, profile)
         elif binaries.exists():
             raise RuntimeError("use a clean build directory for a source wheel after a native build")
+        if direct:
+            return
         self.run_command("egg_info")
         src = Path(self.build_lib) / "gpu_execution/_engine"
         for name in self.get_finalized_command("egg_info").filelist.files:
             path = Path(name)
+            if path.parts[:3] == ("native", "rust", "vulkan-solver"):
+                continue
             if path.parts[:2] == ("native", "rust") or name in {"Cargo.toml", "Cargo.lock"}:
                 dest = src / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
