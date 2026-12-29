@@ -1,0 +1,12 @@
+[workspace]
+
+[package]
+name = "hydrology-reference"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[dependencies]
+rayon = "1.10"
+serde = { version = "1", features = ["derive"] }

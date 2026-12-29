@@ -109,11 +109,11 @@ source is bundled. Respect the licence of every input you convert.
 Run scripts with Bash; no executable-bit or Git metadata is required by the
 standalone checks. The five-crate standalone path works in a full checkout,
 a detached worktree, and a source-only export containing `SOURCE_REVISION`.
-It never selects `dw-cli` or another hydrology package.
+The direct finite-volume crate has its own locked build and checks.
 
 ```sh
 bash platform/check-standalone.sh   # five standalone crates, CPU and Mesa
-bash platform/check-hydrology.sh    # full-repository hydrology only
+bash platform/check-finite-volume.sh device  # direct FP64 Vulkan
 bash platform/check-ci.sh           # combined repository and export checks
 bash platform/validate-export.sh    # fresh source-only export, then standalone
 ```

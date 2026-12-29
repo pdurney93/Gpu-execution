@@ -19,7 +19,6 @@ git -C "$root" archive "$revision" -- \
     tar -xf -
 printf '%s\n' "$revision" > SOURCE_REVISION
 
-python3 platform/standalone.py
 if grep -q '^name = "dw-' Cargo.lock; then
     echo 'Unexpected application dependency in platform lockfile' >&2
     exit 1

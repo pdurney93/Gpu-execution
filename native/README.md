@@ -1,6 +1,8 @@
 # Native components
 
-Build from the [repository root](../README.md). The Cargo workspace
-contains the model-independent kernel runtime, its macros, a static Warp
-importer, an optional host bridge and a hydrology application. The previous
-integration guides on `feature/rust-gpu` document the earlier bindings.
+Use [the direct solver](rust/vulkan-solver/README.md) for production finite
+volumes. The root Cargo workspace contains five optional compiler and
+runtime crates. [Independent CPU fixtures](reference/README.md) live
+outside either execution path. Earlier application and probe instructions
+under docs describe the archive at 5b04ed0. Keep the notices and historical
+measurements when exporting sources.

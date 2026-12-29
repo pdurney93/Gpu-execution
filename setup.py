@@ -7,22 +7,11 @@ from pathlib import Path
 import sys
 import shutil
 import subprocess
-from runpy import run_path
 
 from setuptools import setup
 from setuptools.command.bdist_wheel import bdist_wheel
 from setuptools.command.build import build
 from setuptools.command.build_py import build_py
-from setuptools.command.sdist import sdist
-
-
-standalone = run_path("platform/standalone.py")["standalone"]
-
-
-class SourceDistribution(sdist):
-    def make_release_tree(self, base_dir, files):
-        super().make_release_tree(base_dir, files)
-        standalone(Path(base_dir))
 
 
 class Build(build):
@@ -124,8 +113,7 @@ class BuildPython(build_py):
                 dest = src / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, dest)
-        standalone(src)
 
 
 
-setup(cmdclass={"build": Build, "bdist_wheel": Wheel, "build_py": BuildPython, "sdist": SourceDistribution})
+setup(cmdclass={"build": Build, "bdist_wheel": Wheel, "build_py": BuildPython})

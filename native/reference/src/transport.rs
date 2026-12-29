@@ -2,7 +2,7 @@
 //! Implicit, conservative upwind transport on an arbitrary graph.
 //! All flows are integrated volumes for a single accepted interval.
 use super::field;
-use dw_core::{
+use crate::{
     sparse::{Controls, SparseBackend, System},
     Result,
 };

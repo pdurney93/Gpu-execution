@@ -18,6 +18,7 @@ jobs:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
       - run: bash platform/check-finite-volume.sh host
+      - run: cargo test --locked --manifest-path native/reference/Cargo.toml
       - run: GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip install .
       - run: python -c "from gpu_execution.finite_volume import executable; assert executable().is_file(); import importlib.util; assert importlib.util.find_spec('warp') is None"
 

@@ -5,7 +5,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 command -v cargo >/dev/null || { echo 'Cargo is required' >&2; exit 1; }
-cargo test --locked --workspace --features warp,views
-# validate-export runs the complete standalone suite on the exported tree.
-bash platform/check-hydrology.sh --catchment-only
+bash platform/check-finite-volume.sh host
+cargo test --locked --manifest-path native/reference/Cargo.toml
 bash platform/validate-export.sh

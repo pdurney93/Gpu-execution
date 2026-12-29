@@ -1,5 +1,5 @@
 include Cargo.toml Cargo.lock platform/python/README.md
-include docs/*.rst docs/conf.py docs/requirements.txt platform/affine.py platform/standalone.py
+include docs/*.rst docs/conf.py docs/requirements.txt platform/affine.py
 recursive-include native/rust/execution-ir *.rs Cargo.toml
 recursive-include native/rust/gpu-execution *.rs Cargo.toml *.cpp
 recursive-include native/rust/gpu-execution-macros *.rs Cargo.toml
