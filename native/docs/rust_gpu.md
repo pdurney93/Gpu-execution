@@ -375,6 +375,13 @@ vector. It accepts the reusable `TiledDot` workspace and a one-element
 result buffer. Two dispatches produce both outputs. These typed routines
 are independent of the checked Warp compiler and its packet ordering.
 
+`residual_norm_squared` takes the same packed input but a logical RHS
+in place of the dot partner. It writes the true residual `b - A*x` in
+logical order and returns its squared norm in slot zero. The remaining
+slots are preserved. On Vulkan the row kernel also supplies the first
+reduction stage, avoiding an action buffer pass and a second residual
+read. The stopping decision remains with the caller.
+
 The example consumes a small binary interchange format. Write the eight
 ASCII bytes `FP64ELL1`, n and k as little-endian u32, the n permutation
 and k*n link entries as little-endian i32, then the following little-endian

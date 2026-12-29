@@ -12,6 +12,11 @@ pub struct PackedStencil {
     width: usize,
 }
 
+enum Product<'a> {
+    Project(&'a Buffer<f64>),
+    Residual(&'a Buffer<f64>),
+}
+
 impl PackedStencil {
     /// Validate at upload. `order[i]` is the packed row for logical row i.
     /// `links[k*n+t]` is the packed neighbour of t in direction k.
@@ -115,6 +120,34 @@ impl PackedStencil {
         work: &mut TiledDot,
         scalar: &mut Buffer<f64>,
     ) -> Result<()> {
+        self.product(fields, x, out, Product::Project(basis), work, scalar)
+    }
+
+    /// Form the true logical residual `rhs - A*x` and its squared norm.
+    /// Only the first element of `square` changes. The operator uses the
+    /// same row and scaling as `apply`, and the sum uses the TiledDot tree.
+    /// No projected residual estimate or host decision enters this operation.
+    pub fn residual_norm_squared(
+        &self,
+        fields: &Buffer<f64>,
+        x: &Buffer<f64>,
+        residual: &mut Buffer<f64>,
+        rhs: &Buffer<f64>,
+        work: &mut TiledDot,
+        square: &mut Buffer<f64>,
+    ) -> Result<()> {
+        self.product(fields, x, residual, Product::Residual(rhs), work, square)
+    }
+
+    fn product(
+        &self,
+        fields: &Buffer<f64>,
+        x: &Buffer<f64>,
+        out: &mut Buffer<f64>,
+        operation: Product<'_>,
+        work: &mut TiledDot,
+        scalar: &mut Buffer<f64>,
+    ) -> Result<()> {
         self.check(fields, x, out)?;
         let n = self.order.len();
         if work.len != n {
@@ -122,20 +155,32 @@ impl PackedStencil {
         }
         let d = work.partials.device();
         x.check(d, n, true, "projection input")?;
-        basis.check(d, n, true, "logical basis")?;
+        let partner = match operation {
+            Product::Project(basis) => basis,
+            Product::Residual(rhs) => rhs,
+        };
+        partner.check(d, n, true, "logical operand")?;
         scalar.check(d, 1, false, "projection result")?;
         #[cfg(feature = "vulkan")]
         if d.target() != Target::Cpu {
-            return gpu::run(self, fields, x, out, Some((basis, work, scalar)));
+            return gpu::run(self, fields, x, out, Some((operation, work, scalar)));
         }
         self.apply(fields, x, out)?;
-        work.dot(out, basis, scalar)
+        match operation {
+            Product::Project(basis) => work.dot(out, basis, scalar),
+            Product::Residual(rhs) => {
+                for (value, b) in out.host_mut().iter_mut().zip(rhs.host()) {
+                    *value = b - *value;
+                }
+                work.dot(out, out, scalar)
+            }
+        }
     }
 }
 
 #[cfg(feature = "vulkan")]
 mod gpu {
-    use super::{Buffer, PackedStencil, Result, TiledDot};
+    use super::{Buffer, PackedStencil, Product, Result, TiledDot};
     use crate::reduction::projection::gpu::{complete, lane, tree};
     use cubecl::prelude::*;
 
@@ -181,18 +226,25 @@ mod gpu {
         c: &[f64],
         x: &[f64],
         out: &mut [f64],
-        basis: &[f64],
+        partner: &[f64],
         partials: &mut [f64],
         #[comptime] width: usize,
         #[comptime] shuffle: bool,
+        #[comptime] residual: bool,
     ) {
         let local = lane(shuffle);
         let i = CUBE_POS * 256usize + local;
         let mut term = 0.0f64;
         if i < order.len() {
             let value = row(order[i] as usize, links, c, x, width);
-            out[i] = value;
-            term = value * basis[i];
+            if comptime!(residual) {
+                let r = partner[i] - value;
+                out[i] = r;
+                term = r * r;
+            } else {
+                out[i] = value;
+                term = value * partner[i];
+            }
         }
         let total = tree(term, local, shuffle);
         if local % 32usize == 0usize && i / 32usize < partials.len() {
@@ -200,7 +252,7 @@ mod gpu {
         }
     }
 
-    type Projection<'a> = (&'a Buffer<f64>, &'a mut TiledDot, &'a mut Buffer<f64>);
+    type Projection<'a> = (Product<'a>, &'a mut TiledDot, &'a mut Buffer<f64>);
 
     pub(super) fn run(
         s: &PackedStencil,
@@ -212,7 +264,11 @@ mod gpu {
         let d = x.device();
         let gpu = d.accelerator().ok_or("missing Vulkan session")?;
         out.invalidate();
-        if let Some((basis, work, scalar)) = dot {
+        if let Some((operation, work, scalar)) = dot {
+            let (partner, residual) = match operation {
+                Product::Project(basis) => (basis, false),
+                Product::Residual(rhs) => (rhs, true),
+            };
             work.partials.invalidate();
             apply_dot::launch(
                 &gpu.client,
@@ -223,10 +279,11 @@ mod gpu {
                 fields.arg(),
                 x.arg(),
                 out.arg(),
-                basis.arg(),
+                partner.arg(),
                 work.partials.arg(),
                 s.width,
                 work.uses_shuffle(),
+                residual,
             );
             d.submitted();
             complete(work, scalar)
@@ -283,6 +340,16 @@ mod tests {
         c.write(&[1., 3., 4., 2., 4., 6., 0., 0., 0., 1., 1., 1.])?;
         a.apply(&c, &x, &mut y)?;
         assert_eq!(y.read()?, [8., 1., -5.]);
+        let mut norms = d.upload(&[-1., 77.])?;
+        a.residual_norm_squared(&c, &x, &mut y, &v, &mut work, &mut norms)?;
+        assert_eq!(y.read()?, [-7., 1., 8.]);
+        assert_eq!(norms.read()?, [114., 77.]);
+        let other = Device::cpu().zeros(3)?;
+        assert!(a
+            .residual_norm_squared(&c, &x, &mut y, &other, &mut work, &mut norms)
+            .is_err());
+        assert_eq!(y.read()?, [-7., 1., 8.]);
+        assert_eq!(norms.read()?, [114., 77.]);
         Ok(())
     }
 
@@ -341,8 +408,27 @@ mod tests {
                 work.dot(&y, &x, &mut scalar)?;
                 assert_eq!(y.read()?, expected[..n]);
                 assert_eq!(scalar.read()?[0], expected[n]);
+                let residual: Vec<_> = x.read()?.iter().zip(&expected).map(difference).collect();
+                let separate = d.upload(&residual)?;
+                work.dot(&separate, &separate, &mut scalar)?;
+                let norm = scalar.read()?[0];
+                let before = d.stats();
+                a.residual_norm_squared(&c, &x, &mut y, &x, &mut work, &mut scalar)?;
+                let after = d.stats();
+                if d.target() != Target::Cpu {
+                    assert_eq!(after.dispatches - before.dispatches, 2);
+                    assert_eq!(after.d2h_count, before.d2h_count);
+                    assert_eq!(after.allocations, before.allocations);
+                }
+                assert_eq!(y.read()?, residual);
+                assert_eq!(scalar.read()?[0].to_bits(), norm.to_bits());
             }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn difference((a, b): (&f64, &f64)) -> f64 {
+        a - b
     }
 }
