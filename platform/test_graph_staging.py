@@ -22,6 +22,19 @@ def double_values(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)
 
 
 @wp.kernel
+def gather_column(a: wp.array2d(dtype=wp.float64), index: wp.array2d(dtype=wp.int32),
+                  out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    out[i] = out[i] + a[index[i, 0], 1]
+
+
+@wp.kernel
+def shift_column(a: wp.array2d(dtype=wp.float64)):
+    i = wp.tid()
+    a[i, 1] = a[i, 1] + wp.float64(1.)
+
+
+@wp.kernel
 def advance(a: wp.array(dtype=wp.float64), index: wp.array(dtype=wp.int32),
             out: wp.array(dtype=wp.float64), offset: wp.float64):
     i = wp.tid()
@@ -194,6 +207,79 @@ class Staging(unittest.TestCase):
         a.assign(order.astype(np.float64))
         wp.capture_launch(cap.graph)
         np.testing.assert_array_equal(a.numpy(), order + 10.)
+
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
+    def test_sequence_strided_inputs(self):
+        values = np.arange(64, dtype=np.float64).reshape(2, 32)
+        order = np.arange(64, dtype=np.int32).reshape(2, 32)
+        src = wp.array(values, device=self.device)
+        indices = wp.array(order, device=self.device)
+        out = wp.zeros(32, dtype=wp.float64, device=self.device)
+        args = [src.transpose(), indices.transpose(), out]
+        with wp.ScopedCapture(device=self.device) as cap:
+            for _ in range(8):
+                wp.launch(gather_column, 32, inputs=args, device=self.device)
+        for delta in (0., 9.):
+            src.assign(values + delta)
+            out.zero_()
+            # A stale range first runs checked, then records on the next
+            # launch. Only a third, unchanged launch is guaranteed to replay.
+            wp.capture_launch(cap.graph)
+            np.testing.assert_array_equal(out.numpy(), (values[1] + delta) * 8)
+            wp.capture_launch(cap.graph)
+            before = wp.graph_stats()
+            wp.capture_launch(cap.graph)
+            self.assertGreater(wp.graph_stats()["sequence_replays"], before["sequence_replays"])
+            np.testing.assert_array_equal(out.numpy(), (values[1] + delta) * 24)
+        # A changed index invalidates the packed input and the access proof.
+        indices.assign(order + 1)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(out.numpy(), (values[1] + 9.) * 24)
+        indices.assign(order[:, ::-1].copy())
+        out.zero_()
+        wp.capture_launch(cap.graph)
+        np.testing.assert_array_equal(out.numpy(), (values[1, ::-1] + 9.) * 8)
+
+    def test_strided_sequence_writer_publishes_every_step(self):
+        values = np.arange(64, dtype=np.float64).reshape(2, 32)
+        src = wp.array(values, device=self.device)
+        indices = wp.array(np.arange(64, dtype=np.int32).reshape(2, 32), device=self.device)
+        out = wp.zeros(32, dtype=wp.float64, device=self.device)
+        writer = src.transpose()
+        reader = src.transpose()
+        order = indices.transpose()
+        with wp.ScopedCapture(device=self.device) as cap:
+            for _ in range(6):
+                wp.launch(shift_column, 32, inputs=[writer], device=self.device)
+                wp.launch(gather_column, 32, inputs=[reader, order, out], device=self.device)
+        for step in (6, 12, 18):
+            wp.capture_launch(cap.graph)
+            np.testing.assert_array_equal(src.numpy()[1], values[1] + step)
+            np.testing.assert_array_equal(out.numpy(), values[1] * step + step * (step + 1) // 2)
+
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
+    def test_sequence_publishes_before_switching_to_parent(self):
+        data = np.arange(40, dtype=np.float64)
+        parent = wp.array(data, device=self.device)
+        window = parent[3:35]
+        ones = wp.array(np.ones(32), device=self.device)
+        out = wp.zeros(40, dtype=wp.float64, device=self.device)
+        with wp.ScopedCapture(device=self.device) as cap:
+            for _ in range(8):
+                wp.launch(add_lane, 32, inputs=[ones, window], device=self.device)
+            for _ in range(8):
+                wp.launch(add_lane, 40, inputs=[parent, out], device=self.device)
+        for step in (1, 2, 3):
+            out.zero_()
+            before = wp.graph_stats()
+            wp.capture_launch(cap.graph)
+            if step == 3:
+                self.assertGreaterEqual(wp.graph_stats()["sequence_replays"] - before["sequence_replays"], 2)
+            expected = data.copy()
+            expected[3:35] += 8 * step
+            np.testing.assert_array_equal(parent.numpy(), expected)
+            np.testing.assert_array_equal(out.numpy(), expected * 8)
 
     @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
     @unittest.skipIf(os.getenv("GPU_EXECUTION_INDIRECT") == "off", "requires indirect grids")

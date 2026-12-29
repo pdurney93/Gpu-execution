@@ -30,7 +30,7 @@ impl Range {
         for (handle, _) in &self.arrays {
             let a = handle.bind(py).try_borrow()?;
             if a.recording_root()
-                .is_none_or(|root| root.host_view.active())
+                .is_none_or(|(root, _)| root.host_view.active())
             {
                 return Ok(false);
             }
@@ -170,6 +170,7 @@ fn compile(
     let mut seen = HashSet::new();
     let mut owners = HashSet::new();
     let mut windows = Vec::new();
+    let mut snapshots = Vec::new();
     let mut imports = Vec::new();
     let mut exports = Vec::new();
     for op in &ops[start..start + len] {
@@ -178,7 +179,7 @@ fn compile(
         }
         for handle in arguments(py, op) {
             let a = handle.try_borrow()?;
-            let Some(root) = a.recording_root() else {
+            let Some((root, snapshot)) = a.recording_root() else {
                 return Ok(None);
             };
             if root.host_view.active()
@@ -189,6 +190,19 @@ fn compile(
             if seen.insert(Rc::as_ptr(&a.storage)) {
                 if !owners.insert(Rc::as_ptr(&root.storage)) {
                     return Ok(None);
+                }
+                if snapshot {
+                    let id = match &*a.data()? {
+                        Storage::F64(x) => x.allocation_id(),
+                        Storage::I32(x) => x.allocation_id(),
+                        _ => None,
+                    };
+                    let Some(id) = id else {
+                        return Ok(None);
+                    };
+                    snapshots.push(id);
+                    arrays.push((handle.clone().unbind(), id));
+                    continue;
                 }
                 if a.window.is_some() {
                     let data = a.data()?;
@@ -264,6 +278,13 @@ fn compile(
     let Some(sequence) = Sequence::record_prefixes(imports, &prefixes).map_err(value_error)? else {
         return Ok(None);
     };
+    // A cached window cannot publish a write to the parent. Check the
+    // complete use table, including integer flags and implicit outputs.
+    for key in snapshots {
+        if sequence.writes(key) {
+            return Ok(None);
+        }
+    }
     COUNTERS.with_borrow_mut(|c| {
         c.sequence_captures += 1;
         c.pointwise_recorded_savings += sequence.pointwise_saved() as u64;
@@ -329,6 +350,8 @@ impl Block {
         let Some(mut ranges) = self.cache.take() else {
             let mut commands = Vec::new();
             let mut ranges = Vec::new();
+            let mut owners = std::collections::HashMap::new();
+            let mut bindings = Vec::new();
             for (pos, op) in self.ops.iter().enumerate() {
                 let observed = match op {
                     Op::Generated(cmd) | Op::Pair(_, _, cmd) => {
@@ -341,9 +364,23 @@ impl Block {
                         memory(py, op)?
                     }
                 };
-                if let Some(c) = observed {
-                    commands.push(c);
-                } else if !commands.is_empty() {
+                // A change of view requires publication, even if the next
+                // command uses the whole array. Cut the recording there
+                // instead of discarding the certified ranges on both sides.
+                // compile still rejects aliases within one command.
+                bindings.clear();
+                if observed.is_some() {
+                    for handle in arguments(py, op) {
+                        let a = handle.try_borrow()?;
+                        if let Some((root, _)) = a.recording_root() {
+                            bindings.push((Rc::as_ptr(&root.storage), Rc::as_ptr(&a.storage)));
+                        }
+                    }
+                }
+                let split = bindings.iter().any(|(owner, view)| {
+                    owners.get(owner).is_some_and(|previous| previous != view)
+                });
+                if (split || observed.is_none()) && !commands.is_empty() {
                     if let Some(range) = compile(
                         py,
                         &self.ops,
@@ -352,6 +389,11 @@ impl Block {
                     )? {
                         ranges.push(range);
                     }
+                    owners.clear();
+                }
+                if let Some(c) = observed {
+                    owners.extend(bindings.iter().copied());
+                    commands.push(c);
                 }
             }
             if let Some(range) = compile(py, &self.ops, self.ops.len() - commands.len(), commands)?

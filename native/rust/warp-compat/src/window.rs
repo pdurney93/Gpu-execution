@@ -35,14 +35,20 @@ fn dense(dims: &[usize]) -> Vec<usize> {
 }
 impl Array {
     #[cfg(feature = "vulkan")]
-    pub(super) fn recording_root(&self) -> Option<&Self> {
+    pub(super) fn recording_root(&self) -> Option<(&Self, bool)> {
         match &self.window {
-            None => Some(self),
+            None => Some((self, false)),
             Some(view) if self.dtype_name == "float64"
                 && view.root.dtype_name == "float64"
                 && view.start.is_multiple_of(8)
                 && view.steps.is_none()
-                && self.size().checked_mul(8) == Some(view.span) => Some(&view.root),
+                && self.size().checked_mul(8) == Some(view.span) => Some((&view.root, false)),
+            // Use a packed snapshot for a transposed or indexed input only
+            // while both allocations still have their synchronized contents.
+            // The sequence recorder also excludes writers and sibling views.
+            Some(view) if matches!(self.dtype_name.as_str(), "int32" | "float64")
+                && self.dtype_name == view.root.dtype_name
+                && view.current(self) => Some((&view.root, true)),
             _ => None,
         }
     }
@@ -277,6 +283,11 @@ impl Window {
             PyTuple::new(py, strides)?,
         ))
     }
+    fn current(&self, child: &Array) -> bool {
+        let pair = (self.root.revision.get(), child.revision.get());
+        pair.0 != u64::MAX && pair.1 != u64::MAX && self.synced.get() == Some(pair)
+    }
+
     pub fn transfer(&self, py: Python<'_>, child: &Array, store: bool) -> PyResult<()> {
         self.root.import_view(py)?;
         let lanes = width(&child.dtype_name);
@@ -289,14 +300,11 @@ impl Window {
             return Err(value_error("misaligned view offset"));
         }
         {
-            let versions = || (self.root.revision.get(), child.revision.get());
             // Strided views cannot be reshaped. The window owns its immutable
             // mapping, and either a parent or scratch write changes a revision.
             // CPU windows may share writable NumPy mirrors outside the runtime.
             let reusable = vulkan_storage(&child.target) && !self.root.host_view.active();
-            if reusable && !store && self.synced.get() == Some(versions())
-                && self.root.revision.get() != u64::MAX && child.revision.get() != u64::MAX
-            {
+            if reusable && !store && self.current(child) {
                 // Restore the requested interpretation even after a dtype view.
                 drop(child.typed_storage()?);
                 return Ok(());
@@ -341,7 +349,7 @@ impl Window {
             }
             .map_err(value_error)?;
             if reusable {
-                self.synced.set(Some(versions()));
+                self.synced.set(Some((self.root.revision.get(), child.revision.get())));
             }
         }
         if store {
