@@ -239,3 +239,64 @@ also move data. Both modes performed 92 condition reads, 286 downloads
 and 294 synchronisations. All warm samples at 86–88 °C reproduced the
 same active-head digest with 1.78e-15 m maximum saved-head error.
 These device-acceptance rounds exclude independent audit.
+
+### Expanded checked compiler and segmented windows
+
+On solver a40ecde with platform 28d9440 the warm
+[profile](segmented-profile.json) classified all 6,303 calls as
+structured (196) or replayed (6,107). No interpreted launch remained.
+These are profiler calls, including graph work. Dispatch counts below
+measure emitted device work. All modes restored the same initial fields
+and met the original true-residual targets. Maximum saved-head error
+was 1.78e-15 m. Timings are medians of three warm numerical solves
+per mode. Workers ran sequentially in the recorded order.
+
+| Case and acceptance | CUDA graph s | Shared Vulkan s | Dispatches | Downloads / syncs | Peak MB |
+|---|---:|---:|---:|---:|---:|
+| [592,515 expanded windows, device](expanded-windows.json) | 0.687 | 1.830 | 8821 | 276 / 284 | 952 |
+| [592,515 segmented, device](segmented.json) | 0.659 | 1.781 | 8313 | 276 / 284 | 947 |
+| [124,131 control, independent](contrast-base.json) | 0.360 | 0.895 | 15176 | 362 / 371 | 287 |
+| [124,131 expanded segmented, independent](contrast-expanded.json) | 0.325 | 0.761 | 14500 | 362 / 371 | 219 |
+
+The 592,515-cell segmented profile includes two warm independently
+audited runs at 1.792 s median, RMS 4.75e-15. Each had seven Newton
+solves, 71 Krylov steps and no restart. Physical rows issued 352
+dispatches for 16 calls. Most of their 411 ms host time was waiting
+at completion. Both expanded modes returned the same active-head
+digest. Earlier trials sometimes favoured ordinary windows. The
+segmented run reached 80 °C and the windows run 86 °C. The small time
+difference alone cannot establish a faster default.
+
+The contrast case took eight Newton solves, 145 Krylov iterations
+and six restarts in every run. The control uses the b06440c driver
+with the 4007e87 runtime, before expansion and ordered multiplication
+fixes. Its head digest differs. Both passed independent checks.
+A pre-fix large shader changed the last bits of 265 of 429 FloodWarp
+shoreline values. Preserving product rounding before addition fixed
+that regression. The expanded compiler remains opt-in.
+
+For the expanded runs add `GPU_EXECUTION_STRUCTURED_SHADER=large` and
+`GPU_EXECUTION_REDUCER=segmented` or `windows` to the paired command
+above. Use `--grid 161 257 --contrast 2 --restart 16` with its own
+saved CUDA heads for the contrast case. Omit `--device-acceptance`
+for independent verification. The raw files record driver, runtime,
+source, starting head and reference hashes.
+
+### Typed device-resident products
+
+[Twenty warm rounds](tiled-dot.json) at 109ddd4 used the same
+1,000,003 dyadic inputs as the direct controls above. Median wall
+times for `TiledDot` were 532.17 μs for dot and 587.77 μs for
+projection. Host submission took 12.36 and 12.81 μs respectively.
+Each sample includes a final wait. The two dispatches performed no
+logical allocations or downloads. Verification of the full vector
+and scalar followed the timer and found zero error. Both telemetry
+samples showed 82 °C and no software slowdown. Peak logical storage
+was 24,250,136 bytes.
+
+This Rust API uses a 32-wide FP64 tree and ordered leaders. It provides
+a separate numerical contract from the ordered checked compiler.
+The measurements used ordinary CubeCL dispatch, with no sequence
+capture. The checked-solver timings above do not use this API.
+[Reproduction and semantics](../../../native/docs/rust_gpu.md#fp64-dot-products-and-projection)
+include the separate cancellation, tail and shared-memory tests.
