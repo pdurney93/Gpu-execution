@@ -535,3 +535,79 @@ dispatch. The JSON records actual dispatched columns as `launched` and
 accepted columns as `iterations`. Replay counts include only complete
 recorded groups. This uses CubeCL command replay through the shared
 runtime. It does not use the separate ash implementation.
+
+### Complete steady diffusion example
+
+The `diffusion` mode of `flexible` solves a static, masked, scalar
+diffusion problem from the original Cartesian input. The standalone
+executable uses the shared Vulkan device, FP64 products, packed operator,
+two-colour cycle and command replay. It has no dependency on CUDA,
+Python, a separate Vulkan solver or a frozen solution. For example, with
+an input from the DarcyWarp native fixture exporter,
+
+```sh
+cargo run --release --locked -p gpu-execution --features vulkan \
+    --example flexible -- vulkan:0 /tmp/input 3 diffusion /tmp/heads 24 4
+```
+
+The two optional numbers are the restart length and the maximum
+columns per batch (1, 2 or 4). Four-column mode accumulates four
+accepted corrections per pass in the original order. It consumes only
+accepted Z columns and uses single-vector updates for the remainder.
+The executable alternates ordinary dispatch and recorded batches,
+requires bitwise identical solutions, and writes one little-endian FP64
+value per free site in original linear order.
+
+The input begins with `DWVK0001`, three little-endian u32 dimensions
+(x fastest), and a byte per site (0 absent, 1 free, 2 prescribed). Six
+full little-endian FP64 fields follow in order. They are the initial
+field including prescribed values, net source, principal diagonal and
+three positive-direction conductances. Flux equals conductance times
+the difference of endpoint values. A missing face must carry zero
+conductance. Every connected component of positive free-to-free
+conductances must touch a positive prescribed face.
+
+Rust builds the compact colour maps, validates the diagonal and
+assembles the Galerkin hierarchy **on the CPU**. All eight corners
+contribute to coefficient sums. Only the four red corners contribute
+to restriction after the black sweep. Each face keeps a signed link
+for physical differences. The correction uses zero exterior values.
+The preparation runs once per input. Rebuild after changing geometry,
+coefficients or boundary data. This example has no variable
+conductances, storage, moving boundary switches or recovery solver.
+
+Each outer step evaluates physical rows, throughflow, local balance
+and the scaled RHS on device. The host checks the reduced scalars and
+accepts a trial only on physical convergence or strict merit decrease.
+A shortened step always starts from the last accepted field. The cap
+is 50, with at most 20 trials. FGMRES must meet a recomputed residual
+of 1% of the starting norm for each correction. Final acceptance
+requires all local gates, equivalent RMS at most 1e-6 and either
+physical RMS at most 1e-12 or relative imbalance at most 1e-11.
+Failure exits with an error. No physical audit uses the correction
+stencil as a substitute for the flux calculation.
+
+For matched trials build the release example and the separate DarcyWarp
+native binary. In a Python environment with the DarcyWarp dependencies
+run the following from the platform repository root.
+
+```sh
+export GPU_EXECUTION_FLEXIBLE=/path/to/release/examples/flexible
+python platform/test_diffusion.py
+DARCY_FLOAT=float64 DARCYWARP_PREP=numpy python platform/benchmark_diffusion.py \
+    /path/to/DarcyWarp /tmp/comparison.json --case primary --repeat 3 \
+    --shared "$GPU_EXECUTION_FLEXIBLE" --native /path/to/dw-vulkan
+```
+
+Use the feature/native-vulkan checkout for the controls. Select
+`--case restart` for high contrast. The driver checks original CUDA
+iteration counts, every true residual, endpoint agreement and the
+independent physical audit. `--independent-only` omits the CUDA
+comparison. The controls and shared executable run sequentially.
+Exclude round zero for first-use pipelines, basis growth and capture.
+Shared `setup_ns` includes `setup_cpu_ns`, uploads and workspace
+creation. It excludes opening the device. Warm `wall_ns` starts after
+restoration and ends after synchronization. It includes the Rust
+Hessenberg work, line search and physical decisions. The repeated
+solution readback and bit comparison are outside the numerical timer.
+Peak logical buffer counts exclude driver pools and command storage.

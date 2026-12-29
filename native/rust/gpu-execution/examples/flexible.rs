@@ -2,6 +2,12 @@
 //! Solve a complete frozen FP64 equation with flexible GMRES. Rust
 //! handles the small Hessenberg problem. Vectors, the hierarchy and all
 //! products within a column stay on one device. No application dispatch.
+#[cfg(feature = "vulkan")]
+#[path = "support/balance.rs"]
+mod balance;
+#[cfg(feature = "vulkan")]
+#[path = "support/cartesian.rs"]
+mod cartesian;
 #[path = "support/cycle.rs"]
 mod cycle;
 #[path = "support/stencil.rs"]
@@ -60,16 +66,42 @@ fn continue_basis(
 fn add(i: usize, x: &mut [f64], z: &[f64], y: f64) {
     x[i] += z[i] * y;
 }
+// Keep the same ordered additions, but load and store the running
+// correction only once per group. Never include speculative columns.
+#[kernel]
+fn add_four(
+    i: usize,
+    x: &mut [f64],
+    a: &[f64],
+    b: &[f64],
+    c: &[f64],
+    d: &[f64],
+    u: f64,
+    v: f64,
+    w: f64,
+    y: f64,
+) {
+    let mut q = x[i];
+    q += a[i] * u;
+    q += b[i] * v;
+    q += c[i] * w;
+    q += d[i] * y;
+    x[i] = q;
+}
 #[kernel]
 fn residual(i: usize, rhs: &[f64], w: &mut [f64]) {
     w[i] = rhs[i] - w[i];
 }
 
-struct Equation {
+#[derive(Clone, Copy)]
+struct Limits {
     restart: usize,
     budget: usize,
     beta: f64,
     target: f64,
+}
+struct Equation {
+    limits: Limits,
     rhs: Vec<f64>,
     iterations: usize,
     restarts: usize,
@@ -105,10 +137,12 @@ impl Equation {
             return Err("invalid linear reference or target".into());
         }
         Ok(Self {
-            restart: dims[1] as usize,
-            budget: dims[2] as usize,
-            beta: start[0],
-            target: start[1],
+            limits: Limits {
+                restart: dims[1] as usize,
+                budget: dims[2] as usize,
+                beta: start[0],
+                target: start[1],
+            },
             rhs,
             iterations: steps[0] as usize,
             restarts: steps[1] as usize,
@@ -222,6 +256,41 @@ impl Block {
 }
 
 impl Workspace {
+    fn new(
+        d: &Device,
+        order: &[i32],
+        fields: &[f64],
+        op: PackedStencil,
+        plan: TwoColourCycle,
+        rhs: Buffer<f64>,
+        restart: usize,
+    ) -> Result<Self> {
+        let n = order.len();
+        let scale = &fields[fields.len() - n..];
+        Ok(Workspace {
+            #[cfg(feature = "vulkan")]
+            recorded: Vec::new(),
+            replays: 0,
+            replay_dispatches: 0,
+            op,
+            fields: d.upload(fields)?,
+            plan,
+            order: d.upload(order)?,
+            scale: d.upload(scale)?,
+            rhs,
+            b: d.empty(n)?,
+            w: d.empty(n)?,
+            v: Vec::new(),
+            z: Vec::new(),
+            x: d.empty(n)?,
+            dot: TiledDot::new(d, n)?,
+            products: d.zeros(2 * restart + 1)?,
+            norm: d.empty(1)?,
+            pending: d.zeros(4 * (2 * restart + 1))?,
+            launched: 0,
+        })
+    }
+
     fn column(&mut self, j: usize) -> Result<()> {
         self.plan.apply(&self.b, &mut self.z[j])?;
         self.op.apply_dot(
@@ -355,7 +424,7 @@ impl Workspace {
 
     fn solve(
         &mut self,
-        eq: &Equation,
+        eq: Limits,
         replay: bool,
         fused: bool,
         batch: usize,
@@ -404,8 +473,28 @@ impl Workspace {
                     }
                 }
             }
-            for (j, y) in block.coefficients()?.into_iter().enumerate() {
-                add(d, n, &mut self.x, &self.z[j], y)?;
+            let y = block.coefficients()?;
+            let mut j = 0;
+            if batch == 4 {
+                while j + 4 <= y.len() {
+                    add_four(
+                        d,
+                        n,
+                        &mut self.x,
+                        &self.z[j],
+                        &self.z[j + 1],
+                        &self.z[j + 2],
+                        &self.z[j + 3],
+                        y[j],
+                        y[j + 1],
+                        y[j + 2],
+                        y[j + 3],
+                    )?;
+                    j += 4;
+                }
+            }
+            for k in j..y.len() {
+                add(d, n, &mut self.x, &self.z[k], y[k])?;
             }
             if fused {
                 self.op.residual_norm_squared(
@@ -466,10 +555,10 @@ fn check(s: &stencil::Stencil, eq: &Equation, x: &[f64]) -> Result<(f64, f64)> {
         residual2 += r * r;
     }
     let norm = residual2.sqrt();
-    if !norm.is_finite() || norm > eq.target || peak == 0. || difference > peak * 1e-10 {
+    if !norm.is_finite() || norm > eq.limits.target || peak == 0. || difference > peak * 1e-10 {
         return Err(format!(
             "independent residual {norm}, target {}, relative correction error {}",
-            eq.target,
+            eq.limits.target,
             difference / peak
         )
         .into());
@@ -484,6 +573,22 @@ fn main() -> Result<()> {
     let repeat: usize = args.next().ok_or("expected count")?.parse()?;
     use gpu_execution::Target;
     let variant = args.next();
+    #[cfg(feature = "vulkan")]
+    if variant.as_deref() == Some("diffusion") {
+        let output = args.next().ok_or("expected output file")?;
+        let restart = args.next().as_deref().unwrap_or("24").parse()?;
+        let batch = args.next().as_deref().unwrap_or("4").parse()?;
+        if repeat == 0
+            || !(1..=64).contains(&restart)
+            || !matches!(batch, 1 | 2 | 4)
+            || args.next().is_some()
+        {
+            return Err(
+                "expected positive repeat count, restart 1 to 64 and batch 1, 2 or 4".into(),
+            );
+        }
+        return balance::run(&d, &prefix, repeat, &output, restart, batch);
+    }
     let paired = match variant.as_deref() {
         None => false,
         Some("replay" | "replay4")
@@ -512,7 +617,7 @@ fn main() -> Result<()> {
     let scale = &s.fields[n * (s.width + 1)..];
     for (i, &packed) in s.order.iter().enumerate() {
         let t = packed as usize;
-        let normalized = eq.rhs[i] / eq.beta;
+        let normalized = eq.rhs[i] / eq.limits.beta;
         if scale[t] <= 0.
             || (normalized - s.v[i]).abs() > 1e-13 * normalized.abs()
             || (s.v[i] * scale[t] - cycle.b[t]).abs() > 1e-13 * cycle.b[t].abs()
@@ -520,30 +625,17 @@ fn main() -> Result<()> {
             return Err(format!("inconsistent equation at {i}").into());
         }
     }
-    let mut w = Workspace {
-        #[cfg(feature = "vulkan")]
-        recorded: Vec::new(),
-        replays: 0,
-        replay_dispatches: 0,
+    let mut w = Workspace::new(
+        &d,
+        &s.order,
+        &s.fields,
         op,
-        fields: d.upload(&s.fields)?,
-        plan: cycle.plan,
-        order: d.upload(&s.order)?,
-        scale: d.upload(scale)?,
-        rhs: d.upload(&eq.rhs)?,
-        b: d.empty(n)?,
-        w: d.empty(n)?,
-        v: Vec::new(),
-        z: Vec::new(),
-        x: d.empty(n)?,
-        dot: TiledDot::new(&d, n)?,
-        products: d.zeros(2 * eq.restart + 1)?,
-        norm: d.empty(1)?,
-        pending: d.zeros(4 * (2 * eq.restart + 1))?,
-        launched: 0,
-    };
+        cycle.plan,
+        d.upload(&eq.rhs)?,
+        eq.limits.restart,
+    )?;
     w.dot.dot(&w.rhs, &w.rhs, &mut w.norm)?;
-    if (w.norm.read()?[0].sqrt() - eq.beta).abs() > eq.beta * 1e-12 {
+    if (w.norm.read()?[0].sqrt() - eq.limits.beta).abs() > eq.limits.beta * 1e-12 {
         return Err("wrong starting norm".into());
     }
     let mut samples = Vec::new();
@@ -567,7 +659,7 @@ fn main() -> Result<()> {
             #[cfg(feature = "vulkan")]
             if round == 0 && replay {
                 let record = Instant::now();
-                w.record(batch, eq.restart)?;
+                w.record(batch, eq.limits.restart)?;
                 d.synchronize()?;
                 record_ns = record.elapsed().as_nanos();
             }
@@ -576,7 +668,7 @@ fn main() -> Result<()> {
             d.synchronize()?;
             let before = d.stats();
             let start = Instant::now();
-            let (iterations, norms) = w.solve(&eq, replay, fused, batch)?;
+            let (iterations, norms) = w.solve(eq.limits, replay, fused, batch)?;
             d.synchronize()?;
             let elapsed = start.elapsed().as_nanos();
             let after = d.stats();
@@ -603,7 +695,7 @@ fn main() -> Result<()> {
     }
     println!(
         "{}",
-        json!({"adapter":d.adapter(),"record_ns":record_ns,"n":n,"restart":eq.restart,"target":eq.target,"budget":eq.budget,
+        json!({"adapter":d.adapter(),"record_ns":record_ns,"n":n,"restart":eq.limits.restart,"target":eq.limits.target,"budget":eq.limits.budget,
         "levels":cycle.rows,"basis_columns":w.v.len(),"peak_bytes":d.stats().peak_bytes,"samples":samples,
         "reference_norm":eq.last,"reference_product":s.product,"reference_rows":s.expected.len()})
     );
