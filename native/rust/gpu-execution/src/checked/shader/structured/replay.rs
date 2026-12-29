@@ -718,9 +718,9 @@ impl Key {
 }
 
 // An optional straight-line FP expression may repeat a read from the
-// immediately dominating block. Prove the same immutable port and the
-// same unchanged address register. Any other effects, including integer
-// conversions, stay on the ordinary checked route.
+// immediately dominating block or use an index checked unconditionally
+// at the merge. In both cases the read must use an immutable input and
+// an unchanged address. Other effects stay on the checked route.
 fn optional_expression(ops: &[Inst], pc: usize, end: usize, key: &Key) -> Option<u32> {
     if end <= pc + 1 || end >= ops.len() {
         return None;
@@ -776,7 +776,25 @@ fn optional_expression(ops: &[Inst], pc: usize, end: usize, key: &Key) -> Option
                     }
                 }
                 if !repeated {
-                    return None;
+                    // The optional body is straight-line and both paths
+                    // reach this exact bounds check. Independent analysis
+                    // must also prove its address is static at the join,
+                    // so a later clobber, even conditional, disqualifies it.
+                    let [BOUNDS, checked, port, axis] = ops[end] else {
+                        return None;
+                    };
+                    let shape = key.shapes[slot as usize];
+                    let limit = if op == LOAD {
+                        shape[0]
+                    } else {
+                        shape[1 + index as usize]
+                    };
+                    if checked != address
+                        || writes & (1 << address) != 0
+                        || key.shapes[port as usize][1 + axis as usize] > limit
+                    {
+                        return None;
+                    }
                 }
                 if op == LOAD {
                     writes |= 1 << dst;
@@ -1322,6 +1340,91 @@ mod tests {
         assert!(!independent(&code, &[], &key));
         code[3] = [BRANCH_ZERO, 4, 0, 0];
         assert!(!independent(&code, &[], &key));
+    }
+
+    #[test]
+    fn optional_read_requires_a_common_bound_and_unchanged_address() {
+        let mut key = Key {
+            n: 9,
+            ports: vec![Port::Input(0), Port::Input(1), Port::Output(0)],
+            shapes: vec![[9, 9, 0, 0]; 3],
+            indices: vec![],
+            scalars: vec![],
+        };
+        let mut code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [BRANCH_ZERO, 7, 1, 0],
+            [BOUNDS, 0, 1, 0],
+            [LOAD, 2, 1, 0],
+            [MUL, 1, 2, 1],
+            [JUMP, 7, 0, 0],
+            [BOUNDS, 0, 2, 0],
+            [STORE, 1, 2, 0],
+            [END, 0, 0, 0],
+        ];
+        assert!(independent(&code, &[], &key));
+        key.shapes[1][0] = 8;
+        assert!(!independent(&code, &[], &key));
+        key.shapes[1] = [9, 8, 0, 0];
+        assert!(!independent(&code, &[], &key));
+        key.shapes[1] = [9, 9, 0, 0];
+        code[5] = [MOV, 0, 1, 0];
+        assert!(!independent(&code, &[], &key));
+        code[5] = [MUL, 1, 2, 1];
+        code[7] = [BOUNDS, 2, 2, 0];
+        assert!(!independent(&code, &[], &key));
+        code[7] = [BOUNDS, 0, 2, 0];
+        code[3] = [MOV, 0, 1, 0];
+        assert!(!independent(&code, &[], &key));
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn replay_activates_a_previously_skipped_input() -> Result<()> {
+        let gpu = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [BRANCH_ZERO, 7, 1, 0],
+            [BOUNDS, 0, 1, 0],
+            [LOAD, 2, 1, 0],
+            [MUL, 1, 2, 1],
+            [JUMP, 7, 0, 0],
+            [BOUNDS, 0, 2, 0],
+            [STORE, 1, 2, 0],
+            [END, 0, 0, 0],
+        ];
+        let p =
+            Program::owned(3, code.as_flattened().to_vec(), vec![]).with_structured_shader(true);
+        let mut coeff = gpu.upload(&[0.; 257])?;
+        let full = gpu.upload(&[3.; 257])?;
+        let short = gpu.upload(&[3.; 256])?;
+        let mut output = gpu.upload(&[19.; 257])?;
+        for (value, source) in [(0., &full), (2., &full), (0., &short), (2., &short)] {
+            coeff.write(&[value; 257])?;
+            let before = gpu.stats();
+            let result = p.execute(
+                &gpu,
+                257,
+                &mut [
+                    Binding::Input(&coeff, 1, 1),
+                    Binding::Input(source, 1, 1),
+                    Binding::Update(&mut output, 1, 1),
+                ],
+            );
+            if value != 0. && source.len() == 256 {
+                assert!(result.is_err());
+                assert_eq!(output.read()?, [0.; 257]);
+            } else {
+                result?;
+                if value != 0. {
+                    assert_eq!(gpu.stats().synchronizations, before.synchronizations);
+                }
+                assert_eq!(output.read()?, [value * 3.; 257]);
+            }
+        }
+        Ok(())
     }
 
     #[test]

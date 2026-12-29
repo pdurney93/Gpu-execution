@@ -226,7 +226,18 @@ fn gather_candidate(registers: u32, code: &[u32]) -> bool {
             && w[0][1] == w[1][1]
             && w[1][1] == w[2][3]
     });
-    (gather || matches!(ops, [[TID, ..], [BOUNDS, ..], [LOAD, ..], [MOV, ..], ..]))
+    // Scalar parameters may be loaded before the lane's indirect
+    // selection. Admit short one-product maps on coarse grids too.
+    // Restrict the added hint to expressions without an FMA opportunity.
+    let selected = ops.len() < 32
+        && !has(execution_ir::op::ADD)
+        && !has(execution_ir::op::SUB)
+        && ops.windows(4).any(|w| {
+            matches!(w,
+            [[TID,t,..], [BOUNDS,i,..], [LOAD,d,_,j], [MOV,_,r,_]]
+            if t==i && i==j && d==r)
+        });
+    (gather || selected || matches!(ops, [[TID, ..], [BOUNDS, ..], [LOAD, ..], [MOV, ..], ..]))
         && (has(STORE) || has(F_ATOMIC_ADD))
         && !ops
             .iter()
