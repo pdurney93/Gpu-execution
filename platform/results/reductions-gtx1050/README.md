@@ -418,3 +418,40 @@ the corresponding original fixture. Run the Warp graph control with
 the prefix, output JSON path and --repeat 6. Run the flexible example
 with vulkan:0, the same prefix, 6 and one of replay, batch4, replay4 or
 fused. Each file includes the exact source revisions and binary hashes.
+
+### Portability checks and discarded experiments
+
+[Screening records](screens.json) distinguish three trials from accepted
+solver measurements. They retain input fingerprints and warm samples.
+
+* The original typed implementation through c752f25 returned the correct
+  fields on the GTX 1050. The initial system-generation validation layer
+  1.3.204 crashed in wgpu adapter enumeration. A process-local LunarG
+  1.4.313 loader and validation layer reported nine instances of
+  VUID-VkShaderModuleCreateInfo-pCode-08737 on the 942-row example.
+  CubeCL 0.11.4 put SubgroupId on a structure member. The historical
+  typed products and frozen FGMRES results above used the same lane
+  numbering. Their elapsed times describe this driver only. The
+  problem affects the typed reduction shaders, independently of the
+  checked packet compiler.
+* In that build, combining restriction with the first coarse red sweep
+  saved 426 and 725 dispatches per solve. Six warm replay samples per
+  mode in ABBA order gave 497.17 → 480.84 ms on primary and
+  270.15 → 270.00 ms on high contrast. The ranges overlapped. This
+  experiment shared the shader validation issue and was left out.
+* A checked segmented-reduction trial formed 16 occupancy masks at once
+  using padded shared storage. This passed the ordered mask and rollback
+  tests. Three independently audited warm primary runs took 1.835 s
+  with the serial control and 1.838 s with the transpose. Both used
+  8,313 dispatches and 276 downloads. Saving 406 kB of scratch did
+  not justify the extra specialization. The serial implementation remains.
+
+A separate change warms private indirect grid storage before graph
+capture. It does not run the recorded body or update caller values.
+The rebuilt bridge completed both warm sequence replays after an
+earlier capture failure. The profile showed zero indirect branches in
+that solve. The dedicated branch test exercised both paths, including
+disabled launches and non-idempotent increments. The graph-staging
+suite reported 19 tests with one skip and no layer diagnostics.
+FloodWarp, its gravity case and RichardsWarp passed with 159, 2,468
+and 561 launches respectively in the experimental bridge build.

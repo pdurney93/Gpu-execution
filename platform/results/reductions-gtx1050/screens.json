@@ -1,0 +1,406 @@
+{
+  "hardware": "GTX 1050 4 GB, i7-8750H, driver 580.196.07",
+  "screen": "Warm numerical trials only. Matching CUDA heads and physical gates cannot certify SPIR-V.",
+  "subgroup": {
+    "platform": "c752f25932668fe2d900243e737f9bb097f44d97",
+    "library": "62db54af13c32b6a23d2746bb9d9cc8f1bb52743",
+    "accepted": false,
+    "reason": "VUID-VkShaderModuleCreateInfo-pCode-08737 on the 942-row validation run. CubeCL emitted a SubgroupId member decoration. Shared typed code affected. Exclude as a portable result.",
+    "sha256_binary": "dda42b2ac1e86324ccdad34ef9507be342e9f61ea1f8bca622926e003894ac2a",
+    "validation": "LunarG Jammy 1.4.313, synchronization checks enabled, observed nine messages",
+    "primary": {
+      "fixture": "2e319d95b2edd28e091a6336d60222a3ef37f696b3cc2c01b596118933b7c535",
+      "native_checkout": "7140477b198ec0d53bb4da2ac7469a431c33e76b",
+      "control_median_s": {
+        "cuda": 0.6909163389937021,
+        "auto": 0.4884601465
+      },
+      "shared": [
+        {
+          "batch": 1,
+          "checks": {
+            "physical_rms": 4.751501369159312e-15,
+            "physical_max": 5.216351439338296e-14,
+            "acceptance_head_residual_rms": 3.7005197736053177e-17,
+            "signed_imbalance": -1.6412124010474653e-12,
+            "gross_throughput": 16.78548603373194,
+            "relative_cell_imbalance": 1.0545838134184677e-10,
+            "boundary_inflow": 8.392743016865149,
+            "boundary_outflow": 8.192743016866789,
+            "independent_accepted": true,
+            "local_balance_valid": true,
+            "max_head_difference": 1.7763568394002505e-15
+          },
+          "dispatches": 6065,
+          "downloads": 93,
+          "accepted_iterations": 71,
+          "launched": 71,
+          "replay_wall_ns": [
+            470068564,
+            517465766,
+            494450238,
+            482386325
+          ]
+        },
+        {
+          "batch": 4,
+          "checks": {
+            "physical_rms": 4.751501369159312e-15,
+            "physical_max": 5.216351439338296e-14,
+            "acceptance_head_residual_rms": 3.7005197736053177e-17,
+            "signed_imbalance": -1.6412124010474653e-12,
+            "gross_throughput": 16.78548603373194,
+            "relative_cell_imbalance": 1.0545838134184677e-10,
+            "boundary_inflow": 8.392743016865149,
+            "boundary_outflow": 8.192743016866789,
+            "independent_accepted": true,
+            "local_balance_valid": true,
+            "max_head_difference": 1.7763568394002505e-15
+          },
+          "dispatches": 6632,
+          "downloads": 41,
+          "accepted_iterations": 71,
+          "launched": 76,
+          "replay_wall_ns": [
+            553628541,
+            522516797,
+            515020268,
+            560077736
+          ]
+        }
+      ]
+    },
+    "restart": {
+      "fixture": "7b34921f08b31eb32e41f0511cae4e6046603d3c0c32568f362c2df643c79e76",
+      "native_checkout": "7140477b198ec0d53bb4da2ac7469a431c33e76b",
+      "control_median_s": {
+        "cuda": 0.33014504599850625,
+        "auto": 0.285427794
+      },
+      "shared": [
+        {
+          "batch": 4,
+          "checks": {
+            "physical_rms": 2.0498502855305065e-14,
+            "physical_max": 4.0594264061333263e-13,
+            "acceptance_head_residual_rms": 5.2788673518840954e-17,
+            "signed_imbalance": -1.6528206693086824e-13,
+            "gross_throughput": 12.489779364607784,
+            "relative_cell_imbalance": 8.24248711524797e-11,
+            "boundary_inflow": 6.24488968230381,
+            "boundary_outflow": 6.044889682303975,
+            "independent_accepted": true,
+            "local_balance_valid": true,
+            "max_head_difference": 1.7763568394002505e-15
+          },
+          "dispatches": 13372,
+          "downloads": 71,
+          "accepted_iterations": 145,
+          "launched": 160,
+          "replay_wall_ns": [
+            282003565,
+            298407904,
+            298017693,
+            274842559
+          ]
+        },
+        {
+          "batch": 1,
+          "checks": {
+            "physical_rms": 2.0498502855305065e-14,
+            "physical_max": 4.0594264061333263e-13,
+            "acceptance_head_residual_rms": 5.2788673518840954e-17,
+            "signed_imbalance": -1.6528206693086824e-13,
+            "gross_throughput": 12.489779364607784,
+            "relative_cell_imbalance": 8.24248711524797e-11,
+            "boundary_inflow": 6.24488968230381,
+            "boundary_outflow": 6.044889682303975,
+            "independent_accepted": true,
+            "local_balance_valid": true,
+            "max_head_difference": 1.7763568394002505e-15
+          },
+          "dispatches": 12144,
+          "downloads": 176,
+          "accepted_iterations": 145,
+          "launched": 145,
+          "replay_wall_ns": [
+            278267729,
+            295021061,
+            300913479,
+            269243484
+          ]
+        }
+      ]
+    }
+  },
+  "restriction": {
+    "control": "raw",
+    "variant": "faster",
+    "variant_binary_sha256": "43b8f9bc8ccbeb79cdc14a4bd8da10febed6aa441b705c37e179d8c13cdb11ec",
+    "patch_sha256": "40e53d673d01f2f1314d6c2110aa31b309e6b63516e2548d2a9c38c31aca8f49",
+    "telemetry": {
+      "first": "2026/12/30 07:50:13.044, NVIDIA GeForce GTX 1050, 580.196.07, 00000000:01:00.0, 79, 1354, 3504, 394, Not Active, Not Active",
+      "last": "2026/12/30 07:50:46.648, NVIDIA GeForce GTX 1050, 580.196.07, 00000000:01:00.0, 89, 1657, 3504, 561, Not Active, Not Active",
+      "samples": 135,
+      "temperatures_C": [
+        79,
+        89
+      ],
+      "slowdown": 0
+    },
+    "description": "Gather plus first red sweep, one column, same validation issue as subgroup. ABBA, final heads compared byte for byte to audited output.",
+    "order": [
+      {
+        "i": 0,
+        "mode": "raw",
+        "input": "f592",
+        "dispatches": 6065,
+        "downloads": 93,
+        "accepted_iterations": 71,
+        "launched": 71,
+        "replay_wall_ns": [
+          500465317,
+          528050642,
+          496789402
+        ]
+      },
+      {
+        "i": 0,
+        "mode": "raw",
+        "input": "fhard",
+        "dispatches": 12144,
+        "downloads": 176,
+        "accepted_iterations": 145,
+        "launched": 145,
+        "replay_wall_ns": [
+          269251533,
+          253315904,
+          291775384
+        ]
+      },
+      {
+        "i": 1,
+        "mode": "faster",
+        "input": "f592",
+        "dispatches": 5639,
+        "downloads": 93,
+        "accepted_iterations": 71,
+        "launched": 71,
+        "replay_wall_ns": [
+          485187281,
+          501985707,
+          494134613
+        ]
+      },
+      {
+        "i": 1,
+        "mode": "faster",
+        "input": "fhard",
+        "dispatches": 11419,
+        "downloads": 176,
+        "accepted_iterations": 145,
+        "launched": 145,
+        "replay_wall_ns": [
+          267540294,
+          287723145,
+          281113201
+        ]
+      },
+      {
+        "i": 2,
+        "mode": "faster",
+        "input": "f592",
+        "dispatches": 5639,
+        "downloads": 93,
+        "accepted_iterations": 71,
+        "launched": 71,
+        "replay_wall_ns": [
+          476498671,
+          472174059,
+          459827543
+        ]
+      },
+      {
+        "i": 2,
+        "mode": "faster",
+        "input": "fhard",
+        "dispatches": 11419,
+        "downloads": 176,
+        "accepted_iterations": 145,
+        "launched": 145,
+        "replay_wall_ns": [
+          268300963,
+          271708097,
+          258120350
+        ]
+      },
+      {
+        "i": 3,
+        "mode": "raw",
+        "input": "f592",
+        "dispatches": 6065,
+        "downloads": 93,
+        "accepted_iterations": 71,
+        "launched": 71,
+        "replay_wall_ns": [
+          480754081,
+          482761436,
+          497544821
+        ]
+      },
+      {
+        "i": 3,
+        "mode": "raw",
+        "input": "fhard",
+        "dispatches": 12144,
+        "downloads": 176,
+        "accepted_iterations": 145,
+        "launched": 145,
+        "replay_wall_ns": [
+          274755072,
+          269142905,
+          271055377
+        ]
+      }
+    ],
+    "accepted": false
+  },
+  "mask_transpose": {
+    "telemetry": {
+      "first": "2026/12/30 07:57:38.529, NVIDIA GeForce GTX 1050, 580.196.07, 00000000:01:00.0, 79, 734, 2504, 394, Not Active, Not Active",
+      "last": "2026/12/30 07:58:28.056, NVIDIA GeForce GTX 1050, 580.196.07, 00000000:01:00.0, 84, 1657, 3504, 404, Not Active, Not Active",
+      "samples": 198,
+      "temperatures_C": [
+        79,
+        87
+      ],
+      "slowdown": 0
+    },
+    "accepted": false,
+    "patch_sha256": "63b0368394d4edf48806c35058b69fc6931c047bcfd1f2fc6731bcc052a382b3",
+    "grid_warmup_commit": "3e560ea30f1a3b932591dbf2ab5b243dafacc797",
+    "description": "Single portable release binary, segmented reducer, serial occupancy masks then shared transpose. Both use the prewarmed private grid patch. Detached build outside the repository target tree.",
+    "trials": [
+      {
+        "mode": "serial",
+        "solver": "bd7704e3b948f895924ec964da691b0f30aac27d",
+        "driver": "c752f25932668fe2d900243e737f9bb097f44d97",
+        "binary": "6291522f4a61ac0a0c189a658807e8510c8a3c4248d0795030ccb344bbdfb9ea",
+        "reference": "b43ac39cb391fd73e95f9568de65a32f1f3d006263d860822bec9d89a0fe404f",
+        "execution": {
+          "GPU_EXECUTION_REDUCER": "segmented",
+          "GPU_EXECUTION_STRUCTURED_SHADER": "large",
+          "GPU_EXECUTION_GROUP_TRANSFERS": "on",
+          "GPU_EXECUTION_COMPILER": "flow"
+        },
+        "samples": [
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.4855766289983876,
+            "peak_bytes": 938335340,
+            "verification_s": 0.00969953098683618,
+            "temperature_c": 81,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.7221032789966557
+          },
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.5722584270115476,
+            "peak_bytes": 947197300,
+            "verification_s": 0.009043075988302007,
+            "temperature_c": 82,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.8659483210067265
+          },
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.557638305996079,
+            "peak_bytes": 947197300,
+            "verification_s": 0.009125912009039894,
+            "temperature_c": 82,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.834762156009674
+          }
+        ]
+      },
+      {
+        "mode": "parallel",
+        "solver": "bd7704e3b948f895924ec964da691b0f30aac27d",
+        "driver": "c752f25932668fe2d900243e737f9bb097f44d97",
+        "binary": "6291522f4a61ac0a0c189a658807e8510c8a3c4248d0795030ccb344bbdfb9ea",
+        "reference": "b43ac39cb391fd73e95f9568de65a32f1f3d006263d860822bec9d89a0fe404f",
+        "execution": {
+          "GPU_EXECUTION_REDUCER": "segmented",
+          "GPU_EXECUTION_STRUCTURED_SHADER": "large",
+          "GPU_EXECUTION_GROUP_TRANSFERS": "on",
+          "GPU_EXECUTION_COMPILER": "flow"
+        },
+        "samples": [
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.823278900992591,
+            "peak_bytes": 937998824,
+            "verification_s": 0.012006620003376156,
+            "temperature_c": 83,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.8401581159851048
+          },
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.872637874999782,
+            "peak_bytes": 946791604,
+            "verification_s": 0.01034540799446404,
+            "temperature_c": 83,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.8382184010115452
+          },
+          {
+            "state_sha256": "028b2d4a8a81b41cfdbe4681a28daec2fe2722eaca60c56b7618cbf96896b8a5",
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 2.596080132003408,
+            "peak_bytes": 946791604,
+            "verification_s": 0.010701444000005722,
+            "temperature_c": 84,
+            "accepted": true,
+            "independent_audit_performed": true,
+            "dispatches": 8313,
+            "d2h_count": 276,
+            "synchronizations": 284,
+            "sequence_replays": 135,
+            "numerical_s": 1.7979419309995137
+          }
+        ]
+      }
+    ]
+  }
+}
