@@ -63,7 +63,7 @@ impl Chunk {
     // Symbolically evaluate only the small integer prelude and epilogue.
     // The existing chunk verifier proves the induction, accumulator, and
     // that the suffix cannot read any loop scratch register.
-    pub(super) fn plain_sum(&self, constants: &[f64]) -> bool {
+    pub(super) fn plain_sum(&self, constants: &[f64], explicit_count: bool) -> bool {
         #[derive(Clone, Copy, PartialEq)]
         enum Expr {
             Zero,
@@ -88,6 +88,7 @@ impl Chunk {
         if i as usize != self.index || copy != b || copy != index || term as usize != self.term {
             return false;
         }
+        let output = if explicit_count { 2 } else { 1 };
         let mut r = [Unknown; 96];
         let mut stored = false;
         for (phase, ops) in std::iter::once(self.prefix.as_slice())
@@ -119,8 +120,8 @@ impl Chunk {
                     {
                         continue
                     }
-                    BOUNDS if phase > 0 && a == 2 && b == 0 && r[d] == Lane => continue,
-                    STORE if phase > 0 && a == 2 && r[b] == Lane && r[d] == Total => {
+                    BOUNDS if phase > 0 && a == output && b == 0 && r[d] == Lane => continue,
+                    STORE if phase > 0 && a == output && r[b] == Lane && r[d] == Total => {
                         stored = true;
                         continue;
                     }
@@ -138,7 +139,8 @@ impl Chunk {
                         Some(256.) => Width,
                         _ => return false,
                     },
-                    LOAD if a == 1 && r[b] == Zero => Count,
+                    LOAD if explicit_count && a == 1 && r[b] == Zero => Count,
+                    SIZE if !explicit_count && a == 0 && b == 0 => Count,
                     TID => Lane,
                     MOV => r[a],
                     I_DIV if r[b] == One && matches!(r[a], Zero | Lane) => r[a],

@@ -337,6 +337,9 @@ impl Dispatch {
     // IndirectPlan uses units of LANES. Convert the verified geometry to
     // the corresponding number of logical lanes, including cooperative maps.
     fn extent(&self) -> usize {
+        if matches!(self.operation, Operation::Sum(_)) {
+            return partial::extent(&self.device.accelerator().unwrap().client, self.n);
+        }
         if let Operation::Direct { plan, .. } = &self.operation {
             if plan.tile.is_some() {
                 return self.n.div_ceil(256) * crate::LANES as usize;
@@ -386,10 +389,9 @@ impl Dispatch {
                 return;
             }
             Operation::Sum(len) => {
-                partial::sum::launch(
+                partial::launch(
                     client,
                     count,
-                    dim,
                     self.input[0].arg(),
                     self.output[0].arg(),
                     *len,

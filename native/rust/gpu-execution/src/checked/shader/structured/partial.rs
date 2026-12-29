@@ -12,22 +12,25 @@ impl Structured {
         bindings: &mut [Binding<'_>],
         constants: &[f64],
     ) -> Result<bool> {
-        let [Binding::Input(src, 1, 1), Binding::Scalar(count), Binding::Update(dst, 1, 1)] =
-            bindings
-        else {
-            return Ok(false);
+        let (src, count, dst) = match bindings {
+            [Binding::Input(src, 1, 1), Binding::Scalar(count), Binding::Update(dst, 1, 1)] => {
+                (*src, Some(*count), dst)
+            }
+            [Binding::Input(src, 1, 1), Binding::Update(dst, 1, 1)] => (*src, None, dst),
+            _ => return Ok(false),
         };
         let Some(chunk) = &self.chunk else {
             return Ok(false);
         };
-        if n > i32::MAX as usize / 256 || !chunk.plain_sum(constants) {
+        if n > i32::MAX as usize / 256 || !chunk.plain_sum(constants, count.is_some()) {
             return Ok(false);
         }
         let (Some(src), Some(dst)) = (src.device_input(), dst.device_output()) else {
             return Ok(false);
         };
-        let len = *count as usize;
-        if *count != len as f64 || len > src.len() || n != len.div_ceil(256) || n > dst.len() {
+        let count = count.unwrap_or(src.len() as f64);
+        let len = count as usize;
+        if count != len as f64 || len > src.len() || n != len.div_ceil(256) || n > dst.len() {
             return Ok(false);
         }
         src.check(device, len, false, "partial sum input")?;
@@ -40,10 +43,9 @@ impl Structured {
         dst.invalidate();
         #[cfg(feature = "vulkan")]
         super::replay::batch::observe_sum(device, n, len, src, dst);
-        sum::launch(
+        launch(
             &gpu.client,
-            crate::accelerator::count(n),
-            CubeDim::new_1d(crate::LANES),
+            crate::accelerator::count(extent(&gpu.client, n)),
             src.arg(),
             dst.arg(),
             len as u32,
@@ -53,8 +55,63 @@ impl Structured {
     }
 }
 
+// A consecutive read for each lane, followed by eight ordered left
+// folds. The XOR permutes low column bits within each row so all eight
+// readers use distinct banks. The input range proof also bounds first
+// and the padded end of the two-dimensional workgroup grid.
+fn cooperative(client: &Client, n: usize) -> bool {
+    let hw = &client.properties().hardware;
+    n >= 8
+        && hw.max_shared_memory_size >= 16384
+        && hw.max_units_per_cube >= 256
+        && hw.max_cube_dim.0 >= 256
+}
+
+// Indirect counts are expressed in logical groups of LANES. The
+// ordinary launch and recorded graph must choose identical geometry.
+pub(super) fn extent(client: &Client, n: usize) -> usize {
+    if cooperative(client, n) {
+        n.div_ceil(8) * crate::LANES as usize
+    } else {
+        n
+    }
+}
+
+pub(super) fn launch(client: &Client, count: CubeCount, src: BufferArg, dst: BufferArg, len: u32) {
+    if cooperative(client, len.div_ceil(256) as usize) {
+        rows::launch(client, count, CubeDim::new_1d(256), src, dst, len);
+    } else {
+        sum::launch(client, count, CubeDim::new_1d(crate::LANES), src, dst, len);
+    }
+}
+
 #[cube(launch)]
-pub(super) fn sum(src: &[f64], dst: &mut [f64], count: u32) {
+fn rows(src: &[f64], dst: &mut [f64], count: u32) {
+    let lane = UNIT_POS as usize;
+    let start = CUBE_POS * 2048usize;
+    let mut terms: Shared<[f64]> = Shared::new_slice(2048usize);
+    #[unroll]
+    for row in 0usize..8usize {
+        let offset = row * 256usize;
+        let index = start + offset + lane;
+        if index < count as usize {
+            terms[offset + (lane ^ row)] = src[index];
+        }
+    }
+    sync_cube();
+    let first = start + lane * 256usize;
+    if lane < 8usize && first < count as usize {
+        let size = (count as usize - first).min(256usize);
+        let mut total = 0.0f64;
+        for j in 0..size {
+            total += terms[lane * 256usize + (lane ^ j)];
+        }
+        dst[first / 256usize] = total;
+    }
+}
+
+#[cube(launch)]
+fn sum(src: &[f64], dst: &mut [f64], count: u32) {
     let lane = ABSOLUTE_POS;
     let first = lane * 256usize;
     if first < count as usize {
@@ -107,12 +164,37 @@ mod tests {
         let proven = |ops: &[Inst], width: f64| {
             Structured::new(ops.as_flattened(), 11)
                 .and_then(|s| s.chunk)
-                .is_some_and(|c| c.plain_sum(&[width, 0., 1.]))
+                .is_some_and(|c| c.plain_sum(&[width, 0., 1.], true))
         };
         assert!(proven(&ops, 256.));
         assert!(!proven(&ops, 128.));
         ops[22][3] = 4;
         assert!(!proven(&ops, 256.));
+    }
+
+    fn array_count_code() -> Vec<Inst> {
+        let mut ops = code();
+        ops[4] = [SIZE, 6, 0, 0];
+        ops[22][2] = 1;
+        ops
+    }
+
+    #[test]
+    fn shape_bound_must_read_input_and_write_distinct_output() {
+        let mut ops = array_count_code();
+        let values = [256., 0., 1.];
+        let chunk = Structured::compile(ops.as_flattened(), 11, &values)
+            .unwrap()
+            .chunk
+            .unwrap();
+        assert!(chunk.plain_sum(&values, false));
+        assert!(!chunk.plain_sum(&values, true));
+        ops[4][2] = 1;
+        let bad = Structured::compile(ops.as_flattened(), 11, &values)
+            .unwrap()
+            .chunk
+            .unwrap();
+        assert!(!bad.plain_sum(&values, false));
     }
 
     #[test]
@@ -134,10 +216,50 @@ mod tests {
         );
         let values = [256., 0., 1.];
         let plan = Structured::compile(ops.as_flattened(), 11, &values).unwrap();
-        assert!(plan.chunk.unwrap().plain_sum(&values));
+        assert!(plan.chunk.unwrap().plain_sum(&values, true));
         ops[22][2] = 0;
         let changed = Structured::compile(ops.as_flattened(), 11, &values).unwrap();
-        assert!(!changed.chunk.unwrap().plain_sum(&values));
+        assert!(!changed.chunk.unwrap().plain_sum(&values, true));
+    }
+
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn coalesced_chunks_keep_order_and_mask_both_tails() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").expect("device").parse()?)?;
+        let kernel = Program::owned(
+            11,
+            array_count_code().as_flattened().to_vec(),
+            vec![256., 0., 1.],
+        );
+        for len in [1793, 2048, 2049, 3889, 65539] {
+            let values: Vec<_> = [1.0e18, 1., -1.0e18, 3., -0.34, 0.7, 0.41]
+                .into_iter()
+                .cycle()
+                .take(len)
+                .collect();
+            let mut expected = vec![0.0; len.div_ceil(256) + 1];
+            let n = expected.len() - 1;
+            expected[n] = 77.;
+            for (index, value) in values.iter().enumerate() {
+                expected[index / 256] += value;
+            }
+            let input = device.upload(&values)?;
+            let mut output = device.upload(&vec![77.; n + 1])?;
+            let before = device.stats();
+            kernel.execute(
+                &device,
+                n,
+                &mut [
+                    Binding::Input(&input, 1, 1),
+                    Binding::Update(&mut output, 1, 1),
+                ],
+            )?;
+            let after = device.stats();
+            assert_eq!(after.dispatches, before.dispatches + 1);
+            assert_eq!(after.synchronizations, before.synchronizations);
+            assert_eq!(output.read()?, expected);
+        }
+        Ok(())
     }
 
     #[test]
