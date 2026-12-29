@@ -163,8 +163,10 @@ impl Structured {
         let mut scatter = None;
         let mut packet = None;
         let mut other_destinations = Vec::new();
+        let mut products = false;
         let mut guarded = false;
         for (pc, &[op, d, ..]) in ops[..finish].iter().enumerate() {
+            products |= op == MUL;
             match op {
                 TID
                 | LITERAL
@@ -458,6 +460,16 @@ impl Structured {
                 });
             }
         }
+        // When forcing the expanded compiler, ordinary programs that
+        // would otherwise use the evaluator must also keep its MUL
+        // rounding boundary. The short-tile and scatter paths select
+        // their arithmetic separately at launch.
+        let strict_map = products
+            && scatter.is_none()
+            && tile.is_none()
+            && counter.is_none()
+            && packet.is_none()
+            && std::env::var("GPU_EXECUTION_STRUCTURED_SHADER").as_deref() == Ok("large");
         Ok(Self {
             // A write-only slot with an unavoidable store can skip its
             // snapshot if every access also passes the lane check at runtime.
@@ -485,7 +497,8 @@ impl Structured {
                 && tile.is_none()
                 && std::env::var("GPU_EXECUTION_CONTRACT").as_deref() == Ok("affine")
                 && replay::typed::eligible(&sections),
-            typed: slots <= 32
+            typed: !strict_map
+                && slots <= 32
                 && !guarded
                 && packet.is_none()
                 && scatter.is_none()
@@ -496,7 +509,7 @@ impl Structured {
             guarded,
             // These streams previously ran in the evaluator, which rounds
             // each multiplication independently of subsequent additions.
-            separate_products: !other_destinations.is_empty(),
+            separate_products: strict_map || !other_destinations.is_empty(),
             short_tiles: false,
             large,
             fuel: if packet.is_some() || scatter.is_some() {
@@ -1480,10 +1493,15 @@ mod tests {
                         [END, 0, 0, 0],
                     ]);
                     let constants = [0., replacement as f64];
-                    let mut program = Program::new(3, code.as_flattened(), &constants);
-                    if structured {
-                        program = program.with_structured_shader_budget(ShaderBudget::Large);
-                    }
+                    // Keep the interpreter control independent of the
+                    // process-wide compiler setting being tested.
+                    let budget = if structured {
+                        ShaderBudget::Large
+                    } else {
+                        ShaderBudget::Disabled
+                    };
+                    let program = Program::new(3, code.as_flattened(), &constants)
+                        .with_structured_shader_budget(budget);
                     for n in [1usize, 33, 513] {
                         let mut state = device.upload(&[initial])?;
                         let mut result = device.upload(&vec![77i32; n])?;

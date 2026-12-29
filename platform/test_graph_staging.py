@@ -16,6 +16,14 @@ def add_lane(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
 
 
 @wp.kernel
+def rounded_subtraction(a: wp.array(dtype=wp.float64), b: wp.array(dtype=wp.float64),
+                        out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    value = a[i] * b[i]
+    out[i] = value - wp.float64(1.0)
+
+
+@wp.kernel
 def double_values(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
     i = wp.tid()
     out[i] = wp.float64(2.) * a[i]
@@ -83,6 +91,22 @@ def invalid_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float
 class Staging(unittest.TestCase):
     def setUp(self):
         self.device = os.environ["GPU_EXECUTION_DEVICE"]
+
+    @patch.dict(os.environ, GPU_EXECUTION_STRUCTURED_SHADER="large")
+    def test_expanded_product_rounding(self):
+        # (1+2^-29)*(1-2^-29) rounds to one in FP64. Contracting
+        # the subtraction into the product leaves a nonzero residual.
+        n = 513
+        a = wp.array(np.full(n, 1.0 + 2.0**-29), device=self.device)
+        b = wp.array(np.full(n, 1.0 - 2.0**-29), device=self.device)
+        z = wp.zeros_like(a)
+        with wp.ScopedCapture(device=self.device) as capture:
+            wp.launch(rounded_subtraction, n, inputs=[a, b, z], device=self.device)
+            wp.launch(add_lane, n, inputs=[z, a], device=self.device)
+        for _ in range(3):
+            z.fill_(5.)
+            wp.capture_launch(capture.graph)
+            np.testing.assert_array_equal(z.numpy(), np.zeros(n))
 
     def test_stream_capture(self):
         stream = wp.get_stream(self.device)

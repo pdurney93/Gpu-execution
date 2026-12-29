@@ -403,7 +403,7 @@ impl Key {
         }
         params.extend_from_slice(constants);
         let packet;
-        let plan = if plan.tile.is_some() || plan.scatter.is_some() {
+        let plan = if plan.tile.is_some() || plan.scatter.is_some() || plan.separate_products {
             // Graph capture retains this exact parameter image. Keep the
             // packet extent after the addressable literals on every replay.
             params.push(-0.0);
@@ -412,7 +412,7 @@ impl Key {
             packet = if let Some(slot) = plan.tile {
                 plan.tile_launch(self.n, capacity, self.shapes[slot][0] as usize)
             } else {
-                plan.packet_launch(self.n > capacity)
+                plan.packet_launch(plan.separate_products || self.n > capacity)
             };
             &packet
         } else {
@@ -895,13 +895,13 @@ fn execute(
     #[comptime] plan: Structured,
 ) {
     let mut r = Array::<f64>::new(comptime!(
-        plan.slots + 2 + usize::from(plan.tile.is_some() || plan.scatter.is_some())
+        plan.slots + 2 + usize::from(plan.separate_products)
     ));
     #[unroll]
     for i in 0..comptime!(plan.slots + 2) {
         r[i] = 0.0f64;
     }
-    if comptime!(plan.tile.is_some() || plan.scatter.is_some()) {
+    if comptime!(plan.separate_products) {
         r[comptime!(plan.slots + 2)] = params[params.len() - 2usize];
     }
     if ABSOLUTE_POS < count as usize {
