@@ -1,0 +1,333 @@
+{
+  "h26trace": [
+    {
+      "range": "first",
+      "elapsed_ns": 33407930829,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 143,
+          "host_union_ns": 3719319
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 512,
+          "host_union_ns": 99201929
+        },
+        "vkBeginCommandBuffer": {
+          "count": 412,
+          "host_union_ns": 1372103
+        },
+        "vkCreateComputePipelines": {
+          "count": 53,
+          "host_union_ns": 16766142101
+        },
+        "vkCreateShaderModule": {
+          "count": 53,
+          "host_union_ns": 5289177
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 57,
+          "host_union_ns": 113348
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 70580462,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 2403388
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 199,
+          "host_union_ns": 33876420
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 632145
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 106491
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 72915370,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1511251
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 460,
+          "host_union_ns": 36569461
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 630319
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 110012
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 70599213,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 3510502
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 691,
+          "host_union_ns": 31884813
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 673362
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 137054
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 61993251,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1079916
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 262,
+          "host_union_ns": 34679895
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 502072
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 76379
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 66209508,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1054419
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 592,
+          "host_union_ns": 38492945
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 441702
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 82930
+        }
+      },
+      "unavailable": "incomplete submit range"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 59893765,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1057488
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 169,
+          "host_union_ns": 34058173
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 446297
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 73925
+        }
+      },
+      "unavailable": "incomplete submit range"
+    }
+  ]
+}

@@ -27,7 +27,8 @@ def summarise(sample):
             totals["skipped"] += counts["path_skipped"]
             totals["sequence"] += counts["path_sequence"]
             totals["direct"] += (counts["path_sequence"] + counts["replay_hits"]
-                                 + counts["direct_ordered_partial"] + counts["direct_certified"])
+                                 + counts["direct_ordered_partial"] + counts["direct_certified"]
+                                 + counts["direct_static_map"])
             totals["predicated_slots"] += counts["sequence_gated"]
         for key in ("dispatches", "synchronizations", "d2h_count", "d2d_count", "host_ns",
                     "staging_dispatches", "publication_dispatches", "validation_init_dispatches",
@@ -77,7 +78,7 @@ def main():
         print(key, dict(result[key]))
     print("calls dispatches ratio  D2H   host_ms  kernel and barriers to compilation or replay")
     for row in result["kernels"]:
-        reasons = [k for k, value in row.items() if value and k.startswith(("compiler_", "replay_"))]
+        reasons = [k for k, value in row.items() if value and k.startswith(("compiler_", "replay_", "contract_"))]
         print(f"{row['calls']:5} {row['dispatches']:10} {row['per_launch']:5.1f} "
               f"{row.get('d2h_count', 0):4} {row.get('host_ns', 0)/1.e6:9.3f} "
               f"{row['kernel']} {' '.join(reasons)}")

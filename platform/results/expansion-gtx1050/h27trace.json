@@ -1,0 +1,389 @@
+{
+  "h27trace": [
+    {
+      "range": "first",
+      "elapsed_ns": 13932311519,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 143,
+          "host_union_ns": 1704723
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 677,
+          "host_union_ns": 36128320
+        },
+        "vkBeginCommandBuffer": {
+          "count": 412,
+          "host_union_ns": 877757
+        },
+        "vkCreateComputePipelines": {
+          "count": 53,
+          "host_union_ns": 88247876
+        },
+        "vkCreateShaderModule": {
+          "count": 53,
+          "host_union_ns": 4433674
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 57,
+          "host_union_ns": 61758
+        }
+      },
+      "gpu_union_ns": 34509027,
+      "wait_overlap_ns": 29819735,
+      "tail_ns": 189026,
+      "gaps": {
+        "count": 463,
+        "total_ns": 13897613466,
+        "before_submit_ns": 13890887050,
+        "after_submit_ns": 5295243
+      },
+      "over_1ms": {
+        "count": 25,
+        "total_ns": 13875479089,
+        "before_submit_ns": 13871574684,
+        "after_submit_ns": 3118799
+      }
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 65179193,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1701337
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 228,
+          "host_union_ns": 36926656
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 520783
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 75582
+        }
+      },
+      "gpu_union_ns": 36653925,
+      "wait_overlap_ns": 32793644,
+      "tail_ns": 214837,
+      "gaps": {
+        "count": 337,
+        "total_ns": 28310431,
+        "before_submit_ns": 24093493,
+        "after_submit_ns": 3263768
+      },
+      "over_1ms": {
+        "count": 8,
+        "total_ns": 9854344,
+        "before_submit_ns": 8536200,
+        "after_submit_ns": 1190049
+      }
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 71193854,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1653802
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 409,
+          "host_union_ns": 32439683
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 632362
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 112951
+        }
+      },
+      "gpu_union_ns": 33967585,
+      "wait_overlap_ns": 28081371,
+      "tail_ns": 330038,
+      "gaps": {
+        "count": 338,
+        "total_ns": 36896231,
+        "before_submit_ns": 34048052,
+        "after_submit_ns": 1669687
+      },
+      "over_1ms": {
+        "count": 9,
+        "total_ns": 14358892,
+        "before_submit_ns": 13252527,
+        "after_submit_ns": 775700
+      }
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 74476737,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 3205603
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 266,
+          "host_union_ns": 34832654
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 667744
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 107834
+        }
+      },
+      "gpu_union_ns": 35360041,
+      "wait_overlap_ns": 29485577,
+      "tail_ns": 288516,
+      "gaps": {
+        "count": 342,
+        "total_ns": 38828180,
+        "before_submit_ns": 32695764,
+        "after_submit_ns": 3454865
+      },
+      "over_1ms": {
+        "count": 12,
+        "total_ns": 19020078,
+        "before_submit_ns": 14325621,
+        "after_submit_ns": 2736885
+      }
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 70074292,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1445573
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 277,
+          "host_union_ns": 30689567
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 665208
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 111231
+        }
+      },
+      "unavailable": "incomplete Vulkan workload correlations"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 69075548,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1408433
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 407,
+          "host_union_ns": 30730045
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 630975
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 113940
+        }
+      },
+      "unavailable": "incomplete submit range"
+    },
+    {
+      "range": "measure",
+      "elapsed_ns": 63959137,
+      "api": {
+        "vkQueueSubmit": {
+          "count": 115,
+          "host_union_ns": 1325586
+        },
+        "vkQueueSubmit2": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkWaitSemaphores": {
+          "count": 525,
+          "host_union_ns": 27534251
+        },
+        "vkBeginCommandBuffer": {
+          "count": 288,
+          "host_union_ns": 586344
+        },
+        "vkCreateComputePipelines": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCreateShaderModule": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatch": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdDispatchIndirect": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdCopyBuffer": {
+          "count": 0,
+          "host_union_ns": 0
+        },
+        "vkCmdPipelineBarrier": {
+          "count": 56,
+          "host_union_ns": 109415
+        }
+      },
+      "unavailable": "incomplete submit range"
+    }
+  ]
+}

@@ -4,6 +4,7 @@
 //! every scalar, the launch extent and all array shapes. No allocation
 //! or kernel argument is retained between calls.
 use super::*;
+mod affine;
 #[cfg(feature = "vulkan")]
 pub mod batch;
 mod signal;
@@ -38,7 +39,7 @@ impl Version {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(in crate::checked) struct Key {
     n: usize,
     shapes: Vec<[u32; 4]>,
@@ -81,10 +82,10 @@ impl Replay {
         {
             return Self::rejected("replay_packet_schedule");
         }
-        if plan.slots > 32 {
+        if plan.slots > 32 && !plan.affine {
             return Self::rejected("replay_register_limit");
         }
-        if plan.finish > 320 {
+        if plan.finish > 320 && !plan.affine {
             return Self::rejected("replay_instruction_limit");
         }
         if bindings.len() > 24 {
@@ -235,6 +236,32 @@ impl Replay {
         Ok(launched)
     }
 
+    // A proof over the complete control flow and immutable layout can
+    // avoid even the initial trial. A failure only declines this route.
+    pub(in crate::checked) fn static_map(
+        &self,
+        key: &Key,
+        device: &Device,
+        bindings: &mut [Binding<'_>],
+        plan: &Structured,
+        program: &Program<'_>,
+    ) -> Result<bool> {
+        if !plan.affine {
+            return Ok(false);
+        }
+        if let Err(reason) = affine::prove(key, &plan.body.sections, plan.slots, &program.constants)
+        {
+            crate::checked::expansion::note(reason);
+            return Ok(false);
+        }
+        if !key.launch(device, bindings, plan, &program.constants, &program.code)? {
+            return Ok(false);
+        }
+        crate::checked::expansion::note("direct_static_map");
+        self.remember(key.clone(), device);
+        Ok(true)
+    }
+
     // Called after all workers have passed the staged dispatch. Always
     // publish with the same shader, even on a cache miss. Different shader
     // variants can contract different FP64 multiply-add expressions.
@@ -246,6 +273,11 @@ impl Replay {
         plan: &Structured,
         program: &Program<'_>,
     ) -> Result<bool> {
+        // The original dynamic proof uses 32-bit register masks. Larger
+        // programs must have the complete static proof or stay checked.
+        if plan.slots > 32 || plan.finish > 320 {
+            return Ok(false);
+        }
         let ops = program.code.as_chunks::<WORDS>().0;
         let flags = key.ports.iter().any(|p| matches!(p, Port::Flag(_)));
         let safe = if plan.packet.is_some() {
@@ -271,15 +303,19 @@ impl Replay {
                 .fetch_add(1, Relaxed);
             return Ok(false);
         }
+        crate::checked::expansion::note("direct_certified");
+        self.remember(key, device);
+        Ok(true)
+    }
+
+    fn remember(&self, key: Key, device: &Device) {
         if let Ok(mut cache) = self.0.lock() {
-            crate::checked::expansion::note("direct_certified");
             if cache.len() == 64 {
                 cache.remove(0);
                 device.0.metrics.replay_evictions.fetch_add(1, Relaxed);
             }
             cache.push(key);
         }
-        Ok(true)
     }
 }
 

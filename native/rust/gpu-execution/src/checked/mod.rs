@@ -336,6 +336,12 @@ fn dispatch_bounded(
                     if verified
                         .replay
                         .cached(key, device, bindings, plan, program)?
+                        || (aliases.is_empty()
+                            && !verified.wide
+                            && window <= 0x00ff_ffff
+                            && verified
+                                .replay
+                                .static_map(key, device, bindings, plan, program)?)
                     {
                         COMPILED.set(Some(CompiledPath::DeviceStructured));
                         return Ok(());

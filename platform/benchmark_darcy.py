@@ -100,7 +100,7 @@ def worker(args, root):
          pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not native else None,
          typed_reads=os.environ.get("GPU_EXECUTION_TYPED_READS") if not native else None,
          execution={key: value for key, value in os.environ.items() if key in (
-             "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_TYPED_REPLAY",
+             "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_TYPED_REPLAY", "GPU_EXECUTION_CONTRACT",
              "GPU_EXECUTION_REDUCER", "GPU_EXECUTION_STRUCTURED_SHADER")} if not native else None,
          packed_sha256=sha256((package / "solvers/npf662_packed.py").read_bytes()).hexdigest(),
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
@@ -233,6 +233,7 @@ def compare(args):
                 elif mode == "vulkan-base-on":
                     env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
                     env["GPU_EXECUTION_TYPED_REPLAY"] = "off"
+                    env["GPU_EXECUTION_CONTRACT"] = "reference"
             proc = subprocess.Popen([str(python), "-Bu", __file__, *sys.argv[1:], "--worker", mode],
                                     text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
             procs[mode] = proc

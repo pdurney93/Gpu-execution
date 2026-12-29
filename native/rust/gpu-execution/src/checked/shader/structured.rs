@@ -53,6 +53,7 @@ pub(in crate::checked) struct Structured {
     slots: usize,
     guarded: bool,
     typed: bool,
+    affine: bool,
     large: bool,
     fuel: u32,
     body: Body,
@@ -415,6 +416,15 @@ impl Structured {
                 })
                 .collect(),
             slots: slots as usize,
+            affine: slots <= 96
+                && finish <= 1536
+                && !guarded
+                && packet.is_none()
+                && scatter.is_none()
+                && counter.is_none()
+                && tile.is_none()
+                && std::env::var("GPU_EXECUTION_CONTRACT").as_deref() == Ok("affine")
+                && replay::typed::eligible(&sections),
             typed: slots <= 32
                 && !guarded
                 && packet.is_none()
