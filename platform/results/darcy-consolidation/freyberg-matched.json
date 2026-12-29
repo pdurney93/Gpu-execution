@@ -1,0 +1,94 @@
+{
+  "cuda": {
+    "numerical_setup_seconds": 0.5805936889664736,
+    "solve_seconds": 1.0358503600291442,
+    "solution_retrieval_seconds": 0.00393041898496449,
+    "independent_acceptance_seconds": 0.39961405299254693,
+    "production_acceptance_seconds": 0.06643349101068452,
+    "outer_iterations": 167,
+    "krylov_iterations": 1529,
+    "sparse_recovery_solves": 0,
+    "stalled_linear_solves": 0,
+    "saturated_preconditioner_retries": 0,
+    "diagonal_preconditioner_retries": 0,
+    "setup_id": "835465393d8e4a27a544785cc4535d49",
+    "shape": [
+      3,
+      40,
+      20
+    ],
+    "device": "cuda:0",
+    "backend": "warp",
+    "precision_profile": "float64",
+    "model_construction_seconds": 1.7997130590956658,
+    "import_seconds": 1.6971442640933674,
+    "head_output_seconds": 0.0021316129714250565,
+    "accepted_steps": 25,
+    "run_seconds": 4.353783434984507,
+    "resident_history": {
+      "device_storage_steps": 24,
+      "accepted_device_heads": 25,
+      "written_device_heads": 25,
+      "output_history_downloads": 7,
+      "output_history_wait_seconds": 0.00011311698472127318,
+      "allocated_head_bytes": 172800,
+      "device_stream_report_steps": 25,
+      "output_stream_downloads": 70
+    },
+    "head_output_interval": 1,
+    "max_relative_imbalance": 9.956494710215777e-12,
+    "max_head_rms": 1.7994727492408326e-13,
+    "max_plan_bytes": null,
+    "thresholds": {
+      "physical_rms_m3_day": 1e-12,
+      "relative_cell_imbalance": 1e-11,
+      "head_equivalent_rms_m": 1e-06,
+      "prescribed_head_error_m": 1e-10
+    }
+  },
+  "vulkan": {
+    "numerical_setup_seconds": 0.24519753275183806,
+    "solve_seconds": 0.71184792,
+    "solution_retrieval_seconds": 0.007076935056829825,
+    "independent_acceptance_seconds": 0.3519947750319261,
+    "production_acceptance_seconds": 0,
+    "outer_iterations": 171,
+    "krylov_iterations": 1563,
+    "sparse_recovery_solves": 0,
+    "stalled_linear_solves": 0,
+    "saturated_preconditioner_retries": 0,
+    "diagonal_preconditioner_retries": 0,
+    "setup_id": "835465393d8e4a27a544785cc4535d49",
+    "shape": [
+      3,
+      40,
+      20
+    ],
+    "device": "vulkan:0",
+    "backend": "direct_vulkan",
+    "precision_profile": "float64",
+    "model_construction_seconds": 1.4222453900729306,
+    "import_seconds": 0.9752303370623849,
+    "head_output_seconds": 0.002555298968218267,
+    "accepted_steps": 25,
+    "run_seconds": 3.016653207014315,
+    "resident_history": {
+      "schedules": 1,
+      "maximum_steps": 25
+    },
+    "head_output_interval": 1,
+    "max_relative_imbalance": 9.591154992430396e-12,
+    "max_head_rms": 1.8590431916112913e-13,
+    "max_plan_bytes": 11369424,
+    "thresholds": {
+      "physical_rms_m3_day": 1e-12,
+      "relative_cell_imbalance": 1e-11,
+      "head_equivalent_rms_m": 1e-06,
+      "prescribed_head_error_m": 1e-10
+    }
+  },
+  "max_head_difference_m": 1.404032445861958e-11,
+  "rms_active_m": 1.2467551379508595e-12,
+  "max_package_difference": 2.8464228307711892e-08,
+  "solve_ratio_cuda_over_vulkan": 1.455156826234941
+}

@@ -155,3 +155,34 @@ checked relative imbalance was 1.986e-6 and head-equivalent RMS was
 indices. Maximum head difference from Rust CPU was 0.005376 m and RMS
 over the full grid history was 2.8815e-6 m. This is a cross-backend
 comparison. An independent MF6 comparison would need the original inputs.
+
+## Matched Warp CUDA application comparisons
+
+Run the two backends sequentially. Use the direct release worker on a
+GTX 1050 with the same prepared input for both. Call run_mf6_model with
+acceptance_mode="independent", detailed_diagnostics=True, checkpoint_interval=4,
+and output every step. Summarise with
+`python platform/compare_darcy_history.py CUDA_OUTPUT VULKAN_OUTPUT`.
+It refuses different setup IDs, grids, tolerances and incomplete histories.
+Numerical time is solve_seconds. The setup and field retrieval columns
+include host work. Input uploads and in-loop synchronization remain in
+their respective timers. No separate PCIe-only duration was measured.
+
+[Freyberg, 25 steps with 40 reaches](freyberg-matched.json) used
+DarcyWarp 416d946 and GPU Execution 8a87724. Both used FP64 and a
+1e-11 relative limit. Select solver_options with npf_layout="packed"
+and npf_final_relative_tolerance=1e-11 on CUDA. Vulkan uses defaults.
+These are fresh application invocations with precompiled kernels.
+The 200 ms board memory samples include the desktop.
+
+| Backend | Preparation s | Setup s | Solve s | Retrieval s | Audit s | Run s | Board peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA packed | 1.800 | 0.581 | 1.036 | 0.004 | 0.400 | 4.354 | 583 |
+| Direct Vulkan | 1.422 | 0.245 | 0.712 | 0.007 | 0.352 | 3.017 | 481 |
+
+CUDA used 167 Newton and 1,529 Krylov iterations, Vulkan 171 and
+1,563. No sparse corrections or stalled solves. The maximum head
+difference was 1.41e-11 m across the complete histories. The default
+CUDA mixed hierarchy with the matched tolerance took 2.040 s solving,
+172 Newton and 592 Krylov iterations. Earlier runs with a 1e-7 gate
+use a different definition. The warm static controls above are unchanged.
