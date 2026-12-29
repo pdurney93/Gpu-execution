@@ -21,6 +21,32 @@ from benchmark_device import NativeGraphs, adapter_key, changes, check_pointwise
 from model_workflows import check_darcy, darcy_case, darcy_options
 
 
+def tracked_revision(root, path):
+    """An exported model inside an unrelated checkout has no solver revision."""
+    if not shutil.which("git"):
+        return None
+    tracked = subprocess.run(["git", "-C", str(root), "ls-files", "--error-unmatch", path],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if tracked.returncode:
+        return None
+    return subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+
+
+def check_device(info, levels, graph):
+    """Verify the device-only branch separately from the default independent audit."""
+    history = info["linear_history"]
+    if not (info["converged"] and info["physical_acceptance"]["production_accepted"]
+            and info["acceptance_mode"] == "device" and not info["independent_audit_performed"]
+            and info["independent_acceptance_seconds"] == 0
+            and info["krylov_method"] == "FGMRES" and info["npf_layout"] == "packed"
+            and history and all(row["true_residual"] <= row["target"] for row in history)):
+        raise ValueError("device acceptance, timing scope or true residual failed")
+    controls = info["multigrid"]["controls"]
+    if (controls["levels"] != levels or controls["use_cuda_graph"] != graph
+            or info["fgmres_graph_solves"] != (len(history) if graph else 0)):
+        raise ValueError("unexpected hierarchy or graph fallback")
+
+
 def readback_summary(history):
     fields = ("iterations", "restarts", "true_residual", "target", "device_restart",
               "restart_graph_error", "scalar_readbacks", "stopping", "initial_residual")
@@ -77,6 +103,8 @@ def worker(args, root):
     start = perf_counter()
     from working_tests.validate_npf662_confined import make_gpu_model
     options = darcy_options(args.levels, graph)
+    if args.device_acceptance:
+        options["acceptance_mode"] = "device"
     tiled = mode.startswith("cuda-tiled-")
     if tiled:
         from DARCY_WARP_PACKAGE.solvers.npf662_newton import NPF662NewtonControls
@@ -94,7 +122,7 @@ def worker(args, root):
             return cuda_graphs.counters()
         return dict(**wp.device_stats(device), **wp.graph_stats())
 
-    emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
+    emit("ready", adapter=adapter, runtime_sha256=sha256(Path(wp.__file__).read_bytes()).hexdigest(), runtime_init_s=runtime_s, model_import_s=import_s,
          translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
          sweeps=os.environ.get("GPU_EXECUTION_SWEEPS") if not native else None,
          pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not native else None,
@@ -108,6 +136,7 @@ def worker(args, root):
          device=device, graph_supported=bool(wp.is_conditional_graph_supported()))
     ranges = SolveRanges(args.nvtx and not native)
     persistent = None
+    reused = 0
     with ExitStack() as stack:
         for line in sys.stdin:
             kind = line.strip()
@@ -128,6 +157,7 @@ def worker(args, root):
                         persistent = model
                 else:
                     model = persistent
+                    reused += 1
                     model.update_initial_head(initial.copy())
                 wp.synchronize_device(device)
                 setup = perf_counter() - start
@@ -149,14 +179,22 @@ def worker(args, root):
             wall = perf_counter() - start
             final = stats()
             verification = perf_counter()
-            check_darcy(info, args.levels, graph)
+            if args.device_acceptance:
+                check_device(info, args.levels, graph)
+            else:
+                check_darcy(info, args.levels, graph)
+            if info.get("sparse_recovery_solves", 0):
+                raise ValueError("unexpected sparse recovery")
             if bool(info["tiled_reductions"]) != tiled:
                 raise ValueError("unexpected metric reduction path")
             counters = changes(pre, post)
             if graph and counters["replays"] < info["fgmres_graph_solves"]:
                 raise ValueError("restart graph was requested but not replayed")
-            if graph and bool(counters["captures"]) != created:
-                raise ValueError("unexpected graph capture or failure to reuse the original graph")
+            # Some versions lazily capture another graph on the first reuse.
+            if graph and (info["multigrid"]["graph_capture_failed"]
+                          or (created and not counters["captures"])
+                          or (not created and reused > 1 and counters["captures"])):
+                raise ValueError("graph capture failed or persistent recapture continued after warm-up")
             if not graph and (counters["captures"] or counters["replays"]):
                 raise ValueError("unexpected graph work in the disabled control")
             if not native and counters["dispatches"] <= 0:
@@ -171,7 +209,10 @@ def worker(args, root):
                 "independent_acceptance_seconds", "solution_retrieval_seconds",
                 "krylov_synchronization_seconds")}
             peak = wp.get_mempool_used_mem_high(device) if native else final["peak_bytes"]
+            audit = info["physical_acceptance"] if args.device_acceptance else info["independent_acceptance"]
             emit("solve", kind=kind, created=created, profile=profile, setup_s=setup, solve_s=solve, wall_s=wall,
+                 construction_s=setup if created else 0., restore_s=0. if created else setup,
+                 recaptured=bool(not created and counters["captures"]),
                  main_thread_s=thread, model_times=timing, peak_bytes=peak,
                  verification_s=perf_counter() - verification,
                  retained_bytes=final.get("allocated_bytes"), solve_counters=counters,
@@ -182,7 +223,10 @@ def worker(args, root):
                             "graph_capture_failed", "applications", "cycles", "allocated_device_bytes")},
                  tiled=bool(info["tiled_reductions"]), workspace_reused=info["workspace_reused"], preconditioner=info["preconditioner"],
                  graphs=info["fgmres_graph_solves"], readbacks=info["krylov_scalar_readbacks"],
-                 accepted=bool(info["independent_acceptance"]["independent_accepted"]),
+                 accepted=bool(audit["production_accepted" if args.device_acceptance else "independent_accepted"]),
+                 acceptance_mode=options["acceptance_mode"], independent_audit_performed=not args.device_acceptance,
+                 residuals={k: audit.get(k) for k in ("physical_rms", "physical_max", "relative_cell_imbalance",
+                                                      "signed_imbalance", "head_residual_rms")},
                  state_sha256=sha256(values.tobytes()).hexdigest(),
                  max_error=float(np.max(np.abs(values - reference))))
 
@@ -199,7 +243,10 @@ def compare(args):
         file = source / f"npf662_{name}.py"
         digests[file.name] = sha256(file.read_bytes()).hexdigest()
     report = dict(shape=[3, *args.grid], levels=args.levels, restart=args.restart,
-                  source_sha256=digests, heads_sha256=sha256(args.heads.read_bytes()).hexdigest(),
+                  solver_revision=tracked_revision(args.repo, "DARCY_WARP_PACKAGE/solvers/npf662_fgmres.py"),
+                  platform_revision=tracked_revision(Path(__file__).resolve().parent, Path(__file__).name),
+                  driver_sha256=sha256(Path(__file__).read_bytes()).hexdigest(),
+                  seed=561, final_relative_tolerance=1.e-11, source_sha256=digests, heads_sha256=sha256(args.heads.read_bytes()).hexdigest(),
                   workers=metadata, samples=samples)
     try:
         for mode in modes:
@@ -273,10 +320,13 @@ def compare(args):
         summary = {}
         for kind in args.kinds:
             times = {}
+            numerical = {}
             for mode in modes:
                 group = [s for s in samples if s["kind"] == kind and s["mode"] == mode and s["round"]]
                 times[mode] = [s["solve_s"] for s in group]
-                entry = dict(median_s=median(times[mode]), wall_s=median(s["wall_s"] for s in group),
+                numerical[mode] = [s["model_times"]["numerical_solution_seconds"] for s in group]
+                entry = dict(numerical_s=median(numerical[mode]),
+                             median_s=median(times[mode]), wall_s=median(s["wall_s"] for s in group),
                              setup_s=median(s["setup_s"] for s in group),
                              verification_s=median(s["verification_s"] for s in group),
                              peak_bytes=max(s["peak_bytes"] for s in group),
@@ -285,6 +335,8 @@ def compare(args):
                 summary.setdefault(kind, {})[mode] = entry
             if "cuda-on" in times:
                 for mode in modes:
+                    summary[kind][mode]["numerical_throughput_over_graph_cuda"] = median(
+                        a / b for a, b in zip(numerical["cuda-on"], numerical[mode], strict=True))
                     summary[kind][mode]["throughput_over_graph_cuda"] = median(
                         a / b for a, b in zip(times["cuda-on"], times[mode], strict=True))
         report["summary"] = summary
@@ -311,6 +363,8 @@ def main():
     parser.add_argument("--levels", type=int, default=5)
     parser.add_argument("--restart", type=int)
     parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
+    parser.add_argument("--device-acceptance", action="store_true",
+                        help="use device physical acceptance and still check every true residual and reference head")
     parser.add_argument("--profile", action="store_true", help="diagnostic portable host times, preserves optimized paths")
     parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--repeat", type=int, default=2)
