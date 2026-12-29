@@ -9,6 +9,7 @@ use crate::{
 use std::time::Instant;
 
 pub struct Sensitivity {
+    pub linearized: bool,
     pub base: usize,
     pub input: Vec<f64>,
     pub history: usize,
@@ -19,6 +20,27 @@ pub struct Sensitivity {
 }
 
 impl Sensitivity {
+    // One in-place right-hand side per step. These commands only run
+    // on request, once a complete forward trajectory has been accepted.
+    pub fn linearized(doubles: &mut usize, rows: usize, pairs: usize) -> Result<Self> {
+        let base = *doubles;
+        let len = rows.checked_mul(pairs).ok_or("derivative size overflow")?;
+        *doubles = base.checked_add(len).ok_or("derivative address overflow")?;
+        if *doubles > i32::MAX as usize {
+            return Err("linearized history exceeds the device address range".into());
+        }
+        Ok(Self {
+            linearized: true,
+            base,
+            input: Vec::new(),
+            history: base,
+            pairs,
+            shared_k: false,
+            gradient_only: false,
+            output_len: len,
+        })
+    }
+
     pub fn read(
         file: &mut impl crate::Source,
         p: Params,
@@ -94,6 +116,7 @@ impl Sensitivity {
         }
         *doubles = end;
         Ok(Self {
+            linearized: false,
             base,
             input,
             history,
@@ -178,8 +201,16 @@ impl Pair {
                         } else {
                             (pair - 1) * stride
                         };
-                        p[28] = (s.history + slot * n) as i32;
+                        p[28] = if s.linearized {
+                            (s.history + (if future { pair + 1 } else { pair - 1 }) * n) as i32
+                        } else {
+                            (s.history + slot * n) as i32
+                        };
                     }
+                }
+                if s.linearized {
+                    p[30] = (s.history + pair * n) as i32;
+                    p[31] = 2;
                 }
                 cmd.launch("seed", p, p[0]);
                 // The seed offset is dead during the norm reduction.
@@ -204,6 +235,11 @@ impl Pair {
                 output[12] = (s.history + gradient * n) as i32;
                 // First reverse step overwrites stale values from a previous replay.
                 output[28] = i32::from(s.shared_k && step + 1 < steps);
+                if s.linearized {
+                    // Store only the solution, with the same DIS ordering as the seed.
+                    output[30] = p[30];
+                    output[31] = 0;
+                }
                 cmd.launch("gradient", output, p[0]);
                 cmd.launch("check_gradient", output, 1);
                 actions.push((init, cmd.finish(true)?));
@@ -221,14 +257,21 @@ pub unsafe fn run(
     g: &Graph,
     m: &Model,
     run: usize,
+    transpose: Option<bool>,
     log: &mut impl std::io::Write,
 ) -> Result<Vec<f64>> {
+    if m.sensitivity.as_ref().is_some_and(|s| s.linearized) != transpose.is_some() {
+        return Ok(Vec::new());
+    }
     let steps = g.assembly.len();
     let shared = matches!(&m.sensitivity,Some(s) if s.shared_k);
     let mut losses = if shared { vec![0.; steps] } else { Vec::new() };
     for (pair, series) in g.pairs.chunks_exact(steps).enumerate() {
         let first = 2 - series[0].actions.len();
         for (reverse, direction) in ["jvp", "vjp"].into_iter().enumerate().skip(first) {
+            if transpose.is_some_and(|adjoint| adjoint != (reverse == 1)) {
+                continue;
+            }
             for ordinal in 0..steps {
                 let step = if reverse == 0 {
                     ordinal

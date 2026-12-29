@@ -31,8 +31,9 @@ class Session:
     """Single-client context manager. Files use the documented DWVK format."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None):
+                 tight_derivatives=None, plane_limit=None, linearize=False):
         env = os.environ.copy()
+        env['DW_VK_LINEARIZE'] = str(int(linearize))
         env['DW_VK_LINES'] = str(int(lines))
         env['DW_VK_GRADIENT_ONLY'] = str(int(gradient_only))
         if pci is not None:
@@ -150,6 +151,32 @@ class Session:
         values = self._field(f'pair {int(step)}', 2)
         n = len(values)//2
         return values[:n], values[n:]
+
+    def solve_linearized(self, forcing, *, transpose=False):
+        """Solve for one tangent or adjoint history without replaying the primal.
+
+        Both input and result have shape (steps, free rows), in time order.
+        Reports follow solve order, which is reversed for an adjoint.
+        """
+        import numpy as np
+
+        if not self.settings.get("linearized"):
+            raise ValueError("prepare with linearize=True")
+        shape = self.settings["steps"], self.settings["levels"][0]
+        data = np.ascontiguousarray(forcing, dtype="<f8")
+        if data.shape != shape:
+            raise ValueError("expected one forcing vector per endpoint")
+        self._child.stdin.write(b"transpose\n" if transpose else b"tangent\n")
+        self._child.stdin.write(memoryview(data).cast("B"))
+        self._child.stdin.flush()
+        result = self._receive()
+        offset = len(result)-data.nbytes
+        if offset < 0:
+            raise RuntimeError("truncated linearization")
+        reports = [json.loads(line) for line in result[:offset].splitlines()]
+        if len(reports) != shape[0]:
+            raise RuntimeError("incomplete linearization")
+        return np.frombuffer(result, dtype="<f8", offset=offset).reshape(shape), reports
 
     def differentiate(self, log_direction, observations):
         """Reuse the accepted trajectory for new direction and loss planes.

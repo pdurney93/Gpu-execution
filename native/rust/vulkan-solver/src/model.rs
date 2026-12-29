@@ -596,6 +596,18 @@ impl Model {
                 );
             }
         }
+        let sensitivity = if std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1") {
+            if routed || directed || derivatives || !scheduled {
+                return Err("linearization requires a plain diffusion schedule".into());
+            }
+            Some(Sensitivity::linearized(
+                &mut doubles,
+                n,
+                schedule.as_ref().unwrap().steps.len(),
+            )?)
+        } else {
+            sensitivity
+        };
         Ok(Self {
             sensitivity,
             schedule,

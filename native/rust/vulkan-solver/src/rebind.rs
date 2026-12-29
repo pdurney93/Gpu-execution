@@ -24,7 +24,8 @@ impl Model {
         let derivatives = match (&self.sensitivity, &other.sensitivity) {
             (None, None) => true,
             (Some(a), Some(b)) => {
-                a.base == b.base
+                a.linearized == b.linearized
+                    && a.base == b.base
                     && a.input.len() == b.input.len()
                     && a.history == b.history
                     && a.pairs == b.pairs

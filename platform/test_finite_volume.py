@@ -54,6 +54,26 @@ class ClientTest(unittest.TestCase):
                 self.assertLess(report["linear"][0]["alpha"], 1.)
                 self.assertEqual(report["linear"][-1]["alpha"], 1.)
 
+    def test_single_sweeps(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/"series"
+            state = np.array([[[1, 2]]])
+            steady = dict(source=[4], prescribed=[10])
+            write_input(path, state=state, initial=[10, 10],
+                        faces=(2.*(state == 1), state*0, state*0),
+                        periods=[steady, dict(source=[0], prescribed=[8], storage=[2], transient=True), steady])
+            with Session(os.environ["FINITE_VOLUME_BIN"], path, 4, linearize=True) as plan:
+                self.assertEqual(len(plan.run()), 3)
+                tangent, reports = plan.solve_linearized([[2], [0], [4]])
+                np.testing.assert_allclose(tangent[:, 0], [1., .5, 2.])
+                self.assertEqual([r["direction"] for r in reports], ["jvp"]*3)
+                adjoint, reports = plan.solve_linearized([[0], [4], [6]], transpose=True)
+                np.testing.assert_allclose(adjoint[:, 0], [1., 1., 3.])
+                self.assertEqual([r["step"] for r in reports], [2, 1, 0])
+                self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
+
     def test_session(self):
         binary = os.environ['FINITE_VOLUME_BIN']
         with tempfile.TemporaryDirectory() as directory:

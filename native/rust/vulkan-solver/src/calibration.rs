@@ -171,10 +171,52 @@ impl Plan {
                 &self.graph,
                 &self.model,
                 self.completed - 1,
+                None,
                 log,
             )?
         };
         self.ready = true;
         Ok(losses)
+    }
+}
+
+impl Plan {
+    /// Apply the inverse physical Jacobian or its transpose to chronological
+    /// free-row forcing. Only the chosen sweep runs. The primal history is
+    /// unchanged, including at steady-to-transient transitions.
+    pub fn solve_linearized(
+        &mut self,
+        rhs: &[f64],
+        transpose: bool,
+        log: &mut impl std::io::Write,
+    ) -> Result<Vec<f64>> {
+        let data = self
+            .model
+            .sensitivity
+            .as_ref()
+            .filter(|s| s.linearized)
+            .ok_or("prepare with DW_VK_LINEARIZE=1")?;
+        if !self.ready || rhs.len() != data.output_len || !rhs.iter().copied().all(f64::is_finite) {
+            return Err("expected finite forcing for each accepted endpoint".into());
+        }
+        self.ready = false;
+        self.transfer_failed = true;
+        // SAFETY: the decoder allocated exactly one in-place plane per step.
+        // All transfers occur between fenced submissions with exclusive access.
+        unsafe {
+            self.engine.replace_directions(data.history, rhs)?;
+            self.transfer_failed = false;
+            crate::sensitivity::run(
+                &self.engine,
+                &self.graph,
+                &self.model,
+                self.completed - 1,
+                Some(transpose),
+                log,
+            )?;
+            let values = self.engine.read(data.history, data.output_len)?;
+            self.ready = true;
+            Ok(values)
+        }
     }
 }

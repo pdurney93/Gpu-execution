@@ -237,3 +237,17 @@ The decoder validates record ownership before device submission.
 The shared boundary evaluator includes the flux, absolute rate and
 derivative at each trial head. Exact EVT switches invalidate derivatives.
 DarcyWarp independently checks the separate package budgets.
+
+### Linearized solves on demand
+
+For a plain schedule, Session(..., linearize=True) records the existing
+tangent and adjoint commands with one in-place FP64 vector per step.
+Run and verify the primal once. Session.solve_linearized(forcing,
+transpose=True) applies the inverse transpose to a chronological
+(steps, free rows) array of physical head seeds. Omit transpose for
+the tangent. Both calls return chronological solutions and residual
+reports in sweep order. A steady period cuts temporal coupling.
+The Rust equivalent is DW_VK_LINEARIZE=1 and Plan::solve_linearized.
+No target reconstruction or extra forward solve is needed. The original
+harmonic log-K calibration route still performs its fused parameter
+gradient and can retain only one rolling reverse vector.

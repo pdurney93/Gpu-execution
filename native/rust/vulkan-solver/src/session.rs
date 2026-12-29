@@ -62,7 +62,27 @@ pub fn serve(mut plan: Plan) -> Result<()> {
             break;
         }
         let command = line.trim_end_matches(['\r', '\n']);
-        let result = if command == "directions" {
+        let result = if matches!(command, "tangent" | "transpose") {
+            let mut data = vec![0u8; 8 * plan.rows() * plan.steps()];
+            io::Read::read_exact(&mut input, &mut data)?;
+            let rhs: Vec<_> = data
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .copied()
+                .map(f64::from_le_bytes)
+                .collect();
+            let mut response = Vec::new();
+            match plan.solve_linearized(&rhs, command == "transpose", &mut response) {
+                Ok(values) => {
+                    for value in values {
+                        response.extend(value.to_le_bytes());
+                    }
+                    Ok(response)
+                }
+                Err(error) => Err(error),
+            }
+        } else if command == "directions" {
             if !plan.has_shared_series() {
                 return Err("directions require shared calibration".into());
             }

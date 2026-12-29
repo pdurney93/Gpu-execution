@@ -659,13 +659,18 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                model.sensitivity.as_ref().is_some_and(|s| s.linearized),
                 if e.tight_derivatives { 1e-12 } else { 1e-11 },
                 model.sensitivity.as_ref().is_some_and(|s| s.gradient_only),
                 model.sensitivity.as_ref().is_some_and(|s| s.shared_k),
                 model.schedule.as_ref().map_or(0, |s| s.shared_bytes),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
-                graph.pairs.len() / graph.assembly.len(),
+                if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {
+                    0
+                } else {
+                    graph.pairs.len() / graph.assembly.len()
+                },
                 model.directed(),
                 e.head_pair,
                 model.schedule.as_ref().is_some_and(|s| s.convertible),
@@ -739,8 +744,14 @@ impl Plan {
                     log,
                 )?);
             }
-            let losses =
-                sensitivity::run(&self.engine, &self.graph, &self.model, self.completed, log)?;
+            let losses = sensitivity::run(
+                &self.engine,
+                &self.graph,
+                &self.model,
+                self.completed,
+                None,
+                log,
+            )?;
             for (result, loss) in results.iter_mut().zip(losses) {
                 result.loss = Some(loss);
             }
@@ -807,7 +818,7 @@ impl Plan {
                 }
             }
         }
-        if model.sensitivity.is_some() {
+        if model.sensitivity.as_ref().is_some_and(|s| !s.linearized) {
             self.write_derivatives(output)?;
         }
         output.flush()?;
@@ -819,7 +830,12 @@ impl Plan {
         if !self.ready {
             return Err("no complete solve available".into());
         }
-        let data = self.model.sensitivity.as_ref().ok_or("no derivatives")?;
+        let data = self
+            .model
+            .sensitivity
+            .as_ref()
+            .filter(|s| !s.linearized)
+            .ok_or("no derivatives")?;
         // SAFETY: all submissions have completed and the validated output range is resident.
         let derivatives = unsafe { self.engine.read(data.history, data.output_len)? };
         for v in derivatives {

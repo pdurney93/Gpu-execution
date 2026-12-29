@@ -185,7 +185,9 @@ void main() {
         int t=indices[p.dis+i];
         int seed=p.offset;
         double h=d[p.head+t];
-        if(p.option==0) {
+        if(p.option==2) {
+            rhs=d[seed+i];
+        } else if(p.option==0) {
             rhs=d[seed+i];
             for(int k=0;k<6;k++) {
                 int j=link(t,k);
