@@ -91,6 +91,7 @@ fn discarded(schedule: &'static str, status: i32) {
         4 => "read and write conflict",
         5 => "reduction guard",
         6 => "integer validation",
+        8 => "guarded instruction",
         _ => "execution guard",
     };
     RETRY.set(Some(DeviceRetry { schedule, reason }));

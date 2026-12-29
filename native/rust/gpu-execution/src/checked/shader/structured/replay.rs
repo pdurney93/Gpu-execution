@@ -71,6 +71,9 @@ impl Replay {
         aliases: &[(usize, usize)],
     ) -> Result<Option<Key>> {
         let _lookup = crate::memory::time_host(&device.0.metrics.proof_lookup_ns);
+        if plan.guarded {
+            return Self::rejected("replay_guarded_exit");
+        }
         if plan
             .packet
             .is_some_and(|(_, mode)| mode != execution_ir::MAXIMUM || !aliases.is_empty())

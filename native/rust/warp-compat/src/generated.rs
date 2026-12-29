@@ -656,7 +656,6 @@ impl Command {
         }))
     }
 
-    #[cfg(feature = "vulkan")]
     pub(super) fn extent(&self) -> usize {
         gpu_execution::launch_size(&self.dims).unwrap_or(1)
     }

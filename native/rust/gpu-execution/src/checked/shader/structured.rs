@@ -6,6 +6,8 @@
 use super::*;
 mod bins;
 mod chunk;
+#[cfg(test)]
+mod guard_tests;
 mod partial;
 mod replay;
 #[cfg(feature = "vulkan")]
@@ -16,7 +18,7 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-// Mixed minimum and maximum contributions reuse the evaluator's ordered
+// Repeated contributions reuse the evaluator's ordered
 // packet fold. This sentinel is never written to an ownership tag.
 const EXTREMA: i32 = 0;
 
@@ -47,6 +49,7 @@ impl Hash for Body {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(in crate::checked) struct Structured {
     slots: usize,
+    guarded: bool,
     large: bool,
     fuel: u32,
     body: Body,
@@ -104,6 +107,7 @@ impl Structured {
         let mut counter = None;
         let mut scatter = None;
         let mut packet = None;
+        let mut guarded = false;
         for (pc, &[op, d, ..]) in ops[..finish].iter().enumerate() {
             match op {
                 TID
@@ -120,6 +124,10 @@ impl Structured {
                 | FLOOR
                 | POW32
                 | FINITE
+                | IS_NAN
+                | W_FROM_INT
+                | W_ADD
+                | W_SUB
                 | NOT
                 | ADD
                 | SUB
@@ -162,6 +170,11 @@ impl Structured {
                 | RNG_INIT
                 | RNG_INIT_ONE
                 | RNG_STEP => {}
+                // Inlining exp64 can change contraction on some drivers.
+                // A guarded block exits into a full transactional retry. An
+                // unconditional exponential goes straight to the evaluator.
+                EXP if starts.len() > 2 => guarded = true,
+                EXP => return Err("compiler_unconditional_exp"),
                 // An isolated final scatter uses the same segmented fold
                 // as the interpreter, with one packet entry per worker.
                 F_ATOMIC_ADD | F_ATOMIC_MIN | F_ATOMIC_MAX => {
@@ -170,6 +183,7 @@ impl Structured {
                         || pc + 1 != finish
                         || !loops.is_empty()
                         || tile.is_some()
+                        || packet.is_some()
                         || counter.is_some()
                         || ops.iter().any(|x| {
                             matches!(x[0], LOAD | STORE) && x[2] == slot
@@ -181,11 +195,8 @@ impl Structured {
                             F_ATOMIC_MIN => EXTREMA,
                             _ => execution_ir::SUM,
                         };
-                        if let Some((previous, kind)) = packet.replace((slot as usize, mode)) {
-                            if previous != slot as usize
-                                || kind == execution_ir::SUM
-                                || mode == execution_ir::SUM
-                            {
+                        if let Some((previous, _)) = packet.replace((slot as usize, mode)) {
+                            if previous != slot as usize {
                                 return Err("compiler_packet_destinations");
                             }
                             packet = Some((previous, EXTREMA));
@@ -228,6 +239,9 @@ impl Structured {
         }
         // Only one contribution per worker, with a dedicated destination.
         // Reject loops around the reduction and any other data access to it.
+        if guarded && tile.is_some() {
+            return Err("compiler_guarded_tile");
+        }
         if let Some((pc, slot)) = tile {
             if counter.is_some()
                 || loops.iter().any(|&(a, b)| a <= pc && pc <= b)
@@ -275,6 +289,10 @@ impl Structured {
         for pair in starts.windows(2) {
             let (from, to) = (pair[0], pair[1]);
             let mut body = ops[from..to].to_vec();
+            if let Some(exit) = body.iter().position(|op| op[0] == EXP) {
+                body.truncate(exit + 1);
+                body[exit] = [RETRY_ORIGINAL, 0, 0, 0];
+            }
             // Fold a literal vector component into a register move within
             // its basic block. No branch can bypass the literal here.
             for i in 1..body.len() {
@@ -316,11 +334,11 @@ impl Structured {
                 }
             }
             for op in &mut body {
-                if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX) {
-                    op[0] = if op[0] == F_ATOMIC_MIN {
-                        PACKET_MIN
-                    } else {
-                        PACKET_MAX
+                if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX | F_ATOMIC_ADD) {
+                    op[0] = match op[0] {
+                        F_ATOMIC_MIN => PACKET_MIN,
+                        F_ATOMIC_MAX => PACKET_MAX,
+                        _ => PACKET_SUM,
                     };
                 } else if packet.is_some() && matches!(op[0], F_ATOMIC_ADD | F_ATOMIC_MAX) {
                     op[0] = PACKET_REDUCE;
@@ -392,6 +410,7 @@ impl Structured {
                 })
                 .collect(),
             slots: slots as usize,
+            guarded,
             large,
             fuel: if packet.is_some() {
                 execution_ir::QUANTUM
@@ -403,7 +422,9 @@ impl Structured {
             scatter,
             tile: tile.map(|(_, slot)| slot as usize),
             chunk: match loops.as_slice() {
-                &[(head, last)] if tile.is_none() && packet.is_none() && fuel >= 32_768 => {
+                &[(head, last)]
+                    if !guarded && tile.is_none() && packet.is_none() && fuel >= 32_768 =>
+                {
                     chunk::Chunk::new(ops, slots, head, last, &sections)
                 }
                 _ => None,
@@ -424,13 +445,11 @@ impl Structured {
             ShaderBudget::Large => true,
         }
     }
-    // Exact read aliases retain the owner's staged header and ownership
-    // tags. Keep cooperative and grouped reductions on their original path.
+    // Exact aliases share the owner's staged storage and tags. The caller
+    // excludes every reduction destination from the alias set. Other packet
+    // operands can therefore use the same transactional checks as maps.
     pub(in crate::checked) fn allows_aliases(&self) -> bool {
-        self.tile.is_none()
-            && self.chunk.is_none()
-            && self.scatter.is_none()
-            && self.packet.is_none()
+        self.tile.is_none() && self.chunk.is_none() && self.scatter.is_none()
     }
 
     pub(in crate::checked) fn overwrites(&self, slot: usize) -> bool {

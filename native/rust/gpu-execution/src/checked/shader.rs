@@ -37,6 +37,8 @@ const PACKET_REDUCE: u32 = u32::MAX;
 const IMMEDIATE: u32 = u32::MAX - 1;
 const PACKET_MIN: u32 = u32::MAX - 2;
 const PACKET_MAX: u32 = u32::MAX - 3;
+const PACKET_SUM: u32 = u32::MAX - 4;
+const RETRY_ORIGINAL: u32 = u32::MAX - 5;
 // Reuse the packet storage budget for a bitmask and one value per bin.
 const BINS: usize = 2 * execution_ir::PACKET;
 
@@ -421,7 +423,9 @@ fn block(
             let state = pcg(r[d] as u32);
             r[d] = state as f64;
             r[b] = (state >> 8) as f64 / 16777216.0f64;
-        } else if comptime!(op == PACKET_MIN || op == PACKET_MAX) {
+        } else if comptime!(op == RETRY_ORIGINAL) {
+            target = -8i32;
+        } else if comptime!(op == PACKET_MIN || op == PACKET_MAX || op == PACKET_SUM) {
             // Preserve lane and slot order with the same token and packet
             // layout as the interpreter. Retry before an instruction can
             // cross the interpreter's packet flush boundary.
@@ -438,6 +442,8 @@ fn block(
                 let pos = bind[base + 2usize] as usize + index as usize;
                 let token = comptime!(if op == PACKET_MIN {
                     execution_ir::MINIMUM
+                } else if op == PACKET_SUM {
+                    execution_ir::SUM
                 } else {
                     execution_ir::MAXIMUM
                 });
@@ -742,6 +748,18 @@ fn arithmetic(r: &mut Array<f64>, #[comptime] inst: Inst) -> i32 {
         r[d] = x.floor();
     } else if comptime!(op == POW32) {
         r[d] = crate::math::pow32_rounded(x as f32, y as f32) as f64;
+    } else if comptime!(op == IS_NAN) {
+        r[d] = x.is_nan() as u32 as f64;
+    } else if comptime!(op == W_FROM_INT) {
+        if x >= -2147483648.0f64 && x < 4294967296.0f64 && x == x.floor() {
+            r[d] = f64::from_bits(x as i64 as u64);
+        } else {
+            target = -6i32;
+        }
+    } else if comptime!(op == W_ADD) {
+        r[d] = f64::from_bits(crate::math::add_u64(x.to_bits(), y.to_bits()));
+    } else if comptime!(op == W_SUB) {
+        r[d] = f64::from_bits(crate::math::sub_u64(x.to_bits(), y.to_bits()));
     } else if comptime!(op == FINITE) {
         r[d] = (x.abs() <= f64::MAX) as u32 as f64;
     } else if comptime!(op == NOT) {
