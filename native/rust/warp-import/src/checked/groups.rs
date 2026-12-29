@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! A terminal tile store reduces into a disjoint destination per group.
+//! An unconditional tile store reduces into a disjoint destination per group.
 //! The checked packet journal owns the output and supplies the identity.
 use super::*;
 
@@ -190,14 +190,26 @@ pub(super) fn paired(f: &ast::StmtFunctionDef) -> Option<Group> {
     })
 }
 
-pub(super) fn reduction(f: &ast::StmtFunctionDef) -> Option<Group> {
+pub(super) fn reduction(
+    f: &ast::StmtFunctionDef,
+    constants: &HashMap<String, i32>,
+) -> Option<Group> {
     let body = symbols::without_doc(&f.body);
     let lane = adapters::tid(body.first()?)?;
     let effects = flow::Effects::of(body);
     if !effects.stable(lane) || effects.exits {
         return None;
     }
-    match body.last()? {
+    // A block sum may precede a conditional side effect. Preserve the
+    // source order and check the lowered accesses to the tile destination
+    // after helper inlining. Only fixed, disjoint blocks admit this form.
+    let trailing = matches!(body, [.., item, Stmt::If(_)] if store(item).is_some());
+    let last = if trailing {
+        &body[body.len() - 2]
+    } else {
+        body.last()?
+    };
+    match last {
         Stmt::For(y) => {
             let [one] = y.body.as_slice() else {
                 return None;
@@ -245,22 +257,44 @@ pub(super) fn reduction(f: &ast::StmtFunctionDef) -> Option<Group> {
             if let Some((worker, divisor)) = binary(offset, ast::Operator::Div)
                 .or_else(|| binary(offset, ast::Operator::FloorDiv))
             {
-                let width = ident(divisor)?;
-                if ident(worker) != Some(lane) || effects.modifies(width) {
+                if ident(worker) != Some(lane) {
                     return None;
                 }
-                let slot = f
-                    .args
-                    .args
-                    .iter()
-                    .position(|a| a.def.arg.as_str() == width)?;
+                let fixed = if let Some(name) = ident(divisor) {
+                    if effects.modifies(name) {
+                        return None;
+                    }
+                    if let Some(slot) = f.args.args.iter().position(|a| a.def.arg.as_str() == name)
+                    {
+                        if trailing {
+                            return None;
+                        }
+                        return Some(Group {
+                            call: Some(call.range),
+                            width_slot: Some(slot),
+                            fixed: None,
+                            width: Some(name.into()),
+                            schedule: Schedule::Reduction,
+                        });
+                    }
+                    *constants.get(name)?
+                } else {
+                    symbols::integer(divisor)?
+                };
+                let width = usize::try_from(fixed).ok()?;
+                if !(1..=1024).contains(&width) {
+                    return None;
+                }
                 return Some(Group {
                     call: Some(call.range),
-                    width_slot: Some(slot),
-                    fixed: None,
-                    width: Some(width.into()),
-                    schedule: Schedule::Reduction,
+                    width_slot: None,
+                    fixed: Some(width),
+                    width: None,
+                    schedule: Schedule::BlockReduction,
                 });
+            }
+            if trailing {
+                return None;
             }
             // A fixed-width reduction can also address one output per
             // block through a stable local bound to tid / width.
@@ -320,7 +354,7 @@ impl Builder {
         array: Array,
         tile: &Expr,
     ) -> Result<Value<'a>> {
-        let invalid = "expected a terminal fp64 tile reduction";
+        let invalid = "expected an unconditional fp64 tile reduction";
         let Expr::Call(reduction) = tile else {
             return Err(invalid.into());
         };

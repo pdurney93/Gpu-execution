@@ -96,3 +96,50 @@ def k(out: wp.array(dtype=wp.float32)):
     assert!(t.rust.contains("f32::INFINITY"));
     assert!(!t.rust.contains("inff32"));
 }
+
+#[test]
+fn fixed_tile_quotient_with_independent_epilogue() {
+    let source = r#"
+import warp as wp
+WIDTH = 256
+@wp.kernel
+def project(src: wp.array(dtype=wp.float64), partials: wp.array(dtype=wp.float64), history: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    value = src[i]
+    wp.tile_store(partials, wp.tile_sum(wp.tile(value)), offset=i // WIDTH)
+    if i == 0:
+        history[0] += value
+"#;
+    for width in ["WIDTH", "256"] {
+        let text = source.replace("// WIDTH", &format!("// {width}"));
+        let t = translate(&text, "f64").unwrap();
+        assert!(t.checked);
+        assert_eq!(t.fixed_tile, Some(256));
+    }
+    for bad in [
+        source.replace("i // WIDTH", "(i + 1) // WIDTH"),
+        source.replace("history[0] += value", "history[0] = partials[0]"),
+        source.replace("history[0] += value", "partials[0] = value"),
+        source.replace("value = src[i]", "WIDTH = i + 1\n    value = src[i]"),
+        source.replace("WIDTH = 256", "WIDTH = 0"),
+    ] {
+        assert!(translate(&bad, "f64").is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn checked_signed_constant_accepts_the_minimum_without_wrapping() {
+    let source = r#"
+import warp as wp
+MASK = wp.constant(-2147483648)
+@wp.kernel
+def flag(out: wp.array(dtype=int)):
+    i = wp.tid()
+    out[i] = i ^ MASK
+"#;
+    let t = translate(source, "f64").unwrap();
+    assert!(t.rust.contains("-2147483648"), "{}", t.rust);
+    for invalid in ["2147483648", "-2147483649", "--2147483648"] {
+        assert!(translate(&source.replace("-2147483648", invalid), "f64").is_err());
+    }
+}

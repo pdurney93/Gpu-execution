@@ -931,7 +931,7 @@ fn lower<'a>(
     }
     b.rank = rank;
     if rank == 1 && selection.is_none() && b.group.is_none() {
-        b.group = groups::reduction(f);
+        b.group = groups::reduction(f, &compiler.constants);
         if compiler.portable && b.group.is_none() {
             b.group = groups::paired(f);
         }
@@ -987,6 +987,28 @@ fn lower<'a>(
     }
     b.emit(Code::END, 0, 0, 0);
     b.link_returns(scope.routines)?;
+    // A tile value cannot be consumed by a same-dispatch epilogue.
+    // Check the actual slot after inlining, including accesses via locals.
+    if matches!(f.body.last(), Some(Stmt::If(_)))
+        && b.group
+            .as_ref()
+            .is_some_and(|g| g.call.is_some() && g.fixed.is_some())
+    {
+        let destination = b
+            .instructions
+            .iter()
+            .find(|i| matches!(i.code, Code::TILE_SUM | Code::TILE_MAX))
+            .ok_or("missing tile reduction")?
+            .left;
+        let mut accesses = b.instructions.iter().filter(|i| {
+            i.left == destination
+                && storage_op(i.code)
+                && !matches!(i.code, Code::SIZE | Code::BOUNDS)
+        });
+        if accesses.nth(1).is_some() {
+            return Err("tile reduction requires an isolated destination".into());
+        }
+    }
     // Concurrent stores of one identical integer literal are idempotent.
     // Use the transactional atomic bank only if no worker can read this
     // binding and every store has the same statically known value.

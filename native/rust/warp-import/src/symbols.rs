@@ -142,7 +142,16 @@ pub(super) fn integer(e: &Expr) -> Option<i32> {
                 None
             }
         }
-        Expr::UnaryOp(a) if a.op == ast::UnaryOp::USub => integer(&a.operand)?.checked_neg(),
+        Expr::UnaryOp(a) if a.op == ast::UnaryOp::USub => {
+            // Python parses a leading minus separately. Apply it before
+            // the range check, since abs(i32::MIN) is outside i32.
+            if let Expr::Constant(literal) = a.operand.as_ref() {
+                if let Constant::Int(i) = &literal.value {
+                    return format!("-{i}").parse().ok();
+                }
+            }
+            integer(&a.operand)?.checked_neg()
+        }
         _ => None,
     }
 }

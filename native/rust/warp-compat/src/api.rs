@@ -552,6 +552,12 @@ struct Config { backward: bool }
 
 #[pymethods]
 impl Config {
+    /// The prebuilt runtime has no per-module CPU compiler flags.
+    #[getter]
+    fn cpu_compiler_flags(&self) -> &'static str {
+        ""
+    }
+
     #[getter]
     fn enable_backward(&self) -> bool {
         self.backward
