@@ -129,3 +129,33 @@ plan. A successful update invalidates every endpoint and the next run
 reassembles factors. Build a fresh plan if changing a value also changes
 field sharing. Rebinding saves pipeline creation and recording, but
 currently rebuilds the host maps and uploads the numerical inputs.
+
+## Persistent Python session
+
+For a prepared input, add the repository's platform directory to
+PYTHONPATH. The client in [finite_volume.py](../../../platform/finite_volume.py)
+uses only the Python standard library. Build the optional hydrology feature
+for inputs containing nonlinear mobility, routing or directed planes.
+
+```python
+from finite_volume import Session
+
+with Session("target/release/finite-volume", "series.input", restart=24) as solver:
+    reports = solver.run()
+    last = solver.field(solver.settings["steps"] - 1)
+    solver.rebind("updated.input")
+    updated = solver.run()
+```
+
+The child owns one device plan until context exit. It accepts a complete
+solve per request, including any derivative sweeps. Reports are JSON.
+Fields cross the pipe as little-endian FP64 only on explicit request and
+arrive as Python arrays. Session.log_gradient and endpoint_derivatives
+expose shared calibration results. The client supports one caller at a
+time. Closing the pipe releases the child and its Vulkan resources.
+
+Run the end-to-end check from this directory with
+
+```sh
+FINITE_VOLUME_BIN="$PWD/target/release/finite-volume" python ../../../platform/test_finite_volume.py
+```

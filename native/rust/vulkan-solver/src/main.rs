@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod session;
 use gpu_execution_fvm::{Plan, Result};
 use std::{env, io::Write};
 fn main() -> Result<()> {
@@ -18,6 +19,12 @@ fn main() -> Result<()> {
     let mode = args.get(5).map(String::as_str).unwrap_or("auto");
     let lines = env::var("DW_VK_LINES").as_deref() == Ok("1");
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
+    if args[1] == "--session" {
+        if args.len() > 4 {
+            return Err("finite-volume --session INPUT [RESTART]".into());
+        }
+        return session::serve(Plan::load(&args[2], restart, lines, "auto", &pci)?);
+    }
     let mut plan = Plan::load(&args[1], restart, lines, mode, &pci)?;
     let mut log = std::io::stdout().lock();
     log.write_all(plan.settings())?;

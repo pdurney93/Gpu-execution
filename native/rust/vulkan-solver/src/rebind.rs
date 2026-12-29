@@ -56,11 +56,18 @@ impl Plan {
     /// A layout or decoding error leaves the old solution available. A device
     /// transfer failure disables execution to prevent mixing two input sets.
     pub fn rebind(&mut self, bytes: &[u8]) -> Result<()> {
+        self.replace(std::io::Cursor::new(bytes))
+    }
+    /// Stream a replacement from a file with the same checks as rebind.
+    pub fn rebind_file(&mut self, path: &str) -> Result<()> {
+        self.replace(std::fs::File::open(path)?)
+    }
+    fn replace(&mut self, input: impl crate::Source) -> Result<()> {
         if self.transfer_failed {
             return Err("rebuild plan after failed transfer".into());
         }
         let lines = self.model.levels[0][27] != 0;
-        let next = Model::decode(std::io::Cursor::new(bytes), self.model.restart, lines)?;
+        let next = Model::decode(input, self.model.restart, lines)?;
         if !self.model.compatible(&next) {
             return Err("input layout changed, build a new plan".into());
         }
