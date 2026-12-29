@@ -49,6 +49,7 @@ def alternate(args):
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 if name == "baseline":
                     env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
+                    env["GPU_EXECUTION_TYPED_REPLAY"] = "off"
                 if args.tuning_dir:
                     env.pop("GPU_EXECUTION_WORKGROUP", None)
                     env["GPU_EXECUTION_TUNING"] = "auto" if name == "tuned" else "off"
@@ -247,6 +248,9 @@ def main():
                   runtime_sha256=sha256(Path(wp.__file__).read_bytes()).hexdigest(),
                   translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
                   runtime_init_s=runtime_s, model_import_s=import_s, construction_s=construction_s,
+                  execution={key: value for key, value in os.environ.items() if key in (
+                      "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_TYPED_REPLAY",
+                      "GPU_EXECUTION_REDUCER", "GPU_EXECUTION_STRUCTURED_SHADER")} if native else None,
                   sequences=os.getenv("GPU_EXECUTION_SEQUENCES") if native else None,
                   pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if native else None,
                   indirect_batch=os.getenv("GPU_EXECUTION_INDIRECT_BATCH") if native else None,

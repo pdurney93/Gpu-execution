@@ -177,6 +177,17 @@ def worker(args):
                 wp.launch(kernel, size, inputs=inputs, device=device, block_dim=128)
             wp.synchronize_device(device)
             prepare = perf_counter_ns()-tick
+            # Inspect the selected replay compiler before graph recording.
+            # Reset z before each timed solve, including the first one.
+            evidence = None
+            if args.worker == "candidate" and kind in application:
+                wp.start_execution_profile()
+                kernel, inputs = application[kind]
+                wp.launch(kernel, n, inputs=inputs, device=device, block_dim=128)
+                wp.synchronize_device(device)
+                evidence = wp.stop_execution_profile()
+                if sum(row.get("typed_replay", 0) for row in evidence.values()) != 1:
+                    raise RuntimeError(f"typed replay was not selected for {kind} {evidence}")
             tick = perf_counter_ns()
             if mode == "graph":
                 with wp.ScopedCapture(device=device) as cap:
@@ -184,7 +195,7 @@ def worker(args):
                         wp.launch(kernel, size, inputs=inputs, device=device, block_dim=128)
                 graph = cap.graph
             record = perf_counter_ns()-tick
-            print("VKPROBE ready", flush=True)
+            print("VKPROBE", json.dumps(dict(ready=True, evidence=evidence)), flush=True)
             continue
         wp.copy(z, x)
         wp.synchronize_device(device)
@@ -267,8 +278,8 @@ def run(args, scratch):
                 root = args.candidate if name == "candidate" else args.bridge
                 if root:
                     env["PYTHONPATH"] = str(root.resolve(strict=True))
-                if name == "candidate":
-                    env["GPU_EXECUTION_COMPILER"] = "flow"
+                env["GPU_EXECUTION_TYPED_REPLAY"] = "on" if name == "candidate" else "off"
+                env["GPU_EXECUTION_COMPILER"] = "flow" if name == "candidate" else "reference"
             cmd = [str(python), "-Bu", __file__, "--worker", name, "--ordinal", str(args.ordinal),
                    "--n", str(args.n), "--checkpoint", str(output), *repositories(args)]
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
@@ -319,8 +330,11 @@ def run(args, scratch):
             if args.control:
                 variants.append("eager")
             for name in runtimes:
-                if request(procs[name], f"{kind} {reps} graph") != "ready":
+                reply = json.loads(request(procs[name], f"{kind} {reps} graph"))
+                if not reply["ready"]:
                     raise RuntimeError("capture failed")
+                if reply["evidence"]:
+                    metadata[name].setdefault("preflight", {})[case] = reply["evidence"]
             # Each direct variant keeps a separate prerecorded buffer.
             for name in variants[2:]:
                 if name in runtimes:
@@ -336,7 +350,8 @@ def run(args, scratch):
                         metadata[name] = json.loads(receive(proc))
                         if metadata[name]["adapter"] != adapter:
                             raise ValueError("control GPU differs")
-                    reply = request(procs[name], f"{kind} {reps} eager")
+                    captured = json.loads(request(procs[name], f"{kind} {reps} eager"))
+                    reply = "ready" if captured["ready"] else "eager preparation failed"
                 else:
                     if name not in procs:
                         outputs[name] = scratch / (name+".bin")

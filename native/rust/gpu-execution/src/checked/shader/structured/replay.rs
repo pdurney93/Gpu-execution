@@ -7,6 +7,7 @@ use super::*;
 #[cfg(feature = "vulkan")]
 pub mod batch;
 mod signal;
+pub(super) mod typed;
 use crate::checked::{Binding, Program};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
@@ -438,6 +439,9 @@ impl Key {
         } else {
             (crate::accelerator::count(self.n), crate::LANES)
         };
+        if plan.typed {
+            crate::checked::expansion::note("typed_replay");
+        }
         execute::launch(
             &gpu.client,
             count,
@@ -824,18 +828,32 @@ fn execute(
         r[i] = 0.0f64;
     }
     if ABSOLUTE_POS < count as usize {
-        region(
-            &mut r,
-            params,
-            input,
-            indices,
-            output,
-            flags,
-            ABSOLUTE_POS as u32,
-            1i32,
-            comptime!(ports.clone()),
-            comptime!(plan.body.sections.to_vec()),
-        );
+        if comptime!(plan.typed) {
+            typed::emit(
+                &mut r,
+                params,
+                input,
+                indices,
+                output,
+                flags,
+                comptime!(plan.slots),
+                comptime!(ports.clone()),
+                comptime!(typed::lower(&plan.body.sections, &ports)),
+            );
+        } else {
+            region(
+                &mut r,
+                params,
+                input,
+                indices,
+                output,
+                flags,
+                ABSOLUTE_POS as u32,
+                1i32,
+                comptime!(ports.clone()),
+                comptime!(plan.body.sections.to_vec()),
+            );
+        }
     }
     if comptime!(plan.tile.is_some()) {
         let total = tile::reduce(r[comptime!(plan.slots)], count);

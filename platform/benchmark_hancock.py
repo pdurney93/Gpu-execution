@@ -46,6 +46,7 @@ def alternate(args):
                     env["GPU_EXECUTION_GROUP_TRANSFERS"] = args.baseline_transfers
                     env["GPU_EXECUTION_COMPILER"] = args.baseline_compiler
                     env["GPU_EXECUTION_REDUCER"] = "reference"
+                    env["GPU_EXECUTION_TYPED_REPLAY"] = "off"
                 if args.compare_pointwise:
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -253,6 +254,7 @@ def benchmark(args, root, package, saved):
                   case=case, samples=samples, init_s=init_s, setup_s=setup_s,
                   settings={key: value for key, value in os.environ.items()
                             if key in ("GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_REDUCER",
+                                       "GPU_EXECUTION_TYPED_REPLAY",
                                        "GPU_EXECUTION_SEQUENCES", "GPU_EXECUTION_TYPED_READS",
                                        "GPU_EXECUTION_SWEEPS", "GPU_EXECUTION_INDIRECT",
                                        "GPU_EXECUTION_INDIRECT_BATCH")} if not args.reference else None,

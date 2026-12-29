@@ -52,6 +52,7 @@ impl Hash for Body {
 pub(in crate::checked) struct Structured {
     slots: usize,
     guarded: bool,
+    typed: bool,
     large: bool,
     fuel: u32,
     body: Body,
@@ -414,6 +415,14 @@ impl Structured {
                 })
                 .collect(),
             slots: slots as usize,
+            typed: slots <= 32
+                && !guarded
+                && packet.is_none()
+                && scatter.is_none()
+                && counter.is_none()
+                && tile.is_none()
+                && std::env::var("GPU_EXECUTION_TYPED_REPLAY").as_deref() == Ok("on")
+                && replay::typed::eligible(&sections),
             guarded,
             large,
             fuel: if packet.is_some() {
