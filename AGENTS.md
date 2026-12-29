@@ -25,3 +25,13 @@ branch and all upstream reference repositories unchanged.
 * Validate before committing and publishing incremental changes. Update
   the capability table and receipts as coverage changes. Check archival
   tags and remote branch identities before any branch retirement.
+
+## Production qualification
+
+Use device acceptance for application timings. Keep the local and physical
+GPU gates active. Report any required safeguards. Use explicit independent
+or periodic verification for scientific qualification and time it separately.
+The primary comparator is the fastest validated personal DarcyWarp dev Warp
+CUDA path. Run workloads sequentially. Use native NPFLinearization and the
+bundled Canterbury model for calibration. Preserve MF6 forward compatibility.
+See [the matched application receipts](platform/results/darcy-consolidation/README.md).

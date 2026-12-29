@@ -41,8 +41,10 @@ fallback is selected by the direct client.
    step drops storage coupling. MF6 groups up to 256 steps within a
    schedule size estimate, splitting on topology and barrier changes.
    Session.trajectory retrieves the packed history and requested derivative
-   planes in one response. Independent audits and checkpoint publication
-   remain chronological. Device work can finish ahead of published output.
+   planes in one response. Production device mode reads physical_accepted
+   and failed_local_rows from the final physical reduction. Additional
+   audits are scheduled on request or for an uncertified endpoint.
+   Audits and checkpoint publication remain chronological. Device work can finish ahead of published output.
 6. For shared log-K, half resistance determines the harmonic face
    derivative. src/sensitivity.rs runs chronological tangents and reverse
    storage coupling. Weights are inverse standard deviations in half the
@@ -62,7 +64,7 @@ fallback is selected by the direct client.
 | MF6 histories and restart | Raw and prepared input, chronological HDS, checkpoint and audit. Tested Freyberg, interrupted four-step resume, regional 1503 and compensated 1504. |
 | Vertical pass-through | State 3 skips excluded layers in vertical line solves. Horizontal coarsening stops if one aggregate would acquire multiple neighbours on either vertical face. |
 | Streams | Rectangular active and prescribed-stage chains with unique free rows, returned in package order. Fixed stages support evaporation and depletion. Branches, storage, active-stage evaporation, diversions and stream adjoints remain outstanding. |
-| Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. Session.solve_linearized supports arbitrary physical seeds on plain schedules. Directed and stream derivatives are unavailable. |
+| Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. Native NPFLinearization uses Session.solve_linearized for matrix-free physical actions on a step or a complete trajectory. The host maps physical fields and the device propagates storage coupling. Directed and stream derivatives are unavailable. |
 | Stationary solute | DarcyWarp TransportSolver selects the direct FP64 SSPRK2 plan on vulkan:0. Supports MUSCL and upwind, prescribed flows, full sparse dispersion stencils, donor limiting, source accounts, snapshots and point observations. |
 | Missing direct operators | Changing water volumes, implicit solute and general advective heat still need separate qualification. |
 | FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |

@@ -223,3 +223,56 @@ f3294ba and DarcyWarp 54acc15, an eight-step integration check took
 0.593 s of Vulkan solve time and 1.222 s on CUDA, with zero independent
 audit time on both. The full production wall time cannot be inferred by
 subtracting audit time from the table.
+
+## Native production mode on the same GTX 1050
+
+[Detailed measurements and numerical differences](native-gtx1050.json)
+include original and optimized Vulkan runs. Use DarcyWarp 4e17f7e with the
+f3294ba release worker. Each backend ran alone, with a warmup before
+measurement. Board memory sampling at 100 ms covers the first set of runs
+and includes desktop use. Optimized repeats report allocated device storage
+and Python RSS. Backend solve times include in-loop synchronization. Host
+transfer measurements cover the instrumented calls only.
+
+Run from the DarcyWarp root with DARCY_FLOAT=float64. Use a distinct
+filename per profile. For the first command substitute auto, packed or
+mixed for vulkan to measure CUDA. For calibration use auto, packed or rust.
+For solute use auto for CUDA.
+
+```sh
+python -m working_tests.benchmark_resident_models large vulkan large-vk.npz
+python -m working_tests.benchmark_native_calibration vulkan canterbury-vk.npz
+python -m working_tests.benchmark_resident_models solute vulkan solute-vk.npz
+```
+
+| Four convertible steps, 592,515 sites | Solve s | Warm wall s |
+|---|---:|---:|
+| CUDA automatic at 0856c34 | 5.815 | 5.927 |
+| CUDA packed | 2.161 | 2.306 |
+| CUDA mixed graph | 2.028 | 2.218 |
+| Vulkan before budget optimization | 0.839 | 2.769 |
+| Vulkan incident faces only | 0.816 | 2.233 |
+
+Largest active head difference under 3e-11 m. Both GPU methods took
+about 2.2 s end to end. Profiling showed that building the full incidence
+matrix and evaluating all face derivatives for fixed-head budgets was
+unnecessary. DarcyWarp now selects only incident faces. This is a new
+transient workload with changing forcing, separate from static controls.
+
+| Canterbury 100 m, three warm updates | Solve s | JVP s | VJP s | Objective and gradient s |
+|---|---:|---:|---:|---:|
+| Warp CUDA auto | 0.349 | 0.210 | 0.203 | 0.949 |
+| Warp CUDA packed restart 10 | 0.348 | 0.212 | 0.204 | 0.914 |
+| Rust CPU one thread | 0.859 | 0.382 | 0.404 | 1.322 |
+| Direct Vulkan | 0.204 | 0.209 | 0.224 | 0.867 |
+
+Medians include physical conductivity updates in the objective column.
+Tangent and transpose calls include the host control maps. The centered
+objective derivative agreed within 9e-10 relative on each backend.
+Vulkan reverse calls still took longer than CUDA.
+
+Stationary solute needed 1,316 accepted trials without rejection. CUDA
+with graphs took 8.497 s for trials and 9.247 s for the warm run. Vulkan
+took 4.39 s and 5.51 s respectively. Trials include scalar reports.
+Maximum concentration difference was 7.22e-15. Both preserved mass to
+better than 1e-12 relative.

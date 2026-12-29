@@ -20,8 +20,7 @@ python -c "from gpu_execution.finite_volume import executable; print(executable(
 ```python
 from DARCY_WARP_PACKAGE.mf6_import import run_mf6_model
 
-report = run_mf6_model("model.dw", "results", device="vulkan:0",
-                       acceptance_mode="independent")
+report = run_mf6_model("model.dw", "results", device="vulkan:0")
 ```
 
 With DarcyWarp dev installed, use the same interface from the shell.
