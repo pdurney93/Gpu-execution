@@ -86,6 +86,44 @@ class Session:
     def _field(self, command, planes=1):
         return self._values(command, self.settings['levels'][0]*planes)
 
+    def trajectory(self, *, derivatives_only=False):
+        """Fetch packed endpoints and optional channel and shared sensitivity planes in bulk.
+
+        NumPy views share the response buffer. After differentiate(), request
+        derivatives_only=True to leave the entire forward history on device.
+        """
+        import numpy as np
+
+        settings = self.settings
+        if (derivatives_only or settings["pairs"]) and not settings["shared_k"]:
+            raise ValueError("bulk derivative export requires shared coefficients")
+        request = "derivatives" if derivatives_only else "trajectory"
+        values = np.frombuffer(self._call(request), dtype="<f8")
+        n = settings["levels"][0]
+        steps = settings["steps"]
+        result = {}
+        offset = 0
+
+        def take(name, *shape):
+            nonlocal offset
+            end = offset + int(np.prod(shape))
+            result[name] = values[offset:end].reshape(shape)
+            offset = end
+
+        if not derivatives_only:
+            take("heads", steps, n)
+            if settings["head_pair"]:
+                take("low", n)
+            if settings["reaches"]:
+                take("channels", steps, settings["reaches"], 5)
+        if settings["shared_k"]:
+            if not settings["gradient_only"]:
+                take("pairs", steps, 2, n)
+            take("log_gradient", n)
+        if offset != len(values):
+            raise RuntimeError("unexpected trajectory size")
+        return result
+
     def low_field(self):
         """Low-order terms for a compensated solve, in the same order as field."""
         return self._field('low')

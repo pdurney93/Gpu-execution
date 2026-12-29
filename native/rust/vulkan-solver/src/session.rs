@@ -23,6 +23,14 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
             plan.rebind_file(path)?;
             return Ok(response);
         }
+        ("trajectory", "") => {
+            plan.write_results(&mut response)?;
+            return Ok(response);
+        }
+        ("derivatives", "") => {
+            plan.write_derivatives(&mut response)?;
+            return Ok(response);
+        }
         ("field", step) => plan.field(step.parse()?)?,
         ("gradient", "") => plan.log_gradient()?,
         #[cfg(feature = "hydrology")]

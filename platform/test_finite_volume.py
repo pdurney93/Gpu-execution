@@ -49,6 +49,10 @@ class ClientTest(unittest.TestCase):
                 for _ in range(2):
                     reports = plan.run()
                     self.assertEqual(len(reports), 6)
+                    bulk = plan.trajectory()
+                    self.assertEqual(bulk["heads"].tolist(), [[12.], [10.]])
+                    self.assertEqual(bulk["pairs"][0].tolist(), [[-.75], [2.5]])
+                    self.assertEqual(bulk["log_gradient"].tolist(), [-6.])
                     self.assertEqual(list(plan.field(0)), [12])
                     self.assertEqual(list(plan.field(1)), [10])
                     self.assertEqual(list(plan.log_gradient()), [-6])
@@ -58,6 +62,9 @@ class ClientTest(unittest.TestCase):
                 observations = [([2], [10], [1]), ([0], [10], [1])]
                 steps = plan.differentiate([0], observations)
                 self.assertEqual(len(steps), 4)
+                reseeded = plan.trajectory(derivatives_only=True)
+                self.assertNotIn("heads", reseeded)
+                self.assertEqual(reseeded["log_gradient"].tolist(), [-2.])
                 self.assertEqual([r['loss'] for r in steps if r['direction'] == 'vjp'], [0, 2])
                 self.assertEqual(list(plan.log_gradient()), [-2])
                 self.assertEqual(list(plan.endpoint_derivatives(1)[0]), [.5])

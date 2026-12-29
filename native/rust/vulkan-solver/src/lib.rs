@@ -806,14 +806,25 @@ impl Plan {
                     output.write_all(&v.to_le_bytes())?;
                 }
             }
-            if let Some(data) = &model.sensitivity {
-                let derivatives = e.read(data.history, data.output_len)?;
-                for v in derivatives {
-                    output.write_all(&v.to_le_bytes())?;
-                }
-            }
+        }
+        if model.sensitivity.is_some() {
+            self.write_derivatives(output)?;
         }
         output.flush()?;
+        Ok(())
+    }
+
+    /// Export all derivative planes in one download without reading the primal history again.
+    pub fn write_derivatives(&self, output: &mut impl Write) -> Result<()> {
+        if !self.ready {
+            return Err("no complete solve available".into());
+        }
+        let data = self.model.sensitivity.as_ref().ok_or("no derivatives")?;
+        // SAFETY: all submissions have completed and the validated output range is resident.
+        let derivatives = unsafe { self.engine.read(data.history, data.output_len)? };
+        for v in derivatives {
+            output.write_all(&v.to_le_bytes())?;
+        }
         Ok(())
     }
 }
