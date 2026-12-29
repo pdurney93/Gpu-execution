@@ -235,6 +235,8 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
     """Write x-fastest lattice fields and packed schedules for Plan::load.
 
     The lattice has shape (z, y, x). Supply full positive x, y, z faces.
+    State 3 skips a vertical site. Store its crossing face on the upper
+    owner and enable vertical lines.
     Each period maps source, gross, storage, transfer, ambient and yield_rates
     to free-row vectors. Prescribed values use increasing fixed-site order.
     Exchanges are rows of (free index, coefficient, level, floor, kind).
@@ -245,7 +247,7 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
     import numpy as np
 
     state = np.asarray(state)
-    if state.ndim != 3 or not np.isin(state, [0, 1, 2]).all() or len(faces) != 3 or not periods:
+    if state.ndim != 3 or not np.isin(state, [0, 1, 2, 3]).all() or len(faces) != 3 or not periods:
         raise ValueError("expected a 3D state, three positive faces and at least one period")
     free = state == 1
     n = int(free.sum())
@@ -264,12 +266,27 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
         kind = b"6"
     elif len(periods) == 1 and mobility is None and periods[0].keys() <= {"source", "prescribed"}:
         kind = b"1"
+    gaps = state == 3
+    if gaps.any() and kind == b"1":
+        kind = b"3"
     diagonal = np.zeros(state.shape)
     for axis, face in enumerate(faces):
         face = np.asarray(face)
         if face.shape != state.shape:
             raise ValueError("face shape must match the lattice")
         diagonal += face
+        if axis == 2 and gaps.any():
+            # A pass-through has no equation. Carry the last positive
+            # z face forward to its owning cell, stopping at ordinary holes.
+            pending = np.zeros(state.shape[1:])
+            for layer, mask in enumerate(gaps):
+                if np.any(face[layer][mask] != 0.) or np.any(pending[state[layer] == 0] != 0.):
+                    raise ValueError("invalid pass-through face")
+                diagonal[layer] += np.where(mask, 0., pending)
+                pending = np.where(mask, pending, face[layer])
+            if np.any(pending):
+                raise ValueError("missing lower face owner")
+            continue
         shifted = np.moveaxis(diagonal, 2-axis, 0)
         shifted[1:] += np.moveaxis(face, 2-axis, 0)[:-1]
 

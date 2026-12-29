@@ -56,9 +56,10 @@ fallback is selected by the direct client.
 | Storage, yield, convertible, wetting and drying | Native scheduled mobility and DarcyWarp solve_transient_npf. Test active dry transitions separately for new package combinations. |
 | Prescribed, forcing, GHB, DRN, RIV, reducing WEL, EVT | Repeated exchanges retain entry order. Scheduled GHB or confined storage can restrain a component without CHD. Each period must qualify. |
 | MF6 histories and restart | Raw and prepared input, chronological HDS, checkpoint and audit. Tested Freyberg, interrupted four-step resume, regional 1503 and compensated 1504. |
+| Vertical pass-through | State 3 skips excluded layers in vertical line solves. Horizontal coarsening stops if one aggregate would acquire multiple neighbours on either vertical face. |
 | Streams | Rectangular active chains with unique free rows, returned in package order. Branches, storage, evaporation, diversions and stream adjoints remain outstanding. |
 | Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. Session.solve_linearized supports arbitrary physical seeds on plain schedules. Directed and stream derivatives are unavailable. |
-| Missing direct operators | Vertical pass-through links need explicit native treatment. Heat diffusion alone does not qualify general advective heat or solute transport. |
+| Missing direct operators | Heat diffusion alone does not qualify general advective heat or solute transport. |
 | FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |
 
 ## Evidence and reproduction

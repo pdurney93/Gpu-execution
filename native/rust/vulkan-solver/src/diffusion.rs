@@ -19,7 +19,7 @@ pub enum Analysis<'a> {
 /// Arrays cover the complete x-fastest lattice, including inactive sites.
 pub struct Grid<'a> {
     pub shape: [usize; 3],
-    /// 0 absent, 1 unknown, 2 prescribed.
+    /// 0 absent, 1 unknown, 2 prescribed, 3 vertical pass-through.
     pub state: &'a [u8],
     pub initial: &'a [f64],
     /// One nonnegative weight per positive face, zero at absent faces.
@@ -147,7 +147,7 @@ impl Grid<'_> {
         let mut fixed = 0;
         for kind in self.state {
             match kind {
-                0 => (),
+                0 | 3 => (),
                 1 => free += 1,
                 2 => fixed += 1,
                 _ => return Err("invalid cell state".into()),
@@ -195,19 +195,27 @@ impl Grid<'_> {
             }
             for (i, &c) in face.iter().enumerate() {
                 let coord = i / stride % self.shape[axis];
-                if c != 0.
-                    && (!c.is_finite()
-                        || c < 0.
-                        || coord + 1 == self.shape[axis]
-                        || self.state[i] == 0
-                        || self.state[i + stride] == 0)
+                if c == 0. {
+                    continue;
+                }
+                if !c.is_finite()
+                    || c < 0.
+                    || coord + 1 == self.shape[axis]
+                    || !matches!(self.state[i], 1 | 2)
                 {
                     return Err("invalid or masked face".into());
                 }
-                diag[i] += c;
-                if coord != 0 {
-                    diag[i] += face[i - stride];
+                let other = if axis == 2 {
+                    crate::model::vertical_owner(self.state, i, stride, true)
+                        .ok_or("missing lower cell")?
+                } else {
+                    i + stride
+                };
+                if !matches!(self.state[other], 1 | 2) {
+                    return Err("invalid or masked face".into());
                 }
+                diag[i] += c;
+                diag[other] += c;
             }
         }
         plane(&mut bytes, &diag, n)?;

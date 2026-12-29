@@ -94,6 +94,44 @@ fn order_sites(slots: &[i32], count: usize, shape: [usize; 3], lines: bool) -> (
     (order, red)
 }
 
+// DIS pass-through cells carry no unknown or hydraulic resistance.
+// Only the vertical face from one owning cell to the next crosses a gap.
+pub(crate) fn vertical_owner(state: &[u8], id: usize, stride: usize, down: bool) -> Option<usize> {
+    let mut next = id;
+    loop {
+        next = if down {
+            next.checked_add(stride)?
+        } else {
+            next.checked_sub(stride)?
+        };
+        if *state.get(next)? != 3 {
+            return Some(next);
+        }
+    }
+}
+
+// Horizontal coarsening can combine columns with different gaps. Keep
+// a Galerkin level only if every aggregate still has at most one upper
+// and one lower neighbour. Never invent a connection at the skipped z.
+fn vertical_parents(parents: &[(u32, u8)], down: &[i32], total: usize) -> Option<Vec<[i32; 2]>> {
+    let mut links = vec![[-1; 2]; total];
+    for (i, &j) in down.iter().enumerate() {
+        if j < 0 {
+            continue;
+        }
+        let top = parents[i].0 as usize;
+        let bottom = parents[j as usize].0 as usize;
+        if (links[top][0] >= 0 && links[top][0] != bottom as i32)
+            || (links[bottom][1] >= 0 && links[bottom][1] != top as i32)
+        {
+            return None;
+        }
+        links[top][0] = bottom as i32;
+        links[bottom][1] = top as i32;
+    }
+    Some(links)
+}
+
 fn coords(i: usize, shape: [usize; 3]) -> [usize; 3] {
     [
         i % shape[0],
@@ -173,7 +211,12 @@ impl Model {
         // Equal free masks imply fixed offsets between all three
         // layers within either colour. Horizontal aggregation preserves
         // that invariant even when the two colours have different sizes.
+        let gaps = state.contains(&3);
+        if gaps && !lines {
+            return Err("vertical pass-through requires line relaxation".into());
+        }
         let planes = lines
+            && !gaps
             && shape[2] == 3
             && state.chunks_exact(cells / 3).skip(1).all(|plane| {
                 plane
@@ -193,7 +236,7 @@ impl Model {
                 return Err("invalid initial or source data".into());
             }
             match kind {
-                0 => (),
+                0 | 3 => (),
                 1 => {
                     slots[i] = n as i32;
                     n += 1;
@@ -205,7 +248,10 @@ impl Model {
                 _ => return Err("invalid cell state".into()),
             }
         }
-        drop(state);
+        if !gaps {
+            state = Vec::new();
+        }
+        let mut vertical = Vec::<[i32; 2]>::new();
         if n == 0 || (fixed.len() == 1 && !scheduled) {
             return Err("requires free rows and prescribed heads".into());
         }
@@ -283,13 +329,29 @@ impl Model {
                     let id = site.id as usize;
                     let has_next = site.edges & (1 << axis) != 0;
                     let has_prev = site.edges & (1 << (axis + 3)) != 0;
-                    let a = if has_next { slots[id + stride] } else { -1 };
-                    let b = if has_prev { slots[id - stride] } else { -1 };
+                    let (next, prev) = if gaps && axis == 2 {
+                        if fine {
+                            (
+                                vertical_owner(&state, id, stride, true),
+                                vertical_owner(&state, id, stride, false),
+                            )
+                        } else {
+                            let [down, up] = vertical[id];
+                            (usize::try_from(down).ok(), usize::try_from(up).ok())
+                        }
+                    } else {
+                        (
+                            has_next.then_some(id + stride),
+                            has_prev.then_some(id.wrapping_sub(stride)),
+                        )
+                    };
+                    let a = next.map_or(-1, |j| slots[j]);
+                    let b = prev.map_or(-1, |j| slots[j]);
                     indices[adj as usize + plus + t] = a;
                     indices[adj as usize + minus + t] = b;
                     if fine {
                         let ca = data[id];
-                        let cb = if has_prev { data[id - stride] } else { 0. };
+                        let cb = prev.map_or(0., |j| data[j]);
                         if !ca.is_finite()
                             || ca < 0.
                             || (a == -1 && ca != 0.)
@@ -496,6 +558,15 @@ impl Model {
                 count += usize::from(slots[parent] < 0);
                 slots[parent] = 0;
             }
+            if gaps {
+                let size = order.len();
+                let down = adj as usize + 2 * size;
+                let Some(links) = vertical_parents(&previous, &indices[down..down + size], total)
+                else {
+                    break;
+                };
+                vertical = links;
+            }
             shape = coarse;
         }
         if lines && convertible {
@@ -627,6 +698,20 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_only_explicit_vertical_gaps() {
+        let states = [1, 3, 3, 2, 3, 0, 1];
+        assert_eq!(vertical_owner(&states, 0, 1, true), Some(3));
+        assert_eq!(vertical_owner(&states, 3, 1, false), Some(0));
+        assert_eq!(vertical_owner(&states, 3, 1, true), Some(5));
+        let parents = [(0, 0), (0, 1), (2, 0), (1, 1)];
+        assert!(vertical_parents(&parents, &[2, 3, -1, -1], 3).is_none());
+        assert_eq!(
+            vertical_parents(&parents, &[2, -1, -1, -1], 3).unwrap()[2],
+            [-1, 0]
+        );
+    }
 
     #[test]
     fn masked_layer_colours_and_face_boundaries() {
