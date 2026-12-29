@@ -392,3 +392,41 @@ python platform/benchmark_packed_product.py input.ell cuda.json --repeat 20
 The optional Python control needs NVIDIA Warp and a CUDA device. It
 captures one operator and one reduction. Both timers include one final
 wait. Neither timed interval includes upload, download or verification.
+
+### Frozen two-colour V-cycles
+
+`TwoColourCycle::new(&device, &levels, bottom_pairs)` validates a
+preassembled bipartite hierarchy, uploads coefficients and allocates
+all work vectors. `apply(&rhs, &mut x)` starts from a zero correction,
+overwrites x and performs no host readback. Reuse the plan when the
+right hand side changes. Rebuild after any matrix or transfer change.
+The API supports CPU and physical Vulkan targets.
+
+Pack the first colour before the second. For each row subtract weighted
+neighbour values from the diagonal product. Direction-major links must
+connect opposite colours or equal -1 for an absent neighbour. A
+prescribed value contributes through the diagonal and right hand side.
+The constructor rejects same-colour edges, invalid diagonals, missing
+or duplicate children and out-of-range indices. The caller supplies
+the Galerkin coefficients and selects the transfer gains.
+
+Each level sweeps red then black. The final black rows satisfy their
+equations, so only red residuals enter the ordered aggregate sum.
+The restriction input consists of planes of child indices, one entry
+per coarse row with -1 padding. The constructor inverts this map for
+prolongation. Apply the scaled correction to red rows and sweep black
+then red. The bottom level initializes red and runs the requested
+number of black/red pairs. This algorithm assumes exactly this colour
+and sweep order. It is independent of the Warp importer.
+
+For an FP64RB01 file from the [native test](https://github.com/pdurney93/DarcyWarp/blob/97b669cad14bd7a62370f140fe3c5f2aabab666f/vulkan/README.md#exporting-a-matched-operator-probe)
+use the following controls. The example requires the relative infinity
+error of the complete correction to be at most 1e-12 and exact replay
+within each backend. It reports bit differences between backends.
+This stage check does not establish nonlinear convergence.
+
+```sh
+cargo run --release --locked -p gpu-execution --features vulkan \
+    --example two_colour -- vulkan:0 first.rb 20
+python platform/benchmark_two_colour.py first.rb cuda.json --repeat 20
+```

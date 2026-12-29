@@ -38,6 +38,8 @@ pub use strided::StridedLayout;
 pub mod reduction;
 mod stencil;
 pub use stencil::PackedStencil;
+mod two_colour;
+pub use two_colour::{TwoColourCycle, TwoColourLevel};
 mod scan;
 
 use std::sync::{
