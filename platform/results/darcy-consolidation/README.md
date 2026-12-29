@@ -1,6 +1,37 @@
 # DarcyWarp on the GTX 1050 and i7-8750H
 
-## Initial same-card check
+## Release controls on the original diffusion grids
+
+[Current control samples](controls.json) use the same three input hashes as
+[the historical shared solver qualification](../reductions-gtx1050/README.md#complete-steady-diffusion-through-the-typed-library).
+Use these workloads for performance decisions. The small debug check
+below only established API compatibility.
+
+| Cells | Newton / Krylov / restarts | CUDA numerical s | Direct finite-volume Vulkan s | CUDA pool / direct buffers MB |
+|---|---|---:|---:|---:|
+| 592,515 | 7 / 71 / 0 | 0.671 | 0.479 | 474 / 348 |
+| 124,131 high contrast | 8 / 145 / 6 | 0.338 | 0.285 | 83 / 64 |
+| 2,955,075 | 7 / 79 / 0 | 3.716 | 2.644 | 2,366 / 1,706 |
+
+GPU jobs ran sequentially on the same GTX 1050. The numerical columns
+are warm medians after one cold solve, three repeats on primary and
+high contrast, two on large. CUDA includes numerical setup and retrieval.
+Direct Vulkan includes device assembly and excludes restore and final
+download. Host construction and independent verification are outside
+both intervals. Process seconds include all trials. Direct verification
+is a separate process. Memory counters cover different allocators.
+
+Use Warp 1.17.0, FP64, seed 561, graph replay, nine levels maximum and
+restart 24 (16 for high contrast). Each restore starts from the original
+field. All final true linear residuals met their targets, local balance
+passed and the maximum active head difference was 1.78e-15 m. The
+physical gate accepts RMS at most 1e-12 or relative imbalance at most
+1e-11, with the head and local tests also required. No sparse recovery
+occurred. Direct measurements use the release finite-volume binary on
+main with hydrology support, default reduction and the same DWVK0001
+input as the shared implementation.
+
+## Small compatibility check
 
 The test used [DarcyWarp dev](https://github.com/pdurney93/DarcyWarp/commit/b47f31fcc26e6e19bacece9f9ed59962dbcbc29f)
 and GPU Execution 9b89c28. The three-layer 33 by 49 confined grid
