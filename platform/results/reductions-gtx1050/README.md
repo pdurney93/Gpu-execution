@@ -144,3 +144,39 @@ hashes matched. A CPU regional comparison was active and independent
 acceptance alone took 1.452 s at the median. This establishes a dispatch
 reduction. The small timing change is inconclusive, so the batched path
 remains optional.
+
+## Direct FP64 product and reduction
+
+[Six interleaved warm samples](fused.json) per variant at 1,000,003
+entries on the same GTX 1050. The probe and Python driver are from
+9faf2d9954f83dda232e86c8fd1c28eb0ea70742. The bridge uses the recorded
+6306ab9e extension built for b854af8, with its reference compiler. See
+[build and verification commands](../../../native/docs/direct-vulkan.md#fused-fp64-reduction-controls).
+Round samples showed 80–81 °C, 1354 MHz graphics and 3504 MHz memory.
+
+| Path | Dot wall μs | Dot GPU μs | Project wall μs | Project GPU μs |
+|---|---:|---:|---:|---:|
+| Warp CUDA graph | 546.62 | 543.98 | 629.88 | 627.71 |
+| Bridge | 962.56 | — | 1028.28 | — |
+| Separate direct Vulkan | 1745.73 | 1639.79 | 1832.95 | 1717.90 |
+| Fused ordered | 434.52 | 329.36 | 503.71 | 393.23 |
+| Fused shared tree | 537.00 | 435.94 | 590.88 | 503.90 |
+| Fused shuffle tree | 450.67 | 348.27 | 511.58 | 420.32 |
+
+These are medians per map plus complete scalar reduction. Projection
+updates z by subtracting x/8 and returns the dot of the updated z with x.
+It omits Hessenberg updates and solves. Each direct sequence replays once
+between restoration and readback. Fusing the first level cuts four dispatches
+to three and removes 16 MB of intermediate product traffic. The ordered
+implementation took 4.02× less wall time for dot and 3.64× less for
+projection. It preserves all stages of the original 256-term left folds.
+Neither tree was consistently faster. The driver checked every output
+with zero error. A separate synchronization-validation run passed 15 sizes
+bit for bit, including 26 cases where the two reduction orders differed.
+
+The 256-thread eight-row layout uses 16 KiB of shared memory. A development
+screen also found a faster 512-thread twelve-row layout at 24 KiB on this
+card, beyond Vulkan's minimum shared memory guarantee. Unrolling had small
+effects. The recorded comparison uses the more portable layout. These
+isolated results cannot predict the solver speedup available from graph
+fusion, particularly with checked packet ordering and observable products.
