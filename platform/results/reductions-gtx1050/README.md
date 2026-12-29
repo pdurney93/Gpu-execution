@@ -455,3 +455,73 @@ disabled launches and non-idempotent increments. The graph-staging
 suite reported 19 tests with one skip and no layer diagnostics.
 FloodWarp, its gravity case and RichardsWarp passed with 159, 2,468
 and 561 launches respectively in the experimental bridge build.
+
+## Complete steady diffusion through the typed library
+
+The [shared Rust example](../../../native/docs/rust_gpu.md#complete-steady-diffusion-example)
+at 0d5e913 starts from the masked grid, source, starting field, prescribed
+values and conductances. It builds a static Galerkin hierarchy on the CPU.
+It runs all large-vector arithmetic, the V-cycle, both MGS passes and
+physical residuals on Vulkan. Rust handles small Hessenberg problems,
+line search and stopping decisions. No reference solution, frozen
+correction, Python iteration loop or CUDA library is required by the solver.
+The checked importer remains a separate execution path.
+
+These are sequential trials on the same laptop and identical input fields.
+Medians exclude round zero. Each shared process alternated ordinary and
+recorded execution from restored starts, three warm pairs on the smaller
+grids and two on the largest. The table uses one column per replay.
+
+| Grid | Newton / Krylov / restarts | Warp numerical / inner s | Direct ash s | Shared ordinary / replay s | Shared linear s |
+|---|---:|---:|---:|---:|---:|
+| [592,515](diffusion-primary.json) | 7 / 71 / 0 | 0.679 / 0.624 | 0.489 | 0.562 / 0.499 | 0.471 |
+| [124,131 high contrast](diffusion-restart.json) | 8 / 145 / 6 | 0.337 / 0.319 | 0.274 | 0.321 / 0.289 | 0.281 |
+| [2,955,075](diffusion-large.json) | 7 / 79 / 0 | 3.788 / 3.440 | 2.672 | 2.701 / 2.670 | 2.548 |
+
+Warp numerical includes numerical setup and solution retrieval. Inner is
+the driver’s separate `seconds` field. First warm runs still captured one
+graph. Direct ash includes device coefficient assembly. Shared timing
+includes Rust decisions and completion, excludes static setup, restore,
+final field download and external verification. All three exclude model
+construction and independent audits. Process times include different
+numbers of trials. The warm timings cannot predict a cold workflow or
+one that rebuilds coefficients at each step.
+
+| Grid | CPU setup within total setup ms | Recording ms | Shared dispatches / reads / bytes | CUDA pool / ash buffers / shared logical MB |
+|---|---:|---:|---:|---:|
+| Primary | 263 / 582 | 18.6 | 6,065 / 93 / 28,392 | 474 / 348 / 300 |
+| High contrast | 57 / 152 | 7.7 | 12,144 / 176 / 38,960 | 83 / 64 / 71 |
+| Large | 1,814 / 4,134 | 34.6 | 7,466 / 101 / 31,528 | 2,366 / 1,706 / 1,548 |
+
+The shared peak was 509, 573 and 525 bytes per free row respectively,
+with 12, 16 and 13 basis columns. No warm sample allocated a new
+logical buffer. Driver pools and command storage are outside the shared
+counter. On primary, four-column replay cut reads from 93 to 41 but
+launched 76 columns for 71 accepted and took 0.551 s. High contrast
+fell from 176 to 71 reads, launched 160 for 145 accepted and took
+0.301 s. Single-column replay stays the default.
+
+Every backend matched the iteration counts and met each true residual
+target. There was no CUDA sparse recovery. Independent physical RMS
+for shared execution was 4.75e-15, 2.05e-14 and 4.75e-15 respectively.
+Local balance passed and the maximum difference from CUDA was
+1.78e-15 m. The absolute RMS branch of the existing combined gate
+passed even though relative cell imbalance exceeded 1e-11. Final
+shared fields matched bit for bit between modes and batch lengths.
+
+The smaller grids peaked at 91 °C with no sampled thermal slowdown.
+Large shared execution reached 94 °C with 20 samples of software
+thermal slowdown. Its two warm replays were 2.651 and 2.690 s.
+The 1 ms gap to ash is inconclusive. MF6 jobs were suspended just
+for these timing windows. Driver protection remained enabled.
+
+The new integer subgroup ranking passed shader and synchronization
+validation with Khronos 1.4.313 on the small diffusion case and frozen
+systems of 942, 590,202 and 123,162 rows. Separate tests passed on
+44 host and 37 selected GPU cases, including both reduction trees.
+Validation was disabled for timing. The files include binary hashes,
+linked source revisions, controls, telemetry and raw samples. Follow
+the linked build instructions with DarcyWarp 7140477 and the indicated
+case. Use `--batch 4 1` for high contrast and `--repeat 2 --batch 1`
+for the large case. The direct executable was built at 09d6bbf with
+identical Rust and shader sources.
