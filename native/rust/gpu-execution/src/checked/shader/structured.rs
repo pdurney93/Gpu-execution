@@ -59,6 +59,7 @@ impl Hash for Body {
 pub(in crate::checked) struct Structured {
     slots: usize,
     guarded: bool,
+    separate_products: bool,
     typed: bool,
     affine: bool,
     large: bool,
@@ -74,6 +75,34 @@ pub(in crate::checked) struct Structured {
 }
 
 impl Structured {
+    // Existing single-window shaders may contract products. Only launches
+    // previously routed through the packet interpreter require a rounding
+    // boundary. Keep the choice in the shader key, including graph capture.
+    fn packet_launch(&self, multiple: bool) -> Self {
+        let mut plan = self.clone();
+        plan.separate_products = multiple;
+        plan
+    }
+
+    // Invoked at code generation only, after analysis of the original IR.
+    fn sections(&self) -> Vec<Section> {
+        fn separate(blocks: &mut [Section]) {
+            for block in blocks {
+                for op in &mut block.block {
+                    if op[0] == MUL {
+                        op[0] = PACKET_PRODUCT;
+                    }
+                }
+                separate(&mut block.nested);
+            }
+        }
+        let mut sections = self.body.sections.to_vec();
+        if self.separate_products {
+            separate(&mut sections);
+        }
+        sections
+    }
+
     /// Called only on verified code. Bound compilation and register cost
     /// independently of the dynamic loop trip counts.
     #[cfg(test)]
@@ -345,9 +374,7 @@ impl Structured {
                 }
             }
             for op in &mut body {
-                if (tile.is_some() || scatter.is_some()) && op[0] == MUL {
-                    op[0] = PACKET_PRODUCT;
-                } else if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX | F_ATOMIC_ADD) {
+                if stream && matches!(op[0], F_ATOMIC_MIN | F_ATOMIC_MAX | F_ATOMIC_ADD) {
                     op[0] = match op[0] {
                         F_ATOMIC_MIN => PACKET_MIN,
                         F_ATOMIC_MAX => PACKET_MAX,
@@ -443,6 +470,7 @@ impl Structured {
                 && std::env::var("GPU_EXECUTION_TYPED_REPLAY").as_deref() == Ok("on")
                 && replay::typed::eligible(&sections),
             guarded,
+            separate_products: false,
             large,
             fuel: if packet.is_some() || scatter.is_some() {
                 execution_ir::QUANTUM
@@ -712,7 +740,7 @@ impl Structured {
                     direct_args(sources),
                     direct_args(indices),
                     slots.clone(),
-                    self.clone(),
+                    self.packet_launch(n > active),
                 );
                 device.submitted();
                 crate::checked::expansion::phase(device, "completion");
@@ -759,7 +787,7 @@ impl Structured {
                 direct_args(sources),
                 direct_args(indices),
                 slots.clone(),
-                self.clone(),
+                self.packet_launch(n > active),
                 slot * execution_ir::HEADER,
             );
         } else if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
@@ -970,7 +998,7 @@ fn execute(
             direct,
             indices,
             comptime!(slots.clone()),
-            comptime!(plan.body.sections.to_vec()),
+            comptime!(plan.sections()),
         );
         if result != comptime!(plan.finish) {
             report[0].fetch_max(result.abs().max(1i32));

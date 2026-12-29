@@ -402,12 +402,18 @@ impl Key {
             params.extend(data);
         }
         params.extend_from_slice(constants);
-        if plan.tile.is_some() || plan.scatter.is_some() {
+        let packet;
+        let plan = if plan.tile.is_some() || plan.scatter.is_some() {
             // Graph capture retains this exact parameter image. Keep the
             // packet extent after the addressable literals on every replay.
             params.push(-0.0);
-            params.push(packet_window(program.window_registers.max(program.registers)) as f64);
-        }
+            let capacity = packet_window(program.window_registers.max(program.registers));
+            params.push(capacity as f64);
+            packet = plan.packet_launch(self.n > capacity);
+            &packet
+        } else {
+            plan
+        };
         let params = device.resident(&params)?;
         if plan.packet.is_some() {
             let report = signal::marker(code.as_chunks::<WORDS>().0, constants)
@@ -900,7 +906,7 @@ fn execute(
                 ABSOLUTE_POS as u32,
                 1i32,
                 comptime!(ports.clone()),
-                comptime!(plan.body.sections.to_vec()),
+                comptime!(plan.sections()),
             );
         }
     }

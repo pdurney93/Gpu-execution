@@ -55,7 +55,7 @@ pub(super) fn execute(
             direct,
             indices,
             comptime!(slots.clone()),
-            comptime!(plan.body.sections.to_vec()),
+            comptime!(plan.sections()),
         );
         if result != comptime!(plan.finish) || r[comptime!(plan.slots + 1)] != CUBE_POS as f64 {
             report[0].fetch_max(result.abs().max(1i32));
