@@ -26,7 +26,7 @@ fn main() -> Result<()> {
         if args.len() > 4 {
             return Err("finite-volume --session INPUT [RESTART]".into());
         }
-        return session::serve(Plan::load(&args[2], restart, lines, "auto", &pci)?);
+        return session::start(&args[2], restart, lines, &pci);
     }
     let mut plan = Plan::load(&args[1], restart, lines, mode, &pci)?;
     let mut log = std::io::stdout().lock();

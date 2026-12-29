@@ -586,17 +586,64 @@ unsafe fn solve(
 }
 
 /// Shared streaming decoder for mapped files and caller-owned input.
-trait Source: std::io::Read + std::io::Seek {
+trait Source: std::io::Read {
+    fn remaining(&mut self) -> std::io::Result<u64>;
     fn size(&self) -> std::io::Result<u64>;
 }
 impl Source for std::fs::File {
+    fn remaining(&mut self) -> std::io::Result<u64> {
+        Ok(self
+            .size()?
+            .saturating_sub(std::io::Seek::stream_position(self)?))
+    }
     fn size(&self) -> std::io::Result<u64> {
         Ok(self.metadata()?.len())
     }
 }
 impl Source for std::io::Cursor<&[u8]> {
+    fn remaining(&mut self) -> std::io::Result<u64> {
+        Ok(self.size()?.saturating_sub(self.position()))
+    }
     fn size(&self) -> std::io::Result<u64> {
         Ok(self.get_ref().len() as u64)
+    }
+}
+
+/// A finite frame from a persistent stream. The decoder needs a byte
+/// count for shape validation but never seeks backwards.
+struct Frame<R> {
+    reader: std::io::Take<R>,
+    length: u64,
+}
+
+impl<R: std::io::Read> Frame<R> {
+    fn finish(&mut self) -> Result<()> {
+        std::io::copy(&mut self.reader, &mut std::io::sink())?;
+        if self.reader.limit() != 0 {
+            return Err("truncated input frame".into());
+        }
+        Ok(())
+    }
+    fn new(reader: R, length: u64) -> Self {
+        Self {
+            reader: reader.take(length),
+            length,
+        }
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for Frame<R> {
+    fn read(&mut self, dst: &mut [u8]) -> std::io::Result<usize> {
+        self.reader.read(dst)
+    }
+}
+
+impl<R: std::io::Read> Source for &mut Frame<R> {
+    fn remaining(&mut self) -> std::io::Result<u64> {
+        Ok(self.reader.limit())
+    }
+    fn size(&self) -> std::io::Result<u64> {
+        Ok(self.length)
     }
 }
 
@@ -634,6 +681,21 @@ impl Plan {
     pub fn load(path: &str, restart: usize, lines: bool, mode: &str, pci: &str) -> Result<Self> {
         let start = Instant::now();
         Self::prepare(Model::load(path, restart, lines)?, mode, pci, start)
+    }
+    /// Read a single bounded input from the controller without a host copy of the archive.
+    pub fn from_reader(
+        input: impl std::io::Read,
+        length: u64,
+        restart: usize,
+        lines: bool,
+        mode: &str,
+        pci: &str,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let mut frame = Frame::new(input, length);
+        let model = Model::decode(&mut frame, restart, lines);
+        frame.finish()?;
+        Self::prepare(model?, mode, pci, start)
     }
     pub fn from_bytes(
         data: &[u8],

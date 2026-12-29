@@ -207,7 +207,7 @@ impl Schedule {
             return Err("invalid reach count".into());
         }
         let routing = streams::WIDTH * reaches;
-        let remaining = usize::try_from(file.size()? - file.stream_position()?)?;
+        let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
         let header = if periods { 8 } else { 4 };
@@ -394,7 +394,7 @@ impl Schedule {
                 transient,
             });
         }
-        if file.stream_position()? != file.size()? {
+        if file.remaining()? != 0 {
             return Err("unexpected schedule data".into());
         }
         let saved = unshared - forcing.len();

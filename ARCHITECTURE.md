@@ -15,7 +15,11 @@ fallback is selected by the direct client.
    storage, yield, reach records and sensitivities. Unknowns are packed
    in x-fastest order. Separate gross rates preserve cancellation.
 2. [The Python client](platform/python/gpu_execution/finite_volume.py)
-   encodes one DWVK input per compatible schedule. The Rust equivalent
+   streams a bounded DWVK frame per compatible schedule. It passes
+   contiguous array views directly to the worker without a temporary
+   file or a second full archive in memory. File inputs remain available
+   for replay. A rejected rebind drains the frame before accepting more
+   requests. The Rust equivalent
    is Grid::encode_with in src/diffusion.rs. Both use the decoder in
    src/model.rs and src/schedule.rs. The native session owns one device,
    graph, buffers and pipelines. Rebind validates all addresses, layouts,

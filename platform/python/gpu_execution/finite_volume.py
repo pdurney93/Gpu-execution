@@ -80,7 +80,7 @@ class _Worker:
 
 
 class Session(_Worker):
-    """Single-client context manager. Files use the documented DWVK format."""
+    """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
                  tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
@@ -97,11 +97,15 @@ class Session(_Worker):
             env['DW_VK_TIGHT_DERIVATIVES'] = str(int(tight_derivatives))
         if plane_limit is not None:
             env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
+        parts = _parts(inputs)
+        location = "-" if parts else Path(inputs).resolve(strict=True)
         self._open(
             [Path(binary).resolve(strict=True), '--session',
-             Path(inputs).resolve(strict=True), str(restart)],
+             location, str(restart)],
             env=env)
         try:
+            if parts:
+                self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
         except BaseException:
             self.close()
@@ -162,7 +166,19 @@ class Session(_Worker):
 
     def rebind(self, inputs):
         """Revalidate compatible new inputs while retaining the device plan."""
-        self._call('rebind ' + str(Path(inputs).resolve(strict=True)))
+        parts = _parts(inputs)
+        if parts:
+            self._send(parts, initial=False)
+            self._receive()
+        else:
+            self._call('rebind ' + str(Path(inputs).resolve(strict=True)))
+
+    def _send(self, parts, *, initial):
+        length = sum(map(len, parts))
+        header = length.to_bytes(8, 'little') if initial else f"replace {length}\n".encode()
+        self._child.stdin.write(header)
+        self._child.stdin.writelines(parts)
+        self._child.stdin.flush()
 
     def field(self, step):
         return self._field(f'field {int(step)}')
@@ -239,6 +255,16 @@ class Session(_Worker):
         return [json.loads(row) for row in self._receive().splitlines()]
 
 
+def _parts(inputs):
+    if not isinstance(inputs, dict):
+        return None
+    # Validate the whole plan before starting a frame. Keep borrowed views
+    # of contiguous fields instead of assembling a second archive in RAM.
+    parts = []
+    _encode(parts.append, **inputs)
+    return parts
+
+
 def write_input(path, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):
     """Write x-fastest lattice fields and packed schedules for Plan::load.
 
@@ -251,6 +277,12 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
     Mobility contains bottom and signed thickness in free then fixed order.
     The native decoder remains responsible for physical validation.
     """
+    with Path(path).open("wb") as stream:
+        _encode(stream.write, state=state, initial=initial, faces=faces, periods=periods,
+                mobility=mobility, drain=drain, calibration=calibration)
+
+
+def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):
     import struct
     import numpy as np
 
@@ -298,64 +330,63 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
         shifted = np.moveaxis(diagonal, 2-axis, 0)
         shifted[1:] += np.moveaxis(face, 2-axis, 0)[:-1]
 
-    with Path(path).open("wb") as stream:
-        def plane(values, size):
-            data = np.asarray(values, dtype="<f8")
-            if data.size != size:
-                raise ValueError(f"expected {size} doubles, received {data.size}")
-            data.tofile(stream)
+    def plane(values, size):
+        data = np.asarray(values, dtype="<f8")
+        if data.size != size:
+            raise ValueError(f"expected {size} doubles, received {data.size}")
+        write(memoryview(np.ascontiguousarray(data).reshape(-1)).cast("B"))
 
-        stream.write(struct.pack("<8s3I", b"DWVK000" + kind, *state.shape[::-1]))
-        state.astype("u1").tofile(stream)
-        source = np.zeros(state.shape)
-        if kind == b"1":
-            initial = np.array(initial, dtype=float, copy=True)
-            initial[state == 2] = periods[0]["prescribed"]
-            source[free] = periods[0]["source"]
-        for values in (initial, source, diagonal, *faces):
-            plane(values, state.size)
-        if kind == b"1":
-            return
-        if calibration is not None:
-            resistance, direction, observations = calibration
-            if len(resistance) != 3 or len(observations) != len(periods):
-                raise ValueError("expected three resistances and one observation triple per period")
-            stream.write(struct.pack("<I", len(periods)))
-            for values in (*resistance, direction):
+    write(struct.pack("<8s3I", b"DWVK000" + kind, *state.shape[::-1]))
+    write(memoryview(np.ascontiguousarray(state, dtype="u1")).cast("B"))
+    source = np.zeros(state.shape)
+    if kind == b"1":
+        initial = np.array(initial, dtype=float, copy=True)
+        initial[state == 2] = periods[0]["prescribed"]
+        source[free] = periods[0]["source"]
+    for values in (initial, source, diagonal, *faces):
+        plane(values, state.size)
+    if kind == b"1":
+        return
+    if calibration is not None:
+        resistance, direction, observations = calibration
+        if len(resistance) != 3 or len(observations) != len(periods):
+            raise ValueError("expected three resistances and one observation triple per period")
+        write(struct.pack("<I", len(periods)))
+        for values in (*resistance, direction):
+            plane(values, n)
+        for source_direction, target, weight in observations:
+            for values in (source_direction, target, weight):
                 plane(values, n)
-            for source_direction, target, weight in observations:
-                for values in (source_direction, target, weight):
-                    plane(values, n)
-        stream.write(struct.pack("<I", len(periods)))
-        if routed:
-            reaches = len(periods[0]["channels"])
-            stream.write(struct.pack("<I", reaches))
+    write(struct.pack("<I", len(periods)))
+    if routed:
+        reaches = len(periods[0]["channels"])
+        write(struct.pack("<I", reaches))
+    if mobility is not None:
+        bottom, height = mobility
+        plane(bottom, n + fixed)
+        plane(height, n + fixed)
+    if drain is not None:
+        plane(drain, 3)
+    zero = np.zeros(n)
+    for step in periods:
+        records = np.asarray(step.get("exchanges", ()), dtype=float).reshape(-1, 5)
+        write(struct.pack("<II", int(step.get("transient", False)), len(records)))
+        plane(step["source"], n)
+        plane(step["gross"] if "gross" in step else np.abs(step["source"]), n)
+        for key in ("storage", "transfer", "ambient"):
+            plane(step.get(key, zero), n)
+        rows = records[:, 0]
+        if len(rows) and (np.any(rows != np.floor(rows)) or rows[0] < 0 or
+                          rows[-1] >= n or np.any(np.diff(rows) < 0)):
+            raise ValueError("exchanges require ordered free row indices")
+        plane(np.searchsorted(rows, np.arange(n + 1)), n + 1)
+        plane(records[:, 1:], 4 * len(rows))
         if mobility is not None:
-            bottom, height = mobility
-            plane(bottom, n + fixed)
-            plane(height, n + fixed)
-        if drain is not None:
-            plane(drain, 3)
-        zero = np.zeros(n)
-        for step in periods:
-            records = np.asarray(step.get("exchanges", ()), dtype=float).reshape(-1, 5)
-            stream.write(struct.pack("<II", int(step.get("transient", False)), len(records)))
-            plane(step["source"], n)
-            plane(step["gross"] if "gross" in step else np.abs(step["source"]), n)
-            for key in ("storage", "transfer", "ambient"):
-                plane(step.get(key, zero), n)
-            rows = records[:, 0]
-            if len(rows) and (np.any(rows != np.floor(rows)) or rows[0] < 0 or
-                              rows[-1] >= n or np.any(np.diff(rows) < 0)):
-                raise ValueError("exchanges require ordered free row indices")
-            plane(np.searchsorted(rows, np.arange(n + 1)), n + 1)
-            plane(records[:, 1:], 4 * len(rows))
-            if mobility is not None:
-                plane(step.get("yield_rates", zero), n)
-            elif "yield_rates" in step:
-                raise ValueError("specific yield requires mobility")
-            plane(step["prescribed"], fixed)
-            if routed:
-                plane(step["channels"], 10 * reaches)
-            elif step.get("channels") is not None:
-                raise ValueError("channel layout changed")
+            plane(step.get("yield_rates", zero), n)
+        elif "yield_rates" in step:
+            raise ValueError("specific yield requires mobility")
+        plane(step["prescribed"], fixed)
+        if routed:
+            plane(step["channels"], 10 * reaches)
+        elif step.get("channels") is not None:
+            raise ValueError("channel layout changed")

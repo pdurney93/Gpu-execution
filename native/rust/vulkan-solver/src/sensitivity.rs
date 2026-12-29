@@ -77,7 +77,7 @@ impl Sensitivity {
             (2 * pairs + directions) * n
         };
         let end = history + output_len + usize::from(gradient_only) * n;
-        let remaining = file.size()? - file.stream_position()?;
+        let remaining = file.remaining()?;
         if pairs == 0
             || end > i32::MAX as usize
             || remaining < (len * 8) as u64

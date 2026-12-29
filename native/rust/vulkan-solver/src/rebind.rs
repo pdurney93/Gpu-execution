@@ -63,6 +63,14 @@ impl Plan {
     pub fn rebind_file(&mut self, path: &str) -> Result<()> {
         self.replace(std::fs::File::open(path)?)
     }
+    /// Consume the whole frame even on an incompatible layout. Further
+    /// requests still address the previous plan after a decoding error.
+    pub fn rebind_reader(&mut self, input: impl std::io::Read, length: u64) -> Result<()> {
+        let mut frame = crate::Frame::new(input, length);
+        let result = self.replace(&mut frame);
+        frame.finish()?;
+        result
+    }
     fn replace(&mut self, input: impl crate::Source) -> Result<()> {
         if self.transfer_failed {
             return Err("rebuild plan after failed transfer".into());

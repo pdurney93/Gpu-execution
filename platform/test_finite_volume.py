@@ -100,6 +100,23 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_streamed_plan_and_failed_rebind(self):
+        import numpy as np
+        state = np.array([[[1, 2]]])
+        fields = dict(state=state, initial=[10., 10.], faces=(2.*(state == 1), state*0, state*0),
+                      periods=[dict(source=[4], prescribed=[10]),
+                               dict(source=[0], prescribed=[8], storage=[2], transient=True)])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4) as plan:
+            plan.run()
+            self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.]])
+            with self.assertRaises(RuntimeError):
+                plan.rebind(dict(fields, initial=[np.nan, 10.]))
+            self.assertEqual(list(plan.field(0)), [12.])
+            fields["periods"][0]["source"] = [6.]
+            plan.rebind(fields)
+            plan.run()
+            self.assertEqual(plan.trajectory()["heads"].tolist(), [[13.], [10.5]])
+
     def test_session(self):
         binary = os.environ['FINITE_VOLUME_BIN']
         with tempfile.TemporaryDirectory() as directory:
