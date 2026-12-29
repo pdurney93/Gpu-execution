@@ -91,7 +91,7 @@ fn memory(py: Python<'_>, op: &Op) -> PyResult<Option<Candidate>> {
         Op::Fill(dst, _) | Op::Copy(dst, ..) => dst.bind(py).try_borrow()?,
         _ => return Ok(None),
     };
-    if dst.gradient.is_some() || dst.dtype_name != "float64" || !dst.target.starts_with("vulkan:") {
+    if dst.gradient.is_some() || dst.dtype_name != "float64" || !vulkan_storage(&dst.target) {
         return Ok(None);
     }
     let data = dst.data()?;

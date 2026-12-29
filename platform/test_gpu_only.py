@@ -27,7 +27,7 @@ class GPUOnly(unittest.TestCase):
             ("cpu", "0", "Build warp-import"),
         ]:
             with self.subTest(selector=selector, mode=mode):
-                env = dict(os.environ, GPU_EXECUTION_GPU_ONLY=mode,
+                env = dict(os.environ, GPU_EXECUTION_GPU_ONLY=mode, GPU_EXECUTION_RUNTIME="aot",
                            GPU_EXECUTION_IMPORTER=str(ROOT / "missing-importer"))
                 env.pop("GPU_EXECUTION_DEVICE", None)
                 if selector:
@@ -45,7 +45,7 @@ class GPUOnly(unittest.TestCase):
         for selector, backend in [("cuda", "cuda"), ("cuda:0", "cuda"), ("rocm", "rocm"),
                                   ("arc", "vulkan"), ("vulkan:1", "vulkan")]:
             with self.subTest(selector=selector), tempfile.TemporaryDirectory() as tmp:
-                env = dict(GPU_EXECUTION_DEVICE=selector, GPU_EXECUTION_GPU_ONLY="1",
+                env = dict(GPU_EXECUTION_DEVICE=selector, GPU_EXECUTION_GPU_ONLY="1", GPU_EXECUTION_RUNTIME="aot",
                            GPU_EXECUTION_IMPORTER=sys.executable, GPU_EXECUTION_PROFILE="release",
                            GPU_EXECUTION_CACHE=str(Path(tmp) / "cache"), GPU_EXECUTION_SOURCES=str(loader))
                 with patch.dict(os.environ, env), patch.dict(scope, {"_key": Mock(side_effect=StopIteration)}):

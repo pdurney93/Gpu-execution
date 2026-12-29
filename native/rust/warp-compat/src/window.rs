@@ -293,7 +293,7 @@ impl Window {
             // Strided views cannot be reshaped. The window owns its immutable
             // mapping, and either a parent or scratch write changes a revision.
             // CPU windows may share writable NumPy mirrors outside the runtime.
-            let reusable = child.target.starts_with("vulkan:") && !self.root.host_view.active();
+            let reusable = vulkan_storage(&child.target) && !self.root.host_view.active();
             if reusable && !store && self.synced.get() == Some(versions())
                 && self.root.revision.get() != u64::MAX && child.revision.get() != u64::MAX
             {

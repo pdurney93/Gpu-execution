@@ -20,6 +20,7 @@ python="$work/venv/bin/python"
 PATH="$work/venv/bin:$PATH" DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
     --features vulkan,spatial \
     --test checked --test grouping --test resident_geometry --test multi_cursor --test cursor_pool -- --ignored --nocapture
+bash platform/check-shaders.sh vulkan-software
 
 cargo build --locked -p warp-import
 target_dir=$(cargo metadata --locked --no-deps --format-version=1 |
@@ -90,5 +91,15 @@ done
 "$importer" build platform/affine.py "$work/gpu-only" vulkan --strict
 GPU_ONLY_EXTENSION="$work/gpu-only" \
     "$python" -B platform/test_gpu_only.py -v
+
+# Use the portable extension here. The source wheel above exercises the
+# project-specific compiler and cannot replay portable command sequences.
+unset GPU_EXECUTION_IMPORTER
+GPU_EXECUTION_NATIVE_WHEEL=debug "$python" -m pip install --disable-pip-version-check \
+    --no-deps --no-build-isolation --target "$work/portable" .
+PYTHONPATH="$work/portable" GPU_EXECUTION_RUNTIME=portable GPU_EXECUTION_DEVICE=vulkan-software \
+    GPU_EXECUTION_SOURCES="$PWD/platform/test_graph_staging.py" \
+    GPU_EXECUTION_SWEEPS=on GPU_EXECUTION_POINTWISE=on WARP_CHECKED=1 WARP_ORDERED=0 WARP_FLOAT=f64 \
+    "$python" -B platform/test_graph_staging.py -v
 
 bash platform/check-rust.sh

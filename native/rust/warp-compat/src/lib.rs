@@ -81,6 +81,12 @@ fn open(name: &str) -> PyResult<Device> {
     Ok(device)
 }
 
+// All bridge Vulkan selectors use the same resident storage semantics.
+// GPU-only admission is independent and still excludes software devices.
+fn vulkan_storage(target: &str) -> bool {
+    matches!(target, "arc" | "vulkan" | "vulkan-software") || target.starts_with("vulkan:")
+}
+
 fn device_name(device: Option<&Bound<'_, PyAny>>) -> PyResult<String> {
     let name = match device {
         Some(v) => v.str()?.to_str()?.to_owned(),
@@ -488,7 +494,7 @@ impl Array {
         match &mut *self.data_mut()? {
             Storage::F64(b) => replace(b, bytes),
             Storage::F32(b) => replace(b, bytes),
-            Storage::I32(b) if self.target.starts_with("vulkan:") => {
+            Storage::I32(b) if vulkan_storage(&self.target) => {
                 match bytemuck::try_cast_slice::<u8, i32>(bytes) {
                     Ok(values) => b.refresh_indices(values).map_err(value_error),
                     Err(_) => replace(b, bytes),

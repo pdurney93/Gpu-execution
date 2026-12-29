@@ -43,7 +43,7 @@ for checking dispatch, numerical results and regressions on the same
 host. Use the physical adapter for GPU throughput and memory measurements.
 
 Measure a FloodWarp pressure solve
----------------------------------
+----------------------------------
 
 Use the native release wheel and the FloodWarp checkout at revision
 ``702f1b1e`` with its numerical dependencies installed. Run each size and

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Run with GPU_EXECUTION_GPU_ONLY=1 and a physical Vulkan device."""
+"""Exercise graph correctness on physical Vulkan or explicitly selected software CI."""
 import gc
 import os
 import unittest
@@ -60,7 +60,8 @@ def invalid_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float
     a[i] = x + wp.float64(7.)
 
 
-@unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1", "requires GPU-only enforcement")
+@unittest.skipUnless(os.getenv("GPU_EXECUTION_GPU_ONLY") == "1"
+                     or os.getenv("GPU_EXECUTION_DEVICE") == "vulkan-software", "requires Vulkan")
 class Staging(unittest.TestCase):
     def setUp(self):
         self.device = os.environ["GPU_EXECUTION_DEVICE"]
@@ -105,6 +106,7 @@ class Staging(unittest.TestCase):
                         dispatches = after["sequence_dispatches"] - before["sequence_dispatches"]
                         self.assertEqual(dispatches, 257 - saved)
 
+    @patch.dict(os.environ, GPU_EXECUTION_GPU_ONLY="1")
     def test_guard(self):
         with self.assertRaisesRegex(ValueError, "GPU-only"):
             wp.empty(2, device="cpu")
