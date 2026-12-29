@@ -536,3 +536,43 @@ An [alternating Darcy control](../../platform/results/graph-gtx1050/extrema-cont
 gave 717.33 versus 669.01 ms on the large persistent problem. That
 workload primarily uses the original sum schedule. Two rounds show
 no evident regression and cannot attribute a Darcy speedup to extrema.
+
+## Predicate recording and matched application controls
+
+The checked loop can now record its predicate refresh with the body.
+This preserves device decisions inside a batch and the original host
+termination checks between batches. The stability regression exercises
+64 changed inputs without retained growth or another recording.
+
+[Darcy raw trials](../../platform/results/graph-gtx1050/final-darcy.csv)
+give these median solve times in ms over the three recorded rounds,
+including round zero. These use `solve_s`, which includes independent
+acceptance. The CSV separates numerical solution, verification,
+construction and workflow time. Small fresh CUDA graphs have large
+capture costs and individual trials have substantial noise.
+
+| Cells | Levels | Model | CUDA off | CUDA on | Vulkan off | Vulkan on |
+|---:|---:|---|---:|---:|---:|---:|
+|459|2|fresh|89.82|161.15|103.01|106.30|
+|459|2|persistent|286.09|77.27|258.55|189.29|
+|6,435|4|fresh|162.86|310.45|160.57|139.41|
+|6,435|4|persistent|158.22|41.18|143.36|93.73|
+|99,459|5|fresh|716.70|625.01|954.64|898.18|
+|99,459|5|persistent|692.22|569.06|843.16|844.67|
+|99,459|6|fresh|726.25|754.02|888.08|979.57|
+|99,459|6|persistent|634.81|503.65|791.22|783.02|
+
+The six-level runs use the normal cap of nine. The short restart
+fixture is separate. At five levels Vulkan graph replay did little
+for the large persistent solve. Host reporting and checked work remain.
+
+[Pressure raw trials](../../platform/results/graph-gtx1050/final-pressure.json)
+include the rejected eight-way ordered fold expansion. One million
+cells improved in only one of four pairs. We removed that variant.
+Recording the predicate delivered no clear whole-solver improvement.
+The final pressure screens gave CUDA/Vulkan times of 5.41/19.60,
+28.97/85.27 and 107.96/325.50 ms at 100k, 1M and 5M cells respectively.
+
+See the [direct Vulkan experiments](direct-vulkan.md) for equivalent
+shader dispatch, independent shaders and limitations on extrapolation
+from these probes to complete solvers.
