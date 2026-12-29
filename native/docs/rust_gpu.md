@@ -473,3 +473,26 @@ counts, relative infinity error of the correction and bitwise replay.
 This benchmark isolates a preassembled linear equation. The checked
 interpreter, model preprocessing, nonlinear globalization and physical
 acceptance are outside this interval.
+
+Run the matching conditional CUDA graph with Warp 1.17 and a checkout
+of DarcyWarp dev on the Python import path. For example, from this
+repository's root, after creating the three files on the same device,
+
+```sh
+PYTHONPATH=/path/to/DarcyWarp DARCY_FLOAT=float64 \
+  python platform/benchmark_flexible.py /tmp/first /tmp/control.json --repeat 6
+```
+
+This invokes DarcyWarp's `RestartedFGMRES3D` with the fixture adapters
+from the packed product and two-colour controls. Normalization scatters
+the scaled RHS directly into the fine level and the cycle writes into
+Z. The true residual action shares the product kernel and discards its
+partial sums. DarcyWarp recomputes the true residual with its own
+reduction. The graph includes initial residual calculation, both
+orthogonalisation passes, rotations, restart decisions and the final
+copy. The timer includes the synchronization to read the scalar report.
+Exclude round zero for setup and capture. The script rejects fallback,
+skipped second passes, mismatched iteration counts, a failed independent
+host residual and nonrepeatable output. The recorded CUDA pool high
+water includes setup. This comparison uses the production graph logic
+with frozen coefficient buffers and no model assembly.
