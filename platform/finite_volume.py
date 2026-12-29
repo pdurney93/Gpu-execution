@@ -90,6 +90,43 @@ class Session:
         n = len(values)//2
         return values[:n], values[n:]
 
+    def differentiate(self, log_direction, observations):
+        """Reuse the accepted trajectory for new direction and loss planes.
+
+        Pass one log diffusivity direction and a chronological sequence of
+        (source direction, target, inverse sigma) triples. All planes have
+        one FP64 value per free row. This preserves the physical inputs.
+        """
+        if not self.settings['shared_k'] or len(observations) != self.settings['steps']:
+            raise ValueError('expected a shared series and one triple per endpoint')
+        fields = [log_direction]
+        for observation in observations:
+            if len(observation) != 3:
+                raise ValueError('expected a source direction, target and weight')
+            fields.extend(observation)
+        n = self.settings['levels'][0]
+        data = array('d')
+        for values in fields:
+            if len(values) != n:
+                raise ValueError('wrong free row count')
+            # Use the buffer directly for contiguous, native FP64 planes.
+            try:
+                view = memoryview(values)
+            except TypeError:
+                view = None
+            if view is not None and view.format == 'd' and view.ndim == 1 and view.c_contiguous:
+                data.frombytes(view.cast('B'))
+            else:
+                data.extend(values)
+        if len(data) != n*len(fields):
+            raise ValueError('inconsistent derivative input')
+        if sys.byteorder != 'little':
+            data.byteswap()
+        self._child.stdin.write(b'directions\n')
+        self._child.stdin.write(memoryview(data).cast('B'))
+        self._child.stdin.flush()
+        return [json.loads(row) for row in self._receive().splitlines()]
+
     def close(self):
         if not self._child.stdin.closed:
             self._child.stdin.close()

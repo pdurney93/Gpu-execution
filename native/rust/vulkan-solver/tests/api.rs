@@ -207,6 +207,30 @@ fn analytical_transient_objective_and_gradient() {
         );
         assert!(plan.endpoint_derivatives(2).is_err());
         assert_eq!(plan.log_gradient().unwrap(), vec![-6.]);
+        let observed = [
+            Observation {
+                source_direction: &[2.],
+                target: &[10.],
+                inverse_sigma: &[1.],
+            },
+            Observation {
+                source_direction: &[],
+                target: &[10.],
+                inverse_sigma: &[1.],
+            },
+        ];
+        let losses = plan.differentiate(&[], &observed).unwrap();
+        assert_eq!(losses, vec![2., 0.]);
+        assert_eq!(plan.log_gradient().unwrap(), vec![-2.]);
+        assert_eq!(plan.endpoint_derivatives(1).unwrap(), (vec![0.5], vec![0.]));
+        assert!(plan.differentiate(&[f64::NAN], &observed).is_err());
+        assert_eq!(plan.field(1).unwrap(), vec![10.]);
+        assert_eq!(
+            plan.differentiate(experiment.log_direction, experiment.observations)
+                .unwrap(),
+            vec![2., 2.]
+        );
+        assert_eq!(plan.log_gradient().unwrap(), vec![-6.]);
     }
 }
 

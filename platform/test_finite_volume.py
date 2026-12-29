@@ -39,6 +39,18 @@ class ClientTest(unittest.TestCase):
                     tangent, source = plan.endpoint_derivatives(0)
                     self.assertEqual(list(tangent), [-.75])
                     self.assertEqual(list(source), [2.5])
+                observations = [([2], [10], [1]), ([0], [10], [1])]
+                steps = plan.differentiate([0], observations)
+                self.assertEqual(len(steps), 4)
+                self.assertEqual([r['loss'] for r in steps if r['direction'] == 'vjp'], [0, 2])
+                self.assertEqual(list(plan.log_gradient()), [-2])
+                self.assertEqual(list(plan.endpoint_derivatives(1)[0]), [.5])
+                self.assertEqual(list(plan.field(0)), [12])
+                with self.assertRaisesRegex(RuntimeError, 'invalid sensitivity'):
+                    plan.differentiate([float('nan')], observations)
+                self.assertEqual(list(plan.log_gradient()), [-2])
+                with self.assertRaises(ValueError):
+                    plan.differentiate([], observations)
                 path.write_bytes(b'truncated')
                 with self.assertRaises(RuntimeError):
                     plan.rebind(path)
@@ -68,6 +80,10 @@ class ClientTest(unittest.TestCase):
             with Session(binary, path, 4, gradient_only=True) as plan:
                 self.assertEqual(len(plan.run()), 4)
                 self.assertEqual(updated, plan.log_gradient())
+                records = plan.differentiate([0], [([0], [11], [1]), ([0], [10.5], [1])])
+                self.assertEqual(len(records), 2)
+                self.assertEqual(list(plan.log_gradient()), [-3])
+                self.assertEqual(list(plan.field(1)), [10.5])
                 with self.assertRaises(RuntimeError):
                     plan.endpoint_derivatives(0)
 

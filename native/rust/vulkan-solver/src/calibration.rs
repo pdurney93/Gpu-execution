@@ -80,3 +80,101 @@ impl Plan {
         Ok((both, adjoint))
     }
 }
+
+impl Plan {
+    /// Whether this plan has one time-independent log parameter field.
+    pub fn has_shared_series(&self) -> bool {
+        matches!(&self.model.sensitivity,Some(s) if s.shared_k)
+    }
+
+    /// Rerun the sensitivity sweeps on the last accepted forward trajectory.
+    /// The physical inputs and harmonic resistances cannot change here.
+    /// Returns the weighted losses in chronological order.
+    pub fn differentiate(
+        &mut self,
+        log_direction: &[f64],
+        observations: &[Observation<'_>],
+    ) -> Result<Vec<f64>> {
+        self.differentiate_logged(log_direction, observations, &mut std::io::sink())
+    }
+
+    /// As differentiate, with the true residual and iteration log for each sweep.
+    pub fn differentiate_logged(
+        &mut self,
+        log_direction: &[f64],
+        observations: &[Observation<'_>],
+        log: &mut impl std::io::Write,
+    ) -> Result<Vec<f64>> {
+        let n = self.rows();
+        if !self.ready || observations.len() != self.steps() {
+            return Err("expected one observation per accepted endpoint".into());
+        }
+        let data = self
+            .model
+            .sensitivity
+            .as_mut()
+            .ok_or("plan has no sensitivities")?;
+        if !data.shared_k {
+            return Err("expected a shared log diffusivity series".into());
+        }
+        // Validate everything, even omitted directions in reverse-only mode,
+        // before changing the host copy or any resident field.
+        fn check(values: &[f64], n: usize, optional: bool) -> Result<()> {
+            if (values.len() != n && !(optional && values.is_empty()))
+                || !values.iter().copied().all(f64::is_finite)
+            {
+                return Err("invalid sensitivity plane".into());
+            }
+            Ok(())
+        }
+        check(log_direction, n, true)?;
+        for obs in observations {
+            check(obs.source_direction, n, true)?;
+            check(obs.target, n, false)?;
+            check(obs.inverse_sigma, n, false)?;
+        }
+
+        fn install(dst: &mut [f64], src: &[f64]) {
+            if src.is_empty() {
+                dst.fill(0.);
+            } else {
+                dst.copy_from_slice(src);
+            }
+        }
+        let payload = &mut data.input[3 * n..];
+        let mut slots = payload.chunks_exact_mut(n);
+        if !data.gradient_only {
+            install(slots.next().unwrap(), log_direction);
+        }
+        for obs in observations {
+            if !data.gradient_only {
+                install(slots.next().unwrap(), obs.source_direction);
+            }
+            install(slots.next().unwrap(), obs.target);
+            install(slots.next().unwrap(), obs.inverse_sigma);
+        }
+        debug_assert_eq!(slots.len(), 0);
+        // SAFETY: the shared series decoder checked all offsets and proved
+        // one request per step. The upload excludes the resistance prefix,
+        // stored trajectory, output planes and reverse rolling workspace.
+        self.ready = false;
+        self.transfer_failed = true;
+        unsafe {
+            self.engine.replace_directions(data.base + 3 * n, payload)?;
+        }
+        self.transfer_failed = false;
+        // The recorded seed stage reinstalls archived field values and active
+        // branch derivatives. A steady endpoint disconnects the adjacent step.
+        let losses = unsafe {
+            crate::sensitivity::run(
+                &self.engine,
+                &self.graph,
+                &self.model,
+                self.completed - 1,
+                log,
+            )?
+        };
+        self.ready = true;
+        Ok(losses)
+    }
+}

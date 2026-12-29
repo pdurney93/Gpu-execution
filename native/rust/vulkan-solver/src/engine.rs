@@ -316,6 +316,17 @@ impl Engine {
         Ok(())
     }
 
+    pub(super) unsafe fn replace_directions(&self, offset: usize, values: &[f64]) -> Result<()> {
+        if offset
+            .checked_add(values.len())
+            .ok_or("invalid sensitivity range")?
+            > self.buffer_bytes[0] / 8
+        {
+            return Err("sensitivity upload exceeds buffer".into());
+        }
+        self.upload_at(0, 8 * offset, bytes(values))
+    }
+
     unsafe fn upload(&self, slot: usize, data: &[u8]) -> Result<()> {
         self.upload_at(slot, 0, data)
     }

@@ -182,3 +182,27 @@ solution. Use DW_VK_HEAD_PAIR=1 before plan creation for compensated
 iterates. Retrieve the correction with Plan::low_field or Session.low_field
 and keep both terms for switch classification. The typed examples in
 tests/api.rs exercise both extensions without a prepared model file.
+
+## New observations on an accepted trajectory
+
+For a shared calibration series call Plan::differentiate or
+Session.differentiate after a successful run. This replaces only the
+log parameter direction, source directions, observations and weights.
+The forward parameters, forcing, time steps and accepted states stay
+fixed. A new physical parameter value still requires rebind and run.
+The last supplied directions and observations remain active on replay.
+
+```python
+with Session(binary, calibration_file, lines=True) as solver:
+    solver.run()
+    reports = solver.differentiate(log_direction, observations)
+    gradient = solver.log_gradient()
+```
+
+Each Python observation is a triple of free-row arrays containing the
+source direction, target and inverse sigma for one endpoint. The request
+runs complete tangent and reverse sweeps, or just the reverse sweep
+when gradient_only=True. No forward solve occurs. The GPU still rebuilds
+the local branch and factors from the stored endpoints and checks each
+true residual. Invalid input leaves the previous solution available.
+A failed derivative solve invalidates exports until a new complete run.

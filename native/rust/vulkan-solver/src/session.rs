@@ -46,11 +46,54 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
 pub fn serve(mut plan: Plan) -> Result<()> {
     let mut output = io::stdout().lock();
     frame(&mut output, "ok", plan.settings())?;
-    for line in io::stdin().lock().lines() {
-        match request(&mut plan, &line?) {
+    let mut input = io::stdin().lock();
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let command = line.trim_end_matches(['\r', '\n']);
+        let result = if command == "directions" {
+            if !plan.has_shared_series() {
+                return Err("directions require shared calibration".into());
+            }
+            reseed(&mut plan, &mut input)
+        } else {
+            request(&mut plan, command)
+        };
+        match result {
             Ok(data) => frame(&mut output, "ok", &data)?,
             Err(error) => frame(&mut output, "error", error.to_string().as_bytes())?,
         }
     }
     Ok(())
+}
+
+// Read one complete sensitivity request. The local client always sends
+// one log direction then three FP64 planes per scheduled endpoint.
+// The dimensions come exclusively from the checked plan.
+fn reseed(plan: &mut Plan, input: &mut impl io::Read) -> Result<Vec<u8>> {
+    let n = plan.rows();
+    let mut scratch = vec![0u8; 8 * n];
+    let mut planes = Vec::new();
+    for _ in 0..1 + 3 * plan.steps() {
+        input.read_exact(&mut scratch)?;
+        let mut values = Vec::with_capacity(n);
+        for word in scratch.as_chunks::<8>().0 {
+            values.push(f64::from_le_bytes(*word));
+        }
+        planes.push(values);
+    }
+    let mut observations = Vec::with_capacity(plan.steps());
+    for p in planes[1..].chunks_exact(3) {
+        observations.push(gpu_execution_fvm::Observation {
+            source_direction: &p[0],
+            target: &p[1],
+            inverse_sigma: &p[2],
+        });
+    }
+    let mut response = Vec::new();
+    plan.differentiate_logged(&planes[0], &observations, &mut response)?;
+    Ok(response)
 }

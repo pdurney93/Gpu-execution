@@ -218,9 +218,10 @@ pub unsafe fn run(
     m: &Model,
     run: usize,
     log: &mut impl std::io::Write,
-    results: &mut [crate::StepReport],
-) -> Result<()> {
+) -> Result<Vec<f64>> {
     let steps = g.assembly.len();
+    let shared = matches!(&m.sensitivity,Some(s) if s.shared_k);
+    let mut losses = if shared { vec![0.; steps] } else { Vec::new() };
     for (pair, series) in g.pairs.chunks_exact(steps).enumerate() {
         let first = 2 - series[0].actions.len();
         for (reverse, direction) in ["jvp", "vjp"].into_iter().enumerate().skip(first) {
@@ -241,8 +242,8 @@ pub unsafe fn run(
                 };
                 let r: [f64; REPORT] = stats.report;
                 stats.run(e, store)?;
-                if reverse == 1 && m.sensitivity.as_ref().unwrap().shared_k {
-                    results[step].loss = Some(r[15]);
+                if reverse == 1 && shared {
+                    losses[step] = r[15];
                 }
                 let seconds = start.elapsed().as_secs_f64();
                 writeln!(
@@ -260,5 +261,5 @@ pub unsafe fn run(
             }
         }
     }
-    Ok(())
+    Ok(losses)
 }

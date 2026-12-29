@@ -738,14 +738,11 @@ impl Plan {
                     log,
                 )?);
             }
-            sensitivity::run(
-                &self.engine,
-                &self.graph,
-                &self.model,
-                self.completed,
-                log,
-                &mut results,
-            )?;
+            let losses =
+                sensitivity::run(&self.engine, &self.graph, &self.model, self.completed, log)?;
+            for (result, loss) in results.iter_mut().zip(losses) {
+                result.loss = Some(loss);
+            }
         }
         self.completed += 1;
         self.ready = true;
