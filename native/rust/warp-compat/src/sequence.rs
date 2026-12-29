@@ -65,6 +65,9 @@ impl Range {
             let count = predicate.map_or(1, |(_, n)| n as u64);
             c.sequence_replays += count;
             c.sequence_dispatches += self.sequence.dispatches() as u64 * count;
+            // Count encoded dispatch slots, including predicated batches.
+            // A stale lease or a capture without replay earns no savings.
+            c.pointwise_replay_savings += self.sequence.pointwise_saved() as u64 * count;
         });
         Ok(true)
     }
@@ -236,7 +239,10 @@ fn compile(
     let Some(sequence) = Sequence::record_prefixes(imports, &prefixes).map_err(value_error)? else {
         return Ok(None);
     };
-    COUNTERS.with_borrow_mut(|c| c.sequence_captures += 1);
+    COUNTERS.with_borrow_mut(|c| {
+        c.sequence_captures += 1;
+        c.pointwise_recorded_savings += sequence.pointwise_saved() as u64;
+    });
     Ok(Some(Range {
         start,
         len,

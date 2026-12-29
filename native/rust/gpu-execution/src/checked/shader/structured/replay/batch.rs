@@ -562,6 +562,7 @@ pub struct Sequence {
     graph: Graph,
     sizes: Vec<usize>,
     spans: Vec<usize>,
+    pointwise_saved: usize,
     gated: Option<Gated>,
     uses: HashMap<usize, Use>,
     // Keep the underlying handles (including immutable uniforms) alive,
@@ -655,6 +656,7 @@ impl Sequence {
         }
         let mut sizes = Vec::with_capacity(commands.len());
         let mut spans = Vec::new();
+        let mut pointwise_saved = 0;
         let combine = std::env::var("GPU_EXECUTION_SWEEPS").as_deref() == Ok("on");
         let pointwise = std::env::var("GPU_EXECUTION_POINTWISE").as_deref() == Ok("on");
         let limit = device
@@ -664,7 +666,9 @@ impl Sequence {
         let mut pos = 0;
         while pos < commands.len() {
             let span = if pointwise && commands[pos].0.indices.is_empty() {
-                sweeps::repetitions(&commands[pos..])
+                let length = sweeps::repetitions(&commands[pos..]);
+                pointwise_saved += length - 1;
+                length
             } else if combine {
                 sweeps::span(&commands[pos..], limit)
             } else {
@@ -686,6 +690,7 @@ impl Sequence {
             graph,
             sizes,
             spans,
+            pointwise_saved,
             gated: None,
             uses,
             commands,
@@ -743,6 +748,11 @@ impl Sequence {
 
     pub fn dispatches(&self) -> usize {
         self.sizes.len()
+    }
+
+    /// Dispatches removed by lane-local repetition alone, per encoded body.
+    pub fn pointwise_saved(&self) -> usize {
+        self.pointwise_saved
     }
 
     pub fn replay(

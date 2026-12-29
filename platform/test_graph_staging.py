@@ -65,22 +65,45 @@ class Staging(unittest.TestCase):
     def setUp(self):
         self.device = os.environ["GPU_EXECUTION_DEVICE"]
 
-    @unittest.skipUnless(os.getenv("GPU_EXECUTION_POINTWISE") == "on"
-                         and os.getenv("GPU_EXECUTION_SEQUENCES") != "off", "optional map fusion")
+    def test_stream_capture(self):
+        stream = wp.get_stream(self.device)
+        values = wp.zeros(7, dtype=wp.float64, device=self.device)
+        with self.assertRaisesRegex(ValueError, "stream and capture devices differ"):
+            wp.ScopedCapture(device="vulkan:999", stream=stream)
+        with wp.ScopedCapture(stream=stream, force_module_load=False) as capture:
+            values.fill_(3.)
+        np.testing.assert_array_equal(values.numpy(), np.zeros(7))
+        wp.capture_launch(capture.graph, stream=stream)
+        np.testing.assert_array_equal(values.numpy(), np.full(7, 3.))
+        with wp.ScopedCapture(device=self.device, stream=stream) as outer:
+            wp.capture_launch(capture.graph, stream)
+        values.zero_()
+        wp.capture_launch(outer.graph)
+        np.testing.assert_array_equal(values.numpy(), np.full(7, 3.))
+
+    @unittest.skipIf(os.getenv("GPU_EXECUTION_SEQUENCES") == "off", "requires sequence cache")
     def test_pointwise_boundary(self):
         values = np.arange(1031, dtype=np.float64)
         x = wp.array(values, device=self.device)
         z = wp.zeros_like(x)
-        with wp.ScopedCapture(device=self.device) as capture:
-            for _ in range(257):
-                wp.launch(add_lane, len(values), inputs=[x, z], device=self.device)
-        for initial in (3., 7., 5.):
-            z.fill_(initial)
-            before = wp.graph_stats()["sequence_dispatches"]
-            wp.capture_launch(capture.graph)
-            np.testing.assert_array_equal(z.numpy(), values * 257 + initial)
-            if initial != 3.:
-                self.assertEqual(wp.graph_stats()["sequence_dispatches"] - before, 2)
+        for setting, saved in (("off", 0), ("on", 255)):
+            with patch.dict(os.environ, GPU_EXECUTION_POINTWISE=setting):
+                with wp.ScopedCapture(device=self.device) as capture:
+                    for _ in range(257):
+                        wp.launch(add_lane, len(values), inputs=[x, z], device=self.device)
+                for trial, initial in enumerate((3., 7., 5.)):
+                    z.fill_(initial)
+                    before = wp.graph_stats()
+                    wp.capture_launch(capture.graph)
+                    after = wp.graph_stats()
+                    np.testing.assert_array_equal(z.numpy(), values * 257 + initial)
+                    recorded = after["pointwise_recorded_savings"] - before["pointwise_recorded_savings"]
+                    replayed = after["pointwise_replay_savings"] - before["pointwise_replay_savings"]
+                    self.assertEqual(recorded, saved if trial == 0 else 0)
+                    self.assertEqual(replayed, saved if trial else 0)
+                    if trial:
+                        dispatches = after["sequence_dispatches"] - before["sequence_dispatches"]
+                        self.assertEqual(dispatches, 257 - saved)
 
     def test_guard(self):
         with self.assertRaisesRegex(ValueError, "GPU-only"):

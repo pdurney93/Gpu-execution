@@ -27,6 +27,8 @@ struct Counters {
     sequence_invalidations: u64,
     sequence_replays: u64,
     sequence_dispatches: u64,
+    pointwise_recorded_savings: u64,
+    pointwise_replay_savings: u64,
     sequence_captures: u64,
 }
 thread_local! {
@@ -46,6 +48,8 @@ fn graph_stats() -> HashMap<&'static str, u64> {
         ("sequence_invalidations", c.sequence_invalidations),
         ("sequence_replays", c.sequence_replays),
         ("sequence_dispatches", c.sequence_dispatches),
+        ("pointwise_recorded_savings", c.pointwise_recorded_savings),
+        ("pointwise_replay_savings", c.pointwise_replay_savings),
         ("sequence_captures", c.sequence_captures),
     ]))
 }
@@ -299,11 +303,25 @@ struct ScopedCapture {
 #[pymethods]
 impl ScopedCapture {
     #[new]
-    #[pyo3(signature=(device=None,*,force_module_load=false))]
-    fn new(device: Option<&Bound<'_, PyAny>>, force_module_load: bool) -> PyResult<Self> {
+    #[pyo3(signature=(device=None,stream=None,force_module_load=false))]
+    fn new(
+        device: Option<&Bound<'_, PyAny>>,
+        stream: Option<&events::Stream>,
+        force_module_load: bool,
+    ) -> PyResult<Self> {
         // Modules have already been statically registered by the extension.
         let _ = force_module_load;
-        let target = device_name(device)?;
+        // Stream handles share the device's ordered queue. Check the
+        // supplied device before beginning a recording on that queue.
+        let target = if let Some(stream) = stream {
+            check_device(&stream.target)?;
+            if device.is_some() && device_name(device)? != stream.target {
+                return Err(value_error("stream and capture devices differ"));
+            }
+            stream.target.clone()
+        } else {
+            device_name(device)?
+        };
         open(&target)?;
         Ok(Self {
             target,
@@ -350,9 +368,12 @@ impl ScopedCapture {
         Ok(self.graph.as_ref().ok_or_else(no_capture)?.clone_ref(py))
     }
 }
-#[pyfunction]
-fn capture_launch(py: Python<'_>, graph: &Graph) -> PyResult<()> {
+#[pyfunction(signature=(graph,stream=None))]
+fn capture_launch(py: Python<'_>, graph: &Graph, stream: Option<&events::Stream>) -> PyResult<()> {
     check_device(&graph.target)?;
+    if stream.is_some_and(|s| s.target != graph.target) {
+        return Err(value_error("stream and graph devices differ"));
+    }
     if active() {
         return append(&graph.target, Op::Replay(graph.commands.clone()));
     }
