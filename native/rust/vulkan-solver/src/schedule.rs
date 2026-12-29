@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! DWVK0002 extends the static fixture with prescribed heads and forcing.
+//! DWVK0003 also distinguishes transient steps with zero elastic storage.
+//! DWVK0005 includes layer geometry, convertible cells and specific yield.
+//! DWVK0008 follows a confined derivative payload with a DWVK0003 schedule.
+//! DWVK0009 combines time contributions to one static log-K field.
+//! DWVK000A and DWVK000B add convertible geometry and specific yield to 8 and 9.
+//! Keep every step in DIS free-row order. The GPU performs the permutation
+//! when it installs a new period, without downloading the previous state.
+use crate::{model::Params, streams, Result};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hasher},
+    ops::Range,
+};
+
+pub struct Schedule {
+    pub steps: Vec<Step>,
+    pub upload: usize,
+    pub forcing: Vec<f64>,
+    pub shared_bytes: usize,
+    pub history: usize,
+    pub fixed: usize,
+    pub convertible: bool,
+    pub directed: bool,
+    pub reaches: usize,
+    pub exchanges: usize,
+}
+
+pub struct Step {
+    pub source: i32,
+    gross: i32,
+    pub storage: i32,
+    pub ghb: i32,
+    ghb_head: i32,
+    pub offsets: i32,
+    pub prescribed: i32,
+    pub transient: bool,
+}
+
+impl Step {
+    // Stage borrows otherwise unused parent/child slots for field addresses.
+    // Other commands retain the original level parameters.
+    pub fn bind(&self, p: &mut Params, endpoint: i32) {
+        p[9] = self.gross;
+        p[10] = self.storage;
+        p[11] = self.ghb;
+        p[12] = endpoint;
+        p[13] = self.ghb_head;
+        p[14] = self.offsets;
+        p[26] = i32::from(self.transient);
+        p[30] = self.prescribed;
+        p[31] = self.source;
+    }
+}
+
+// Only immutable inputs may share an address. A matching fingerprint
+// shortlists candidates. Confirm every bit, including the sign of zero.
+// Compact the validated tail in place before reading the next step.
+#[derive(Default)]
+struct Fields(HashMap<(usize, u64), Vec<usize>>);
+impl Fields {
+    fn retain(&mut self, buffer: &mut [f64], region: Range<usize>, cursor: &mut usize) -> usize {
+        let mut fingerprint = DefaultHasher::new();
+        for value in &buffer[region.clone()] {
+            fingerprint.write_u64(value.to_bits());
+        }
+        let candidates = self
+            .0
+            .entry((region.len(), fingerprint.finish()))
+            .or_default();
+        for &position in candidates.iter() {
+            if buffer[position..position + region.len()]
+                .iter()
+                .zip(&buffer[region.clone()])
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+            {
+                return position;
+            }
+        }
+        let position = *cursor;
+        debug_assert!(position <= region.start);
+        *cursor += region.len();
+        if position != region.start {
+            buffer.copy_within(region, position);
+        }
+        candidates.push(position);
+        position
+    }
+}
+
+fn count(file: &mut impl crate::Source) -> Result<usize> {
+    let mut bytes = [0; 4];
+    file.read_exact(&mut bytes)?;
+    Ok(u32::from_le_bytes(bytes) as usize)
+}
+
+impl Schedule {
+    pub fn read(
+        file: &mut impl crate::Source,
+        p: &mut Params,
+        doubles: &mut usize,
+        principal: &[f64],
+        fixed: usize,
+        version: u8,
+    ) -> Result<Self> {
+        let directed = version == b'6';
+        let routed = version == b'7';
+        let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
+        let periods = convertible || matches!(version, b'3' | b'8' | b'9');
+        let n = principal.len();
+        let steps = count(file)?;
+        let reaches = if routed { count(file)? } else { 0 };
+        if routed && !(1..=n).contains(&reaches) {
+            return Err("invalid reach count".into());
+        }
+        let routing = streams::WIDTH * reaches;
+        let remaining = usize::try_from(file.size()? - file.stream_position()?)?;
+        // The total descriptor, all push constants and all shader addresses
+        // must fit before allocating any untrusted schedule payload.
+        let header = if periods { 8 } else { 4 };
+        let geometry = if convertible { 2 * (n + fixed) } else { 0 };
+        let yield_count = if convertible { n } else { 0 };
+        let minimum = header + (6 * n + 1 + fixed + yield_count + routing) * 8;
+        if steps == 0 || steps > remaining / minimum || remaining / 8 > i32::MAX as usize {
+            return Err("invalid schedule size".into());
+        }
+        // Two face slopes in each horizontal direction precede h0.
+        // Vertical conductances stay saturated in these NPF equations.
+        // Directed planes recover the opposite slope from the adjacent
+        // free row and include a CHD neighbour in the local tangent.
+        let base = *doubles + if convertible && !directed { 8 * n } else { 0 };
+        let upload = base + 2 * n; // previous head and live operator tangent
+        let history = upload + n + (remaining - steps * header) / 8;
+        // A single-step run can read the actual head buffer at exit.
+        let exchanges = if steps == 1 {
+            history
+        } else {
+            history + n * steps
+        };
+        let end = exchanges + streams::OUTPUTS * reaches * steps;
+        if end > i32::MAX as usize {
+            return Err("schedule offset overflow".into());
+        }
+        p[19] = base as i32;
+        let mut forcing = principal.to_vec();
+        if convertible {
+            if remaining < steps * minimum + geometry * 8 {
+                return Err("truncated convertible geometry".into());
+            }
+            crate::model::append_f64(file, &mut forcing, geometry)?;
+            let fields = &forcing[n..];
+            if fields.iter().any(|v| !v.is_finite() || v.abs() >= 1e20)
+                || fields[n + fixed..].contains(&0.)
+            {
+                return Err("invalid bottom or signed thickness".into());
+            }
+        }
+        if directed {
+            if steps != 1 || remaining < minimum + geometry * 8 + 24 {
+                return Err("expected one steady drain step".into());
+            }
+            for _ in 0..3 {
+                let mut bytes = [0; 8];
+                file.read_exact(&mut bytes)?;
+                let value = f64::from_le_bytes(bytes);
+                if !value.is_finite() || value <= 0. {
+                    return Err("invalid drain continuation scale".into());
+                }
+                forcing.push(value);
+            }
+        }
+        let mut records = Vec::new();
+        let mut fields = Fields::default();
+        let mut unshared = forcing.len();
+        for _ in 0..steps {
+            let transient = if periods {
+                match count(file)? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err("invalid stress period kind".into()),
+                }
+            } else {
+                false
+            };
+            if directed && transient {
+                return Err("drain continuation requires steady flow".into());
+            }
+            let entries = count(file)?;
+            let len = 6 * n + 1 + 4 * entries + fixed + yield_count;
+            let begin = forcing.len();
+            if upload + unshared + len + routing > history {
+                return Err("truncated schedule".into());
+            }
+            crate::model::append_f64(file, &mut forcing, len + routing)?;
+            let step = &forcing[begin..];
+            let offsets = &step[5 * n..=6 * n];
+            let exchange_end = len - fixed - yield_count;
+            if convertible {
+                let bottom = &forcing[n..2 * n + fixed];
+                let height = &forcing[2 * n + fixed..3 * n + 2 * fixed];
+                if (0..n)
+                    .any(|i| height[i] > 0. && step[3 * n + i] > 0. && step[4 * n + i] < bottom[i])
+                    || (0..fixed)
+                        .any(|i| height[n + i] > 0. && step[len - fixed + i] < bottom[n + i])
+                {
+                    return Err("convertible boundary head below cell bottom".into());
+                }
+            }
+            let yield_rates = &step[exchange_end..len - fixed];
+            if yield_rates.iter().enumerate().any(|(i, &rate)| {
+                rate < 0. || (rate != 0. && (!transient || forcing[2 * n + fixed + i] < 0.))
+            }) || step.iter().any(|v| !v.is_finite())
+                || (periods && !transient && step[2 * n..3 * n].iter().any(|&rate| rate != 0.))
+                || (0..n).any(|i| {
+                    step[n + i] < step[i].abs() || step[2 * n + i] < 0. || step[3 * n + i] < 0.
+                })
+                || offsets[0] != 0.
+                || offsets[n] != entries as f64
+                || offsets
+                    .windows(2)
+                    .any(|pair| pair[0] > pair[1] || pair[0].fract() != 0.)
+                || step[len - fixed..len].iter().any(|v| v.abs() >= 1e20)
+            {
+                return Err("invalid scheduled row or CSR offset".into());
+            }
+            for &[c, stage, bed, kind] in step[6 * n + 1..exchange_end].as_chunks::<4>().0 {
+                if c < 0. || !(kind == 0. || (kind == 1. && stage >= bed)) {
+                    return Err("invalid DRN or RIV entry".into());
+                }
+            }
+            if routed {
+                streams::validate(&step[len..], n)?;
+            }
+            unshared += len + routing;
+            let mut cursor = begin;
+            let bounds = [
+                0,
+                n,
+                2 * n,
+                3 * n,
+                4 * n,
+                5 * n,
+                exchange_end,
+                len + routing,
+            ];
+            let mut addresses = [0; 7];
+            for (slot, pair) in bounds.windows(2).enumerate() {
+                let range = begin + pair[0]..begin + pair[1];
+                // A single plane needs no lookup. In particular its
+                // source immediately follows the three shift parameters.
+                let pos = if steps == 1 {
+                    cursor = range.end;
+                    range.start
+                } else {
+                    fields.retain(&mut forcing, range, &mut cursor)
+                };
+                addresses[slot] = (upload + pos) as i32;
+            }
+            forcing.truncate(cursor);
+            let [source, gross, storage, ghb, ghb_head, offsets, tail] = addresses;
+            records.push(Step {
+                source,
+                gross,
+                storage,
+                ghb,
+                ghb_head,
+                offsets,
+                prescribed: tail + yield_count as i32,
+                transient,
+            });
+        }
+        if file.stream_position()? != file.size()? {
+            return Err("unexpected schedule data".into());
+        }
+        let saved = unshared - forcing.len();
+        let history = history - saved;
+        let exchanges = exchanges - saved;
+        *doubles = end - saved;
+        Ok(Self {
+            steps: records,
+            upload,
+            forcing,
+            shared_bytes: saved * 8,
+            history: if steps == 1 { p[18] as usize } else { history },
+            fixed,
+            convertible,
+            directed,
+            reaches,
+            exchanges,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_only_identical_fields_including_signed_zero() {
+        let mut fields = Fields::default();
+        let mut cursor = 0;
+        // A different last bit or negative zero must not alias. Compact
+        // forward in place, then reuse the moved field from a later step.
+        let next = 1.0f64.next_up();
+        let mut data = [1., 0., 1., 0., 1., -0., next, 0., 1., -0.];
+        let mut positions = Vec::new();
+        for i in (0..data.len()).step_by(2) {
+            positions.push(fields.retain(&mut data, i..i + 2, &mut cursor));
+        }
+        assert_eq!(positions, [0, 0, 2, 4, 2]);
+        assert_eq!(cursor, 6);
+        assert!(data[3].is_sign_negative());
+        assert_eq!(data[4], next);
+    }
+}

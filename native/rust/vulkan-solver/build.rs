@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use std::{env, path::PathBuf, process::Command};
+
+fn main() {
+    let hydrology = std::env::var_os("CARGO_FEATURE_HYDROLOGY").is_some();
+    println!("cargo:rerun-if-changed=shaders");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let mut list = String::new();
+    for (group, kernels) in [
+        (
+            "multigrid",
+            "stage differentiate diagonal aggregate initialize relax restrict_grid prolong residual gather coarse factor_lines solve_lines solve_triplet short_triplets restrict_lines",
+        ),
+        ("vector", "physical jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
+        ("sweeps", "local_sweeps local_interpolate"),
+        ("column", "column"),
+        ("stream", "route slope"),
+        ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
+        ("scalar", "rotate backsolve correction trial gradient check_gradient"),
+    ] {
+        if !hydrology && matches!(group,"plane"|"stream"|"sweeps") {continue;}
+        for name in kernels.split_whitespace() {
+            if !hydrology && matches!(name,"scaled_rhs"|"scaled_norm") {continue;}
+            for mode in if group == "vector" {
+                &["shared", "shuffle", "lanes", "tree"][..]
+            } else {
+                &[""][..]
+            } {
+                // Only shaders that access live preconditioned vectors
+                // need a storage variant. The trial always backs up FP64
+                // heads in the dead Z allocation.
+                let widths: &[u32] = match name {
+                    "initialize" | "relax" | "coarse" | "residual" | "restrict_grid"
+                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" => &[32, 64],
+                    _ => &[0],
+                };
+                for &width in widths {
+                    let variants = match name {
+                        "differentiate" => &[1][..],
+                        "gradient" | "seed" => &[0, 1][..],
+                        "stage" | "metrics" => &[0, 1, 2, 3][..],
+                        "physical" => &[0, 1, 2, 3, 4][..],
+                        "trial" => &[0, 2, 4][..],
+                        "jacobian" | "verify" => &[0, 1, 2][..],
+                        "prolong" | "correction" | "relax" | "residual" | "restrict_grid" | "gather" => &[0, 2][..],
+                        _ => &[0][..],
+                    };
+                    for &variant in variants {
+                        if !hydrology && variant != 0 {continue;}
+                        compile(&out, group, name, mode, width, variant);
+                        let id = format!("{name}{mode}");
+                        let file = format!("/{id}{width}{variant}.spv");
+                        list.push_str(&format!(
+                            r#"("{name}","{mode}",{width},{variant},include_bytes!(concat!(env!("OUT_DIR"),"{file}"))),"#
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    std::fs::write(
+        out.join("shaders.rs"),
+        format!("const SHADERS:&[(&str,&str,u32,u8,&[u8])]=&[{list}];"),
+    )
+    .unwrap();
+}
+
+fn compile(out: &std::path::Path, group: &str, name: &str, mode: &str, width: u32, variant: u8) {
+    let id = format!("{name}{mode}{width}{variant}");
+    let folder = if matches!(group, "plane" | "stream") {
+        "shaders/physics"
+    } else {
+        "shaders"
+    };
+    let file = out.join(format!("{id}.spv"));
+    let output = Command::new("glslangValidator")
+        .args(["--target-env", "vulkan1.1", "-V", "-Ishaders"])
+        .arg(format!("-D{}=1", name.to_uppercase()))
+        .arg(format!("-DMODE_{}=1", mode.to_uppercase()))
+        .arg(format!("-DZ_WIDTH={width}"))
+        .arg(format!("-DSTREAMS={}", u8::from(variant == 3)))
+        .arg(format!("-DHEAD_PAIR={}", u8::from(variant == 4)))
+        .arg(format!("-DCONVERTIBLE={}", u8::from(variant != 0)))
+        .arg(format!(
+            "-DDIRECTED={}",
+            u8::from(matches!(variant, 2 | 4) || matches!(group, "plane" | "sweeps"))
+        ))
+        .arg(format!("{folder}/{group}.comp"))
+        .arg("-o")
+        .arg(&file)
+        .output()
+        .expect("install glslangValidator");
+    assert!(
+        output.status.success(),
+        "{} {} {}",
+        name,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let status = Command::new("spirv-val")
+        .args(["--target-env", "vulkan1.1"])
+        .arg(file)
+        .status()
+        .expect("install SPIR-V Tools");
+    assert!(status.success());
+}

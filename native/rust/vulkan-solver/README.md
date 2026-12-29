@@ -1,0 +1,104 @@
+# Direct Vulkan finite volumes
+
+This independent Cargo workspace provides a Rust library and a thin file
+driver. Its only Rust dependency is ash. It shares neither compiler state
+nor buffers with the Warp importer or CubeCL. Choosing this path is
+explicit. It does not change the checked compiler, its transactional
+guarantees or the existing static diffusion implementation.
+
+## Build and test
+
+Use a recent stable Rust with slice::as_chunks, glslangValidator and
+spirv-val. Run these commands here. Omit the feature for ordinary diffusion.
+The second test command requires a Vulkan 1.2 adapter with shaderFloat64,
+robustBufferAccess, six storage bindings and 256 threads per workgroup.
+
+```sh
+cargo test --locked --release
+cargo test --locked --release --features hydrology -- --include-ignored --test-threads=1
+cargo build --locked --release --features hydrology
+```
+
+## From Rust
+
+Add a path dependency on package `finite-volume`. The library is
+`gpu_execution_fvm`. A stationary three-site bar with a unit source
+and two equal conductances has temperature 0.5 at its centre.
+
+```rust
+use gpu_execution_fvm::{Grid, Period, Result};
+
+fn main() -> Result<()> {
+    let grid = Grid {
+        shape: [3, 1, 1],
+        state: &[2, 1, 2],
+        initial: &[0.; 3],
+        faces: [&[1., 1., 0.], &[0.; 3], &[0.; 3]],
+        mobility: None,
+    };
+    let steps = [Period {
+        prescribed: &[0., 0.],
+        source: &[1.],
+        ..Default::default()
+    }];
+    let mut plan = grid.plan(&steps, 24, false, "")?;
+    let report = plan.run()?;
+    assert!((plan.field(0)?[0] - 0.5).abs() < 1e-10);
+    println!("{:?}", report);
+    Ok(())
+}
+```
+
+Use positive face conductances and zero missing faces. Free and prescribed
+arrays use their own increasing x-fastest order. The scheduled problem
+balances diffusion, capacity times the increment divided by dt, linear
+transfer and local one-sided or limited exchanges against net inflow.
+An explicit steady period breaks storage coupling. A transient period
+uses the last accepted field, or the initial field at step zero. Supply
+gross rates separately when a net inflow hides cancellation. Tests in
+`tests/api.rs` include switching and independent endpoint calculations.
+
+## Execution contract
+
+The plan owns buffers, recorded commands, descriptors and pipelines.
+A run restores the original field, executes all periods, then any requested
+tangent and reverse sweeps. Endpoints remain on the device until requested.
+A failed solve invalidates exports. Construct a new plan for changed inputs.
+The slice constructor stages a temporary host payload. Prefer Plan::load
+for very large files. Independent physical qualification remains the
+calling application's responsibility.
+
+Each free connected component must touch a prescribed value through
+positive faces on the ordinary path. The optional hydrology feature adds
+upstream saturation, integrated storage and yield, the directed plane
+extension and routed chain exchanges. The latter two use the extended
+file interface and have separate grounding checks. It does not implement
+a general package translator. It cannot guarantee convergence on arbitrary
+nonlinear inputs or provide the production sparse recovery stack.
+
+Two ordered modified Gram-Schmidt passes, separate V and Z, true
+residual checks, backtracking, physical gates and device Galerkin assembly
+are retained. The strict default is FP64. The automatic reduction chooses
+the ordered subgroup path only with suitable capabilities and otherwise
+uses shared memory. The optional tree order and reduced Z precision
+change arithmetic. Vertical segmented lines require multiple layers.
+
+## Existing files and Python callers
+
+```sh
+target/release/finite-volume INPUT OUTPUT 24 2 auto
+```
+
+The driver emits settings then JSON lines for a cold run and two warm
+runs, and saves the last result. Set DW_VK_PCI to select a device.
+DW_VK_LINES=1 selects vertical lines. Pass the executable with --binary
+to the independent Python audit drivers linked in [ORIGIN.md](ORIGIN.md).
+No Python, CUDA or Warp runtime participates in the numerical loop.
+
+Plan::from_bytes and Plan::load share the validated little-endian decoder.
+The default supports static DWVK0001, scheduled 2 and 3, derivative 4
+and scheduled derivative 8 and 9. The hydrology feature adds 5, 6, 7,
+A and B. All formats preserve original free-row order on output.
+Plan::write_results also emits the low term when enabled, routed
+exchanges and derivative planes in the source format. See the pinned
+[format and numerical guide](https://github.com/pdurney93/DarcyWarp/blob/b057a7c39c8f848f413b7e23cb7627b64393756e/vulkan/README.md).

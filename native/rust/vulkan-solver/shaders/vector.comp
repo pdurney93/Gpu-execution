@@ -1,0 +1,422 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+#extension GL_GOOGLE_include_directive : require
+#ifdef MODE_LANES
+#define MODE_SHUFFLE
+#endif
+#ifdef MODE_SHUFFLE
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle_relative : require
+#endif
+#include "common.glsl"
+#include "schedule.glsl"
+#if defined(PROJECT) && defined(MODE_LANES)
+layout(local_size_x=256, local_size_x_id=0) in;
+#else
+layout(local_size_x=256) in;
+#endif
+// Do not assume the mapping between local invocation IDs and subgroup
+// lanes. Give the reduction a logical lane order on 32-wide subgroups.
+#ifdef MODE_SHUFFLE
+#undef lane
+#undef id
+#define lane int(32u*gl_SubgroupID+gl_SubgroupInvocationID)
+#define id (group*int(gl_WorkGroupSize.x)+lane)
+#endif
+shared double scratch[256];
+
+// Match Warp 1.17 tile_sum. Eight groups of 32 use descending offsets,
+// followed by a serial sum of their eight leaders. No partial group exits.
+double tile(double value) {
+    precise double x=value;
+#ifdef MODE_TREE
+    scratch[lane]=x;
+    for(int step=128;step>0;step/=2) {
+        barrier();
+        if (lane<step) scratch[lane]+=scratch[lane+step];
+    }
+    barrier();
+    x=scratch[0];
+    barrier();
+    return x;
+#else
+#ifdef MODE_SHUFFLE
+    for(int step=16; step>0; step/=2)
+        x+=packDouble2x32(subgroupShuffleDown(unpackDouble2x32(x),step));
+    if ((lane&31)==0) scratch[lane/32]=x;
+#else
+    scratch[lane]=x;
+    for(int step=16; step>0; step/=2) {
+        barrier();
+        if ((lane&31)<step) scratch[lane]+=scratch[lane+step];
+    }
+#endif
+    barrier();
+    if(lane==0) {
+        x=scratch[0];
+        for(int j=1;j<8;++j) {
+#ifdef MODE_SHUFFLE
+            x+=scratch[j];
+#else
+            x+=scratch[32*j];
+#endif
+        }
+    }
+    barrier();
+    return x;
+#endif
+}
+void partialSum(int channel,double value) {
+#if defined(MODE_LANES) && !defined(PHYSICAL) && !defined(SEED)
+    precise double x=value;
+    for(int step=16;step>0;step/=2)
+        x+=packDouble2x32(subgroupShuffleDown(unpackDouble2x32(x),step));
+    if ((lane&31)==0) d[p.part+id/32]=x;
+#else
+    double total=tile(value);
+    if (lane==0) d[p.part+channel*blocks+group]=total;
+#endif
+}
+double finalSum(int channel) {
+    precise double sum=0.0LF;
+    for(int k=lane;k<blocks;k+=256) {
+#if defined(MODE_LANES) && (defined(COMBINE) || defined(SCALED_NORM))
+        precise double total=d[p.part+8*k];
+        for(int j=1;j<8;++j) total+=d[p.part+8*k+j];
+        sum+=total;
+#else
+        sum+=d[p.part+channel*blocks+k];
+#endif
+    }
+    return tile(sum);
+}
+
+double element(int i) {
+#ifdef VERIFY
+    return d[p.delta+i];
+#else
+    return z[p.x+i];
+#endif
+}
+double action(int t) {
+    double h=element(t);
+    precise double val=0.0LF;
+    for (int k=0;k<(DIRECTED==1?4:6);++k) {
+        int dir=k/2+(k%2)*3;
+        int j=link(t,dir);
+#if DIRECTED
+        if(j>=0) {
+            val=fma(weight(j,dir<3?dir+3:dir-3),h,val);
+            val=fma(-weight(t,dir),element(j),val);
+        }
+        continue;
+#elif CONVERTIBLE
+        if(dir%3!=2) {
+            int base=slopeBase(t,dir);
+            val=fma(d[base],h,val);
+            if(j>=0) val=fma(d[base+p.n],element(j),val);
+            continue;
+        }
+#endif
+        double c=weight(t,dir);
+        val=fma(c,h,val);
+        if (j>=0) val=fma(-c,element(j),val);
+    }
+    if (p.h0!=0) val=fma(d[p.h0+p.n+t],h,val);
+    return val/d[p.scale+t];
+}
+void main() {
+    int i=id;
+#if defined(JACOBIAN) || defined(VERIFY)
+    double term=0.0LF;
+    if(i<p.n){
+        int t=indices[p.dis+i];
+        double value=action(t);
+#ifdef VERIFY
+        value=d[p.rhs+i]-value;
+        term=value*value;
+#else
+        term=value*v[i];
+#endif
+        d[p.w+i]=value;
+    }
+    partialSum(0,term);
+#elif defined(SCALED_RHS)
+    double term=0.0LF;
+    if(i<p.n) {
+        int t=indices[p.dis+i];
+        double value=d[p.rhs+i]/d[p.scale+t];
+        d[p.rhs+i]=value;
+        d[p.w+i]=value;
+        term=value*value;
+    }
+    partialSum(0,term);
+#elif defined(SCALED_NORM)
+    double l2=finalSum(0);
+    if(lane==0) {
+        s[26]=s[18];
+        beta=sqrt(l2);
+        target=1.e-6LF*beta;
+        estimate=target;
+        iterations=0.0LF;
+        if(!finite64(beta) || beta<=0.0LF || control[0]!=0u) s[0]=9.0LF;
+    }
+#elif defined(PROJECT)
+    double term=0.0LF;
+    if (i<p.n) {
+        double a=product;
+        double w=fma(-a,v[p.row*p.n+i],d[p.w+i]);
+        d[p.w+i]=w;
+        term=w*(p.option!=0?w:v[p.offset*p.n+i]);
+        if (i==0) {
+            if (p.pass==0) H(p.row,p.col)=a;
+            else H(p.row,p.col)+=a;
+        }
+    }
+    partialSum(0,term);
+#elif defined(COMBINE)
+    double value=finalSum(0);
+    if (lane==0) product=value;
+#elif defined(SEED)
+    // Forcing and observations use free DIS order. The operator is
+    // transposed before row scaling. Prescribed heads have zero variation.
+    double rhs=0.0LF, weighted=0.0LF;
+    if(i<p.n) {
+        int t=indices[p.dis+i];
+        int seed=p.offset;
+        double h=d[p.head+t];
+        if(p.option==0) {
+            rhs=d[seed+i];
+            for(int k=0;k<6;k++) {
+                int j=link(t,k);
+                if(j==-1) continue;
+                int base=p.parent+(k%3)*p.n;
+                double dr=d[base+i]*d[p.xc+i];
+                if(j>=0) {
+                    int r=indices[p.colour+j];
+                    dr+=d[base+r]*d[p.xc+r];
+                }
+                double other=d[p.head+(j>=0?j:p.n-1-j)];
+#if CONVERTIBLE
+                rhs-=logFactor(t,j,k,h,other)*(h-other)*dr;
+#else
+                double c=weight(t,k);
+                rhs-=(c*(h-other))*c*dr;
+#endif
+            }
+        } else {
+            double w=d[seed+p.n+i];
+            weighted=w*(h-d[seed+i]);
+            rhs=w*weighted;
+        }
+        // C_t u_(t-1) in the forward sweep, C_(t+1) lambda_(t+1)
+        // in reverse. The old endpoint storage derivative has opposite
+        // sign to the current derivative at the same head and rates.
+        if(p.pass!=0) {
+            double rate=d[p.col+i];
+#if CONVERTIBLE
+            double old=d[p.kids+t];
+            rate=storagePair(i,old,old,rate,d[p.nc+i]).y;
+            if(!finite64(rate) || rate<0.0LF) atomicOr(control[0],64u);
+#endif
+            rhs+=rate*d[p.pass+i];
+        }
+        rhs/=d[p.scale+t];
+        d[p.rhs+i]=rhs;
+        d[p.w+i]=rhs;
+        d[p.delta+t]=0.0LF;
+    }
+    partialSum(0,rhs*rhs);
+    partialSum(1,weighted*weighted);
+#elif defined(SEED_NORM)
+    double l2=finalSum(0), loss=0.5LF*finalSum(1);
+    if(lane==0) {
+        beta=sqrt(l2);
+        target=1.e-11LF*beta;
+        estimate=target;
+        iterations=0.0LF;
+        s[15]=loss;
+        if(!finite64(beta) || !finite64(loss) || control[0]!=0u) s[0]=7.0LF;
+    }
+#elif defined(PHYSICAL)
+    double flow=0.0LF, scaled=0.0LF, head2=0.0LF, gross=0.0LF, failed=0.0LF;
+    if (i<p.n) {
+        double h=d[p.head+i], q=d[p.src+i];
+        precise double div=0.0LF;
+        double through=abs(q), anchor=0.0LF, roundoff=0.0LF;
+        gross=abs(q);
+#if CONVERTIBLE
+        precise double wetDiagonal=0.0LF, donor=0.0LF, fixedSlope=0.0LF;
+#endif
+        for(int k=0;k<(DIRECTED==1?4:6);++k){
+            int dir=k/2+3*(k%2);
+            int j=link(i,dir);
+#if DIRECTED
+            // Each positive face owns the shared saturated conductance.
+            int owner=dir<3?i:j;
+            double c=0.0LF;
+            if(owner>=0) c=d[p.scale+p.n+(dir%3)*p.n+owner];
+            else if(owner < -1) c=d[p.scale+3*p.n+2*(-2-owner)+dir%3];
+#elif CONVERTIBLE
+            bool live=p.col!=0 && dir%3!=2;
+            double c=live ? fullWeight(i,dir) : weight(i,dir);
+#else
+            double c=weight(i,dir);
+#endif
+            double other=d[p.head+(j>=0?j:p.n-1-j)];
+            precise double diff=h-other;
+#if HEAD_PAIR
+            diff+=d[p.h0+i]-(j>=0?d[p.h0+j]:0.0LF);
+#endif
+#if CONVERTIBLE
+            if(dir%3!=2) c=linearizeFace(i,j,dir,h,other,diff,c,fixedSlope);
+#if !DIRECTED
+            if (live) {
+                // Packed Newton line smoother uses current symmetric
+                // conductances with the donor correction on the diagonal.
+                d[p.weight+dir*p.n+i]=c;
+                donor+=d[slopeBase(i,dir)]-c;
+            }
+#endif
+            wetDiagonal+=c;
+#endif
+            precise double flux=c*diff;
+            div+=flux;
+            through+=abs(flux);
+            if (j<0) {gross+=abs(flux);anchor+=c;}
+            if (flux!=0.0LF) roundoff+=2.220446049250313e-16LF*(abs(h)+abs(other))*c;
+        }
+#if DIRECTED
+        // A positive current CHD conductance marks this component.
+        // Direction 5 has no faces and is reused after grounding.
+        d[p.weight+5*p.n+i]=anchor;
+#endif
+        flow=q-div;
+        double diag=d[p.scale+i];
+        int dis=indices[p.colour+i];
+        bool forced=q!=0.0LF;
+        if (p.h0!=0) {
+            Boundary loads=boundary(int(s[19]),int(s[30]),int(s[31]),dis,h);
+            double storage=d[int(s[29])+dis];
+#if CONVERTIBLE
+            dvec2 pair=storagePair(dis,h,d[p.h0+i],storage,d[int(s[21])+dis]);
+            double rate=pair.x;
+            storage=pair.y;
+#else
+            double rate=storage*(h-d[p.h0+i]);
+#endif
+            double tangent=storage+loads.tangent;
+            // Refresh the live Jacobian on every trial, including retries.
+            // Scaling and preconditioning use the step's previous active set.
+#if DIRECTED
+            d[p.h0+p.n+i]=tangent+fixedSlope;
+#else
+            d[p.h0+p.n+i]=tangent;
+#endif
+            flow=flow-rate-loads.ghb-loads.drain-loads.river;
+#if STREAMS
+            flow-=loads.stream;
+#endif
+#if CONVERTIBLE
+            diag=wetDiagonal+tangent;
+#if !DIRECTED
+            if(p.col!=0) d[p.anchor+i]=tangent+max(donor,0.0LF);
+#endif
+#else
+            diag=d[p.h0+2*p.n+i]+tangent;
+#endif
+            // Opposing fixed source entries cancel in the equation. Their
+            // gross sum only determines whether a row may be negligible.
+            double added=abs(rate)+loads.gross;
+            through+=added;
+            gross+=added;
+            anchor+=tangent;
+            forced=forced || d[int(s[28])+dis]>0.0LF || added>0.0LF;
+            if(!finite64(diag) || diag<0.0LF || (DIRECTED==0 && diag==0.0LF)) atomicOr(control[0],8u);
+        }
+#if DIRECTED
+        // The correction is scaled after the current diagonal is built.
+        scaled=flow;
+#else
+        scaled=flow/d[p.scale+i];
+#endif
+        if (DIRECTED==1 || anchor>0.0LF || forced || abs(flow)>1.e-12LF) {
+#if DIRECTED
+            // Same diagnostic denominator as dw-core. A nonzero
+            // residual at a closed isolated drain is never convergence.
+            double equivalent=flow/max(diag,1.e-25LF);
+#else
+            double equivalent=flow/diag;
+#endif
+            head2=equivalent*equivalent;
+        }
+#if DIRECTED
+        if(diag==0.0LF && flow!=0.0LF) failed=1.0LF;
+#else
+        double allowance=anchor>0.0LF?anchor*1.e-6LF:max(1.e-12LF,through*1.e-11LF);
+        if (abs(flow)>allowance+roundoff || !finite64(allowance+roundoff)) failed=1.0LF;
+#endif
+        if (!finite64(h) || abs(h)>=1.e20LF) atomicOr(control[0],2u);
+        d[p.rhs+dis]=scaled;
+#if DIRECTED
+        d[p.w+dis]=roundoff;
+        // Components touching CHD check the individual row. Keep this
+        // physical conductance separate from the donor Jacobian slope.
+        d[p.anchor+i]=anchor>0.0LF?anchor*1.e-8LF:max(1.e-12LF,through*1.e-10LF);
+#else
+        d[p.w+dis]=scaled;
+#endif
+    }
+    partialSum(0,scaled*scaled);
+    partialSum(1,flow*flow);
+    partialSum(2,head2);
+    partialSum(3,abs(flow));
+    partialSum(4,gross);
+    partialSum(5,flow);
+    partialSum(6,failed);
+#if DIRECTED
+    partialSum(7,abs(flow)>1.e-12LF?1.0LF:0.0LF);
+#endif
+#elif defined(METRICS)
+    double l2=finalSum(0), flow=finalSum(1), head2=finalSum(2);
+    double l1=finalSum(3), gross=finalSum(4), balance=finalSum(5), failed=finalSum(6);
+#if DIRECTED
+    double large=finalSum(7);
+#endif
+    if (lane==0) {
+        beta=sqrt(l2);
+#if STREAMS
+        // Packed SFR uses tighter forcing on transient steps.
+        target=max((s[20]==0.0LF ? 1.e-5LF : 1.e-8LF)*beta,tiny);
+#else
+        target=max(0.01LF*beta,tiny);
+#endif
+        estimate=target;
+        iterations=0.0LF;
+        if (p.option!=0) alpha*=0.5LF; // next trial only
+        s[9]=sqrt(flow/double(p.n));
+        s[10]=sqrt(head2/double(p.n));
+        s[11]=l1/max(tiny,gross);
+        s[12]=balance;
+        s[13]=failed;
+#if DIRECTED
+        if(p.option==0) s[25]=s[9];
+        s[27]=p.option==0?1.0LF:0.0LF;
+        control[1]=0u;
+        control[2]=0u;
+        bool done=failed==0.0LF && s[10]<=1.e-8LF && (s[9]<=1.e-12LF || s[11]<=1.e-10LF);
+        // Require the final unshifted polish as in dw-core. No physical
+        // quantity, boundary flux or trial merit ever contains the shift.
+        // Before scaled_rhs, the estimate slot records whether a
+        // candidate for a polishing step still passes the physical gates.
+        estimate=done?1.0LF:0.0LF;
+        s[14]=done && (large==0.0LF || (s[26]==0.0LF && s[11]<=9.e-11LF)) ? 1.0LF : 0.0LF;
+        double ratio=s[9]/max(s[25],1.e-12LF);
+        s[18]=!done && ratio>1.e-10LF && s[11]>1.e-10LF ? s[22]*min(ratio,1.0LF) : 0.0LF;
+#else
+        s[14]=failed==0.0LF && s[10]<=1.e-6LF && (s[9]<=1.e-12LF || s[11]<=1.e-11LF) ? 1.0LF : 0.0LF;
+#endif
+        if (!finite64(l2+flow+head2+l1+gross+balance) || control[0]!=0u) s[0]=1.0LF;
+    }
+#endif
+}

@@ -1,0 +1,207 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#if CONVERTIBLE && (defined(GRADIENT) || (defined(TRIAL) && HEAD_PAIR))
+#include "schedule.glsl"
+#endif
+#if defined(ROTATE) || defined(BACKSOLVE)
+layout(local_size_x=1) in;
+#else
+layout(local_size_x=256) in;
+#endif
+shared double limits[256];
+#if HEAD_PAIR
+void twoSum(double x,double y,out double hi,out double lo) {
+    precise double sum=x+y;
+    precise double applied=sum-x;
+    precise double error=(x-(sum-applied))+(y-applied);
+    hi=sum;
+    lo=error;
+}
+#endif
+void main() {
+    int i=id;
+#if defined(ROTATE)
+    int j=p.col;
+    double r=sqrt(product), square=0.0LF;
+    iterations+=1.0LF;
+    for (int k=0;k<=j;k++) square+=H(k,j)*H(k,j);
+    if(!finite64(r) || !finite64(square)) {s[0]=2.0LF;return;}
+    bool happy=r<=1.e-14LF*max(sqrt(square),tiny);
+    for (int k=0;k<j;k++) {
+        double a=H(k,j), b=H(k+1,j);
+        H(k,j)=cs(k)*a+sn(k)*b;
+        H(k+1,j)=-sn(k)*a+cs(k)*b;
+    }
+    double a=H(j,j), larger=max(abs(a),r);
+    if (larger==0.0LF) {s[0]=3.0LF;return;}
+    double ratio=min(abs(a),r)/larger;
+    double denominator=larger*sqrt(1.0LF+ratio*ratio);
+    if(!finite64(denominator)) {s[0]=4.0LF;return;}
+    cs(j)=a/denominator;
+    sn(j)=r/denominator;
+    H(j,j)=denominator;
+    g(j+1)=-sn(j)*g(j);
+    g(j)*=cs(j);
+    columns=double(j+1);
+    norm=r;
+    stopped=happy?2.0LF:(abs(g(j+1))<=estimate?1.0LF:(j+1==p.restart?3.0LF:0.0LF));
+    if(stopped!=0.0LF)
+        for(int k=0;k<p.option;k+=3) control[4+k]=0u;
+#elif defined(BACKSOLVE)
+    for(int j=int(columns)-1;j>=0;--j) {
+        double value=g(j);
+        for(int k=j+1;k<int(columns);++k) value-=H(j,k)*y(k);
+        if (H(j,j)==0.0LF) {s[0]=5.0LF;return;}
+        y(j)=value/H(j,j);
+    }
+#elif defined(CORRECTION)
+    double value=0.0LF;
+    if (i<p.n) {
+        value=d[p.delta+i];
+        for(int j=0;j<int(columns);++j) value+=y(j)*z[j*p.n+i];
+#if DIRECTED
+        if(weight(i,5)!=0.0LF) value=0.0LF;
+#endif
+        d[p.delta+i]=value;
+    }
+    limits[lane]=abs(value);
+    for(int step=128;step>0;step/=2) {
+        barrier();
+        if(lane<step) limits[lane]=max(limits[lane],limits[lane+step]);
+    }
+    if (lane==0) d[p.part+8*blocks+group]=limits[0];
+#elif defined(GRADIENT)
+    if(i>=p.n) return;
+    int t=indices[p.dis+i];
+    double adj=d[p.delta+t];
+    if (!finite64(adj)) atomicOr(control[0],64u);
+    if(p.option==0) {
+        d[p.offset+i]=adj;
+    } else {
+        // Each free cell owns its log-K derivative. Its three principal
+        // conductivities vary together. No FP64 scatter is needed.
+        double grad=0.0LF, h=d[p.head+t];
+        for(int k=0;k<6;++k) {
+            int j=link(t,k);
+            if(j==-1) continue;
+            double other=d[p.head+(j>=0?j:p.n-1-j)];
+            double jump=j>=0 ? adj-d[p.delta+j] : adj;
+            double resistance=d[p.parent+(k%3)*p.n+i];
+#if CONVERTIBLE
+            grad-=logFactor(t,j,k,h,other)*(h-other)*resistance*jump;
+#else
+            double c=weight(t,k);
+            grad-=(c*(h-other))*c*resistance*jump;
+#endif
+        }
+        // One writer per free cell. A static parameter receives all
+        // contributions in reverse chronological order on the device.
+        if(p.pass!=0) grad+=d[p.xc+i];
+        if (!finite64(grad)) atomicOr(control[0],64u);
+        d[p.offset+i]=adj;
+        d[p.xc+i]=grad;
+    }
+#elif defined(CHECK_GRADIENT)
+    if(i==0 && control[0]!=0u) s[0]=8.0LF;
+#elif defined(TRIAL)
+#if HEAD_PAIR
+    // The quadratic cap has a double root at zero depth. A dry endpoint
+    // is admissible for an unforced, draining plane row only if every
+    // possible wet donor is strictly below this bottom. b is dead after
+    // the linear solve. Save flags there to avoid racing neighbour reads.
+    if (p.option>=3) {
+        if(i>=p.n) return;
+        int r=indices[p.colour+i];
+        double bottom=bottomAt(r);
+        if(p.option==4) {
+            if(d[p.b+i]!=0.0LF) {
+                d[p.head+i]=bottom;
+                d[p.h0+i]=0.0LF;
+            }
+            return;
+        }
+        precise double depth=(d[p.head+i]-bottom)+d[p.h0+i];
+        bool ready=d[p.src+i]==0.0LF && d[int(s[19])+r]==0.0LF &&
+            d[p.delta+i]<0.0LF && depth>0.0LF && depth<heightAt(r)*1.e-6LF;
+        if(ready) for(int k=0;k<4;k++) {
+            int j=link(i,k/2+3*(k%2));
+            if(j==-1) continue;
+            double other=d[p.head+(j>=0?j:p.n-1-j)];
+            double low=j>=0?d[p.h0+j]:0.0LF;
+            int row=geometryRow(j);
+            precise double above=(other-bottom)+low;
+            precise double wet=(other-bottomAt(row))+low;
+            if(above>=0.0LF && (heightAt(row)<0.0LF || wet>0.0LF)) ready=false;
+        }
+        d[p.b+i]=ready?1.0LF:0.0LF;
+        return;
+    }
+#endif
+    if(p.option==0) {
+        double m=0.0LF;
+        for(int j=lane;j<blocks;j+=256) m=max(m,d[p.part+8*blocks+j]);
+        limits[lane]=m;
+        for(int step=128;step>0;step/=2) {
+            barrier();
+            if (lane<step) limits[lane]=max(limits[lane],limits[lane+step]);
+        }
+        if(lane==0) {
+            maxDelta=limits[0];
+            beta=sqrt(product);
+            if (!finite64(beta) || !finite64(maxDelta) || maxDelta==0.0LF) s[0]=6.0LF;
+            if (stopped==1.0LF && beta>target) estimate*=0.5LF;
+#if DIRECTED
+            alpha=maxDelta>s[24] ? s[24]/maxDelta : 1.0LF;
+#else
+            alpha=maxDelta>50.0LF ? 50.0LF/maxDelta : 1.0LF;
+#endif
+        }
+    } else if (i<p.n) {
+        // The first Z column is dead after back substitution. A rejected
+        // trial must never become the starting point for a shorter step.
+        if (p.option==1) z[i]=d[p.head+i];
+#if HEAD_PAIR
+        // Knuth TwoSum. Preserve the discarded part of the addition
+        // until the next subtraction of the large vertical datum.
+        if(p.option==1) z[p.n+i]=d[p.h0+i];
+        precise double update=fma(alpha,d[p.delta+i],z[p.n+i]);
+        double trial,lo;
+        twoSum(z[i],update,trial,lo);
+#else
+        double trial=z[i]+alpha*d[p.delta+i];
+#endif
+#if DIRECTED
+        int r=indices[p.colour+i];
+        double bottom=d[p.h0+3*p.n+r];
+#if HEAD_PAIR
+        double depth=(trial-bottom)+lo;
+        double oldDepth=(z[i]-bottom)+z[p.n+i];
+        // Wet-start steady planes only. A dry donor with no net
+        // source, GHB or open drain cannot export water. Try bottom,
+        // then recompute every face, including any wet inflow.
+        if(depth<0.0LF && d[p.src+i]==0.0LF && d[int(s[19])+r]==0.0LF) {
+            trial=bottom;
+            lo=0.0LF;
+        }
+#else
+        double depth=trial-bottom;
+        double oldDepth=z[i]-bottom;
+#endif
+        if (d[p.src+i]>0.0LF && d[int(s[19])+r]==0.0LF && depth<=0.0LF && oldDepth>0.0LF) {
+#if HEAD_PAIR
+            twoSum(bottom,0.1LF*oldDepth,trial,lo);
+#else
+            trial=bottom+0.1LF*oldDepth;
+            if(trial==bottom) trial=z[i];
+#endif
+        }
+#if HEAD_PAIR
+        d[p.h0+i]=lo;
+#endif
+#endif
+        d[p.head+i]=trial;
+    }
+#endif
+}

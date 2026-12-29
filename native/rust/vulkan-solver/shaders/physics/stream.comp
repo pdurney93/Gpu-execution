@@ -1,0 +1,209 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// Rectangular steady channel equations from physics/sfr_kernels.py.
+// Groundwater may be transient. Each invocation owns one complete chain.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+struct Reach {
+    double top;
+    double thickness;
+    double bed;
+    double manning;
+    double tol;
+    int limit;
+};
+
+// GLSL has no FP64 pow. Factor out an exact power of two, then use
+// positive Newton iterates for the cube and fifth roots. The reduced
+// arguments are in [0.5,4) or [0.5,16), even for negative exponents.
+double rootOf(double a, int degree) {
+    if(a<=0.0LF || !finite64(a)) return a;
+    int exponent;
+    double m=frexp(a,exponent);
+    int q=exponent/degree;
+    if(q*degree>exponent) q--;
+    double t=ldexp(m,exponent-q*degree);
+    double x=1.0LF+((degree==3)?0.2LF:0.0625LF)*(t-1.0LF);
+    for(int it=0;it<8;it++) {
+        double power=x*x;
+        if(degree==5) power*=power;
+        x+=(t/power-x)/double(degree);
+    }
+    return ldexp(x,q);
+}
+double depthAt(Reach r,double flow) {
+    if(flow<=0.0LF) return 0.0LF;
+    double x=rootOf(flow/r.manning,5);
+    return x*x*x;
+}
+double smoothBed(double depth) {
+    if(depth<=0.0LF) return 0.0LF;
+    if(depth>1.0e-5LF-1.0e-14LF) return 1.0LF;
+    double x=depth/1.0e-5LF;
+    return 2.0LF*x-x*x;
+}
+double exchange(Reach r,double h,double depth) {
+    return smoothBed(depth)*r.bed*(max(h,r.top-r.thickness)-(r.top+depth));
+}
+double discharge(Reach r,double depth) {
+    if(depth<=0.0LF) return 0.0LF;
+    double x=rootOf(depth,3);
+    return smoothBed(depth)*r.manning*depth*x*x;
+}
+bool bracket(Reach r,double depth,double flow,double q) {
+    // Same conservative certificate as _wide_manning_bracket. If its
+    // curvature and rounding margins are inconclusive, evaluate both ends.
+    if(depth-r.tol>1.e-5LF && finite64(flow+depth+r.tol)) {
+        double rel=r.tol/depth;
+        double margin=0.5LF*rel*q*(1.0LF-rel);
+        double roundoff=64.0LF*2.220446049250313e-16LF*max(abs(flow),q);
+        if(abs(flow-q)+roundoff<margin && finite64(q*(1.0LF+rel)*(1.0LF+rel))) return true;
+    }
+    double lo=discharge(r,depth-r.tol);
+    double hi=discharge(r,depth+r.tol);
+    double err=8.0LF*2.220446049250313e-16LF*abs(flow);
+    return finite64(lo) && finite64(hi) && lo-err<=flow && flow<=hi+err;
+}
+
+// Result is depth, downstream discharge, aquifer-to-stream exchange.
+// A negative depth requires fallback or flags a failed reach.
+dvec3 wet(Reach r,double h,double total,double mid) {
+    double bed=0.5LF*r.bed;
+    double demand=mid+bed*max(h-r.top,-r.thickness);
+    if(r.limit<8 || bed<=0.0LF || demand<=0.0LF || !finite64(demand)) return dvec3(-1.0LF);
+    double x=rootOf(demand/r.manning,5);
+    if(bed*x*x*x>demand) x=rootOf(demand/bed,3);
+    for(int it=0;it<8;it++) {
+        double x2=x*x;
+        double depth=x2*x;
+        if(depth<=1.0e-5LF || !finite64(depth)) break;
+        double q=r.manning*depth*x2;
+        double seep=bed*depth;
+        double f=q+seep-demand;
+        if(abs(f)<=32.0LF*2.220446049250313e-16LF*demand) {
+            double gain=exchange(r,h,depth);
+            if(gain>-total && bracket(r,depth,mid+0.5LF*gain,q)) return dvec3(depth,total+gain,gain);
+            break;
+        }
+        double derivative=5.0LF*q+3.0LF*seep;
+        if(derivative<=0.0LF || !finite64(derivative)) break;
+        x-=x*f/derivative;
+    }
+    return dvec3(-1.0LF);
+}
+
+// MF6 hybrid Newton/bisection safeguard for dry, smoothed, and
+// supply-limited reaches. The same limits apply to the shifted solve.
+dvec3 solveReach(Reach r,double h,double total,double mid) {
+    dvec3 result=wet(r,h,total,mid);
+    if(result.x>=0.0LF) return result;
+    const double eps=1.0e-30LF;
+    double initial=depthAt(r,mid);
+    if(!finite64(initial)) return dvec3(-1.0LF);
+    if(r.bed==0.0LF || (h<=r.top && (initial==0.0LF || total<eps)))
+        return dvec3(initial,total,0.0LF);
+    double lo=0.0LF, hi=1.0LF;
+    if(initial>eps) hi=r.top-h>eps ? 0.9LF*initial : 1.1LF*initial+h-r.top;
+    else if(r.top-h<=eps) hi=0.99LF*(h-r.top);
+    double lossHi=min(-exchange(r,h,hi),total);
+    double fLo=-initial;
+    double depthHi=depthAt(r,mid-0.5LF*lossHi);
+    if(!finite64(depthHi)) return dvec3(-1.0LF);
+    if(depthHi>eps && hi-depthHi<eps) hi=depthHi;
+    double depth=0.5LF*(lo+hi), lastChange=0.0LF, lastLoss=0.0LF;
+    int oscillations=0, switches=0;
+    for(int it=0;it<r.limit;it++) {
+        double loss=-exchange(r,h,depth);
+        bool bisect=loss>=total;
+        double next=depth, change=0.0LF;
+        if(!bisect) {
+            double q=discharge(r,depth);
+            double f=mid-0.5LF*loss-q;
+            double df=0.0LF;
+            if(depth>1.0e-5LF) df=-0.5LF*r.bed-(5.0LF/3.0LF)*q/depth;
+            else {
+                double probe=depth+1.998LF*r.tol;
+                double other=mid+0.5LF*exchange(r,h,probe)-discharge(r,probe);
+                if(probe!=depth) df=(f-other)/(depth-probe);
+            }
+            if(abs(df)>eps) change=-f/df;
+            next=depth+change;
+            bisect=(next>=hi || next<=lo) && (abs(change)>abs(lastChange) || next<eps);
+            switches=loss*lastLoss<eps ? switches+1 : 0;
+            if(change*lastChange<eps || abs(change)>abs(lastChange)) oscillations++;
+            bisect=bisect || switches>7 || oscillations>12;
+        } else hi=depth;
+        if(bisect) next=0.5LF*(lo+hi);
+        double nextLoss=-exchange(r,h,next);
+        if(nextLoss>total) {
+            nextLoss=total;
+            if(loss<total && abs(hi-lo)<r.tol*1.0e-6LF) next=depthAt(r,mid-0.5LF*nextLoss);
+        }
+        double error=abs(change);
+        if(bisect) {
+            double hydraulic=depthAt(r,mid-0.5LF*nextLoss);
+            if(!finite64(hydraulic)) break;
+            change=next-hydraulic;
+            if(fLo*change<0.0LF) hi=next;
+            else {lo=next;fLo=change;}
+            error=min(abs(change),abs(hi-lo));
+        }
+        if(error<r.tol) return dvec3(next,total-nextLoss,-nextLoss);
+        depth=next;
+        lastChange=change;
+        lastLoss=bisect?nextLoss:loss;
+    }
+    return dvec3(-1.0LF);
+}
+
+dvec3 evaluate(int j,double upstream,double perturbation) {
+    int cell=indices[int(d[j])];
+    Reach r=Reach(d[j+2],d[j+3],d[j+4],d[j+5],d[j+8],int(d[j+9]));
+    double lateral=max(d[j+7],-upstream);
+    dvec3 a=solveReach(r,d[p.head+cell]+perturbation,upstream+lateral,upstream+0.5LF*lateral);
+    if(a.x<0.0LF || a.y<0.0LF || !finite64(a.x+a.y+a.z)) atomicOr(control[0],512u);
+    return a;
+}
+
+void main() {
+    if(id>=p.pass) return;
+#if defined(SLOPE)
+    // A reach's local perturbation holds upstream discharge fixed.
+    // All shifted solves can therefore run concurrently after routing.
+    int state=int(s[23])+5*id;
+    const double probe=1.e-4LF;
+    dvec3 b=evaluate(int(s[22])+10*id,d[state],probe);
+    double slope=(b.z-d[state+2])/probe;
+    if(!finite64(slope)) atomicOr(control[0],512u);
+    d[state+4]=slope;
+#else
+    int start,history;
+    if(p.option==0) {
+        start=p.offset;
+        history=p.col;
+        if(id==0) {
+            s[22]=double(start);
+            s[23]=double(history);
+        }
+    } else {
+        start=int(s[22]);
+        history=int(s[23]);
+    }
+    if(d[start+10*id+1]==0.0LF) return;
+    double upstream=0.0LF;
+    for(int k=id;k<p.pass;k++) {
+        int j=start+10*k;
+        if(k!=id && d[j+1]!=0.0LF) break;
+        int state=history+5*k;
+        upstream+=d[j+6];
+        dvec3 a=evaluate(j,upstream,0.0LF);
+        d[state]=upstream;
+        d[state+1]=a.x;
+        d[state+2]=a.z;
+        d[state+3]=a.y;
+        upstream=a.y;
+    }
+#endif
+}

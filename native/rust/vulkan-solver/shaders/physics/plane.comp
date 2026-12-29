@@ -1,0 +1,194 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// Directed upstream V-cycle and drain switch continuation, following
+// dw-core 1738c7a. Horizontal faces have distinct endpoint slopes.
+#extension GL_GOOGLE_include_directive : require
+#define GROUNDING
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+int side(int k) { return k/2+3*(k%2); }
+
+
+// At equality, take the opening derivative only for the initial inflow
+// deficit. Positive flow here is the negative of dw-core's residual.
+double restraint(int i) {
+    double anchor=d[p.h0+p.n+i];
+    int r=indices[p.colour+i];
+    if(s[27]!=0.0LF && s[14]==0.0LF && d[p.src+i]>0.0LF && d[p.rhs+r]>0.0LF) {
+        int offsets=int(s[31]);
+        int first=int(d[offsets+r]), end=int(d[offsets+r+1]);
+        for(int k=first;k<end;k++) anchor+=d[offsets+p.n+1+4*k];
+    }
+    return anchor;
+}
+
+// A plane can have a genuinely undetermined dry datum. The initial
+// heads are wet and all drain elevations are at those heads. Raising
+// a dry donor to its bottom preserves saturation and derivative zero,
+// cannot open a drain and cannot switch to a wet donor. Require both
+// endpoint slopes of every incident face and the full row to vanish.
+bool dryDatum(int i) {
+    int r=indices[p.colour+i];
+    if(s[18]!=0.0LF || d[p.src+i]!=0.0LF || d[p.rhs+r]!=0.0LF ||
+       d[p.h0+p.n+i]!=0.0LF || (d[p.head+i]-d[p.h0+3*p.n+r])+d[p.h0+i]>0.0LF) return false;
+    for(int k=0;k<4;++k) {
+        int j=link(i,side(k));
+        if(weight(i,side(k))!=0.0LF || (j>=0 && weight(j,side(k^1))!=0.0LF)) return false;
+    }
+    return true;
+}
+
+// Each monotone atomic hook keeps
+// the old edge connected, even when a concurrent worker changed its root.
+// Both scalar endpoints decrease or the join finishes. A disconnected
+// island cannot be made valid by any correction-only diagonal shift.
+void connect(uint a,uint b) {
+    while(a!=b) {
+        uint hi=max(a,b), lo=min(a,b);
+        uint prior=atomicMin(root[hi],lo);
+        if(prior==hi) break;
+        a=prior;
+        b=lo;
+    }
+}
+
+#ifdef GROUNDED
+shared uint leaders[256];
+shared uint total;
+shared double terms[256];
+#endif
+#ifdef INTERPOLATE
+double sampleWeight(int t,int dir) {
+    int j=link(t,dir);
+    return j>=0?weight(t,dir)*weight(j,2):0.0LF;
+}
+#endif
+void main() {
+    int i=id;
+#if defined(ROOTS) || defined(JOIN) || defined(LABELS) || defined(GROUNDED) || defined(LOCAL_PLANE)
+    // Initial grounding precedes any shift. Recheck at the unshifted
+    // endpoint and before unshifted correction solves. Do not merge
+    // separate restrained components when computing the local head scale.
+    if (s[27]==0.0LF && s[18]!=0.0LF) return;
+#ifdef ROOTS
+    if(i>=p.n) return;
+    if(dryDatum(i)) {
+        d[p.head+i]=d[p.h0+3*p.n+indices[p.colour+i]];
+        d[p.h0+i]=0.0LF;
+        atomicAdd(control[2],1u);
+    }
+    root[i]=uint(i);
+    root[p.n+i]=0u;
+#elif defined(JOIN)
+    if(i>=p.n) return;
+    for(int k=0;k<4;k+=2) {
+        int j=link(i,side(k));
+        if(j>=0 && weight(i,side(k))>0.0LF && weight(j,side(k^1))>0.0LF)
+            connect(uint(i),uint(j));
+    }
+#elif defined(LABELS)
+    if(i>=p.n) return;
+    uint a=root[i];
+    while(root[a]!=a) a=root[a];
+    // At most 16 million free rows. The high bit is independent of
+    // additions to the count and records a physical CHD connection.
+    atomicAdd(root[p.n+int(a)],1u);
+    if(weight(i,5)>0.0LF) atomicOr(root[p.n+int(a)],0x80000000u);
+    // Vertical slots are dead in a plane. Interpolation starts later.
+    d[p.weight+2*p.n+i]=double(a);
+#elif defined(GROUNDED)
+    if(lane==0) total=0u;
+    barrier();
+    if(i<p.n && root[i]==uint(i)) {
+        uint slot=atomicAdd(total,1u);
+        leaders[slot]=uint(i);
+    }
+    barrier();
+    // A regional plane usually has one or a few connected components.
+    // Each leader gets a deterministic group reduction. Divide each
+    // term by the component size before summing to avoid overflow.
+    for(uint k=0u;k<total;k++) {
+        uint leader=leaders[k];
+        uint count=root[uint(p.n)+leader];
+        double size=double(count & 0x7fffffffu);
+        double sum=0.0LF;
+        for(int j=lane;j<p.n;j+=256) {
+            if(uint(weight(j,2))==leader) sum+=restraint(j)/size;
+        }
+        terms[lane]=sum;
+        for(int stride=128;stride>0;stride/=2) {
+            barrier();
+            if(lane<stride) terms[lane]+=terms[lane+stride];
+        }
+        barrier();
+        if(lane==0) {
+            bool nullRow=size==1.0LF && dryDatum(int(leader));
+            if(!finite64(terms[0]) || (terms[0]<=0.0LF && !nullRow)) atomicOr(control[0],128u);
+            d[p.weight+5*p.n+int(leader)]=(count & 0x80000000u)!=0u ? -1.0LF : terms[0];
+        }
+        barrier();
+    }
+#elif defined(LOCAL_PLANE)
+    if(i>=p.n || s[14]==0.0LF) return;
+    int r=indices[p.colour+i];
+    double mean=weight(int(weight(i,2)),5);
+    double allowance=(mean<0.0LF ? d[p.anchor+i] : mean*1.e-8LF)+d[p.w+r];
+    if(abs(d[p.rhs+r])>allowance || !finite64(allowance)) atomicAdd(control[1],1u);
+#endif
+#elif defined(CONFIRM_PLANE)
+    if(i==0) {
+        if(control[0]!=0u) s[0]=10.0LF;
+        s[13]=double(control[1]);
+        s[15]=double(control[2]);
+        if(control[1]!=0u) s[14]=0.0LF;
+    }
+#elif defined(INSTALL_PLANE)
+    if(i>=p.n) return;
+    double shift=s[18]*max(1.0LF,d[p.h0+2*p.n+i]/s[23]);
+    double a=restraint(i)+shift;
+    d[p.h0+p.n+i]=a;
+    // The unit entry belongs only to the inverse. The true action
+    // retains the exact null row and column.
+    bool dry=dryDatum(i);
+    d[p.anchor+i]=dry?1.0LF:a;
+    d[p.weight+5*p.n+i]=dry?1.0LF:0.0LF;
+#elif defined(DIAGONAL_PLANE)
+    if(i>=p.n) return;
+    // Conservation gives each column a diagonal equal to the sum of
+    // its outgoing slopes plus the local external restraint.
+    precise double diag=0.0LF;
+    for(int k=0;k<4;k++) {
+        int j=link(i,side(k));
+        if(j>=0) diag+=weight(j,side(k^1));
+    }
+    diag+=d[p.anchor+i];
+    if(!finite64(diag) || diag<=0.0LF) atomicOr(control[0],512u);
+    d[p.diag+i]=diag;
+    d[p.inv+i]=1.0LF/diag;
+    d[p.weight+2*p.n+i]=1.0LF; // unused vertical plane holds interpolation
+#elif defined(INTERPOLATE)
+    if(i>=p.option) return;
+    int t=i+p.offset;
+    double sum=sampleWeight(t,0)+sampleWeight(t,3)+sampleWeight(t,1)+sampleWeight(t,4);
+    double value=(d[p.anchor+t]+sum)*d[p.inv+t];
+    if(!finite64(value)) atomicOr(control[0],1024u);
+    d[p.weight+2*p.n+t]=max(value,1.e-10LF);
+#elif defined(ASSEMBLE_PLANE)
+    if(i>=p.nc) return;
+    // R sums rows. P=diag(w) R^T. Internal flows cancel exactly.
+    double a=0.0LF;
+    dvec4 c=dvec4(0.0LF);
+    for(int j=0;j<4;j++) {
+        int t=indices[p.kids+j*p.nc+i];
+        if(t<0) continue;
+        a+=d[p.anchor+t]*weight(t,2);
+        for(int k=0;k<4;k++) {
+            int q=link(t,side(k));
+            if(q>=0 && indices[p.parent+q]!=i) c[k]+=weight(t,side(k))*weight(q,2);
+        }
+    }
+    d[p.ac+i]=a;
+    for(int k=0;k<4;k++) d[p.wc+side(k)*p.nc+i]=c[k];
+#endif
+}

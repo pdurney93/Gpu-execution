@@ -1,0 +1,18 @@
+[package]
+name = "finite-volume"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+
+[features]
+# Opt in to the directed, variably saturated and channel exchange laws.
+hydrology = []
+
+[lib]
+name = "gpu_execution_fvm"

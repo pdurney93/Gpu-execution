@@ -1,0 +1,76 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// One workgroup owns both ordered MGS passes for short vectors. Only
+// available with 32-lane subgroups. Keep the same logical 256-row tiles
+// and the same 8-leader serial fold as the split projection kernels.
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle_relative : require
+#include "common.glsl"
+layout(local_size_x=1024) in;
+#undef lane
+#define lane int(32u*gl_SubgroupID+gl_SubgroupInvocationID)
+
+const int tiles=4;
+shared double sums[tiles*32];
+shared double coefficient;
+
+double fold(double value) {
+    precise double x=value;
+    for(int step=16;step>0;step/=2)
+        x+=packDouble2x32(subgroupShuffleDown(unpackDouble2x32(x),step));
+    return x;
+}
+void finishDot(bool first) {
+    if(lane<32) {
+        precise double total=0.0LF;
+        if(lane<blocks) {
+            int pos=lane*8;
+            total=first?d[p.part+pos]:sums[pos];
+            for(int k=1;k<8;k++) total+=first?d[p.part+pos+k]:sums[pos+k];
+        }
+        double a=fold(total);
+        if(lane==0) coefficient=a;
+    }
+    barrier();
+}
+
+void main() {
+    double w[tiles];
+    double basis[tiles];
+    for(int k=0;k<tiles;k++) {
+        int i=lane+k*1024;
+        w[k]=i<p.n ? d[p.w+i] : 0.0LF;
+        basis[k]=i<p.n ? v[i] : 0.0LF;
+    }
+    finishDot(true);
+    for(int pass=0;pass<2;pass++) {
+        for(int row=0;row<=p.col;row++) {
+            double a=coefficient;
+            if(lane==0) {
+                if(pass==0) H(row,p.col)=a;
+                else H(row,p.col)+=a;
+            }
+            bool last=pass==1 && row==p.col;
+            int next=row==p.col ? 0 : row+1;
+            for(int k=0;k<tiles;k++) {
+                int i=lane+k*1024;
+                double term=0.0LF;
+                if(i<p.n) {
+                    w[k]=fma(-a,basis[k],w[k]);
+                    basis[k]=last?w[k]:v[next*p.n+i];
+                    term=w[k]*basis[k];
+                }
+                double part=fold(term);
+                if((lane&31)==0) sums[k*32+lane/32]=part;
+            }
+            barrier();
+            finishDot(false);
+        }
+    }
+    for(int k=0;k<tiles;k++) {
+        int i=lane+1024*k;
+        if(i<p.n) d[p.w+i]=w[k];
+    }
+    if(lane==0) product=coefficient;
+}

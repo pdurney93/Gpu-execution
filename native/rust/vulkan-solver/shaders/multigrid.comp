@@ -1,0 +1,338 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "schedule.glsl"
+layout(local_size_x=256) in;
+
+double term(int t,int k) {
+    int j=link(t,k);
+    return j>=0 ? weight(t,k)*z[p.x+j] : 0.0LF;
+}
+double horizontal(int t) {
+    return term(t,0)+term(t,1)+term(t,3)+term(t,4);
+}
+double neighbours(int t) {
+#if DIRECTED
+    return horizontal(t);
+#else
+    double a=term(t,0)+term(t,1)+term(t,2)+term(t,3);
+    return a+(term(t,4)+term(t,5));
+#endif
+}
+#ifdef COARSE
+// Coarsest packed point solve in a single workgroup. Only opposite
+// colours are read. All lanes participate in every barrier.
+shared double coarseX[256];
+void solveCoarse(int t) {
+    int j[6];
+    double c[6];
+    double b=0.0LF, inv=0.0LF;
+    if(t<p.n) {
+        for(int k=0;k<6;++k) {
+            j[k]=link(t,k);
+            c[k]=weight(t,k);
+        }
+        b=d[p.b+t];
+        inv=d[p.inv+t];
+    }
+    coarseX[t]=(t<p.red)?b*inv:0.0LF;
+    for(int sweep=1;sweep<=14;++sweep) {
+        barrier();
+        if (t<p.n && (t>=p.red)==((sweep&1)==1)) {
+            double terms[6];
+            for (int k=0;k<6;++k) terms[k]=j[k]<0 ? 0.0LF : c[k]*coarseX[j[k]];
+            double a=terms[0]+terms[1]+terms[2]+terms[3];
+            double rhs=b+(a+(terms[4]+terms[5]));
+            coarseX[t]=rhs*inv;
+        }
+    }
+    if (t<p.n) storeZ(p.x+t,coarseX[t]);
+}
+#endif
+#ifdef SHORT_TRIPLETS
+// Exactly three matching DIS masks. One invocation owns a column.
+// Maintain the same red/black order and the same Z rounding points as
+// solve_triplet. A single workgroup can own up to 256 whole columns.
+shared double lineX[3*256];
+
+double coefficient(int t,int k) {
+    int j=link(t,k);
+    return j<0 ? 0.0LF : weight(t,k)*lineX[j];
+}
+double adjacent(int t) {
+    return coefficient(t,0)+coefficient(t,1)+coefficient(t,3)+coefficient(t,4);
+}
+double roundZ(double x) {
+#if Z_WIDTH==32
+    float rounded=float(x);
+    if(isinf(rounded) || isnan(rounded)) atomicOr(control[0],16u);
+    return double(rounded);
+#else
+    return x;
+#endif
+}
+
+void smoothLines(int i) {
+    // option=0 pre (red then black), 1 post (black then red),
+    // 2 bottom (seven red/black pairs then red).
+    bool red=i<p.pass;
+    bool valid=i<p.offset;
+    int stride=red?p.pass:p.offset-p.pass;
+    int a=red?i:2*p.pass+i, b=a+stride, c=b+stride;
+    if(p.option==1 && valid && red) {
+        lineX[a]=z[p.x+a];
+        lineX[b]=z[p.x+b];
+        lineX[c]=z[p.x+c];
+    }
+    int begin=p.option==1 ? 1:0;
+    int end=p.option==2 ? 15:begin+2;
+    for(int step=begin;step<end;step++) {
+        barrier();
+        if(valid && red==((step&1)==0)) {
+            double hx=0.0LF,hy=0.0LF,hz=0.0LF;
+            if(step!=0) {
+                hx=adjacent(a);
+                hy=adjacent(b);
+                hz=adjacent(c);
+            }
+            double x=(d[p.b+a]+hx)*d[p.inv+a];
+            double y=(d[p.b+b]+weight(b,5)*x+hy)*d[p.inv+b];
+            double last=(d[p.b+c]+weight(c,5)*y+hz)*d[p.inv+c];
+            y+=d[p.diag+b]*last;
+            x+=d[p.diag+a]*y;
+            lineX[c]=roundZ(last);
+            lineX[b]=roundZ(y);
+            lineX[a]=roundZ(x);
+        }
+    }
+    if(valid) {
+        storeZ(p.x+c,lineX[c]);
+        storeZ(p.x+b,lineX[b]);
+        storeZ(p.x+a,lineX[a]);
+    }
+}
+#endif
+void main() {
+    int i=id;
+#if defined(STAGE)
+    int start=p.option;
+    if(i==0) {
+        // These otherwise unused multigrid offsets are bound by Step.
+        s[19]=double(p.nc);     // GHB conductance
+        s[28]=double(p.parent); // gross source
+        s[29]=double(p.kids);   // elastic storage rate
+        s[30]=double(p.bc);     // GHB head
+        s[31]=double(p.ac);     // CSR offsets and DRN/RIV entries
+        s[20]=double(p.col);
+#if DIRECTED
+        s[22]=d[start-3]; // initial correction shift
+        s[23]=d[start-2]; // median saturated principal
+        s[24]=d[start-1]; // maximum displacement
+#endif
+#if CONVERTIBLE
+        s[21]=double(p.offset-p.n);
+#endif
+    }
+    if(i<p.n) {
+        int r=indices[p.colour+i];
+        // For a confined derivative, reconstruct the tangent at the
+        // archived endpoint, including its current DRN/RIV active set.
+        double previous=d[(p.xc!=0 ? p.xc : p.head)+i];
+        if (p.xc!=0) d[p.head+i]=previous;
+        // Directed planes are steady. Reuse the old storage head for
+        // the optional low part of the iterate and reset it on replay.
+        d[p.h0+i]=DIRECTED==1 ? 0.0LF : previous;
+        d[p.src+i]=d[start+r];
+        double storage=d[p.kids+r];
+#if CONVERTIBLE
+        storage=storagePair(r,previous,previous,storage,d[p.offset-p.n+r]).y;
+        if (!finite64(storage) || storage<0.0LF) atomicOr(control[0],4u);
+#endif
+        double tangent=storage+boundary(p.nc,p.bc,p.ac,r,previous).tangent;
+        d[p.h0+p.n+i]=tangent;
+        double scale=d[p.h0+2*p.n+i]+tangent;
+        if(!finite64(scale) || scale<0.0LF || (DIRECTED==0 && scale==0.0LF)) atomicOr(control[0],4u);
+        d[p.scale+i]=scale;
+    } else if(i-p.n<p.src-p.n-1) {
+        // Signed neighbour -1 addresses a zero sentinel before fixed heads.
+        d[p.head+i+1]=d[p.offset+i-p.n];
+    }
+#elif defined(DIFFERENTIATE)
+    if(i>=p.n) return;
+    double h=d[p.head+i], donor=0.0LF, unused=0.0LF;
+    for(int k=0;k<4;++k) {
+        int dir=k/2+3*(k%2);
+        int j=link(i,dir);
+        double other=d[p.head+(j>=0?j:p.n-1-j)];
+        double full=p.row!=0 ? fullWeight(i,dir) : weight(i,dir);
+        // A donor switch is nonsmooth only for unequal saturations.
+        if(j!=-1 && full>0.0LF && h==other
+            && saturation(geometryRow(i),h,0.0LF).x!=saturation(geometryRow(j),other,0.0LF).x)
+            atomicOr(control[0],64u);
+        double c=linearizeFace(i,j,dir,h,other,h-other,full,unused);
+        int base=slopeBase(i,dir);
+        // Opposite rows share one flux with opposite signs. The
+        // transposed off-diagonal equals minus this row's own slope.
+        if(p.option!=0 && j>=0) d[base+p.n]=-d[base];
+        if(p.row!=0) {
+            d[p.weight+dir*p.n+i]=c;
+            donor+=d[base]-c;
+        }
+    }
+    if(p.row!=0) d[p.anchor+i]=d[p.h0+p.n+i]+max(donor,0.0LF);
+#elif defined(DIAGONAL)
+    if (i>=p.n) return;
+    double a=0.0LF;
+    if (p.offset==0) {
+        if (p.h0!=0) a=p.col!=0 ? d[p.anchor+i] : d[p.h0+p.n+i];
+        for (int k=0;k<3;++k) {
+            if (link(i,k)<0) a+=weight(i,k);
+            if (link(i,k+3)<0) a+=weight(i,k+3);
+        }
+        d[p.anchor+i]=a;
+    } else {
+        a=d[p.anchor+i];
+        for (int k=0;k<3;++k) {
+            int j=link(i,k+3);
+            d[p.weight+(k+3)*p.n+i]=j>=0 ? weight(j,k) : 0.0LF;
+        }
+    }
+    for (int k=0;k<3;++k) {
+        double f=link(i,k)>=0?weight(i,k):0.0LF;
+        double b=link(i,k+3)>=0?weight(i,k+3):0.0LF;
+        a+=f+b;
+    }
+    if (!finite64(a) || a<=0.0LF) atomicOr(control[0],1u);
+    d[p.diag+i]=a;
+    d[p.inv+i]=1.0LF/a;
+#elif defined(AGGREGATE)
+    if (i>=p.nc) return;
+    double a=0.0LF;
+    dvec3 c=dvec3(0.0LF);
+    for (int j=0;j<(p.row==0 ? 8 : 4);++j) {
+        int t=indices[p.kids+j*p.nc+i];
+        if (t<0) continue;
+        a+=d[p.anchor+t];
+        for (int k=0;k<3;++k) {
+            int q=link(t,k);
+            if (q>=0 && indices[p.parent+q]!=i) {
+                double value=weight(t,k);
+                if(p.row!=0 && s[20]!=0.0LF && k<2) value*=0.5LF;
+                c[k]+=value;
+            }
+        }
+    }
+    d[p.ac+i]=a;
+    for (int k=0;k<3;++k) d[p.wc+k*p.nc+i]=c[k];
+#elif defined(INITIALIZE)
+    if (i>=p.n) return;
+    // Normalize and unscale in one pass. All DIS slots are unique. The
+    // following dispatch may overwrite Arnoldi scratch after the barrier.
+    if (p.col==0 && iterations==0.0LF) d[p.delta+i]=0.0LF;
+    int r=indices[p.colour+i];
+    double q=d[p.w+r]/(p.col==0?beta:norm);
+    v[p.col*p.n+r]=q;
+    if(p.col==0 && i==0) {g(0)=beta;stopped=0.0LF;columns=0.0LF;}
+    double rhs=q*d[p.scale+i];
+    d[p.b+i]=rhs;
+    if (p.row==0 && i<p.red) storeZ(p.x+i,rhs*d[p.inv+i]);
+#elif defined(FACTOR_LINES)
+    if(i>=p.offset) return;
+    // One invocation per contiguous segment. The Thomas multipliers
+    // replace the now dead diagonal. Galerkin reads anchors and faces.
+    double prior=0.0LF;
+    for(int t=indices[p.row+i];t>=0;t=link(t,2)) {
+        double pivot=d[p.diag+t]-weight(t,5)*prior;
+        double inv=1.0LF/pivot;
+        if (pivot<=0.0LF || !finite64(pivot) || !finite64(inv)) {
+            atomicOr(control[0],32u);
+            return;
+        }
+        d[p.inv+t]=inv;
+        prior=weight(t,2)*inv;
+        d[p.diag+t]=prior;
+    }
+#elif defined(SHORT_TRIPLETS)
+    smoothLines(i);
+#elif defined(SOLVE_TRIPLET)
+    if(i>=p.option) return;
+    // Three equal masks. All three horizontal stencils can issue in
+    // parallel. Elimination stays in registers and uses the same order.
+    int a=3*p.offset+i, b=a+p.option, c=b+p.option;
+    double x=d[p.b+a], y=d[p.b+b], zrhs=d[p.b+c];
+    double hx=0.0LF, hy=0.0LF, hz=0.0LF;
+    if(p.pass==0) {
+        hx=horizontal(a);
+        hy=horizontal(b);
+        hz=horizontal(c);
+    }
+    x=(x+hx)*d[p.inv+a];
+    y=(y+weight(b,5)*x+hy)*d[p.inv+b];
+    zrhs=(zrhs+weight(c,5)*y+hz)*d[p.inv+c];
+    y+=d[p.diag+b]*zrhs;
+    x+=d[p.diag+a]*y;
+    storeZ(p.x+c,zrhs);
+    storeZ(p.x+b,y);
+    storeZ(p.x+a,x);
+#elif defined(SOLVE_LINES)
+    if(i>=p.option) return;
+    int t=indices[p.row+p.offset+i];
+    double prior=0.0LF;
+    // The Arnoldi work vector is dead during the cycle. Keep both
+    // triangular passes in FP64 even with compact correction storage.
+    for(;;) {
+        double rhs=d[p.b+t]+weight(t,5)*prior;
+        if(p.pass==0) rhs+=horizontal(t);
+        prior=rhs*d[p.inv+t];
+        int next=link(t,2);
+        if(next<0) break;
+        d[p.w+t]=prior;
+        t=next;
+    }
+    storeZ(p.x+t,prior);
+    for(t=link(t,5);t>=0;t=link(t,5)) {
+        prior=d[p.w+t]+d[p.diag+t]*prior;
+        storeZ(p.x+t,prior);
+    }
+#elif defined(RESTRICT_LINES)
+    if(i>=p.nc) return;
+    // Initial red solves saw zero black values. After solving black
+    // the only new residual is horizontal coupling at two red corners.
+    int a=indices[p.kids+i], b=indices[p.kids+3*p.nc+i];
+    double sum=a<0 ? 0.0LF : horizontal(a);
+    if(b>=0) sum+=horizontal(b);
+    d[p.bc+i]=sum;
+#elif defined(RELAX)
+    int t=i+p.offset;
+    if (i>=p.option) return;
+    double rhs=d[p.b+t];
+    if (p.pass==0) rhs+=neighbours(t);
+    storeZ(p.x+t,rhs*d[p.inv+t]);
+#elif defined(COARSE)
+    solveCoarse(i);
+#elif defined(RESIDUAL)
+    if(i<p.red) d[p.w+i]=d[p.b+i]+neighbours(i)-d[p.diag+i]*z[p.x+i];
+#elif defined(RESTRICT_GRID) || defined(GATHER)
+    if (i>=p.nc) return;
+    // Even child corners have parity 0. The last black sweep has zero
+    // algebraic residual, as in the production red-only restriction.
+    const int corners[4]=int[4](0,3,5,6);
+    double sum=0.0LF;
+    for (int j=0;j<(DIRECTED==1?2:4);++j) {
+        int t=indices[p.kids+corners[j]*p.nc+i];
+#ifdef GATHER
+        if (t>=0) sum+=d[p.w+t];
+#else
+        if (t>=0) sum+=d[p.b+t]+neighbours(t)-d[p.diag+t]*z[p.x+t];
+#endif
+    }
+    d[p.bc+i]=sum;
+#elif defined(PROLONG)
+    double gain=p.row==0 ? 1.7LF : (s[20]==0.0LF ? 1.5LF : 1.0LF);
+#if DIRECTED
+    if (i<p.red) gain=1.35LF*d[p.weight+2*p.n+i];
+#endif
+    if (i<p.red) storeZ(p.x+i,z[p.x+i]+gain*z[p.xc+indices[p.parent+i]]);
+#endif
+}

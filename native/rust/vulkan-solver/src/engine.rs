@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One descriptor set and one primary command per reusable decision interval.
+use crate::{
+    context::{Context, Timing},
+    model::{Model, Params},
+    Result,
+};
+use ash::vk::{self, PipelineStageFlags as Stage};
+use std::{collections::HashMap, io::Cursor, time::Instant};
+
+include!(concat!(env!("OUT_DIR"), "/shaders.rs"));
+const CHUNK: usize = 8 << 20;
+pub const REPORT: usize = 20;
+const COMPUTE: Stage = Stage::COMPUTE_SHADER;
+
+pub struct Engine {
+    pub c: Context,
+    set: vk::DescriptorSet,
+    layout: vk::PipelineLayout,
+    buffers: Vec<vk::Buffer>,
+    staging: vk::Buffer,
+    // The only host-visible allocation. Uploads and fenced reads are
+    // sequential. HOST_COHERENT removes the need to re-map between them.
+    mapped: *mut u8,
+    pipelines: HashMap<&'static str, vk::Pipeline>,
+    pub mode: String,
+    pub z_width: u32,
+    pub buffer_bytes: [usize; 6],
+    pub pipeline_s: f64,
+    pub batch: usize,
+    pub block: u32,
+    pub split: bool,
+    pub column: bool,
+    pub coarse: bool,
+    pub directed: bool,
+    pub head_pair: bool,
+    pub planes: bool,
+    pub reencode: bool,
+    pub reuse: bool,
+    sizes: Vec<u32>,
+}
+pub struct Commands<'a> {
+    e: &'a Engine,
+    pub cmd: vk::CommandBuffer,
+    count: u32,
+    pub indirect: bool,
+    labels: Vec<&'static str>,
+}
+pub struct Replay {
+    cmd: vk::CommandBuffer,
+    pub count: u32,
+    pub labels: Vec<&'static str>,
+    pub download: bool,
+}
+
+fn bytes<T>(data: &[T]) -> &[u8] {
+    // Only used with plain integer and IEEE arrays, never struct padding.
+    unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), std::mem::size_of_val(data)) }
+}
+impl Engine {
+    pub unsafe fn new(model: &Model, mode: &str, pci: &str) -> Result<Self> {
+        if !cfg!(target_endian = "little") {
+            return Err("little endian host required".into());
+        }
+        let mut c = Context::open(pci)?;
+        let block = std::env::var("DW_VK_BLOCK")
+            .unwrap_or_else(|_| "256".into())
+            .parse::<u32>()?;
+        if !matches!(block, 32 | 64 | 128 | 256) || (block != 256 && mode != "lanes") {
+            return Err("select lanes for projection blocks of 32, 64 or 128".into());
+        }
+        let projection = (model.rows as u32).div_ceil(256) * (256 / block);
+        if projection > c.limit {
+            return Err("projection block count exceeds device limit".into());
+        }
+        let mut groups = vec![1, projection];
+        for p in &model.levels {
+            for count in [p[0], p[1], p[0] - p[1], p[28], p[30] - p[28]] {
+                let width = (count as u32).div_ceil(256);
+                if width != 0 && !groups.contains(&width) {
+                    groups.push(width);
+                }
+            }
+        }
+        let mut table = Vec::new();
+        for width in groups {
+            table.extend([width, 1, 1]);
+        }
+
+        let mode = match mode {
+            "auto" if c.shuffle32 => "lanes",
+            "auto" | "shared" => "shared",
+            "shuffle" | "lanes" if c.shuffle32 => mode,
+            "tree" => "tree",
+            _ => return Err("unsupported reduction mode".into()),
+        };
+        if model.rows.div_ceil(256) > c.limit as usize {
+            return Err("dispatch exceeds limit".into());
+        }
+        let z_width = std::env::var("DW_VK_Z_BITS")
+            .unwrap_or_else(|_| "64".into())
+            .parse::<u32>()?;
+        if !matches!(z_width, 32 | 64) {
+            return Err("select 32 or 64 bits for preconditioned storage".into());
+        }
+        // Trial commands see the same buffer as FP64. They run after
+        // correction, when no Z column is live, even for restart one.
+        let head_pair = std::env::var("DW_VK_HEAD_PAIR").as_deref() == Ok("1");
+        if head_pair && !model.directed() {
+            return Err("compensated heads require a steady directed plane".into());
+        }
+        let backup = if head_pair { 16 } else { 8 };
+        let z_bytes = (model.z_size * (z_width as usize / 8)).max(backup * model.rows);
+        let sizes = [
+            8 * model.doubles,
+            4 * model.indices.len(),
+            8 * model.rows * model.restart,
+            z_bytes,
+            8 * 4608,
+            4096,
+        ];
+        if model.directed() && z_width != 64 {
+            return Err("directed planes require FP64 basis storage".into());
+        }
+        let mut buffers = Vec::new();
+        let n = model.rows as u64;
+        for (slot, &size) in sizes.iter().enumerate() {
+            // V doubles as component labels, Z backs up heads during
+            // trials. Coarse corrections follow the last virtual Z row.
+            let bytes = size as u64;
+            let buffer = match slot {
+                2 => c.basis_buffer(bytes, 8 * n, model.restart, 8 * n)?,
+                3 => c.basis_buffer(
+                    bytes,
+                    n * u64::from(z_width / 8),
+                    model.restart,
+                    n * backup as u64,
+                )?,
+                _ => c.allocate(bytes, false)?,
+            };
+            buffers.push(buffer);
+        }
+        let staging = c.allocate(CHUNK as u64, true)?;
+        let start = Instant::now();
+        let d = &c.device;
+        let mut bindings = Vec::new();
+        for i in 0..sizes.len() {
+            bindings.push(
+                vk::DescriptorSetLayoutBinding::default()
+                    .binding(i as u32)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .descriptor_count(1)
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE),
+            );
+        }
+        let set_layout = d.create_descriptor_set_layout(
+            &vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings),
+            None,
+        )?;
+        c.set_layouts.push(set_layout);
+        let layout = d.create_pipeline_layout(
+            &vk::PipelineLayoutCreateInfo::default()
+                .set_layouts(&[set_layout])
+                .push_constant_ranges(&[vk::PushConstantRange::default()
+                    .stage_flags(vk::ShaderStageFlags::COMPUTE)
+                    .size(128)]),
+            None,
+        )?;
+        c.layouts.push(layout);
+        let set = d.allocate_descriptor_sets(
+            &vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(c.descriptors)
+                .set_layouts(&[set_layout]),
+        )?[0];
+        for (i, &buffer) in buffers.iter().enumerate() {
+            let info = [vk::DescriptorBufferInfo::default()
+                .buffer(buffer)
+                .range(sizes[i] as u64)];
+            d.update_descriptor_sets(
+                &[vk::WriteDescriptorSet::default()
+                    .dst_set(set)
+                    .dst_binding(i as u32)
+                    .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                    .buffer_info(&info)],
+                &[],
+            );
+        }
+        let lines = model.levels[0][27] != 0;
+        let planes = model.planes && std::env::var("DW_VK_PLANES").as_deref() != Ok("0");
+        let column = c.group_size >= 1024 && mode == "lanes" && block == 256 && model.rows <= 4096;
+        let default_batch = if column && model.restart <= 8 {
+            model.restart
+        } else {
+            model.restart.min(4)
+        };
+        let batch = std::env::var("DW_VK_BATCH")
+            .unwrap_or_else(|_| default_batch.to_string())
+            .parse::<usize>()?;
+        if !(1..=model.restart).contains(&batch) {
+            return Err("invalid column batch".into());
+        }
+        c.ensure_columns(batch)?;
+        let mut pipelines = HashMap::new();
+        let convertible = model.schedule.as_ref().is_some_and(|s| s.convertible);
+        let directed = model.directed();
+        let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
+        for &(name, reduction, width, variant, blob) in SHADERS {
+            let select = match name {
+                "column" if !column => continue,
+                "route" | "slope" if !streams => continue,
+                "physical" | "stage" | "metrics" if streams => 3,
+                "physical" | "trial" if head_pair => 4,
+                "roots" | "join" | "labels" | "grounded" | "local_plane" | "confirm_plane"
+                | "install_plane" | "diagonal_plane" | "interpolate" | "assemble_plane"
+                | "scaled_rhs" | "scaled_norm" | "local_sweeps" | "local_interpolate"
+                    if !directed =>
+                {
+                    continue
+                }
+                "stage" | "physical" | "jacobian" | "verify" | "metrics" | "trial" | "prolong"
+                | "correction" | "relax" | "residual" | "restrict_grid" | "gather"
+                    if directed =>
+                {
+                    2
+                }
+                "differentiate" if !convertible || model.sensitivity.is_none() => continue,
+                "differentiate" | "stage" | "physical" | "jacobian" | "verify" | "seed"
+                | "gradient"
+                    if convertible =>
+                {
+                    1
+                }
+                _ => 0,
+            };
+            if variant != select {
+                continue;
+            }
+            if (model.sensitivity.is_none()
+                && matches!(name, "seed" | "seed_norm" | "gradient" | "check_gradient"))
+                || (!reduction.is_empty() && reduction != mode)
+                || (!lines && name.ends_with("_lines"))
+                || (matches!(name, "solve_triplet" | "short_triplets") && !planes)
+                || (name == "solve_lines" && planes)
+                || (width != 0 && width != z_width)
+            {
+                continue;
+            }
+            let code = ash::util::read_spv(&mut Cursor::new(blob))?;
+            let module =
+                d.create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)?;
+            let entries = [vk::SpecializationMapEntry::default()
+                .constant_id(0)
+                .offset(0)
+                .size(4)];
+            let val = block.to_ne_bytes();
+            let spec = vk::SpecializationInfo::default()
+                .map_entries(&entries)
+                .data(&val);
+            let mut stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::COMPUTE)
+                .module(module)
+                .name(c"main");
+            if name == "project" && mode == "lanes" {
+                stage = stage.specialization_info(&spec);
+            }
+            let result = d.create_compute_pipelines(
+                c.cache,
+                &[vk::ComputePipelineCreateInfo::default()
+                    .layout(layout)
+                    .stage(stage)],
+                None,
+            );
+            d.destroy_shader_module(module, None);
+            let pipeline = result.map_err(|(_, err)| err)?[0];
+            c.pipelines.push(pipeline);
+            pipelines.insert(name, pipeline);
+        }
+        let pipeline_s = start.elapsed().as_secs_f64();
+        let e = Self {
+            mapped: c.map(staging)?,
+            c,
+            set,
+            layout,
+            buffers,
+            staging,
+            pipelines,
+            planes,
+            mode: mode.into(),
+            z_width,
+            directed,
+            head_pair,
+            buffer_bytes: sizes,
+            pipeline_s,
+            batch,
+            block,
+            column,
+            split: !lines && std::env::var("DW_VK_SPLIT").as_deref() != Ok("0"),
+            coarse: (!lines || planes) && std::env::var("DW_VK_COARSE").as_deref() != Ok("0"),
+            reencode: std::env::var("DW_VK_REENCODE").as_deref() == Ok("1"),
+            reuse: model.schedule.is_none() && std::env::var("DW_VK_REUSE").as_deref() == Ok("1"),
+            sizes: table,
+        };
+        e.upload(0, bytes(&model.input))?;
+        e.upload(1, bytes(&model.indices))?;
+        if let Some(data) = &model.sensitivity {
+            e.upload_at(0, data.base * 8, bytes(&data.input))?;
+        }
+        if let Some(schedule) = &model.schedule {
+            e.upload_at(0, schedule.upload * 8, bytes(&schedule.forcing))?;
+        }
+        Ok(e)
+    }
+
+    unsafe fn upload(&self, slot: usize, data: &[u8]) -> Result<()> {
+        self.upload_at(slot, 0, data)
+    }
+
+    unsafe fn upload_at(&self, slot: usize, offset: usize, data: &[u8]) -> Result<()> {
+        let c = &self.c;
+        for (i, chunk) in data.chunks(CHUNK).enumerate() {
+            let ptr = self.mapped;
+            std::ptr::copy_nonoverlapping(chunk.as_ptr(), ptr, chunk.len());
+            c.begin(c.transfer)?;
+            c.device.cmd_copy_buffer(
+                c.transfer,
+                self.staging,
+                self.buffers[slot],
+                &[vk::BufferCopy::default()
+                    .dst_offset((offset + i * CHUNK) as u64)
+                    .size(chunk.len() as u64)],
+            );
+            c.barrier(c.transfer, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
+            c.end(c.transfer)?;
+            c.submit(c.transfer)?;
+        }
+        Ok(())
+    }
+    pub unsafe fn read(&self, offset: usize, count: usize) -> Result<Vec<f64>> {
+        self.read_plane(0, offset, count)
+    }
+    // Only fully committed FP64 ranges may be read. The first Arnoldi
+    // probe also reads V, Z and the device-resident dot before projection.
+    pub(super) unsafe fn read_plane(
+        &self,
+        slot: usize,
+        offset: usize,
+        count: usize,
+    ) -> Result<Vec<f64>> {
+        if offset.checked_add(count).ok_or("invalid read size")? > self.buffer_bytes[slot] / 8 {
+            return Err("read exceeds buffer length".into());
+        }
+        let c = &self.c;
+        let mut output = vec![0.; count];
+        for (i, chunk) in output.chunks_mut(CHUNK / 8).enumerate() {
+            let size = std::mem::size_of_val(chunk);
+            c.begin(c.transfer)?;
+            c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+            c.device.cmd_copy_buffer(
+                c.transfer,
+                self.buffers[slot],
+                self.staging,
+                &[vk::BufferCopy::default()
+                    .src_offset((offset * 8 + i * CHUNK) as u64)
+                    .size(size as u64)],
+            );
+            c.barrier(c.transfer, Stage::TRANSFER, Stage::HOST);
+            c.end(c.transfer)?;
+            c.submit(c.transfer)?;
+            let ptr = self.mapped;
+            std::ptr::copy_nonoverlapping(ptr, chunk.as_mut_ptr().cast(), size);
+        }
+        Ok(output)
+    }
+    pub unsafe fn record(&self) -> Result<Commands<'_>> {
+        self.record_into(self.c.command()?)
+    }
+    pub unsafe fn rerecord(&self, replay: &Replay) -> Result<Commands<'_>> {
+        // Every previous submission has been fenced. Reuse its VkCommandBuffer
+        // allocation while measuring the cost of encoding its dispatches.
+        self.record_into(replay.cmd)
+    }
+    unsafe fn record_into(&self, cmd: vk::CommandBuffer) -> Result<Commands<'_>> {
+        let c = &self.c;
+        c.begin(cmd)?;
+        c.device.cmd_bind_descriptor_sets(
+            cmd,
+            vk::PipelineBindPoint::COMPUTE,
+            self.layout,
+            0,
+            &[self.set],
+            &[],
+        );
+        Ok(Commands {
+            e: self,
+            cmd,
+            count: 0,
+            indirect: false,
+            labels: Vec::new(),
+        })
+    }
+    pub unsafe fn run(&self, replay: &Replay, out: &mut [f64; REPORT]) -> Result<Timing> {
+        let t = self.c.submit(replay.cmd)?;
+        if replay.download {
+            let ptr = self.mapped;
+            std::ptr::copy_nonoverlapping(ptr, out.as_mut_ptr().cast(), REPORT * 8);
+            if out[0] != 0.0 {
+                return Err(format!("solver guard {out:?}").into());
+            }
+        }
+        Ok(t)
+    }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        // No outstanding host access. Context owns and frees the
+        // allocation after waiting for the device.
+        unsafe {
+            self.c.unmap(self.staging);
+        }
+    }
+}
+impl Commands<'_> {
+    pub fn directed(&self) -> bool {
+        self.e.directed
+    }
+    pub fn column(&self) -> bool {
+        self.e.column
+    }
+    pub fn split(&self, n: i32) -> bool {
+        self.e.split && n >= 16384
+    }
+    pub fn line_shader(&self) -> &'static str {
+        if self.e.planes {
+            "solve_triplet"
+        } else {
+            "solve_lines"
+        }
+    }
+    pub fn short_lines(&self, p: &Params) -> bool {
+        self.e.planes && self.coarse() && p[30] <= 256
+    }
+    pub fn coarse(&self) -> bool {
+        self.e.coarse
+    }
+    pub unsafe fn restore(&self, p: Params) {
+        let c = &self.e.c;
+        c.barrier(self.cmd, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+        for &b in &self.e.buffers[4..] {
+            c.device.cmd_fill_buffer(self.cmd, b, 0, vk::WHOLE_SIZE, 0);
+        }
+        c.device.cmd_copy_buffer(
+            self.cmd,
+            self.e.buffers[0],
+            self.e.buffers[0],
+            &[vk::BufferCopy::default()
+                .dst_offset(8 * p[18] as u64)
+                .size(8 * p[20] as u64)],
+        );
+        c.barrier(self.cmd, Stage::TRANSFER, COMPUTE);
+    }
+    pub unsafe fn save_heads(&self, p: Params, dst: usize) {
+        let c = &self.e.c;
+        c.barrier(self.cmd, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+        c.device.cmd_copy_buffer(
+            self.cmd,
+            self.e.buffers[0],
+            self.e.buffers[0],
+            &[vk::BufferCopy::default()
+                .src_offset(8 * p[18] as u64)
+                .dst_offset(8 * dst as u64)
+                .size(8 * p[0] as u64)],
+        );
+        c.barrier(self.cmd, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
+    }
+
+    pub unsafe fn begin_batch(&self) {
+        let c = &self.e.c;
+        c.barrier(
+            self.cmd,
+            Stage::DRAW_INDIRECT | COMPUTE | Stage::TRANSFER,
+            Stage::TRANSFER,
+        );
+        c.device
+            .cmd_update_buffer(self.cmd, self.e.buffers[5], 16, bytes(&self.e.sizes));
+        c.barrier(self.cmd, Stage::TRANSFER, Stage::DRAW_INDIRECT | COMPUTE);
+    }
+    pub unsafe fn launch(&mut self, name: &'static str, mut p: Params, threads: i32) {
+        if threads <= 0 {
+            return;
+        }
+        let c = &self.e.c;
+        let groups = if matches!(name, "rotate" | "backsolve" | "column") {
+            1
+        } else {
+            (threads as u32).div_ceil(256)
+                * if name == "project" {
+                    256 / self.e.block
+                } else {
+                    1
+                }
+        };
+        c.device.cmd_bind_pipeline(
+            self.cmd,
+            vk::PipelineBindPoint::COMPUTE,
+            self.e.pipelines[name],
+        );
+        let gate = name == "rotate" && self.e.batch > 1;
+        if gate {
+            p[31] = self.e.sizes.len() as i32;
+            // No previous indirect read may race with the rotation disabling a batch.
+            c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
+        }
+        c.device.cmd_push_constants(
+            self.cmd,
+            self.e.layout,
+            vk::ShaderStageFlags::COMPUTE,
+            0,
+            bytes(&p),
+        );
+        if self.indirect {
+            let i = self
+                .e
+                .sizes
+                .chunks(3)
+                .position(|row| row[0] == groups)
+                .unwrap();
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 16 + 12 * i as u64);
+        } else {
+            c.device.cmd_dispatch(self.cmd, groups, 1, 1);
+        }
+        c.barrier(
+            self.cmd,
+            COMPUTE,
+            if gate {
+                COMPUTE | Stage::DRAW_INDIRECT
+            } else {
+                COMPUTE
+            },
+        );
+        if c.profile {
+            assert!(self.count < 16384);
+            let query = 2 + self.count;
+            c.device.cmd_reset_query_pool(self.cmd, c.queries, query, 1);
+            c.device
+                .cmd_write_timestamp(self.cmd, Stage::COMPUTE_SHADER, c.queries, query);
+            self.labels.push(name);
+        }
+        self.count += 1;
+    }
+    pub unsafe fn finish(self, download: bool) -> Result<Replay> {
+        let c = &self.e.c;
+        if download {
+            c.barrier(self.cmd, COMPUTE, Stage::TRANSFER);
+            c.device.cmd_copy_buffer(
+                self.cmd,
+                self.e.buffers[4],
+                self.e.staging,
+                &[vk::BufferCopy::default().size((8 * REPORT) as u64)],
+            );
+            c.barrier(self.cmd, Stage::TRANSFER, Stage::HOST | COMPUTE);
+        }
+        c.end(self.cmd)?;
+        Ok(Replay {
+            cmd: self.cmd,
+            count: self.count,
+            labels: self.labels,
+            download,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tile(values: &[f64]) -> f64 {
+        let mut partial = [0.; 256];
+        partial[..values.len()].copy_from_slice(values);
+        let mut sum = 0.;
+        for subgroup in partial.as_chunks_mut::<32>().0 {
+            for distance in [16, 8, 4, 2, 1] {
+                for i in 0..distance {
+                    subgroup[i] += subgroup[i + distance];
+                }
+            }
+            sum += subgroup[0];
+        }
+        sum
+    }
+
+    fn ordered(values: &[f64]) -> f64 {
+        let mut partial = [0.; 256];
+        for (i, block) in values.chunks(256).enumerate() {
+            partial[i % 256] += tile(block);
+        }
+        tile(&partial)
+    }
+
+    #[test]
+    #[ignore = "requires a Vulkan device with shaderFloat64"]
+    fn ordered_projection_and_norm() -> Result<()> {
+        // More than 256 partials plus a tail of 19. Include cancellation
+        // large enough to distinguish a different reduction tree.
+        let n: usize = 256 * 258 + 19;
+        let mut p = [0; 32];
+        p[0] = n as i32;
+        p[25] = n as i32;
+        p[30] = 1;
+        let w: Vec<_> = (0..n).map(|i| (i % 49) as f64 - 21.1).collect();
+        let mut v: Vec<_> = (0..n).map(|i| (i % 31) as f64 * 0.3).collect();
+        v.extend((0..n).map(|i| match i % 17 {
+            0 => -1e12,
+            1 => 1e12,
+            _ => (i % 5) as f64 / 3.,
+        }));
+        let model = Model {
+            levels: vec![p],
+            planes: false,
+            indices: vec![0],
+            input: w.clone(),
+            doubles: n + 9 * n.div_ceil(256),
+            z_size: n,
+            cells: n,
+            rows: n,
+            restart: 4,
+            schedule: None,
+            sensitivity: None,
+        };
+        let factor = 1.125;
+        let wanted: Vec<_> = w
+            .iter()
+            .zip(&v)
+            .map(|(&q, &b)| b.mul_add(-factor, q))
+            .collect();
+        let pci = std::env::var("DW_VK_PCI").unwrap_or_default();
+        for mode in ["shared", "auto"] {
+            // SAFETY: all scratch, basis and scalar buffers cover the ranges
+            // touched by both kernels and each read waits for its fence.
+            unsafe {
+                let e = Engine::new(&model, mode, &pci)?;
+                e.upload(2, bytes(&v))?;
+                for norm in [false, true] {
+                    let mut report = [0.; REPORT];
+                    report[4] = factor;
+                    e.upload(4, bytes(&report))?;
+                    e.upload(0, bytes(&w))?;
+                    p[31] = i32::from(norm);
+                    let mut cmd = e.record()?;
+                    cmd.launch("project", p, p[0]);
+                    cmd.launch("combine", p, 256);
+                    e.run(&cmd.finish(true)?, &mut report)?;
+                    let rhs = if norm { &wanted[..] } else { &v[n..] };
+                    let terms: Vec<_> = wanted.iter().zip(rhs).map(|(x, y)| x * y).collect();
+                    assert_eq!(
+                        ordered(&terms).to_bits(),
+                        report[4].to_bits(),
+                        "{mode} norm={norm}"
+                    );
+                    assert!(e.read(0, n)?.iter().eq(wanted.iter()));
+                }
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "requires a Vulkan device with shaderFloat64"]
+    fn two_pass_column_with_cancellation() -> Result<()> {
+        let n: usize = 4096 - 13;
+        let mut p = [0; 32];
+        p[0] = n as i32;
+        p[25] = n as i32;
+        p[26] = 2;
+        let v: Vec<_> = (0..3 * n)
+            .map(|i| ((i * 31 % 53) as f64 - 27.0) / 1000.0)
+            .collect();
+        let mut w: Vec<_> = (0..n)
+            .map(|i| match i % 47 {
+                0 => 1e10,
+                1 => -1e10,
+                _ => ((i * 17) % 43) as f64 - 11.25,
+            })
+            .collect();
+        let mut input = w.clone();
+        let first: Vec<_> = w.iter().zip(&v).map(|(a, b)| a * b).collect();
+        input.extend(first.chunks(32).map(tile));
+        let model = Model {
+            levels: vec![p],
+            planes: false,
+            indices: vec![0],
+            input,
+            doubles: n + 9 * n.div_ceil(256),
+            z_size: n,
+            cells: n,
+            rows: n,
+            restart: 3,
+            schedule: None,
+            sensitivity: None,
+        };
+        for _ in 0..2 {
+            for row in v.chunks_exact(n) {
+                let terms: Vec<_> = w.iter().zip(row).map(|(a, b)| a * b).collect();
+                let a = ordered(&terms);
+                for (wi, &vi) in w.iter_mut().zip(row) {
+                    *wi = vi.mul_add(-a, *wi);
+                }
+            }
+        }
+        let squares: Vec<_> = w.iter().map(|a| a * a).collect();
+        let pci = std::env::var("DW_VK_PCI").unwrap_or_default();
+        // SAFETY: input contains each live 32-lane sum and all three V rows
+        // are uploaded before use. The fenced report includes the norm.
+        unsafe {
+            let e = Engine::new(&model, "auto", &pci)?;
+            if !e.column {
+                return Ok(());
+            }
+            e.upload(2, bytes(&v))?;
+            let mut report = [0.; REPORT];
+            e.upload(4, bytes(&report))?;
+            let mut cmd = e.record()?;
+            cmd.launch("column", p, 1024);
+            e.run(&cmd.finish(true)?, &mut report)?;
+            assert_eq!(ordered(&squares).to_bits(), report[4].to_bits());
+            assert!(e.read(0, n)?.iter().eq(w.iter()));
+        }
+        Ok(())
+    }
+}

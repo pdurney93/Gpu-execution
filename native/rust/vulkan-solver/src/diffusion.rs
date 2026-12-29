@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Application-neutral Cartesian diffusion with time-varying local exchanges.
+//! The byte codec is shared with the streaming loader. All routes go through
+//! the same connectivity, dimension, tangent and bounds checks before upload.
+use crate::{Plan, Result};
+
+/// Arrays cover the complete x-fastest lattice, including inactive sites.
+pub struct Grid<'a> {
+    pub shape: [usize; 3],
+    /// 0 absent, 1 unknown, 2 prescribed.
+    pub state: &'a [u8],
+    pub initial: &'a [f64],
+    /// One nonnegative weight per positive face, zero at absent faces.
+    pub faces: [&'a [f64]; 3],
+    pub mobility: Option<Mobility<'a>>,
+}
+
+/// Optional upstream saturation law. Each array lists unknowns followed
+/// by prescribed sites, in increasing lattice order within each set.
+pub struct Mobility<'a> {
+    pub bottom: &'a [f64],
+    /// Positive enables saturation. Negative selects constant conductivity.
+    pub signed_thickness: &'a [f64],
+}
+
+/// Outward fluxes summed per free row. Multiple entries may share a row.
+pub enum Exchange {
+    /// c * max(u - level, 0)
+    Threshold { row: usize, c: f64, level: f64 },
+    /// c * (max(u, floor) - ambient)
+    Limited {
+        row: usize,
+        c: f64,
+        ambient: f64,
+        floor: f64,
+    },
+}
+
+/// Free-row arrays use increasing lattice order. Empty optional planes
+/// mean zero, except gross which defaults to abs(source). Positive sources
+/// inject into the domain. Rates already include any time-step factors.
+#[derive(Default)]
+pub struct Period<'a> {
+    pub transient: bool,
+    pub source: &'a [f64],
+    pub gross: &'a [f64],
+    /// Capacity / dt. Must vanish for steady solves.
+    pub storage: &'a [f64],
+    /// Coefficient of the outward flux transfer * (u - ambient).
+    pub transfer: &'a [f64],
+    pub ambient: &'a [f64],
+    /// Nondecreasing free-row indices, starting at zero.
+    pub exchanges: &'a [Exchange],
+    pub yield_rates: &'a [f64],
+    /// Required. One value per prescribed site, in increasing lattice order.
+    pub prescribed: &'a [f64],
+}
+
+fn plane(bytes: &mut Vec<u8>, values: &[f64], n: usize) -> Result<()> {
+    if values.is_empty() {
+        bytes.resize(bytes.len() + 8 * n, 0);
+    } else {
+        if values.len() != n {
+            return Err("wrong field length".into());
+        }
+        for &value in values {
+            bytes.extend(value.to_le_bytes());
+        }
+    }
+    Ok(())
+}
+
+impl Grid<'_> {
+    /// Build a device plan directly from slices without files or subprocesses.
+    /// Pass "" for automatic device selection or a PCI address.
+    pub fn plan(
+        &self,
+        periods: &[Period<'_>],
+        restart: usize,
+        lines: bool,
+        pci: &str,
+    ) -> Result<Plan> {
+        Plan::from_bytes(&self.encode(periods)?, restart, lines, "auto", pci)
+    }
+
+    /// Encode the transport format. Full physical validation happens at
+    /// plan creation, so serialized inputs are checked identically on reload.
+    pub fn encode(&self, periods: &[Period<'_>]) -> Result<Vec<u8>> {
+        let [nx, ny, nz] = self.shape;
+        let n = nx.saturating_mul(ny).saturating_mul(nz);
+        if !(1..=16_000_000).contains(&n)
+            || self.initial.len() != n
+            || self.state.len() != n
+            || periods.is_empty()
+        {
+            return Err("invalid grid or empty schedule".into());
+        }
+        let mut free = 0;
+        let mut fixed = 0;
+        for kind in self.state {
+            match kind {
+                0 => (),
+                1 => free += 1,
+                2 => fixed += 1,
+                _ => return Err("invalid cell state".into()),
+            }
+        }
+        if free == 0 || fixed == 0 {
+            return Err("expected unknown and prescribed sites".into());
+        }
+        let mut bytes = if self.mobility.is_some() {
+            if !cfg!(feature = "hydrology") {
+                return Err("mobility requires hydrology".into());
+            }
+            b"DWVK0005".to_vec()
+        } else {
+            b"DWVK0003".to_vec()
+        };
+        for d in self.shape {
+            bytes.extend((d as u32).to_le_bytes());
+        }
+        bytes.extend_from_slice(self.state);
+        plane(&mut bytes, self.initial, n)?;
+        plane(&mut bytes, &[], n)?;
+        let mut diag = vec![0.; n];
+        for (axis, stride) in [1, nx, nx * ny].into_iter().enumerate() {
+            let face = self.faces[axis];
+            if face.len() != n {
+                return Err("wrong face length".into());
+            }
+            for (i, &c) in face.iter().enumerate() {
+                let coord = i / stride % self.shape[axis];
+                if c != 0.
+                    && (!c.is_finite()
+                        || c < 0.
+                        || coord + 1 == self.shape[axis]
+                        || self.state[i] == 0
+                        || self.state[i + stride] == 0)
+                {
+                    return Err("invalid or masked face".into());
+                }
+                diag[i] += c;
+                if coord != 0 {
+                    diag[i] += face[i - stride];
+                }
+            }
+        }
+        plane(&mut bytes, &diag, n)?;
+        drop(diag);
+        for f in self.faces {
+            plane(&mut bytes, f, n)?;
+        }
+        bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
+        if let Some(m) = &self.mobility {
+            if m.bottom.len() != free + fixed || m.signed_thickness.len() != free + fixed {
+                return Err("wrong mobility length".into());
+            }
+            plane(&mut bytes, m.bottom, free + fixed)?;
+            plane(&mut bytes, m.signed_thickness, free + fixed)?;
+        }
+        for p in periods {
+            if p.prescribed.len() != fixed {
+                return Err("wrong prescribed length".into());
+            }
+            bytes.extend(u32::from(p.transient).to_le_bytes());
+            bytes.extend(u32::try_from(p.exchanges.len())?.to_le_bytes());
+            plane(&mut bytes, p.source, free)?;
+            if p.gross.is_empty() && !p.source.is_empty() {
+                for value in p.source {
+                    bytes.extend(value.abs().to_le_bytes());
+                }
+            } else {
+                plane(&mut bytes, p.gross, free)?;
+            }
+            for a in [p.storage, p.transfer, p.ambient] {
+                plane(&mut bytes, a, free)?;
+            }
+            let mut offset = 0;
+            for (i, exchange) in p.exchanges.iter().enumerate() {
+                let row = match *exchange {
+                    Exchange::Threshold { row, .. } | Exchange::Limited { row, .. } => row,
+                };
+                if row >= free || row + 1 < offset {
+                    return Err("unordered or out-of-range exchange".into());
+                }
+                while offset <= row {
+                    bytes.extend((i as f64).to_le_bytes());
+                    offset += 1;
+                }
+            }
+            while offset <= free {
+                bytes.extend((p.exchanges.len() as f64).to_le_bytes());
+                offset += 1;
+            }
+            for exchange in p.exchanges {
+                let entry = match *exchange {
+                    Exchange::Threshold { c, level, .. } => [c, level, 0., 0.],
+                    Exchange::Limited {
+                        c, ambient, floor, ..
+                    } => [c, ambient, floor, 1.],
+                };
+                plane(&mut bytes, &entry, 4)?;
+            }
+            if self.mobility.is_some() {
+                plane(&mut bytes, p.yield_rates, free)?;
+            } else if !p.yield_rates.is_empty() {
+                return Err("yield requires mobility".into());
+            }
+            plane(&mut bytes, p.prescribed, fixed)?;
+        }
+        Ok(bytes)
+    }
+}

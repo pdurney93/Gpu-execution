@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use gpu_execution_fvm::{Exchange, Grid, Period};
+
+fn bar() -> Grid<'static> {
+    Grid {
+        shape: [4, 1, 1],
+        state: &[2, 1, 1, 0],
+        initial: &[0.; 4],
+        faces: [&[1., 1., 0., 0.], &[0.; 4], &[0.; 4]],
+        mobility: None,
+    }
+}
+fn pci() -> String {
+    std::env::var("DW_VK_PCI").unwrap_or_default()
+}
+
+#[test]
+fn validate_before_submission() {
+    let mut grid = bar();
+    let mut step = Period {
+        prescribed: &[1.],
+        ..Default::default()
+    };
+    let mut steps = std::slice::from_ref(&step);
+    grid.faces[0] = &[1., 1., 1., 0.];
+    assert!(grid.encode(steps).is_err());
+    grid.faces[0] = &[1., 0., 0., 0.];
+    assert!(grid
+        .plan(steps, 4, false, "")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("diagonal"));
+    grid = bar();
+    step.exchanges = &[
+        Exchange::Threshold {
+            row: 1,
+            c: 1.,
+            level: 0.,
+        },
+        Exchange::Threshold {
+            row: 0,
+            c: 1.,
+            level: 0.,
+        },
+    ];
+    steps = std::slice::from_ref(&step);
+    assert!(grid.encode(steps).is_err());
+    step.exchanges = &[];
+    step.storage = &[1., 0.];
+    assert!(grid
+        .plan(&[step], 4, false, "")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("scheduled"));
+}
+
+#[test]
+#[ignore = "Vulkan FP64"]
+fn transient_heat_bar_replays_from_original_field() {
+    // Linear conduction through two free sites with an insulated right edge.
+    // First equilibrium T=[2,3], then T=[1,2] with storage, a left bath at
+    // zero, distributed transfer and two independent right-side losses.
+    let steps = [
+        Period {
+            prescribed: &[1.],
+            source: &[0., 1.],
+            ..Default::default()
+        },
+        Period {
+            prescribed: &[0.],
+            transient: true,
+            storage: &[1., 2.],
+            transfer: &[1., 0.],
+            ambient: &[0., 0.],
+            source: &[0., 2.],
+            exchanges: &[
+                Exchange::Threshold {
+                    row: 1,
+                    c: 2.,
+                    level: 1.,
+                },
+                Exchange::Limited {
+                    row: 1,
+                    c: 1.,
+                    ambient: 1.,
+                    floor: 0.,
+                },
+            ],
+            ..Default::default()
+        },
+    ];
+    let mut plan = bar().plan(&steps, 4, false, &pci()).unwrap();
+    assert_eq!(plan.rows(), 2);
+    assert_eq!(plan.steps(), 2);
+    assert!(plan.field(0).is_err());
+    let memory = plan.allocated_bytes();
+    for _ in 0..2 {
+        let reports = plan.run().unwrap();
+        assert_eq!(reports.len(), 2);
+        for (i, expected) in [[2., 3.], [1., 2.]].iter().enumerate() {
+            for (v, w) in plan.field(i).unwrap().iter().zip(expected) {
+                assert!((v - w).abs() < 1e-10, "{v} != {w}");
+            }
+        }
+        assert!(plan.field(2).is_err());
+        assert_eq!(plan.allocated_bytes(), memory);
+    }
+}
+
+#[cfg(feature = "hydrology")]
+#[test]
+#[ignore = "Vulkan FP64"]
+fn switching_donor() {
+    let grid = Grid {
+        shape: [2, 1, 1],
+        state: &[1, 2],
+        initial: &[1., 0.2],
+        faces: [&[1., 0.], &[0.; 2], &[0.; 2]],
+        mobility: Some(gpu_execution_fvm::Mobility {
+            bottom: &[0., 0.],
+            signed_thickness: &[10., 10.],
+        }),
+    };
+    let sat = 0.5 - 0.1 / (1. - 1e-6);
+    let upstream = 0.5 + 0.3 / (1. - 1e-6);
+    let rate = 0.2 * (-sat + (sat - 0.5) * (5. - 5. * (sat + 0.5))) + 0.75 * (sat - 0.5);
+    let source = [rate - 4. * upstream];
+    let steps = [
+        Period {
+            prescribed: &[0.2],
+            source: &[2.4],
+            ..Default::default()
+        },
+        Period {
+            transient: true,
+            prescribed: &[8.],
+            storage: &[0.2],
+            yield_rates: &[0.75],
+            source: &source,
+            ..Default::default()
+        },
+    ];
+    let mut plan = grid.plan(&steps, 4, false, &pci()).unwrap();
+    plan.run().unwrap();
+    for (step, expected) in [5., 4.].into_iter().enumerate() {
+        assert!((plan.field(step).unwrap()[0] - expected).abs() < 1e-9);
+    }
+}

@@ -1,0 +1,87 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// One invocation handles the same in-colour index on red and black.
+// All neighbours are opposite-colour. Each half-sweep reads one array
+// and writes the other, so a single barrier per half-sweep suffices.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+shared double redX[256];
+shared double blackX[256];
+struct Row {
+    ivec4 slots;
+    dvec4 values;
+    double rhs;
+    double inv;
+};
+
+Row rowData(int t,int end,int other) {
+    Row r=Row(ivec4(0),dvec4(0.0LF),0.0LF,0.0LF);
+    if(t<end) {
+        // Interpolation visits opposite faces together. The correction
+        // uses the same order as neighbours() with vertical terms zero.
+#ifdef LOCAL_INTERPOLATE
+        const ivec4 directions=ivec4(0,3,1,4);
+        r.rhs=d[p.anchor+t];
+#else
+        const ivec4 directions=ivec4(0,1,3,4);
+        r.rhs=d[p.b+t];
+#endif
+        r.inv=d[p.inv+t];
+        for(int k=0;k<4;k++) {
+            int j=link(t,directions[k]);
+            if(j>=0) {
+                r.slots[k]=j-other;
+                r.values[k]=weight(t,directions[k]);
+            }
+        }
+    }
+    return r;
+}
+
+double update(Row r,bool red) {
+    double sum=0.0LF;
+    for(int k=0;k<4;k++) {
+        int j=r.slots[k];
+        sum+=r.values[k]*(red?blackX[j]:redX[j]);
+    }
+    double x=(r.rhs+sum)*r.inv;
+#ifdef LOCAL_INTERPOLATE
+    if(!finite64(x)) atomicOr(control[0],1024u);
+    return max(x,1.e-10LF);
+#else
+    return x;
+#endif
+}
+void main() {
+    int a=lane,b=p.red+lane;
+    Row red=rowData(a,p.red,p.red);
+    Row black=rowData(b,p.n,0);
+#ifdef LOCAL_INTERPOLATE
+    blackX[lane]=1.0LF;
+    for(int k=0;k<40;k++) {
+        barrier();
+        redX[lane]=update(red,true);
+        barrier();
+        blackX[lane]=update(black,false);
+    }
+    if(a<p.red) d[p.weight+2*p.n+a]=redX[lane];
+    if(b<p.n) d[p.weight+2*p.n+b]=blackX[lane];
+#else
+    // Pre-smoothing starts with zero black and ends on black. Post
+    // starts from the prolonged red. Terminal combines both sides and
+    // the three middle pairs without an intervening restriction.
+    bool pre=p.option==0, post=p.option==1;
+    redX[lane]=(post && a<p.red)?z[p.x+a]:red.rhs*red.inv;
+    int pairs=(pre || post)?p.pass:2*p.pass+2;
+    for(int k=0;k<pairs;k++) {
+        barrier();
+        blackX[lane]=update(black,false);
+        if(pre && k+1==pairs) break;
+        barrier();
+        redX[lane]=update(red,true);
+    }
+    if(a<p.red) storeZ(p.x+a,redX[lane]);
+    if(b<p.n) storeZ(p.x+b,blackX[lane]);
+#endif
+}
