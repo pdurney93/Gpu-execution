@@ -37,6 +37,22 @@ pub struct Mobility<'a> {
 
 /// Outward fluxes summed per free row. Multiple entries may share a row.
 pub enum Exchange {
+    /// Cubic ramp between lower and upper head for a pumping well.
+    SmoothWithdrawal {
+        row: usize,
+        rate: f64,
+        upper: f64,
+        lower: f64,
+    },
+    /// MF6 EVT knots are (fractional depth, fractional rate).
+    Evaporation {
+        row: usize,
+        maximum: f64,
+        surface: f64,
+        depth: f64,
+        surface_fraction: f64,
+        knots: Vec<[f64; 2]>,
+    },
     /// c * max(u - level, 0)
     Threshold { row: usize, c: f64, level: f64 },
     /// c * (max(u, floor) - ambient)
@@ -252,7 +268,13 @@ impl Grid<'_> {
                 return Err("wrong prescribed length".into());
             }
             bytes.extend(u32::from(p.transient).to_le_bytes());
-            bytes.extend(u32::try_from(p.exchanges.len())?.to_le_bytes());
+            let mut count = p.exchanges.len();
+            for exchange in p.exchanges {
+                if let Exchange::Evaporation { knots, .. } = exchange {
+                    count += 1 + knots.len();
+                }
+            }
+            bytes.extend(u32::try_from(count)?.to_le_bytes());
             plane(&mut bytes, p.source, free)?;
             if p.gross.is_empty() && !p.source.is_empty() {
                 for value in p.source {
@@ -265,9 +287,13 @@ impl Grid<'_> {
                 plane(&mut bytes, a, free)?;
             }
             let mut offset = 0;
-            for (i, exchange) in p.exchanges.iter().enumerate() {
+            let mut i = 0;
+            for exchange in p.exchanges {
                 let row = match *exchange {
-                    Exchange::Threshold { row, .. } | Exchange::Limited { row, .. } => row,
+                    Exchange::Threshold { row, .. }
+                    | Exchange::Limited { row, .. }
+                    | Exchange::SmoothWithdrawal { row, .. }
+                    | Exchange::Evaporation { row, .. } => row,
                 };
                 if row >= free || row + 1 < offset {
                     return Err("unordered or out-of-range exchange".into());
@@ -276,13 +302,39 @@ impl Grid<'_> {
                     bytes.extend((i as f64).to_le_bytes());
                     offset += 1;
                 }
+                i += 1;
+                if let Exchange::Evaporation { knots, .. } = exchange {
+                    i += 1 + knots.len();
+                }
             }
             while offset <= free {
-                bytes.extend((p.exchanges.len() as f64).to_le_bytes());
+                bytes.extend((count as f64).to_le_bytes());
                 offset += 1;
             }
             for exchange in p.exchanges {
                 let entry = match *exchange {
+                    Exchange::SmoothWithdrawal {
+                        rate, upper, lower, ..
+                    } => [rate, upper, lower, 2.],
+                    Exchange::Evaporation {
+                        maximum,
+                        surface,
+                        depth,
+                        surface_fraction,
+                        ref knots,
+                        ..
+                    } => {
+                        plane(&mut bytes, &[maximum, surface, depth, 3.], 4)?;
+                        plane(
+                            &mut bytes,
+                            &[surface_fraction, knots.len() as f64, 0., 4.],
+                            4,
+                        )?;
+                        for &[d, r] in knots {
+                            plane(&mut bytes, &[d, r, 0., 5.], 4)?;
+                        }
+                        continue;
+                    }
                     Exchange::Threshold { c, level, .. } => [c, level, 0., 0.],
                     Exchange::Limited {
                         c, ambient, floor, ..

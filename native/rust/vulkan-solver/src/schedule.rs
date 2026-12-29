@@ -135,6 +135,54 @@ fn count(file: &mut impl crate::Source) -> Result<usize> {
     Ok(u32::from_le_bytes(bytes) as usize)
 }
 
+// Extra records following an evaporation curve belong to the same row.
+// Validate every child before any dynamic indexing in a shader.
+fn validate_exchanges(
+    values: &[f64],
+    offsets: &[f64],
+    convertible: bool,
+    directed: bool,
+) -> Result<()> {
+    let records = values.as_chunks::<4>().0;
+    for pair in offsets.windows(2) {
+        let mut i = pair[0] as usize;
+        let end = pair[1] as usize;
+        while i < end {
+            let [c, stage, bed, kind] = records[i];
+            i += 1;
+            if c < 0. {
+                return Err("negative exchange rate or coefficient".into());
+            }
+            if kind == 0. || (kind == 1. && stage >= bed) {
+                continue;
+            }
+            if !convertible || directed {
+                return Err("nonlinear withdrawal requires ordinary mobility".into());
+            }
+            if kind == 2. && stage > bed {
+                continue;
+            }
+            if kind != 3. || bed < 0. || i >= end {
+                return Err("invalid exchange or incomplete evaporation header".into());
+            }
+            let [_, count, _, tag] = records[i];
+            i += 1;
+            if tag != 4. || count < 0. || count.fract() != 0. || count > (end - i) as f64 {
+                return Err("invalid evaporation knot count".into());
+            }
+            let mut previous = 0.;
+            for &[depth, _, _, marker] in &records[i..i + count as usize] {
+                if marker != 5. || depth <= previous || depth >= 1. {
+                    return Err("invalid evaporation depth fraction".into());
+                }
+                previous = depth;
+            }
+            i += count as usize;
+        }
+    }
+    Ok(())
+}
+
 impl Schedule {
     pub fn read(
         file: &mut impl crate::Source,
@@ -276,10 +324,13 @@ impl Schedule {
             {
                 return Err("invalid scheduled row or CSR offset".into());
             }
-            for &[c, stage, bed, kind] in step[6 * n + 1..exchange_end].as_chunks::<4>().0 {
-                if c < 0. || !(kind == 0. || (kind == 1. && stage >= bed)) {
-                    return Err("invalid DRN or RIV entry".into());
-                }
+            if entries > 0 {
+                validate_exchanges(
+                    &step[6 * n + 1..exchange_end],
+                    offsets,
+                    convertible,
+                    directed,
+                )?;
             }
             if routed {
                 streams::validate(&step[len..], n)?;
@@ -364,6 +415,16 @@ impl Schedule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn evaporation_records_must_fit_one_row() {
+        let mut entries = [1., 8., 3., 3., 0.8, 1., 0., 4., 0.6, 0.45, 0., 5.];
+        assert!(super::validate_exchanges(&entries, &[0., 3.], true, false).is_ok());
+        assert!(super::validate_exchanges(&entries, &[0., 2., 3.], true, false).is_err());
+        assert!(super::validate_exchanges(&entries, &[0., 3.], true, true).is_err());
+        entries[8] = 1.;
+        assert!(super::validate_exchanges(&entries, &[0., 3.], true, false).is_err());
+    }
 
     #[test]
     fn stable_slots_compare_all_bits() {

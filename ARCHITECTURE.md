@@ -52,13 +52,13 @@ fallback is selected by the direct client.
 
 | Capability | Public path and qualification |
 |---|---|
-| Static confined and layered NPF | DarcyWarp create_solver with dim=3 and device="vulkan:0". A single layer is supported. The distinct legacy 2D API still needs binding. |
+| Static confined and layered NPF | DarcyWarp create_solver with dim=3 and device="vulkan:0". The confined dim=2 API binds transmissivity to a unit-thickness layer. The separate 2D unconfined law remains outstanding. |
 | Storage, yield, convertible, wetting and drying | Native scheduled mobility and DarcyWarp solve_transient_npf. Test active dry transitions separately for new package combinations. |
-| Prescribed, forcing, GHB, DRN, RIV | Repeated exchanges retain entry order. Scheduled GHB or confined storage can restrain a component without CHD. Each period must qualify. |
+| Prescribed, forcing, GHB, DRN, RIV, reducing WEL, EVT | Repeated exchanges retain entry order. Scheduled GHB or confined storage can restrain a component without CHD. Each period must qualify. |
 | MF6 histories and restart | Raw and prepared input, chronological HDS, checkpoint and audit. Tested Freyberg, interrupted four-step resume, regional 1503 and compensated 1504. |
 | Streams | Rectangular active chains with unique free rows, returned in package order. Branches, storage, evaporation, diversions and stream adjoints remain outstanding. |
 | Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. No directed or barrier derivatives. |
-| Missing direct operators | EVT, reducing wells and vertical pass-through links need explicit native treatment. Heat diffusion alone does not qualify general advective heat or solute transport. |
+| Missing direct operators | Vertical pass-through links need explicit native treatment. Heat diffusion alone does not qualify general advective heat or solute transport. |
 | FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |
 
 ## Evidence and reproduction

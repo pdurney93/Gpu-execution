@@ -27,7 +27,7 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
         double bottom=d[entry+2];
 #ifdef STAGE
         // At an exact switch the implicit derivative is undefined.
-        if(p.xc!=0 && c>0.0LF && h==(d[entry+3]==0.0LF?level:bottom))
+        if(p.xc!=0 && d[entry+3]<2.0LF && c>0.0LF && h==(d[entry+3]==0.0LF?level:bottom))
             atomicOr(control[0],64u);
 #endif
         if (d[entry+3]==0.0LF) {
@@ -38,11 +38,56 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
                 value.tangent+=c;
                 value.gross+=abs(q);
             }
-        } else {
+        } else if (d[entry+3]==1.0LF) {
             double q=c*(max(h,bottom)-level);
             value.river+=q;
             if (h>bottom) value.tangent+=c;
             value.gross+=abs(q);
+#if CONVERTIBLE && !DIRECTED
+        } else if (d[entry+3]==2.0LF) {
+            double width=level-bottom;
+            double t=clamp((h-bottom)/width,0.0LF,1.0LF);
+            double q=c*t*t*(3.0LF-2.0LF*t);
+            value.drain+=q;
+            value.gross+=abs(q);
+            value.tangent+=c*6.0LF*t*(1.0LF-t)/width;
+        } else {
+            // An EVT curve owns its surface record and all internal knots.
+            double depth=level-h;
+            double fraction=d[entry+4];
+            int count=int(d[entry+5]);
+            k+=1+count;
+#ifdef STAGE
+            if(p.xc!=0 && c>0.0LF && (depth==0.0LF || depth==bottom))
+                atomicOr(control[0],64u);
+#endif
+            double q=0.0LF;
+            if(depth<=0.0LF) {
+                q=c*fraction;
+            } else if(depth<bottom) {
+                double above=0.0LF;
+                double rate=count==0 ? 1.0LF : fraction;
+                for(int j=0;j<=count;j++) {
+                    int knot=entry+8+4*j;
+                    double below=j<count ? d[knot] : 1.0LF;
+                    double nextRate=j<count ? d[knot+1] : 0.0LF;
+                    if(depth<=below*bottom) {
+#ifdef STAGE
+                        if(p.xc!=0 && c>0.0LF && depth==below*bottom)
+                            atomicOr(control[0],64u);
+#endif
+                        double slope=c*(rate-nextRate)/((below-above)*bottom);
+                        q=c*rate-slope*(depth-above*bottom);
+                        value.tangent+=slope;
+                        break;
+                    }
+                    above=below;
+                    rate=nextRate;
+                }
+            }
+            value.drain+=q;
+            value.gross+=abs(q);
+#endif
         }
     }
 #if STREAMS

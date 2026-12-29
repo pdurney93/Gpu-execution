@@ -222,3 +222,18 @@ to build and test both feature sets. Add `device` in place of `host` for
 GPU tests and the persistent Python session. The shader toolchain is
 required for both. The direct workspace is also in the standalone source
 export, separate from the five-crate compatibility workspace.
+
+### Withdrawal and evaporation records
+
+Ordinary mobility schedules accept smooth reducing withdrawals and
+segmented groundwater evaporation. Use Exchange::SmoothWithdrawal or
+Exchange::Evaporation in Rust. Python exchanges use free-row ordered
+records (row, a, b, c, kind). Kind 2 takes positive withdrawal, upper
+and lower heads. Kind 3 takes maximum rate, surface and extinction
+depth. Follow it on the same row with kind 4 (surface fraction, internal
+knot count, zero) and that many kind 5 records (fractional depth,
+fractional rate, zero). Depth fractions increase strictly within (0, 1).
+The decoder validates record ownership before device submission.
+The shared boundary evaluator includes the flux, absolute rate and
+derivative at each trial head. Exact EVT switches invalidate derivatives.
+DarcyWarp independently checks the separate package budgets.
