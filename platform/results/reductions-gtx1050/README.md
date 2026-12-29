@@ -180,3 +180,37 @@ card, beyond Vulkan's minimum shared memory guarantee. Unrolling had small
 effects. The recorded comparison uses the more portable layout. These
 isolated results cannot predict the solver speedup available from graph
 fusion, particularly with checked packet ordering and observable products.
+
+## Ordered reductions in the checked compiler
+
+[Ten paired warm trials](coalesced.json) on ec9a71f at 1,000,003 entries.
+The two wheels use the same reference compiler policy. The baseline was
+built at b854af8 and the candidate at the tree published as ec9a71f.
+Their extension digests start with 6306ab9e and b79b41b8, respectively.
+Pass both unpacked wheels to `platform/benchmark_direct.py` using
+`--bridge OLD --candidate NEW --n 1000003 --repeat 10 --cases dot project --folds serial`
+and the same probe, shaders and Warp interpreter as above.
+
+| Median wall μs | Dot | Projection |
+|---|---:|---:|
+| Warp CUDA graph | 557.81 | 638.51 |
+| Earlier bridge | 1001.97 | 1106.43 |
+| Compiled shape-bound folds | 827.70 | 943.96 |
+| Fused direct Vulkan | 424.38 | 507.88 |
+
+The ordered workgroup path reduces elapsed time by 17.4% and 14.7%.
+All samples matched the oracle exactly. Temperature was 81–82 °C in
+warm bridge rounds. Each replay keeps the observable product vector
+and four dispatches. The three sum stages now bypass the general
+replay path after proving the addressing, launch and bindings. They
+incur no readback before the benchmark's explicit wait. The direct
+probe can discard the intermediate product and combine two dispatches.
+These timings do not apply to the separate tile-based FGMRES kernel.
+
+A 256-thread workgroup stages eight contiguous 256-element rows in
+16 KiB. An XOR permutation within each row spreads the eight readers
+across banks while preserving increasing term order. Fewer than eight
+outputs, or smaller workgroup or storage limits, select ordinary left
+folds. Width, rank, count, input, output, alias and access checks still
+apply. The device suite covered cancellation, late failures, rollback
+and output tails. It passed 32 shader tests and 40 host tests.
