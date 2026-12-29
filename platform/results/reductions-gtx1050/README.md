@@ -525,3 +525,46 @@ the linked build instructions with DarcyWarp 7140477 and the indicated
 case. Use `--batch 4 1` for high contrast and `--repeat 2 --batch 1`
 for the large case. The direct executable was built at 09d6bbf with
 identical Rust and shader sources.
+
+### Sharing topology and accumulating four corrections
+
+[Matched records](indexed.json) compare A (0d5e913 above) and B
+(f60844c). The physical kernel, projection and normalization now borrow
+one row map and six signed link planes. All prescribed neighbours
+retain their indices in the physical calculation and have zero
+correction. This removes seven i32 values per free row. Four already
+accepted Z terms can update the correction in a single pass in their
+original order, independently of the number of columns per replay.
+
+| Case | Warm replay ms A → B | Dispatches A → B | Logical MB A → B | B bytes per free row |
+|---|---:|---:|---:|---:|
+| Primary | 489.50 → 498.18 | 6,065 → 6,020 | 300.30 → 283.77 | 481 |
+| High contrast | 288.85 → 283.48 | 12,144 → 12,045 | 70.57 → 67.13 | 545 |
+| Large | 2,557.59 → 2,534.65 | 7,466 → 7,409 | 1,547.51 → 1,464.93 | 497 |
+
+The initial separate B runs took 0.523, 0.322 and 2.793 s. They
+appeared slower than the previous controls. Alternating executables
+gave the medians above. The primary ranges were 471–522 and 483–521 ms.
+The other two cases also had overlapping ranges. Both large-grid
+variants and the last two primary processes encountered software
+thermal slowdown at 94 °C. Retain this for capacity. These trials
+do not demonstrate a consistent speed change.
+
+For the initial B runs, use the same driver with `--batch 1` and
+`--baseline` pointing to the matching diffusion JSON above in place
+of `--native`. Use four warm pairs on the two smaller cases, one
+on large. All independent balance checks passed. For the alternating
+trials export the same Cartesian fixture once and run the release
+example directly as `flexible vulkan:0 INPUT COUNT diffusion OUTPUT RESTART 1`.
+Use ABBA on high contrast and BAAB on primary with COUNT 3 and MF6
+paused. Use ABBA with COUNT 1 on large, with two MF6 CPU jobs active.
+Each invocation includes an excluded cold pair. The large trial allowed
+up to 20 s cooling before each process. All final fields matched their
+audited SHA-256 byte for byte and all sample iteration counts, true
+residuals and physical gates were checked. No GPU benchmarks overlapped.
+
+Khronos 1.4.313 validation passed on the B build for primary, high
+contrast, all three frozen systems and the analytic cases. The current
+test binary passed 44 host tests and 36 selected GPU tests. The earlier
+37 included the private transposed-mask experiment. A fresh small
+graph CUDA and ash comparison also passed.
