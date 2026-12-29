@@ -16,10 +16,16 @@ struct Range {
     len: usize,
     largest: usize,
     sequence: Sequence,
+    imports: usize,
     arrays: Vec<(Py<Array>, usize)>,
 }
 impl Range {
-    fn try_replay(&mut self, py: Python<'_>, predicate: Option<(usize, usize)>) -> PyResult<bool> {
+    fn try_replay(
+        &mut self,
+        py: Python<'_>,
+        ops: &[Op],
+        predicate: Option<(usize, usize)>,
+    ) -> PyResult<bool> {
         let mut arrays = Vec::with_capacity(self.arrays.len());
         for (handle, _) in &self.arrays {
             let a = handle.bind(py).try_borrow()?;
@@ -59,6 +65,24 @@ impl Range {
         for (a, (_, id)) in arrays.iter().zip(&self.arrays) {
             if self.sequence.writes(*id) {
                 a.revision.set(a.revision.get().saturating_add(1));
+            }
+        }
+        if profile::active() {
+            let count = predicate.map_or(1, |(_, n)| n as u64);
+            let members = ops
+                .get(self.start..self.start + self.len)
+                .expect("valid range");
+            for (index, issued) in self.sequence.dispatch_profile().into_iter().enumerate() {
+                let member = index.checked_sub(self.imports).and_then(|i| members.get(i));
+                let (name, n) = match member {
+                    Some(Op::Generated(cmd) | Op::Pair(_, _, cmd)) => {
+                        (cmd.profile_name(), cmd.extent())
+                    }
+                    Some(Op::Fill(..)) => ("@fill", 0),
+                    Some(Op::Copy(..)) => ("@copy", 0),
+                    _ => ("@window", 0),
+                };
+                profile::sequence(name, n, count, issued, predicate.is_some());
             }
         }
         COUNTERS.with_borrow_mut(|c| {
@@ -234,6 +258,7 @@ fn compile(
         };
         prefixes.push((*key, buffer));
     }
+    let import_count = imports.len();
     imports.extend(commands);
     imports.extend(exports);
     let Some(sequence) = Sequence::record_prefixes(imports, &prefixes).map_err(value_error)? else {
@@ -247,6 +272,7 @@ fn compile(
         start,
         len,
         sequence,
+        imports: import_count,
         largest,
         arrays,
     }))
@@ -284,7 +310,7 @@ impl Block {
                     };
                     drop(a);
                     if let Some(settings) = settings {
-                        launched = range.try_replay(py, Some(settings))?;
+                        launched = range.try_replay(py, &self.ops, Some(settings))?;
                     }
                 }
             }
@@ -340,7 +366,7 @@ impl Block {
         for range in &mut ranges {
             replay(py, &self.ops[next..range.start])?;
             next = range.start + range.len;
-            if !range.try_replay(py, None)? {
+            if !range.try_replay(py, &self.ops, None)? {
                 valid = false;
                 COUNTERS.with_borrow_mut(|c| c.sequence_invalidations += 1);
                 replay(py, &self.ops[range.start..next])?;

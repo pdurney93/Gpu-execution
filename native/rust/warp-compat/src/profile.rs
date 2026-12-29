@@ -6,7 +6,7 @@ use gpu_execution::checked::{self, CompiledPath};
 use gpu_execution::DeviceStats;
 use std::time::Instant;
 
-type Counts = HashMap<&'static str, u64>;
+type Counts = HashMap<String, u64>;
 type Samples = HashMap<String, Counts>;
 
 thread_local! {
@@ -28,9 +28,32 @@ fn start_execution_profile() -> PyResult<()> {
 #[pyfunction]
 fn stop_execution_profile() -> PyResult<Samples> {
     Device::time_execution(false);
+    checked::expansion::cancel();
     PROFILE
         .take()
         .ok_or_else(|| value_error("no execution profile"))
+}
+
+pub(crate) fn active() -> bool {
+    PROFILE.with_borrow(Option::is_some)
+}
+
+#[cfg(feature = "vulkan")]
+pub(crate) fn sequence(name: &str, n: usize, count: u64, issued: usize, gated: bool) {
+    PROFILE.with_borrow_mut(|recording| {
+        let Some(records) = recording else { return };
+        let row = records.entry(format!("{name}/{n}")).or_default();
+        for (key, value) in [
+            ("calls", count),
+            ("path_sequence", count),
+            ("sequence_gated", if gated { count } else { 0 }),
+            ("sequence_dispatches", issued as u64 * count),
+            ("dispatches", issued as u64 * count),
+            ("sequence_fused", if issued == 0 { count } else { 0 }),
+        ] {
+            *row.entry(key.into()).or_default() += value;
+        }
+    });
 }
 
 pub(super) struct Sample {
@@ -39,12 +62,13 @@ pub(super) struct Sample {
     binding_ns: u64,
 }
 pub(super) fn begin(device: &Device) -> Option<Sample> {
-    if !PROFILE.with_borrow(Option::is_some) {
+    if !active() {
         return None;
     }
     checked::take_compiled_path();
     checked::take_device_retry();
     checked::take_skip_reason();
+    checked::expansion::begin(device);
     Some(Sample {
         start: Instant::now(),
         before: device.stats(),
@@ -56,18 +80,31 @@ impl Sample {
         self.binding_ns = self.start.elapsed().as_nanos() as u64;
     }
 
-    pub fn finish(self, device: &Device, name: &str, n: usize, program: &checked::Program<'_>) {
+    pub fn finish(
+        self,
+        device: &Device,
+        name: &str,
+        n: usize,
+        program: &checked::Program<'_>,
+        sequence: Option<&'static str>,
+    ) {
         let elapsed = self.start.elapsed().as_nanos() as u64;
         let after = device.stats();
         PROFILE.with_borrow_mut(|recording| {
             let Some(records) = recording else { return };
             let row = records.entry(format!("{name}/{n}")).or_default();
+            for (key, value) in checked::expansion::finish(device) {
+                *row.entry(key).or_default() += value;
+            }
+            if let Some(reason) = sequence {
+                *row.entry(reason.into()).or_default() += 1;
+            }
             let dims = program.profile_dimensions();
             for (key, size) in ["max_instructions", "max_registers", "max_window"]
                 .into_iter()
                 .zip(dims)
             {
-                let high = row.entry(key).or_default();
+                let high = row.entry(key.into()).or_default();
                 *high = (*high).max(size);
             }
             let (compiled, retry, skipped) = checked::dispatch_evidence();
@@ -83,16 +120,16 @@ impl Sample {
                 Some(CompiledPath::Range) => "path_range",
                 None => "path_interpreted",
             };
-            *row.entry(path).or_default() += 1;
+            *row.entry(path.into()).or_default() += 1;
             if let Some(retry) = retry {
-                *row.entry(retry.reason).or_default() += 1;
+                *row.entry(retry.reason.into()).or_default() += 1;
             }
-            *row.entry("calls").or_default() += 1;
-            *row.entry("binding_ns").or_default() += self.binding_ns;
-            *row.entry("host_ns").or_default() += elapsed;
+            *row.entry("calls".into()).or_default() += 1;
+            *row.entry("binding_ns".into()).or_default() += self.binding_ns;
+            *row.entry("host_ns".into()).or_default() += elapsed;
             macro_rules! count {
                 ($($field:ident),*) => {
-                    $(*row.entry(stringify!($field)).or_default() +=
+                    $(*row.entry(stringify!($field).into()).or_default() +=
                         (after.$field - self.before.$field) as u64;)*
                 }
             }
@@ -102,6 +139,11 @@ impl Sample {
                 d2h_count,
                 d2h_bytes,
                 d2d_bytes,
+                d2d_count,
+                validation_dispatches,
+                predicate_dispatches,
+                indirect_submissions,
+                replay_evictions,
                 h2d_count,
                 h2d_bytes,
                 resident_hits,

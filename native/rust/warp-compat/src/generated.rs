@@ -662,16 +662,30 @@ impl Command {
     }
     #[cfg(feature = "vulkan")]
     pub(super) fn can_record_sequence(&self) -> bool {
+        self.sequence_rejection().is_none()
+    }
+
+    #[cfg(feature = "vulkan")]
+    pub(super) fn profile_name(&self) -> &str {
+        &self.meta.key
+    }
+
+    fn sequence_rejection(&self) -> Option<&'static str> {
         let p = &self.plan.plan;
-        !self.reverse
-            && self.target.starts_with("vulkan")
-            && (p.atomic_i32.is_empty() || self.extent() == 1)
-            && p.launch.snapshots.is_empty()
-            && p.launch.atomic_bits.is_empty()
-            && p.launch.append.is_none()
-            && p.launch.ballot.is_none()
-            && p.arguments.iter().all(|a| !a.array || a.ty == "f64"
-                || (a.width == 1 && (a.ty == "i32" || (a.ty == "i64" && a.writable))))
+        if self.reverse { return Some("sequence_reverse"); }
+        if !self.target.starts_with("vulkan") { return Some("sequence_backend"); }
+        if !p.atomic_i32.is_empty() && self.extent() != 1 { return Some("sequence_parallel_atomic"); }
+        if !p.launch.snapshots.is_empty() { return Some("sequence_snapshot"); }
+        if !p.launch.atomic_bits.is_empty() { return Some("sequence_atomic_bits"); }
+        if p.launch.append.is_some() { return Some("sequence_append"); }
+        if p.launch.ballot.is_some() { return Some("sequence_ballot"); }
+        for arg in &p.arguments {
+            if arg.array && arg.ty != "f64" &&
+                !(arg.width == 1 && (arg.ty == "i32" || (arg.ty == "i64" && arg.writable))) {
+                return Some("sequence_storage_type");
+            }
+        }
+        None
     }
 
     fn workers(&self, flat: &[Bound<'_, PyAny>]) -> PyResult<usize> {
@@ -804,15 +818,15 @@ impl Command {
             return Err(value_error("mixed exact and partial output aliases"));
         }
         self.execute(device, n, &flat, &arrays, &aliases, &windows, &owner, profile.as_mut())?;
-        if let Some(sample) = profile {
-            sample.finish(device, &self.meta.key, n, &plan.program);
-        }
         for (arg, a) in plan.arguments.iter().zip(&arrays) {
             if arg.writable {
                 if let Some(a) = a {
                     a.export_view(py)?;
                 }
             }
+        }
+        if let Some(sample) = profile {
+            sample.finish(device, &self.meta.key, n, &plan.program, self.sequence_rejection());
         }
         Ok(())
     }

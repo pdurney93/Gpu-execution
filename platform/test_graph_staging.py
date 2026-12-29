@@ -167,11 +167,24 @@ class Staging(unittest.TestCase):
             np.testing.assert_array_equal(a.numpy(), [value + 10.] * 32)
         stats = wp.graph_stats()
         self.assertGreater(stats["sequence_replays"], first["sequence_replays"])
+        before = wp.device_stats(self.device)
+        wp.start_execution_profile()
+        try:
+            wp.capture_launch(cap.graph)
+        finally:
+            profile = wp.stop_execution_profile()
+        after = wp.device_stats(self.device)
+        self.assertEqual(sum(row["path_sequence"] for row in profile.values()), 10)
+        self.assertEqual(sum(row["dispatches"] for row in profile.values()),
+                         after["dispatches"] - before["dispatches"])
+        self.assertEqual(after["d2h_count"], before["d2h_count"])
+        self.assertEqual(after["synchronizations"], before["synchronizations"])
+        np.testing.assert_array_equal(a.numpy(), [13.] * 32)
         indices.assign(order + 1)
         with self.assertRaises(ValueError):
             wp.capture_launch(cap.graph)
-        np.testing.assert_array_equal(a.numpy(), [3.] * 32)
-        np.testing.assert_array_equal(b.numpy(), [2.] * 32)
+        np.testing.assert_array_equal(a.numpy(), [13.] * 32)
+        np.testing.assert_array_equal(b.numpy(), [12.] * 32)
         indices.assign(order[::-1].copy())
         a.assign(order.astype(np.float64))
         wp.capture_launch(cap.graph)

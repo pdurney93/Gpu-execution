@@ -65,7 +65,7 @@ pub(super) struct Verification {
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     pub(super) replay: super::shader::Replay,
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    structured: Option<OnceLock<Option<super::shader::Structured>>>,
+    structured: Option<OnceLock<std::result::Result<super::shader::Structured, &'static str>>>,
 }
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -414,15 +414,23 @@ impl<'a> Program<'a> {
         &self,
         plan: &'p Verification,
     ) -> Option<&'p super::shader::Structured> {
-        let slot = plan.structured.as_ref()?;
-        if slot.get().is_none() {
-            let _ = slot.set(super::shader::Structured::compile(
-                &self.code,
-                self.registers,
-                &self.constants,
-            ));
+        let Some(slot) = plan.structured.as_ref() else {
+            super::expansion::note(if self.grid_stride {
+                "compiler_grid_stride"
+            } else {
+                "compiler_packet_atomic"
+            });
+            return None;
+        };
+        match slot.get_or_init(|| {
+            super::shader::Structured::lower(&self.code, self.registers, &self.constants)
+        }) {
+            Ok(shader) => Some(shader),
+            Err(reason) => {
+                super::expansion::note(reason);
+                None
+            }
         }
-        slot.get()?.as_ref()
     }
 
     pub(super) fn verify(&self, bindings: &[Binding<'_>]) -> Result<&Verification> {

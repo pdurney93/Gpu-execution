@@ -750,6 +750,23 @@ impl Sequence {
         self.sizes.len()
     }
 
+    /// Physical work for each original command, including scatter folds.
+    /// Charge fused work to the first member and zero to the other members.
+    #[doc(hidden)]
+    pub fn dispatch_profile(&self) -> Vec<usize> {
+        let mut result = vec![0; self.commands.len()];
+        let mut pos = 0;
+        let mut sizes = Vec::new();
+        for &span in &self.spans {
+            sizes.clear();
+            self.commands[pos].0.sizes(&mut sizes);
+            result[pos] = sizes.len();
+            pos += span;
+        }
+        debug_assert_eq!(result.iter().sum::<usize>(), self.dispatches());
+        result
+    }
+
     /// Dispatches removed by lane-local repetition alone, per encoded body.
     pub fn pointwise_saved(&self) -> usize {
         self.pointwise_saved

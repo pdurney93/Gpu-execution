@@ -67,20 +67,35 @@ impl Structured {
         Self::compile(code, slots, &[])
     }
 
-    pub(in crate::checked) fn compile(code: &[u32], slots: u32, constants: &[f64]) -> Option<Self> {
+    #[cfg(test)]
+    fn compile(code: &[u32], slots: u32, constants: &[f64]) -> Option<Self> {
+        Self::lower(code, slots, constants).ok()
+    }
+
+    pub(in crate::checked) fn lower(
+        code: &[u32],
+        slots: u32,
+        constants: &[f64],
+    ) -> std::result::Result<Self, &'static str> {
         let (ops, tail) = code.as_chunks::<WORDS>();
         let expanded = std::env::var("GPU_EXECUTION_EXTENDED_SHADER").as_deref() == Ok("on");
         let slot_limit = if expanded { 256 } else { 96 };
         let length_limit = if expanded { 4096 } else { 2560 };
-        if !tail.is_empty()
-            || slots > slot_limit
-            || !(2..=length_limit).contains(&ops.len())
-            || ops.last()?[0] != END
-            // pow64 expands to a sizeable polynomial and special cases.
-            || ops.iter().filter(|op| matches!(op[0], POW | POW32)).count() > 2
-            || ops.iter().filter(|op| op[0] == LOG).count() > 4
-        {
-            return None;
+        if !tail.is_empty() || ops.len() < 2 || ops.last().is_none_or(|op| op[0] != END) {
+            return Err("compiler_program_format");
+        }
+        if slots > slot_limit {
+            return Err("compiler_register_limit");
+        }
+        if ops.len() > length_limit {
+            return Err("compiler_instruction_limit");
+        }
+        // pow64 expands to a sizeable polynomial and special cases.
+        if ops.iter().filter(|op| matches!(op[0], POW | POW32)).count() > 2 {
+            return Err("compiler_pow_limit");
+        }
+        if ops.iter().filter(|op| op[0] == LOG).count() > 4 {
+            return Err("compiler_log_limit");
         }
         let finish = ops.len() - 1;
         let mut starts = BTreeSet::from([0, finish]);
@@ -171,7 +186,7 @@ impl Structured {
                                 || kind == execution_ir::SUM
                                 || mode == execution_ir::SUM
                             {
-                                return None;
+                                return Err("compiler_packet_destinations");
                             }
                             packet = Some((previous, EXTREMA));
                         }
@@ -186,29 +201,29 @@ impl Structured {
                             .iter()
                             .any(|x| matches!(x[0], LOAD | STORE) && x[2] == slot)
                     {
-                        return None;
+                        return Err("compiler_word_atomic_conflict");
                     }
                 }
                 TILE_SUM => {
                     if tile.replace((pc, ops[pc][2])).is_some() || slots > 46 {
-                        return None;
+                        return Err("compiler_tile_count_or_registers");
                     }
                 }
                 BRANCH_ZERO | JUMP => {
                     let dest = d as usize;
                     if dest > finish || dest == pc {
-                        return None;
+                        return Err("compiler_branch_destination");
                     }
                     if dest < pc {
                         if op != JUMP || loops.len() >= 8 {
-                            return None;
+                            return Err("compiler_loop_form_or_depth");
                         }
                         loops.push((dest, pc));
                     }
                     starts.insert(dest);
                     starts.insert(pc + 1);
                 }
-                _ => return None,
+                _ => return Err("compiler_unsupported_opcode"),
             }
         }
         // Only one contribution per worker, with a dedicated destination.
@@ -220,14 +235,14 @@ impl Structured {
                     .iter()
                     .any(|op| matches!(op[0], LOAD | STORE) && op[2] == slot)
             {
-                return None;
+                return Err("compiler_tile_dependency");
             }
         }
         if packet.is_some() && (counter.is_some() || scatter.is_some() || tile.is_some()) {
-            return None;
+            return Err("compiler_mixed_reductions");
         }
         if starts.len() > if expanded { 640 } else { 320 } {
-            return None;
+            return Err("compiler_block_limit");
         }
         for &(head, last) in &loops {
             // A branch entering the middle would skip the loop guard.
@@ -236,7 +251,7 @@ impl Structured {
                     && !(head..=last).contains(&pc)
                     && (head + 1..=last).contains(&(to as usize))
                 {
-                    return None;
+                    return Err("compiler_loop_entry");
                 }
             }
         }
@@ -321,7 +336,7 @@ impl Structured {
                     }
                 }
             }
-            let [op, dest, ..] = body.last_mut()?;
+            let [op, dest, ..] = body.last_mut().ok_or("compiler_empty_block")?;
             if matches!(*op, BRANCH_ZERO | JUMP) {
                 *dest += 1;
             }
@@ -343,9 +358,12 @@ impl Structured {
             let [op, d, ..] = ops[to - 1];
             if op == JUMP && (d as usize) < to - 1 {
                 let first = d as i32 + 1;
-                let mut idx = sections.len().checked_sub(1)?;
+                let mut idx = sections
+                    .len()
+                    .checked_sub(1)
+                    .ok_or("compiler_loop_nesting")?;
                 while sections[idx].first != first {
-                    idx = idx.checked_sub(1)?;
+                    idx = idx.checked_sub(1).ok_or("compiler_loop_nesting")?;
                 }
                 let nested = sections.split_off(idx);
                 sections.push(Section {
@@ -356,7 +374,7 @@ impl Structured {
                 });
             }
         }
-        Some(Self {
+        Ok(Self {
             // A write-only slot with an unavoidable store can skip its
             // snapshot if every access also passes the lane check at runtime.
             overwrite: ops
@@ -439,6 +457,28 @@ impl Structured {
             && n <= super::super::BANK_SLOTS / stride
     }
 
+    pub(in crate::checked) fn unsupported(
+        &self,
+        device: &Device,
+        n: usize,
+        window: u32,
+    ) -> &'static str {
+        let Some(gpu) = device.accelerator() else {
+            return "compiler_no_device";
+        };
+        if gpu.storage_bindings < 11 {
+            return "compiler_binding_limit";
+        }
+        if self.tile.is_some() && n <= 32 {
+            return "compiler_short_tile";
+        }
+        let stride = window as usize + 2 + 2 * execution_ir::PACKET;
+        if n > super::super::BANK_SLOTS / stride {
+            return "compiler_packet_window";
+        }
+        "compiler_tile_geometry"
+    }
+
     pub(in crate::checked) fn prepare(
         &self,
         device: &Device,
@@ -515,6 +555,7 @@ impl Structured {
             // transactional until all windows have passed validation.
             let mut pending = 0;
             for first in (0..n).step_by(active) {
+                crate::checked::expansion::phase(device, "numerical");
                 let size = active.min(n - first);
                 execute::launch(
                     &gpu.client,
@@ -539,6 +580,7 @@ impl Structured {
                 // for short tails and wider scatters respectively.
                 let sorted = mode == EXTREMA && (size <= 256 || header[1] > 32);
                 if !sorted && header[1] != 0 {
+                    crate::checked::expansion::phase(device, "reduction");
                     bins::reduce(&partials, staged, tags, report, header, size, mode)?;
                 }
                 pending += size;
@@ -554,6 +596,7 @@ impl Structured {
                 {
                     continue;
                 }
+                crate::checked::expansion::phase(device, "completion");
                 let result = report.read()?;
                 if result[2..].iter().sum::<i32>() != pending as i32 {
                     return Err("incomplete packet dispatch".into());
@@ -566,6 +609,7 @@ impl Structured {
                     if width >= execution_ir::PACKET {
                         return Ok(5);
                     }
+                    crate::checked::expansion::phase(device, "reduction");
                     crate::checked::packets::DevicePacket {
                         device,
                         registers: &partials,
@@ -598,6 +642,7 @@ impl Structured {
             {
                 return Ok(2);
             }
+            crate::checked::expansion::note("combined_tile_reduction");
             tile::execute::launch(
                 &gpu.client,
                 CubeCount::Static(n.div_ceil(256) as u32, 1, 1),
@@ -618,6 +663,7 @@ impl Structured {
         } else if let Some(chunk) = self.chunk.as_ref().filter(|chunk| {
             chunk.use_workgroup(n) && table.chunks_exact(execution_ir::HEADER).all(|h| h[3] != 2)
         }) {
+            crate::checked::expansion::note("combined_chunk_reduction");
             chunk::execute::launch(
                 &gpu.client,
                 CubeCount::Static(n as u32, 1, 1),
@@ -665,6 +711,7 @@ impl Structured {
             );
         }
         device.submitted();
+        crate::checked::expansion::phase(device, "completion");
         let status = report.read()?;
         if status[1..]
             .iter()
@@ -674,6 +721,7 @@ impl Structured {
             return Err("incomplete structured dispatch".into());
         }
         if status[0] == 0 && self.scatter.is_some() {
+            crate::checked::expansion::phase(device, "reduction");
             crate::checked::packets::DevicePacket {
                 device,
                 registers: &partials,

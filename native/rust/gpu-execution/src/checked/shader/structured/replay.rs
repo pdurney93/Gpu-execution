@@ -57,6 +57,11 @@ enum Port {
 }
 
 impl Replay {
+    fn rejected(reason: &'static str) -> Result<Option<Key>> {
+        crate::checked::expansion::note(reason);
+        Ok(None)
+    }
+
     pub(in crate::checked) fn key(
         &self,
         device: &Device,
@@ -69,12 +74,20 @@ impl Replay {
         if plan
             .packet
             .is_some_and(|(_, mode)| mode != execution_ir::MAXIMUM || !aliases.is_empty())
-            || plan.slots > 32
-            || plan.finish > 320
-            || bindings.len() > 24
-            || n >= execution_ir::GROUP_MAX as usize
         {
-            return Ok(None);
+            return Self::rejected("replay_packet_schedule");
+        }
+        if plan.slots > 32 {
+            return Self::rejected("replay_register_limit");
+        }
+        if plan.finish > 320 {
+            return Self::rejected("replay_instruction_limit");
+        }
+        if bindings.len() > 24 {
+            return Self::rejected("replay_argument_limit");
+        }
+        if n >= execution_ir::GROUP_MAX as usize {
+            return Self::rejected("replay_grid_limit");
         }
         let mut key = Key {
             n,
@@ -110,7 +123,7 @@ impl Replay {
                 }
                 Binding::Update(x, rank, 1) if plan.counter == Some(slot as u32) => {
                     if !device.supports_i64() || !device.supports_u64() {
-                        return Ok(None);
+                        return Self::rejected("replay_counter_capability");
                     }
                     outputs += 1;
                     (&**x, rank, 1, Port::Word(outputs - 1))
@@ -127,7 +140,7 @@ impl Replay {
                         inputs += 1;
                         Port::Input(inputs - 1)
                     } else {
-                        return Ok(None);
+                        return Self::rejected("replay_input_storage");
                     };
                     (*x, rank, *width, port)
                 }
@@ -151,7 +164,7 @@ impl Replay {
                     outputs += 1;
                     (&**x, rank, *width, Port::Output(outputs - 1))
                 }
-                _ => return Ok(None),
+                _ => return Self::rejected("replay_output_storage"),
             };
             let h = array.describe(device, *rank, width, n)?;
             if matches!(port, Port::Word(_))
@@ -160,10 +173,10 @@ impl Replay {
                     crate::checked::storage::SIGNED | crate::checked::storage::UNSIGNED
                 )
             {
-                return Ok(None);
+                return Self::rejected("replay_word_kind");
             }
             if h[1] == 0 && !matches!(port, Port::Index(_)) {
-                return Ok(None);
+                return Self::rejected("replay_empty_buffer");
             }
             key.shapes.push([h[1], h[4], h[5], h[6]]);
             key.ports.push(port);
@@ -172,24 +185,27 @@ impl Replay {
         // The previous successful launch proved the alias layout and all
         // access conflicts for this precise mapping.
         if alias_count != aliases.len() {
-            return Ok(None);
+            return Self::rejected("replay_alias_count");
         }
         for &(src, dst) in aliases {
             if key.ports[src] != Port::Output(usize::MAX)
                 || !matches!(key.ports[dst], Port::Output(_))
             {
-                return Ok(None);
+                return Self::rejected("replay_alias_target");
             }
             key.shapes[src] = key.shapes[dst];
             key.ports[src] = key.ports[dst];
         }
         // Allow a parameter buffer and CubeCL's scalar/metadata bindings.
         let gpu = device.accelerator().ok_or("expected accelerator")?;
-        if (plan.scatter.is_some() && outputs != 1)
-            || outputs + flags == 0
-            || inputs + outputs + flags + key.indices.len() + 3 > gpu.storage_bindings
-        {
-            return Ok(None);
+        if plan.scatter.is_some() && outputs != 1 {
+            return Self::rejected("replay_scatter_outputs");
+        }
+        if outputs + flags == 0 {
+            return Self::rejected("replay_no_output");
+        }
+        if inputs + outputs + flags + key.indices.len() + 3 > gpu.storage_bindings {
+            return Self::rejected("replay_device_bindings");
         }
         Ok(Some(key))
     }
@@ -235,6 +251,11 @@ impl Replay {
                 || bounded_paths(ops, &program.constants, &key)
         };
         if !safe || !fixed_components(&plan.body.sections) {
+            crate::checked::expansion::note(if !safe {
+                "replay_access_proof"
+            } else {
+                "replay_dynamic_component"
+            });
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
         }
@@ -247,6 +268,7 @@ impl Replay {
             return Ok(false);
         }
         if let Ok(mut cache) = self.0.lock() {
+            crate::checked::expansion::note("direct_certified");
             if cache.len() == 64 {
                 cache.remove(0);
                 device.0.metrics.replay_evictions.fetch_add(1, Relaxed);

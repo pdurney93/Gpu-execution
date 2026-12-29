@@ -4,6 +4,8 @@
 use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
+#[doc(hidden)]
+pub mod expansion;
 mod grid;
 pub use grid::{QueueShader, ShaderBudget};
 mod journal;
@@ -73,7 +75,11 @@ pub fn take_device_retry() -> Option<DeviceRetry> {
 
 /// Observe one dispatch without consuming the independent kernel trace.
 #[doc(hidden)]
-pub fn dispatch_evidence() -> (Option<CompiledPath>, Option<DeviceRetry>, Option<&'static str>) {
+pub fn dispatch_evidence() -> (
+    Option<CompiledPath>,
+    Option<DeviceRetry>,
+    Option<&'static str>,
+) {
     (COMPILED.get(), RETRY.get(), SKIP.get())
 }
 
@@ -270,25 +276,40 @@ fn dispatch_bounded(
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if device.target() != crate::Target::Cpu && n != 0 {
         let mode = program.structured_shader.resolve(device, n)?;
-        if mode != ShaderBudget::Disabled {
+        expansion::phase(device, "planning");
+        if mode == ShaderBudget::Disabled {
+            expansion::note("compiler_policy_disabled");
+        } else {
             let window = program.window_registers.max(program.registers);
             let verified = program.verify(bindings)?;
             if let Some(plan) = program.structured(verified).filter(|plan| {
-                plan.enabled(mode)
-                    && plan.supports(device, n, window)
-                    && (aliases.is_empty()
-                        || (plan.allows_aliases()
-                            && aliases.iter().all(|&(src, dst)| {
-                                matches!(bindings.get(src), Some(Binding::Alias(..)))
-                                    && matches!(bindings.get(dst), Some(Binding::Update(..)))
-                                    && verified.folds[src].is_none()
-                                    && verified.folds[dst].is_none()
-                            })))
+                if !plan.enabled(mode) {
+                    expansion::note("compiler_compact_budget");
+                    return false;
+                }
+                if !plan.supports(device, n, window) {
+                    expansion::note(plan.unsupported(device, n, window));
+                    return false;
+                }
+                let supported = aliases.is_empty()
+                    || (plan.allows_aliases()
+                        && aliases.iter().all(|&(src, dst)| {
+                            matches!(bindings.get(src), Some(Binding::Alias(..)))
+                                && matches!(bindings.get(dst), Some(Binding::Update(..)))
+                                && verified.folds[src].is_none()
+                                && verified.folds[dst].is_none()
+                        }));
+                if !supported {
+                    expansion::note("compiler_alias_or_fold");
+                }
+                supported
             }) {
+                expansion::phase(device, "direct");
                 if aliases.is_empty()
                     && device.1.is_none()
                     && plan.partial_sum(device, n, bindings, &program.constants)?
                 {
+                    expansion::note("direct_ordered_partial");
                     COMPILED.set(Some(CompiledPath::DeviceStructured));
                     return Ok(());
                 }
@@ -297,10 +318,15 @@ fn dispatch_bounded(
                 let proof = if device.1.is_none() {
                     let key = verified.replay.key(device, n, bindings, plan, aliases)?;
                     if key.is_none() {
-                        device.0.metrics.replay_unsupported_binding.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        device
+                            .0
+                            .metrics
+                            .replay_unsupported_binding
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     }
                     key
                 } else {
+                    expansion::note("replay_predicated");
                     None
                 };
                 if let Some(key) = &proof {
@@ -609,15 +635,19 @@ fn attempt(
         0
     };
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    let typed = direct_limit > 0 && match std::env::var("GPU_EXECUTION_TYPED_READS").as_deref() {
-        Ok("on") => true,
-        Ok("off") => false,
-        Ok("auto") | Err(std::env::VarError::NotPresent) => {
-            matches!(device.target(), crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc)
-                && n > 16_384 && direct_limit > 4
-        }
-        _ => return Err("GPU_EXECUTION_TYPED_READS must be auto, on or off".into()),
-    };
+    let typed = direct_limit > 0
+        && match std::env::var("GPU_EXECUTION_TYPED_READS").as_deref() {
+            Ok("on") => true,
+            Ok("off") => false,
+            Ok("auto") | Err(std::env::VarError::NotPresent) => {
+                matches!(
+                    device.target(),
+                    crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc
+                ) && n > 16_384
+                    && direct_limit > 4
+            }
+            _ => return Err("GPU_EXECUTION_TYPED_READS must be auto, on or off".into()),
+        };
     for (_slot, (arg, header)) in bindings.iter().zip(headers).enumerate() {
         match arg {
             Binding::Alias(..) | Binding::SharedUpdate(..) if header[3] != 1 => {
@@ -667,6 +697,7 @@ fn attempt(
     // A literal/scalar-only bank can be borrowed in its entirety. Mixed
     // banks still pack immutable arrays behind the prefix on the device.
     let prefix_only = source_len == prefix.len() && !prefix.is_empty();
+    expansion::phase(device, "staging");
     let mut packed = if prefix_only {
         None
     } else {
@@ -688,6 +719,7 @@ fn attempt(
     let mut staged = device.scratch_empty::<f64>(bank_len.max(1))?;
     // Reserve the tail for a bounded transactional diagnostic journal.
     // Pairs grow backwards from the final word (the reservation counter).
+    expansion::phase(device, "validation_init");
     let journal = tag_len;
     if !plan.formats.is_empty() {
         size(&mut tag_len, 2 * DIAGNOSTIC_LIMIT + 1)?;
@@ -707,6 +739,7 @@ fn attempt(
     #[cfg(not(any(feature = "vulkan", feature = "cuda", feature = "rocm")))]
     let mut tags = device.scratch(tag_len.max(1), machine::UNTOUCHED)?;
 
+    expansion::phase(device, "staging");
     if let Some(inputs) = packed.as_mut().filter(|_| !prefix.is_empty()) {
         match &mut inputs.storage {
             crate::Storage::Cpu(slice) => slice[..prefix.len()].copy_from_slice(&prefix),
@@ -796,6 +829,8 @@ fn attempt(
     // device copy of the instruction stream. All outputs remain staged
     // until every dispatched worker reports completion.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    expansion::phase(device, "numerical");
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
         (None, _) if matches!(schedule, Schedule::Structured(_)) => {
             let _validation = crate::memory::time_host(&device.0.metrics.checked_shader_ns);
@@ -842,6 +877,7 @@ fn attempt(
         };
         (result, path)
     } else {
+        expansion::phase(device, "vm_setup");
         let mut registers = device.scratch_empty::<f64>(register_count)?;
         let mut job = Job {
             grid,
@@ -876,6 +912,7 @@ fn attempt(
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     if let Schedule::Structured(Some(key)) = schedule {
+        expansion::phase(device, "certification");
         let shader = program
             .structured(plan)
             .ok_or("missing structured shader")?;
@@ -887,6 +924,7 @@ fn attempt(
             return Ok(0);
         }
     }
+    expansion::phase(device, "publication");
     if !plan.formats.is_empty() {
         let mut log = device.scratch_empty::<i32>(tag_len - journal)?;
         log.copy_from(&tags, 0, journal, tag_len - journal)?;
@@ -1120,6 +1158,7 @@ impl Job<'_> {
                     }
                     tick = 0;
                 }
+                expansion::phase(device, "vm_setup");
                 if !initial || first != 0 {
                     report.fill(0)?;
                 }
@@ -1129,6 +1168,7 @@ impl Job<'_> {
                     .checked_mul(steps)
                     .and_then(|count| i32::try_from(count).ok())
                     .ok_or("checked completion count overflow")?;
+                expansion::phase(device, "interpreter");
                 for part in 0..steps {
                     machine::tick::launch(
                         &gpu.client,
@@ -1154,6 +1194,7 @@ impl Job<'_> {
                     device.submitted();
                 }
                 initial = false;
+                expansion::phase(device, "completion");
                 let result = report.read()?;
                 if result[1] != expected {
                     return Err("incomplete checked dispatch".into());
@@ -1170,6 +1211,7 @@ impl Job<'_> {
                         return Err("invalid checked packet report".into());
                     }
                     if status <= 1 {
+                        expansion::phase(device, "reduction");
                         self.flush_device(width as usize, wide)?;
                     }
                     tick += part as usize + 1;
