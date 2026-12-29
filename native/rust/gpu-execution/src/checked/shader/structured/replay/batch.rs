@@ -433,6 +433,23 @@ impl Dispatch {
         for x in &self.flags {
             flags.push(x.arg());
         }
+        if run.len() > 1 && self.indices.is_empty() {
+            sweeps::repeat_map::launch(
+                client,
+                count,
+                dim,
+                params.arg(),
+                input,
+                indices,
+                output,
+                flags,
+                self.n as u32,
+                run.len() as u32,
+                ports.clone(),
+                plan.clone(),
+            );
+            return;
+        }
         if run.len() > 1 {
             let mut second = SequenceArg::new();
             for (x, _) in &run[1].0.indices {
@@ -639,13 +656,16 @@ impl Sequence {
         let mut sizes = Vec::with_capacity(commands.len());
         let mut spans = Vec::new();
         let combine = std::env::var("GPU_EXECUTION_SWEEPS").as_deref() == Ok("on");
+        let pointwise = std::env::var("GPU_EXECUTION_POINTWISE").as_deref() == Ok("on");
         let limit = device
             .accelerator()
             .ok_or("missing Vulkan session")?
             .storage_bindings;
         let mut pos = 0;
         while pos < commands.len() {
-            let span = if combine {
+            let span = if pointwise && commands[pos].0.indices.is_empty() {
+                sweeps::repetitions(&commands[pos..])
+            } else if combine {
                 sweeps::span(&commands[pos..], limit)
             } else {
                 1

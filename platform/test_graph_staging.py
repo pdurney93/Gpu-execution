@@ -10,6 +10,12 @@ import warp as wp
 
 
 @wp.kernel
+def add_lane(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
+    i = wp.tid()
+    out[i] = out[i] + a[i]
+
+
+@wp.kernel
 def double_values(a: wp.array(dtype=wp.float64), out: wp.array(dtype=wp.float64)):
     i = wp.tid()
     out[i] = wp.float64(2.) * a[i]
@@ -58,6 +64,23 @@ def invalid_shift(a: wp.array(dtype=wp.float64), failed: wp.array(dtype=wp.float
 class Staging(unittest.TestCase):
     def setUp(self):
         self.device = os.environ["GPU_EXECUTION_DEVICE"]
+
+    @unittest.skipUnless(os.getenv("GPU_EXECUTION_POINTWISE") == "on"
+                         and os.getenv("GPU_EXECUTION_SEQUENCES") != "off", "optional map fusion")
+    def test_pointwise_boundary(self):
+        values = np.arange(1031, dtype=np.float64)
+        x = wp.array(values, device=self.device)
+        z = wp.zeros_like(x)
+        with wp.ScopedCapture(device=self.device) as capture:
+            for _ in range(257):
+                wp.launch(add_lane, len(values), inputs=[x, z], device=self.device)
+        for initial in (3., 7., 5.):
+            z.fill_(initial)
+            before = wp.graph_stats()["sequence_dispatches"]
+            wp.capture_launch(capture.graph)
+            np.testing.assert_array_equal(z.numpy(), values * 257 + initial)
+            if initial != 3.:
+                self.assertEqual(wp.graph_stats()["sequence_dispatches"] - before, 2)
 
     def test_guard(self):
         with self.assertRaisesRegex(ValueError, "GPU-only"):
