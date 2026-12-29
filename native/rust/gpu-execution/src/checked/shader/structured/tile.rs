@@ -4,6 +4,12 @@
 //! discards the trial so the ordinary packet machinery can handle the layout.
 use super::*;
 
+// Use the same flattened two-dimensional geometry as graph replay.
+// Rounding up a rectangular dispatch can introduce empty trailing groups.
+pub(super) fn groups(n: usize) -> CubeCount {
+    crate::accelerator::count(n.div_ceil(256) * crate::LANES as usize)
+}
+
 #[cube(launch)]
 pub(super) fn execute(
     bind: &[u32],
@@ -13,6 +19,7 @@ pub(super) fn execute(
     partials: &mut [f64],
     report: &mut [Atomic<i32>],
     count: u32,
+    capacity: u32,
     direct: &Sequence<Box<[f64]>>,
     indices: &Sequence<Box<[i32]>>,
     #[comptime] slots: Vec<Source>,
@@ -53,8 +60,8 @@ pub(super) fn execute(
         }
         report[1usize + (lane & (report.len() - 2usize))].fetch_add(1i32);
     }
-    let total = reduce(r[comptime!(plan.slots)], count);
-    if local == 0usize {
+    let total = reduce(r[comptime!(plan.slots)], count, capacity);
+    if local == 0usize && lane < count as usize {
         let offset = bind[base + 2usize] as usize + CUBE_POS;
         let error = checked_store(tags, offset, lane as i32 + 1i32, 0u32, total, staged);
         if error != 0i32 {
@@ -64,7 +71,7 @@ pub(super) fn execute(
 }
 
 #[cube]
-pub(super) fn reduce(value: f64, count: u32) -> f64 {
+pub(super) fn reduce(value: f64, count: u32, capacity: u32) -> f64 {
     let local = UNIT_POS as usize;
     let mut terms: Shared<[f64]> = Shared::new_slice(264usize);
     // Pad each row by one element so the eight simultaneous reads in
@@ -73,8 +80,47 @@ pub(super) fn reduce(value: f64, count: u32) -> f64 {
     sync_cube();
     // Match the packet tree: eight left folds, then one fold of the
     // partials. Only a short final tile needs a bound on every term.
-    let valid = (count as usize - CUBE_POS * 256usize).min(256usize);
-    if local < 8usize {
+    let first = CUBE_POS * 256usize;
+    let valid = (count as usize - first.min(count as usize)).min(256usize);
+    let split = capacity as usize - first % capacity as usize;
+    let mut total = 0.0f64;
+    if split < valid {
+        // Only boundary tiles take this path. The interpreter restarts
+        // the 32-way tree at each packet window, then adds its root to
+        // the staged destination. A tiny final packet folds into it
+        // directly. In particular, do not combine the two sides first.
+        if local == 0usize {
+            for segment in 0usize..2usize {
+                let mut begin = 0usize;
+                let mut end = split;
+                if segment == 1usize {
+                    begin = split;
+                    end = valid;
+                }
+                if segment == 1usize && count as usize - first - split <= 32usize {
+                    for k in begin..end {
+                        total += terms[k + k / 32usize];
+                    }
+                } else {
+                    let mut root = 0.0f64;
+                    let mut pos = begin;
+                    while pos < end {
+                        let mut part = terms[pos + pos / 32usize];
+                        for k in pos + 1usize..(pos + 32usize).min(end) {
+                            part += terms[k + k / 32usize];
+                        }
+                        if pos == begin {
+                            root = part;
+                        } else {
+                            root += part;
+                        }
+                        pos += 32usize;
+                    }
+                    total += root;
+                }
+            }
+        }
+    } else if local < 8usize {
         let start = local * 33usize;
         let mut value = terms[start];
         if valid == 256usize {
@@ -92,8 +138,7 @@ pub(super) fn reduce(value: f64, count: u32) -> f64 {
         terms[start + 32usize] = value;
     }
     sync_cube();
-    let mut total = 0.0f64;
-    if local == 0usize {
+    if local == 0usize && split >= valid {
         total = terms[32usize];
         #[unroll]
         for j in 1usize..8usize {
@@ -133,6 +178,55 @@ mod tests {
             [TILE_SUM, 1, 2, 4],
             [END, 0, 0, 0],
         ];
+        // A retained window of 529 lanes crosses the third tile at
+        // offset 17. Moving the boundary by even one term changes the
+        // cancellation. Exercise tiny tails, a full tree and replay.
+        let window = 7900;
+        assert_eq!(packet_window(window), 529);
+        let split = Program::new(5, code.as_flattened(), &[0.])
+            .with_window_registers(window)
+            .with_structured_shader(true);
+        let reference = Program::new(5, code.as_flattened(), &[0.])
+            .with_window_registers(window)
+            .with_structured_shader(false);
+        for n in [546usize, 561, 562, 2197] {
+            let initial = vec![19.; n.div_ceil(256)];
+            for unit in [1., 2.] {
+                let mut values = vec![unit; n];
+                for boundary in (529..n).step_by(529) {
+                    values[boundary - 1] = 1e18;
+                    values[boundary] = -1e18;
+                }
+                let input = device.upload(&values)?;
+                let apply = |kernel: &Program<'_>, out: &mut Buffer<f64>, extent| {
+                    kernel.execute(
+                        &device,
+                        extent,
+                        &mut [
+                            Binding::Input(&input, 1, 1),
+                            Binding::Scalar(256.),
+                            Binding::Update(out, 1, 1),
+                        ],
+                    )
+                };
+                let mut expected = device.upload(&initial)?;
+                let mut result = device.upload(&initial)?;
+                apply(&reference, &mut expected, n)?;
+                let before = device.stats();
+                apply(&split, &mut result, n)?;
+                assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                if unit == 2. {
+                    assert_eq!(before.synchronizations, device.stats().synchronizations);
+                }
+                assert_eq!(result.read()?, expected.read()?, "n={n}");
+                if n == 2197 {
+                    let mut untouched = device.upload(&initial)?;
+                    assert!(apply(&split, &mut untouched, n + 1).is_err());
+                    assert_eq!(untouched.read()?, initial);
+                    take_device_retry();
+                }
+            }
+        }
         let plan = Program::owned(5, code.as_flattened().to_vec(), vec![0.]);
         let baseline = Program::new(5, code.as_flattened(), &[0.]).with_structured_shader(false);
         let values: Vec<f64> = (0..512)

@@ -229,7 +229,7 @@ impl Replay {
             return Ok(false);
         }
         drop(lookup);
-        let launched = key.launch(device, bindings, plan, &program.constants, &program.code)?;
+        let launched = key.launch(device, bindings, plan, program)?;
         if launched {
             device.0.metrics.replay_hits.fetch_add(1, Relaxed);
         }
@@ -254,7 +254,7 @@ impl Replay {
             crate::checked::expansion::note(reason);
             return Ok(false);
         }
-        if !key.launch(device, bindings, plan, &program.constants, &program.code)? {
+        if !key.launch(device, bindings, plan, program)? {
             return Ok(false);
         }
         crate::checked::expansion::note("direct_static_map");
@@ -295,7 +295,7 @@ impl Replay {
             device.0.metrics.replay_dynamic_access.fetch_add(1, Relaxed);
             return Ok(false);
         }
-        if !key.launch(device, bindings, plan, &program.constants, &program.code)? {
+        if !key.launch(device, bindings, plan, program)? {
             device
                 .0
                 .metrics
@@ -325,9 +325,10 @@ impl Key {
         device: &Device,
         bindings: &mut [Binding<'_>],
         plan: &Structured,
-        constants: &[f64],
-        code: &[u32],
+        program: &Program<'_>,
     ) -> Result<bool> {
+        let constants = program.constants.as_ref();
+        let code = program.code.as_ref();
         let gpu = device.accelerator().ok_or("expected accelerator")?;
         device.require(true, 7)?;
         let scatter = if let Some(slot) = plan.scatter {
@@ -401,6 +402,11 @@ impl Key {
             params.extend(data);
         }
         params.extend_from_slice(constants);
+        if plan.tile.is_some() {
+            // Graph capture retains this exact parameter image. Keep the
+            // packet extent after the addressable literals on every replay.
+            params.push(packet_window(program.window_registers.max(program.registers)) as f64);
+        }
         let params = device.resident(&params)?;
         if plan.packet.is_some() {
             let report = signal::marker(code.as_chunks::<WORDS>().0, constants)
@@ -471,7 +477,7 @@ impl Key {
             return Ok(true);
         }
         let (count, dim) = if plan.tile.is_some() {
-            (CubeCount::Static(self.n.div_ceil(256) as u32, 1, 1), 256)
+            (tile::groups(self.n), 256)
         } else {
             (crate::accelerator::count(self.n), crate::LANES)
         };
@@ -892,8 +898,9 @@ fn execute(
         }
     }
     if comptime!(plan.tile.is_some()) {
-        let total = tile::reduce(r[comptime!(plan.slots)], count);
-        if UNIT_POS == 0 {
+        let capacity = params[params.len() - 1usize] as u32;
+        let total = tile::reduce(r[comptime!(plan.slots)], count, capacity);
+        if UNIT_POS == 0 && ABSOLUTE_POS < count as usize {
             let slot = comptime!(ports[plan.tile.unwrap()].index());
             let out = output.index_mut(slot);
             out[CUBE_POS] = total;

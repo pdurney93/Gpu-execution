@@ -15,9 +15,16 @@ mod replay;
 pub use replay::batch;
 pub(in crate::checked) use replay::{Key, Replay};
 mod tile;
+
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
+
+// The interpreter's non-spatial packet stride fixes FP64 parenthesization.
+// Compiled reductions need the logical boundaries, never the register bank.
+fn packet_window(window: u32) -> usize {
+    super::super::BANK_SLOTS / (window as usize + 2 + 2 * execution_ir::PACKET)
+}
 
 // Repeated contributions reuse the evaluator's ordered
 // packet fold. This sentinel is never written to an ownership tag.
@@ -486,17 +493,13 @@ impl Structured {
         if gpu.storage_bindings < 11 {
             return false;
         }
-        let stride = window as usize + 2 + 2 * execution_ir::PACKET;
+        let capacity = packet_window(window);
         if self.tile.is_none() {
-            return self.scatter.is_none() || n <= super::super::BANK_SLOTS / stride;
+            return self.scatter.is_none() || n <= capacity;
         }
         let hw = &gpu.client.properties().hardware;
-        // Keep one original packet window. Splitting a tile across windows
-        // would change the order in which its partial sums are combined.
-        hw.max_units_per_cube >= 256
-            && hw.max_cube_dim.0 >= 256
-            && n > 32
-            && n <= super::super::BANK_SLOTS / stride
+        // A workgroup may contain at most one packet boundary.
+        hw.max_units_per_cube >= 256 && hw.max_cube_dim.0 >= 256 && n > 32 && capacity >= 256
     }
 
     pub(in crate::checked) fn unsupported(
@@ -514,8 +517,8 @@ impl Structured {
         if self.tile.is_some() && n <= 32 {
             return "compiler_short_tile";
         }
-        let stride = window as usize + 2 + 2 * execution_ir::PACKET;
-        if n > super::super::BANK_SLOTS / stride {
+        let capacity = packet_window(window);
+        if (self.tile.is_some() && capacity < 256) || (self.scatter.is_some() && n > capacity) {
             return "compiler_packet_window";
         }
         "compiler_tile_geometry"
@@ -694,7 +697,7 @@ impl Structured {
             crate::checked::expansion::note("combined_tile_reduction");
             tile::execute::launch(
                 &gpu.client,
-                CubeCount::Static(n.div_ceil(256) as u32, 1, 1),
+                tile::groups(n),
                 CubeDim::new_1d(256),
                 bind.arg(),
                 input.arg(),
@@ -703,6 +706,7 @@ impl Structured {
                 partials.arg(),
                 report.arg(),
                 n as u32,
+                active as u32,
                 direct_args(sources),
                 direct_args(indices),
                 slots.clone(),
