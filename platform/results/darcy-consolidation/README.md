@@ -82,3 +82,50 @@ The separate direct finite-volume backend passed both release test
 configurations in `bash platform/check-finite-volume.sh device` (54 Rust
 test executions including shared tests, plus the Python client). This
 does not qualify an MF6 translator for arbitrary regional models.
+
+## Application integration on the same physical card
+
+[Release records](integration.json) include already completed controls and
+the first DarcyWarp application trials. The additional warm numerical
+medians for primary, high contrast and large were 0.519, 0.280 and
+2.607 s for the earlier CubeCL example (replay batch one). The separately
+selected portable importer took 1.764 and 0.874 s for the smaller two.
+Its large run failed with an uninitialized memory location. No successful
+time or established root cause is available. Portable numerical totals
+include setup and retrieval. Compare model_times for the breakdown.
+These controls came from bda3be4 with the importer graph settings pinned
+to reuse trial states. The checked iteration counts and independent
+audits were preserved before retiring the static example.
+
+The following are cold application runs through run_mf6_model on the
+GTX 1050. All times are seconds. The analysis uses original DEM heads,
+prepared data, FP64, independent acceptance, and release hydrology.
+Setup includes operator assembly, input binding and recording. Check
+excludes independent reference creation. Wall includes loading and output.
+Some driver intervals overlap. Use the measured wall value directly.
+
+| Model | Setup | Solve | Retrieval | Check | Wall | Newton / Krylov | Max MF6 head error mm |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Freyberg, 25 separate requests | 0.430 | 0.845 | 0.019 | 4.833 | 8.713 | 171 / 1563 | 0.0633 |
+| Freyberg, one 25-step plan | 0.298 | 0.765 | 0.006 | 0.760 | 4.991 | 171 / 1563 | 0.0633 |
+| 1503, other validation jobs active | 5.541 | 95.500 | 0.274 | 19.664 | 160.570 | 52 / 1966 | 0.00335 |
+| 1504, two-part heads | 2.331 | 125.492 | 0.452 | 14.829 | 162.305 | 54 / 3676 | 0.00936 |
+
+Freyberg used 2,118 free cells and 40 reaches. Both paths agreed on all
+52,950 active endpoint heads. The resident driver sends one packed
+schedule, reads one bulk trajectory, and reuses the independent reach
+evaluation. Maximum summed gross package differences divided by gross
+MF6 throughput were 3.25e-5 for Freyberg, 3.11e-10 for 1503 and 5.18e-10
+for 1504. Regional work counts match the archive. The 1503 timing is
+confounded by concurrent validation. Thermal slowdown was recorded on
+1504. Freyberg's DEM and controls differ from the historical warm receipt.
+These timings qualify the application bridge only.
+
+Reproduce with DarcyWarp dev 548f411 and GPU Execution 1527845 or later.
+Build the direct wheel, set DARCY_FLOAT=float64, and run the normal
+run_mf6_model with device="vulkan:0" and acceptance_mode="independent".
+Supply solver_options={"npf_compensated_head": True} for the historical
+1504 settings. Use the external DEM workspaces with MF6 6.6.2 and
+DVCLOSE 1e-6 for the tight regional references. Use saved GWF storage
+flows for the Freyberg CBC comparison. Compare solve_seconds per step,
+excluding retention, reference setup, output and verification.

@@ -1,0 +1,297 @@
+{
+  "release_controls": {
+    "primary": {
+      "newton_krylov_restarts": [
+        7,
+        71,
+        0
+      ],
+      "historical_cubecl": {
+        "warm_s": 0.5186583960000001,
+        "setup_s": 0.49039682300000004,
+        "record_s": 0.011744742,
+        "peak_bytes": 283770748,
+        "audit": {
+          "physical_rms": 4.751501369159312e-15,
+          "physical_max": 5.216351439338296e-14,
+          "acceptance_head_residual_rms": 3.7005197736053177e-17,
+          "signed_imbalance": -1.6412124010474653e-12,
+          "gross_throughput": 16.78548603373194,
+          "relative_cell_imbalance": 1.0545838134184677e-10,
+          "boundary_inflow": 8.392743016865149,
+          "boundary_outflow": 8.192743016866789,
+          "independent_accepted": true,
+          "local_balance_valid": true,
+          "max_head_difference": 1.7763568394002505e-15,
+          "elapsed_s": 1.3650007479882333
+        },
+        "process_all_trials_s": 5.48
+      },
+      "portable_importer": {
+        "samples": [
+          {
+            "model_times": {
+              "numerical_solution_seconds": 18.67181828903267,
+              "numerical_setup_seconds": 3.8842774750082754,
+              "reference_setup_seconds": 0.21414178199484013,
+              "independent_acceptance_seconds": 1.659584950975841,
+              "solution_retrieval_seconds": 0.004987500025890768,
+              "krylov_synchronization_seconds": 0.014354766928590834
+            },
+            "peak_bytes": 902185752,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 22.23989830899518,
+            "verification_s": 0.01833111300948076,
+            "construction_s": 0.6032089329964947,
+            "residuals": {
+              "physical_rms": 4.750792949772646e-15,
+              "physical_max": 5.216351439338296e-14,
+              "relative_cell_imbalance": 1.0544594772490718e-10,
+              "signed_imbalance": -1.6412112639057334e-12,
+              "head_residual_rms": 5.872041278776763e-16
+            }
+          },
+          {
+            "model_times": {
+              "numerical_solution_seconds": 1.7847017150197644,
+              "numerical_setup_seconds": 0.2620123930100817,
+              "reference_setup_seconds": 0.03896979699493386,
+              "independent_acceptance_seconds": 1.397823014005553,
+              "solution_retrieval_seconds": 0.005063327989773825,
+              "krylov_synchronization_seconds": 0.005377611989388242
+            },
+            "peak_bytes": 1108508336,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 3.245057855005143,
+            "verification_s": 0.027260715985903516,
+            "construction_s": 0.0,
+            "residuals": {
+              "physical_rms": 4.750792949772646e-15,
+              "physical_max": 5.216351439338296e-14,
+              "relative_cell_imbalance": 1.0544594772490718e-10,
+              "signed_imbalance": -1.6412112639057334e-12,
+              "head_residual_rms": 5.872041278776763e-16
+            }
+          },
+          {
+            "model_times": {
+              "numerical_solution_seconds": 1.7438497859984636,
+              "numerical_setup_seconds": 0.24728568401769735,
+              "reference_setup_seconds": 0.047030802990775555,
+              "independent_acceptance_seconds": 1.3502642870007548,
+              "solution_retrieval_seconds": 0.003549482993548736,
+              "krylov_synchronization_seconds": 0.004553910985123366
+            },
+            "peak_bytes": 1108508336,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 3.227336733980337,
+            "verification_s": 0.035324002004927024,
+            "construction_s": 0.0,
+            "residuals": {
+              "physical_rms": 4.750792949772646e-15,
+              "physical_max": 5.216351439338296e-14,
+              "relative_cell_imbalance": 1.0544594772490718e-10,
+              "signed_imbalance": -1.6412112639057334e-12,
+              "head_residual_rms": 5.872041278776763e-16
+            }
+          }
+        ],
+        "warm_s": 1.764275750509114,
+        "process_all_trials_s": 35.17
+      }
+    },
+    "restart": {
+      "newton_krylov_restarts": [
+        8,
+        145,
+        6
+      ],
+      "historical_cubecl": {
+        "warm_s": 0.279949907,
+        "setup_s": 0.09806484700000001,
+        "record_s": 0.008253968,
+        "peak_bytes": 67125168,
+        "audit": {
+          "physical_rms": 2.0498502855305065e-14,
+          "physical_max": 4.0594264061333263e-13,
+          "acceptance_head_residual_rms": 5.2788673518840954e-17,
+          "signed_imbalance": -1.6528206693086824e-13,
+          "gross_throughput": 12.489779364607784,
+          "relative_cell_imbalance": 8.24248711524797e-11,
+          "boundary_inflow": 6.24488968230381,
+          "boundary_outflow": 6.044889682303975,
+          "independent_accepted": true,
+          "local_balance_valid": true,
+          "max_head_difference": 1.7763568394002505e-15,
+          "elapsed_s": 0.32908934899023734
+        },
+        "process_all_trials_s": 2.87
+      },
+      "portable_importer": {
+        "samples": [
+          {
+            "model_times": {
+              "numerical_solution_seconds": 24.28605659902678,
+              "numerical_setup_seconds": 3.303693721012678,
+              "reference_setup_seconds": 0.03956146800192073,
+              "independent_acceptance_seconds": 0.3404799340059981,
+              "solution_retrieval_seconds": 0.0011425450211390853,
+              "krylov_synchronization_seconds": 0.025686212989967316
+            },
+            "peak_bytes": 235590008,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 26.572783648007317,
+            "verification_s": 0.004800024995347485,
+            "construction_s": 0.15390853100689128,
+            "residuals": {
+              "physical_rms": 2.0523703575127165e-14,
+              "physical_max": 4.0594264061333263e-13,
+              "relative_cell_imbalance": 8.251991986513118e-11,
+              "signed_imbalance": -1.652656785374048e-13,
+              "head_residual_rms": 6.018534529712289e-16
+            }
+          },
+          {
+            "model_times": {
+              "numerical_solution_seconds": 0.9183089800062589,
+              "numerical_setup_seconds": 0.08070087700616568,
+              "reference_setup_seconds": 0.011463537986855954,
+              "independent_acceptance_seconds": 0.2351029579876922,
+              "solution_retrieval_seconds": 0.0009343870042357594,
+              "krylov_synchronization_seconds": 0.004544913041172549
+            },
+            "peak_bytes": 286644524,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 1.1772915509936865,
+            "verification_s": 0.003994475991930813,
+            "construction_s": 0.0,
+            "residuals": {
+              "physical_rms": 2.0523703575127165e-14,
+              "physical_max": 4.0594264061333263e-13,
+              "relative_cell_imbalance": 8.251991986513118e-11,
+              "signed_imbalance": -1.652656785374048e-13,
+              "head_residual_rms": 6.018534529712289e-16
+            }
+          },
+          {
+            "model_times": {
+              "numerical_solution_seconds": 0.8294110659626313,
+              "numerical_setup_seconds": 0.051807068986818194,
+              "reference_setup_seconds": 0.00803921598708257,
+              "independent_acceptance_seconds": 0.34523530400474556,
+              "solution_retrieval_seconds": 0.00120708197937347,
+              "krylov_synchronization_seconds": 0.004310088028432801
+            },
+            "peak_bytes": 286644524,
+            "max_error": 1.7763568394002505e-15,
+            "wall_s": 1.1935603609890677,
+            "verification_s": 0.004632836993550882,
+            "construction_s": 0.0,
+            "residuals": {
+              "physical_rms": 2.0523703575127165e-14,
+              "physical_max": 4.0594264061333263e-13,
+              "relative_cell_imbalance": 8.251991986513118e-11,
+              "signed_imbalance": -1.652656785374048e-13,
+              "head_residual_rms": 6.018534529712289e-16
+            }
+          }
+        ],
+        "warm_s": 0.8738600229844451,
+        "process_all_trials_s": 34.67
+      }
+    },
+    "large": {
+      "newton_krylov_restarts": [
+        7,
+        79,
+        0
+      ],
+      "historical_cubecl": {
+        "warm_s": 2.6068215085000004,
+        "setup_s": 3.7659095390000004,
+        "record_s": 0.026172085,
+        "peak_bytes": 1464931940,
+        "audit": {
+          "physical_rms": 4.74934677174442e-15,
+          "physical_max": 5.306345640665455e-14,
+          "acceptance_head_residual_rms": 2.528790896982034e-17,
+          "signed_imbalance": -1.6112410662483206e-12,
+          "gross_throughput": 20.836196887971767,
+          "relative_cell_imbalance": 4.237201297981424e-10,
+          "boundary_inflow": 10.418098443985077,
+          "boundary_outflow": 10.218098443986689,
+          "independent_accepted": true,
+          "local_balance_valid": true,
+          "max_head_difference": 1.7763568394002505e-15,
+          "elapsed_s": 5.0216944809944835
+        },
+        "process_all_trials_s": 20.14
+      },
+      "portable_importer": {
+        "failure": "Memory location was never initialized"
+      }
+    }
+  },
+  "application": {
+    "direct3-frey": {
+      "run_s": 8.71254897498875,
+      "model_construction_s": 1.8978027529083192,
+      "steps": 25,
+      "resident_steps": 1,
+      "fields": {
+        "outer_iterations": 171,
+        "krylov_iterations": 1563,
+        "solve_seconds": 0.845105218,
+        "numerical_setup_seconds": 0.42960930706633027,
+        "solution_retrieval_seconds": 0.019290706986794248,
+        "independent_acceptance_seconds": 4.833417748013744,
+        "reference_setup_seconds": 0.06660368194570765
+      }
+    },
+    "resident-frey": {
+      "run_s": 4.9910337289911695,
+      "model_construction_s": 2.6352077959745657,
+      "steps": 25,
+      "resident_steps": 25,
+      "fields": {
+        "outer_iterations": 171,
+        "krylov_iterations": 1563,
+        "solve_seconds": 0.765483177,
+        "numerical_setup_seconds": 0.29770704103615087,
+        "solution_retrieval_seconds": 0.006142157944850624,
+        "independent_acceptance_seconds": 0.7597646540380083,
+        "reference_setup_seconds": 0.08133016605279408
+      }
+    },
+    "direct1-1503": {
+      "run_s": 160.57028615497984,
+      "model_construction_s": 35.16735701900325,
+      "steps": 1,
+      "resident_steps": 1,
+      "fields": {
+        "outer_iterations": 52,
+        "krylov_iterations": 1966,
+        "solve_seconds": 95.499588117,
+        "numerical_setup_seconds": 5.540760109010631,
+        "solution_retrieval_seconds": 0.2737320500018541,
+        "independent_acceptance_seconds": 19.663803845993243,
+        "reference_setup_seconds": 2.717051408981206
+      }
+    },
+    "direct3-1504": {
+      "run_s": 162.30496298300568,
+      "model_construction_s": 17.24069017803413,
+      "steps": 1,
+      "resident_steps": 1,
+      "fields": {
+        "outer_iterations": 54,
+        "krylov_iterations": 3676,
+        "solve_seconds": 125.49174952,
+        "numerical_setup_seconds": 2.330583373005606,
+        "solution_retrieval_seconds": 0.452002166013699,
+        "independent_acceptance_seconds": 14.829071234998992,
+        "reference_setup_seconds": 0.9290208390157204
+      }
+    }
+  }
+}

@@ -103,12 +103,15 @@ def worker(args, root):
     start = perf_counter()
     from working_tests.validate_npf662_confined import make_gpu_model
     options = darcy_options(args.levels, graph)
+    if not native:
+        options["npf_vulkan"] = "importer"
     if args.device_acceptance:
         options["acceptance_mode"] = "device"
     tiled = mode.startswith("cuda-tiled-")
-    if tiled:
-        from DARCY_WARP_PACKAGE.solvers.npf662_newton import NPF662NewtonControls
-        options["npf_newton_controls"] = NPF662NewtonControls(tiled_reductions=True)
+    from DARCY_WARP_PACKAGE.solvers.npf662_newton import NPF662NewtonControls
+    # Pin the graph controls even when the checkout has a newer auto policy.
+    options["npf_newton_controls"] = NPF662NewtonControls(
+        tiled_reductions=tiled, reuse_trial_state=True)
     if args.restart:
         options["krylov_restart"] = args.restart
     case = darcy_case(args.grid, args.contrast)
