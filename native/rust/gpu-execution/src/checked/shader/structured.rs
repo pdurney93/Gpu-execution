@@ -640,16 +640,39 @@ impl Structured {
             if header[7] != 0 {
                 return Ok(5);
             }
-            let partials = device.scratch_empty::<f64>(active * (1 + BINS))?;
+            let bins = BINS.min(header[1] as usize);
+            // Never reorder integer atomics across a dispatch boundary.
+            // A masked packet has at most one value per worker and bin.
+            // Checked owner tags span the entire trial, even on aliases.
+            let batch = if mode != EXTREMA
+                && bins > 0
+                && active > 32
+                && table
+                    .chunks_exact(execution_ir::HEADER)
+                    .all(|row| row[3] != 2)
+                && std::env::var("GPU_EXECUTION_REDUCER").as_deref() == Ok("windows")
+            {
+                bins::batch(active, n, bins)
+            } else {
+                1
+            };
+            let columns = if mode == EXTREMA { BINS } else { bins };
+            let partials = device.scratch_empty::<f64>(active * batch * (1 + columns))?;
             // Keep window boundaries and reduction order unchanged. The
             // error is sticky and completions are additive. Mixed extrema
             // only need the packet width on the original sorted path.
             // Bound work before observing a failure. Every write stays
             // transactional until all windows have passed validation.
             let mut pending = 0;
-            for first in (0..n).step_by(active) {
+            let mut first = 0;
+            while first < n {
                 crate::checked::expansion::phase(device, "numerical");
-                let size = active.min(n - first);
+                let mut size = (active * batch).min(n - first);
+                // A tiny tail can include the existing destination in its
+                // first fold. Keep the original isolated dispatch for it.
+                if size > active && size % active <= 32 {
+                    size -= size % active;
+                }
                 execute::launch(
                     &gpu.client,
                     crate::accelerator::count(size),
@@ -675,10 +698,11 @@ impl Structured {
                 let sorted = mode == EXTREMA && (size <= 256 || header[1] > 32);
                 if !sorted && header[1] != 0 {
                     crate::checked::expansion::phase(device, "reduction");
-                    bins::reduce(&partials, staged, tags, report, header, size, mode)?;
+                    bins::reduce(&partials, staged, tags, report, header, size, active, mode)?;
                 }
                 pending += size;
-                let remaining = n - (first + size);
+                first += size;
+                let remaining = n - first;
                 // A tiny tail needs its own packet width to reproduce the
                 // evaluator's small-packet cutoff exactly.
                 let independent_tail = mode == EXTREMA && remaining <= 256;
@@ -721,7 +745,7 @@ impl Structured {
                     }
                     .flush(width, false, false)?;
                 }
-                if first + size < n {
+                if remaining > 0 {
                     report.fill(0)?;
                     pending = 0;
                 }

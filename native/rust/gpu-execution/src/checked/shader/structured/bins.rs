@@ -4,17 +4,48 @@
 use super::*;
 use crate::{accelerator::count, LANES};
 
+// Batch independent windows using only the masked columns the checked
+// writer can address. Keep the 32 MiB upper bound and the evaluator's
+// per-window tree. Powers of two divide the existing eight-window check.
+pub(super) fn batch(width: usize, n: usize, bins: usize) -> usize {
+    let limit = super::super::super::BANK_SLOTS / (1 + bins);
+    if 4 * width <= limit && n > 3 * width {
+        4
+    } else if 2 * width <= limit && n > width {
+        2
+    } else {
+        1
+    }
+}
+
 // One scan covers all bins in destination-major order. The saved
 // occupancy word lets every lane find its exact position in parallel.
 #[cube(launch)]
-fn count_bins(packet: &[f64], counts: &mut [i32], masks: &mut [u32], n: u32, runs: u32) {
+fn count_bins(
+    packet: &[f64],
+    counts: &mut [i32],
+    masks: &mut [u32],
+    n: u32,
+    runs: u32,
+    width: u32,
+    bins: u32,
+    #[comptime] batched: bool,
+) {
     let i = ABSOLUTE_POS;
     if i < counts.len() {
         let mut mask = 0u32;
         if i < masks.len() {
-            let bit = 1u32 << (i / runs as usize) as u32;
-            let first = i % runs as usize * 32usize;
-            for j in first..(first + 32usize).min(n as usize) {
+            let mut bin = i / runs as usize;
+            let mut first = i % runs as usize * 32usize;
+            let mut end = n as usize;
+            if comptime!(batched) {
+                let start = bin / bins as usize * width as usize;
+                first += start;
+                end = end.min(start + width as usize);
+                bin %= bins as usize;
+            }
+            let bit = 1u32 << bin as u32;
+            for j in first..(first + 32usize).min(end) {
                 if packet[j] as u32 & bit != 0u32 {
                     mask |= 1u32 << (j - first) as u32;
                 }
@@ -27,7 +58,17 @@ fn count_bins(packet: &[f64], counts: &mut [i32], masks: &mut [u32], n: u32, run
 }
 
 #[cube(launch)]
-fn compact(packet: &[f64], masks: &[u32], starts: &[i32], values: &mut [f64], n: u32, runs: u32) {
+fn compact(
+    packet: &[f64],
+    masks: &[u32],
+    starts: &[i32],
+    values: &mut [f64],
+    n: u32,
+    runs: u32,
+    width: u32,
+    bins: u32,
+    #[comptime] batched: bool,
+) {
     let i = ABSOLUTE_POS / 32usize;
     if i < masks.len() {
         let lane = ABSOLUTE_POS % 32usize;
@@ -35,8 +76,12 @@ fn compact(packet: &[f64], masks: &[u32], starts: &[i32], values: &mut [f64], n:
         let mask = masks[i];
         if mask & bit != 0u32 {
             let offset = starts[i] as usize + (mask & (bit - 1u32)).count_ones() as usize;
-            let bin = i / runs as usize;
-            let first = i % runs as usize * 32usize;
+            let mut bin = i / runs as usize;
+            let mut first = i % runs as usize * 32usize;
+            if comptime!(batched) {
+                first += bin / bins as usize * width as usize;
+                bin %= bins as usize;
+            }
             values[offset] = packet[(bin + 1usize) * n as usize + first + lane];
         }
     }
@@ -121,6 +166,7 @@ fn fold(
     groups: u32,
     stride: u32,
     n: u32,
+    #[comptime] batched: bool,
 ) {
     let i = ABSOLUTE_POS;
     if i < ((starts.len() - 1usize) / runs as usize) * groups as usize {
@@ -146,7 +192,7 @@ fn fold(
                 total = combine(total, values[j], mode);
                 j += stride as usize;
             }
-            if end - start <= span {
+            if !comptime!(batched) && end - start <= span {
                 // Only the final leader publishes this cell. Mixed extrema
                 // already claimed it during generation of the packets.
                 let prior = tags[dest].fetch_max(mode);
@@ -226,6 +272,45 @@ fn paired_fold(
     }
 }
 
+// One owner appends nonempty roots to the existing destination in
+// window order. No FP identity is introduced for empty rows or bins.
+#[cube(launch)]
+fn publish(
+    #[comptime] operation: i32,
+    starts: &[i32],
+    values: &[f64],
+    staged: &mut [f64],
+    tags: &mut [Atomic<i32>],
+    report: &mut [Atomic<i32>],
+    base: u32,
+    runs: u32,
+    bins: u32,
+    windows: u32,
+) {
+    let bin = ABSOLUTE_POS;
+    if bin < bins as usize {
+        let dest = base as usize + bin;
+        let mut any = false;
+        let mut acc = staged[dest];
+        for window in 0usize..windows as usize {
+            let i = (window * bins as usize + bin) * runs as usize;
+            let first = starts[i];
+            if first < starts[i + runs as usize] {
+                acc = combine(acc, values[first as usize], operation.runtime());
+                any = true;
+            }
+        }
+        if any {
+            let prior = tags[dest].fetch_max(operation.runtime());
+            if prior != crate::checked::machine::UNTOUCHED && prior != operation.runtime() {
+                report[0].fetch_max(5i32);
+            } else {
+                staged[dest] = acc;
+            }
+        }
+    }
+}
+
 pub(super) fn reduce(
     packet: &Buffer<f64>,
     staged: &mut Buffer<f64>,
@@ -233,6 +318,7 @@ pub(super) fn reduce(
     report: &mut Buffer<i32>,
     header: &[u32],
     n: usize,
+    width: usize,
     mode: i32,
 ) -> Result<()> {
     // Each exact 1-D grid must fit even for the widest stream.
@@ -253,8 +339,14 @@ pub(super) fn reduce(
     let d = packet.device();
     let gpu = d.accelerator().ok_or("expected accelerator")?;
     let lanes = CubeDim::new_1d(LANES);
-    let runs = n.div_ceil(32);
-    let size = runs * bins;
+    let windows = n.div_ceil(width);
+    let batched = windows > 1;
+    let runs = n.min(width).div_ceil(32);
+    let size = runs * bins * windows;
+    if batched {
+        debug_assert!(!stream && !paired && width > 32 && (n % width == 0 || n % width > 32));
+        crate::checked::expansion::note("batched_windows");
+    }
     let counts = d.scratch_empty::<i32>(size + 1)?;
     let mut starts = d.scratch_empty(size + 1)?;
     let capacity = if stream {
@@ -297,6 +389,9 @@ pub(super) fn reduce(
             masks.arg(),
             n as u32,
             runs as u32,
+            width as u32,
+            bins as u32,
+            batched,
         );
         d.submitted();
         // Popcounts are nonnegative. Even a failed trial can set at most
@@ -312,11 +407,14 @@ pub(super) fn reduce(
             values.arg(),
             n as u32,
             runs as u32,
+            width as u32,
+            bins as u32,
+            batched,
         );
         d.submitted();
     }
     let mut stride = 1usize;
-    let terms = if stream { capacity } else { n };
+    let terms = if stream { capacity } else { n.min(width) };
     if paired {
         crate::checked::expansion::note("paired_reduction");
         loop {
@@ -347,7 +445,7 @@ pub(super) fn reduce(
         let groups = terms.div_ceil(stride * 32);
         fold::launch(
             &gpu.client,
-            count(groups * bins),
+            count(groups * bins * windows),
             lanes,
             mode,
             starts.arg(),
@@ -360,11 +458,131 @@ pub(super) fn reduce(
             groups as u32,
             stride as u32,
             n as u32,
+            batched,
         );
         d.submitted();
         if groups == 1 {
+            if batched {
+                publish::launch(
+                    &gpu.client,
+                    count(bins),
+                    lanes,
+                    mode,
+                    starts.arg(),
+                    values.arg(),
+                    staged.arg(),
+                    tags.arg(),
+                    report.arg(),
+                    base,
+                    runs as u32,
+                    bins as u32,
+                    windows as u32,
+                );
+                d.submitted();
+            }
             return Ok(());
         }
         stride *= 32;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::checked::{expansion, take_compiled_path, Binding, CompiledPath, Program};
+
+    #[test]
+    fn windows_use_bounded_columns() {
+        let bank = crate::checked::BANK_SLOTS;
+        assert_eq!(batch(bank / 82, 592515, 16), 4);
+        assert_eq!(batch(bank / 26, 592515, 16), 1);
+        assert_eq!(batch(bank / 26, 400000, 2), 2);
+        for width in [35, 209, 51150, 120019, bank / 19] {
+            for bins in 1..=BINS {
+                assert!(width * batch(width, 1_000_000, bins) * (bins + 1) <= bank);
+            }
+        }
+    }
+
+    // Place a store before the conditional scatter. The last window
+    // can invalidate both writes even after earlier bins have completed.
+    #[test]
+    #[ignore = "requires an explicit accelerator"]
+    fn ordered_window_roots_and_late_rollback() -> Result<()> {
+        let device = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+        let code = [
+            [TID, 0, 0, 0],
+            [LOAD, 1, 0, 0],
+            [STORE, 1, 2, 0],
+            [LOAD, 2, 1, 0],
+            [LITERAL, 3, 0, 0],
+            [GE, 4, 2, 3],
+            [BRANCH_ZERO, 8, 4, 0],
+            [F_ATOMIC_ADD, 1, 3, 2],
+            [END, 0, 0, 0],
+        ];
+        let window = 16200;
+        let width = packet_window(window);
+        assert_ne!(width % 32, 0);
+        for n in [width * 2 + 33, width * 4, width * 7 + 31, width * 9 + 1] {
+            let mut data = Vec::new();
+            let mut keys = Vec::new();
+            for i in 0..n {
+                data.push([1e18, 1., -1e18, 2., -7., -0., 1.25][i % 7]);
+                keys.push(if i % 11 == 0 {
+                    -1
+                } else if i / width % 2 == 0 {
+                    0
+                } else {
+                    (i % 3) as i32
+                });
+            }
+            let values = device.upload(&data)?;
+            let mut expected = Vec::new();
+            for (compiled, bad) in [(false, false), (true, false), (true, true)] {
+                if bad {
+                    keys[n - 1] = 3;
+                }
+                let indexes = device.upload(&keys)?;
+                let prior = [7.0f64, -0., -4.];
+                let mut result = device.upload(&prior)?;
+                let mut copy = device.upload(&vec![99.; n])?;
+                let kernel = Program::new(5, code.as_flattened(), &[0.])
+                    .with_window_registers(window)
+                    .with_structured_shader(compiled);
+                take_compiled_path();
+                expansion::begin(&device);
+                let status = kernel.execute(
+                    &device,
+                    n,
+                    &mut [
+                        Binding::Input(&values, 1, 1),
+                        Binding::Input(&indexes, 1, 1),
+                        Binding::Update(&mut copy, 1, 1),
+                        Binding::Update(&mut result, 1, 1),
+                    ],
+                );
+                let stats = expansion::finish(&device);
+                let bits: Vec<_> = result.read()?.into_iter().map(f64::to_bits).collect();
+                if bad {
+                    assert!(status.is_err());
+                    assert_eq!(bits, prior.map(f64::to_bits));
+                    assert_eq!(copy.read()?, vec![99.; n]);
+                } else {
+                    status?;
+                    assert_eq!(copy.read()?, data);
+                    if compiled {
+                        assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+                        assert_eq!(bits, expected);
+                        if std::env::var("GPU_EXECUTION_REDUCER").as_deref() == Ok("windows") {
+                            assert!(stats.contains_key("batched_windows"));
+                        }
+                    } else {
+                        expected = bits;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 }
