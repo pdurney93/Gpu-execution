@@ -17,7 +17,7 @@ from time import perf_counter, thread_time
 import numpy as np
 
 from profile_vulkan import SolveRanges
-from benchmark_device import NativeGraphs, adapter_key, changes, cool, emit, receive
+from benchmark_device import NativeGraphs, adapter_key, changes, check_pointwise, cool, emit, receive
 from model_workflows import check_darcy, darcy_case, darcy_options
 
 
@@ -97,6 +97,7 @@ def worker(args, root):
     emit("ready", adapter=adapter, runtime_init_s=runtime_s, model_import_s=import_s,
          translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
          sweeps=os.environ.get("GPU_EXECUTION_SWEEPS") if not native else None,
+         pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not native else None,
          typed_reads=os.environ.get("GPU_EXECUTION_TYPED_READS") if not native else None,
          packed_sha256=sha256((package / "solvers/npf662_packed.py").read_bytes()).hexdigest(),
          sequences=os.environ.get("GPU_EXECUTION_SEQUENCES") if not native else None,
@@ -179,6 +180,7 @@ def worker(args, root):
                  tiled=bool(info["tiled_reductions"]), workspace_reused=info["workspace_reused"], preconditioner=info["preconditioner"],
                  graphs=info["fgmres_graph_solves"], readbacks=info["krylov_scalar_readbacks"],
                  accepted=bool(info["independent_acceptance"]["independent_accepted"]),
+                 state_sha256=sha256(values.tobytes()).hexdigest(),
                  max_error=float(np.max(np.abs(values - reference))))
 
 
@@ -204,6 +206,8 @@ def compare(args):
                 env.pop("PYTHONPATH", None)
             else:
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
+                if "vulkan-pointwise-on" in modes:
+                    env["GPU_EXECUTION_POINTWISE"] = "on" if mode == "vulkan-pointwise-on" else "off"
                 if mode in ("vulkan-typed-on", "vulkan-packed-on"):
                     env["GPU_EXECUTION_SEQUENCES"] = "on"
                     env["GPU_EXECUTION_INDIRECT"] = "off"
@@ -233,6 +237,7 @@ def compare(args):
                 raise ValueError("different GPU or host")
         for kind in args.kinds:
             for rnd in range(args.repeat + 1):
+                trial = {}
                 temp = cool(args.max_temperature, metadata[modes[0]]["adapter"]["pci"])
                 order = modes.copy()
                 if rnd:
@@ -247,12 +252,15 @@ def compare(args):
                     row = receive(proc, "solve")
                     row.update(mode=mode, round=rnd, position=position, temperature_c=temp)
                     samples.append(row)
+                    trial[mode] = row
                     hist = [(r["iterations"], r["restarts"]) for r in row["history"]]
                     signature = [hist, row["hierarchy"]["unknowns"], row["hierarchy"]["cycle_kind"]]
                     if oracle.setdefault("work", signature) != signature:
                         raise ValueError("iteration or multigrid histories differ")
                     print(kind, rnd, mode, round(row["solve_s"] * 1000, 2), "ms",
                           row["graphs"], "graph solves", row["readbacks"], "readbacks", flush=True)
+                if "vulkan-pointwise-on" in trial and "vulkan-on" in trial:
+                    check_pointwise(trial["vulkan-on"], trial["vulkan-pointwise-on"], "solve_counters")
         summary = {}
         for kind in args.kinds:
             times = {}
@@ -305,6 +313,7 @@ def main():
     extras.extend(["cuda-tiled-on", "cuda-tiled-off"])
     extras.extend(["vulkan-typed-on", "vulkan-packed-on"])
     extras.extend(["vulkan-sweeps-on", "vulkan-sweeps-indirect-on"])
+    extras.append("vulkan-pointwise-on")
     extras.extend(["vulkan-physical-on", "vulkan-transpose-on"])
     parser.add_argument("--vulkan-baseline", type=Path, help="separate portable wheel directory")
     parser.add_argument("--modes", nargs="+", choices=modes + extras, default=modes)

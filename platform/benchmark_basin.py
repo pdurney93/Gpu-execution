@@ -24,6 +24,8 @@ def alternate(args):
         path = Path(scratch)
         oracle = path / "depth.npy"
         modes = ["cuda", "vulkan"]
+        if args.compare_pointwise:
+            modes.append("pointwise")
         if args.vulkan_baseline:
             modes.append("baseline")
         if args.tuning_dir:
@@ -43,6 +45,8 @@ def alternate(args):
                 cmd.extend(["--reference", "--save-depth", str(oracle)])
             else:
                 python = sys.executable
+                if args.compare_pointwise:
+                    env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 if name == "baseline":
                     env["PYTHONPATH"] = str(args.vulkan_baseline.resolve(strict=True))
                 if args.tuning_dir:
@@ -75,6 +79,8 @@ def main():
     parser.add_argument("--nvtx", action="store_true", help="mark each Vulkan solve for Nsight Systems")
     parser.add_argument("--profile", action="store_true", help="collect portable enqueue times without tracing")
     parser.add_argument("--reference-python", type=Path, help="alternate with a native CUDA worker")
+    parser.add_argument("--compare-pointwise", action="store_true",
+                        help="pair CUDA with separate Vulkan workers with pointwise fusion off and on")
     parser.add_argument("--vulkan-baseline", type=Path, help="qualify a second Vulkan build in the paired run")
     parser.add_argument("--tuning-dir", type=Path, help="compare a saved profile with deterministic Vulkan defaults")
     parser.add_argument("--batches", type=int, nargs="+", default=[], choices=[1, 2, 4, 8, 16, 32],
@@ -84,6 +90,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.compare_pointwise and not args.reference_python:
+        parser.error("--compare-pointwise needs --reference-python")
     backend = "cuda" if args.reference else "vulkan"
     if args.device != "cpu" and not re.fullmatch(backend + r":[0-9]+", args.device):
         parser.error(f"select cpu or {backend}:N for this runtime")
@@ -219,6 +227,8 @@ def main():
         if reference is not None:
             np.testing.assert_allclose(final, reference, rtol=0., atol=3.e-10)
             sample["max_depth_difference"] = float(np.max(np.abs(final - reference)))
+        if args.paired and native:
+            sample["state_sha256"] = sha256(final.tobytes()).hexdigest()
         sample["verification_s"] = perf_counter() - verification
         if args.paired:
             emit("solve", **sample)
@@ -238,6 +248,7 @@ def main():
                   translation=wp.translation_stats() if hasattr(wp, "translation_stats") else None,
                   runtime_init_s=runtime_s, model_import_s=import_s, construction_s=construction_s,
                   sequences=os.getenv("GPU_EXECUTION_SEQUENCES") if native else None,
+                  pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if native else None,
                   indirect_batch=os.getenv("GPU_EXECUTION_INDIRECT_BATCH") if native else None,
                   indirect=os.getenv("GPU_EXECUTION_INDIRECT") if native else None,
                   warm_solve_median_s=median(s["solve_s"] for s in samples[1:]),

@@ -20,7 +20,10 @@ def alternate(args):
     commands = {}
     with TemporaryDirectory() as scratch:
         path = Path(scratch)
-        for name in ("cuda", "vulkan"):
+        modes = ["cuda", "vulkan"]
+        if args.compare_pointwise:
+            modes.append("pointwise")
+        for name in modes:
             env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
             cmd = [__file__, str(args.repo), "--shape", *map(str, args.shape),
                    "--repeat", str(args.repeat), "--duration", str(args.duration),
@@ -32,6 +35,8 @@ def alternate(args):
                 cmd.append("--reference")
             else:
                 python = sys.executable
+                if args.compare_pointwise:
+                    env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
                 cmd.extend(["--cuda-target", str(path / "oracle.json")])
                 if args.vulkan_graph:
@@ -50,6 +55,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--compare-pointwise", action="store_true",
+                        help="compare Vulkan pointwise fusion off and on against the same CUDA graph")
     parser.add_argument("--max-temperature", type=int)
     parser.add_argument("--paired", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--vulkan-graph", action="store_true",
@@ -60,6 +67,8 @@ def main():
     pairs.add_argument("--reference", action="store_true", help="use CUDA and save a checkpoint")
     pairs.add_argument("--cuda-target", type=Path, help="compare to a same-card CUDA JSON and checkpoint")
     args = parser.parse_args()
+    if args.compare_pointwise and not args.reference_python:
+        parser.error("--compare-pointwise needs --reference-python")
     saved = args.output.with_suffix(".npy")
     if args.output.exists() or saved.exists() or args.output == saved:
         parser.error("supply a new JSON output path")
@@ -187,6 +196,7 @@ def benchmark(args, root, package, saved):
                    counters=counts, peak_bytes=peak)
         if target:
             np.testing.assert_allclose(state, expected, rtol=0., atol=1.e-10, equal_nan=False)
+            row["state_sha256"] = sha256(state.tobytes()).hexdigest()
             row["max_error"] = float(np.max(np.abs(state - expected)))
             for key in ("steps", "rejected_cfl_trials"):
                 if row[key] != target["samples"][0][key]:
@@ -211,6 +221,7 @@ def benchmark(args, root, package, saved):
                   case=case, samples=samples, init_s=init_s, setup_s=setup_s,
                   shader=os.getenv("GPU_EXECUTION_STRUCTURED_SHADER") if not args.reference else None,
                   extended=os.getenv("GPU_EXECUTION_EXTENDED_SHADER") if not args.reference else None,
+                  pointwise=os.getenv("GPU_EXECUTION_POINTWISE", "off") if not args.reference else None,
                   final_hash=sha256(state.tobytes()).hexdigest(),
                   median_s=median(s["loop_seconds"] for s in samples[1:]))
     with args.output.open("x") as stream:

@@ -85,6 +85,19 @@ def changes(before, after):
             if key not in ("peak_bytes", "allocated_bytes")}
 
 
+def check_pointwise(control, candidate, counter_key="counters"):
+    """Require bit-identical Vulkan results, even when the CUDA oracle allows tolerance."""
+    if control["state_sha256"] != candidate["state_sha256"]:
+        raise ValueError("pointwise fusion changed the Vulkan result")
+    for sample in (control, candidate):
+        counts = sample[counter_key]
+        if "pointwise_replay_savings" not in counts or "pointwise_recorded_savings" not in counts:
+            raise ValueError("the Vulkan build lacks pointwise replay counters")
+    counts = control[counter_key]
+    if counts["pointwise_recorded_savings"] or counts["pointwise_replay_savings"]:
+        raise ValueError("unexpected pointwise fusion in the control")
+
+
 def emit(event, **payload):
     print("WP_JSON " + json.dumps(dict(event=event, **payload), allow_nan=False), flush=True)
 
@@ -130,6 +143,7 @@ def alternate_workers(args, path, commands, metric, work_keys):
         work = None
         for rnd in range(args.repeat + 1):
             temperature = cool(args.max_temperature, adapter["pci"])
+            trial = {}
             order = list(workers)
             if rnd > 0:
                 shift = ((rnd - 1) // 2) % len(workers)
@@ -148,8 +162,11 @@ def alternate_workers(args, path, commands, metric, work_keys):
                 if current != work:
                     raise ValueError(f"different work per solve for {work_keys}")
                 samples.append(sample)
+                trial[name] = sample
                 print(rnd, name, round(1000 * sample[metric], 3), "ms",
                       work, flush=True)
+            if "pointwise" in trial:
+                check_pointwise(trial["vulkan"], trial["pointwise"])
     finally:
         for proc in workers.values():
             proc.stdin.close()

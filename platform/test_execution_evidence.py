@@ -5,10 +5,25 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from benchmark_device import check_pointwise
 from warp_core import matrix
 
 
 class Evidence(unittest.TestCase):
+    def test_pointwise_control(self):
+        control = dict(state_sha256="initial", counters=dict(
+            pointwise_recorded_savings=0, pointwise_replay_savings=0))
+        candidate = dict(state_sha256="initial", counters=dict(
+            pointwise_recorded_savings=3, pointwise_replay_savings=6))
+        check_pointwise(control, candidate)
+        check_pointwise(control, control)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            check_pointwise(control, dict(candidate, state_sha256="other"))
+        with self.assertRaisesRegex(ValueError, "control"):
+            check_pointwise(candidate, control)
+        with self.assertRaisesRegex(ValueError, "counters"):
+            check_pointwise(control, dict(candidate, counters={}))
+
     def test_backend_evidence(self):
         status = dict(translated=True, runs=[])
         item = dict(file="a.py", line=1, name="kernel", status=status, execution_mode="standard")
