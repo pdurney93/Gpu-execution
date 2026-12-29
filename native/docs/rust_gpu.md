@@ -446,3 +446,30 @@ This explicitly selected operation validates all dimensions and device
 sessions up front. It avoids a scalar readback per projection and leaves
 the order of the two-stage tree unchanged. Summing pass contributions
 and choosing stopping and recovery policy remain the caller's job.
+
+### Integrated linear comparison
+
+The `flexible` example takes a common file prefix for FP64ELL1
+(`.ell`), FP64RB01 (`.rb`) and FP64FS01 (`.fs`) and solves the
+complete equation using the shared API. The [native exporter](https://github.com/pdurney93/DarcyWarp/blob/09d6bbf56e433ab57471b843107e3ed800a5b8c9/vulkan/README.md#exporting-a-matched-operator-probe)
+creates all three in one invocation.
+
+```sh
+cargo run --release --locked -p gpu-execution --features vulkan \
+    --example flexible -- vulkan:0 /tmp/first 6
+```
+
+The operator and preconditioner are frozen. V and Z are distinct,
+their resident columns allocated on first use. A column runs two
+modified Gram-Schmidt passes. The host consumes the completed column
+for FP64 Givens rotations and stopping. Back substitution precedes
+correction accumulation. The solver explicitly recomputes the true
+residual after each correction, tightens a misleading estimate and
+checks stagnation and iteration limits. Reference vectors never
+supply the initial guess or determine when to stop. After timing, a
+separate host face-difference evaluation checks the norm against the
+same absolute target. The example also checks column and restart
+counts, relative infinity error of the correction and bitwise replay.
+This benchmark isolates a preassembled linear equation. The checked
+interpreter, model preprocessing, nonlinear globalization and physical
+acceptance are outside this interval.

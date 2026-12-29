@@ -4,49 +4,36 @@
 //! outputs. All I/O, uploads, allocation and verification are outside timing.
 use gpu_execution::{reduction::TiledDot, Device, PackedStencil};
 use serde_json::json;
-use std::{
-    env,
-    fs::File,
-    io::{BufReader, Read},
-    time::Instant,
-};
+use std::{env, fs::File, time::Instant};
 
 mod support;
-use support::{field,indices,Result};
+use support::Result;
+#[path = "support/stencil.rs"]
+mod stencil;
 
 fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let d = Device::open(args.next().ok_or("expected device")?.parse()?)?;
-    let mut input = BufReader::new(File::open(args.next().ok_or("expected fixture")?)?);
+    let input = File::open(args.next().ok_or("expected fixture")?)?;
     let repeat: usize = args.next().ok_or("expected repetition count")?.parse()?;
     if repeat == 0 || args.next().is_some() {
         return Err("expected device, fixture, positive count".into());
     }
-    let mut magic = [0; 8];
-    input.read_exact(&mut magic)?;
-    let sizes = indices(&mut input, 2)?;
-    if &magic != b"FP64ELL1"
-        || !(1..=16_777_216).contains(&sizes[0])
-        || !(1..=16).contains(&sizes[1])
-    {
-        return Err("invalid stencil dimensions or version".into());
-    }
-    let n = sizes[0] as usize;
-    let width = sizes[1] as usize;
-    let bytes = 24 + n * (4 * (1 + width) + 8 * (5 + width));
-    if input.get_ref().metadata()?.len() != bytes as u64 {
-        return Err("incorrect payload length".into());
-    }
-    let op = PackedStencil::new(
-        &d,
-        &indices(&mut input, n)?,
-        &indices(&mut input, width * n)?,
-    )?;
-    let c = d.upload(&field(&mut input, (width + 2) * n)?)?;
-    let x = d.upload(&field(&mut input, n)?)?;
-    let v = d.upload(&field(&mut input, n)?)?;
-    let expected = field(&mut input, n)?;
-    let product = field(&mut input, 1)?[0];
+    let stencil::Stencil {
+        width,
+        order,
+        links,
+        fields,
+        x,
+        v,
+        expected,
+        product,
+    } = stencil::read(input)?;
+    let n = order.len();
+    let op = PackedStencil::new(&d, &order, &links)?;
+    let c = d.from_vec(fields)?;
+    let x = d.from_vec(x)?;
+    let v = d.from_vec(v)?;
     let mut w = d.empty(n)?;
     let mut result = d.empty(1)?;
     let mut dot = TiledDot::new(&d, n)?;
