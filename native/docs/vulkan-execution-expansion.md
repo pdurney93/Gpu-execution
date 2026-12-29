@@ -105,3 +105,14 @@ median elapsed time by 6.5%. CUDA measured 2.07 ms. All Vulkan results
 retained the same field digest and maximum absolute discrepancy
 9.658e-11 against the independent CUDA fields (limit 1e-10). The extra
 copies make this an opt-in experiment pending larger cases.
+
+## Experimental reduction offsets
+
+`GPU_EXECUTION_SCAN=blocked` selects an integer prefix scan for bounded
+packet counts on physical Vulkan. Each workgroup scans 512 entries before
+recursing over tile totals. It preserves the assignment of terms to slots
+and the original FP64 addition order. The GTX 1050 passed the separate
+prefix test through 262,145 counts and the 27 shader regressions. Directly
+invoking the experimental workgroup test on the local software driver
+crashed it. Software targets retain the original path. Application timing
+for this option remains unmeasured.

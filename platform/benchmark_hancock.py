@@ -48,7 +48,8 @@ def alternate(args):
                     env["GPU_EXECUTION_REDUCER"] = "reference"
                     env["GPU_EXECUTION_TYPED_REPLAY"] = "off"
                     env["GPU_EXECUTION_CONTRACT"] = "reference"
-                    env["GPU_EXECUTION_TRANSACTIONS"] = "off"
+                    env["GPU_EXECUTION_TRANSACTIONS"] = args.baseline_transactions
+                    env["GPU_EXECUTION_SCAN"] = "reference"
                 if args.compare_pointwise:
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -73,6 +74,7 @@ def main():
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--nvtx", action="store_true", help="mark Vulkan solve ranges without per-kernel waits")
     parser.add_argument("--baseline-compiler", choices=("reference", "flow"), default="reference")
+    parser.add_argument("--baseline-transactions", choices=("on", "off"), default="off")
     parser.add_argument("--baseline-transfers", choices=("on", "off"), default="off")
     parser.add_argument("--vulkan-baseline", type=Path, help="alternate an additional Vulkan wheel with native CUDA")
     parser.add_argument("--compare-pointwise", action="store_true",
@@ -256,7 +258,7 @@ def benchmark(args, root, package, saved):
                   case=case, samples=samples, init_s=init_s, setup_s=setup_s,
                   settings={key: value for key, value in os.environ.items()
                             if key in ("GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_REDUCER",
-                                       "GPU_EXECUTION_TYPED_REPLAY", "GPU_EXECUTION_CONTRACT", "GPU_EXECUTION_TRANSACTIONS",
+                                       "GPU_EXECUTION_TYPED_REPLAY", "GPU_EXECUTION_CONTRACT", "GPU_EXECUTION_TRANSACTIONS", "GPU_EXECUTION_SCAN",
                                        "GPU_EXECUTION_SEQUENCES", "GPU_EXECUTION_TYPED_READS",
                                        "GPU_EXECUTION_SWEEPS", "GPU_EXECUTION_INDIRECT",
                                        "GPU_EXECUTION_INDIRECT_BATCH")} if not args.reference else None,

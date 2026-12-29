@@ -71,7 +71,7 @@ pub(super) fn phase(device: &Device, name: &'static str) {
     });
 }
 
-pub(super) fn note(reason: &'static str) {
+pub(crate) fn note(reason: &'static str) {
     CURRENT.with_borrow_mut(|active| {
         if let Some(record) = active {
             *record.counts.entry(reason.into()).or_default() += 1;

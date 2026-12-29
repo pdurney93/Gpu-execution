@@ -16,6 +16,9 @@ impl Record for f32 {}
 impl Record for u8 {}
 const BLOCK: usize = 32;
 
+#[cfg(feature = "vulkan")]
+mod occupancy;
+
 #[kernel]
 fn totals(i: usize, values: &[i32], sums: &mut [i32], mask: u32) {
     let mut acc = 0i32;
@@ -88,6 +91,16 @@ impl Buffer<i32> {
     pub(crate) fn scan_occupancy(&self, out: &mut Self) -> Result<()> {
         let d = self.device();
         out.check(d, self.len(), true, "occupancy offsets")?;
+        #[cfg(feature = "vulkan")]
+        if matches!(
+            d.target(),
+            crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc
+        ) && (1..=65535 * 512).contains(&self.len())
+            && std::env::var("GPU_EXECUTION_SCAN").as_deref() == Ok("blocked")
+        {
+            crate::checked::expansion::note("blocked_scan");
+            return occupancy::scan(self, out);
+        }
         let groups = self.len().div_ceil(BLOCK);
         if groups == 0 {
             return Ok(());
