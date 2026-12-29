@@ -55,6 +55,17 @@ Run only trusted code. A successful preflight covers kernel translation.
 Host API compatibility, numerical agreement and accelerator performance
 require workload tests. Mesa `vulkan-software` runs on the CPU.
 
+## Direct finite-volume plans
+
+For Cartesian diffusion and repeated sensitivity solves, the
+[standalone Rust and ash library](native/rust/vulkan-solver/README.md)
+has its own Cargo workspace and a [persistent Python client](platform/finite_volume.py).
+It supports scheduled boundaries and storage, optional nonlinear mobility,
+directed drain planes, channel chains and shared-parameter gradients.
+See the [GTX 1050 evidence and limitations](platform/results/finite-volume-gtx1050/README.md).
+Select this route explicitly from the source checkout or standalone export.
+The Warp importer and wheel retain their existing dependencies.
+
 ## Guides
 
 - [Install, run and troubleshoot](docs/index.rst) · [Kernel support and limitations](platform/REPOSITORIES.md)
