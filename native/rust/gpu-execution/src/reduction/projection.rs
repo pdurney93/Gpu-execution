@@ -10,8 +10,8 @@ use crate::{Buffer, Device, Result, Target};
 /// Scratch for repeated products of vectors with the same positive length.
 /// Only the scalar and the projected vector are observable outputs.
 pub struct TiledDot {
-    len: usize,
-    partials: Buffer<f64>,
+    pub(crate) len: usize,
+    pub(crate) partials: Buffer<f64>,
     #[cfg(feature = "vulkan")]
     shuffle: bool,
 }
@@ -159,14 +159,14 @@ fn tree(mut terms: [f64; 32]) -> f64 {
 }
 
 #[cfg(feature = "vulkan")]
-mod gpu {
+pub(crate) mod gpu {
     use super::{Buffer, Result, TiledDot};
     use cubecl::prelude::*;
 
     // Order the logical lanes explicitly. Subgroups need not be laid
     // out in increasing local invocation order.
     #[cube]
-    fn lane(#[comptime] shuffle: bool) -> usize {
+    pub(crate) fn lane(#[comptime] shuffle: bool) -> usize {
         if comptime!(shuffle) {
             PLANE_POS as usize * 32usize + UNIT_POS_PLANE as usize
         } else {
@@ -175,7 +175,7 @@ mod gpu {
     }
 
     #[cube]
-    fn tree(term: f64, local: usize, #[comptime] shuffle: bool) -> f64 {
+    pub(crate) fn tree(term: f64, local: usize, #[comptime] shuffle: bool) -> f64 {
         let mut value = term;
         if comptime!(shuffle) {
             #[unroll]
@@ -308,11 +308,17 @@ mod gpu {
             );
         }
         d.submitted();
+        complete(work, scalar)
+    }
+
+    pub(crate) fn complete(work: &TiledDot, scalar: &mut Buffer<f64>) -> Result<()> {
+        let d = work.partials.device();
+        let gpu = d.accelerator().ok_or("missing accelerator")?;
         scalar.invalidate();
         finish::launch(
             &gpu.client,
             CubeCount::Static(1, 1, 1),
-            lanes,
+            CubeDim::new_1d(256),
             work.partials.arg(),
             scalar.arg(),
             work.shuffle,

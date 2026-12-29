@@ -36,6 +36,8 @@ pub use neighbours::NeighbourGrid;
 pub use memory::{DeviceStats, ScratchStats, DEFAULT_SCRATCH_ENTRIES};
 pub use strided::StridedLayout;
 pub mod reduction;
+mod stencil;
+pub use stencil::PackedStencil;
 mod scan;
 
 use std::sync::{

@@ -353,3 +353,42 @@ DW_TEST_DEVICE=vulkan:0 cargo test -p gpu-execution --features vulkan --lib \
   projection_matches_cpu -- --ignored
 cargo run -p gpu-execution --release --features vulkan --example tiled_dot -- vulkan:0 1000003 20
 ```
+
+### Packed FP64 operator and fused product
+
+`PackedStencil::new(&device, &order, &links)` validates the static
+logical-to-packed row permutation and signed neighbour IDs before upload.
+For n rows and k directions, the neighbour of packed row t in direction
+j is `links[j*n+t]`. A value of -1 omits the edge. A value of -2
+represents a homogeneous exterior correction. Opposite edges can have
+different weights. Rebuild the object if topology or permutation changes.
+
+Supply one buffer with k planes of weights, a diagonal shift plane and a
+divisor plane in packed order. These values can change on device between
+calls. The caller owns finite-value and nonzero-divisor checks. For each
+edge accumulate weight times centre then subtract weight times neighbour
+as ordered FP64 fused operations. An exterior edge contributes only the
+centre term. Finish with the diagonal shift times the centre and divide
+by the supplied scale. `apply` transforms a packed input to logical order.
+`apply_dot` uses the same result in registers to form a dot with a logical
+vector. It accepts the reusable `TiledDot` workspace and a one-element
+result buffer. Two dispatches produce both outputs. These typed routines
+are independent of the checked Warp compiler and its packet ordering.
+
+The example consumes a small binary interchange format. Write the eight
+ASCII bytes `FP64ELL1`, n and k as little-endian u32, the n permutation
+and k*n link entries as little-endian i32, then the following little-endian
+FP64 arrays in sequence. Supply (k+2)*n coefficients, n packed inputs,
+n logical dot partners, n expected logical results and the expected
+scalar. The example checks every bit after each timed sample and
+alternates fused and separate products. Use an FP64 Vulkan device.
+
+```sh
+cargo run --release --locked -p gpu-execution --features vulkan \
+    --example packed_stencil -- vulkan:0 input.ell 20
+python platform/benchmark_packed_product.py input.ell cuda.json --repeat 20
+```
+
+The optional Python control needs NVIDIA Warp and a CUDA device. It
+captures one operator and one reduction. Both timers include one final
+wait. Neither timed interval includes upload, download or verification.
