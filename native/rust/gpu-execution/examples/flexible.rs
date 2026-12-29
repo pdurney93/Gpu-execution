@@ -32,6 +32,30 @@ fn initialize(
     v[i] = q;
     b[t] = q * scale[t];
 }
+// A batch may compute a few unused columns after a stopping event.
+// Never divide by a zero norm on such lanes. The host still checks all
+// accepted columns in order before consuming any correction.
+#[kernel]
+fn continue_basis(
+    i: usize,
+    order: &[i32],
+    w: &[f64],
+    #[gather(order)] scale: &[f64],
+    v: &mut [f64],
+    #[scatter(order)] b: &mut [f64],
+    #[range_input(count)] products: &[f64],
+    count: i32,
+) {
+    let t = order[i] as usize;
+    let square = products[(count - 1) as usize];
+    let mut q = 0.0f64;
+    if square > 0.0f64 {
+        q = w[i] / square.sqrt();
+    }
+    v[i] = q;
+    b[t] = q * scale[t];
+}
+
 #[kernel]
 fn add(i: usize, x: &mut [f64], z: &[f64], y: f64) {
     x[i] += z[i] * y;
@@ -94,7 +118,27 @@ impl Equation {
     }
 }
 
+// Capture fixed resident work. The first normalization in each batch,
+// Hessenberg decisions, restart and true residual checks remain live.
+#[cfg(feature = "vulkan")]
+struct RecordedBatch {
+    first: usize,
+    count: usize,
+    graph: cubecl::client::Graph,
+    dispatches: usize,
+}
+
+#[cfg(feature = "vulkan")]
+fn graph_error(e: impl std::fmt::Debug) -> String {
+    format!("column recording or replay failed {e:?}")
+}
+
 struct Workspace {
+    // Graphs must drop before any of their captured storage.
+    #[cfg(feature = "vulkan")]
+    recorded: Vec<RecordedBatch>,
+    replays: usize,
+    replay_dispatches: usize,
     op: PackedStencil,
     fields: Buffer<f64>,
     plan: TwoColourCycle,
@@ -109,6 +153,8 @@ struct Workspace {
     dot: TiledDot,
     products: Buffer<f64>,
     norm: Buffer<f64>,
+    pending: Buffer<f64>,
+    launched: usize,
 }
 struct Block {
     columns: Vec<Vec<f64>>,
@@ -176,8 +222,145 @@ impl Block {
 }
 
 impl Workspace {
-    fn solve(&mut self, eq: &Equation) -> Result<(usize, Vec<f64>)> {
+    fn column(&mut self, j: usize) -> Result<()> {
+        self.plan.apply(&self.b, &mut self.z[j])?;
+        self.op.apply_dot(
+            &self.fields,
+            &self.z[j],
+            &mut self.w,
+            &self.v[0],
+            &mut self.dot,
+            &mut self.products,
+        )?;
+        self.dot
+            .project_passes(&mut self.w, &self.v[..=j], 2, &mut self.products)?;
+        Ok(())
+    }
+
+    fn reserve_columns(&mut self, end: usize) -> Result<()> {
         let d = self.rhs.device();
+        while self.v.len() < end {
+            self.v.push(d.empty(self.rhs.len())?);
+            self.z.push(d.empty(self.rhs.len())?);
+        }
+        Ok(())
+    }
+
+    fn encode(&mut self, first: usize, count: usize) -> Result<()> {
+        for k in 0..count {
+            let j = first + k;
+            if k > 0 {
+                continue_basis(
+                    self.rhs.device(),
+                    self.rhs.len(),
+                    &self.order,
+                    &self.w,
+                    &self.scale,
+                    &mut self.v[j],
+                    &mut self.b,
+                    &self.products,
+                    (2 * j + 1) as i32,
+                )?;
+            }
+            self.column(j)?;
+            if count > 1 {
+                self.pending
+                    .copy_from(&self.products, k * self.products.len(), 0, 2 * j + 3)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "vulkan")]
+    fn record(&mut self, batch: usize, restart: usize) -> Result<()> {
+        let device = self.rhs.device().clone();
+        let client = &device
+            .accelerator()
+            .ok_or("expected an accelerator")?
+            .client;
+        if client.is_capturing() || !self.recorded.is_empty() {
+            return Err("duplicate or nested capture".into());
+        }
+        for first in (0..self.v.len()).step_by(batch) {
+            let count = batch.min(restart - first);
+            self.reserve_columns(first + count)?;
+            let before = device.stats();
+            client.graph_prepare().map_err(graph_error)?;
+            client.start_capture().map_err(graph_error)?;
+            let result = self.encode(first, count);
+            let capture = client.stop_capture();
+            result?;
+            let graph = capture.map_err(graph_error)?;
+            let after = device.stats();
+            if after.allocations != before.allocations
+                || after.d2h_count != before.d2h_count
+                || after.h2d_count != before.h2d_count
+                || after.dispatches == before.dispatches
+            {
+                return Err("column must contain only resident dispatches".into());
+            }
+            self.recorded.push(RecordedBatch {
+                first,
+                count,
+                graph,
+                dispatches: after.dispatches - before.dispatches,
+            });
+        }
+        Ok(())
+    }
+
+    fn run_batch(&mut self, first: usize, count: usize, replay: bool) -> Result<()> {
+        self.launched += count;
+        if !replay {
+            return self.encode(first, count);
+        }
+        #[cfg(not(feature = "vulkan"))]
+        return Err("replay requires the Vulkan feature".into());
+        #[cfg(feature = "vulkan")]
+        {
+            // A remaining iteration budget may shorten the final batch.
+            // Only exact recorded extents can use the fast path.
+            let mut matching = None;
+            for entry in &self.recorded {
+                if entry.first == first && entry.count == count {
+                    matching = Some(entry);
+                    break;
+                }
+            }
+            let Some(column) = matching else {
+                return self.encode(first, count);
+            };
+            self.w.invalidate();
+            self.products.invalidate();
+            if count > 1 {
+                self.b.invalidate();
+                self.pending.invalidate();
+            }
+            for j in first..first + count {
+                self.z[j].invalidate();
+                if j > first {
+                    self.v[j].invalidate();
+                }
+            }
+            // SAFETY: this private workspace retains the immutable tables,
+            // vectors and scratch for the full lifetime of every graph. No
+            // binding is replaced. Capture, replay and blocking product reads
+            // run in order on the same client, stream and thread.
+            unsafe { column.graph.replay() }.map_err(graph_error)?;
+            self.replays += 1;
+            self.replay_dispatches += column.dispatches;
+            Ok(())
+        }
+    }
+
+    fn solve(
+        &mut self,
+        eq: &Equation,
+        replay: bool,
+        fused: bool,
+        batch: usize,
+    ) -> Result<(usize, Vec<f64>)> {
+        let d = &self.rhs.device().clone();
         let n = self.rhs.len();
         let mut iterations = 0;
         let mut beta = eq.beta;
@@ -188,49 +371,56 @@ impl Workspace {
             let mut block = Block::new(beta);
             let mut length = beta;
             let mut estimated = false;
-            for j in 0..eq.restart {
-                if iterations >= eq.budget {
+            let stride = self.products.len();
+            'columns: for first in (0..eq.restart).step_by(batch) {
+                let count = batch.min(eq.restart - first).min(eq.budget - iterations);
+                if count == 0 {
                     return Err("Krylov budget exhausted".into());
                 }
-                if self.v.len() == j {
-                    self.v.push(d.empty(n)?);
-                    self.z.push(d.empty(n)?);
-                }
+                self.reserve_columns(first + count)?;
                 initialize(
                     d,
                     n,
                     &self.order,
                     if iterations == 0 { &self.rhs } else { &self.w },
                     &self.scale,
-                    &mut self.v[j],
+                    &mut self.v[first],
                     &mut self.b,
                     length,
                 )?;
-                self.plan.apply(&self.b, &mut self.z[j])?;
-                self.op.apply_dot(
-                    &self.fields,
-                    &self.z[j],
-                    &mut self.w,
-                    &self.v[0],
-                    &mut self.dot,
-                    &mut self.products,
-                )?;
-                self.dot
-                    .project_passes(&mut self.w, &self.v[..=j], 2, &mut self.products)?;
-                let (next, happy) = block.append(&self.products.read()?)?;
-                length = next;
-                iterations += 1;
-                estimated = !happy && block.g[j + 1].abs() <= estimate;
-                if happy || estimated {
-                    break;
+                self.run_batch(first, count, replay)?;
+                let data = if count > 1 {
+                    self.pending.read()?
+                } else {
+                    self.products.read()?
+                };
+                for (k, products) in data.chunks_exact(stride).take(count).enumerate() {
+                    let (next, happy) = block.append(products)?;
+                    length = next;
+                    iterations += 1;
+                    estimated = !happy && block.g[first + k + 1].abs() <= estimate;
+                    if happy || estimated {
+                        break 'columns;
+                    }
                 }
             }
             for (j, y) in block.coefficients()?.into_iter().enumerate() {
                 add(d, n, &mut self.x, &self.z[j], y)?;
             }
-            self.op.apply(&self.fields, &self.x, &mut self.w)?;
-            residual(d, n, &self.rhs, &mut self.w)?;
-            self.dot.dot(&self.w, &self.w, &mut self.norm)?;
+            if fused {
+                self.op.residual_norm_squared(
+                    &self.fields,
+                    &self.x,
+                    &mut self.w,
+                    &self.rhs,
+                    &mut self.dot,
+                    &mut self.norm,
+                )?;
+            } else {
+                self.op.apply(&self.fields, &self.x, &mut self.w)?;
+                residual(d, n, &self.rhs, &mut self.w)?;
+                self.dot.dot(&self.w, &self.w, &mut self.norm)?;
+            }
             beta = self.norm.read()?[0].sqrt();
             if !beta.is_finite() {
                 return Err("invalid true residual".into());
@@ -292,6 +482,22 @@ fn main() -> Result<()> {
     let d = Device::open(args.next().ok_or("expected device")?.parse()?)?;
     let prefix = args.next().ok_or("expected fixture prefix")?;
     let repeat: usize = args.next().ok_or("expected count")?.parse()?;
+    use gpu_execution::Target;
+    let variant = args.next();
+    let paired = match variant.as_deref() {
+        None => false,
+        Some("replay" | "replay4")
+            if cfg!(feature = "vulkan")
+                && matches!(
+                    d.target(),
+                    Target::Vulkan | Target::VulkanIndex(_) | Target::Arc
+                ) =>
+        {
+            true
+        }
+        Some("fused" | "batch2" | "batch4") => true,
+        _ => return Err("expected replay or replay4 (Vulkan), fused, batch2 or batch4".into()),
+    };
     if repeat == 0 || args.next().is_some() {
         return Err("expected device, fixture prefix and positive count".into());
     }
@@ -315,6 +521,10 @@ fn main() -> Result<()> {
         }
     }
     let mut w = Workspace {
+        #[cfg(feature = "vulkan")]
+        recorded: Vec::new(),
+        replays: 0,
+        replay_dispatches: 0,
         op,
         fields: d.upload(&s.fields)?,
         plan: cycle.plan,
@@ -329,6 +539,8 @@ fn main() -> Result<()> {
         dot: TiledDot::new(&d, n)?,
         products: d.zeros(2 * eq.restart + 1)?,
         norm: d.empty(1)?,
+        pending: d.zeros(4 * (2 * eq.restart + 1))?,
+        launched: 0,
     };
     w.dot.dot(&w.rhs, &w.rhs, &mut w.norm)?;
     if (w.norm.read()?[0].sqrt() - eq.beta).abs() > eq.beta * 1e-12 {
@@ -336,32 +548,62 @@ fn main() -> Result<()> {
     }
     let mut samples = Vec::new();
     let mut first = Vec::new();
+    #[cfg(feature = "vulkan")]
+    let mut record_ns = 0;
+    #[cfg(not(feature = "vulkan"))]
+    let record_ns = 0;
     for round in 0..=repeat {
-        d.synchronize()?;
-        let before = d.stats();
-        let start = Instant::now();
-        let (iterations, norms) = w.solve(&eq)?;
-        d.synchronize()?;
-        let elapsed = start.elapsed().as_nanos();
-        let after = d.stats();
-        let x = w.x.read()?;
-        let (verified, error) = check(&s, &eq, &x)?;
-        if iterations != eq.iterations || norms.len() != eq.restarts + 2 {
-            return Err(format!("unexpected iterations {iterations}, history {norms:?}").into());
-        }
-        if round == 0 {
-            first.extend(x.into_iter().map(f64::to_bits));
-        } else if first.iter().copied().ne(x.into_iter().map(f64::to_bits)) {
-            return Err("nonrepeatable correction".into());
-        }
-        samples.push(json!({"round":round,"wall_ns":elapsed,"true_norms":norms,"iterations":iterations,
-            "verified_norm":verified,"relative_inf":error,"dispatches":after.dispatches-before.dispatches,
+        for position in 0..=usize::from(paired) {
+            let trial = paired && (round + position) % 2 == 1;
+            let choice = if trial { variant.as_deref() } else { None };
+            let replay = matches!(choice, Some("replay" | "replay4"));
+            let fused = choice == Some("fused");
+            let batch = match choice {
+                Some("batch2") => 2,
+                Some("batch4" | "replay4") => 4,
+                _ => 1,
+            };
+            w.launched = 0;
+            #[cfg(feature = "vulkan")]
+            if round == 0 && replay {
+                let record = Instant::now();
+                w.record(batch, eq.restart)?;
+                d.synchronize()?;
+                record_ns = record.elapsed().as_nanos();
+            }
+            w.replays = 0;
+            w.replay_dispatches = 0;
+            d.synchronize()?;
+            let before = d.stats();
+            let start = Instant::now();
+            let (iterations, norms) = w.solve(&eq, replay, fused, batch)?;
+            d.synchronize()?;
+            let elapsed = start.elapsed().as_nanos();
+            let after = d.stats();
+            let x = w.x.read()?;
+            let (verified, error) = check(&s, &eq, &x)?;
+            if iterations != eq.iterations || norms.len() != eq.restarts + 2 {
+                return Err(
+                    format!("unexpected iterations {iterations}, history {norms:?}").into(),
+                );
+            }
+            if first.is_empty() {
+                first.extend(x.into_iter().map(f64::to_bits));
+            } else if first.iter().copied().ne(x.into_iter().map(f64::to_bits)) {
+                return Err("nonrepeatable correction".into());
+            }
+            if replay && w.replays == 0 {
+                return Err("no recorded batch was replayed".into());
+            }
+            samples.push(json!({"round":round,"position":position,"trial":trial,"fused":fused,"batch":batch,"launched":w.launched,"replay":replay,"replays":w.replays,"wall_ns":elapsed,"true_norms":norms,"iterations":iterations,
+            "verified_norm":verified,"relative_inf":error,"dispatches":after.dispatches-before.dispatches+w.replay_dispatches,
             "downloads":after.d2h_count-before.d2h_count,"download_bytes":after.d2h_bytes-before.d2h_bytes,
             "uploads":after.h2d_count-before.h2d_count,"allocations":after.allocations-before.allocations}));
+        }
     }
     println!(
         "{}",
-        json!({"adapter":d.adapter(),"n":n,"restart":eq.restart,"target":eq.target,"budget":eq.budget,
+        json!({"adapter":d.adapter(),"record_ns":record_ns,"n":n,"restart":eq.restart,"target":eq.target,"budget":eq.budget,
         "levels":cycle.rows,"basis_columns":w.v.len(),"peak_bytes":d.stats().peak_bytes,"samples":samples,
         "reference_norm":eq.last,"reference_product":s.product,"reference_rows":s.expected.len()})
     );

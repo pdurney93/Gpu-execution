@@ -503,3 +503,35 @@ skipped second passes, mismatched iteration counts, a failed independent
 host residual and nonrepeatable output. The recorded CUDA pool high
 water includes setup. This comparison uses the production graph logic
 with frozen coefficient buffers and no model assembly.
+
+For paired timings append one of the following arguments to the Rust
+`flexible` command. Each round restores the zero correction and alternates
+the order with ordinary dispatch. The executable independently checks
+both corrections and requires bitwise repeatability across modes.
+
+| Argument | Execution |
+|---|---|
+| `fused` | Fuse the explicit residual and squared norm at the end of each block. |
+| `replay` | Record the V-cycle, product and two passes for each warmed column on Vulkan. |
+| `batch2`, `batch4` | Prepare two or four columns per readback. |
+| `replay4` | Reuse recorded groups of up to four columns on Vulkan. |
+
+The first vector of a batch is normalized outside capture. Later
+vectors consume the previous device norm and save the ordered FP64
+products to disjoint ranges. A batch never crosses a restart or the
+remaining work limit. The host processes the products in order and
+stops at the first accepted estimate or breakdown. Extra columns can
+only modify private scratch and unused basis slots. They do not enter
+the correction. This requires the frozen, stateless preconditioner in
+this example. A stateful or adaptive preconditioner could observe the
+extra work and must use single columns unless it implements rollback.
+
+The first ordinary solve determines the required basis extent. Recorded
+batches round that extent up within the restart. Capture time is reported
+separately. Buffers, including all coarse levels, are retained in one
+workspace on a single client and stream. Rebuild it when replacing an
+operand, topology or device. Shorter final batches fall back to ordinary
+dispatch. The JSON records actual dispatched columns as `launched` and
+accepted columns as `iterations`. Replay counts include only complete
+recorded groups. This uses CubeCL command replay through the shared
+runtime. It does not use the separate ash implementation.
