@@ -251,3 +251,21 @@ The Rust equivalent is DW_VK_LINEARIZE=1 and Plan::solve_linearized.
 No target reconstruction or extra forward solve is needed. The original
 harmonic log-K calibration route still performs its fused parameter
 gradient and can retain only one rolling reverse vector.
+
+### Prescribed-stage chains
+
+Reach::fixed_stage encodes a prescribed depth and potential volumetric
+evaporation in the Manning and tolerance fields with zero iterations.
+The shader caps exchange by the supply remaining after evaporation.
+Depleted fixed reaches dry, cancel evaporation and lose their full
+supply. Positive iteration counts retain the original hydraulic law.
+
+The direct client selects prescribed_stage only for the audited
+DarcyWarp profile. All stages must be fixed. The parameter binds the
+same 2e-6 relative criterion to global and local checks with 1e-6 m
+head tolerance. A permanently connected graph without prescribed heads
+can share GHB conductance per cell. The loader proves connectivity
+through vertical and confined faces and binds that lower bound per step.
+A changing layout or restraint invalidates recorded addresses and values.
+The application independently checks each actual wet component, fluxes
+and storage at its accepted heads.

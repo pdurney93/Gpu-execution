@@ -162,7 +162,20 @@ dvec3 evaluate(int j,double upstream,double perturbation) {
     int cell=indices[int(d[j])];
     Reach r=Reach(d[j+2],d[j+3],d[j+4],d[j+5],d[j+8],int(d[j+9]));
     double lateral=max(d[j+7],-upstream);
-    dvec3 a=solveReach(r,d[p.head+cell]+perturbation,upstream+lateral,upstream+0.5LF*lateral);
+    double h=d[p.head+cell]+perturbation;
+    double supply=upstream+lateral;
+    dvec3 a;
+    if(r.limit==0) {
+        // Prescribed depth. On depletion MF6 dries the bed, cancels
+        // evaporation and transfers exactly the available surface water.
+        double depth=r.manning;
+        double available=supply-min(supply,r.tol);
+        double gain=exchange(r,h,depth);
+        a=gain < -available ? dvec3(0.0LF,0.0LF,-supply)
+                            : dvec3(depth,available+gain,gain);
+    } else {
+        a=solveReach(r,h,supply,upstream+0.5LF*lateral);
+    }
     if(a.x<0.0LF || a.y<0.0LF || !finite64(a.x+a.y+a.z)) atomicOr(control[0],512u);
     return a;
 }

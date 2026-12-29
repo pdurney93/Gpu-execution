@@ -31,8 +31,9 @@ class Session:
     """Single-client context manager. Files use the documented DWVK format."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False):
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
         env = os.environ.copy()
+        env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
         env['DW_VK_LINEARIZE'] = str(int(linearize))
         env['DW_VK_LINES'] = str(int(lines))
         env['DW_VK_GRADIENT_ONLY'] = str(int(gradient_only))

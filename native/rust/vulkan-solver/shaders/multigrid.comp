@@ -125,6 +125,9 @@ void main() {
         s[30]=double(p.bc);     // GHB head
         s[31]=double(p.ac);     // CSR offsets and DRN/RIV entries
         s[20]=double(p.col);
+#if STREAMS
+        s[24]=packDouble2x32(uvec2(p.x,p.wc));
+#endif
 #if DIRECTED
         s[22]=d[start-3]; // initial correction shift
         s[23]=d[start-2]; // median saturated principal

@@ -37,6 +37,7 @@ pub struct Step {
     pub offsets: i32,
     pub prescribed: i32,
     pub transient: bool,
+    pub shared_ghb_bits: u64,
 }
 
 impl Step {
@@ -55,6 +56,8 @@ impl Step {
     // Stage borrows otherwise unused parent/child slots for field addresses.
     // Other commands retain the original level parameters.
     pub fn bind(&self, p: &mut Params, endpoint: i32) {
+        p[8] = self.shared_ghb_bits as i32;
+        p[15] = (self.shared_ghb_bits >> 32) as i32;
         p[9] = self.gross;
         p[10] = self.storage;
         p[11] = self.ghb;
@@ -380,6 +383,7 @@ impl Schedule {
             forcing.truncate(cursor);
             let [source, gross, storage, ghb, ghb_head, offsets, tail] = addresses;
             records.push(Step {
+                shared_ghb_bits: 0,
                 source,
                 gross,
                 storage,

@@ -587,7 +587,7 @@ impl Model {
         } else {
             None
         };
-        let schedule = if scheduled {
+        let mut schedule = if scheduled {
             let layout = if let Some(old) = bound_model {
                 if n != old.rows || cells != old.cells {
                     return Err("input layout changed, build a new plan".into());
@@ -632,7 +632,7 @@ impl Model {
             }
         }
         if routed {
-            crate::streams::bind(schedule.as_ref().unwrap(), &levels[0], &mut indices, &input)?;
+            crate::streams::bind(schedule.as_mut().unwrap(), &levels[0], &mut indices, &input)?;
         }
         if directed {
             let s = schedule.as_ref().unwrap();

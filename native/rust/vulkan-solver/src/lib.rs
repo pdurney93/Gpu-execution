@@ -304,6 +304,10 @@ impl Graph {
                 }
             }
             p[26] = i32::from(refresh);
+            // Physical and metric reductions share the profile. Neither
+            // dispatch reads the hierarchy parent offset.
+            p[9] =
+                i32::from(reaches > 0 && env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1"));
             cmd.launch("physical", p, p[0]);
             if refresh {
                 // Current-coefficient lines depend on the actual DRN/RIV

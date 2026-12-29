@@ -20,6 +20,18 @@ pub struct Reach {
 }
 
 impl Reach {
+    /// Prescribed stages require no Manning solve. The two unused hydraulic
+    /// fields store nonnegative depth and potential volumetric evaporation.
+    pub fn fixed_stage(mut self, stage: f64, potential: f64) -> Result<Self> {
+        if !stage.is_finite() || !potential.is_finite() || potential < 0. {
+            return Err("invalid fixed stage or evaporation".into());
+        }
+        self.max_iterations = 0;
+        self.manning_factor = (stage - self.top).max(0.);
+        self.tolerance = potential;
+        Ok(self)
+    }
+
     pub(crate) fn record(&self, rows: usize) -> Result<[f64; 10]> {
         if self.row >= rows {
             return Err("invalid reach row".into());

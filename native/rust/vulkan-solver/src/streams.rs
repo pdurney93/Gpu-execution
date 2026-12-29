@@ -18,11 +18,11 @@ pub fn validate(records: &[f64], rows: usize) -> Result<()> {
             || !(root == 1. || (k > 0 && root == 0.))
             || thickness <= 0.
             || bed < 0.
-            || manning <= 0.
+            || (limit > 0. && (manning <= 0. || tol <= 0.))
+            || (limit == 0. && (manning < 0. || tol < 0.))
             || inflow < 0.
-            || tol <= 0.
             || limit.fract() != 0.
-            || !(1. ..=10000.).contains(&limit)
+            || !(0. ..=10000.).contains(&limit)
         {
             return Err("invalid routed reach or duplicate groundwater cell".into());
         }
@@ -30,11 +30,17 @@ pub fn validate(records: &[f64], rows: usize) -> Result<()> {
     Ok(())
 }
 
-pub fn bind(schedule: &Schedule, p: &Params, indices: &mut Vec<i32>, input: &[f64]) -> Result<()> {
+pub fn bind(
+    schedule: &mut Schedule,
+    p: &Params,
+    indices: &mut Vec<i32>,
+    input: &[f64],
+) -> Result<()> {
     let n = p[0] as usize;
     let slots = indices.len();
     i32::try_from(slots + n)?;
     indices.resize(slots + n, -1);
+    let fixed_profile = std::env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1");
     let mut anchored = vec![true; n];
     for (step, record) in schedule.steps.iter().enumerate() {
         let ghb = record.ghb as usize - schedule.upload;
@@ -43,6 +49,9 @@ pub fn bind(schedule: &Schedule, p: &Params, indices: &mut Vec<i32>, input: &[f6
         }
         let streams = record.prescribed as usize + schedule.fixed - schedule.upload;
         for k in 0..schedule.reaches {
+            if fixed_profile && schedule.forcing[streams + WIDTH * k + 9] != 0. {
+                return Err("prescribed-stage profile requires fixed stages throughout".into());
+            }
             let r = schedule.forcing[streams + WIDTH * k] as usize;
             if step != 0 && indices[slots + r] != k as i32 {
                 return Err("stream mapping changed".into());
@@ -81,30 +90,44 @@ pub fn bind(schedule: &Schedule, p: &Params, indices: &mut Vec<i32>, input: &[f6
         }
         j
     }
-    for (i, ground) in grounded.iter_mut().enumerate() {
-        let mut fixed = anchored[indices[n + i] as usize];
-        for k in 0..6 {
-            if fixed {
-                break;
-            }
-            fixed = neighbour(i, k, p, indices, input, height) < -1;
+    let mut components = 0;
+    for root in 0..n {
+        if grounded[root] {
+            continue;
         }
-        if fixed {
-            *ground = true;
-            stack.push(i);
+        components += 1;
+        let mut restrained = false;
+        grounded[root] = true;
+        stack.push(root);
+        while let Some(i) = stack.pop() {
+            restrained |= anchored[indices[n + i] as usize];
+            for k in 0..6 {
+                let j = neighbour(i, k, p, indices, input, height);
+                if j < -1 {
+                    restrained = true;
+                } else if j >= 0 && !grounded[j as usize] {
+                    grounded[j as usize] = true;
+                    stack.push(j as usize);
+                }
+            }
+        }
+        if !restrained {
+            return Err("cannot prove permanent grounding for streamed component".into());
         }
     }
-    while let Some(i) = stack.pop() {
-        for k in 0..6 {
-            let j = neighbour(i, k, p, indices, input, height);
-            if j >= 0 && !grounded[j as usize] {
-                grounded[j as usize] = true;
-                stack.push(j as usize);
+    // A connected permanent graph remains connected if any wet horizontal
+    // faces close. With no prescribed heads, the GHB share alone is a
+    // lower bound on the mean restraint from GHB, storage and packages.
+    // The application independently checks the full instantaneous mean.
+    if fixed_profile && components == 1 && schedule.fixed == 0 {
+        for step in &mut schedule.steps {
+            let start = step.ghb as usize - schedule.upload;
+            let mean = schedule.forcing[start..start + n].iter().sum::<f64>() / n as f64;
+            if !mean.is_finite() {
+                return Err("nonfinite GHB restraint".into());
             }
+            step.shared_ghb_bits = mean.to_bits();
         }
-    }
-    if grounded.contains(&false) {
-        return Err("cannot prove permanent grounding for streamed component".into());
     }
     Ok(())
 }
