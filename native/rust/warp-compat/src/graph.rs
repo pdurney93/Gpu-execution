@@ -30,6 +30,9 @@ struct Counters {
     pointwise_recorded_savings: u64,
     pointwise_replay_savings: u64,
     sequence_captures: u64,
+    transaction_batches: u64,
+    transaction_launches: u64,
+    transaction_retries: u64,
 }
 thread_local! {
     static COUNTERS: RefCell<Counters> = RefCell::default();
@@ -51,6 +54,9 @@ fn graph_stats() -> HashMap<&'static str, u64> {
         ("pointwise_recorded_savings", c.pointwise_recorded_savings),
         ("pointwise_replay_savings", c.pointwise_replay_savings),
         ("sequence_captures", c.sequence_captures),
+        ("transaction_batches", c.transaction_batches),
+        ("transaction_launches", c.transaction_launches),
+        ("transaction_retries", c.transaction_retries),
     ]))
 }
 
@@ -189,7 +195,45 @@ fn replay(py: Python<'_>, plan: &[Op]) -> PyResult<()> {
     // Only a run of empty, untaken branches can reuse a predicate snapshot.
     // Even a fill through an alias or a child graph ends that run.
     let mut inactive: Option<&Py<Array>> = None;
-    for op in plan {
+    #[cfg(feature = "vulkan")]
+    let transactions = !trace::active()
+        && std::env::var("GPU_EXECUTION_TRANSACTIONS").as_deref() == Ok("on");
+    #[cfg(feature = "vulkan")]
+    let mut retry_until = 0;
+    let mut cursor = 0;
+    while cursor < plan.len() {
+        #[cfg(feature = "vulkan")]
+        if transactions && cursor >= retry_until {
+            let mut commands = Vec::new();
+            for next in plan[cursor..].iter().take(16) {
+                let Op::Generated(cmd) = next else { break };
+                if !cmd.accepts_trial() { break; }
+                commands.push(cmd.as_ref());
+            }
+            if commands.len() >= 2 {
+                commands.truncate(generated::transactions::prefix(py, &commands)?);
+            }
+            if commands.len() >= 2 {
+                let profile = profile::TrialProfile::start();
+                let result = generated::transactions::run(py, &commands);
+                profile.finish(matches!(result, Ok(true)));
+                if result? {
+                    COUNTERS.with_borrow_mut(|c| {
+                        c.transaction_batches += 1;
+                        c.transaction_launches += commands.len() as u64;
+                    });
+                    cursor += commands.len();
+                    inactive = None;
+                    continue;
+                }
+                // A failed trial published nothing. Replay the whole prefix
+                // individually to preserve the original failure boundary.
+                retry_until = cursor + commands.len();
+                COUNTERS.with_borrow_mut(|c| c.transaction_retries += 1);
+            }
+        }
+        let op = &plan[cursor];
+        cursor += 1;
         if let (Some(previous), Op::Conditional(test, _, no)) = (inactive.take(), op) {
             if no.is_empty() && previous.is(test) {
                 inactive = Some(test);

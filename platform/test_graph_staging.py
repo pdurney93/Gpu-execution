@@ -34,6 +34,11 @@ def update_flag(a: wp.array(dtype=wp.float64), flag: wp.array(dtype=wp.int32)):
 
 
 @wp.kernel
+def update_pair(a: wp.array(dtype=wp.float64), words: wp.array(dtype=wp.vec2i)):
+    words[0] = wp.vec2i(int(a[0] < wp.float64(60.)), 73)
+
+
+@wp.kernel
 def relax(values: wp.array(dtype=wp.float64), neighbors: wp.array(dtype=wp.int32),
           ids: wp.array(dtype=wp.int32)):
     i = ids[wp.tid()]
@@ -447,6 +452,73 @@ class Staging(unittest.TestCase):
             wp.launch(invalid_shift, 513, inputs=[a, status], device=self.device)
         np.testing.assert_array_equal(a.numpy(), inputs)
         np.testing.assert_array_equal(status.numpy(), [3., 3., 3., 3.])
+
+    @patch.dict(os.environ, GPU_EXECUTION_TRANSACTIONS="on",
+                GPU_EXECUTION_STRUCTURED_SHADER="large")
+    def test_checked_graph_batch_retries_at_the_original_failure(self):
+        device = self.device
+        n = 513
+        src = wp.array(np.ones(n), dtype=wp.float64, device=device)
+        out = wp.zeros_like(src)
+        result = wp.zeros_like(src)
+        status = wp.zeros(4, dtype=wp.float64, device=device)
+        with wp.ScopedCapture(device=device) as graph:
+            wp.launch(add_lane, n, inputs=[src, out], device=device)
+            wp.launch(invalid_shift, n, inputs=[out, status], device=device)
+            wp.launch(double_values, n, inputs=[out, result], device=device)
+
+        before = wp.device_stats(device)["d2h_count"]
+        counts = wp.graph_stats()
+        wp.capture_launch(graph.graph)
+        self.assertEqual(wp.graph_stats()["transaction_batches"] - counts["transaction_batches"], 1)
+        self.assertEqual(wp.graph_stats()["transaction_launches"] - counts["transaction_launches"], 3)
+        self.assertEqual(wp.device_stats(device)["d2h_count"] - before, 1)
+        np.testing.assert_array_equal(out.numpy(), np.full(n, 8.))
+        np.testing.assert_array_equal(result.numpy(), np.full(n, 16.))
+        # The last worker fails after earlier workers have updated scratch.
+        changed = np.ones(n)
+        changed[-1] = -11.
+        src.assign(changed)
+        with self.assertRaises(ValueError):
+            wp.capture_launch(graph.graph)
+        self.assertEqual(wp.graph_stats()["transaction_retries"] - counts["transaction_retries"], 1)
+        np.testing.assert_array_equal(out.numpy(), 8. + changed)
+        np.testing.assert_array_equal(result.numpy(), np.full(n, 16.))
+        np.testing.assert_array_equal(status.numpy(), np.zeros(4))
+        src.fill_(4.)
+        wp.capture_launch(graph.graph)
+        np.testing.assert_array_equal(result.numpy(), (19. + changed)*2.)
+
+    @patch.dict(os.environ, GPU_EXECUTION_TRANSACTIONS="on",
+                GPU_EXECUTION_STRUCTURED_SHADER="large")
+    def test_transaction_splits_at_reinterpretation(self):
+        device = self.device
+        n = 9
+        src = wp.array(np.ones(n), dtype=wp.float64, device=device)
+        a = wp.zeros_like(src)
+        b = wp.zeros_like(src)
+        words = b.view(dtype=wp.vec2i)
+        with wp.ScopedCapture(device=device) as graph:
+            wp.launch(add_lane, n, inputs=[src, a], device=device)
+            wp.launch(double_values, n, inputs=[a, b], device=device)
+            wp.launch(update_pair, 1, inputs=[src, words], device=device)
+        before = wp.graph_stats()
+        wp.start_execution_profile()
+        try:
+            wp.capture_launch(graph.graph)
+        finally:
+            profile = wp.stop_execution_profile()
+        self.assertEqual(wp.graph_stats()["transaction_launches"] - before["transaction_launches"], 2)
+        self.assertEqual(sum(row.get("transaction_layout_change", 0)
+                             for row in profile.values()), 1)
+        expected = np.full(n, 2.).view(np.int32).reshape(n, 2)
+        expected[0] = [1, 73]
+        np.testing.assert_array_equal(words.numpy(), expected)
+        src.fill_(70.)
+        wp.capture_launch(graph.graph)
+        expected = np.full(n, 142.).view(np.int32).reshape(n, 2)
+        expected[0] = [0, 73]
+        np.testing.assert_array_equal(words.numpy(), expected)
 
     def test_nested(self):
         flag = wp.zeros(1, dtype=wp.int32, device=self.device)

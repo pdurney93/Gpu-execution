@@ -4,6 +4,11 @@
 use crate::{Buffer, Device, Result};
 use execution_ir::{Access, HEADER};
 mod cpu;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+mod deferred;
+#[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+#[doc(hidden)]
+pub use deferred::CompletionSet;
 #[doc(hidden)]
 pub mod expansion;
 mod grid;
@@ -355,7 +360,7 @@ fn dispatch_bounded(
                     aliases,
                     &[],
                     limit,
-                    Schedule::Structured(proof),
+                    Schedule::Structured(proof, None),
                 )?;
                 if status == 0 {
                     return Ok(());
@@ -385,7 +390,7 @@ enum Schedule {
     Original,
     Queue(usize, grid::Settings),
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    Structured(Option<shader::Key>),
+    Structured(Option<shader::Key>, Option<deferred::Reports>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -611,7 +616,7 @@ fn attempt(
     // length for ownership tags and the grouped reduction workspace.
     let mut tag_len = staged_len;
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    if matches!(schedule, Schedule::Structured(_)) {
+    if matches!(schedule, Schedule::Structured(..)) {
         let shader = program
             .structured(plan)
             .ok_or("missing structured shader")?;
@@ -620,7 +625,14 @@ fn attempt(
             if h[3] != 1 {
                 continue;
             }
-            if aliases.is_empty() && h[7] == 0 && h[1] as usize == n && shader.overwrites(slot) {
+            // A trial may continue past a failed guard before the batch is
+            // checked. Initialize its entire private state even on failure.
+            if matches!(schedule, Schedule::Structured(_, None))
+                && aliases.is_empty()
+                && h[7] == 0
+                && h[1] as usize == n
+                && shader.overwrites(slot)
+            {
                 h[3] = FULL_OUTPUT;
             } else {
                 tag_len = tag_len.max(h[2] as usize + h[1] as usize);
@@ -636,7 +648,7 @@ fn attempt(
     // Six storage buffers, scalar arguments and binding metadata. A
     // smaller device keeps the ordinary packed snapshot for the tail.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    let direct_limit = if matches!(schedule, Schedule::Structured(_)) {
+    let direct_limit = if matches!(schedule, Schedule::Structured(..)) {
         device
             .accelerator()
             .map_or(0, |gpu| gpu.storage_bindings.saturating_sub(8))
@@ -736,7 +748,7 @@ fn attempt(
     // Initialize structured completion counters and tags in one dispatch,
     // before any atomic bindings are copied into the tag bank.
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    let (mut tags, mut report) = if matches!(schedule, Schedule::Structured(_)) {
+    let (mut tags, mut report) = if matches!(schedule, Schedule::Structured(..)) {
         let (tags, report) = program
             .structured(plan)
             .ok_or("missing structured shader")?
@@ -764,7 +776,7 @@ fn attempt(
         device.target(),
         crate::Target::Vulkan | crate::Target::VulkanIndex(_) | crate::Target::Arc
     ) && windows.is_empty()
-        && matches!(schedule, Schedule::Structured(_))
+        && matches!(schedule, Schedule::Structured(..))
         && std::env::var("GPU_EXECUTION_GROUP_TRANSFERS").as_deref() == Ok("on");
     #[cfg(feature = "vulkan")]
     let snapshots = if grouped {
@@ -864,7 +876,7 @@ fn attempt(
     expansion::phase(device, "numerical");
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
     let direct = match (queue, &plan.shader) {
-        (None, _) if matches!(schedule, Schedule::Structured(_)) => {
+        (None, _) if matches!(schedule, Schedule::Structured(..)) => {
             let _validation = crate::memory::time_host(&device.0.metrics.checked_shader_ns);
             let shader = program
                 .structured(plan)
@@ -889,6 +901,10 @@ fn attempt(
                     &sources,
                     &indices,
                     active,
+                    match &schedule {
+                        Schedule::Structured(_, reports) => reports.as_ref(),
+                        _ => None,
+                    },
                 )?,
             )
         }
@@ -949,7 +965,7 @@ fn attempt(
         return Ok(status);
     }
     #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
-    if let Schedule::Structured(Some(key)) = schedule {
+    if let Schedule::Structured(Some(key), None) = schedule {
         expansion::phase(device, "certification");
         let shader = program
             .structured(plan)

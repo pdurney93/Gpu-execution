@@ -6,6 +6,14 @@ use gpu_execution::checked::Binding;
 use std::sync::Arc;
 use warp_import::derivative;
 
+#[cfg(feature = "vulkan")]
+#[path = "transactions.rs"]
+pub(crate) mod transactions;
+#[cfg(feature = "vulkan")]
+use transactions::Transaction;
+#[cfg(not(feature = "vulkan"))]
+type Transaction = ();
+
 #[cfg(feature = "portable")]
 #[derive(Default)]
 struct Translation {
@@ -521,7 +529,7 @@ impl Command {
         graph::outside("generated kernel")?;
         let device = open(&self.target)?;
         let sample = trace::begin_target(&self.target, &self.dims);
-        self.run(py, &device)?;
+        self.run(py, &device, None)?;
         let elapsed = if let Some(start) = sample {
             device.synchronize().map_err(value_error)?;
             Some(start.elapsed())
@@ -735,7 +743,7 @@ impl Command {
         Ok(n)
     }
 
-    fn run(&self, py: Python<'_>, device: &Device) -> PyResult<()> {
+    fn run(&self, py: Python<'_>, device: &Device, trial: Option<&mut Transaction>) -> PyResult<()> {
         let mut profile = profile::begin(device);
         let flat = self
             .flat
@@ -745,6 +753,14 @@ impl Command {
         if self.reverse {
             return self.plan.execute(device, &self.dims, &flat);
         }
+        #[cfg(feature = "vulkan")]
+        let flat = if let Some(batch) = trial.as_ref() {
+            let mut prepared = flat;
+            batch.bind(py, &mut prepared)?;
+            prepared
+        } else {
+            flat
+        };
         let n = self.workers(&flat)?;
         let plan = &self.plan.plan;
         let launch = &plan.launch;
@@ -816,7 +832,7 @@ impl Command {
         if !windows.is_empty() && !aliases.is_empty() {
             return Err(value_error("mixed exact and partial output aliases"));
         }
-        self.execute(device, n, &flat, &arrays, &aliases, &windows, &owner, profile.as_mut())?;
+        self.execute(device, n, &flat, &arrays, &aliases, &windows, &owner, profile.as_mut(), trial)?;
         for (arg, a) in plan.arguments.iter().zip(&arrays) {
             if arg.writable {
                 if let Some(a) = a {
@@ -841,6 +857,7 @@ impl Command {
         windows: &[(usize, usize, usize)],
         owner: &[usize],
         profile: Option<&mut profile::Sample>,
+        _trial: Option<&mut Transaction>,
     ) -> PyResult<()> {
         let plan = &self.plan.plan;
         let launch = &plan.launch;
@@ -959,6 +976,15 @@ impl Command {
         }
         if let Some(sample) = profile {
             sample.bound();
+        }
+        #[cfg(feature = "vulkan")]
+        if let Some(batch) = _trial {
+            if !windows.is_empty()
+                || !batch.reports.submit(&plan.program, n, &mut bindings, aliases).map_err(value_error)?
+            {
+                batch.declined = true;
+            }
+            return Ok(());
         }
         plan.program
             .execute_with_views(device, n, &mut bindings, aliases, windows)

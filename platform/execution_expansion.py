@@ -34,9 +34,10 @@ def summarise(sample):
                     "staging_dispatches", "publication_dispatches", "validation_init_dispatches",
                     "numerical_dispatches", "interpreter_dispatches", "interpreter_host_ns",
                     "reduction_dispatches", "completion_host_ns", "completion_readbacks",
-                    "sequence_dispatches", "sequence_fused", "binding_dispatches"):
+                    "sequence_dispatches", "sequence_fused", "binding_dispatches", "deferred_report"):
             totals[key] += counts[key]
-        rows.append(dict(kernel=name, per_launch=counts["dispatches"] / counts["calls"], **fields))
+        rows.append(dict(kernel=name, per_launch=counts["dispatches"] / counts["calls"],
+                         **{"dispatches": 0, **fields}))
     accounted = ("dispatches", "synchronizations", "d2h_count", "d2d_count")
     outside = {key: counters[key] - totals[key] for key in accounted if key in counters}
     if any(value < 0 for value in outside.values()):
@@ -78,7 +79,7 @@ def main():
         print(key, dict(result[key]))
     print("calls dispatches ratio  D2H   host_ms  kernel and barriers to compilation or replay")
     for row in result["kernels"]:
-        reasons = [k for k, value in row.items() if value and k.startswith(("compiler_", "replay_", "contract_"))]
+        reasons = [k for k, value in row.items() if value and k.startswith(("compiler_", "replay_", "contract_", "transaction_"))]
         print(f"{row['calls']:5} {row['dispatches']:10} {row['per_launch']:5.1f} "
               f"{row.get('d2h_count', 0):4} {row.get('host_ns', 0)/1.e6:9.3f} "
               f"{row['kernel']} {' '.join(reasons)}")

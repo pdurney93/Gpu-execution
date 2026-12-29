@@ -6,6 +6,8 @@ use execution_ir::{Access, Layout, HEADER};
 
 #[doc(hidden)]
 pub trait Array: sealed::Supported {
+    #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+    fn scratch_writer(&self) -> bool;
     #[cfg(feature = "vulkan")]
     fn elements(&self) -> usize;
     fn describe(&self, device: &Device, rank: u32, width: u32, n: usize) -> Result<[u32; HEADER]>;
@@ -84,6 +86,8 @@ macro_rules! array {
     ($ty:ty,$kind:literal $(,$direct:item)*) => {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            fn scratch_writer(&self) -> bool { self.recycle }
             $($direct)*
             #[cfg(feature = "vulkan")]
             fn elements(&self) -> usize {
@@ -214,6 +218,8 @@ macro_rules! word_array {
     ($ty:ty, $kind:expr $(, $extra:item)*) => {
         impl sealed::Supported for Buffer<$ty> {}
         impl Array for Buffer<$ty> {
+            #[cfg(any(feature = "vulkan", feature = "cuda", feature = "rocm"))]
+            fn scratch_writer(&self) -> bool { self.recycle }
             $($extra)*
             #[cfg(feature = "vulkan")]
             fn elements(&self) -> usize {
@@ -252,9 +258,13 @@ macro_rules! word_array {
         }
     };
 }
-word_array!(i64, SIGNED,
+word_array!(
+    i64,
+    SIGNED,
     #[cfg(feature = "vulkan")]
-    fn signed_counter(&self) -> Option<&Buffer<i64>> {Some(self)}
+    fn signed_counter(&self) -> Option<&Buffer<i64>> {
+        Some(self)
+    }
 );
 word_array!(u64, UNSIGNED);
 

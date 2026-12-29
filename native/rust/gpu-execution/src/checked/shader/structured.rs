@@ -558,6 +558,7 @@ impl Structured {
         sources: &[(usize, &Buffer<f64>)],
         indices: &[(usize, &Buffer<i32>)],
         active: usize,
+        reports: Option<&crate::checked::deferred::Reports>,
     ) -> Result<i32> {
         let gpu = device.accelerator().ok_or("expected an accelerator")?;
         let bind = device.resident(table)?;
@@ -639,6 +640,12 @@ impl Structured {
                     continue;
                 }
                 crate::checked::expansion::phase(device, "completion");
+                if !sorted && remaining == 0 {
+                    if let Some(batch) = reports {
+                        batch.save(report, pending, true)?;
+                        return Ok(0);
+                    }
+                }
                 let result = report.read()?;
                 if result[2..].iter().sum::<i32>() != pending as i32 {
                     return Err("incomplete packet dispatch".into());
@@ -754,6 +761,12 @@ impl Structured {
         }
         device.submitted();
         crate::checked::expansion::phase(device, "completion");
+        if self.scatter.is_none() {
+            if let Some(batch) = reports {
+                batch.save(report, n, false)?;
+                return Ok(0);
+            }
+        }
         let status = report.read()?;
         if status[1..]
             .iter()

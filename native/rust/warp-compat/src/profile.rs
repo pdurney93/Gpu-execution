@@ -56,6 +56,55 @@ pub(crate) fn sequence(name: &str, n: usize, count: u64, issued: usize, gated: b
     });
 }
 
+#[cfg(feature = "vulkan")]
+pub(crate) fn boundary(name: &str, reason: &'static str) {
+    PROFILE.with_borrow_mut(|recording| {
+        if let Some(records) = recording {
+            let row = records.entry(format!("@boundary/{name}")).or_default();
+            for key in ["calls", reason] {
+                *row.entry(key.into()).or_default() += 1;
+            }
+        }
+    });
+}
+
+/// Count abandoned attempts separately. They consume resources but do not
+/// represent additional logical launches or an interpreter fallback.
+#[cfg(feature = "vulkan")]
+pub(crate) struct TrialProfile(Option<Samples>);
+
+#[cfg(feature = "vulkan")]
+impl TrialProfile {
+    pub(crate) fn start() -> Self {
+        Self(PROFILE.with_borrow_mut(|profile| profile.as_mut().map(std::mem::take)))
+    }
+
+    pub(crate) fn finish(self, accepted: bool) {
+        let Some(mut saved) = self.0 else { return };
+        PROFILE.with_borrow_mut(|profile| {
+            let Some(rows) = profile else { return };
+            for (name, fields) in rows.drain() {
+                let label = if accepted {
+                    name
+                } else {
+                    format!("@discarded/{name}")
+                };
+                let row = saved.entry(label).or_default();
+                for (key, value) in fields {
+                    let peak = key.starts_with("max_");
+                    let counter = row.entry(key).or_default();
+                    if peak {
+                        *counter = (*counter).max(value);
+                    } else {
+                        *counter += value;
+                    }
+                }
+            }
+            *rows = saved;
+        });
+    }
+}
+
 pub(super) struct Sample {
     start: Instant,
     before: DeviceStats,
