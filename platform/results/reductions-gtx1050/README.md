@@ -123,3 +123,24 @@ bits can vary on CUDA. Physical shader tests on 26a74e6 passed 30 cases.
 Graph staging passed 13 with one alternating-sweep option skipped.
 Portable graph checks passed, as did the FloodWarp channel and gravity
 fixtures (159 and 2468 launches) and RichardsWarp rollback (561).
+
+## Independent metric windows
+
+At b854af8 the opt-in `GPU_EXECUTION_REDUCER=windows` batches up to four
+independent logical windows in the checked single-metric path. Scratch is
+still bounded. Each window uses the original 32-way fold including its
+own tail. Publication folds the window results in order. Grouped scatter,
+mixed reductions and unsuitable layouts retain their separate paths.
+A forced 258-lane window test checks cancellation and transactional
+rollback on a final invalid access.
+
+On the same 8721f55 solver the [device profile](windows-profile.json)
+counted 9,529 dispatches, 286 downloads and 294 synchronisations. The
+16 physical launches used 832 dispatches. All 838 projection launches
+still replayed one dispatch each without a host readback. The [audited
+run](windows.json) gave a 2.005 s median over three warm solves, 3.499 s
+wall and 1,039 MB peak. The numerical range was 2.002–2.049 s and all head
+hashes matched. A CPU regional comparison was active and independent
+acceptance alone took 1.452 s at the median. This establishes a dispatch
+reduction. The small timing change is inconclusive, so the batched path
+remains optional.
