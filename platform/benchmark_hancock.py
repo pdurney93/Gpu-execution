@@ -13,6 +13,7 @@ from time import perf_counter
 
 import numpy as np
 
+from profile_vulkan import SolveRanges
 from benchmark_device import NativeGraphs, adapter_key, alternate_workers, changes, emit
 
 
@@ -43,7 +44,8 @@ def alternate(args):
                         raise ValueError("expected an unpacked native wheel for the baseline")
                     env["PYTHONPATH"] = str(root)
                     env["GPU_EXECUTION_GROUP_TRANSFERS"] = args.baseline_transfers
-                    env["GPU_EXECUTION_COMPILER"] = "reference"
+                    env["GPU_EXECUTION_COMPILER"] = args.baseline_compiler
+                    env["GPU_EXECUTION_REDUCER"] = "reference"
                 if args.compare_pointwise:
                     env["GPU_EXECUTION_POINTWISE"] = "on" if name == "pointwise" else "off"
                 env["CUDA_VISIBLE_DEVICES"] = "-1"
@@ -52,6 +54,8 @@ def alternate(args):
                     cmd.append("--vulkan-graph")
                 if args.profile:
                     cmd.append("--profile")
+                if args.nvtx:
+                    cmd.append("--nvtx")
             commands[name] = ([str(python), "-Bu", *cmd], env)
         alternate_workers(args, path, commands, "loop_seconds", ["steps", "rejected_cfl_trials"])
 
@@ -64,6 +68,8 @@ def main():
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--ordinal", type=int, default=0)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--nvtx", action="store_true", help="mark Vulkan solve ranges without per-kernel waits")
+    parser.add_argument("--baseline-compiler", choices=("reference", "flow"), default="reference")
     parser.add_argument("--baseline-transfers", choices=("on", "off"), default="off")
     parser.add_argument("--vulkan-baseline", type=Path, help="alternate an additional Vulkan wheel with native CUDA")
     parser.add_argument("--compare-pointwise", action="store_true",
@@ -141,6 +147,7 @@ def benchmark(args, root, package, saved):
         raise ValueError("expected dry banks and a wet channel")
     wp.synchronize_device(device)
     setup_s = perf_counter() - start
+    ranges = SolveRanges(args.nvtx and not args.reference)
     samples = []
     baseline = None
     if args.paired:
@@ -167,10 +174,14 @@ def benchmark(args, root, package, saved):
             before.update(wp.graph_stats())
             if args.profile:
                 wp.start_execution_profile()
-        tick = perf_counter()
-        result = model.run_device_loop(duration=args.duration)
-        wp.synchronize_device(device)
-        wall = perf_counter() - tick
+        ranges.start()
+        try:
+            tick = perf_counter()
+            result = model.run_device_loop(duration=args.duration)
+            wp.synchronize_device(device)
+            wall = perf_counter() - tick
+        finally:
+            ranges.stop()
         profile = None
         if args.reference:
             counts = changes(before, cuda_graphs.counters())
@@ -241,7 +252,7 @@ def benchmark(args, root, package, saved):
     report = dict(device=device, binaries=build, solver_sha256=sha256((package / "full_swe_solver.py").read_bytes()).hexdigest(),
                   case=case, samples=samples, init_s=init_s, setup_s=setup_s,
                   settings={key: value for key, value in os.environ.items()
-                            if key in ("GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_COMPILER",
+                            if key in ("GPU_EXECUTION_GROUP_TRANSFERS", "GPU_EXECUTION_COMPILER", "GPU_EXECUTION_REDUCER",
                                        "GPU_EXECUTION_SEQUENCES", "GPU_EXECUTION_TYPED_READS",
                                        "GPU_EXECUTION_SWEEPS", "GPU_EXECUTION_INDIRECT",
                                        "GPU_EXECUTION_INDIRECT_BATCH")} if not args.reference else None,

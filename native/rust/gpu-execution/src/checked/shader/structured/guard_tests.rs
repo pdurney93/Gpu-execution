@@ -146,3 +146,56 @@ fn word_updates_keep_every_bit_and_reject_bad_conversions() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "requires an explicit accelerator"]
+fn sparse_mixed_packet_preserves_32_way_tree_and_prior() -> Result<()> {
+    let device = Device::open(std::env::var("DW_TEST_DEVICE").unwrap().parse()?)?;
+    let code = [
+        [TID, 0, 0, 0],
+        [LOAD, 1, 0, 0],
+        [LOAD, 2, 1, 0],
+        [BRANCH_ZERO, 10, 2, 0],
+        [LITERAL, 3, 0, 0],
+        [F_ATOMIC_MIN, 1, 2, 3],
+        [LITERAL, 3, 1, 0],
+        [F_ATOMIC_ADD, 1, 2, 3],
+        [F_ATOMIC_ADD, 1, 2, 3],
+        [MOV, 1, 3, 0],
+        [END, 0, 0, 0],
+    ];
+    let mut inputs = Vec::new();
+    let mut mask = Vec::new();
+    for i in 0..32801 {
+        inputs.push([1e17, 1.125, -1e17, -3.][i % 4]);
+        mask.push(if i % 5 == 0 { 0. } else { 1. });
+    }
+    for n in [33, 257, 641, 642, 1025, 32801] {
+        let source = device.upload(&inputs[..n])?;
+        let enabled = device.upload(&mask[..n])?;
+        let mut expected = None;
+        for budget in [ShaderBudget::Disabled, ShaderBudget::Large] {
+            let mut total = device.upload(&[0.25; 32])?;
+            let program = Program::new(4, code.as_flattened(), &[2., 31.])
+                .with_structured_shader_budget(budget);
+            take_compiled_path();
+            program.execute(
+                &device,
+                n,
+                &mut [
+                    Binding::Input(&source, 1, 1),
+                    Binding::Input(&enabled, 1, 1),
+                    Binding::Update(&mut total, 1, 1),
+                ],
+            )?;
+            let values = total.read()?;
+            if let Some(reference) = &expected {
+                assert_eq!(&values, reference, "workers={n}");
+                assert_eq!(take_compiled_path(), Some(CompiledPath::DeviceStructured));
+            } else {
+                expected = Some(values);
+            }
+        }
+    }
+    Ok(())
+}
