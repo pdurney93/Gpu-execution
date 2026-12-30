@@ -2,6 +2,44 @@
 
 ## Hāwea production comparison on the GTX 1050
 
+[Installed CLI measurement](hawea-cli.json) with DarcyWarp d00c367
+and the locked release worker 9105394. Run the installed wheels outside
+both checkouts with the prepared setup identified in the receipt.
+
+```sh
+dw run hawea.dw prod-hv-cli-rebind --device vulkan --checkpoint-interval 4 --head-output-interval 1
+```
+
+All 1,807 steps and 419 reaches completed in 43 resident batches.
+The 1.7 GB head file matched the earlier Vulkan run byte for byte.
+Every existing non-timing journal field matched except worker input
+size in 41 batches. This includes budgets, stream histories, acceptance,
+5,226 Newton updates and 47,870 Krylov iterations. No sparse recovery
+or stalled linear solve occurred. The earlier matched CUDA results
+therefore remain the numerical control. No new CUDA run was needed.
+
+| Run | Model prep s | Numerical setup s | Solve s | Retrieval s | Production checks s | Independent s | Reported run s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA control | 4.122 | 6.634 | 57.223 | 0.054 | 2.504 | 0 | 104.547 |
+| Vulkan installed CLI | 1.446 | 10.236 | 48.194 | 2.559 | 2.178 | 0 | 83.364 |
+
+Both rows use the run timer inside DarcyWarp. The installed Vulkan CLI
+took **84.54 s** from process start to exit including report writing.
+The CUDA control has a Python call timer below. Numerical setup on
+Vulkan fell 21.6% from 13.063 s. The numerical solve stayed within 1%
+of the earlier Vulkan time. The separate head comparison took 2.09 s.
+Comparing the parsed journal against the previous one took 3.25 s.
+
+The Vulkan worker received 1.292 GB of 3.618 GB expanded, with 0.693 s
+of pipe writes. Staged uploads took 0.211 s for 1.070 GB and downloads
+took 0.340 s for 499.18 MB. These include copy and fence waits and
+overlap the phase timers. Inline solver reports added 4.52 MB. The
+largest plan was 74,641,040 bytes. Board use peaked at 519 MiB and
+83 °C sampled every 200 ms with the display active. GNU time reported
+654,544 KiB peak RSS for the command.
+
+### Earlier matched application calls
+
 [Full timings and agreement](hawea-journal.json) cover 1,807 accepted
 steps, 419 reaches and 32,436 active cells. Both automatic paths used
 the same prepared input, FP64, starting heads, step durations, output
@@ -63,7 +101,7 @@ retrieval 0.223 s, independent verification 0 s and wall 8.306 s with
 380 Newton and 3,689 Krylov iterations. The full-run table above predates
 this change.
 
-A separate transfer instrumentation check used only the first seven
+The initial transfer instrumentation check used only the first seven
 periods, one 43-step batch. Every saved head matched the complete run.
 The worker received 85,950,662 input bytes in 91.71 ms of pipe writes.
 The direct plan staged 28,226,660 bytes to the GPU in 6.71 ms and
@@ -673,10 +711,14 @@ The independent audit was off. Runs were sequential. Times are in ms.
 
 | Path | Model | Setup | Forward solve | Bind | JVP | VJP | Wall | Newton / Krylov | JVP / VJP iterations | Python peak KiB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Warp CUDA dense | 3.13 | 149.78 | 2635.25 | 2.08 | 1174.25 | 1307.69 | 5276.04 | 6 / 154 | 188 / 188 | 601756 |
+| Warp CUDA dense, previous default | 3.13 | 149.78 | 2635.25 | 2.08 | 1174.25 | 1307.69 | 5276.04 | 6 / 154 | 188 / 188 | 601756 |
 | Warp CUDA packed | 3.76 | 17.80 | 125.28 | 2.07 | 108.82 | 107.01 | 368.28 | 6 / 20 | 12 / 12 | 512800 |
+| Warp CUDA automatic d00c367 | 3.00 | 13.11 | 99.29 | 1.60 | 83.75 | 83.51 | 286.90 | 6 / 20 | 12 / 12 | 515696 |
 | Vulkan directed | 3.66 | 101.94 | 15.25 | 1.10 | 6.37 | 8.19 | 137.74 | 4 / 12 | 6 / 6 | 168532 |
 
+DarcyWarp d00c367 selected packed CUDA automatically for this fully
+drained, positively recharged plane. Timings vary between processes.
+Both packed runs had identical iteration counts and agreement.
 Vulkan reported 14,350,640 allocated device bytes and staged forward
 upload and download times of 1.30 and 0.16 ms within the totals. CUDA
 transfer times, worker RSS and peak board memory were not isolated.
