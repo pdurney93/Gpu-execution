@@ -145,6 +145,15 @@ limit. Only accepted trials update water, momentum, peaks and ledgers.
 Fixed-clock trials enforce the same limits. They can change hydraulic
 branches under perturbation and do not provide hydraulic derivatives.
 
+Linearized raster plans advertise `surface_direction_ranges` and
+`surface_bed_control`. A new tangent clears the device derivative
+planes and uploads just the provided fields, merging consecutive spans.
+An empty direction clears previous tangents and reverse seeds. Older
+workers retain their full direction protocol. A linearized checkpoint
+also saves the bed (eight additional bytes per cell). Replacing bed
+elevations leaves depth, momentum, domain and prescribed stage unchanged.
+Ordinary forward plans keep their original checkpoint size.
+
 ### Differentiating an accepted pressure solve
 
 `Surface.pressure_jvp(rhs=..., east=..., north=...)` and

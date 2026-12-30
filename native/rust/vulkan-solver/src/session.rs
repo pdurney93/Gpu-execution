@@ -433,7 +433,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -586,6 +586,24 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 plan.reverse_steps(slot.parse()?, &clock, first.parse()?, budget.parse()?)
             }
             ["gradient", first, count] => plan.gradient(first.parse()?, count.parse()?),
+            ["direction_ranges", spans @ ..] => {
+                if spans.len() % 2 != 0 || spans.len() > 48 {
+                    return Err("invalid number of hydraulic ranges".into());
+                }
+                let mut ranges = Vec::new();
+                let mut count = 0;
+                for pair in spans.chunks_exact(2) {
+                    let first = pair[0].parse::<usize>()?;
+                    let length = pair[1].parse::<usize>()?;
+                    if length > plan.direction_len() - count {
+                        return Err("oversized hydraulic tangent".into());
+                    }
+                    count += length;
+                    ranges.push((first, length));
+                }
+                plan.direction_ranges(&ranges, &read_values::<f64>(&mut input, count)?)
+                    .map(empty_field)
+            }
             ["direction"] => plan
                 .direction(&read_values::<f64>(&mut input, plan.direction_len())?)
                 .map(empty_field),
@@ -632,8 +650,8 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             },
             ["restore", slot] => plan.restore(slot.parse()?).map(empty_field),
             ["release", slot] => plan.release(slot.parse()?).map(empty_field),
-            [name @ ("manning" | "rain_rates" | "levels_x" | "levels_y" | "multiplier" | "soil")] =>
-            {
+            [name @ ("bed" | "manning" | "rain_rates" | "levels_x" | "levels_y" | "multiplier"
+            | "soil")] => {
                 let count = match *name {
                     "rain_rates" => rain_count,
                     "levels_x" => x_count,

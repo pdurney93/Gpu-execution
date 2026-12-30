@@ -29,6 +29,32 @@ class SurfaceTest(unittest.TestCase):
             self.assertGreater(replay["bulk_download_seconds"], 0.)
             self.assertFalse(any(plan.take_transfers().values()))
 
+    def test_bed_checkpoint_and_sparse_tangent_upload(self):
+        x, y = np.indices((7, 11))
+        z = .0005*np.sin(x+2.*y)
+        with Surface(bed_elevation=z, depth=.9+.001*np.cos(2.*x-y), dx=1., dy=1.,
+                     manning_n=.02, linearize=True, fp32_power=False) as plan:
+            before = plan.checkpoint()
+            clock = plan.run(.1, record_clock=True)["schedule"]
+            state = plan.get_conservative_state()
+            plan.restore(before)
+            plan.set_bed(bed_elevation=-z)
+            plan.replay_steps(clock)
+            self.assertGreater(abs(plan.get_conservative_state()-state).max(), 1.e-5)
+            plan.restore(before)
+            plan.take_transfers()
+            plan.set_direction({"bed": z})
+            self.assertEqual(plan.take_transfers()["bulk_upload_bytes"], z.nbytes)
+            plan.replay_steps(clock, tangent=True)
+            np.testing.assert_array_equal(state, plan.get_conservative_state())
+            gauges = [("depth", np.arange(z.size))]
+            first = plan.gauges(gauges, tangent=True)
+            self.assertGreater(abs(first).max(), 1.e-6)
+            plan.restore(before)
+            plan.set_direction({})
+            plan.replay_steps(clock, tangent=True)
+            np.testing.assert_array_equal(plan.gauges(gauges, tangent=True), 0.)
+
     def test_initial_state_trials_rebase_storage_and_peak(self):
         dx, dy = np.linspace(.5, 2., 12), np.linspace(.8, 1.5, 5)
         mask = np.ones((5, 12), dtype=int)

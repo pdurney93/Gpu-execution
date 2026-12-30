@@ -658,16 +658,48 @@ impl Surface {
     pub fn direction_len(&self) -> usize {
         12 * self.n + 3 * self.faces + self.ordinates.iter().fold(0, add_count)
     }
+    fn clear_actions(&self) -> Result<()> {
+        unsafe {
+            let mut cmd = self.engine.record()?;
+            cmd.launch("sw_ad_clear", self.params, self.params[0]);
+            self.engine.run(&cmd.finish(true)?, &mut [0.; REPORT])?;
+        }
+        Ok(())
+    }
     pub fn direction(&mut self, values: &[f64]) -> Result<()> {
+        self.direction_ranges(&[(0, self.direction_len())], values)
+    }
+    /// Direction offsets refer only to the public tangent planes. Validate
+    /// the entire update before clearing the old tangent or issuing copies.
+    pub fn direction_ranges(&mut self, ranges: &[(usize, usize)], values: &[f64]) -> Result<()> {
         self.require_state()?;
-        self.linear_ready = false;
-        self.reverse_ready = false;
-        if !self.linearize() || values.len() != self.direction_len() || values.iter().any(nonfinite)
-        {
+        let size = self.direction_len();
+        let mut end = 0;
+        let mut count = 0;
+        for &(first, len) in ranges {
+            if first < end || len == 0 || first >= size || len > size - first {
+                return Err("invalid hydraulic tangent range".into());
+            }
+            end = first + len;
+            count += len;
+        }
+        if !self.linearize() || values.len() != count || values.iter().any(nonfinite) {
             return Err("invalid surface direction".into());
         }
+        self.linear_ready = false;
+        self.reverse_ready = false;
+        if count != size {
+            self.clear_actions()?;
+        }
         unsafe {
-            self.engine.write_fields(self.params[20] as usize, values)?;
+            let mut start = 0;
+            for &(first, len) in ranges {
+                self.engine.write_fields(
+                    self.params[20] as usize + first,
+                    &values[start..start + len],
+                )?;
+                start += len;
+            }
             if self.linear_batch.is_none() {
                 let mut linear = self.params;
                 linear[22] = 1;
@@ -728,10 +760,8 @@ impl Surface {
                     self.tape_steps(),
                 )?);
             }
-            let mut cmd = self.engine.record()?;
-            cmd.launch("sw_ad_clear", self.params, self.params[0]);
-            self.engine.run(&cmd.finish(true)?, &mut [0.; REPORT])?;
         }
+        self.clear_actions()?;
         self.reverse_ready = true;
         Ok(())
     }
@@ -894,11 +924,14 @@ impl Surface {
     }
 
     fn regions(&self) -> [(usize, usize); 6] {
+        // Only derivative plans can rebind the bed. Avoid the extra plane
+        // on ordinary forward trajectories.
+        let start = if self.linearize() { 16 } else { 16 + self.n };
         // Include mutable coefficients, excluding knot times
         // and widths. Zero-length optional planes do not allocate space.
         [
             (9, 5),
-            (16 + self.n, 11 * self.n + 3 * self.faces),
+            (start, 16 + 12 * self.n + 3 * self.faces - start),
             self.ordinates[0],
             self.ordinates[1],
             self.ordinates[2],
@@ -951,6 +984,7 @@ impl Surface {
     pub fn bind_control(&mut self, name: &str, values: &[f64]) -> Result<()> {
         self.require_state()?;
         let (offset, count) = match name {
+            "bed" if self.linearize() => (16, self.n),
             "manning" => (16 + self.n, self.n),
             "rain_rates" => self.ordinates[0],
             "levels_x" => self.ordinates[1],
@@ -962,7 +996,7 @@ impl Surface {
         if count == 0
             || values.len() != count
             || values.iter().any(nonfinite)
-            || (!matches!(name, "levels_x" | "levels_y") && values.iter().any(negative))
+            || (!matches!(name, "bed" | "levels_x" | "levels_y") && values.iter().any(negative))
         {
             return Err("invalid or unallocated surface control".into());
         }

@@ -375,6 +375,12 @@ class Surface(_TransientWorker):
                   _plane(hu, self.shape, "hu"), _plane(hv, self.shape, "hv"))
         self._control(planes, b"initial_state\n")
 
+    def set_bed(self, *, bed_elevation):
+        """Replace elevations on a derivative plan at fixed depth and momentum."""
+        if not self.settings.get("surface_bed_control"):
+            raise RuntimeError("Bed trials require a Vulkan worker prepared with linearize=True")
+        self._control((_plane(bed_elevation, self.shape, "bed"),), b"bed\n")
+
     def set_manning(self, *, manning_n):
         """Replace roughness while retaining the current depth and momentum."""
         self._control((_plane(manning_n, self.shape, "Manning roughness", positive=True),), b"manning\n")
@@ -514,15 +520,32 @@ class Surface(_TransientWorker):
     def set_direction(self, direction):
         """Reset the resident tangent and upload active input directions."""
         layout, size = self._derivative_layout()
-        data = np.zeros(size, dtype="<f8")
+        planes = {}
         for name, values in direction.items():
             if name not in layout or name.startswith("flux_"):
                 raise ValueError(f"Unsupported hydraulic direction {name!r}")
             a = np.asarray(values)
-            if a.dtype.kind not in "fiu" or a.size != data[layout[name]].size or not np.isfinite(a).all():
+            if a.dtype.kind not in "fiu" or a.size != layout[name].stop-layout[name].start or not np.isfinite(a).all():
                 raise ValueError(f"Invalid direction for {name}")
-            data[layout[name]] = a.ravel()
-        self._write((data,), b"direction\n")
+            planes[layout[name].start] = np.ascontiguousarray(a, dtype="<f8").ravel()
+        if self.settings.get("surface_direction_ranges"):
+            # Merge adjacent ranges without joining the host arrays. The
+            # worker clears unspecified planes on device between tangents.
+            ranges = []
+            parts = []
+            for start, plane in sorted(planes.items()):
+                if ranges and start == ranges[-2]+ranges[-1]:
+                    ranges[-1] += plane.size
+                else:
+                    ranges.extend((start, plane.size))
+                parts.append(plane)
+            command = "direction_ranges" + "".join(f" {n}" for n in ranges)
+            self._write(parts, (command + "\n").encode("ascii"))
+        else:
+            data = np.zeros(size, dtype="<f8")
+            for start, plane in planes.items():
+                data[start:start+plane.size] = plane
+            self._write((data,), b"direction\n")
 
     def begin_reverse(self):
         """Clear all cotangent planes on the device."""
