@@ -90,7 +90,15 @@ void reduceAccount(int channel,double v0) {
 void main() {
     int i=id;
     double dt=packDouble2x32(uvec2(p.diag,p.inv));
-#if defined(TR_ASSEMBLE)
+#if defined(TR_SCALE)
+    // The implicit residual and Krylov action use materialized endpoint
+    // coefficients. Scale them once before assembling the right hand side.
+    if(i>=faces) return;
+    double scale=d[endVolume-1];
+    d[endOffset+i]=scale*d[p.col+i];
+    for(int j=indices[pointers+i];j<indices[pointers+i+1];j++)
+        d[endOffset+faces+j]=scale*d[p.col+faces+j];
+#elif defined(TR_ASSEMBLE)
     if(i>=p.n) return;
     if(i==0) d[p.src]=dt;
     double diag=d[p.n+i], affine=0.0LF;
@@ -119,9 +127,14 @@ void main() {
     double dispersive=0.0LF;
     int offset=internal+2*faces;
     if(moving) offset=stage==1 ? endOffset : offset+p.n;
+    double scale=1.0LF;
+    if(p.col!=0 && !implicitStep) {
+        offset=p.col;
+        scale=d[endVolume-2+stage];
+    }
     for(int j=indices[pointers+i];j<indices[pointers+i+1];j++)
-        dispersive+=d[offset+faces+j]*value(indices[pointers+faces+1+j]);
-    d[rates+i]=q*traceValue(i,q)+dispersive+d[offset+i];
+        dispersive+=scale*d[offset+faces+j]*value(indices[pointers+faces+1+j]);
+    d[rates+i]=q*traceValue(i,q)+dispersive+scale*d[offset+i];
 #elif defined(TR_LIMIT)
     if(i>=p.n) return;
     double outgoing=d[p.n+i]*value(i);

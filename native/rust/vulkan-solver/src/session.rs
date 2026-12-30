@@ -286,6 +286,7 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
         plan.allocated_bytes(),
         started,
         plan.pipeline_seconds(),
+        transient && n >= 2,
     )?;
     let mut line = String::new();
     loop {
@@ -308,6 +309,12 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
             (cmd @ ("endpoint" | "fixed"), "") if transient => plan
                 .endpoint(&read_values::<f64>(&mut input, n + f + k)?, cmd == "fixed")
                 .map(|_| Vec::new()),
+            (cmd @ ("normal" | "rescale"), "") if transient => {
+                let bind = cmd == "normal";
+                let count = n + 2 + if bind { f + k } else { 0 };
+                plan.proportional(&read_values::<f64>(&mut input, count)?, bind)
+                    .map(empty_field)
+            }
             ("stage", "") if transient => plan
                 .stage(&read_values::<f64>(&mut input, 2 * (n + f + k))?)
                 .map(|_| Vec::new()),
@@ -367,12 +374,13 @@ fn prepared(
     bytes: u64,
     started: std::time::Instant,
     pipelines: f64,
+    proportional: bool,
 ) -> Result<()> {
     frame(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -436,6 +444,7 @@ pub fn surface(pci: &str, timed: bool, restart: bool) -> Result<()> {
         plan.allocated_bytes(),
         started,
         plan.pipeline_seconds(),
+        false,
     )?;
     let mut line = String::new();
     loop {

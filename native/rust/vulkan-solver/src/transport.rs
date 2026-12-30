@@ -39,7 +39,8 @@ pub struct Transport {
     pending: bool,
     initialized: bool,
     commands: [Option<Replay>; 3],
-    recorded: [Option<(f64, bool, bool)>; 2],
+    recorded: [Option<(f64, bool, bool, bool)>; 2],
+    normal_peak: Option<f64>,
 }
 
 impl Transport {
@@ -246,6 +247,7 @@ impl Transport {
             initialized: false,
             commands: [None, None, None],
             recorded: [None, None],
+            normal_peak: None,
         };
         if restart > 0 {
             let mut p = plan.params();
@@ -278,6 +280,7 @@ impl Transport {
         {
             return Err("invalid concentration".into());
         }
+        self.normal_peak = None;
         self.initialized = false;
         self.pending = false;
         self.current = 0;
@@ -293,7 +296,54 @@ impl Transport {
         self.initialized = true;
         Ok(())
     }
+    /// Retain a reference dispersion operator for fully wet intervals.
+    /// The initial frame contains offset and CSR coefficients, followed
+    /// by two positive stage multipliers and the exact end water volumes.
+    /// Later frames need only the multipliers and end water. The reference
+    /// fits in the unused start-water range and start stencil storage.
+    pub fn proportional(&mut self, data: &[f64], bind: bool) -> Result<()> {
+        self.pending = false;
+        self.staged = false;
+        let prefix = if bind { self.stage_width - self.n } else { 0 };
+        if self.heat
+            || self.mass == 0
+            || self.n < 2
+            || !self.initialized
+            || data.len() != prefix + self.n + 2
+            || !data.iter().copied().all(f64::is_finite)
+            || data[prefix..].iter().any(|&v| v <= 0.)
+        {
+            return Err("invalid proportional dispersion fields".into());
+        }
+        let peak = if bind {
+            data[..prefix]
+                .iter()
+                .copied()
+                .map(f64::abs)
+                .fold(0., f64::max)
+        } else {
+            self.normal_peak
+                .ok_or("bind the reference dispersion stencil first")?
+        };
+        if !(peak * data[prefix].max(data[prefix + 1])).is_finite() {
+            return Err("dispersion scaling overflow".into());
+        }
+        self.normal_peak = None;
+        // SAFETY: n >= 2 leaves two doubles before the end-volume plane.
+        // The concentration, mass and tentative fields follow both stages.
+        unsafe {
+            self.engine
+                .write_fields(self.base - self.stage_width - 2 - prefix, data)?;
+        }
+        self.normal_peak = Some(peak);
+        self.fixed = false;
+        self.implicit_only = false;
+        self.staged = true;
+        Ok(())
+    }
+
     pub fn stage(&mut self, data: &[f64]) -> Result<()> {
+        self.normal_peak = None;
         self.pending = false;
         self.staged = false;
         let n = self.n;
@@ -332,6 +382,7 @@ impl Transport {
 
     /// Backward Euler only needs the final water and dispersion planes.
     pub fn endpoint(&mut self, data: &[f64], fixed: bool) -> Result<()> {
+        self.normal_peak = None;
         self.pending = false;
         self.staged = false;
         if self.heat
@@ -399,6 +450,7 @@ impl Transport {
                 .restore(&self.engine, slot, &self.inventory_fields())?;
             self.pending = false;
             self.staged = false;
+            self.normal_peak = None;
         }
         Ok(())
     }
@@ -411,6 +463,9 @@ impl Transport {
             p[2] = (self.mass - self.base) as i32;
             p[11] = (self.base - self.stage_width) as i32;
             p[10] = p[11] + p[0];
+            if self.normal_peak.is_some() {
+                p[26] = (self.base - 2 * self.stage_width + self.n - 2) as i32;
+            }
             p[16] = if self.heat {
                 (9 * self.n + self.faces + 32) as i32
             } else {
@@ -516,6 +571,9 @@ impl Transport {
                 cmd.launch("ht_faces", p, p[1]);
                 cmd.launch("ht_assemble", p, p[0]);
             } else {
+                if self.normal_peak.is_some() {
+                    cmd.launch("tr_scale", p, p[1]);
+                }
                 cmd.launch("tr_assemble", p, p[0]);
             }
             if let Some(options) = self.limiter {
@@ -625,7 +683,7 @@ impl Transport {
         // are fenced before changing a recording or exposing an endpoint.
         unsafe {
             let slot = self.current;
-            if self.recorded[slot] != Some((dt, muscl, implicit)) {
+            if self.recorded[slot] != Some((dt, muscl, implicit, self.normal_peak.is_some())) {
                 self.recorded[slot] = None;
                 let mut cmd = match &self.commands[slot] {
                     Some(old) => self.engine.rerecord(old)?,
@@ -647,7 +705,7 @@ impl Transport {
                 }
                 let replay = cmd.finish(true)?;
                 self.commands[slot] = Some(replay);
-                self.recorded[slot] = Some((dt, muscl, implicit));
+                self.recorded[slot] = Some((dt, muscl, implicit, self.normal_peak.is_some()));
             }
             let replay = self.commands[slot]
                 .as_ref()

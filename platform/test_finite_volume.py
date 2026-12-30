@@ -114,6 +114,45 @@ class ClientTest(unittest.TestCase):
             self.assertAlmostEqual(plan.inventory()[0], 3.5)
             self.assertEqual(plan.field()[0], 0.)
 
+    def test_proportional_transport_stencil_and_rollback(self):
+        import numpy as np
+        from python.gpu_execution.transport import Transport
+
+        # Two wet cells, dispersion across the shared face and a prescribed
+        # dispersive concentration on the left boundary.
+        offset = np.array([.25] + [0.]*10)
+        data = np.array([-.25, .1, -.1])
+        with Transport(volume=[1, 1], extraction=[0, 0], injection=[0, 0], loading=[0, 0],
+                       widths=[1]*6, centres=[0]*6, discharge=[0]*11, inflow=[0]*11,
+                       offset=offset, cell_faces=[0, 1, 3, 4, 5, 6, 1, 2, 7, 8, 9, 10],
+                       neighbours=[-1, 1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1],
+                       left=[-1, 0, 1]+[-1, 0]*2+[-1, 1]*2,
+                       right=[0, 1, -1]+[0, -1]*2+[1, -1]*2, axis=[0]*3+[1, 1, 2, 2]*2,
+                       indptr=[0, 1]+[3]*10, indices=[0, 0, 1], coefficients=data,
+                       transient=True, restart=2) as plan:
+            plan.reset([.3, .1], mass=[.3, .1])
+            saved = plan.checkpoint()
+            for implicit in (False, True):
+                results = []
+                for compact in (False, True):
+                    plan.restore(saved)
+                    with self.assertRaisesRegex(RuntimeError, "bind the reference"):
+                        plan.proportional([1.1]*2, 1., 1.1)
+                    for start, end in ((1., 1.1), (1.1, .9)):
+                        if compact:
+                            reference = (offset, data) if start == 1. else None
+                            plan.proportional([end]*2, start, end, reference=reference)
+                        else:
+                            plan.stage(([start]*2, start*offset, start*data),
+                                       ([end]*2, end*offset, end*data))
+                        report = plan.trial(.25, "upwind", implicit=implicit)
+                        plan.accept()
+                    results.append(np.r_[plan.inventory(), plan.field(), report["boundary_in"]])
+                np.testing.assert_allclose(results[1], results[0], rtol=1.e-12, atol=1.e-13)
+                self.assertEqual(plan.last_upload_bytes, 32)
+                with self.assertRaisesRegex(RuntimeError, "invalid proportional"):
+                    plan.proportional([0., .9], .9, 1.)
+
     def test_signed_heat_and_storage_checkpoint(self):
         from python.gpu_execution.transport import Heat
 

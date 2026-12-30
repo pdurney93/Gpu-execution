@@ -49,6 +49,7 @@ class _ScalarPlan(_TransientWorker):
             if data.size != count:
                 raise ValueError("wrong transport field size")
             arrays.append(memoryview(data).cast("B"))
+        self.last_upload_bytes = sum(map(len, arrays))
         self._child.stdin.write(command)
         self._child.stdin.writelines(arrays)
         self._child.stdin.flush()
@@ -106,6 +107,22 @@ class Transport(_ScalarPlan):
         for volume, offset, coefficients in (start, end):
             fields.extend(((volume, self.n), (offset, self.faces), (coefficients, self.terms)))
         self._send_fields(b"stage\n", fields)
+
+    def proportional(self, volume, start_scale, end_scale, *, reference=None):
+        """Bind a fully wet stage on a fixed normal dispersion stencil.
+
+        Supply (face offsets, CSR coefficients) at the first step and
+        after reset, restore or general stage bindings. Both scale factors
+        refer to this same operator. Volume is the exact end storage.
+        """
+        if not self.transient or self.n < 2 or not self.settings.get("proportional_dispersion"):
+            raise ValueError("Expected a transient plan supporting proportional dispersion")
+        fields = []
+        if reference is not None:
+            offset, coefficients = reference
+            fields.extend(((offset, self.faces), (coefficients, self.terms)))
+        fields.extend((([start_scale, end_scale], 2), (volume, self.n)))
+        self._send_fields(b"normal\n" if reference is not None else b"rescale\n", fields)
 
     def inventory(self):
         return np.frombuffer(self._call("inventory"), dtype="<f8").copy()

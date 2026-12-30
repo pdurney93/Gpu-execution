@@ -585,3 +585,33 @@ objective derivative error was 7.08e-10 relative or less. Maximum absolute
 difference from packed CUDA was below 3e-14 over all saved arrays. GPU
 allocation stayed at 197,227,552 bytes. Python peak RSS increased from
 596,168 to 620,100 KiB for the immutable copy of non-face data.
+
+### Proportional changes in transient solute storage
+
+[Matched GTX 1050 receipts](proportional-solute.json) cover the existing
+32,768-cell interval and implicit cases. Use the commands above for
+each case with auto and vulkan separately. All rows use the same new
+DarcyWarp preparation. Times are in seconds for the warm session.
+The wall column includes reset, interval construction, binding, trials,
+observations and snapshot. Preparation and the mass audit are separate.
+Staging includes lazy plan setup and uploads.
+
+| Method | Prep | Reset | Staging | Trials | Read | Audit | Wall | Previous wall | Peak Python KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| SSPRK2 CUDA graphs | .0034 | .0314 | .1054 | .1085 | .0099 | .00055 | .5182 | .871 | 488660 |
+| SSPRK2 Vulkan | .0055 | .0475 | .1305 | .0392 | .0188 | .00050 | .5155 | .906 | 233928 |
+| Implicit CUDA | .0040 | .0405 | .1160 | .4885 | .0095 | .00068 | .9878 | 1.152 | 490208 |
+| Implicit Vulkan | .0043 | .0545 | .1560 | .1179 | .0152 | .00064 | .6459 | .978 | 235776 |
+
+All 32 steps were accepted without retries. Implicit took 152 Krylov
+iterations for both methods. Maximum concentration errors against CUDA
+were 4.45e-16 explicit and 1.89e-15 implicit. Observations agreed within
+5.56e-16. Relative mass errors were 1.04e-16 and 4.04e-10 in magnitude.
+Independent archive comparisons took about 6 ms per pair.
+
+Vulkan stage payloads dropped from 165,150,720 bytes for SSPRK2 and
+82,575,360 bytes for backward Euler to 17,662,464 bytes each. This
+counts only stage inputs across the worker pipe. GPU transfer time is
+included in staging. No additional device buffers are required. Peak
+board usage was not sampled for this change. Cross terms, dry cells,
+a changed stencil or nonuniform ratios require the full binding.

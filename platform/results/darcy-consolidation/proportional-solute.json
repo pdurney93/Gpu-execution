@@ -1,0 +1,218 @@
+{
+  "interval": {
+    "auto": {
+      "prepare_s": 0.003413986007217318,
+      "cold": {
+        "reset_s": 0.3175283790042158,
+        "wall_s": 0.8409078219847288,
+        "trial_s": 0.11137173304450698,
+        "staging_s": 0.09974165400490165,
+        "read_s": 0.02161276194965467,
+        "audit_s": 0.000605431996518746,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 0,
+        "cuda_graphs": true,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773943388744792,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.0010827541026953585,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025722774542892422,
+          "loading": 0.0,
+          "mass_error": -1.8431436932253575e-17,
+          "relative_mass_error": -1.036991990417002e-16
+        }
+      },
+      "warm": {
+        "reset_s": 0.0314046379935462,
+        "wall_s": 0.5182281760207843,
+        "trial_s": 0.10846218504593708,
+        "staging_s": 0.10538326503592543,
+        "read_s": 0.00990319493575953,
+        "audit_s": 0.0005535759846679866,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 0,
+        "cuda_graphs": true,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773943388744792,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.0010827541026953585,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025722774542892422,
+          "loading": 0.0,
+          "mass_error": -1.8431436932253575e-17,
+          "relative_mass_error": -1.036991990417002e-16
+        }
+      },
+      "profile": "auto",
+      "case": "interval",
+      "process_peak_kib": 488660
+    },
+    "vulkan": {
+      "prepare_s": 0.005485458008479327,
+      "cold": {
+        "reset_s": 0.07754565399955027,
+        "wall_s": 0.6398292850062717,
+        "trial_s": 0.04073514696210623,
+        "staging_s": 0.15280660096323118,
+        "read_s": 0.02036126409075223,
+        "audit_s": 0.0005847949942108244,
+        "stage_input_bytes": 17662464,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 0,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773943388744792,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.0010827541026953585,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025722774542892422,
+          "loading": 0.0,
+          "mass_error": -1.8431436932253575e-17,
+          "relative_mass_error": -1.036991990417002e-16
+        }
+      },
+      "warm": {
+        "reset_s": 0.04754301902721636,
+        "wall_s": 0.5155412160092965,
+        "trial_s": 0.03923790997941978,
+        "staging_s": 0.13049496500752866,
+        "read_s": 0.018830713030183688,
+        "audit_s": 0.0005026530125178397,
+        "stage_input_bytes": 17662464,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 0,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773943388744792,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.0010827541026953585,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025722774542892422,
+          "loading": 0.0,
+          "mass_error": -1.8431436932253575e-17,
+          "relative_mass_error": -1.036991990417002e-16
+        }
+      },
+      "profile": "vulkan",
+      "case": "interval",
+      "process_peak_kib": 233928
+    }
+  },
+  "implicit": {
+    "auto": {
+      "prepare_s": 0.003957687993533909,
+      "cold": {
+        "reset_s": 0.35408101600478403,
+        "wall_s": 1.3768387949967291,
+        "trial_s": 0.5108073760347907,
+        "staging_s": 0.1134832231036853,
+        "read_s": 0.024348631035536528,
+        "audit_s": 0.0007539769867435098,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 152,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773688515193894,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.00108470305619066,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025723374253100718,
+          "loading": 0.0,
+          "mass_error": -7.180539973380973e-11,
+          "relative_mass_error": -4.0399830160423173e-10
+        }
+      },
+      "warm": {
+        "reset_s": 0.04046659602317959,
+        "wall_s": 0.9878128200070933,
+        "trial_s": 0.48847023307462223,
+        "staging_s": 0.11602024102467112,
+        "read_s": 0.009542111947666854,
+        "audit_s": 0.0006798710091970861,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 152,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773688515193894,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.00108470305619066,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025723374253100718,
+          "loading": 0.0,
+          "mass_error": -7.180539973380973e-11,
+          "relative_mass_error": -4.0399830160423173e-10
+        }
+      },
+      "profile": "auto",
+      "case": "implicit",
+      "process_peak_kib": 490208
+    },
+    "vulkan": {
+      "prepare_s": 0.004265826981281862,
+      "cold": {
+        "reset_s": 0.07394058399950154,
+        "wall_s": 0.704129761987133,
+        "trial_s": 0.1167436369578354,
+        "staging_s": 0.14484432697645389,
+        "read_s": 0.012789417029125616,
+        "audit_s": 0.0007028070103842765,
+        "stage_input_bytes": 17662464,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 152,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773688515193886,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.00108470305619066,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025723374253100714,
+          "loading": 0.0,
+          "mass_error": -7.180548646998353e-11,
+          "relative_mass_error": -4.0399878960746055e-10
+        }
+      },
+      "warm": {
+        "reset_s": 0.05447213799925521,
+        "wall_s": 0.6458543250046205,
+        "trial_s": 0.11791517600067891,
+        "staging_s": 0.1559936799458228,
+        "read_s": 0.015242314082570374,
+        "audit_s": 0.0006356759986374527,
+        "stage_input_bytes": 17662464,
+        "steps": 32,
+        "rejected": 0,
+        "linear_iterations": 152,
+        "cuda_graphs": false,
+        "budget": {
+          "initial_mass": 0.14904496253303567,
+          "final_mass": 0.17773688515193886,
+          "boundary_in": 0.0015,
+          "boundary_out": 0.00108470305619066,
+          "injection": 0.05400000000000005,
+          "extraction": 0.025723374253100714,
+          "loading": 0.0,
+          "mass_error": -7.180548646998353e-11,
+          "relative_mass_error": -4.0399878960746055e-10
+        }
+      },
+      "profile": "vulkan",
+      "case": "implicit",
+      "process_peak_kib": 235776
+    }
+  }
+}
