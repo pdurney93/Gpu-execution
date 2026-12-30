@@ -164,7 +164,7 @@ impl Model {
         let timeline = wet_series || matches!(&header[..8], b"DWVK0008" | b"DWVK0009");
         let derivatives = timeline || &header[..8] == b"DWVK0004";
         let directed = &header[..8] == b"DWVK0006";
-        let routed = &header[..8] == b"DWVK0007";
+        let routed = matches!(&header[..8], b"DWVK0007" | b"DWVK000C");
         let convertible = wet_series || routed || directed || &header[..8] == b"DWVK0005";
         if convertible && !cfg!(feature = "hydrology") {
             return Err(
@@ -598,7 +598,7 @@ impl Model {
             };
             Some(Schedule::read(
                 &mut file,
-                &mut levels[0],
+                (&mut levels[0], &mut indices),
                 &mut doubles,
                 &input[scale..scale + n],
                 fixed.len() - 1,
@@ -673,9 +673,9 @@ impl Model {
             }
             let history = schedule.as_ref().unwrap();
             let sensitivity = Sensitivity::linearized(&mut doubles, n, history.steps.len())?;
-            // Four local partials and one matrix action per reach.
+            // Four local partials, a matrix action and routed discharge per reach.
             doubles = doubles
-                .checked_add(5 * history.reaches * history.steps.len())
+                .checked_add(6 * history.reaches * history.steps.len())
                 .ok_or("channel derivative overflow")?;
             i32::try_from(doubles)?;
             Some(sensitivity)

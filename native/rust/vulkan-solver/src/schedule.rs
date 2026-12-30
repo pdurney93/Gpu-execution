@@ -5,6 +5,7 @@
 //! DWVK0008 follows a confined derivative payload with a DWVK0003 schedule.
 //! DWVK0009 combines time contributions to one static log-K field.
 //! DWVK000A and DWVK000B add convertible geometry and specific yield to 8 and 9.
+//! DWVK000C adds fixed routing edges to DWVK0007 reach records.
 //! Keep every step in DIS free-row order. The GPU performs the permutation
 //! when it installs a new period, without downloading the previous state.
 use crate::{model::Params, streams, Result};
@@ -24,6 +25,7 @@ pub struct Schedule {
     pub convertible: bool,
     pub directed: bool,
     pub reaches: usize,
+    pub network: i32,
     pub exchanges: usize,
 }
 
@@ -197,23 +199,30 @@ fn exchange_capacity(entries: usize, reserve: bool) -> usize {
 impl Schedule {
     pub fn read(
         file: &mut impl crate::Source,
-        p: &mut Params,
+        grid: (&mut Params, &mut Vec<i32>),
         doubles: &mut usize,
         principal: &[f64],
         fixed: usize,
         version: u8,
         layout: Option<&Self>,
     ) -> Result<Self> {
+        let (p, indices) = grid;
         let directed = version == b'6';
-        let routed = version == b'7';
+        let routed = matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
         let n = principal.len();
         let steps = count(file)?;
         let reaches = if routed { count(file)? } else { 0 };
-        if routed && !(1..=n).contains(&reaches) {
+        if routed && !(1..=i32::MAX as usize / 10).contains(&reaches) {
             return Err("invalid reach count".into());
         }
+        let network = if version == b'C' {
+            let links = count(file)?;
+            streams::network(file, links, reaches, indices)?
+        } else {
+            0
+        };
         let routing = streams::WIDTH * reaches;
         let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
@@ -441,6 +450,7 @@ impl Schedule {
             convertible,
             directed,
             reaches,
+            network,
             exchanges,
         })
     }

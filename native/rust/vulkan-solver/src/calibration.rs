@@ -64,12 +64,12 @@ impl Plan {
         {
             return Err("expected finite channel partials for every accepted reach".into());
         }
-        let mut frame = Vec::with_capacity(5 * reaches * self.steps());
+        let mut frame = Vec::with_capacity(6 * reaches * self.steps());
         for row in partials.as_chunks::<4>().0 {
             frame.extend_from_slice(row);
-            frame.push(0.);
+            frame.extend([0., 0.]);
         }
-        // SAFETY: Model reserves five doubles per routed reach and step.
+        // SAFETY: Model reserves six doubles per routed reach and step.
         unsafe {
             self.engine
                 .write_fields(data.history + data.output_len, &frame)?;

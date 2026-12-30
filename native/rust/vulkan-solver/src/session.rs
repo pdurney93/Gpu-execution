@@ -89,7 +89,7 @@ fn serve(mut plan: Plan) -> Result<()> {
             replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
         } else if let Some(size) = command.strip_prefix("channels_linear ") {
             let count = size.parse::<usize>()?;
-            if count > 4 * plan.rows() * plan.steps() {
+            if count != 4 * plan.reaches() * plan.steps() {
                 return Err("too many reach partials".into());
             }
             plan.bind_channels(&read_values::<f64>(&mut input, count)?)

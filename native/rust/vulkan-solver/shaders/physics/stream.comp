@@ -1,7 +1,7 @@
 #version 450
 // SPDX-License-Identifier: AGPL-3.0-only
 // Rectangular steady channel equations from physics/sfr_kernels.py.
-// Groundwater may be transient. Each invocation owns one complete chain.
+// Groundwater may be transient. Each invocation owns one chain or topologically ordered network.
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 layout(local_size_x=256) in;
@@ -180,6 +180,17 @@ dvec3 evaluate(int j,double upstream,double perturbation) {
     return a;
 }
 
+// Fractions are stored losslessly alongside the two adjacency maps.
+// One invocation owns the whole group, including all incoming edges.
+double routedFlow(int graph,int reach,int base,int stride) {
+    double flow=0.0LF;
+    for(int j=indices[graph+reach];j<indices[graph+reach+1];j+=3) {
+        double fraction=packDouble2x32(uvec2(indices[j+1],indices[j+2]));
+        flow+=fraction*d[base+stride*indices[j]];
+    }
+    return flow;
+}
+
 void main() {
     if(id>=p.pass) return;
 #if defined(CHANNEL_BIND)
@@ -188,8 +199,11 @@ void main() {
         s[26]=double(p.offset);
         s[27]=double(p.option);
     }
-    int t=indices[int(d[p.col+10*id])];
-    double diagonal=d[p.offset+5*id];
+    int row=int(d[p.col+10*id]);
+    if(indices[p.row+row]!=id) return;
+    int t=indices[row];
+    double diagonal=0.0LF;
+    for(int k=id;k>=0;k=indices[p.row-1-k]) diagonal+=d[p.offset+6*k];
     d[p.h0+p.n+t]+=diagonal;
     d[p.scale+t]+=diagonal;
 #elif defined(CHANNEL_ACTION)
@@ -197,17 +211,22 @@ void main() {
     int start=int(s[22]);
     bool reverse=s[27]!=0.0LF;
     int step=reverse?-1:1;
-    // Chain endpoints own a complete sweep. Free cells are unique.
+    // Reverse sweeps gather the downstream weights in transpose order.
     double carry=0.0LF;
     for(int k=id;k>=0 && k<p.pass;k+=step) {
         bool first=reverse ? (k+1==p.pass || d[start+10*(k+1)+1]!=0.0LF)
                            : d[start+10*k+1]!=0.0LF;
         if((k==id)!=first) break;
         int t=indices[int(d[start+10*k])];
-        int j=int(s[26])+5*k;
+        int j=int(s[26])+6*k;
+        if(p.parent!=0) {
+            int graph=reverse?indices[p.parent-1]:p.parent;
+            carry=routedFlow(graph,k,int(s[26])+5,6);
+        }
         double x=p.option==0 ? double(z[p.x+t]) : d[p.delta+t];
         d[j+4]=d[j+(reverse?2:1)]*carry;
         carry=d[j+(reverse?1:2)]*x+d[j+3]*carry;
+        if(p.parent!=0) d[j+5]=carry;
     }
 #elif defined(SLOPE)
     // A reach's local perturbation holds upstream discharge fixed.
@@ -237,6 +256,7 @@ void main() {
         int j=start+10*k;
         if(k!=id && d[j+1]!=0.0LF) break;
         int state=history+5*k;
+        if(p.parent!=0) upstream=routedFlow(p.parent,k,history+3,5);
         upstream+=d[j+6];
         dvec3 a=evaluate(j,upstream,0.0LF);
         d[state]=upstream;

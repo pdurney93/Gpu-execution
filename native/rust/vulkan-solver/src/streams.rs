@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! DWVK0007. A work item owns one chain. A free row has at most one
-//! reach, so neither exchange nor the derivative requires a scatter.
+//! DWVK0007 chains and DWVK000C topologically ordered networks.
+//! Each work item owns one connected group. A free row gathers its
+//! incident reaches without any floating-point atomic updates.
 use crate::{model::Params, schedule::Schedule, Result};
 
 pub const WIDTH: usize = 10;
 pub const OUTPUTS: usize = 5;
 
 pub fn validate(records: &[f64], rows: usize) -> Result<()> {
-    let mut seen = vec![false; rows];
     for (k, &[row, root, _, thickness, bed, manning, inflow, _, tol, limit]) in
         records.as_chunks::<WIDTH>().0.iter().enumerate()
     {
         if row < 0.
             || row >= rows as f64
             || row.fract() != 0.
-            || std::mem::replace(&mut seen[row as usize], true)
             || !(root == 1. || (k > 0 && root == 0.))
             || thickness <= 0.
             || bed < 0.
@@ -24,10 +23,62 @@ pub fn validate(records: &[f64], rows: usize) -> Result<()> {
             || limit.fract() != 0.
             || !(0. ..=10000.).contains(&limit)
         {
-            return Err("invalid routed reach or duplicate groundwater cell".into());
+            return Err("invalid routed reach".into());
         }
     }
     Ok(())
+}
+
+/// Store both directions of a fixed split network. Offsets are absolute
+/// i32 indices. Fractions retain their original FP64 bit patterns.
+pub fn network(
+    file: &mut impl crate::Source,
+    count: usize,
+    reaches: usize,
+    indices: &mut Vec<i32>,
+) -> Result<i32> {
+    if count == 0
+        || 16 * count > file.remaining()? as usize
+        || reaches > file.remaining()? as usize / 80
+    {
+        return Err("invalid channel topology size".into());
+    }
+    i32::try_from(indices.len() + 1 + 2 * (reaches + 1 + 3 * count))?;
+    let mut incoming = vec![Vec::new(); reaches];
+    let mut outgoing = vec![Vec::new(); reaches];
+    let mut totals = vec![0.; reaches];
+    for _ in 0..count {
+        let mut buf = [0; 16];
+        file.read_exact(&mut buf)?;
+        let a = u32::from_le_bytes(buf[..4].try_into()?) as usize;
+        let b = u32::from_le_bytes(buf[4..8].try_into()?) as usize;
+        let f = f64::from_le_bytes(buf[8..].try_into()?);
+        if a >= b || b >= reaches || !(0.0..=1.).contains(&f) {
+            return Err("invalid channel connection or routing order".into());
+        }
+        totals[a] += f;
+        incoming[b].push((a, f));
+        outgoing[a].push((b, f));
+    }
+    for (edges, total) in outgoing.iter().zip(totals) {
+        if !edges.is_empty() && (total - 1.).abs() > 1.0e-12 {
+            return Err("channel split fractions must sum to one".into());
+        }
+    }
+    let start = indices.len() + 1;
+    indices.push((start + reaches + 1 + 3 * count) as i32);
+    for graph in [incoming, outgoing] {
+        let base = indices.len();
+        indices.resize(base + reaches + 1, 0);
+        for (i, edges) in graph.into_iter().enumerate() {
+            indices[base + i] = indices.len() as i32;
+            for (other, f) in edges {
+                indices.extend([other as i32, f.to_bits() as i32, (f.to_bits() >> 32) as i32]);
+            }
+        }
+        indices[base + reaches] = indices.len() as i32;
+    }
+    Ok(start as i32)
 }
 
 pub fn bind(
@@ -37,7 +88,7 @@ pub fn bind(
     input: &[f64],
 ) -> Result<()> {
     let n = p[0] as usize;
-    let slots = indices.len();
+    let slots = indices.len() + schedule.reaches;
     i32::try_from(slots + n)?;
     indices.resize(slots + n, -1);
     let fixed_profile = std::env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1");
@@ -48,15 +99,33 @@ pub fn bind(
             *anchor &= schedule.forcing[ghb + r] > 0.;
         }
         let streams = record.prescribed as usize + schedule.fixed - schedule.upload;
+        let mut group = 0;
         for k in 0..schedule.reaches {
             if fixed_profile && schedule.forcing[streams + WIDTH * k + 9] != 0. {
                 return Err("prescribed-stage profile requires fixed stages throughout".into());
             }
             let r = schedule.forcing[streams + WIDTH * k] as usize;
-            if step != 0 && indices[slots + r] != k as i32 {
-                return Err("stream mapping changed".into());
+            if schedule.forcing[streams + WIDTH * k + 1] != 0. {
+                group = k;
             }
-            indices[slots + r] = k as i32;
+            if schedule.network != 0 {
+                let pos = schedule.network as usize + k;
+                for link in (indices[pos] as usize..indices[pos + 1] as usize).step_by(3) {
+                    if (indices[link] as usize) < group {
+                        return Err("connection crosses independent routing groups".into());
+                    }
+                }
+            }
+            if step == 0 {
+                indices[slots - 1 - k] = indices[slots + r];
+                indices[slots + r] = k as i32;
+            } else {
+                let first =
+                    schedule.steps[0].prescribed as usize + schedule.fixed - schedule.upload;
+                if schedule.forcing[first + WIDTH * k] != r as f64 {
+                    return Err("stream mapping changed".into());
+                }
+            }
         }
     }
 

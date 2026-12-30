@@ -126,7 +126,7 @@ double action(int t) {
 #if STREAMS && (defined(JACOBIAN) || defined(VERIFY))
     if(s[26]!=0.0LF) {
         int reach=indices[p.row+indices[p.colour+t]];
-        if(reach>=0) val+=d[int(s[26])+5*reach+4];
+        for(;reach>=0;reach=indices[p.row-1-reach]) val+=d[int(s[26])+6*reach+4];
     }
 #endif
     return val/d[p.scale+t];

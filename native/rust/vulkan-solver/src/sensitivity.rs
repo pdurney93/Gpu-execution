@@ -183,8 +183,9 @@ impl Pair {
                     }
                     if schedule.reaches > 0 {
                         let mut bind = m.levels[0];
+                        bind[27] = (m.indices.len() - m.rows) as i32;
                         bind[28] = schedule.reaches as i32;
-                        bind[30] = (s.history + s.output_len + step * 5 * schedule.reaches) as i32;
+                        bind[30] = (s.history + s.output_len + step * 6 * schedule.reaches) as i32;
                         bind[26] = record.prescribed + schedule.fixed as i32;
                         bind[31] = reverse as i32;
                         cmd.launch("channel_bind", bind, bind[28]);

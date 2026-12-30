@@ -196,6 +196,25 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bind channel"):
                 plan.solve_linearized(forcing)
 
+    def test_split_network_one_groundwater_cell(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        reaches = [(0, int(i == 0), 7., 1., 1., .5, 10. if i == 0 else 0., 0., 0., 0.) for i in range(4)]
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], channels=reaches,
+                    connections=[(0, 1, .4), (0, 2, .6), (1, 3, 1.), (2, 3, 1.)])
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            plan.run()
+            self.assertAlmostEqual(plan.field(0)[0], 46./6.)
+            streams = np.asarray(plan.channel_state(0)).reshape(4, 5)
+            np.testing.assert_allclose(streams[1:3, 0], streams[0, 3]*np.array([.4, .6]))
+            self.assertAlmostEqual(streams[3, 3], 10.+4./6.)
+            step["connections"][0] = (0, 1, .3)
+            with self.assertRaisesRegex(RuntimeError, "fractions"):
+                plan.rebind(fields)
+            self.assertAlmostEqual(plan.field(0)[0], 46./6.)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

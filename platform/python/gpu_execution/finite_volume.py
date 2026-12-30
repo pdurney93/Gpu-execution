@@ -344,6 +344,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     n = int(free.sum())
     fixed = int((state == 2).sum())
     routed = periods[0].get("channels") is not None
+    connections = periods[0].get("connections")
+    if connections is not None and not routed:
+        raise ValueError("Connections require channel records")
     if sum((routed, drain is not None, calibration is not None)) > 1:
         raise ValueError("routing, directed planes and calibration are mutually exclusive")
     if (routed or drain is not None) and mobility is None:
@@ -352,7 +355,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if calibration is not None:
         kind = b"B" if mobility is not None else b"9"
     elif routed:
-        kind = b"7"
+        kind = b"C" if connections is not None else b"7"
     elif drain is not None:
         kind = b"6"
     elif len(periods) == 1 and mobility is None and periods[0].keys() <= {"source", "prescribed"}:
@@ -412,6 +415,18 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if routed:
         reaches = len(periods[0]["channels"])
         write(struct.pack("<I", reaches))
+        if connections is not None:
+            edges = np.asarray(connections, dtype=float)
+            if edges.ndim != 2 or edges.shape[1] != 3 or not len(edges):
+                raise ValueError("Expected upstream, downstream and fraction per edge")
+            if not np.all(np.isfinite(edges)) or np.any(edges[:, :2] != np.floor(edges[:, :2])):
+                raise ValueError("Invalid reach index or split fraction")
+            if np.any(edges[:, 0] < 0) or np.any(edges[:, 1] >= reaches) or np.any(edges[:, 0] >= edges[:, 1]):
+                raise ValueError("Reach connections require topological order")
+            write(struct.pack("<I", len(edges)))
+            table = np.empty(len(edges), dtype=[("a", "<u4"), ("b", "<u4"), ("fraction", "<f8")])
+            table["a"], table["b"], table["fraction"] = edges.T
+            write(memoryview(table).cast("B"))
     if mobility is not None:
         bottom, height = mobility
         plane(bottom, n + fixed)
@@ -442,6 +457,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         elif "yield_rates" in step:
             raise ValueError("specific yield requires mobility")
         plane(step["prescribed"], fixed)
+        if step.get("connections") is not connections and not np.array_equal(step.get("connections"), connections):
+            raise ValueError("Channel topology and fractions must be fixed across the schedule")
         if routed:
             plane(step["channels"], 10 * reaches)
         elif step.get("channels") is not None:

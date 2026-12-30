@@ -166,14 +166,21 @@ FINITE_VOLUME_BIN="$PWD/target/release/finite-volume" python ../../../platform/t
 ## Channels and drain planes
 
 With the hydrology feature, Analysis::Routed accepts a slice of reach
-arrays, one per period, alongside Grid::mobility. A reach owns a unique
-free row. The chain starts at a root and follows consecutive reaches.
+arrays, one per period, alongside Grid::mobility. The chain starts at
+a root and follows consecutive reaches. Multiple reaches on a free row
+are gathered by one groundwater invocation. For confluences or splits
+use Analysis::Network or set connections in each Python period. Supply
+fixed (source, destination, fraction) triples in topological order.
+The DWVK000C frame adds an edge count and (u32, u32, f64) triples after
+the reach count. Mark the first reach of each independent component as
+root. The device walks that component in one invocation and owns all
+its discharge writes. The reverse sweep uses the transposed adjacency.
+Simple chains keep their DWVK0007 encoding and direct carry.
 Use the bed conductance and the full Manning discharge coefficient.
 Changing the number of reaches or moving a reach to a new row requires
 a new plan. The solver checks permanent restraint independently of
 storage and stream exchange even if all variable horizontal faces dry.
-Channel storage and branching networks are outside
-this path. Plan::channel_state retrieves per-reach values for one step.
+Channel storage and diversions remain outside this path. Plan::channel_state retrieves per-reach values for one step.
 Session.channel_state returns the same data as a flat reach-major array.
 
 Analysis::Drain accepts the initial shift, typical saturated principal
@@ -259,7 +266,7 @@ downstream discharge with respect to head and inlet. DarcyWarp computes
 these physical derivatives once from accepted depths and hydraulic data.
 The derivative stage replaces the local forward approximation with this
 analytical diagonal. channel_action in shaders/physics/stream.comp walks
-each chain in the chosen direction for every matrix action and true
+each group in the chosen direction for every matrix action and true
 residual. The transpose propagates downstream loads upstream. The
 forward routing, accepted exchanges and archive are unchanged. The
 Rust API is Plan::bind_channels. New forward runs invalidate the binding.

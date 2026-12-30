@@ -201,6 +201,7 @@ impl KrylovGraph {
                 if s.reaches != 0 {
                     p[27] = (m.indices.len() - m.rows) as i32;
                     p[28] = s.reaches as i32;
+                    p[9] = s.network;
                     p[31] = i32::from(verify);
                     cmd.launch("channel_action", p, p[28]);
                 }
@@ -337,6 +338,7 @@ impl Graph {
             // line smoother slots. Never pass them to the V-cycle.
             physical_params[27] = (m.indices.len() - m.rows) as i32;
             physical_params[28] = reaches;
+            physical_params[9] = m.schedule.as_ref().unwrap().network;
         }
         let refresh = m.schedule.is_some() && f[27] != 0;
         let mut save = Vec::new();
@@ -892,6 +894,9 @@ impl Plan {
                 settings: log,
             })
         }
+    }
+    pub fn reaches(&self) -> usize {
+        self.model.schedule.as_ref().map_or(0, |s| s.reaches)
     }
     pub fn rows(&self) -> usize {
         self.model.rows

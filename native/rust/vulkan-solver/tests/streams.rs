@@ -78,22 +78,20 @@ fn run(grounded: bool, duplicate: bool, lines: bool) -> (Output, Vec<f64>) {
 
 #[test]
 fn rejected_before_upload() {
-    for (grounded, duplicate, reason) in [(false, false, "grounding"), (true, true, "duplicate")] {
-        let (result, values) = run(grounded, duplicate, false);
-        let error = String::from_utf8_lossy(&result.stderr);
-        assert!(
-            !result.status.success() && error.contains(reason),
-            "{error}"
-        );
-        assert!(values.is_empty());
-    }
+    let (result, values) = run(false, false, false);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        !result.status.success() && error.contains("grounding"),
+        "{error}"
+    );
+    assert!(values.is_empty());
 }
 
 #[test]
 #[ignore = "requires a Vulkan device with shaderFloat64"]
 fn replay_wet_limited_and_dry_chains() {
-    for lines in [false, true] {
-        let (result, values) = run(true, false, lines);
+    for (duplicate, lines) in [(false, false), (false, true), (true, true)] {
+        let (result, values) = run(true, duplicate, lines);
         assert!(
             result.status.success(),
             "{}",

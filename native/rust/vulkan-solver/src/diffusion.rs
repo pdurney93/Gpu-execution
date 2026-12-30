@@ -12,6 +12,13 @@ pub enum Analysis<'a> {
     Calibration(&'a crate::Calibration<'a>),
     #[cfg(feature = "hydrology")]
     Routed(&'a [&'a [crate::Reach]]),
+    /// Ordered reaches per period and fixed (upstream, downstream, fraction)
+    /// edges. Set root only at the first reach of each independent group.
+    #[cfg(feature = "hydrology")]
+    Network {
+        series: &'a [&'a [crate::Reach]],
+        connections: &'a [(u32, u32, f64)],
+    },
     #[cfg(feature = "hydrology")]
     Drain(crate::DrainControls),
 }
@@ -156,7 +163,7 @@ impl Grid<'_> {
         match analysis {
             Analysis::Forward | Analysis::Calibration(_) => {}
             #[cfg(feature = "hydrology")]
-            Analysis::Routed(series) => {
+            Analysis::Routed(series) | Analysis::Network { series, .. } => {
                 if self.mobility.is_none() || series.len() != periods.len() || series[0].is_empty()
                 {
                     return Err("expected mobility and one nonempty reach series per period".into());
@@ -247,9 +254,18 @@ impl Grid<'_> {
         }
         bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
         #[cfg(feature = "hydrology")]
-        if let Analysis::Routed(series) = analysis {
+        if let Analysis::Routed(series) | Analysis::Network { series, .. } = analysis {
             bytes[7] = b'7';
             bytes.extend(u32::try_from(series[0].len())?.to_le_bytes());
+            if let Analysis::Network { connections, .. } = analysis {
+                bytes[7] = b'C';
+                bytes.extend(u32::try_from(connections.len())?.to_le_bytes());
+                for &(from, to, fraction) in connections {
+                    bytes.extend(from.to_le_bytes());
+                    bytes.extend(to.to_le_bytes());
+                    bytes.extend(fraction.to_le_bytes());
+                }
+            }
         }
         if let Some(m) = &self.mobility {
             if m.bottom.len() != free + fixed || m.signed_thickness.len() != free + fixed {
@@ -357,7 +373,7 @@ impl Grid<'_> {
             }
             plane(&mut bytes, p.prescribed, fixed)?;
             #[cfg(feature = "hydrology")]
-            if let Analysis::Routed(series) = analysis {
+            if let Analysis::Routed(series) | Analysis::Network { series, .. } = analysis {
                 if series[_step].len() != series[0].len() {
                     return Err("reach count changed".into());
                 }

@@ -96,11 +96,10 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
     // restoring the archived head. The forward slope is local only.
     if(p.xc!=0) return value;
 #endif
-    int slot=indices[p.row+row];
-    if(slot>=0) {
+    for(int slot=indices[p.row+row];slot>=0;slot=indices[p.row-1-slot]) {
         int state=int(s[23])+5*slot;
-        value.stream=d[state+2];
-        value.gross+=abs(value.stream);
+        value.stream+=d[state+2];
+        value.gross+=abs(d[state+2]);
         value.tangent+=d[state+4];
     }
 #endif
