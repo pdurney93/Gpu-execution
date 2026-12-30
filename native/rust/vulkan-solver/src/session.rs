@@ -410,7 +410,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -482,7 +482,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     } else {
         0
     };
-    let rain_count = forcing.counts[0];
+    let [rain_count, x_count, y_count] = forcing.counts;
     let mut plan = match Surface::prepare(
         nx,
         ny,
@@ -545,9 +545,12 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             },
             ["restore", slot] => plan.restore(slot.parse()?).map(empty_field),
             ["release", slot] => plan.release(slot.parse()?).map(empty_field),
-            [name @ ("manning" | "rain_rates" | "multiplier" | "soil")] => {
+            [name @ ("manning" | "rain_rates" | "levels_x" | "levels_y" | "multiplier" | "soil")] =>
+            {
                 let count = match *name {
                     "rain_rates" => rain_count,
+                    "levels_x" => x_count,
+                    "levels_y" => y_count,
                     "soil" => 3 * n,
                     _ => n,
                 };

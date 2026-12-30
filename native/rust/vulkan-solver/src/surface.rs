@@ -99,7 +99,7 @@ pub struct Surface {
     faces: usize,
     max_dt: f64,
     statistics: usize,
-    rain_rates: (usize, usize),
+    ordinates: [(usize, usize); 3],
     multiplier: (usize, usize),
     soil: (usize, usize),
     checkpoints: Checkpoints,
@@ -309,7 +309,12 @@ impl Surface {
         unsafe {
             let offset = fields + forcing.data.len();
             let rain = forcing.counts[0];
-            let multiplier = fields + 2 * forcing.counts.iter().sum::<usize>();
+            let mut multiplier = fields;
+            let mut ordinates = [(0, 0); 3];
+            for (range, count) in ordinates.iter_mut().zip(forcing.counts) {
+                *range = (multiplier + count, count);
+                multiplier += 2 * count;
+            }
             let soil = multiplier + if rain > 0 { n } else { 0 };
             // Keep the default pipeline stable. Only the mesh type and
             // numerical choices are fixed, never the storm or dimensions.
@@ -381,7 +386,7 @@ impl Surface {
                 faces: f,
                 max_dt: data[5],
                 statistics,
-                rain_rates: (fields + rain, rain),
+                ordinates,
                 multiplier: (multiplier, soil - multiplier),
                 soil: (soil, offset - soil),
                 checkpoints: Checkpoints::default(),
@@ -407,13 +412,15 @@ impl Surface {
         Ok(())
     }
 
-    fn regions(&self) -> [(usize, usize); 4] {
-        // Include mutable coefficients, excluding knot times, stage series
+    fn regions(&self) -> [(usize, usize); 6] {
+        // Include mutable coefficients, excluding knot times
         // and widths. Zero-length optional planes do not allocate space.
         [
             (9, 5),
             (16 + self.n, 11 * self.n + 3 * self.faces),
-            self.rain_rates,
+            self.ordinates[0],
+            self.ordinates[1],
+            self.ordinates[2],
             (self.multiplier.0, self.multiplier.1 + self.soil.1),
         ]
     }
@@ -463,7 +470,9 @@ impl Surface {
         self.require_state()?;
         let (offset, count) = match name {
             "manning" => (16 + self.n, self.n),
-            "rain_rates" => self.rain_rates,
+            "rain_rates" => self.ordinates[0],
+            "levels_x" => self.ordinates[1],
+            "levels_y" => self.ordinates[2],
             "multiplier" => self.multiplier,
             "soil" => self.soil,
             _ => return Err("unknown surface control".into()),
@@ -471,7 +480,7 @@ impl Surface {
         if count == 0
             || values.len() != count
             || values.iter().any(nonfinite)
-            || values.iter().any(negative)
+            || (!matches!(name, "levels_x" | "levels_y") && values.iter().any(negative))
         {
             return Err("invalid or unallocated surface control".into());
         }

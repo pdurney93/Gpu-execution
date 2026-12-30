@@ -11,6 +11,36 @@ from python.gpu_execution.surface import Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_stage_control_offsets_restore_and_negative_datum(self):
+        west = np.zeros((5, 14), dtype=int)
+        south = np.zeros((6, 13), dtype=int)
+        west[:, 0] = south[0, :] = 3
+        options = dict(bed_elevation=np.full((5, 13), -2.), depth=.1, dx=1., dy=2.,
+                       execution_mode="tiles", boundary_x=west, boundary_y=south,
+                       rainfall=([0., .03, .05, .2], [0., .002, .001, 0.]),
+                       exponential_infiltration=(1.e-4, .002, 1.e-5))
+        tx, ty = [0., .04, .2], [0., .2]
+        x, y = [-1.8, -1.7, -1.6], [-1.9, -1.7]
+        with Surface(**options, stage_series_x=(tx, x), stage_series_y=(ty, y)) as fresh:
+            fresh.run(.15)
+            expected = fresh.get_conservative_state()
+        with Surface(**options, stage_series_x=(tx, [-1.9]*3), stage_series_y=(ty, [-1.9]*2)) as plan:
+            before = plan.checkpoint()
+            plan.run(.15)
+            baseline = plan.get_conservative_state()
+            plan.restore(before)
+            for axis, levels in (("x", y), ("z", y), ("y", [0., np.nan])):
+                with self.assertRaises(ValueError):
+                    plan.set_stage_levels(axis=axis, levels=levels)
+            plan.set_stage_levels(axis="x", levels=x)
+            plan.set_stage_levels(axis="y", levels=y)
+            plan.run(.15)
+            np.testing.assert_array_equal(plan.get_conservative_state(), expected)
+            self.assertGreater(np.max(abs(expected-baseline)), .001)
+            plan.restore(before)
+            plan.run(.15)
+            np.testing.assert_array_equal(plan.get_conservative_state(), baseline)
+
     def test_control_rebind_and_checkpoint(self):
         y, x = np.indices((4, 11))
         times = [0., .13, .4]

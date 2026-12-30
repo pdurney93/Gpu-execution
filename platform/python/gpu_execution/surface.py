@@ -147,6 +147,7 @@ class Surface(_TransientWorker):
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
         self.rain_count = counts[0]
+        self.stage_counts = dict(x=counts[1], y=counts[2])
         self.exponential = exponential_infiltration is not None
         limiters = ("adaptive", "mc", "minmod")
         if limiter not in limiters:
@@ -326,6 +327,15 @@ class Surface(_TransientWorker):
         if not self.rain_count or np.shape(rates_m_s) != (self.rain_count,):
             raise ValueError("Expected one rate per existing rainfall knot")
         self._control((_plane(rates_m_s, (self.rain_count,), "rainfall", positive=True),), b"rain_rates\n")
+
+    def set_stage_levels(self, *, axis, levels):
+        """Replace signed stage elevations on an existing time grid."""
+        if not self.settings.get("surface_stage_controls"):
+            raise RuntimeError("Update the Vulkan worker for stage control trials")
+        count = self.stage_counts.get(axis)
+        if not count or np.shape(levels) != (count,):
+            raise ValueError("Expected one level per existing stage knot on x or y")
+        self._control((_plane(levels, (count,), "stage levels"),), f"levels_{axis}\n".encode("ascii"))
 
     def set_rainfall_spatial_multiplier(self, *, multiplier):
         if not self.rain_count:

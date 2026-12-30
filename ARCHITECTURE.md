@@ -157,3 +157,9 @@ observations with changed controls from the initial checkpoint. Intermediate
 checkpoints belong to the unperturbed controls. This implements the fixed
 timestep semantics needed to test derivatives. Tangent and transpose operators
 remain separate work.
+
+Surface.set_stage_levels accepts signed elevations at existing knots on
+either axis. The worker advertises surface_stage_controls. Device slots
+include the mutable elevations and exclude immutable time grids. With a
+different grid the caller must prepare a new plan. Static face stages and
+time series are distinct controls. The series takes precedence on its axis.
