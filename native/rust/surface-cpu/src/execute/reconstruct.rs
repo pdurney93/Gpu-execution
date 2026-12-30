@@ -19,6 +19,76 @@ unsafe fn state(f: &[First], k: usize) -> [V; 4] {
     columns(rows)
 }
 
+// Test four pairs of neighbours on the same axis. The central wet
+// mask belongs to the stencil using the pair. Avoid the cubic Froude
+// tests for uniform depth, dry sides and diverging velocities.
+#[inline(always)]
+unsafe fn shock_axis<const AXIS: usize>(g: &Grid, f: &[First], k: usize, wet: V) -> i32 {
+    let stride = g.width(AXIS);
+    let a = state(f, k - stride);
+    let b = state(f, k + stride);
+    let (l, r) = (a[0], b[0]);
+    let (u, w) = (a[1 + AXIS], b[1 + AXIS]);
+    let low = _mm256_min_pd(l, r);
+    let depth = _mm256_cmp_pd::<_CMP_GT_OQ>(low, _mm256_set1_pd(g.dry));
+    let steep = _mm256_cmp_pd::<_CMP_GT_OQ>(
+        abs(_mm256_sub_pd(l, r)),
+        _mm256_mul_pd(_mm256_set1_pd(0.04), low),
+    );
+    let converging = _mm256_cmp_pd::<_CMP_GT_OQ>(_mm256_mul_pd(u, r), _mm256_mul_pd(w, l));
+    let possible = _mm256_and_pd(_mm256_and_pd(wet, depth), _mm256_and_pd(steep, converging));
+    if _mm256_movemask_pd(possible) == 0 {
+        return 0;
+    }
+    let gravity = _mm256_set1_pd(g.gravity);
+    let fl = _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(gravity, l), l), l);
+    let fr = _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(gravity, r), r), r);
+    let lo = _mm256_set1_pd(0.64);
+    let hi = _mm256_set1_pd(1.5625);
+    let zero = _mm256_setzero_pd();
+    let positive = _mm256_cmp_pd::<_CMP_GT_OQ>(u, zero);
+    let negative = _mm256_cmp_pd::<_CMP_LT_OQ>(w, zero);
+    let uu = _mm256_mul_pd(u, u);
+    let ww = _mm256_mul_pd(w, w);
+    let right = _mm256_and_pd(
+        _mm256_and_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(r, l), positive),
+        _mm256_and_pd(
+            _mm256_cmp_pd::<_CMP_GT_OQ>(uu, _mm256_mul_pd(lo, fl)),
+            _mm256_or_pd(_mm256_cmp_pd::<_CMP_LE_OQ>(w, zero), _mm256_cmp_pd::<_CMP_LT_OQ>(ww, _mm256_mul_pd(hi, fr))),
+        ),
+    );
+    let left = _mm256_and_pd(
+        _mm256_and_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(l, r), negative),
+        _mm256_and_pd(
+            _mm256_cmp_pd::<_CMP_GT_OQ>(ww, _mm256_mul_pd(lo, fr)),
+            _mm256_or_pd(_mm256_cmp_pd::<_CMP_GE_OQ>(u, zero), _mm256_cmp_pd::<_CMP_LT_OQ>(uu, _mm256_mul_pd(hi, fl))),
+        ),
+    );
+    _mm256_movemask_pd(_mm256_and_pd(possible, _mm256_or_pd(left, right)))
+}
+
+#[target_feature(enable = "avx2")]
+pub(super) unsafe fn shocks(g: &Grid, f: &[First], start: usize, out: &mut [u8]) {
+    let end = start + out.len();
+    let mut groups = out.chunks_exact_mut(4);
+    for (i, flags) in groups.by_ref().enumerate() {
+        let k = start + 4 * i;
+        let h = state(f, k)[0];
+        let wet = _mm256_cmp_pd::<_CMP_GT_OQ>(h, _mm256_set1_pd(g.dry));
+        if _mm256_movemask_pd(wet) == 0 {
+            flags.fill(0);
+            continue;
+        }
+        let x = shock_axis::<0>(g, f, k, wet);
+        let y = shock_axis::<1>(g, f, k, wet);
+        for j in 0..4 {
+            flags[j] = (((x >> j) & 1) | (((y >> j) & 1) << 1)) as u8;
+        }
+    }
+    let tail = groups.into_remainder();
+    super::scalar_shocks(g, f, end - tail.len(), tail);
+}
+
 #[inline(always)]
 unsafe fn bed(g: &Grid, k: usize) -> V {
     let a = &g.geo[k..k + 4];
@@ -267,6 +337,12 @@ fn match_scalar_limiter_and_midpoint() {
     }
     let start = grid.stride + 1;
     let mut out = vec![Trace::default(); grid.stride - 3];
+    let mut reference = vec![0; out.len()];
+    let mut flags = vec![255; out.len()];
+    super::scalar_shocks(&grid, &first, start, &mut reference);
+    // SAFETY: checked AVX2 above. Compare full groups and the scalar tail.
+    unsafe { shocks(&grid, &first, start, &mut flags) };
+    assert_eq!(flags, reference);
     for limiter in 0..=2 {
         grid.limiter = limiter;
         for dt in [0.05, 0.4, 1.] {

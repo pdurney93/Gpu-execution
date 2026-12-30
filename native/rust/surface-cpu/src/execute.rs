@@ -603,7 +603,17 @@ fn sources<const PROJECT: bool>(
     }
 }
 
-fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _: &mut Block) {
+fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _block: &mut Block) {
+    #[cfg(target_arch = "x86_64")]
+    if _block.interior && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 and OS support are checked. Interior spans have
+        // valid neighbours on all four sides, including the last lane.
+        return unsafe { reconstruct::shocks(g, f, start, out) };
+    }
+    scalar_shocks(g, f, start, out);
+}
+
+fn scalar_shocks(g: &Grid, f: &[First], start: usize, out: &mut [u8]) {
     for (j, bits) in out.iter_mut().enumerate() {
         let k = start + j;
         *bits = 0;

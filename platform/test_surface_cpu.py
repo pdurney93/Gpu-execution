@@ -229,7 +229,17 @@ class CpuTests(unittest.TestCase):
             else:
                 self.assertEqual(record["pressure_steps"], 8)
                 self.assertEqual(count, 8)
-            self.assertLessEqual(count, plan.settings["surface_tape_steps"])
+            capacity = plan.settings["surface_tape_steps"]
+            if mixed:
+                # The full clock exceeds capacity. Only a complete matching
+                # prefix may use the retained states, even across rejection.
+                self.assertGreater(count, capacity)
+                plan.begin_reverse()
+                work = plan.reverse_steps(root, clock)
+                self.assertEqual(work["replayed"], count*(count+1)//2)
+                clock = clock[:capacity]
+                count = len(clock)
+            self.assertLessEqual(count, capacity)
             full = count*(count+1)//2
             obs = [(2, [("depth", [8], [1.])]), (count, [("volume_x", [12], [-.1])])]
             fields = ("depth", "hu", "manning", "bed")
