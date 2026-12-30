@@ -881,6 +881,14 @@ impl Surface {
     pub fn tape_steps(&self) -> usize {
         self.params[24] as usize
     }
+    fn prepare_snapshots(&mut self) -> Result<()> {
+        if self.snapshot_batch.is_none() {
+            let mut save = self.params;
+            save[22] = 2;
+            self.snapshot_batch = Some(unsafe { record(&self.engine, save, self.tape_steps())? });
+        }
+        Ok(())
+    }
     pub fn begin_reverse(&mut self) -> Result<()> {
         self.require_state()?;
         self.linear_ready = false;
@@ -890,9 +898,7 @@ impl Surface {
         }
         unsafe {
             if self.reverse_batch.is_none() {
-                let mut save = self.params;
-                save[22] = 2;
-                self.snapshot_batch = Some(record(&self.engine, save, self.tape_steps())?);
+                self.prepare_snapshots()?;
                 self.reverse_batch = Some(record_reverse(
                     &self.engine,
                     self.params,
@@ -1443,7 +1449,17 @@ impl Surface {
     /// pairs. Rejected attempts do not consume a record or a checkpoint.
     pub fn advance_with_clock(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
         let mut result = vec![0.; REPORT + self.statistics_len];
-        let mut tape = if let Some(root) = self.origin {
+        let tape = self.start_tape()?;
+        let report = self.interval(duration, max_steps, false, Some(&mut result), false)?;
+        self.finish_tape(tape, &result[REPORT + self.statistics_len..]);
+        result[..REPORT].copy_from_slice(&report);
+        result[REPORT..REPORT + self.statistics_len]
+            .copy_from_slice(&unsafe { self.engine.read(self.statistics, self.statistics_len)? });
+        Ok(result)
+    }
+
+    fn start_tape(&mut self) -> Result<Option<AcceptedTape>> {
+        let tape = if let Some(root) = self.origin {
             Some(AcceptedTape {
                 root,
                 clock: Vec::new(),
@@ -1464,18 +1480,34 @@ impl Surface {
                 self.engine.write_fields(14, &[cursor])?;
             }
         }
-        let report = self.interval(duration, max_steps, false, Some(&mut result), false)?;
+        Ok(tape)
+    }
+
+    fn finish_tape(&mut self, mut tape: Option<AcceptedTape>, clock: &[f64]) {
         if let Some(record) = tape.as_mut() {
-            let clock = &result[REPORT + self.statistics_len..];
             if self.linearize() && record.clock.len() + clock.len() <= 2 * CLOCK_STEPS {
                 record.clock.extend_from_slice(clock);
                 self.retained = tape;
             }
         }
-        result[..REPORT].copy_from_slice(&report);
-        result[REPORT..REPORT + self.statistics_len]
-            .copy_from_slice(&unsafe { self.engine.read(self.statistics, self.statistics_len)? });
-        Ok(result)
+    }
+
+    /// Re-evaluate the same accepted clock with changed controls and
+    /// retain the new states for the matching adjoint. Only the explicit
+    /// recording command can replace the tape during prescribed replay.
+    pub fn record_replay(&mut self, clock: &[f64]) -> Result<Vec<f64>> {
+        self.require_state()?;
+        if !self.linearize() {
+            return Err("recorded replay requires a linearized plan".into());
+        }
+        self.prepare_snapshots()?;
+        let tape = self.start_tape()?;
+        self.recording = tape.is_some();
+        let reply = self.replay_steps(clock);
+        self.recording = false;
+        let report = reply?;
+        self.finish_tape(tape, clock);
+        Ok(report)
     }
 
     /// Replay a bounded block of absolute start times and accepted durations.

@@ -707,7 +707,7 @@ class Surface(_TransientWorker):
         values = np.empty(sl.stop-sl.start, dtype="<f8")
         return self._call(f"gradient {sl.start} {len(values)}", out=values)
 
-    def replay_steps(self, schedule, *, tangent=False):
+    def replay_steps(self, schedule, *, tangent=False, retain=False):
         """Advance on accepted (start, dt) pairs, with the regular physical guards.
 
         The caller must restore a device checkpoint after a failed interval.
@@ -716,6 +716,10 @@ class Surface(_TransientWorker):
         if tangent:
             self._derivative_layout()
         command = "linear_replay" if tangent else "replay"
+        if retain:
+            if tangent or not self.settings.get("surface_record_replay"):
+                raise ValueError("Retaining fixed states requires a prepared linearized forward replay")
+            command = "record_replay"
         limit = self.settings.get("surface_replay_steps", 0)
         if not limit:
             raise RuntimeError("Update the Vulkan worker for accepted-step replay")

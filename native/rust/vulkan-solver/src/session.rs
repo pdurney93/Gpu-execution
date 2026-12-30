@@ -441,7 +441,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_links":{links},"surface_opening_actions":{linear},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_record_replay":{linear},"surface_links":{links},"surface_opening_actions":{linear},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -648,7 +648,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             ["direction"] => plan
                 .direction(&read_values::<f64>(&mut input, plan.direction_len())?)
                 .map(empty_field),
-            [op @ ("replay" | "linear_replay"), count] => {
+            [op @ ("replay" | "linear_replay" | "record_replay"), count] => {
                 let count = count.parse::<usize>()?;
                 if count > gpu_execution_fvm::Surface::REPLAY_CAPACITY {
                     return Err("surface replay block exceeds device clock".into());
@@ -656,6 +656,8 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 let clock = read_values::<f64>(&mut input, 2 * count)?;
                 if *op == "linear_replay" {
                     plan.linear_steps(&clock)
+                } else if *op == "record_replay" {
+                    plan.record_replay(&clock)
                 } else {
                     plan.replay_steps(&clock)
                 }

@@ -276,10 +276,15 @@ face volumes survive replay. An older worker reports no surface_replay_steps
 capacity and must be upgraded before sending binary clock data.
 
 Lincoln-Environmental/floodwarp dev uses these blocks to reevaluate hydraulic
-observations with changed controls from the initial checkpoint. Intermediate
-checkpoints belong to the unperturbed controls. This implements the fixed
-timestep semantics needed to test derivatives. Tangent and transpose operators
-remain separate work.
+observations with changed controls from the initial checkpoint. Forward perturbations
+can read gauges directly. To differentiate a perturbation, checkpoint the new
+initial state and use `Surface.replay_steps(schedule, retain=True)` on a
+linearized plan advertising `surface_record_replay`. This writes accepted states
+to the same bounded tape as the adaptive forward. A VJP can reuse them only for
+the matching checkpoint and clock. Ordinary replay and tangent calls do not
+publish a new tape. Never reuse intermediate checkpoints from different controls.
+The timestep schedule is fixed. Reconstruction, limiters and pressure decisions
+are evaluated at the replacement state and differentiated on that branch.
 
 Surface.set_stage_levels accepts signed elevations at existing knots on
 either axis. The worker advertises surface_stage_controls. Device slots
