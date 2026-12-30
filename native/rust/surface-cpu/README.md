@@ -130,3 +130,14 @@ Signed face volumes use oriented face indices and accumulate across
 the observation windows in one request. A single saved state and volume
 array are reused for transaction rollback. The maximum step count covers
 the whole request, including earlier successful windows.
+
+## Structures
+
+FloodWarp supplies validated opening and pump rows on initial binding.
+The CPU worker evaluates these after acceptance of the surface fluxes.
+It limits shared passive links in descending sill order, resolves pump
+switches and piecewise lift curves, and records volumes separately from
+the surface faces. Only external pump outflow enters the domain balance.
+Endpoint cells and their neighbours remain eligible on compact runs.
+Checkpoints include all switch flags and cumulative transfer records.
+Hydraulic linearisation currently requires a model without these links.

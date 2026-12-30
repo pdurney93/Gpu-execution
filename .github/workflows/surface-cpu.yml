@@ -15,12 +15,12 @@ on:
 
 permissions:
   contents: read
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   cpu:
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
     env:
@@ -141,6 +141,9 @@ jobs:
           git diff -- native/rust/surface-cpu/src
 
   desktop:
+    concurrency:
+      group: ${{ github.workflow }}-${{ matrix.os }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'push' }}
     if: contains(github.event.head_commit.message, '[wheels-cpu]')
     strategy:
       fail-fast: false

@@ -74,6 +74,7 @@ impl Curve {
 
 #[derive(Clone)]
 pub struct State {
+    pub records: crate::structures::Records,
     pub water: Vec<Water>,
     pub hazard: Vec<[f64; 2]>,
     // Resident checkpoints share immutable planes until the first rebind.

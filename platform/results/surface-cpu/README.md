@@ -153,3 +153,17 @@ ran at 15.30 million nominal cell-steps/s, 89.8% of the physical GTX
 1050 Vulkan rate and 86.9% of CUDA graph throughput. This experiment
 compared two Rust revisions. See the FloodWarp scaling benchmark for
 paired Warp CPU measurements.
+
+[Fused donor budget](fused.json) compares the next change on EPYC 9V74.
+After an unlimited step the worker gathers the exact donor test with
+the update. If even one cell would drain, the worker discards the
+pending update and runs the separate budget and scaled update. The
+745 accepted steps all used the fused check. Combined budget and update
+fell from 10.94 to 9.20 s, and the Orton loop from 33.29 to 31.38 s.
+A regression injects a draining rate across a strip boundary.
+
+On the refined mesh, candidate flux storage can hold the accepted flux
+after all cell budgets have been evaluated. This saves 40 bytes per face
+and a pass whenever all factors equal one. The paired series took 12.39 s
+automatic, 18.49 s subcycled and 37.61 s explicit, down from 12.88, 19.74
+and 40.14 s. Both comparisons reproduced the previous outputs exactly.

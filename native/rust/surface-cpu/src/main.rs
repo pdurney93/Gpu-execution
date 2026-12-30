@@ -9,6 +9,7 @@ mod leaf;
 mod linear;
 mod model;
 mod pressure;
+mod structures;
 
 use execute::Engine;
 use model::*;
@@ -89,7 +90,8 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     let mixed = integer(r)? != 0;
     // Same limiter and face-law word as Surface's direct worker.
     let flags = integer(r)?;
-    if flags >= 128 {
+    let attached = flags & 128 != 0;
+    if flags >= 256 {
         return Err("unknown Hancock face options".into());
     }
     let limiter = (flags & 3) as u32;
@@ -111,6 +113,7 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         return Err("unsupported CPU surface layout".into());
     }
     let mut s = State {
+        records: Default::default(),
         water: vec![Water::default(); n],
         hazard: Vec::new(),
         controls: std::sync::Arc::new(vec![Control::default(); n]),
@@ -287,7 +290,11 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     if !history {
         s.initial = g.totals(&s.water)[0];
     }
-    let engine = Engine::new(g, s);
+    let mut engine = Engine::new(g, s);
+    if attached {
+        engine.network=Some(structures::Network::load(r, &engine.grid, &mut engine.state.records)?);
+        engine.refresh();
+    }
     engine.check()?;
     Ok(engine)
 }
@@ -359,6 +366,14 @@ impl Session {
                     report.truncate(20);
                 }
                 return Ok(encode(&report));
+            }
+            "structure_records" => return Ok(e.state.records.encode()),
+            "pump_enabled" => {
+                let flags=values(r,e.state.records.enabled.len())?;
+                for &v in &flags {
+                    if v!=0. && v!=1. {return Err("invalid pump switch".into());}
+                }
+                e.state.records.enabled=flags;
             }
             "bed" => {
                 if self.actions.is_none() {
@@ -721,6 +736,9 @@ fn main() -> io::Result<()> {
     } else if !linearize && method != "--surface-options" && !method.is_empty() {
         return reply(&mut output, Err("unsupported CPU surface method".into()));
     }
+    if linearize && engine.network.is_some() {
+        return reply(&mut output,Err("linear actions for hydraulic structures are unavailable".into()));
+    }
     let actions = if linearize {
         if engine.grid.mode != Mode::Dense {
             return reply(
@@ -741,12 +759,13 @@ fn main() -> io::Result<()> {
         None
     };
     let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
+    let network=engine.network.is_some();
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_reverse_seeds":{samples},"surface_tape_steps":1,
         "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},
-        "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
+        "surface_structures":{network},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)
     );
     reply(&mut output, Ok(settings.into_bytes()))?;

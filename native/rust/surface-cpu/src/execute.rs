@@ -14,7 +14,7 @@ pub(crate) struct Block {
     wet: bool,
     pending_wet: bool,
     interior: bool,
-    always: bool,
+    pub(crate) always: bool,
     rain: bool,
     needed: bool,
     retire: u8,
@@ -76,6 +76,7 @@ pub struct Metrics {
 }
 
 pub struct Engine {
+    pub network: Option<crate::structures::Network>,
     pub grid: Grid,
     pub state: State,
     pub metrics: Metrics,
@@ -97,6 +98,7 @@ impl Engine {
     pub fn new(grid: Grid, state: State) -> Self {
         let n = grid.geo.len();
         let mut engine = Self {
+            network: None,
             state,
             gravity: None,
             metrics: Metrics::default(),
@@ -120,7 +122,11 @@ impl Engine {
     pub fn allocated(&self) -> usize {
         use std::mem::size_of_val as bytes;
         let extra = self.gravity.as_ref().map_or(0, Gravity::bytes);
-        extra
+        let structures=match &self.network {
+            Some(v)=>v.bytes(&self.state.records),
+            None=>0,
+        };
+        extra + structures
             + bytes(self.grid.geo.as_slice())
             + bytes(self.state.controls.as_slice())
             + bytes(self.state.bed.as_slice())
@@ -150,6 +156,7 @@ impl Engine {
         self.set_bed(checkpoint.bed.clone());
         let state = &mut self.state;
         state.water.clone_from(&checkpoint.water);
+        state.records.clone_from(&checkpoint.records);
         state.hazard.clone_from(&checkpoint.hazard);
         state.controls.clone_from(&checkpoint.controls);
         state.curves.clone_from(&checkpoint.curves);
@@ -197,6 +204,9 @@ impl Engine {
             }
             b.always |= (g.live && c.rain > 0.) || g.kind.contains(&3);
             b.rain |= g.live && c.mult > 0.;
+        }
+        if let Some(network)=&self.network {
+            network.mark(&mut self.blocks);
         }
         // Classify by static geometry, never by wetness. Each owned cell
         // and all four of its neighbours must be inside the live mask.
@@ -370,7 +380,7 @@ impl Engine {
         self.finish_trial(trial, bound)
     }
 
-    fn finish_trial(&mut self, trial:Trial, bound:f64) -> Result<f64> {
+    fn finish_trial(&mut self, trial: Trial, bound: f64) -> Result<f64> {
         let grid = &self.grid;
         let blocks = &mut self.blocks;
         let parallel = self.parallel;
@@ -396,7 +406,7 @@ impl Engine {
                 for block in blocks.iter() {
                     self.metrics.unit_donor_cells += block.cells as u64;
                 }
-                return self.accept(bound);
+                return self.accept(bound, trial.dt);
             }
             for block in blocks.iter_mut() {
                 block.invalid = false;
@@ -441,7 +451,7 @@ impl Engine {
         };
         pass(&update, &mut self.pending, blocks, parallel, advance);
         self.metrics.phases[4] += phase.elapsed().as_secs_f64();
-        self.accept(bound)
+        self.accept(bound, trial.dt)
     }
 
     pub fn initial_hazard(&mut self) -> Result<()> {
@@ -453,7 +463,17 @@ impl Engine {
         Ok(())
     }
 
-    fn accept(&mut self, bound: f64) -> Result<f64> {
+    fn accept(&mut self, bound: f64, dt:f64) -> Result<f64> {
+        if let Some(network)=&mut self.network {
+            // Post-surface transfers run only on an admissible trial.
+            // Replace temporary peak depths before sampling hazard.
+            for b in &self.blocks {
+                if b.invalid {
+                    return Err("invalid pre-transfer hydraulic state".into());
+                }
+            }
+            network.apply(&self.grid,&self.state.water,&mut self.pending,&mut self.state.records,dt)?;
+        }
         if !self.state.hazard.is_empty() {
             // This point is beyond all CFL and projection retry gates.
             // Failed physical checks invalidate the entire interval.
@@ -827,7 +847,11 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
 impl Engine {
     pub fn check(&self) -> Result<[f64; 6]> {
         let [water, soil, rain, inflow, outflow] = self.grid.totals(&self.state.water);
-        let net = inflow - outflow;
+        let exported=match &self.network {
+            Some(net)=>net.exported(&self.state.records),
+            None=>0.,
+        };
+        let net = inflow - outflow - exported;
         let residual = water + soil - rain - net - self.state.initial;
         let scale = water.abs() + soil + rain + net.abs() + self.state.initial;
         if !scale.is_finite() || !residual.is_finite() || residual.abs() > 1e-10 * scale.max(1.) {
@@ -953,44 +977,74 @@ mod tests {
         let stride = 3 * BLOCK;
         let n = 3 * stride;
         let mut grid = Grid {
-            nx: 2*BLOCK, ny: 1, stride, geo: vec![Geometry {size:[1.,1.], ..Geometry::default()};n],
-            gravity: 9.81, dry: 1e-8, cfl: 0.4, max_dt: 1., min_dt: 0.,
-            stage:Stage::Velocity, constant_free:false, low_froude:false,
-            mixed:false, graded:false, routed:false, limiter:1,
-            directional:false, predictor:0, mode:Mode::Dense,
+            nx: 2 * BLOCK,
+            ny: 1,
+            stride,
+            geo: vec![
+                Geometry {
+                    size: [1., 1.],
+                    ..Geometry::default()
+                };
+                n
+            ],
+            gravity: 9.81,
+            dry: 1e-8,
+            cfl: 0.4,
+            max_dt: 1.,
+            min_dt: 0.,
+            stage: Stage::Velocity,
+            constant_free: false,
+            low_froude: false,
+            mixed: false,
+            graded: false,
+            routed: false,
+            limiter: 1,
+            directional: false,
+            predictor: 0,
+            mode: Mode::Dense,
         };
         let k = stride + BLOCK - 1;
         grid.geo[k].live = true;
-        grid.geo[k+1].live = true;
+        grid.geo[k + 1].live = true;
         let mut state = State {
-            water:vec![Water::default();n], hazard:Vec::new(),
-            controls:vec![Control::default();n].into(), bed:Default::default(),
-            curves:Default::default(), initial:1., time:0., steps:0, next:0.5,
+            records: Default::default(),
+            water: vec![Water::default(); n],
+            hazard: Vec::new(),
+            controls: vec![Control::default(); n].into(),
+            bed: Default::default(),
+            curves: Default::default(),
+            initial: 1.,
+            time: 0.,
+            steps: 0,
+            next: 0.5,
         };
         state.water[k].q[0] = 1.;
-        let mut e = Engine::new(grid,state);
-        let t = Trial {dt:0.5, ..Trial::default()};
+        let mut e = Engine::new(grid, state);
+        let t = Trial {
+            dt: 0.5,
+            ..Trial::default()
+        };
         e.select(t);
         e.first[k].q[0] = 1.;
-        e.faces[k+1][0].flux[0] = 4.;
+        e.faces[k + 1][0].flux[0] = 4.;
         e.finish_trial(t, 0.5).unwrap();
         let moved = 1. - 2e-15;
-        assert_eq!(e.state.water[k].q[0],1.-moved);
-        assert_eq!(e.state.water[k+1].q[0],moved);
-        assert_eq!(e.state.water[k+1].volume[0],moved);
-        assert_eq!(e.donor[k],0.5*moved);
+        assert_eq!(e.state.water[k].q[0], 1. - moved);
+        assert_eq!(e.state.water[k + 1].q[0], moved);
+        assert_eq!(e.state.water[k + 1].volume[0], moved);
+        assert_eq!(e.donor[k], 0.5 * moved);
         e.check().unwrap();
-        e.faces[k+1][0].flux[0] = -0.25;
+        e.faces[k + 1][0].flux[0] = -0.25;
         for _ in 0..2 {
             e.select(t);
-            for i in [k,k+1] {
+            for i in [k, k + 1] {
                 e.first[i].q = e.state.water[i].q;
             }
             e.finish_trial(t, 0.5).unwrap();
-            assert_eq!(e.donor[k],1.);
+            assert_eq!(e.donor[k], 1.);
             e.check().unwrap();
         }
-        assert_eq!(e.metrics.fused_budgets,1);
-        assert_eq!(e.state.water[k+1].volume[0],moved-0.25);
+        assert_eq!(e.metrics.fused_budgets, 1);
+        assert_eq!(e.state.water[k + 1].volume[0], moved - 0.25);
     }
 }

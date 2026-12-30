@@ -379,7 +379,7 @@ struct Scaling<'a> {
 fn scale_chunk((block, (faces, ctx)): (usize, (&mut [Interface], &Scaling))) {
     let start = ctx.first + block * GRAIN;
     for (p, site) in faces.iter_mut().enumerate() {
-        let ends = ctx.mesh.edges[ctx.set.faces[start+p]].ends;
+        let ends = ctx.mesh.edges[ctx.set.faces[start + p]].ends;
         let flux = &mut site.face.flux;
         let source = ends[usize::from(flux[0] < 0.)];
         if source != NONE {
@@ -393,20 +393,29 @@ fn scale_chunk((block, (faces, ctx)): (usize, (&mut [Interface], &Scaling))) {
     }
 }
 
-fn scale(mesh:&Mesh, set:&Active, donor:&[f64], first:usize, faces:&mut [Interface]) {
-    let ctx = Scaling {mesh, set, donor, first};
+fn scale(mesh: &Mesh, set: &Active, donor: &[f64], first: usize, faces: &mut [Interface]) {
+    let ctx = Scaling {
+        mesh,
+        set,
+        donor,
+        first,
+    };
     let n = faces.len();
     if n >= 4096 && rayon::current_num_threads() > 1 {
-        faces.par_chunks_mut(GRAIN)
-             .zip(rayon::iter::repeat_n(&ctx, n.div_ceil(GRAIN)))
-             .enumerate()
-             .for_each(scale_chunk);
+        faces
+            .par_chunks_mut(GRAIN)
+            .zip(rayon::iter::repeat_n(&ctx, n.div_ceil(GRAIN)))
+            .enumerate()
+            .for_each(scale_chunk);
     } else {
-        scale_chunk((0,(faces,&ctx)));
+        scale_chunk((0, (faces, &ctx)));
     }
 }
 
-fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Interface], Option<&Projection>), p: usize) -> Update {
+fn advance(
+    &(ctx, faces, pressure): &(&Fluxes, &[Interface], Option<&Projection>),
+    p: usize,
+) -> Update {
     let mesh = ctx.mesh;
     let i = ctx.set.ids[p];
     let s = &mesh.sites[i];
@@ -707,7 +716,7 @@ impl Engine {
                     dt,
                 };
                 let factor = limited_pass(
-                    &(&fluxes,self.faces.as_slice()),
+                    &(&fluxes, self.faces.as_slice()),
                     &mut self.donor[..n],
                     0,
                     draining,

@@ -160,7 +160,7 @@ impl Subcycle {
             base: w.base,
             dt,
         };
-        if limited_pass(&(&slow,&*w.faces), &mut w.donor[n..], n, draining) < 1. {
+        if limited_pass(&(&slow, &*w.faces), &mut w.donor[n..], n, draining) < 1. {
             scale(m, set, w.donor, nf, &mut w.faces[nf..]);
         }
         for (slot, remaining) in self.available.iter_mut().enumerate() {
@@ -234,9 +234,9 @@ impl Subcycle {
                 mesh: m,
                 set,
                 base: w.base,
-                    dt: step,
+                dt: step,
             };
-            let mut factor = limited_pass(&(&flux,&*w.faces), &mut w.donor[..n], 0, draining);
+            let mut factor = limited_pass(&(&flux, &*w.faces), &mut w.donor[..n], 0, draining);
             for (slot, remaining) in self.available.iter_mut().enumerate() {
                 let p = n + slot;
                 let i = set.ids[p];
