@@ -540,3 +540,47 @@ dev with the prepared six-week case. The detailed device and control
 timings are in FloodWarp's `benchmarks/leaf_adjoint_gtx1050.json`.
 The production-duration cost of a reverse history cannot be inferred
 from eight accepted steps.
+
+### Refined-grid friction and cell limit reuse
+
+[GTX 1050 paired profiles](leaf-source-profile.json) after the diagonal
+reduction above. FP64 on 304,552 leaves. Crest and recession use the
+face predictor and diagonal pressure preconditioner. Channel uses the
+hydraulic switch and stays compact. Measurements are milliseconds.
+
+| Window | Worker before / after | Source + update before / after | Subcycle cell limits + backup before / after |
+|---|---:|---:|---:|
+| Crest 4 s | 124.90 / 97.47 | 48.00 / 31.04 | 4.50 / 0.99 |
+| Channel 40 s | 104.31 / 80.18 | 34.38 / 17.69 | — |
+| Recession 4 s | 141.41 / 96.40 | 40.19 / 24.82 | 5.11 / 1.11 |
+
+The release worker reduces the FP64 cube root to a bounded mantissa,
+uses a rational initial estimate and applies one Halley correction.
+The optional single-precision Manning power is unchanged. At zero
+source and sink the two consecutive friction factors at fixed depth
+compose into a single update. The source derivatives still differentiate
+the two exchanges to retain the response to a perturbation at zero.
+The subcycle snapshot computes the first fast-cell CFL bound. Later
+trials read the bound left by the last accepted update. Retrying keeps
+the bound. Outer rollback restores state and computes a fresh bound.
+
+Both workers made the same step and retry decisions, including four
+rejected short steps at crest and one in recession. PCG took 59 and 64
+iterations respectively. The largest depth difference was below 1.2e-15 m
+and water residuals stayed below 4.3e-9 m³. Frequencies varied, particularly
+in recession. Unchanged kernel times varied too. Use these profiles to
+locate costs. They do not isolate individual speedups or replace the
+unprofiled comparisons. Set `DW_VK_PROFILE=1` for per-kernel timings
+on fixed-clock signed-grid replay, tangent and transpose passes as well.
+
+The same receipt includes the unprofiled two-window comparison in
+`matched`. At crest the Vulkan worker loop went from 212 to 199 ms.
+With full state exchange the two calls took 319 and 312 ms respectively,
+against 235 ms on CUDA. In recession the worker went from 144 to 216 ms
+and wall time from 276 to 384 ms against 207 ms on CUDA. The second
+four-second window alone took 143 ms in the new worker. Isolating that
+window with the saved CUDA state gave 79.35 and 65.78 ms on the old
+worker, 70.74 and 59.59 ms on the new one. All four runs used 58 iterations
+and matched CUDA within 4e-15 across h, hu and hv. The isolated window
+did not reproduce the slowdown. Its cause remains unresolved. Retain the
+lower kernel cost without claiming a faster application on this laptop.

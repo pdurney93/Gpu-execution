@@ -91,6 +91,24 @@ unsafe fn record(
 }
 
 impl Leaf {
+    unsafe fn run_kernels(
+        &self,
+        replay: &Replay,
+        out: &mut [f64; REPORT],
+        phase: &str,
+    ) -> Result<()> {
+        let timing = self.engine.run(replay, out)?;
+        if !replay.labels.is_empty() {
+            let times = self.engine.c.times(timing.start, replay.labels.len())?;
+            let mut kernels = std::collections::BTreeMap::new();
+            for (&label, ns) in replay.labels.iter().zip(times) {
+                *kernels.entry(label).or_insert(0.) += ns * 1e-6;
+            }
+            eprintln!("{phase} kernels_ms={kernels:?}");
+        }
+        Ok(())
+    }
+
     pub fn dimensions(header: &[i32]) -> Result<(usize, usize, usize)> {
         let [n, m, inside, rule] = *header else {
             return Err("invalid leaf header".into());
@@ -697,15 +715,7 @@ impl Leaf {
                 } else {
                     &self.batch[mode]
                 };
-                let timing = self.engine.run(replay, &mut out)?;
-                if !replay.labels.is_empty() {
-                    let times = self.engine.c.times(timing.start, replay.labels.len())?;
-                    let mut kernels = std::collections::BTreeMap::new();
-                    for (&label, ns) in replay.labels.iter().zip(times) {
-                        *kernels.entry(label).or_insert(0.) += ns * 1e-6;
-                    }
-                    eprintln!("leaf kernels_ms={kernels:?}");
-                }
+                self.run_kernels(replay, &mut out, "leaf")?;
                 syncs += 1;
                 choose = switching && out[9] < 0.;
                 if out[6] != 0. {

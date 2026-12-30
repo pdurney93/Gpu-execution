@@ -74,7 +74,6 @@ void cycleStep(){
     dispatchSize(60,run?(FAST_N+255)/256:0);
     if(run) s[9]=1.0LF;
 #elif defined(LF_SC_CAP)
-    if(!OUTER && (s[0]!=0.0LF || IN_FLIGHT==0.0LF || s[6]!=0.0LF)) return;
     double value=1e300LF;
     if(id<COUNT) {
         int k=cellIndex();
@@ -115,14 +114,25 @@ void cycleStep(){
         d[FACES+f]=0.0LF;
         for(int j=0;j<5;j++) d[INTEGRAL+j*CROSS_N+id]=0.0LF;
     }
-#elif defined(LF_SC_SAVE) || defined(LF_SC_RESTORE)
-    if(id>=FAST_N) return;
+#elif defined(LF_SC_SAVE)
+    // Capture the first short-step CFL bound while the fast state is
+    // already in registers. Every accepted LF_UPDATE writes the next
+    // bound for precisely the same cells. A rejection keeps both.
+    if(s[10]==0.0LF) return;
+    double value=1e300LF;
+    if(id<FAST_N) {
+        int k=indices[p.head+id];
+        dvec3 q=stateAt(WATER,k);
+        value=cellCap(k,q);
+        for(int j=0;j<3;j++) d[BACKUP+j*FAST_N+id]=q[j];
+        for(int j=3;j<7;j++) d[BACKUP+j*FAST_N+id]=d[WATER+j*p.n+k];
+    }
+    double cap=minimumCap(value);
+    if(lane==0) d[LIMITS+group]=cap;
+#elif defined(LF_SC_RESTORE)
+    if(id>=FAST_N || RESTORE==0.0LF) return;
     int k=indices[p.head+id];
-#ifdef LF_SC_SAVE
-    if(s[10]!=0.0LF) for(int j=0;j<7;j++) d[BACKUP+j*FAST_N+id]=d[WATER+j*p.n+k];
-#else
-    if(RESTORE!=0.0LF) for(int j=0;j<7;j++) d[WATER+j*p.n+k]=d[BACKUP+j*FAST_N+id];
-#endif
+    for(int j=0;j<7;j++) d[WATER+j*p.n+k]=d[BACKUP+j*FAST_N+id];
 #elif defined(LF_SC_RESERVE) || defined(LF_SC_LIMIT)
     if(s[10]==0.0LF || id>=p.w) return;
     int k=indices[p.part+id];

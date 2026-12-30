@@ -86,6 +86,12 @@ double cellCap(int k,dvec3 q) {
 dvec3 splitSource(int k,dvec3 q,out double loss) {
     double amount=0.5LF*DT*d[RAIN+k];
     double n=d[ROUGH+k];
+    // At fixed h the two quarter drags compose exactly. Keep the
+    // split map for any gain or loss, including balanced exchanges.
+    if(amount==0.0LF && d[SINK+k]==0.0LF) {
+        loss=0.0LF;
+        return dragFor(q,n,0.5LF*DT);
+    }
     dvec3 before=dragFor(q,n,0.25LF*DT);
     double taken=min(before.x+amount,0.5LF*DT*d[SINK+k]);
     loss=d[AREA+k]*taken;

@@ -406,6 +406,11 @@ impl Trajectory {
     }
     fn run(&mut self, l: &Leaf, mut count: usize, pass: Pass) -> Result<()> {
         let mut report = [0.; REPORT];
+        let phase = match pass {
+            Pass::Primal => "leaf replay",
+            Pass::Tangent => "leaf tangent",
+            Pass::Reverse => "leaf reverse",
+        };
         while count > 0 {
             let batch = !l.projected && count >= BATCH;
             let cmd = match pass {
@@ -417,7 +422,7 @@ impl Trajectory {
                 let mut current = segment;
                 loop {
                     self.syncs += 1;
-                    if let Err(e) = unsafe { l.engine.run(current, &mut report) } {
+                    if let Err(e) = unsafe { l.run_kernels(current, &mut report, phase) } {
                         if report[0] == 6. {
                             return Err("fixed replay exceeds the cell CFL limit".into());
                         }

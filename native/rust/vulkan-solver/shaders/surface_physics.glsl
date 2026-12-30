@@ -7,11 +7,19 @@ double positiveRoot(double h) {
     if(h==0.0LF) return 0.0LF;
     int e;
     double m=frexp(h,e);
+    // [3/3] Pade approximation of cbrt(m) about 1, followed by one
+    // cubic Halley correction. Bound the seed error below 6e-8 by
+    // keeping the mantissa between sqrt(1/2) and sqrt(2).
+    if(m<0.7071067811865475244LF) {m+=m;e--;}
+    double a=((7.0LF*m+42.0LF)*m+30.0LF)*m+2.0LF;
+    double b=((2.0LF*m+30.0LF)*m+42.0LF)*m+7.0LF;
+    double root=a/b,cube=root*root*root;
+    root*=(cube+2.0LF*m)/(2.0LF*cube+m);
     int q=e/3;
     if(q*3>e) q--;
-    m=ldexp(m,e-3*q);
-    double root=1.0LF;
-    for(int i=0;i<7;i++) root=(2.0LF*root+m/(root*root))/3.0LF;
+    int rem=e-3*q;
+    if(rem==1) root*=1.2599210498948731648LF;
+    if(rem==2) root*=1.5874010519681994748LF;
     return ldexp(root,q);
 }
 double power73(double h) {

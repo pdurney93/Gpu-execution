@@ -102,7 +102,6 @@ pub unsafe fn record(engine: &Engine, mut fast: Params, projection: &Projection)
         cmd.launch("lf_accept", slow, outer);
         cmd.launch("lf_sc_reserve", slow, fast[24]);
         cmd.launch("lf_sc_save", slow, nc);
-        cmd.launch("lf_sc_cap", fast, nc);
         cmd.launch("lf_sc_begin", fast, 256);
         cmd.launch("lf_source", fast, nc);
         cmd.launch("lf_predict", fast, nc);
