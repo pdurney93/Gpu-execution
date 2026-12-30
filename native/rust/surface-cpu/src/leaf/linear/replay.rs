@@ -18,13 +18,17 @@ impl Trajectory {
         // Checkpoints contain conserved fields, never a stale support.
         // Within an interval, only a previously packed cell could have
         // gained water. Rebinding any field requires a complete scan.
-        e.active.rebuild(mesh, &e.state, true, !e.valid_ids);
+        e.active.rebuild(mesh, &e.state, e.pressure.is_none(), !e.valid_ids);
         e.valid_ids = true;
         let a = &e.active;
         let (n, m) = (a.ids.len(), a.faces.len());
         let mut cap = mesh.maximum;
         for &i in &a.ids {
-            cap = cap.min(mesh.cell_cap(i, e.state[i].q));
+            let bound = match &e.pressure {
+                Some(p) => p.cap(mesh, i, e.state[i].q),
+                None => mesh.cell_cap(i, e.state[i].q),
+            };
+            cap = cap.min(bound);
         }
         if dt > cap {
             return Err("fixed replay exceeds the cell CFL limit".into());
@@ -35,12 +39,16 @@ impl Trajectory {
             &mut e.mid[..n],
             reconstruct,
         );
-        let face_cap = limited_pass(
+        let face_cap = if let Some(p) = &mut e.pressure {
+            p.project(mesh, a, &e.base, &e.mid, dt, &mut e.faces[..m])?
+        } else {
+            limited_pass(
             &(mesh, a, e.mid.as_slice()),
             &mut e.faces[..m],
             0,
             interface,
-        );
+        )
+        };
         if dt > face_cap {
             return Err("fixed replay exceeds the face CFL limit".into());
         }
@@ -59,7 +67,7 @@ impl Trajectory {
             scale(mesh, a, &e.donor, 0, &mut e.faces[..m]);
         }
         let bound = limited_pass(
-            &(&ctx, e.faces.as_slice(), None),
+            &(&ctx, e.faces.as_slice(), e.pressure.as_ref()),
             &mut e.pending[..n],
             0,
             update::<false>,
@@ -77,8 +85,10 @@ impl Trajectory {
             for &i in &a.ids {
                 predict::apply::<1, false>(e, l, i, dt, v);
             }
-            for &k in &a.faces {
-                faces::apply::<1>(e, l, k, v);
+            projected::predict::<false>(e, l, dt, v);
+            if let Some(p) = &mut e.pressure {
+                projected::solve::<false>(p, mesh, &e.faces, l, dt, v)?;
+                projected::correct::<false>(e, l, dt, v);
             }
             if factor < 1. {
                 cells::donors::<false>(e, l, &self.raw, dt, v);
@@ -89,9 +99,11 @@ impl Trajectory {
             if factor < 1. {
                 cells::donors::<true>(e, l, &self.raw, dt, v);
             }
-            for &k in &a.faces {
-                faces::apply::<25>(e, l, k, v);
+            if e.pressure.is_some() {
+                projected::correct::<true>(e, l, dt, v);
+                projected::solve::<true>(e.pressure.as_mut().unwrap(), mesh, &e.faces, l, dt, v)?;
             }
+            projected::predict::<true>(e, l, dt, v);
             for &i in &a.ids {
                 predict::apply::<19, true>(e, l, i, dt, v);
             }

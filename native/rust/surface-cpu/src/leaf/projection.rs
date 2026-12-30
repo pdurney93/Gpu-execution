@@ -21,10 +21,13 @@ pub struct Projection {
     pub auto: bool,
     pub warm: bool,
     pub previous_dt: f64,
-    row: Vec<usize>,
+    pub(super) row: Vec<usize>,
     edge: Vec<usize>,
-    faces: Vec<usize>,
-    cycle: Cycle,
+    pub(super) faces: Vec<usize>,
+    pub(super) cycle: Cycle,
+    // Allocated only on workers dedicated to a fixed trajectory.
+    pub(super) candidate: Vec<Face>,
+    pub(super) loaded: Vec<bool>,
 }
 
 impl Projection {
@@ -59,6 +62,8 @@ impl Projection {
             row,
             edge,
             faces,
+            candidate: Vec::new(),
+            loaded: Vec::new(),
             cycle: Cycle::new(area, &pairs, parents)?,
         })
     }
@@ -105,6 +110,9 @@ impl Projection {
         for (e, &k) in self.faces.iter().enumerate() {
             let j = set.edge[k];
             weights[e] = if faces[j].limit == f64::INFINITY {
+                if !self.candidate.is_empty() {
+                    self.candidate[e] = faces[j].face;
+                }
                 // The sign of the internal coefficient is positive.
                 faces[j].face.flux[2]
             } else {
@@ -123,6 +131,9 @@ impl Projection {
                 }
                 let rate = faces[set.edge[l.face()]].face.flux[0] * l.span;
                 rhs += if l.side() == 0 { -rate } else { rate };
+            }
+            if !self.loaded.is_empty() {
+                self.loaded[j] = diagonal != m.sites[i].area;
             }
             right[j] = if diagonal == m.sites[i].area {
                 0.

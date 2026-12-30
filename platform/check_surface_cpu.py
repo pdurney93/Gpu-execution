@@ -251,6 +251,56 @@ def check_leaf_pressure():
             np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
 
 
+def check_signed_projection():
+    """Both sides of the packed operator, including a partial pressure mask."""
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 2, 2) for y in range(0, 12, 2) for x in range(0, 12, 2)]
+    leaves += [(x, y, 1, 1) for y in range(12) for x in range(12, 27)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    rng = np.random.default_rng(38219)
+    n = grid.n
+    x, y = grid.centres.T
+    bed = .001*(27.-x)+.006*rng.normal(size=n)
+    model = create_local_solver(grid, device="cpu", bed_elevation=bed, manning_n=.028+.0001*y,
+                                maximum_dt=.11, implicit_gravity=True, pressure_mask=x < 23,
+                                pressure_preconditioner="packed")
+    model.set_water_depth(1.-bed+.02*rng.normal(size=n))
+    model.set_momentum(hu=.015+.002*rng.normal(size=n), hv=.001*rng.normal(size=n))
+    model.set_source_rates(rain=.0003, infil=.0001)
+    model.set_boundary_inflow(side="west", discharge_m3_s=.21)
+    fields = dict(manning=model.cells.roughness.numpy(), bed=bed, boundary=model.faces.boundary_value.numpy())
+    direction = {k: rng.normal(size=v.shape)*.002 for k, v in fields.items()}
+    rows = [(field, np.arange(n)) for field in ("depth", "hu", "hv")]
+    rows.append(("volume", np.arange(model.faces.axis.size)))
+    seed = rng.normal(size=3*(3*n+model.faces.axis.size))
+    for threads in (1, 4):
+        with LeafSurface.from_floodwarp(model, threads=threads) as plan:
+            forward = plan.record_observations([.11]*3, [rows]*3)
+            assert forward["pressure_solves"] == forward["steps"] == 3
+            _, values = plan.fixed_action()
+            np.testing.assert_array_equal(forward["predictions"], values)
+            _, tangent = plan.fixed_action(direction=direction)
+            stats, gradient = plan.fixed_action(seed=seed, checkpoints=1)
+            lhs = tangent @ seed
+            rhs = sum(gradient[k] @ value for k, value in direction.items())
+            assert stats["pressure_solves"] == stats["replay_steps"]+3
+            assert stats["pressure_max_residual_ratio"]**2 <= 1.01
+            np.testing.assert_allclose(lhs, rhs, rtol=2.e-9, atol=1.e-10)
+            if threads == 1:
+                baseline = gradient
+            for k in gradient:
+                np.testing.assert_array_equal(gradient[k], baseline[k])
+            trials = []
+            for eps in (-1.e-5, 1.e-5):
+                change = {k: x0+eps*direction[k] for k, x0 in fields.items()}
+                trials.append(plan.fixed_action(controls=change)[1])
+            error = np.max(abs(tangent-(trials[1]-trials[0])/2.e-5))
+            print("Signed projection", threads, stats, "transpose", abs(lhs-rhs), "direction", error, flush=True)
+            assert error < 2.e-8
+
+
 def check_two_rate():
     from floodwarp import LocalGrid, create_local_solver
     from gpu_execution.leaf_cpu import LeafSurface
@@ -463,6 +513,7 @@ if __name__ == "__main__":
     check_leaf()
     check_local_actions()
     check_leaf_pressure()
+    check_signed_projection()
     check_two_rate()
     check_dry_clock()
     check_boundary_actions()

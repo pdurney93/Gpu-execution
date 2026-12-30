@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Fixed-clock actions for the explicit signed mesh. The trajectory worker
+//! Fixed-clock actions for the single-rate signed mesh. The trajectory worker
 //! owns one immutable initial state and rewinds it for each control trial.
 //! Adapted from FloodWarp by Lincoln Agritech Ltd and Patrick Durney.
 use super::*;
@@ -10,6 +10,7 @@ use std::str::SplitWhitespace;
 mod cells;
 mod faces;
 mod predict;
+mod projected;
 mod replay;
 
 type Vector<const N: usize> = [Jet<N>; 3];
@@ -96,6 +97,7 @@ pub(super) struct Trajectory {
     initial_ids: Vec<usize>,
     roots: Vec<Frame>,
     steps: usize,
+    extra_bytes: usize,
 }
 
 fn finite_value(v: &f64) -> bool {
@@ -120,8 +122,8 @@ pub(super) fn record(
     let rows = arg::<usize>(&mut words)?;
     let count = arg::<usize>(&mut words)?;
     let mut limit = arg::<usize>(&mut words)?;
-    if e.pressure.is_some() || e.two.is_some() || e.trajectory.is_some() {
-        return Err("expected a fresh single-rate explicit trajectory".into());
+    if e.pressure.as_ref().is_some_and(automatic_pressure) || e.two.is_some() || e.trajectory.is_some() {
+        return Err("expected a fresh single-rate trajectory with a fixed method".into());
     }
     if !(1..=65536).contains(&rows)
         || count < rows
@@ -162,13 +164,22 @@ pub(super) fn record(
     for (j, edge) in e.mesh.edges[l.interior..].iter().enumerate() {
         controls[7 * l.n + j] = edge.value;
     }
+    let mut rows_pressure = 0;
+    let mut extra_bytes = 0;
+    if let Some(p) = &mut e.pressure {
+        rows_pressure = p.ids.len();
+        p.loaded.resize(rows_pressure, false);
+        p.candidate.resize(p.faces.len(), Face::default());
+        extra_bytes = p.candidate.capacity() * std::mem::size_of::<Face>() + p.loaded.capacity();
+    }
+    let sparse = e.pressure.is_none();
     let initial = e.state.clone();
     let mut windows = Vec::with_capacity(rows);
     let mut reply = vec![0.; 4 + rows + count];
     let mut begin = 0;
     e.recording = Some(Vec::new());
     for (row, dt) in durations.into_iter().enumerate() {
-        let summary = e.run(dt, limit, true, false, false, row != 0)?;
+        let summary = e.run(dt, limit, sparse, false, false, row != 0)?;
         limit -= summary[1] as usize;
         let stop = e.recording.as_ref().unwrap().len();
         let end = begin + sizes[row];
@@ -196,7 +207,8 @@ pub(super) fn record(
         initial,
         trial: controls.clone(),
         controls,
-        data: vec![0.; l.end + 16],
+        data: vec![0.; l.end + 16 + rows_pressure],
+        extra_bytes,
         raw: Vec::new(),
         initial_ids: Vec::new(),
         roots: Vec::new(),
@@ -271,7 +283,7 @@ pub(super) fn request(
 impl Trajectory {
     fn bytes(&self) -> usize {
         use std::mem::size_of_val as bytes;
-        let mut size = bytes(self.initial.as_slice())
+        let mut size = self.extra_bytes + bytes(self.initial.as_slice())
             + bytes(self.controls.as_slice())
             + bytes(self.trial.as_slice())
             + bytes(self.clock.as_slice())
@@ -291,6 +303,9 @@ impl Trajectory {
         let n = self.l.n;
         let x = &self.trial;
         self.steps = 0;
+        if let Some(p) = &mut e.pressure {
+            p.stats = projection::Statistics::default();
+        }
         self.initial_ids.clear();
         e.valid_ids = false;
         e.volume.fill(0.);

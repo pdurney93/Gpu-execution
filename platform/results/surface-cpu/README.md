@@ -253,3 +253,21 @@ For 93,816 Orton samples the eight-checkpoint reverse fell from 15.67
 to 11.34 s. Sample differences were zero and the largest relative
 gradient norm error was 2.21e-15 across five fields. The two-checkpoint
 reverse reproduced the same gradient in 15.76 s.
+
+[Compression screening and reverse histories](compression-history.json)
+used EPYC 9V74. Four-lane AVX2 compression screening cut that pass from
+2.25 to 1.27 s. The 180 s Orton loop fell from 25.32 to 24.31 s and the
+30 s loop from 3.66 to 3.51 s. Each pair had identical counts and all
+eight final arrays agreed exactly. Sequential transfer rates reached
+34.18, 38.54 and 38.56 GB/s at one, two and four threads.
+
+The same pair includes two different reverse optimisations. On eight
+river steps, active checkpoints plus a direct transpose of the interior
+subface flux and pressure terms cut reverse wall time from 446 to 206 ms
+with 18 hydraulic evaluations. The seeded projection differed from the
+tangent dot product by 2.22e-16. The largest difference in a separate
+wet front test over all samples, tangents and gradients was 2.67e-15.
+The 12-step structured pressure fit reused states at its exact live
+checkpoint and clock. Mean reverse time went from 40.15 to 19.76 ms
+as replay work fell from 78 to 12 steps per evaluation. Final parameters
+and the complete objective history were identical.

@@ -12,6 +12,7 @@ class LeafSurface(_Leaf):
     """CPU-only executable using the common signed leaf protocol."""
 
     supports_face_prediction = True
+    supports_pressure_actions = True
     _report_size = 8
     _rollback = False
 
@@ -25,10 +26,27 @@ class LeafSurface(_Leaf):
             raise ValueError("Expected 1 to 256 threads")
         self._open([executable(), str(self.threads), "leaf"])
         flags = self._send(b"", payload)
+        self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
         self.settings = dict(leaf_gauges=b"leaf_gauges" in flags,
                              leaf_separate_fields=b"leaf_separate_fields" in flags,
                              leaf_actions=b"leaf_actions" in flags)
+
+    def record_observations(self, durations, groups, *, limit=1000000):
+        """Record a fixed single-rate method and its accepted pressure statistics."""
+        if self.pressure and not self._pressure_actions:
+            raise RuntimeError("Update the Rust CPU worker to record local pressure actions")
+        result = super().record_observations(durations, groups, limit=limit)
+        if self.pressure:
+            result.update(self._summary())
+        return result
+
+    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0):
+        report, values = super().fixed_action(controls=controls, direction=direction, seed=seed,
+                                              checkpoints=checkpoints)
+        if self.pressure:
+            report.update(self._summary())
+        return report, values
 
     def _details(self, reply):
         report = dict(backend="rust_cpu", threads=self.threads)

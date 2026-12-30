@@ -54,14 +54,20 @@ unsafe fn shock_axis<const AXIS: usize>(g: &Grid, f: &[First], k: usize, wet: V)
         _mm256_and_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(r, l), positive),
         _mm256_and_pd(
             _mm256_cmp_pd::<_CMP_GT_OQ>(uu, _mm256_mul_pd(lo, fl)),
-            _mm256_or_pd(_mm256_cmp_pd::<_CMP_LE_OQ>(w, zero), _mm256_cmp_pd::<_CMP_LT_OQ>(ww, _mm256_mul_pd(hi, fr))),
+            _mm256_or_pd(
+                _mm256_cmp_pd::<_CMP_LE_OQ>(w, zero),
+                _mm256_cmp_pd::<_CMP_LT_OQ>(ww, _mm256_mul_pd(hi, fr)),
+            ),
         ),
     );
     let left = _mm256_and_pd(
         _mm256_and_pd(_mm256_cmp_pd::<_CMP_GT_OQ>(l, r), negative),
         _mm256_and_pd(
             _mm256_cmp_pd::<_CMP_GT_OQ>(ww, _mm256_mul_pd(lo, fr)),
-            _mm256_or_pd(_mm256_cmp_pd::<_CMP_GE_OQ>(u, zero), _mm256_cmp_pd::<_CMP_LT_OQ>(uu, _mm256_mul_pd(hi, fl))),
+            _mm256_or_pd(
+                _mm256_cmp_pd::<_CMP_GE_OQ>(u, zero),
+                _mm256_cmp_pd::<_CMP_LT_OQ>(uu, _mm256_mul_pd(hi, fl)),
+            ),
         ),
     );
     _mm256_movemask_pd(_mm256_and_pd(possible, _mm256_or_pd(left, right)))

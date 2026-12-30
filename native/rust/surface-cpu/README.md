@@ -110,6 +110,13 @@ discharge and characteristic stage treatments, and the optional low-Froude
 HLL pressure correction. The local mesh retains its own signed boundary
 definitions. Invalid characteristic inflow data fail the interval.
 
+A small linearized structured pressure worker can retain at most 16 prior
+states in a 4 MiB cache. It starts recording only at a fresh checkpoint
+on a clock request or a retained fixed replay. Rejected states never
+enter the cache. Only the same live checkpoint and an exact clock prefix
+can reuse these states. Other requests use ordinary binomial replay.
+The cache holds no pressure matrices or intermediate stage derivatives.
+
 For a history of sparse observations, pass `observations` to
 `reverse_steps` as increasing pairs of accepted step number and rows of
 the same form as `seed_reverse`. A step number is one-based within the
@@ -136,17 +143,27 @@ the observation windows in one request. A single saved state and volume
 array are reused for transaction rollback. The maximum step count covers
 the whole request, including earlier successful windows.
 
-For fixed-clock single-rate explicit derivatives, call `record_observations`
+For fixed-clock single-rate explicit or pressure derivatives, call `record_observations`
 on an independent LeafSurface. The worker becomes dedicated to this
 trajectory. Use `fixed_action` with optional replacement control planes,
-a tangent direction or reverse weights. Pressure and local subcycling
-are unavailable in this mode. Gauge volumes accumulate from the start
+a tangent direction or reverse weights. The method must remain fixed.
+Local subcycling and automatic switching are unavailable in this mode. Gauge volumes accumulate from the start
 of recording. The supplied checkpoint count excludes the initial state.
 The replay rebuilds active cells and faces after every control change
 or state restore, and updates support at the wet front between steps.
 Even an isolated dry cell can contribute a rainfall or infiltration
 derivative. Such ledgers use the same fixed supply and demand branches
 as the full stencil.
+
+For a pressure trajectory the worker records the accepted clock with a
+fixed pressure mask and uses the full face order. It reassembles coefficients
+during replay. The provisional mass rate, momentum diffusion, jump, depth
+and conductance all contribute to the derivative. The tangent load includes
+the divergence of explicit boundary fluxes and the change to the matrix
+applied to the converged increment. The transpose uses the same symmetric
+packed system. Both reuse the prepared aggregates, PCG workspace and
+residual check. Pressure counts in action reports include the derivative
+solves. The reported action memory excludes the forward worker.
 
 ## Structures
 
