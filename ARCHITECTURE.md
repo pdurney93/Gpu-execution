@@ -58,7 +58,7 @@ fallback is selected by the direct client.
 
 | Capability | Public path and qualification |
 |---|---|
-| Static confined and layered NPF | DarcyWarp create_solver with dim=3 and device="vulkan:0". The confined dim=2 API binds transmissivity to a unit-thickness layer. The separate 2D unconfined law remains outstanding. |
+| Static confined and layered NPF | DarcyWarp create_solver with dim=3 and device="vulkan:0". The confined dim=2 API binds transmissivity to a unit-thickness layer. The 2D unconfined Picard driver reuses a direct FGMRES plan for frozen transmissivity and storage. The nonlinear update and period balance still run on the host. |
 | Storage, yield, convertible, wetting and drying | Native scheduled mobility and DarcyWarp solve_transient_npf. Test active dry transitions separately for new package combinations. |
 | Prescribed, forcing, GHB, DRN, RIV, reducing WEL, EVT | Repeated exchanges retain entry order. Scheduled GHB or confined storage can restrain a component without CHD. Each period must qualify. |
 | MF6 histories and restart | Raw and prepared input, chronological HDS, checkpoint and audit. Tested Freyberg, interrupted four-step resume, regional 1503 and compensated 1504. |

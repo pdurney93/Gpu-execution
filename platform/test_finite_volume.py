@@ -202,6 +202,25 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_previous_field_distinct_from_initial_guess(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 3), dtype=np.uint8)
+        step = dict(transient=True, source=[2.]*3, storage=[1.]*3, prescribed=[])
+        first = dict(step, previous=[5., 7., 9.])
+        fields = dict(state=state, initial=[30.]*3, faces=(np.array([[[1., 1., 0.]]]), state*0, state*0),
+                      periods=[first, step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 3) as plan:
+            plan.run()
+            np.testing.assert_allclose(plan.trajectory()["heads"], [[8., 9., 10.], [10.5, 11., 11.5]])
+            first["previous"] = [8.]*3
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_allclose(plan.trajectory()["heads"], [[10.]*3, [12.]*3])
+            step["previous"] = [7.]*3
+            with self.assertRaisesRegex(ValueError, "first step"):
+                plan.rebind(fields)
+
     def test_resident_chain_linearization(self):
         import numpy as np
 

@@ -146,11 +146,12 @@ void main() {
         if (p.xc!=0) d[p.head+i]=previous;
         // Directed planes are steady. Reuse the old storage head for
         // the optional low part of the iterate and reset it on replay.
-        d[p.h0+i]=DIRECTED==1 ? 0.0LF : previous;
+        double datum=p.pass==0?previous:d[p.pass+r];
+        d[p.h0+i]=DIRECTED==1 ? 0.0LF : datum;
         d[p.src+i]=d[start+r];
         double storage=d[p.kids+r];
 #if CONVERTIBLE
-        storage=storagePair(r,previous,previous,storage,d[p.offset-p.n+r]).y;
+        storage=storagePair(r,previous,datum,storage,d[p.offset-p.n+r]).y;
         if (!finite64(storage) || storage<0.0LF) atomicOr(control[0],4u);
 #endif
         double tangent=storage+boundary(p.nc,p.bc,p.ac,r,previous).tangent;

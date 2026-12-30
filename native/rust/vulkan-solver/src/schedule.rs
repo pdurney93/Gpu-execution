@@ -41,6 +41,7 @@ pub struct Step {
     pub offsets: i32,
     pub prescribed: i32,
     pub transient: bool,
+    previous: i32,
     pub shared_ghb_bits: u64,
 }
 
@@ -69,6 +70,7 @@ impl Step {
         p[13] = self.ghb_head;
         p[14] = self.offsets;
         p[26] = i32::from(self.transient);
+        p[28] = if endpoint == 0 { self.previous } else { 0 };
         p[30] = self.prescribed;
         p[31] = self.source;
     }
@@ -306,20 +308,35 @@ impl Schedule {
         let mut fields = Fields::default();
         let mut unshared = forcing.len();
         for _ in 0..steps {
-            let transient = if periods {
-                match count(file)? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err("invalid stress period kind".into()),
-                }
-            } else {
-                false
-            };
+            let kind = if periods { count(file)? } else { 0 };
+            if kind > 2 || (kind == 2 && !records.is_empty()) {
+                return Err("invalid stress period kind".into());
+            }
+            let transient = kind != 0;
             if directed && transient {
                 return Err("drain continuation requires steady flow".into());
             }
             let entries = count(file)?;
             let len = 6 * n + 1 + 4 * entries + fixed + yield_count;
+            // An optional first-period storage datum permits an independent
+            // Newton start. Later periods always inherit the accepted state.
+            let previous = if kind == 2 {
+                if upload + unshared + n > history {
+                    return Err("truncated storage head".into());
+                }
+                let offset = forcing.len();
+                crate::model::append_f64(file, &mut forcing, n)?;
+                if forcing[offset..]
+                    .iter()
+                    .any(|v| !v.is_finite() || v.abs() >= 1e20)
+                {
+                    return Err("invalid previous head".into());
+                }
+                unshared += n;
+                (upload + offset) as i32
+            } else {
+                0
+            };
             let begin = forcing.len();
             if upload + unshared + len + routing > history + padding {
                 return Err("truncated schedule".into());
@@ -411,6 +428,7 @@ impl Schedule {
                 let previous = &old.steps[records.len()];
                 let last = previous.offsets as usize - old.upload + n;
                 if previous.transient != transient
+                    || (previous.previous != 0) != (kind == 2)
                     || exchange_capacity(old.forcing[last] as usize, reserve)
                         != exchange_capacity(entries, reserve)
                 {
@@ -443,6 +461,7 @@ impl Schedule {
             forcing.truncate(cursor);
             let [source, gross, storage, ghb, ghb_head, offsets, tail] = addresses;
             records.push(Step {
+                previous,
                 shared_ghb_bits: 0,
                 source,
                 gross,

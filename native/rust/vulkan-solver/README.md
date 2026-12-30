@@ -309,3 +309,13 @@ upwind Jacobi sweeps. Backtracking halves the update at most eleven times.
 The nonlinear residual must reach 1e-11 times the larger of one watt and
 the initial norm. Read report[18] for accepted Newton updates. Check the
 energy budget before calling accept. A failed trial preserves both fields.
+
+### Independent first storage head
+
+The initial field selects the first numerical iterate. With no other
+input, it also supplies the old storage head. For an independent datum
+use Grid::encode_with_previous or a Python first period with transient
+set to true and previous in free DIS order. Stress period kind 2 adds
+this FP64 plane immediately after the exchange count. It is valid only
+for the first period. Subsequent periods use the accepted resident head.
+Derivative replay stages continue to restore the archived endpoint.

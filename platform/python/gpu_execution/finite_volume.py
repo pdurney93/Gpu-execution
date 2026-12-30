@@ -440,9 +440,17 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         plane(drain, 3)
     zero = np.zeros(n)
     last_exchanges = None
-    for step in periods:
+    for index, step in enumerate(periods):
         records = np.asarray(step.get("exchanges", ()), dtype=float).reshape(-1, 5)
-        write(struct.pack("<II", int(step.get("transient", False)), len(records)))
+        previous = step.get("previous")
+        transient = int(step.get("transient", False))
+        if transient not in (0, 1):
+            raise ValueError("Invalid transient flag")
+        if previous is not None and (index != 0 or not transient):
+            raise ValueError("Storage head requires a transient first step")
+        write(struct.pack("<II", 2 if previous is not None else transient, len(records)))
+        if previous is not None:
+            plane(previous, n)
         plane(step["source"], n)
         plane(step["gross"] if "gross" in step else np.abs(step["source"]), n)
         for key in ("storage", "transfer", "ambient"):

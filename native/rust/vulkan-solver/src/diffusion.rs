@@ -148,6 +148,17 @@ impl Grid<'_> {
     }
 
     pub fn encode_with(&self, periods: &[Period<'_>], analysis: Analysis<'_>) -> Result<Vec<u8>> {
+        self.encode_with_previous(periods, analysis, None)
+    }
+
+    /// Optionally bind the first storage datum in free DIS row order.
+    /// The grid's initial field is still the numerical starting guess.
+    pub fn encode_with_previous(
+        &self,
+        periods: &[Period<'_>],
+        analysis: Analysis<'_>,
+        previous: Option<&[f64]>,
+    ) -> Result<Vec<u8>> {
         let [nx, ny, nz] = self.shape;
         let n = nx.saturating_mul(ny).saturating_mul(nz);
         if !(1..=16_000_000).contains(&n)
@@ -309,7 +320,16 @@ impl Grid<'_> {
             if p.prescribed.len() != fixed {
                 return Err("wrong prescribed length".into());
             }
-            bytes.extend(u32::from(p.transient).to_le_bytes());
+            let datum = if _step == 0 { previous } else { None };
+            if datum.is_some() && !p.transient {
+                return Err("storage head requires a transient first step".into());
+            }
+            let kind = if datum.is_some() {
+                2
+            } else {
+                u32::from(p.transient)
+            };
+            bytes.extend(kind.to_le_bytes());
             let mut count = p.exchanges.len();
             for exchange in p.exchanges {
                 if let Exchange::Evaporation { knots, .. } = exchange {
@@ -317,6 +337,12 @@ impl Grid<'_> {
                 }
             }
             bytes.extend(u32::try_from(count)?.to_le_bytes());
+            if let Some(old) = datum {
+                if old.len() != free {
+                    return Err("wrong storage head length".into());
+                }
+                plane(&mut bytes, old, free)?;
+            }
             plane(&mut bytes, p.source, free)?;
             if p.gross.is_empty() && !p.source.is_empty() {
                 for value in p.source {
