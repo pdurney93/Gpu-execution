@@ -4,7 +4,7 @@
 use super::*;
 use crate::model::Stage;
 mod transpose;
-pub(crate) use transpose::pull;
+pub(crate) use transpose::{contract, pull};
 
 fn magnitude<const N: usize>(x: Jet<N>) -> Jet<N> {
     if x.x < 0. {

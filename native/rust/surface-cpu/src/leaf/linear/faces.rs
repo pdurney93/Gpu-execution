@@ -2,6 +2,7 @@
 //! Signed hydrostatic cuts and local boundary laws. Interior Riemann
 //! derivatives share the structured solver's contact-HLL implementation.
 use super::*;
+mod transpose;
 
 fn side<const N: usize>(
     map: &mut Local<N>,
@@ -111,6 +112,9 @@ pub(super) fn apply<const N: usize>(e: &Engine, l: Layout, k: usize, v: &mut [f6
     if edge.kind <= 2 && e.mid[e.active.cell[i]].q[0] == 0. && e.mid[e.active.cell[j]].q[0] == 0. {
         v[at..at + 5].fill(0.);
         return;
+    }
+    if N != 1 && edge.kind == 0 {
+        return transpose::pull(e, l, k, v);
     }
     let p = e.mesh.physics;
     let g = p.gravity;

@@ -206,7 +206,7 @@ pub(super) fn delta(p: &Prediction, a: f64, b: f64) -> Slope {
     d
 }
 
-fn cut(q: Q, d: Slope, rise: f64, axis: usize, dry: f64) -> Q {
+pub(super) fn cut(q: Q, d: Slope, rise: f64, axis: usize, dry: f64) -> Q {
     let dh = d[0] - d[1];
     let h = q[0] + dh;
     let depth = (h - rise.max(0.)).max(0.);

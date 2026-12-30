@@ -151,7 +151,7 @@ def front_actions():
     return results
 
 
-def river_actions(control):
+def river_actions(control, *, contraction=False):
     """Compare the same four-checkpoint action on the actual dry floodplain."""
     from benchmarks.rust_local_actions import measure
 
@@ -169,7 +169,14 @@ def river_actions(control):
     print("front action max error", error, flush=True)
     print("river result", json.dumps(dict(control=reference, candidate=candidate)), flush=True)
     for name in ("gauges", "active", "identity", "gradient_norm", "forecast", "prediction_norm", "tangent_norm", "direct", "projected"):
-        assert candidate[name] == reference[name], name
+        if contraction and name == "gradient_norm":
+            assert candidate[name].keys() == reference[name].keys()
+            for key in candidate[name]:
+                np.testing.assert_allclose(candidate[name][key], reference[name][key], rtol=1.e-12, atol=1.e-12)
+        elif contraction and name == "projected":
+            np.testing.assert_allclose(candidate[name], reference[name], rtol=1.e-12, atol=1.e-12)
+        else:
+            assert candidate[name] == reference[name], name
     for action in ("reverse", "replay", "tangent"):
         key = "replay_steps"
         assert reference["diagnostics"][action][key] == candidate["diagnostics"][action][key]
@@ -574,6 +581,7 @@ if __name__ == "__main__":
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
     parser.add_argument("--history", type=Path, help="release control worker for reverse histories")
     parser.add_argument("--regimes", action="store_true", help="time the layout and gravity policies")
+    parser.add_argument("--signed", type=Path, help="compare signed-mesh face transposes")
     parser.add_argument("--channel", type=Path, help="pair 45-window baseflow runs")
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
@@ -588,6 +596,9 @@ if __name__ == "__main__":
         observation_history(args.history)
     elif args.regimes:
         regimes(args.orton)
+    elif args.signed is not None:
+        river_actions(args.signed, contraction=True)
+        pressure_fit(args.signed)
     elif args.channel is not None:
         channel(args.channel)
         river_actions(args.channel)

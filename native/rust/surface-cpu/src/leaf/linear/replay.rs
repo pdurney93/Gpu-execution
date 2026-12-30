@@ -272,7 +272,9 @@ impl Trajectory {
         report[0] = self.steps as f64;
         report[1] = start.elapsed().as_secs_f64();
         report[2] = self.bytes() as f64;
-        if !report.iter().all(finite_value) || (command != "leaf-replay" && !self.data[..l.fields].iter().all(finite_value)) {
+        if !report.iter().all(finite_value)
+            || (command != "leaf-replay" && !self.data[..l.fields].iter().all(finite_value))
+        {
             return Err("non-finite local action".into());
         }
         Ok(report)

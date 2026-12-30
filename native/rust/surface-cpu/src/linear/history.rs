@@ -59,8 +59,8 @@ impl History {
                     self.recording = true;
                 }
             }
-            "fields" | "volume" | "discharge" | "gauges" | "metrics" | "allocated" | "pressure_system" | "hazard"
-            | "structure_records" | "release" => {}
+            "fields" | "volume" | "discharge" | "gauges" | "metrics" | "allocated"
+            | "pressure_system" | "hazard" | "structure_records" | "release" => {}
             _ => {
                 self.recording = false;
                 self.pending = None;
@@ -79,8 +79,15 @@ impl History {
             return;
         }
         let first = self.width * index;
-        for (dst, src) in self.rows[first..first + self.width].iter_mut().zip(previous) {
-            *dst = Row { q: src.q, soil: src.soil, volume: src.volume };
+        for (dst, src) in self.rows[first..first + self.width]
+            .iter_mut()
+            .zip(previous)
+        {
+            *dst = Row {
+                q: src.q,
+                soil: src.soil,
+                volume: src.volume,
+            };
         }
         self.clock.extend_from_slice(&[time, dt]);
     }

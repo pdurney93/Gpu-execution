@@ -158,24 +158,24 @@ impl Actions {
         let block = if e.history.matches(id, clock) {
             // Reconstruct each accepted stencil exactly once. The
             // retained slice stores inputs, not the pressure operator.
-            for index in (first..clock.len()/2).rev() {
-                samples.inject(index+1, &mut self.data);
+            for index in (first..clock.len() / 2).rev() {
+                samples.inject(index + 1, &mut self.data);
                 e.history.restore(index, &mut e.state.water);
-                e.state.time = clock[2*index];
-                self.replay(e, &clock[2*index..2*index+2], true)?;
+                e.state.time = clock[2 * index];
+                self.replay(e, &clock[2 * index..2 * index + 2], true)?;
             }
-            clock.len()/2-first
+            clock.len() / 2 - first
         } else {
-        self.segment(
-            e,
-            Origin::Root(&root.water),
-            clock,
-            first,
-            budget,
-            0,
-            0,
-            &mut samples,
-        )?;
+            self.segment(
+                e,
+                Origin::Root(&root.water),
+                clock,
+                first,
+                budget,
+                0,
+                0,
+                &mut samples,
+            )?;
             1
         };
         if !samples.rows.is_empty() || !self.data[..self.len()].iter().all(is_finite) {

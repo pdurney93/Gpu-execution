@@ -71,7 +71,7 @@ fn scatter(
 // velocities in the conserved state, but mask them in the wave estimates
 // and the advective factors exactly as in contact().
 #[inline]
-fn contract(l: Q, r: Q, g: f64, dry: f64, mut seed: [f64; 5]) -> [Q; 2] {
+pub(crate) fn contract(l: Q, r: Q, g: f64, dry: f64, mut seed: [f64; 5]) -> [Q; 2] {
     let (hl, hr) = (l[0], r[0]);
     let (wl, wr) = (hl > dry, hr > dry);
     let (u, v) = if wl { (l[1], l[2]) } else { (0., 0.) };

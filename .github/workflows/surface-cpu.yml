@@ -65,7 +65,7 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py"
       - uses: actions/checkout@v6
-        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]')
+        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]')
         with:
           ref: f5c0e30af45412260b0cbdca2e903a100f7e2dc7
           path: control
@@ -83,15 +83,17 @@ jobs:
             --manifest-path control/native/rust/surface-cpu/Cargo.toml
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" --history "$RUNNER_TEMP/base/release/surface-cpu"
-      - name: Compare compact 900 s baseflow with full and sparse output
-        if: contains(github.event.head_commit.message, '[channel-cpu]')
+      - name: Compare signed derivatives or compact 900 s baseflow
+        if: contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]')
+        env:
+          MODE: ${{ contains(github.event.head_commit.message, '[signed-cpu]') && '--signed' || '--channel' }}
         run: |
           python -m pip install 'shapely>=2.0'
           CARGO_TARGET_DIR="$RUNNER_TEMP/base" cargo build --locked --release \
             --manifest-path control/native/rust/surface-cpu/Cargo.toml
           cd "$RUNNER_TEMP"
           PYTHONPATH="$GITHUB_WORKSPACE/peer" python -P "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" \
-            --channel "$RUNNER_TEMP/base/release/surface-cpu"
+            "$MODE" "$RUNNER_TEMP/base/release/surface-cpu"
       - name: Compare the refined channel on paired release builds
         if: contains(github.event.head_commit.message, '[mesh-cpu]')
         run: |
