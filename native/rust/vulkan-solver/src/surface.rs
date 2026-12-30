@@ -271,8 +271,7 @@ impl Surface {
             return Err("conflicting surface timestep predictors".into());
         }
         if forcing.implicit_gravity
-            && (forcing.tiles
-                || !forcing.widths.is_empty()
+            && (!forcing.widths.is_empty()
                 || values[0] != values[1]
                 || forcing.directional_cfl
                 || !matches!(forcing.limiter, SurfaceLimiter::Adaptive))
@@ -434,7 +433,7 @@ impl Surface {
                 p[17] = i32::try_from(end)?;
                 p[18] = ids[..n].iter().sum::<i32>() / 4;
                 p[19] = i32::from(forcing.local_switching);
-                end += 9 * n + 4 * n.div_ceil(256);
+                end += 9 * n + 4 * n.div_ceil(256).max(tiles);
             }
             let engine = Engine::explicit(
                 pci,
@@ -446,7 +445,7 @@ impl Surface {
                 (options != 0).then_some(options),
             )?;
             if forcing.tiles {
-                engine.write_fields(statistics + 66, &stages)?;
+                engine.write_fields(statistics + statistics_len, &stages)?;
             }
             if graded {
                 engine.write_fields(offset, widths)?;

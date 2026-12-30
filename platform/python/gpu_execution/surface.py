@@ -178,7 +178,7 @@ class Surface(_TransientWorker):
             raise ValueError("gravity and local switching require booleans")
         if local_switching and not implicit_gravity:
             raise ValueError("local switching requires gravity projection")
-        if implicit_gravity and (execution_mode != "dense" or widths or dx != dy
+        if implicit_gravity and (widths or dx != dy
                                  or limiter != "adaptive" or cfl_policy != "legacy"):
             raise ValueError("gravity requires uniform square cells, adaptive slopes and legacy CFL")
         self._statistics_size = 96 if implicit_gravity else 86
@@ -246,6 +246,8 @@ class Surface(_TransientWorker):
             command = "--surface-tiles" if execution_mode == "tiles" else "--surface-options"
         if implicit_gravity:
             command = "--surface-local" if local_switching else "--surface-gravity"
+            if execution_mode == "tiles":
+                command += "-tiles"
         self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))

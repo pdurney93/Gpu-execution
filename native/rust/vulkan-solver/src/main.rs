@@ -23,6 +23,8 @@ fn main() -> Result<()> {
         args[1].as_str(),
         "--surface"
             | "--surface-local"
+            | "--surface-local-tiles"
+            | "--surface-gravity-tiles"
             | "--surface-gravity"
             | "--surface-options"
             | "--surface-tiles"

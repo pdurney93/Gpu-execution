@@ -512,6 +512,12 @@ void main() {
     int k=TILED?tileCell(group):id;
     bool live=liveCell(k);
     if(TILED) {
+        if(GRAVITY && k>=0) {
+            // Retired tiles have identity pressure rows. The source pass
+            // visits every cell, including newly dry and masked cells.
+            d[EAST+k]=0.0LF;d[NORTH+k]=0.0LF;
+            if(LOCAL) {d[MASK+k]=0.0LF;d[AP+k]=0.0LF;}
+        }
         if(lane==0) occupied=uint(d[STAGE_TILE+group]);
         barrier();
         // Even a sub-threshold positive film can transmit a gravity wave.
@@ -556,6 +562,7 @@ void main() {
     // have separate storage. Do not alter checkpointed hydraulic fields.
     if(id==0) {
         control[144]=0u;
+        control[152]=uint(blocks);control[153]=1u;control[154]=1u;
         s[0]=0.0LF;s[9]=1.0LF;s[22]=1.0LF;
     }
     if(id<p.n) {
@@ -582,11 +589,21 @@ void main() {
     }
 #elif defined(SW_GR_SCREEN)
     if(s[9]==0.0LF) return;
-    writePart(combineGravity(screenCell(id),false));
+    int k=TILED?tileCell(int(d[QUEUE+group])):id;
+    writePart(combineGravity(screenCell(k),false));
 #elif defined(SW_GR_CHOOSE)
-    if(s[9]==0.0LF) return;
+    if(s[9]==0.0LF) {
+        if(lane==0 && LOCAL) control[148]=0u;
+        return;
+    }
     dvec4 sig=reduceGravity(false);
-    if(lane==0) chooseGravity(sig);
+    if(lane==0) {
+        chooseGravity(sig);
+        if(LOCAL) {
+            control[148]=CANDIDATE?uint(blocks):0u;
+            control[149]=1u;control[150]=1u;
+        }
+    }
 #elif defined(SW_GR_MARK)
     if(s[9]!=0.0LF && CANDIDATE && id<p.n) dilateX(id);
 #elif defined(SW_GR_PACK)
@@ -616,13 +633,18 @@ void main() {
         if(control[138]!=0u) BOUND=min(BOUND,0.5LF*DT);
     }
 #elif defined(SW_GR_LIMIT)
+    if(lane==0) {control[152]=0u;control[153]=1u;control[154]=1u;}
     if(s[9]==0.0LF || !PROJECT) return;
     double rate=0.0LF;
-    for(int j=lane;j<SIGNALS;j+=256) rate=max(rate,d[SIGNAL+j]);
+    for(int j=lane;j<SIGNALS;j+=256) {
+        if(TILED && j%TILES>=int(control[4])) continue;
+        rate=max(rate,d[SIGNAL+j]);
+    }
     rate=maximumSignal(rate);
     if(lane==0) {
         if(rate>0.0LF) BOUND=min(BOUND,0.5LF*CFL/rate);
         s[22]=DT<=BOUND && control[0]==0u?1.0LF:0.0LF;
+        if(SOLVE) control[152]=uint(blocks);
     }
 #elif defined(SW_GR_MATRIX)
     if(s[9]==0.0LF || !SOLVE) return;
@@ -659,7 +681,16 @@ void main() {
     dvec4 metrics=reduceGravity(true);
     if(lane==0) checkGravity(metrics);
 #elif defined(SW_GR_CORRECT)
-    if(s[9]!=0.0LF && SOLVE && DT<=BOUND && id<NF) correctGravity(id);
+    if(s[9]==0.0LF || !SOLVE || DT>BOUND) return;
+    if(TILED) {
+        int k=tileCell(int(d[QUEUE+group]));
+        if(k<0) return;
+        bool alongY=gl_WorkGroupID.y!=0u;
+        int f=alongY?FX+k:k+k/NX;
+        correctGravity(f);
+        if(!alongY && k%NX==NX-1) correctGravity(f+1);
+        if(alongY && k>=p.n-NX) correctGravity(f+NX);
+    } else if(id<NF) correctGravity(id);
 #elif SW_QUEUE
     if(s[9]==0.0LF || id>=TILES) return;
     // Enqueue a halo so each wet tile has all incident faces, including

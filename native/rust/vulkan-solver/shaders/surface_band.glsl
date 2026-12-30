@@ -14,12 +14,12 @@ void dilateX(int k) {
     int column=k%NX;
     double peak=0.0LF;
     for(int i=max(-column,-5);i<=min(5,NX-1-column);i++) peak=max(peak,d[AP+k+i]);
-    d[EAST+k]=peak*16.0LF>HMAX?1.0LF:0.0LF;
+    d[INV+k]=peak*16.0LF>HMAX?1.0LF:0.0LF;
 }
 void packBand(int k) {
     int row=k/NX;
     double peak=0.0LF;
-    for(int j=max(-row,-5);j<=min(5,NY-1-row);j++) peak=max(peak,d[EAST+k+j*NX]);
+    for(int j=max(-row,-5);j<=min(5,NY-1-row);j++) peak=max(peak,d[INV+k+j*NX]);
     if(peak==0.0LF) return;
     int w=p.n+k+k/NX,b=p.n+FX+k;
     bool unsafeCell=indices[w]==3 || indices[w+1]==3 || indices[b]==3 || indices[b+NX]==3;

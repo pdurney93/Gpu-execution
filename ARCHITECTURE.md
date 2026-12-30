@@ -116,7 +116,8 @@ FloodWarp owns the selection criteria in `hancock_pressure.py` and
 and `surface_band.glsl` uses the same FP64 Hancock reconstruction, source,
 donor and accepted commit shaders as explicit execution. The worker modes
 `--surface-gravity` and `--surface-local` require square cells, adaptive
-limiting, dense execution and the legacy CFL policy. The prepared response
+limiting and the legacy CFL policy. Their `-tiles` variants also use the
+indirect work list for screening, prediction, faces and correction. The prepared response
 identifies both options. Older workers must reject these commands.
 
 The screen compares the attainable gravity-wave gain to four, with a

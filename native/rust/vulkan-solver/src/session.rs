@@ -468,9 +468,12 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     let (n, f) = Surface::dimensions(nx, ny)?;
     let started = std::time::Instant::now();
     let mut forcing = SurfaceForcing {
-        tiles: mode == "--surface-tiles",
-        implicit_gravity: matches!(mode, "--surface-gravity" | "--surface-local"),
-        local_switching: mode == "--surface-local",
+        tiles: mode.ends_with("-tiles"),
+        implicit_gravity: matches!(
+            mode.trim_end_matches("-tiles"),
+            "--surface-gravity" | "--surface-local"
+        ),
+        local_switching: mode.trim_end_matches("-tiles") == "--surface-local",
         ..SurfaceForcing::default()
     };
     let (restart, graded) =

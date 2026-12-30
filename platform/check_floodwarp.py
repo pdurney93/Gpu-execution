@@ -177,7 +177,7 @@ def packed_channel():
         implicit_gravity=True, explicit_maximum_dt=2.,
     )
     reference.set_water_depth(depth=depth)
-    with Surface.from_floodwarp(reference.capture_state()) as plan:
+    with Surface.from_floodwarp(reference.capture_state(), execution_mode="tiles") as plan:
         initial = plan.checkpoint()
         report = plan.run(2., record_clock=True)
         native = reference.run_device_loop(duration=2.)

@@ -47,7 +47,7 @@ double exposure(int a,int b,int prev) {
     return min(min(ha,hb),min(d[FIRST+prev],125.0LF*curvature));
 }
 dvec4 screenCell(int k) {
-    if(LOCAL && k<p.n) {d[MASK+k]=0.0LF;d[AP+k]=0.0LF;}
+    if(!TILED && LOCAL && k<p.n) {d[MASK+k]=0.0LF;d[AP+k]=0.0LF;}
     if(!liveCell(k)) return dvec4(0.0LF);
     dvec3 q=stateAt(FIRST,k);
     int w=k+k/NX,b=FX+k;
@@ -79,13 +79,20 @@ dvec4 combineGravity(dvec4 value,bool sumFirst) {
     }
     return grPartial[0];
 }
+// Only the hydraulic screen can omit retired tiles. The pressure
+// residual uses a full-raster reduction even for a packed solve.
+#if defined(SW_GR_SCREEN) || defined(SW_GR_CHOOSE)
+#define GR_GROUPS (TILED?int(control[4]):blocks)
+#else
+#define GR_GROUPS blocks
+#endif
 void writePart(dvec4 value) {
-    if(lane==0) for(int i=0;i<4;i++) d[PARTS+i*blocks+group]=value[i];
+    if(lane==0) for(int i=0;i<4;i++) d[PARTS+i*GR_GROUPS+group]=value[i];
 }
 dvec4 reduceGravity(bool sumFirst) {
     dvec4 acc=dvec4(0.0LF);
-    for(int i=lane;i<blocks;i+=256) {
-        dvec4 v4=dvec4(d[PARTS+i],d[PARTS+blocks+i],d[PARTS+2*blocks+i],d[PARTS+3*blocks+i]);
+    for(int i=lane;i<GR_GROUPS;i+=256) {
+        dvec4 v4=dvec4(d[PARTS+i],d[PARTS+GR_GROUPS+i],d[PARTS+2*GR_GROUPS+i],d[PARTS+3*GR_GROUPS+i]);
         double total=acc.x+v4.x;
         acc=max(acc,v4);
         if(sumFirst) acc.x=total;

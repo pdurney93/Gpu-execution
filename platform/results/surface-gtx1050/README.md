@@ -424,3 +424,59 @@ time. The reproduction script also retrieves peak depth at output.
 The worker allocation is a plan size. Whole-process peak device memory
 and separate CUDA transfer times were not measured for these runs.
 This case does not qualify the separate leaf-grid floodplain model.
+
+## Which schedule won on matched controls?
+
+The [measurements](hancock-selection.json) distinguish output retrieval,
+loop times, worker allocation, phase timings, residuals and differences.
+All rows use the same physical GTX 1050 on release builds, FP64 state and
+the standard FP32 Manning power. CUDA graphs were enabled. Each cell
+below gives numerical loop milliseconds for the complete stated interval.
+A dash means this comparison was not run.
+
+| Control | Simulated s | Vulkan explicit | CUDA explicit | Vulkan local gravity | CUDA local gravity |
+|---|---:|---:|---:|---:|---:|
+| 256 × 128 smooth basin | 64 | 783.9 | 864.1 | 164.6 | 142.4 |
+| 128 × 5 weak wet dam | 20 | 17.1 | 20.5 | 52.9 | 28.9 |
+| Curved rain basin and exponential losses | 240 | — | — | 259.9 | 275.4 |
+| East–west channel | 20 | 165.0 | 394.6 | 66.5 | 110.2 |
+| North–south channel | 40 | 147.8 | 304.5 | 149.2 | 591.2 |
+
+The east–west explicit comparison uses dense execution. The north–south
+explicit comparison uses Vulkan tiles and the faster CUDA hybrid schedule
+(CUDA tiles took 351.5 ms). In that case 41 of 103 accepted steps used
+pressure, with 14 rejections. All 364 accepted explicit steps together
+took about as long as the Vulkan switching run. Tiling the hydraulic work
+reduced Vulkan gravity from 365.0 to 157.1 ms. Using that queue for the
+screen gave 149.2 ms with identical state and face volumes. In separate
+timestamp runs, screening fell from 47.6 to 4.0 ms. The first trial
+covers all tiles and pressure residuals always cover the full grid.
+
+The weak dam selected local subcycling six times. Use explicit execution
+for this small transient. The smooth basin used 59 pressure steps or
+590 explicit steps. Relative to the same spatial grid with an explicit
+0.025 s cap, RMS final depth differences were 0.0284 mm with projection
+and 0.00373 mm with adaptive explicit steps. A 0.5 s pressure cap took
+375.7 ms and retained 0.0284 mm RMS difference. The explicit 0.05 s cap
+gave 0.00114 mm RMS difference. This test isolates temporal sensitivity
+at fixed resolution. It does not bound spatial error.
+
+On four physical cores (affinity 0–3) the resident Rust worker took
+488.7 ms in automatic compact mode or 2,128.4 ms dense on the east–west
+channel. Projection took 188.7 ms and 356 PCG iterations, with maximum
+state difference 1.8e-9 from Vulkan. The CPU explicit measurements use
+the implementation introduced at b8e0209. CPU pressure uses 3dd1b6a.
+Measurements use FloodWarp 870abe3a through d865f08a, direct gravity
+introduced at 0213bd67, packing at f7c6cc36 and the tile changes in this
+revision. The records span development increments. They are single
+runs on a thermally variable laptop. Do not rank small timing differences.
+
+To reproduce, substitute `north`, `basin`, `weak` or `rain` in the
+commands above. For the north case use `--execution tiles` on Vulkan,
+`--execution hybrid` for CUDA explicit and `--execution dense` for CUDA
+gravity. The north fixture uses 15 wet columns out of 512. For basin
+refinement use `validation.warp_default.raster(**basin(256, 128,
+device="vulkan:0"), explicit_maximum_dt=cap, implicit_gravity=gravity)`
+for one 64 s interval. For the four-core run use
+`CpuSurface.from_floodwarp(model.capture_state(), threads=4)` with
+the CPU native initial state from `corridor` in check_gravity.py.

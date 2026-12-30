@@ -201,7 +201,11 @@ impl System {
                 self.chebyshev(degree,radius);
                 stats.sweeps += degree;
             } else {
-                self.pcg(tolerance,stats);
+                // The global acceptance floor counts all raster cells. A
+                // narrow packed solve must not spend the residual allowance
+                // of the inactive floodplain on its few coupled rows.
+                let stop = (1e-24*n as f64).max(1e-18*self.norm);
+                self.pcg(stop,stats);
             }
         }
         let mut residual = 0.;
