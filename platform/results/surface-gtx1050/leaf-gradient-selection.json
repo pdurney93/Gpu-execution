@@ -1,0 +1,200 @@
+{
+  "observations": 4096,
+  "worker": "e4077f8fb134ff88411d16f3b816ba354ade00c2 plus gradient selection in this commit",
+  "runs": [
+    {
+      "temperature": [
+        75,
+        3069,
+        1354
+      ],
+      "fields": [
+        "manning"
+      ],
+      "wall": 0.08513097901595756,
+      "worker": {
+        "replay_steps": 4,
+        "seconds": 0.079650479,
+        "action_bytes": 558777296,
+        "tape_steps": 9,
+        "hydraulic_batches": 12,
+        "retained_steps": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 8,
+        "pressure_iterations": 48,
+        "pressure_max_residual_ratio": 0.1117657930508936,
+        "bulk_upload_bytes": 65648,
+        "bulk_upload_seconds": 0.000182196,
+        "bulk_download_bytes": 2452832,
+        "bulk_download_seconds": 0.001485004,
+        "additional_forward_steps": 0
+      }
+    },
+    {
+      "temperature": [
+        76,
+        3069,
+        1493
+      ],
+      "fields": "all",
+      "wall": 0.13704004499595612,
+      "worker": {
+        "replay_steps": 4,
+        "seconds": 0.101286606,
+        "action_bytes": 558777296,
+        "tape_steps": 9,
+        "hydraulic_batches": 12,
+        "retained_steps": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 8,
+        "pressure_iterations": 48,
+        "pressure_max_residual_ratio": 0.1117657930508936,
+        "bulk_upload_bytes": 65648,
+        "bulk_upload_seconds": 0.000321833,
+        "bulk_download_bytes": 17071328,
+        "bulk_download_seconds": 0.008161678,
+        "additional_forward_steps": 0
+      }
+    },
+    {
+      "temperature": [
+        76,
+        3069,
+        1493
+      ],
+      "fields": [
+        "manning"
+      ],
+      "wall": 0.08287226501852274,
+      "worker": {
+        "replay_steps": 4,
+        "seconds": 0.078393789,
+        "action_bytes": 558777296,
+        "tape_steps": 9,
+        "hydraulic_batches": 12,
+        "retained_steps": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 8,
+        "pressure_iterations": 48,
+        "pressure_max_residual_ratio": 0.1117657930508936,
+        "bulk_upload_bytes": 65648,
+        "bulk_upload_seconds": 0.000296218,
+        "bulk_download_bytes": 2452832,
+        "bulk_download_seconds": 0.0012397180000000001,
+        "additional_forward_steps": 0
+      }
+    },
+    {
+      "temperature": [
+        77,
+        3069,
+        1645
+      ],
+      "fields": "all",
+      "wall": 0.09345115601900034,
+      "worker": {
+        "replay_steps": 4,
+        "seconds": 0.078581934,
+        "action_bytes": 558777296,
+        "tape_steps": 9,
+        "hydraulic_batches": 12,
+        "retained_steps": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 8,
+        "pressure_iterations": 48,
+        "pressure_max_residual_ratio": 0.1117657930508936,
+        "bulk_upload_bytes": 65648,
+        "bulk_upload_seconds": 0.000401438,
+        "bulk_download_bytes": 17071328,
+        "bulk_download_seconds": 0.004429501000000001,
+        "additional_forward_steps": 0
+      }
+    },
+    {
+      "temperature": [
+        77,
+        3069,
+        1645
+      ],
+      "fields": [
+        "manning"
+      ],
+      "wall": 0.07457567399251275,
+      "worker": {
+        "replay_steps": 4,
+        "seconds": 0.072107351,
+        "action_bytes": 558777296,
+        "tape_steps": 9,
+        "hydraulic_batches": 12,
+        "retained_steps": 4,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 8,
+        "pressure_iterations": 48,
+        "pressure_max_residual_ratio": 0.1117657930508936,
+        "bulk_upload_bytes": 65648,
+        "bulk_upload_seconds": 0.000248878,
+        "bulk_download_bytes": 2452832,
+        "bulk_download_seconds": 0.001047964,
+        "additional_forward_steps": 0
+      }
+    }
+  ],
+  "norm": 7.1912311108286975,
+  "selected_matches_full_exactly": true,
+  "plan": {
+    "steps": 4,
+    "rejected_cfl_trials": 0,
+    "loop_seconds": 0.036956333,
+    "action_bytes": 558777296,
+    "pressure_rows": 26516,
+    "pressure_levels": 1,
+    "pressure_solves": 4,
+    "pressure_iterations": 24,
+    "pressure_max_residual_ratio": 0.08734281332391139,
+    "prepare_s": 4.5849778370175045,
+    "record_s": 0.041830884001683444,
+    "backend": "direct_vulkan",
+    "checkpoints": 4,
+    "adapter": "NVIDIA GeForce GTX 1050",
+    "pipeline_s": 4.305057529,
+    "allocated_bytes": 531960304,
+    "setup_transfers": {
+      "bulk_upload_bytes": 122360640,
+      "bulk_upload_seconds": 0.025826337,
+      "bulk_download_bytes": 0,
+      "bulk_download_seconds": 0.0
+    },
+    "record_transfers": {
+      "bulk_upload_bytes": 224,
+      "bulk_upload_seconds": 0.0008299620000000001,
+      "bulk_download_bytes": 49216,
+      "bulk_download_seconds": 0.0013784390000000002
+    },
+    "reverse": {
+      "replay_steps": 4,
+      "seconds": 0.072107351,
+      "action_bytes": 558777296,
+      "tape_steps": 9,
+      "hydraulic_batches": 12,
+      "retained_steps": 4,
+      "pressure_rows": 26516,
+      "pressure_levels": 1,
+      "pressure_solves": 8,
+      "pressure_iterations": 48,
+      "pressure_max_residual_ratio": 0.1117657930508936,
+      "bulk_upload_bytes": 65648,
+      "bulk_upload_seconds": 0.000248878,
+      "bulk_download_bytes": 2452832,
+      "bulk_download_seconds": 0.001047964,
+      "additional_forward_steps": 0
+    }
+  },
+  "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+  "floodwarp": "68b5497ffa38049ef24bee14d0509fb0a0b94ce1 plus single-diagonal river preset and selective gradient retrieval",
+  "scope": "Release GTX 1050. Four 0.62 s baseflow steps on the 304552-leaf river. Record h and hu at 512 wet sites per step. numpy default_rng(31).choice(flatnonzero(depth > .01), 512, replace=False), standard normal seed from default_rng(42). Alternate public vjp(seed, fields=['manning']) and vjp(seed) on the same retained tape. Wall in seconds includes retrieval and physical transformation. Temperature tuple before each action in C, MiB free and GPU MHz. No profiling. A separate CPU job and changing clocks contribute to timing dispersion."
+}

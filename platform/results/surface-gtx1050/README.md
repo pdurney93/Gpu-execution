@@ -584,3 +584,11 @@ worker, 70.74 and 59.59 ms on the new one. All four runs used 58 iterations
 and matched CUDA within 4e-15 across h, hu and hv. The isolated window
 did not reproduce the slowdown. Its cause remains unresolved. Retain the
 lower kernel cost without claiming a faster application on this laptop.
+
+The [retained pressure reverse](leaf-gradient-selection.json) now downloads
+2,452,832 bytes for Manning and the necessary normal-depth boundary
+chain rule on 304,552 leaves. Returning all controls costs 17,071,328 bytes.
+Both replies give exactly the same physical Manning pullback. Median bulk
+download took 1.24 versus 6.30 ms. Median public reverse time was 82.87
+versus 115.25 ms. Five alternating calls with varying clocks establish
+the transfer reduction more precisely than the runtime effect.

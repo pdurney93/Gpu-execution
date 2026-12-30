@@ -304,7 +304,7 @@ class _Leaf(_Worker):
             parts.extend((np.array([slot], dtype="<u4"), _field(value, (size,))))
         return parts
 
-    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0):
+    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0, gradients=None):
         """Apply the resident map, its tangent or its transpose at replacement controls."""
         count = getattr(self, "_sample_count", 0)
         if not count or self.closed:
@@ -313,6 +313,17 @@ class _Leaf(_Worker):
             raise ValueError("Supply either a tangent direction or adjoint weights")
         if isinstance(checkpoints, bool) or not 0 <= operator.index(checkpoints) <= 32:
             raise ValueError("Invalid local checkpoint budget")
+        names = self._action_planes
+        selected = names
+        mask = ""
+        if gradients is not None:
+            requested = set(gradients)
+            if seed is None or not requested or not requested.issubset(names):
+                raise ValueError("Select known control planes for a reverse action")
+            selected = tuple(name for name in names if name in requested)
+            if selected != names and self.settings.get("leaf_selected_gradients"):
+                mask = " " + str(sum(1 << names.index(name) for name in selected))
+                names = selected
         frames = self._planes({} if controls is None else controls)
         action = "replay"
         length = count
@@ -321,14 +332,14 @@ class _Leaf(_Worker):
             frames.extend(self._planes(direction))
         if seed is not None:
             action = "vjp"
-            length = 7*self.n+self.m-self.interior
+            length = sum(self.m-self.interior if name == "boundary" else self.n for name in names)
             frames.append(_field(seed, (count,)))
         capacity = self.settings.get("leaf_history", 0)
         header = 5 if capacity else 3
         if self.settings.get("leaf_pressure_actions"):
             header += 3
         reply = np.empty(length+header, dtype="<f8")
-        self._send(f"leaf-{action} {int(checkpoints)}\n".encode(), frames, out=reply)
+        self._send(f"leaf-{action} {int(checkpoints)}{mask}\n".encode(), frames, out=reply)
         if not np.isfinite(reply).all():
             raise ArithmeticError("Nonfinite local action")
         stats = dict(replay_steps=int(reply[0]), seconds=float(reply[1]), action_bytes=int(reply[2]))
@@ -340,8 +351,9 @@ class _Leaf(_Worker):
         if seed is None:
             return stats, values
         grad = {}
-        for j, name in enumerate(self._action_planes):
-            grad[name] = values[j*self.n:(j+1)*self.n] if j < 7 else values[j*self.n:]
+        for j, name in enumerate(names):
+            if name in selected:
+                grad[name] = values[j*self.n:] if name == "boundary" else values[j*self.n:(j+1)*self.n]
         return stats, grad
 
 

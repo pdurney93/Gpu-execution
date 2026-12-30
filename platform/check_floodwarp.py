@@ -379,6 +379,15 @@ def signed_budget():
         _, repeat = plan.fixed_action(seed=weights, checkpoints=0)
         for key, value in gradient.items():
             np.testing.assert_allclose(repeat[key], value, rtol=1.e-12, atol=1.e-13)
+        assert plan.settings["leaf_selected_gradients"]
+        plan.take_transfers()
+        selected = ("boundary", "rain", "depth", "hu")
+        _, subset = plan.fixed_action(seed=weights, gradients=selected)
+        assert subset.keys() == set(selected)
+        for key in selected:
+            np.testing.assert_array_equal(subset[key], repeat[key])
+        traffic = plan.take_transfers()
+        assert traffic["bulk_download_bytes"] == sum(v.nbytes for v in subset.values())
         print("Signed face budget", plan.settings["device"], stats["replay_steps"], weights @ v, rhs)
 
 

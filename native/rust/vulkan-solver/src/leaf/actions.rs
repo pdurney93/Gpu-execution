@@ -348,12 +348,13 @@ impl Leaf {
         direction: Option<Vec<(usize, Vec<f64>)>>,
         seed: Option<Vec<f64>>,
         budget: usize,
+        mask: u8,
     ) -> Result<Vec<f64>> {
         let mut t = self
             .trajectory
             .take()
             .ok_or("expected a recorded local trajectory")?;
-        let result = t.action(self, controls, direction, seed, budget);
+        let result = t.action(self, controls, direction, seed, budget, mask);
         self.trajectory = Some(t);
         result
     }
@@ -534,10 +535,11 @@ impl Trajectory {
         direction: Option<Vec<(usize, Vec<f64>)>>,
         seed: Option<Vec<f64>>,
         budget: usize,
+        mask: u8,
     ) -> Result<Vec<f64>> {
         let start = Instant::now();
         let base = l.params[26] as usize;
-        if budget > 32 || (seed.is_some() && direction.is_some()) {
+        if mask == 0 || budget > 32 || (seed.is_some() && direction.is_some()) {
             return Err("invalid signed-grid action".into());
         }
         self.syncs = 0;
@@ -577,12 +579,25 @@ impl Trajectory {
                 self.history.release(root)?;
                 result?;
             }
-            unsafe {
-                reply.extend(l.engine.read(base, 3 * l.n)?);
-                reply.extend(
-                    l.engine
-                        .read(base + 7 * l.n + l.m, 4 * l.n + l.m - l.interior)?,
-                );
+            // Two contiguous banks. Coalesce neighbouring selected planes,
+            // including the short external boundary tail of the second bank.
+            for (first, end, origin) in [(0, 3, base), (3, 8, base + 7 * l.n + l.m)] {
+                let mut j = first;
+                while j < end {
+                    if mask & (1 << j) == 0 {
+                        j += 1;
+                        continue;
+                    }
+                    let offset = origin + (j - first) * l.n;
+                    let mut size = 0;
+                    while j < end && mask & (1 << j) != 0 {
+                        size += if j == 7 { l.m - l.interior } else { l.n };
+                        j += 1;
+                    }
+                    if size > 0 {
+                        reply.extend(unsafe { l.engine.read(offset, size)? });
+                    }
+                }
             }
         } else {
             let pass = if let Some(fields) = direction {

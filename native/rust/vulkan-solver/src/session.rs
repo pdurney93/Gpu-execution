@@ -800,7 +800,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_selected_gradients":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -839,7 +839,12 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
                     limit.parse()?,
                 )
             }
-            [name @ ("leaf-replay" | "leaf-jvp" | "leaf-vjp"), budget] => {
+            [name @ ("leaf-replay" | "leaf-jvp" | "leaf-vjp"), budget]
+            | [name @ "leaf-vjp", budget, _] => {
+                let mask = match tokens.get(2) {
+                    Some(value) => value.parse::<u8>()?,
+                    None => u8::MAX,
+                };
                 let controls = leaf_planes(&mut input, n, m - interior)?;
                 let tangent = if *name == "leaf-jvp" {
                     Some(leaf_planes(&mut input, n, m - interior)?)
@@ -851,7 +856,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
                 } else {
                     None
                 };
-                plan.fixed_action(controls, tangent, seed, budget.parse()?)
+                plan.fixed_action(controls, tangent, seed, budget.parse()?, mask)
             }
             ["controls"] => plan.controls(
                 &read_values::<f64>(&mut input, 2 * n)?,

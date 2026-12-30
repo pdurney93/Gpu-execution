@@ -442,7 +442,19 @@ void main() {
 #elif defined(LF_AD_GR_FINISH)
     if(id<M && s[10]!=0.0LF && isProjected(id)) tangentCorrection(id);
 #elif defined(LF_AD_PULL_FIRST)
-    if(id<p.n && s[10]!=0.0LF) pullFirst(id);
+    if(s[10]==0.0LF) return;
+    if(id<p.n) pullFirst(id);
+    // On the last pull, validate even planes the caller will not download.
+    // Fold failures into the existing commit check, preserving the CFL cap.
+    if(d[12]+1.0LF==s[50]) {
+        bool valid=true;
+        if(id<p.n) {
+            for(int j=AQ+id;j<ATOTAL;j+=p.n) valid=valid && finite64(d[j]);
+            for(int j=ABED+id;j<AFIRST;j+=p.n) valid=valid && finite64(d[j]);
+        }
+        double cap=minimumCap(valid?1e300LF:0.0LF);
+        if(lane==0 && cap==0.0LF) d[LIMITS+group]=0.0LF;
+    }
 #elif defined(LF_INIT)
     if(id==0) {
         for(int i=0;i<64;i++) s[i]=0.0LF;

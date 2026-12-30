@@ -523,6 +523,15 @@ Riemann, donor and update passes. Reverse recomputation uses the same
 binomial split rule as the Rust CPU worker with bounded GPU checkpoints
 of h, hu and hv. Cumulative observation seeds pass through unchanged.
 
+When the worker advertises `leaf_selected_gradients`, the optional
+third word of `leaf-vjp` is an eight-bit output mask in plane order
+(h, hu, hv, bed, Manning, rainfall, infiltration, external boundary).
+The worker combines adjacent requested planes for download. An omitted
+mask requests the original complete reply. The final reverse dispatch
+checks finiteness of every gradient plane before commit, including
+omitted controls. FloodWarp must include the external boundary pullback
+when mapping Manning coefficients at normal-depth boundaries.
+
 `shaders/leaf_actions.glsl` differentiates both split exchanges,
 quarter-interval drag, skew corrections, slope caps and the signed
 update. `leaf_face_actions.glsl` differentiates hydrostatic cuts,
