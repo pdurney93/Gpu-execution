@@ -186,6 +186,14 @@ fn validate_exchanges(
     Ok(())
 }
 
+fn exchange_capacity(entries: usize, reserve: bool) -> usize {
+    if reserve {
+        entries.max(1).next_multiple_of(32)
+    } else {
+        entries
+    }
+}
+
 impl Schedule {
     pub fn read(
         file: &mut impl crate::Source,
@@ -273,6 +281,11 @@ impl Schedule {
                 forcing.push(value);
             }
         }
+        // Keep the decoded CSR extent independent of its active record
+        // count for sparse routed schedules. Offsets still end at the exact
+        // validated count. Padding is never traversed by a shader.
+        let reserve = routed && steps > 1 && n >= 1024;
+        let mut padding = 0;
         let mut records = Vec::new();
         let mut fields = Fields::default();
         let mut unshared = forcing.len();
@@ -292,7 +305,7 @@ impl Schedule {
             let entries = count(file)?;
             let len = 6 * n + 1 + 4 * entries + fixed + yield_count;
             let begin = forcing.len();
-            if upload + unshared + len + routing > history {
+            if upload + unshared + len + routing > history + padding {
                 return Err("truncated schedule".into());
             }
             crate::model::append_f64(file, &mut forcing, len + routing)?;
@@ -338,6 +351,20 @@ impl Schedule {
             if routed {
                 streams::validate(&step[len..], n)?;
             }
+            let extra = 4 * (exchange_capacity(entries, reserve) - entries);
+            if extra != 0 {
+                padding += extra;
+                if end + padding > i32::MAX as usize {
+                    return Err("schedule offset overflow".into());
+                }
+                let tail = begin + exchange_end;
+                let limit = forcing.len();
+                forcing.resize(limit + extra, 0.);
+                forcing.copy_within(tail..limit, tail + extra);
+                forcing[tail..tail + extra].fill(0.);
+            }
+            let exchange_end = exchange_end + extra;
+            let len = len + extra;
             unshared += len + routing;
             let mut cursor = begin;
             let bounds = [
@@ -353,7 +380,10 @@ impl Schedule {
             let bound = if let Some(old) = layout {
                 let previous = &old.steps[records.len()];
                 let last = previous.offsets as usize - old.upload + n;
-                if previous.transient != transient || old.forcing[last] != entries as f64 {
+                if previous.transient != transient
+                    || exchange_capacity(old.forcing[last] as usize, reserve)
+                        != exchange_capacity(entries, reserve)
+                {
                     return Err("period kind or exchange count changed".into());
                 }
                 Some(previous.addresses(yield_count))
@@ -398,9 +428,9 @@ impl Schedule {
             return Err("unexpected schedule data".into());
         }
         let saved = unshared - forcing.len();
-        let history = history - saved;
-        let exchanges = exchanges - saved;
-        *doubles = end - saved;
+        let history = history + padding - saved;
+        let exchanges = exchanges + padding - saved;
+        *doubles = end + padding - saved;
         Ok(Self {
             steps: records,
             upload,

@@ -100,6 +100,34 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_routed_rebind_changes_active_exchange_count(self):
+        import numpy as np
+
+        state = np.ones((1, 32, 32), dtype=np.uint8)
+        x = np.ones_like(state)
+        y = np.ones_like(state)
+        x[:, :, -1] = 0
+        y[:, -1, :] = 0
+        ones = np.ones(state.size)
+        step = dict(source=0.*ones, transfer=ones, ambient=8.*ones, prescribed=[],
+                    channels=[(0, 1, 1., 1., 0., 0., 1., 0., 0., 0)])
+        fields = dict(state=state, initial=8.*ones, faces=(x, y, state*0),
+                      mobility=(0.*ones, -ones), periods=[step, step])
+        drain = (1, 1., 7., 0., 0.)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 16) as plan:
+            plan.run()
+            np.testing.assert_allclose(plan.field(1), 8.)
+            for count in (1, 3, 0):
+                step["exchanges"] = [drain]*count
+                plan.rebind(fields)
+                plan.run()
+                heads = np.asarray(plan.field(1))
+                self.assertAlmostEqual(float((8.-heads).sum()), count*(heads[1]-7.), places=7)
+            step["exchanges"] = [drain]*33
+            with self.assertRaisesRegex(RuntimeError, "exchange count"):
+                plan.rebind(fields)
+            np.testing.assert_allclose(plan.field(1), 8.)
+
     def test_streamed_plan_and_failed_rebind(self):
         import numpy as np
         state = np.array([[[1, 2]]])
