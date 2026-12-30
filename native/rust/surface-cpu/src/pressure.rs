@@ -2,6 +2,7 @@
 //! Symmetric I + weighted Laplacian on FloodWarp's pressure links.
 //! Identity rows with zero RHS can be omitted. The physical raster size
 //! sets the absolute tolerance even when the solve is packed.
+mod pcg;
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -98,6 +99,7 @@ pub struct System {
     work: Vec<f64>,
     direction: Vec<f64>,
     product: Vec<f64>,
+    partial: Vec<[f64; 2]>,
     norm: f64,
     diagonal: f64,
     pub packed: bool,
@@ -114,6 +116,7 @@ impl System {
             work: Vec::with_capacity(n),
             direction: Vec::with_capacity(n),
             product: Vec::with_capacity(n),
+            partial: Vec::with_capacity(n.div_ceil(GRAIN)),
             norm: 0.,
             diagonal: 1.,
             packed: false,
@@ -126,6 +129,7 @@ impl System {
             + self.nodes.capacity() * std::mem::size_of::<usize>()
             + self.rows.capacity() * std::mem::size_of::<Row>()
             + self.x.capacity() * 32
+            + self.partial.capacity() * 16
     }
 
     pub fn reset(&mut self, packed: bool) {
@@ -191,47 +195,6 @@ impl System {
                 sweep.range(0, &mut self.work);
             }
             std::mem::swap(&mut self.work, &mut self.x);
-        }
-    }
-
-    fn pcg(&mut self, tolerance: f64, stats: &mut Stats) {
-        let n = self.rows.len();
-        self.direction.resize(n, 0.);
-        self.product.resize(n, 0.);
-        let mut rho = 0.;
-        for (i, row) in self.rows.iter().enumerate() {
-            self.work[i] = row.rhs;
-            self.direction[i] = row.rhs * row.inverse;
-            rho += self.direction[i] * row.rhs;
-        }
-        for _ in 0..200 {
-            let mut den = 0.;
-            for (i, row) in self.rows.iter().enumerate() {
-                self.product[i] = row.action(&self.direction, i);
-                den += self.direction[i] * self.product[i];
-            }
-            if den <= 0. || !den.is_finite() {
-                break;
-            }
-            let alpha = rho / den;
-            let mut next = 0.;
-            let mut rr = 0.;
-            for (i, row) in self.rows.iter().enumerate() {
-                self.x[i] += alpha * self.direction[i];
-                self.work[i] -= alpha * self.product[i];
-                let square = self.work[i] * self.work[i];
-                rr += square;
-                next += square * row.inverse;
-            }
-            stats.iterations += 1;
-            if rr <= tolerance || !rr.is_finite() {
-                break;
-            }
-            let beta = next / rho;
-            for (i, row) in self.rows.iter().enumerate() {
-                self.direction[i] = self.work[i] * row.inverse + beta * self.direction[i];
-            }
-            rho = next;
         }
     }
 

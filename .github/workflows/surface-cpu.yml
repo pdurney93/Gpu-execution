@@ -58,12 +58,20 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py"
       - uses: actions/checkout@v6
-        if: contains(github.event.head_commit.message, '[compare-cpu]')
+        if: contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]')
         with:
-          ref: c28b941dd3ca17cfae41287d1be53f83a5ec61b3
+          ref: 4ebf2e147a6f1b8dd36ce9dda0bd1f2ddf12b0e2
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
+      - name: Time pressure iterations against the serial reduction control
+        if: contains(github.event.head_commit.message, '[pressure-cpu]')
+        run: |
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base" cargo build --locked --release \
+            --manifest-path control/native/rust/surface-cpu/Cargo.toml
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE/peer" python -P "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" \
+            --pressure "$RUNNER_TEMP/base/release/surface-cpu"
       - name: Profile or qualify the 5 m release on request
         env:
           COMPARE: ${{ contains(github.event.head_commit.message, '[compare-cpu]') }}

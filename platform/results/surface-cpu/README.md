@@ -47,3 +47,10 @@ face volumes. This Xeon run used two cores with SMT. It measured about
 10 million nominal active cell-steps per second. The remaining costs were
 11.93 s for the corrector including sources and accounting, 8.45 s for the
 faces, 7.87 s for the first source pass and 2.15 s for donor budgets.
+
+[AVX2 reconstruction](avx2.json) compares the portable scalar predictor
+with runtime dispatch on the same EPYC 7763. The 30 s loop fell from
+7.97 s to 7.49 s. At 180 s prediction fell from 14.23 s to 9.48 s and
+the entire loop from 55.23 s to 50.55 s. Both paths agreed exactly on
+the compared outputs, with 745 accepts and one rejection. The worker
+keeps scalar execution on systems without x86-64 AVX2.

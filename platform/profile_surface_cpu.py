@@ -48,6 +48,41 @@ def channels():
             del control
 
 
+def gravity_run(state, threads, method, name):
+    with CpuSurface.from_floodwarp(state, execution_mode="dense", threads=threads,
+                                   pressure_solver=method) as plan:
+        stats = plan.run(8., statistics=True)
+        assert stats["pressure_steps"] > 0 and stats["pressure_residual_fraction"]**2 <= 1.01
+        row = dict(label=name, cells=state["arrays"]["q"].shape[0], threads=threads,
+                   solver=method, report=stats, metrics=plan.metrics(), memory=plan.settings["allocated_bytes"])
+        print("basin", json.dumps(row), flush=True)
+        q = plan.get_conservative_state()
+        v = plan.get_cumulative_face_volumes()
+        return q, v["qx"], v["qy"]
+
+
+def pressure(control):
+    """Compare the total hydraulic loop, including assembly, reductions and correction."""
+    from validation.warp_default import basin, raster
+
+    for nx, ny in ((256, 128), (512, 256), (1024, 512)):
+        solver = raster(**basin(nx, ny), implicit_gravity=True, local_switching=False,
+                        explicit_maximum_dt=2.)
+        state = solver.capture_state()
+        os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            baseline = gravity_run(state, 4, "pcg", "control")
+        finally:
+            del os.environ["SURFACE_CPU_BIN"]
+        current = gravity_run(state, 4, "pcg", "candidate")
+        serial = gravity_run(state, 1, "pcg", "candidate")
+        polynomial = gravity_run(state, 4, "chebyshev", "candidate")
+        for previous, parallel, one, other in zip(baseline, current, serial, polynomial, strict=True):
+            np.testing.assert_array_equal(parallel, one)
+            np.testing.assert_allclose(parallel, previous, atol=1.e-9, rtol=1.e-9)
+            np.testing.assert_allclose(parallel, other, atol=1.e-8, rtol=1.e-8)
+
+
 def compare(directory, control):
     """Use identical inputs, runner and Python stack for both release workers."""
     from examples.orton_bradley.rust_cpu import run
@@ -83,8 +118,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
+    parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.compare is not None:
+    if args.pressure is not None:
+        pressure(args.pressure)
+    elif args.compare is not None:
         compare(args.orton, args.compare)
     elif args.orton is not None:
         orton(args.orton)

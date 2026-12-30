@@ -444,10 +444,8 @@ mod simd {
                     _mm256_cmp_pd::<_CMP_GT_OQ>(left, zero),
                     _mm256_cmp_pd::<_CMP_GT_OQ>(right, zero),
                 );
-                let magnitude = _mm256_min_pd(
-                    _mm256_andnot_pd(sign, left),
-                    _mm256_andnot_pd(sign, right),
-                );
+                let magnitude =
+                    _mm256_min_pd(_mm256_andnot_pd(sign, left), _mm256_andnot_pd(sign, right));
                 let limited = if mc {
                     let mid = _mm256_andnot_pd(sign, _mm256_add_pd(left, right));
                     _mm256_min_pd(
