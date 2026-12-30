@@ -322,3 +322,24 @@ does not become the predictor. The bound lives in device scratch for one
 interval, is restored on outer rollback and is discarded at output. Both
 modes check every trial against all reconstructed signals and the coarse
 interface limit. The predictor can change temporal error.
+
+For an opt-in measured Vulkan survey, use `switch_policy="measured"`
+with `auto_switch=True`. Both resident workers compile the scheduling
+logic from `native/rust/surface-cpu/src/leaf/policy.rs`. This module
+contains only timing and method selection. Vulkan continues to execute
+every hydraulic step on the selected adapter. The default policy
+remains `"hydraulic"`.
+
+On a wide footprint the GPU measures two accepted common steps of each
+available method. Try packed two-rate and explicit subcycling if a mask
+exists, then single-rate packed pressure and explicit steps (compact below
+50% footprint, otherwise dense). Charge the elapsed time from list
+construction to acceptance including switches, pressure work, rejected
+trials and synchronisation. Decisions use elapsed time per simulated
+second. Hold the incumbent unless a challenger is at least 12% cheaper.
+Reconsider after 192 steps, a sustained 50% increase in unit cost or an
+occupancy change. Short intervals may end before the survey is complete.
+Each call starts a new survey. Timings influence the executed trajectory.
+Use fixed hydraulic methods when a reproducible schedule is required.
+Inspect `method_samples` for the accepted durations and measured costs.
+The interval ledger and checkpoint transaction span all candidates.

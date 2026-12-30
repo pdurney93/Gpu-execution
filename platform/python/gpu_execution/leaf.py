@@ -18,6 +18,9 @@ def _field(values, shape, dtype="<f8"):
     return np.ascontiguousarray(raw, dtype=dtype)
 
 
+_METHODS = ("compact", "implicit", "dense", "subcycled", "single-packed", "packed")
+
+
 class _Leaf(_Worker):
     """One prepared graph, with explicit state and forcing rebinds at output times."""
 
@@ -95,7 +98,7 @@ class _Leaf(_Worker):
             events = self._call("schedules", out=np.empty((count, 4), dtype="<f8"))
             stats.update(active_cells=int(reply[offset-2]), active_faces=int(reply[offset-1]),
                          packs=stats["rebuilds"], schedules=[
-                dict(mode="implicit" if kind else "compact", step=int(step),
+                dict(mode=_METHODS[int(kind)], step=int(step),
                      elapsed_s=float(elapsed), list_cells=int(size))
                 for kind, step, elapsed, size in events
             ])
@@ -136,11 +139,16 @@ class LeafSurface(_Leaf):
 
     supports_subcycles = True
     supports_face_prediction = True
+    supports_measured_switching = True
     _report_size = 9
     _rollback = True
 
     @classmethod
     def from_floodwarp(cls, solver, **options):
+        policy = getattr(solver, "switch_policy", "hydraulic")
+        if policy == "measured" and not solver.auto_switch:
+            raise ValueError("Measured scheduling requires automatic switching")
+        options["policy"] = policy
         if solver.implicit_gravity:
             options["hierarchy"] = solver._pressure.mg
         if solver._subcycle is not None:
@@ -152,7 +160,10 @@ class LeafSurface(_Leaf):
         plan.auto_switch = solver.auto_switch
         return plan
 
-    def _start(self, payload, *, hierarchy=None, fast=None, predictor="cell"):
+    def _start(self, payload, *, hierarchy=None, fast=None, predictor="cell", policy="hydraulic"):
+        if policy not in ("hydraulic", "measured") or (policy == "measured" and hierarchy is None):
+            raise ValueError("Invalid local switching policy")
+        self.policy = policy
         if predictor not in ("cell", "face") or (predictor == "face" and fast is None):
             raise ValueError("Invalid local subcycle predictor")
         self.predictor = predictor
@@ -192,11 +203,24 @@ class LeafSurface(_Leaf):
         if self.settings.get("leaf_version") != 1:
             self.close()
             raise RuntimeError("Unsupported signed leaf worker")
+        if policy == "measured":
+            self._send(b"measure-methods\n", ())
         if predictor == "face":
             self._send(b"predict-substeps\n", ())
 
     def _details(self, reply):
         result = dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
+        if self.auto_switch:
+            result.update(switch_policy=self.policy)
+            if self.policy == "measured":
+                timings = np.frombuffer(self._call("samples"), dtype="<f8").reshape(-1, 8)
+                result["method_samples"] = [
+                    dict(mode=_METHODS[int(kind)], steps=int(steps), duration_s=float(dt),
+                         wall_s=float(wall), rejected_cfl_trials=int(rejected),
+                         substeps=int(inner), rejected_substeps=int(retries),
+                         pressure_iterations=int(iterations))
+                    for kind, steps, dt, wall, rejected, inner, retries, iterations in timings
+                ]
         if self.hierarchy is not None:
             result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,
                           pressure_solves=int(reply[9]), pressure_iterations=int(reply[10]),

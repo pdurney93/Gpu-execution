@@ -330,7 +330,9 @@ void main() {
         // Same hysteresis as local_active.ActiveSchedule at common times.
         bool full=control[1]>uint(p.n)/(s[38]!=0.0LF?10u:8u);
         s[38]=full?1.0LF:0.0LF;
-        s[34]=s[3]+(full?32.0LF:128.0LF);
+        // A survey samples two accepted common steps per candidate.
+        // During the hold, use the ordinary hydraulic review frequency.
+        s[34]=s[3]+(full?(d[10]==2.0LF?2.0LF:32.0LF):128.0LF);
         s[9]=double(control[1]);s[10]=s[38];s[11]=double(blocks);
         s[36]=s[3];s[16]+=1.0LF;control[0]=0u;
     }
@@ -396,7 +398,7 @@ void main() {
 #elif defined(LF_QUEUE)
     if(id!=0) return;
     s[33]=control[1]*2u<uint(p.n)?1.0LF:0.0LF;
-    if(d[10]!=0.0LF && control[1]>uint(p.n)/8u && s[7]==0.0LF){
+    if(d[10]!=0.0LF && s[38]==0.0LF && control[1]>uint(p.n)/8u && s[7]==0.0LF){
         s[34]=s[3];s[9]=0.0LF;
     }
     dispatchSize(4,s[9]==0.0LF?0:max(1,(COUNT+255)/256));

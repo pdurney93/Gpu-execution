@@ -52,14 +52,18 @@ def run(nx, ny, duration):
                                                atol=1.e-6, rtol=1.e-6)
 
 
-def check_pressure_trajectory():
+def check_pressure_trajectory(*, smooth):
     """Probe the composite pressure map on a frozen clock, including wall corrections."""
     from floodwarp import create_overland_solver
 
     shape = (9, 17)
     rng = np.random.default_rng(7107)
     n = int(np.prod(shape))
-    initial = dict(depth=1.+.0002*rng.normal(size=shape), bed=.0001*rng.normal(size=shape),
+    # For the original realization max |second difference of eta| is
+    # 0.00166 m. The 125x exposure screen correctly keeps it explicit.
+    # Preserve it and also exercise the projected operator on smooth water.
+    amplitude = .00001 if smooth else .0001
+    initial = dict(depth=1.+2.*amplitude*rng.normal(size=shape), bed=amplitude*rng.normal(size=shape),
                    hu=.012+.003*rng.normal(size=shape), hv=.022+.003*rng.normal(size=shape),
                    manning=np.full(shape,.025))
     direction = {key: .003*rng.normal(size=shape) for key in initial}
@@ -79,7 +83,10 @@ def check_pressure_trajectory():
     with CpuSurface.from_floodwarp(state(0.), linearize=True, pressure_layout="packed") as plan:
         origin = plan.checkpoint()
         stats = plan.run(.41, record_clock=True)
-        assert stats["pressure_steps"] > 0
+        if smooth:
+            assert stats["pressure_steps"] == stats["steps"] == 1
+        else:
+            assert stats["pressure_steps"] == 0 and stats["steps"] > 1
         clock = stats["schedule"]
         truth = plan.gauges(requests)
         plan.restore(origin)
@@ -92,7 +99,7 @@ def check_pressure_trajectory():
         plan.seed_reverse([(name, cells, seeds[i]) for i, (name,cells) in enumerate(requests)])
         plan.reverse_steps(origin, clock, checkpoints=1)
         dot = sum(plan.gradient(key) @ values.ravel() for key,values in direction.items())
-        print("Projected transpose", tangent @ seeds.ravel(), dot, flush=True)
+        print("Hydraulic transpose", stats["pressure_steps"], tangent @ seeds.ravel(), dot, flush=True)
         np.testing.assert_allclose(tangent @ seeds.ravel(), dot, rtol=1.e-7, atol=1.e-10)
     check = []
     for amount in (0., 1.e-6, -1.e-6):
@@ -101,7 +108,7 @@ def check_pressure_trajectory():
             check.append(plan.gauges(requests))
     np.testing.assert_array_equal(check[0],truth)
     numeric = (check[1]-check[2])/2.e-6
-    print("Projected derivative", len(clock), np.max(abs(tangent-numeric)), flush=True)
+    print("Hydraulic derivative", len(clock), np.max(abs(tangent-numeric)), flush=True)
     np.testing.assert_allclose(tangent,numeric,rtol=1.e-5,atol=5.e-8)
 
 
@@ -307,7 +314,8 @@ if __name__ == "__main__":
     parser.add_argument("--duration", type=float, default=30.)
     run(**vars(parser.parse_args()))
     check_gravity()
-    check_pressure_trajectory()
+    check_pressure_trajectory(smooth=False)
+    check_pressure_trajectory(smooth=True)
     check_leaf()
     check_leaf_pressure()
     check_two_rate()

@@ -71,15 +71,24 @@ impl Survey {
         }
     }
 
+    pub fn exploring(&self) -> bool {
+        self.hold == 0
+    }
+
     pub fn sample(&mut self, wall: f64, dt: f64) {
+        self.sample_batch(wall, dt, 1);
+    }
+
+    /// Backends with resident loops report at a common hydraulic clock.
+    pub fn sample_batch(&mut self, wall: f64, dt: f64, steps: usize) {
         if self.minimum == 0. {
             return;
         }
         self.wall += wall;
         self.simulated += dt;
-        self.samples += 1;
-        if self.hold != 0 {
-            self.hold -= 1;
+        self.samples += steps;
+        if !self.exploring() {
+            self.hold = self.hold.saturating_sub(steps);
             // A sustained rise in measured cost includes extra pressure
             // iterations, shorter steps and any repeated CFL trials.
             if self.hold != 0 && self.samples < 12 {

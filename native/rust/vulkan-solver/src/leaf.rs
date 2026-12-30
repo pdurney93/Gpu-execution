@@ -1,11 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Direct execution of FloodWarp's signed coarse/fine face list. The wire
 //! layout is shared with the CPU worker. No hydraulic timesteps run here.
+// Both workers use the same per-simulated-second survey and hysteresis.
+// This module has no dependencies on the CPU numerical implementation.
+#[path = "../../surface-cpu/src/leaf/policy.rs"]
+mod policy;
 use crate::leaf_pressure::Projection;
 use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
+use policy::{Method, Survey};
 use std::time::Instant;
 
+struct Candidates {
+    dense: Replay,
+    subcycled: Option<Replay>,
+    explicit_cap: Replay,
+}
+
 pub struct Leaf {
+    params: Params,
+    candidates: Option<Candidates>,
     engine: Engine,
     n: usize,
     m: usize,
@@ -17,6 +30,7 @@ pub struct Leaf {
     cycle: Option<Replay>,
     choose: Option<Replay>,
     pub schedules: Vec<f64>,
+    pub samples: Vec<f64>,
     pub rain_all: bool,
     state: bool,
     controls: bool,
@@ -245,10 +259,13 @@ impl Leaf {
                 Some(crate::leaf_subcycle::record(&engine, p, &projection)?)
             };
             Ok(Self {
+                params: p,
+                candidates: None,
                 projected,
                 cycle,
                 choose,
                 schedules: Vec::new(),
+                samples: Vec::new(),
                 rain_all: false,
                 engine,
                 n,
@@ -327,6 +344,37 @@ impl Leaf {
         self.state = true;
         Ok(vec![])
     }
+    pub fn measure_methods(&mut self) -> Result<Vec<f64>> {
+        if !self.projected {
+            return Err("measured automatic execution requires pressure rows".into());
+        }
+        if self.candidates.is_none() {
+            let mut explicit = self.params;
+            explicit[4] = 0;
+            let empty = Projection::default();
+            unsafe {
+                let mut cmd = self.engine.record()?;
+                cmd.launch("lf_auto_cap", explicit, explicit[0]);
+                let explicit_cap = cmd.finish(false)?;
+                let dense = record(&self.engine, explicit, 16, &empty)?;
+                let subcycled = if self.cycle.is_some() {
+                    Some(crate::leaf_subcycle::record(
+                        &self.engine,
+                        explicit,
+                        &empty,
+                    )?)
+                } else {
+                    None
+                };
+                self.candidates = Some(Candidates {
+                    dense,
+                    subcycled,
+                    explicit_cap,
+                });
+            }
+        }
+        Ok(vec![])
+    }
     pub fn predict_substeps(&self) -> Result<Vec<f64>> {
         if self.cycle.is_none() {
             return Err("face prediction requires local subcycling".into());
@@ -366,6 +414,7 @@ impl Leaf {
         let regions = [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)];
         let slot = self.checkpoints.save(&mut self.engine, &regions)?;
         let mut schedule = Vec::new();
+        let mut samples = Vec::new();
         let result = self.interval(
             duration,
             limit,
@@ -374,9 +423,11 @@ impl Leaf {
             sparse as usize,
             auto && !one,
             &mut schedule,
+            &mut samples,
         );
         if result.is_ok() {
             self.schedules = schedule;
+            self.samples = samples;
         }
         if result.is_err() {
             self.checkpoints.restore(&self.engine, slot, &regions)?;
@@ -393,6 +444,7 @@ impl Leaf {
         mut mode: usize,
         auto: bool,
         schedule: &mut Vec<f64>,
+        samples: &mut Vec<f64>,
     ) -> Result<Vec<f64>> {
         let mut out = [0.; REPORT];
         let mut syncs = 0;
@@ -401,25 +453,60 @@ impl Leaf {
                 5,
                 &[duration, limit as f64, one as u8 as f64, fixed as u8 as f64],
             )?;
-            let switching = auto && !self.rain_all;
-            self.engine.write_fields(10, &[switching as u8 as f64])?;
-            if auto && self.rain_all {
+            let measured = auto && self.candidates.is_some();
+            let switching = auto && (measured || !self.rain_all);
+            let mut review = if measured { 2. } else { switching as u8 as f64 };
+            self.engine.write_fields(10, &[review])?;
+            if auto && !switching {
                 schedule.extend([1., 0., 0., self.n as f64]);
             }
             let mut choose = switching;
+            let mut survey = Survey::default();
+            let mut method = Method::Implicit;
+            let mut sample = [0.; REPORT];
             let start = Instant::now();
+            let mut work = start;
             self.engine.run(&self.initial, &mut out)?;
             loop {
                 if choose {
+                    work = Instant::now();
                     self.engine.run(self.choose.as_ref().unwrap(), &mut out)?;
                     syncs += 1;
-                    let next = usize::from(out[10] == 0.);
-                    if schedule.is_empty() || next != mode {
-                        schedule.extend([out[10], out[3], out[1], out[9]]);
+                    let wide = out[10] != 0.;
+                    let count = out[9];
+                    let previous = method;
+                    method = if measured {
+                        survey.prepare(wide, self.cycle.is_some(), count < 0.5 * self.n as f64);
+                        sample = out;
+                        survey.method
+                    } else if wide {
+                        Method::Implicit
+                    } else {
+                        Method::Compact
+                    };
+                    mode = usize::from(method == Method::Compact);
+                    if schedule.is_empty() || previous != method {
+                        schedule.extend([method as usize as f64, out[3], out[1], count]);
                     }
-                    mode = next;
+                    // Recompute CFL with the explicit operator before switching
+                    // off pressure. A subcycle builds its own limits.
+                    if wide && !method.pressure() && !method.two_rate() {
+                        self.engine
+                            .run(&self.candidates.as_ref().unwrap().explicit_cap, &mut out)?;
+                        syncs += 1;
+                    }
                 }
-                let replay = if mode == 1 && auto {
+                let replay = if measured {
+                    let plans = self.candidates.as_ref().unwrap();
+                    match method {
+                        Method::Compact => &self.batch[1],
+                        Method::Dense => &plans.dense,
+                        Method::Subcycled => plans.subcycled.as_ref().unwrap(),
+                        Method::TwoRatePacked => self.cycle.as_ref().unwrap(),
+                        Method::SinglePacked => &self.batch[0],
+                        Method::Implicit => unreachable!(),
+                    }
+                } else if mode == 1 && auto {
                     &self.batch[1]
                 } else if !one && self.cycle.is_some() {
                     self.cycle.as_ref().unwrap()
@@ -442,11 +529,41 @@ impl Leaf {
                 if out[6] != 0. {
                     continue;
                 }
-                if out[1] >= duration || (one && out[3] > 0.) {
+                let finished = out[1] >= duration || (one && out[3] > 0.);
+                if measured && (choose || finished) {
+                    let steps = out[3] - sample[3];
+                    let simulated = out[1] - sample[1];
+                    let wall = work.elapsed().as_secs_f64();
+                    if steps > 0. {
+                        samples.extend([
+                            method as usize as f64,
+                            steps,
+                            simulated,
+                            wall,
+                            out[5] - sample[5],
+                            out[12] - sample[12],
+                            out[13] - sample[13],
+                            out[18] - sample[18],
+                        ]);
+                        if steps == 1. {
+                            survey.sample(wall, simulated);
+                        } else {
+                            survey.sample_batch(wall, simulated, steps as usize);
+                        }
+                    }
+                }
+                if finished {
                     break;
                 }
                 if out[3] >= limit as f64 {
                     return Err("local step limit exceeded".into());
+                }
+                if measured && choose {
+                    let next = if survey.exploring() { 2. } else { 3. };
+                    if next != review {
+                        review = next;
+                        self.engine.write_fields(10, &[review])?;
+                    }
                 }
             }
             let seconds = start.elapsed().as_secs_f64();
