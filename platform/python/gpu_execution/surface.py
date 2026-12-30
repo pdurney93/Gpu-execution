@@ -330,12 +330,24 @@ class Surface(_TransientWorker):
     def set_stages(self, *, stage_x, stage_y):
         self._write(self._stages(stage_x, stage_y), b"stages\n")
 
-    def run(self, duration, *, max_steps=10_000_000, statistics=False):
-        """Advance by duration. Volumes include prior accepted intervals."""
+    def run(self, duration, *, max_steps=10_000_000, statistics=False, record_clock=False):
+        """Advance by duration. Volumes include prior accepted intervals.
+
+        With record_clock, return statistics and an (accepted steps, 2)
+        array of physical start times and exact accepted step lengths.
+        Rejected trials never appear in this schedule.
+        """
         duration = float(duration)
         max_steps = operator.index(max_steps)
         if not np.isfinite(duration) or duration <= 0 or not 0 < max_steps <= 0xFFFFFFFF:
             raise ValueError("invalid duration or step limit")
+        if record_clock:
+            values = np.frombuffer(self._call(f"clock {duration} {max_steps}"), dtype="<f8")
+            if values.size < 86 or values.size != 86 + 2 * int(values[3]):
+                raise RuntimeError("incomplete surface step history")
+            report = self._report(values[:86], True)
+            report["schedule"] = values[86:].reshape(-1, 2)
+            return report
         command = "run_stats" if statistics else "run"
         values = self._values(f"{command} {duration} {max_steps}", 86 if statistics else 20)
         return self._report(values, statistics)

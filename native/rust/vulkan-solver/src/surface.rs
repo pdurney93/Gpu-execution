@@ -77,9 +77,16 @@ impl SurfaceForcing {
     }
 }
 
+// A clock fits two FP64 values per accepted step. The device never
+// retains simulation-length arrays. Flush before a batch can wrap.
+const CLOCK_STEPS: usize = 4096;
+const TRIALS: usize = 16;
+
 pub struct Surface {
     engine: Engine,
     start: Replay,
+    trace_start: Replay,
+    clock: usize,
     single: Replay,
     batch: Replay,
     report: Replay,
@@ -303,10 +310,11 @@ impl Surface {
             p[13] = i32::try_from(statistics)?;
             p[14] = i32::try_from(statistics + 66)?;
             p[15] = tiles as i32;
+            let clock = statistics + 66 + 5 * tiles;
             let engine = Engine::explicit(
                 pci,
                 "sw_",
-                statistics + 66 + 5 * tiles,
+                clock + 2 * CLOCK_STEPS,
                 ids,
                 f.max(256 * tiles),
                 None,
@@ -325,8 +333,13 @@ impl Surface {
             let mut cmd = engine.record()?;
             cmd.launch("sw_init", p, 1);
             let start = cmd.finish(false)?;
+            let mut cmd = engine.record()?;
+            let mut trace = p;
+            trace[16] = CLOCK_STEPS as i32;
+            cmd.launch("sw_init", trace, 1);
+            let trace_start = cmd.finish(false)?;
             let single = record(&engine, p, 1)?;
-            let batch = record(&engine, p, 16)?;
+            let batch = record(&engine, p, TRIALS)?;
             let mut cmd = engine.record()?;
             cmd.launch("sw_report", p, 256);
             let report = cmd.finish(true)?;
@@ -339,6 +352,8 @@ impl Surface {
             Ok(Self {
                 engine,
                 start,
+                trace_start,
+                clock,
                 single,
                 batch,
                 report,
@@ -429,6 +444,17 @@ impl Surface {
         self.interval_statistics(duration, max_steps, false)
     }
 
+    /// Return interval statistics followed by accepted (start, duration)
+    /// pairs. Rejected attempts do not consume a record or a checkpoint.
+    pub fn advance_with_clock(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
+        let mut result = vec![0.; REPORT + 66];
+        let report = self.interval(duration, max_steps, false, Some(&mut result))?;
+        result[..REPORT].copy_from_slice(&report);
+        result[REPORT..REPORT + 66]
+            .copy_from_slice(&unsafe { self.engine.read(self.statistics, 66)? });
+        Ok(result)
+    }
+
     pub fn step(&mut self, cap: f64) -> Result<Vec<f64>> {
         self.interval_statistics(cap, 1, true)
     }
@@ -439,14 +465,16 @@ impl Surface {
         max_steps: u32,
         single_step: bool,
     ) -> Result<Vec<f64>> {
-        let mut result = self.interval(duration, max_steps, single_step)?.to_vec();
+        let mut result = self
+            .interval(duration, max_steps, single_step, None)?
+            .to_vec();
         result.extend(unsafe { self.engine.read(self.statistics, 66)? });
         Ok(result)
     }
 
     /// Download just the scalar progress record between trial batches.
     pub fn advance(&mut self, duration: f64, max_steps: u32) -> Result<[f64; REPORT]> {
-        self.interval(duration, max_steps, false)
+        self.interval(duration, max_steps, false, None)
     }
 
     fn interval(
@@ -454,6 +482,7 @@ impl Surface {
         duration: f64,
         max_steps: u32,
         single_step: bool,
+        mut trace: Option<&mut Vec<f64>>,
     ) -> Result<[f64; REPORT]> {
         self.require_state()?;
         if !duration.is_finite() || duration <= 0. || max_steps == 0 {
@@ -467,7 +496,13 @@ impl Surface {
         let start = Instant::now();
         unsafe {
             self.engine.write_fields(7, &[duration, max_steps as f64])?;
-            self.engine.run(&self.start, &mut out)?;
+            let init = if trace.is_some() {
+                &self.trace_start
+            } else {
+                &self.start
+            };
+            self.engine.run(init, &mut out)?;
+            let mut saved = 0;
             while out[1] < duration && (!single_step || out[3] == 0.) {
                 if out[3] >= max_steps as f64 || out[6] > 100. + 4. * out[3] {
                     return Err(format!(
@@ -481,7 +516,8 @@ impl Surface {
                 } else {
                     self.max_dt
                 };
-                let replay = if single_step || duration - out[1] <= 2. * next {
+                let near_wrap = trace.is_some() && out[3] as usize - saved + TRIALS > CLOCK_STEPS;
+                let replay = if single_step || near_wrap || duration - out[1] <= 2. * next {
                     &self.single
                 } else {
                     &self.batch
@@ -499,6 +535,13 @@ impl Surface {
                     gpu = None;
                 }
                 batches += 1;
+                if let Some(records) = trace.as_mut() {
+                    let pending = out[3] as usize - saved;
+                    if pending == CLOCK_STEPS || (pending > 0 && out[1] >= duration) {
+                        records.extend(self.engine.read(self.clock, 2 * pending)?);
+                        saved += pending;
+                    }
+                }
             }
             let solve = start.elapsed().as_secs_f64();
             let check = Instant::now();

@@ -11,6 +11,28 @@ from python.gpu_execution.surface import Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_clock_wrap_and_checkpoint_replay(self):
+        # One rejected start, then enough accepted steps to wrap the
+        # bounded device clock. A rain knot clips a proposal exactly.
+        with Surface(bed_elevation=np.zeros((3, 4)), depth=1., dx=1., dy=1.,
+                     rainfall=([0., .213, 350.], [0., 1.e-6, 0.])) as plan:
+            before = plan.checkpoint()
+            result = plan.run(320., record_clock=True)
+            clock = result["schedule"]
+            self.assertGreater(len(clock), 4096)
+            self.assertGreater(result["rejected_cfl_trials"], 0)
+            self.assertEqual(len(clock), result["steps"])
+            self.assertIn(.213, clock[:, 0])
+            np.testing.assert_array_equal(clock[1:, 0], clock[:-1, 0] + clock[:-1, 1])
+            self.assertEqual(clock[-1].sum(), 320.)
+            self.assertEqual(int(result["dt_histogram"].sum()), len(clock))
+            head = plan.get_water_depth()
+            plan.restore(before)
+            replay = plan.run(320.)
+            self.assertEqual(result["steps"], replay["steps"])
+            np.testing.assert_array_equal(plan.get_water_depth(), head)
+            self.assertNotIn("schedule", replay)
+
     def test_lake_at_rest_over_bed_steps(self):
         y, x = np.indices((13, 37))
         z = 0.35 * np.sin(x / 6) + 0.2 * (y > 5)

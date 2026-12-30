@@ -462,7 +462,7 @@ void main() {
     if(id==0) {
         for(int i=0;i<20;i++) s[i]=0.0LF;
         s[4]=1e100LF;s[7]=d[9];control[0]=0u;
-        s[16]=d[11];s[17]=d[11]+d[7];
+        s[16]=d[11];s[17]=d[11]+d[7];s[19]=double(p.dis);
         if(!finite64(s[17]) || s[17]<=s[16]) s[0]=3.0LF;
     }
 #elif SW_BEGIN
@@ -632,6 +632,12 @@ void main() {
             }
             if(DT>bound) s[6]+=1.0LF;
             else {
+                // Record only accepted clocks. Keep the actual capped DT:
+                // subtracting consecutive rounded times can change a limiter.
+                if(s[19]>0.0LF) {
+                    int at=p.ac+5*TILES+2*int(uint(s[3])%uint(s[19]));
+                    d[at]=s[16];d[at+1]=DT;
+                }
                 s[10]=1.0LF;s[16]+=DT;s[3]+=1.0LF;
                 s[1]=s[16]>=s[17]?d[7]:s[16]-d[11];
                 // IEEE exponent gives floor(log2(dt)) without a rounded float conversion.
