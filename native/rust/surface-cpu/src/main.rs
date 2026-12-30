@@ -352,10 +352,20 @@ fn main() -> io::Result<()> {
         Ok(e)=>e,
         Err(error)=>return reply(&mut output,Err(error)),
     };
-    let method = args.next().unwrap_or_default();
+    let mut method = args.next().unwrap_or_default();
+    if let Some(value) = method.strip_prefix("--cache-rows=") {
+        engine.cache_rows = match value.parse() {
+            Ok(rows) => rows,
+            Err(_) => return reply(&mut output,Err("invalid cache row count".into())),
+        };
+        method = args.next().unwrap_or_default();
+    }
     let local = method=="--surface-local";
     let implicit = local || method=="--surface-gravity";
     if implicit {
+        if engine.cache_rows!=0 {
+            return reply(&mut output,Err("cache rows require explicit execution".into()));
+        }
         let g = &engine.grid;
         let [dx,dy] = g.geo[g.at(0,0)].size;
         if dx!=dy || g.graded || g.limiter!=0 || g.directional {
@@ -376,10 +386,10 @@ fn main() -> io::Result<()> {
     } else if method!="--surface-options" && !method.is_empty() {
         return reply(&mut output,Err("unsupported CPU surface method".into()));
     }
-    let settings = format!(r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
+    let settings = format!(r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"cache_rows":{},"pipeline_s":0,
         "surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
-        engine.allocated());
+        engine.allocated(),engine.cache_rows);
     reply(&mut output,Ok(settings.into_bytes()))?;
     let mut session = Session {engine,slots:HashMap::new(),next:0};
     let mut command = String::new();

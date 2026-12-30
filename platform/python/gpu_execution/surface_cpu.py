@@ -29,7 +29,10 @@ class CpuSurface(Surface):
     _full_header = True
 
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
-                 pressure_solver="pcg", **options):
+                 pressure_solver="pcg", cache_rows=0, **options):
+        self.cache_rows = operator.index(cache_rows)
+        if not 0 <= self.cache_rows <= 8_000_000:
+            raise ValueError("Invalid cache row count")
         if pressure_layout not in ("dense", "packed", "auto"):
             raise ValueError("expected dense, packed or auto pressure layout")
         if pressure_solver not in ("pcg", "chebyshev"):
@@ -48,7 +51,8 @@ class CpuSurface(Surface):
         return executable()
 
     def _open(self, args, env=None):
-        super()._open([args[0], str(self.threads), self.mode, args[1],
+        window = [f"--cache-rows={self.cache_rows}"] if self.cache_rows else []
+        super()._open([args[0], str(self.threads), self.mode, *window, args[1],
                        self.pressure_layout, self.pressure_solver])
 
     @classmethod

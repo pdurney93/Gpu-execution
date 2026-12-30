@@ -42,8 +42,8 @@ class CpuTests(unittest.TestCase):
                 self.assertIn(knot, schedule[:, 0])
             expected = observe(plan)
             self.assertGreater(expected[0][0, -2, 0], 0.)
-        for mode in ("compact", "auto"):
-            with CpuSurface(**options, threads=4, execution_mode=mode) as plan:
+        for mode, rows in (("compact", 0), ("auto", 7), ("dense", 1)):
+            with CpuSurface(**options, threads=4, execution_mode=mode, cache_rows=rows) as plan:
                 saved = plan.checkpoint()
                 other = plan.run(.7, record_clock=True)
                 np.testing.assert_array_equal(other["schedule"], schedule)

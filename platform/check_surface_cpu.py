@@ -79,6 +79,14 @@ def check_gravity():
         solver.set_momentum(hu=.2*raised, hv=.1*raised)
         solver.set_source_rates(rain=2.e-5, infil=1.e-5)
         qualify_projection(solver, 1.2, local)
+    explicit, dt = corridor("cpu", implicit_gravity=False, local_switching=False)
+    with CpuSurface.from_floodwarp(explicit.capture_state(), threads=4) as plan:
+        report = plan.run(dt)
+        reference = explicit.run_device_loop(duration=dt)
+        print("Corridor explicit", report["steps"], report["solve_s"], plan.metrics(),
+              reference["loop_seconds"], flush=True)
+        assert report["steps"] == reference["steps"]
+        np.testing.assert_allclose(plan.get_conservative_state(), explicit.get_conservative_state(), atol=1.e-9)
     solver, dt = corridor("cpu", implicit_gravity=True, local_switching=True)
     qualify_projection(solver, dt, False)
 

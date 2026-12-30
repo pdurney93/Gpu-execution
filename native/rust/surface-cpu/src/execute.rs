@@ -12,6 +12,7 @@ pub(crate) struct Block {
     begin: usize,
     end: usize,
     wet: bool,
+    pending_wet: bool,
     always: bool,
     rain: bool,
     needed: bool,
@@ -32,12 +33,19 @@ fn visit<C,T>((i,((out,block),(ctx,op))): Work<C,T>) {
 
 fn pass<C: Sync,T: Send>(ctx: &C, out: &mut [T], blocks: &mut [Block], parallel: bool, op: Kernel<C,T>) {
     let count = blocks.len();
+    span(ctx,out,blocks,parallel,op,0,count);
+}
+
+// Preserve the global segment number even for a partial pass.
+fn span<C: Sync,T: Send>(ctx: &C, out: &mut [T], blocks: &mut [Block], parallel: bool, op: Kernel<C,T>, lo: usize, hi: usize) {
+    if lo==hi { return; }
+    let count = blocks.len();
     if parallel {
         out.par_chunks_mut(BLOCK).zip(blocks.par_iter_mut())
             .zip(rayon::iter::repeat_n((ctx,op),count))
-            .enumerate().with_min_len(4).for_each(visit::<C,T>);
+            .enumerate().skip(lo).take(hi-lo).with_min_len(4).for_each(visit::<C,T>);
     } else {
-        for (i,(slice,block)) in out.chunks_mut(BLOCK).zip(blocks).enumerate() {
+        for (i,(slice,block)) in out.chunks_mut(BLOCK).zip(blocks).enumerate().skip(lo).take(hi-lo) {
             visit((i,((slice,block),(ctx,op))));
         }
     }
@@ -57,6 +65,7 @@ pub struct Engine {
     pub grid: Grid,
     pub state: State,
     pub metrics: Metrics,
+    pub cache_rows: usize,
     pub gravity: Option<Gravity>,
     blocks: Vec<Block>,
     first: Vec<First>,
@@ -73,7 +82,7 @@ impl Engine {
     pub fn new(grid: Grid, state: State) -> Self {
         let n = grid.geo.len();
         let mut engine = Self {
-            grid, state, gravity:None, metrics: Metrics::default(),
+            grid, state, cache_rows:0, gravity:None, metrics: Metrics::default(),
             blocks: vec![Block::default(); n/BLOCK],
             first: vec![First::default();n],
             mid: vec![Trace::default();n],
@@ -158,6 +167,9 @@ impl Engine {
 
     fn attempt(&mut self, trial: Trial) -> Result<f64> {
         self.select(trial);
+        if self.cache_rows>0 && self.gravity.is_none() {
+            return self.sweep(trial);
+        }
         let grid = &self.grid;
         let blocks = &mut self.blocks;
         let parallel = self.parallel;
@@ -199,12 +211,72 @@ impl Engine {
         let update = Update {grid,state:&self.state, first:&self.first, mid:&self.mid,
                              faces:&self.faces, donor:&self.donor, trial};
         pass(&update,&mut self.pending,blocks,parallel,advance);
-        for b in blocks.iter() {
+        self.metrics.phases[4] += phase.elapsed().as_secs_f64();
+        self.accept(bound)
+    }
+
+    fn accept(&mut self,bound: f64) -> Result<f64> {
+        for b in &self.blocks {
             if b.invalid { return Err("non-finite or negative hydraulic trial".into()); }
         }
-        self.metrics.phases[4] += phase.elapsed().as_secs_f64();
+        for b in &mut self.blocks {
+            if !b.run { continue; }
+            b.wet = b.pending_wet;
+            // Flush both ping-pong buffers on retirement.
+            b.retire = if b.needed {2} else {b.retire.saturating_sub(1)};
+        }
         std::mem::swap(&mut self.pending,&mut self.state.water);
         Ok(bound)
+    }
+
+    // A single ordered sweep with a rolling stencil frontier. Each stage
+    // computes each row at most once. The donor requires one high face,
+    // the update requires one high donor, and the shock sensor looks two
+    // rows ahead. All writes remain speculative until the global CFL test.
+    fn sweep(&mut self, trial: Trial) -> Result<f64> {
+        let g = &self.grid;
+        let b = &mut self.blocks;
+        let n = b.len();
+        let row = g.stride/BLOCK;
+        let par = self.parallel;
+        let mut lo = [0;5];
+        while lo[4]<n {
+            let end = (lo[4]+row*self.cache_rows.min(g.ny+2)).min(n);
+            let high = (end+2*row).min(n);
+            let hi = [(high+2*row).min(n),high,high,(end+row).min(n),end];
+            let phase = Instant::now();
+            span(&(g,&self.state,trial),&mut self.first,b,par,sources,lo[0],hi[0]);
+            self.metrics.phases[0]+=phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            span(&(g,self.first.as_slice(),trial),&mut self.mid,b,par,predict,lo[1],hi[1]);
+            self.metrics.phases[1]+=phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            span(&(g,&self.state,self.mid.as_slice(),trial),&mut self.faces,b,par,flux,lo[2],hi[2]);
+            self.metrics.phases[2]+=phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            span(&(g,self.first.as_slice(),self.faces.as_slice(),trial),&mut self.donor,b,par,budget,lo[3],hi[3]);
+            self.metrics.phases[3]+=phase.elapsed().as_secs_f64();
+            let phase = Instant::now();
+            let update = Update {grid:g,state:&self.state,first:&self.first,mid:&self.mid,
+                                 faces:&self.faces,donor:&self.donor,trial};
+            span(&update,&mut self.pending,b,par,advance,lo[4],hi[4]);
+            self.metrics.phases[4]+=phase.elapsed().as_secs_f64();
+            lo = hi;
+        }
+        let mut rate = [0.0_f64;2];
+        for block in b.iter() {
+            rate[0] = rate[0].max(block.speed[0]);
+            rate[1] = rate[1].max(block.speed[1]);
+            self.metrics.cells += block.cells as u64;
+            self.metrics.faces += block.faces as u64;
+        }
+        let signal = if g.directional {rate[0]+rate[1]} else {2.*rate[0].max(rate[1])};
+        let bound = if signal>0. {g.cfl/signal} else {1e100};
+        if !signal.is_finite() || !bound.is_finite() || bound<=0. || bound<g.min_dt {
+            return Err("invalid signal or CFL below minimum dt".into());
+        }
+        if trial.dt>bound { return Ok(bound); }
+        self.accept(bound)
     }
 }
 
@@ -280,9 +352,7 @@ impl Update<'_> {
 fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
     let g = ctx.grid;
     let t = ctx.trial;
-    b.wet = false;
-    // Flush both ping-pong buffers on retirement, including exposed faces.
-    b.retire = if b.needed {2} else {b.retire.saturating_sub(1)};
+    b.pending_wet = false;
     for (j,w) in out.iter_mut().enumerate() {
         let k = start+j;
         let geom = &g.geo[k];
@@ -323,7 +393,7 @@ fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
         w.peak = w.peak.max(end[0]);
         w.soil += first+taken;
         w.added += t.dt*(c.rain+c.mult*(0.5*(t.rain[0]+t.rain[1])));
-        b.wet |= end[0]>0.;
+        b.pending_wet |= end[0]>0.;
         b.invalid |= !finite(end) || end[0]<0.;
     }
 }
