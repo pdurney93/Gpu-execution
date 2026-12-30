@@ -359,3 +359,19 @@ regions and fences once per 4096 output values. No reconstruction or
 raster download is needed. The release test compares mixed cell, face
 and ledger gauges against whole fields on a partially tiled grid,
 including repeated indices and a 4160-element request.
+
+### Accepted-step replay regression
+
+On a GTX 1050 (driver 580.196.07), the locked release worker passed the
+surface suite with FLOODWARP_CUDA_RESTART=1, including graded and storm-channel
+CUDA restart tests. Run from platform with the FloodWarp checkout and its src
+directory on PYTHONPATH and FINITE_VOLUME_BIN set to the release worker.
+
+```sh
+FLOODWARP_CUDA_RESTART=1 python -m unittest test_surface
+```
+
+The 320 s case covers a rejected proposal, a rainfall knot and more than
+4,096 accepted steps. Recorded and prescribed runs have identical depth
+and duration histograms. A separate tiled test checks clock, knot and CFL
+failures followed by device restore and return to adaptive stepping.

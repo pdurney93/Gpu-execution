@@ -139,3 +139,21 @@ compiler retains general kernels and transactional replay. It never
 selects an application solver. The static high-contrast experiment and
 the four-step dry vertical-line experiment have different equations.
 Avoid using either to predict the other.
+
+### Accepted-step replay in FloodWarp
+
+Surface.run(record_clock=True) returns FP64 start and duration pairs for accepted steps.
+Surface.replay_steps(schedule) reuses the existing clock allocation in blocks of
+up to 4,096 pairs. Each block uses the same 16-trial device commands and physical
+balance gate as adaptive execution. Only the proposal is replaced. The midpoint
+CFL, forcing knots and exact device clock remain mandatory. Invalid schedules
+cannot silently shorten a step. Restore the device checkpoint after a failed block.
+The last accepted CFL proposal, duration histogram, gross ledger and cumulative
+face volumes survive replay. An older worker reports no surface_replay_steps
+capacity and must be upgraded before sending binary clock data.
+
+Lincoln-Environmental/floodwarp dev uses these blocks to reevaluate hydraulic
+observations with changed controls from the initial checkpoint. Intermediate
+checkpoints belong to the unperturbed controls. This implements the fixed
+timestep semantics needed to test derivatives. Tangent and transpose operators
+remain separate work.

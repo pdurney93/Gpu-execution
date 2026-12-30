@@ -69,6 +69,39 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_array_equal(plan.get_water_depth(), head)
             self.assertNotIn("schedule", replay)
 
+            plan.restore(before)
+            fixed = plan.replay_steps(clock)
+            self.assertEqual(fixed["steps"],len(clock))
+            self.assertEqual(fixed["rejected_cfl_trials"],0)
+            self.assertEqual(fixed["time_s"],320.)
+            self.assertLess(fixed["batches"],len(clock)//8)
+            np.testing.assert_array_equal(fixed["dt_histogram"], result["dt_histogram"])
+            np.testing.assert_allclose(fixed["dt_rms_s"],result["dt_rms_s"],rtol=1.e-12)
+            np.testing.assert_array_equal(plan.get_water_depth(),head)
+
+    def test_clock_replay_guards_and_rollback(self):
+        y,x = np.indices((4,11))
+        with Surface(bed_elevation=.01*y, depth=1., dx=1., dy=1., execution_mode="tiles",
+                     rainfall=([0., .01, 1.], [0., .01, .02])) as plan:
+            before = plan.checkpoint()
+            for bad in ([], [[0.,0.]], [[0.,.01],[.011,.02]], [[0.,np.inf]]):
+                with self.assertRaises(ValueError):
+                    plan.replay_steps(bad)
+            for invalid, reason in (([[.01, .005]], "device clock"), ([[0., .011]], "forcing knot"),
+                                    ([[0., .01], [.01, .5]], "CFL limit")):
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    plan.replay_steps(invalid)
+                plan.restore(before)
+                np.testing.assert_array_equal(plan.get_water_depth(),1.)
+            result = plan.run(.3,record_clock=True)
+            expected = plan.get_conservative_state()
+            plan.restore(before)
+            fixed = plan.replay_steps(result["schedule"])
+            self.assertEqual(fixed["time_s"],result["time_s"])
+            np.testing.assert_array_equal(plan.get_conservative_state(),expected)
+            self.assertEqual(fixed["next_dt"],result["next_dt"])
+            plan.run(.1)
+
     def test_gauges_preserve_field_order_and_repeated_nodes(self):
         y, x = np.indices((4, 11))
         with Surface(bed_elevation=.01 * y, depth=.1 + .01 * x, dx=1., dy=1.2,

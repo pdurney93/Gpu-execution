@@ -381,6 +381,51 @@ class Surface(_TransientWorker):
         values = self._values(f"{command} {duration} {max_steps}", 86 if statistics else 20)
         return self._report(values, statistics)
 
+    def replay_steps(self, schedule):
+        """Advance on accepted (start, dt) pairs, with the regular physical guards.
+
+        The caller must restore a device checkpoint after a failed interval.
+        A successful replay leaves the plan ready for adaptive stepping.
+        """
+        limit = self.settings.get("surface_replay_steps", 0)
+        if not limit:
+            raise RuntimeError("Update the Vulkan worker for accepted-step replay")
+        clock = np.asarray(schedule)
+        if (clock.ndim != 2 or clock.shape[1] != 2 or not len(clock)
+                or clock.dtype.kind not in "fiu"):
+            raise ValueError("Expected a nonempty (steps, 2) real schedule")
+        clock = np.ascontiguousarray(clock, dtype="<f8")
+        starts, lengths = clock.T
+        ends = starts + lengths
+        if (not np.isfinite(clock).all() or not np.isfinite(ends).all()
+                or starts[0] < 0 or np.any(ends <= starts)
+                or not np.array_equal(ends[:-1], starts[1:])):
+            raise ValueError("Replay requires contiguous, finite, positive steps")
+        totals = None
+        for offset in range(0, len(clock), limit):
+            block = clock[offset:offset+limit]
+            raw = self._write((block,), f"replay {len(block)}\n".encode("ascii"))
+            values = np.frombuffer(raw, dtype="<f8")
+            if (len(values) != 86 or values[3] != len(block) or values[6] != 0.
+                    or values[2] != ends[offset+len(block)-1]):
+                raise RuntimeError("Incomplete surface replay")
+            if totals is None:
+                totals = values.copy()
+            else:
+                # Water and boundary volumes are cumulative. Only timing and
+                # duration statistics reset at each bounded worker block.
+                totals[3] += values[3]
+                totals[4] = min(totals[4], values[4])
+                totals[5] = max(totals[5], values[5])
+                totals[7:16] = values[7:16]
+                totals[16:19] += values[16:19]
+                totals[19] = totals[19]+values[19] if min(totals[19], values[19]) >= 0 else -1.
+                totals[20] = values[20]
+                totals[21:] += values[21:]
+        totals[1] = ends[-1]-starts[0]
+        totals[2] = ends[-1]
+        return self._report(totals, True)
+
     def step(self, cap):
         """Advance exactly one accepted step, retrying any failed CFL proposals."""
         cap = float(cap)

@@ -90,6 +90,7 @@ pub struct Surface {
     engine: Engine,
     start: Replay,
     trace_start: Replay,
+    fixed_start: Replay,
     clock: usize,
     single: Replay,
     batch: Replay,
@@ -126,6 +127,8 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
 }
 
 impl Surface {
+    pub const REPLAY_CAPACITY: usize = CLOCK_STEPS;
+
     pub fn dimensions(nx: usize, ny: usize) -> Result<(usize, usize)> {
         if nx == 0 || ny == 0 || nx > 8_000_000 / ny {
             return Err("invalid surface dimensions".into());
@@ -348,6 +351,12 @@ impl Surface {
             trace[16] = CLOCK_STEPS as i32;
             cmd.launch("sw_init", trace, 1);
             let trace_start = cmd.finish(false)?;
+            // A negative clock mode reads accepted steps from the existing
+            // ring instead of writing into it. Normal trials are unchanged.
+            let mut cmd = engine.record()?;
+            trace[16] = -1;
+            cmd.launch("sw_init", trace, 1);
+            let fixed_start = cmd.finish(false)?;
             let single = record(&engine, p, 1)?;
             let batch = record(&engine, p, TRIALS)?;
             let mut cmd = engine.record()?;
@@ -363,6 +372,7 @@ impl Surface {
                 engine,
                 start,
                 trace_start,
+                fixed_start,
                 clock,
                 single,
                 batch,
@@ -512,11 +522,39 @@ impl Surface {
     /// pairs. Rejected attempts do not consume a record or a checkpoint.
     pub fn advance_with_clock(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
         let mut result = vec![0.; REPORT + 66];
-        let report = self.interval(duration, max_steps, false, Some(&mut result))?;
+        let report = self.interval(duration, max_steps, false, Some(&mut result), false)?;
         result[..REPORT].copy_from_slice(&report);
         result[REPORT..REPORT + 66]
             .copy_from_slice(&unsafe { self.engine.read(self.statistics, 66)? });
         Ok(result)
+    }
+
+    /// Replay a bounded block of absolute start times and accepted durations.
+    /// The shader checks the live clock, knot clipping and midpoint CFL.
+    pub fn replay_steps(&mut self, clock: &[f64]) -> Result<Vec<f64>> {
+        self.require_state()?;
+        if clock.is_empty() || clock.len() % 2 != 0 || clock.len() > 2 * CLOCK_STEPS {
+            return Err("invalid surface replay block size".into());
+        }
+        let mut time = clock[0];
+        for pair in clock.chunks_exact(2) {
+            let end = pair[0] + pair[1];
+            if pair[0] != time || !end.is_finite() || end <= time || pair[1] > self.max_dt {
+                return Err("invalid surface replay schedule".into());
+            }
+            time = end;
+        }
+        unsafe { self.engine.write_fields(self.clock, clock)? };
+        let count = (clock.len() / 2) as u32;
+        let mut out = self
+            .interval(time - clock[0], count, false, None, true)?
+            .to_vec();
+        if out[2] != time || out[3] != count as f64 || out[6] != 0. {
+            self.valid = false;
+            return Err("incomplete surface replay".into());
+        }
+        out.extend(unsafe { self.engine.read(self.statistics, 66)? });
+        Ok(out)
     }
 
     pub fn step(&mut self, cap: f64) -> Result<Vec<f64>> {
@@ -530,7 +568,7 @@ impl Surface {
         single_step: bool,
     ) -> Result<Vec<f64>> {
         let mut result = self
-            .interval(duration, max_steps, single_step, None)?
+            .interval(duration, max_steps, single_step, None, false)?
             .to_vec();
         result.extend(unsafe { self.engine.read(self.statistics, 66)? });
         Ok(result)
@@ -538,7 +576,7 @@ impl Surface {
 
     /// Download just the scalar progress record between trial batches.
     pub fn advance(&mut self, duration: f64, max_steps: u32) -> Result<[f64; REPORT]> {
-        self.interval(duration, max_steps, false, None)
+        self.interval(duration, max_steps, false, None, false)
     }
 
     fn interval(
@@ -547,6 +585,7 @@ impl Surface {
         max_steps: u32,
         single_step: bool,
         mut trace: Option<&mut Vec<f64>>,
+        fixed: bool,
     ) -> Result<[f64; REPORT]> {
         self.require_state()?;
         if !duration.is_finite() || duration <= 0. || max_steps == 0 {
@@ -560,14 +599,24 @@ impl Surface {
         let start = Instant::now();
         unsafe {
             self.engine.write_fields(7, &[duration, max_steps as f64])?;
-            let init = if trace.is_some() {
+            let init = if fixed {
+                &self.fixed_start
+            } else if trace.is_some() {
                 &self.trace_start
             } else {
                 &self.start
             };
             self.engine.run(init, &mut out)?;
             let mut saved = 0;
-            while out[1] < duration && (!single_step || out[3] == 0.) {
+            loop {
+                let complete = if fixed {
+                    out[3] == max_steps as f64
+                } else {
+                    out[1] >= duration || (single_step && out[3] > 0.)
+                };
+                if complete {
+                    break;
+                }
                 if out[3] >= max_steps as f64 || out[6] > 100. + 4. * out[3] {
                     return Err(format!(
                         "surface step limit at {} s after {} accepted and {} rejected trials",
@@ -581,12 +630,32 @@ impl Surface {
                     self.max_dt
                 };
                 let near_wrap = trace.is_some() && out[3] as usize - saved + TRIALS > CLOCK_STEPS;
-                let replay = if single_step || near_wrap || duration - out[1] <= 2. * next {
-                    &self.single
-                } else {
-                    &self.batch
+                let replay =
+                    if single_step || near_wrap || (!fixed && duration - out[1] <= 2. * next) {
+                        &self.single
+                    } else {
+                        &self.batch
+                    };
+                let t = match self.engine.run(replay, &mut out) {
+                    Ok(timing) => timing,
+                    Err(error) => {
+                        if fixed {
+                            match out[0] {
+                                4. => {
+                                    return Err(
+                                        "surface replay start differs from device clock".into()
+                                    )
+                                }
+                                5. => return Err("surface replay crosses a forcing knot".into()),
+                                6. => {
+                                    return Err("surface replay exceeds midpoint CFL limit".into())
+                                }
+                                _ => {}
+                            }
+                        }
+                        return Err(error);
+                    }
                 };
-                let t = self.engine.run(replay, &mut out)?;
                 if !replay.labels.is_empty() {
                     let times = self.engine.c.times(t.start, replay.labels.len())?;
                     for (&label, ns) in replay.labels.iter().zip(times) {

@@ -463,6 +463,10 @@ void main() {
         for(int i=0;i<20;i++) s[i]=0.0LF;
         s[4]=1e100LF;s[7]=d[9];control[0]=0u;
         s[16]=d[11];s[17]=d[11]+d[7];s[19]=double(p.dis);
+        if(p.dis<0) {
+            int last=p.ac+5*TILES+2*(int(d[8])-1);
+            s[17]=d[last]+d[last+1];
+        }
         if(!finite64(s[17]) || s[17]<=s[16]) s[0]=3.0LF;
     }
 #elif SW_BEGIN
@@ -472,12 +476,19 @@ void main() {
             control[7]=0u;control[8]=2u;control[9]=1u;
         }
         if(control[0]!=0u) s[0]=1.0LF;
+        s[10]=0.0LF;
         s[9]=s[0]==0.0LF && s[16]<s[17] && s[3]<d[8]?1.0LF:0.0LF;
         if(s[9]!=0.0LF) {
             DT=min(s[17]-s[16],s[7]>0.0LF?min(d[5],s[7]):d[5]);
+            int at=p.ac+5*TILES+2*int(s[3]);
+            if(s[19]<0.0LF) {
+                if(d[at]!=s[16]) {s[0]=4.0LF;s[9]=0.0LF;return;}
+                DT=d[at+1];
+            }
             int rain=segment(RAIN_CURVE,p.anchor,true);
             int x=segment(X_CURVE,p.b,false);
             int row=segment(Y_CURVE,p.x,false);
+            if(s[19]<0.0LF && DT!=d[at+1]) {s[0]=5.0LF;s[9]=0.0LF;return;}
             s[11]=interpolate(rain,p.anchor,0.25LF);
             s[12]=interpolate(rain,p.anchor,0.75LF);
             s[13]=interpolate(x,p.b,0.5LF);
@@ -487,7 +498,6 @@ void main() {
             control[1]=(raining||TILED)?0u:uint(p.kids);
             control[2]=(raining||TILED)?uint(NY):uint(p.nc);
         }
-        s[10]=0.0LF;
     }
 #elif SW_SOURCE
     if(s[9]==0.0LF) return;
@@ -630,7 +640,8 @@ void main() {
                 if(span>0.0LF && finite64(span))
                     s[7]=(DT>bound?0.90LF:0.95LF)*sqrt(span);
             }
-            if(DT>bound) s[6]+=1.0LF;
+            if(DT>bound && s[19]<0.0LF) s[0]=6.0LF;
+            else if(DT>bound) s[6]+=1.0LF;
             else {
                 // Record only accepted clocks. Keep the actual capped DT:
                 // subtracting consecutive rounded times can change a limiter.

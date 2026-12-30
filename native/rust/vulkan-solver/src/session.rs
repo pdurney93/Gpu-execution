@@ -401,11 +401,16 @@ fn prepared(
     proportional: bool,
     surface_controls: bool,
 ) -> Result<()> {
+    let replay = if surface_controls {
+        gpu_execution_fvm::Surface::REPLAY_CAPACITY
+    } else {
+        0
+    };
     frame(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -511,6 +516,13 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 .advance(duration.parse()?, steps.parse()?)
                 .map(Vec::from),
             ["step", cap] => plan.step(cap.parse()?),
+            ["replay", count] => {
+                let count = count.parse::<usize>()?;
+                if count > gpu_execution_fvm::Surface::REPLAY_CAPACITY {
+                    return Err("surface replay block exceeds device clock".into());
+                }
+                plan.replay_steps(&read_values::<f64>(&mut input, 2 * count)?)
+            }
             ["clock", duration, steps] => {
                 plan.advance_with_clock(duration.parse()?, steps.parse()?)
             }
