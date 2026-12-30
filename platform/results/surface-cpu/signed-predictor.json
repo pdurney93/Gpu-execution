@@ -1,0 +1,215 @@
+{
+  "run": 52783354808,
+  "control": "14e1de4c825965169e7ca74092391e13ad732989",
+  "candidate": "01dfb8ec5fff5845d589921ba05a57950f4f8243",
+  "floodwarp": "ec1296167e9a8542531b7e2d82bf8528ee20e3b4",
+  "cpu": "Intel Xeon 6975P-C four vCPU",
+  "job": 163377678172,
+  "results": {
+    "explicit": {
+      "control": {
+        "diagnostics": {
+          "steps": 8,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.028345718000000002,
+          "action_bytes": 146460224,
+          "prepare_s": 0.20624042800000097,
+          "record_s": 0.05258395699996754,
+          "backend": "rust_cpu",
+          "checkpoints": 4,
+          "threads": 4,
+          "replay": {
+            "replay_steps": 8,
+            "seconds": 0.034694762,
+            "action_bytes": 146460224
+          },
+          "tangent": {
+            "replay_steps": 8,
+            "seconds": 0.126698946,
+            "action_bytes": 146460224
+          },
+          "reverse": {
+            "replay_steps": 18,
+            "seconds": 0.173004295,
+            "action_bytes": 148164160
+          }
+        },
+        "seconds": 4,
+        "gauges": 12400,
+        "active": 304552,
+        "wet_over_1cm": 13822,
+        "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+        "construction_s": 0.4040459569999939,
+        "tangent_s": 0.16825047800000448,
+        "adjoint_s": 0.20765716100004283,
+        "prediction_norm": 44.57578564216404,
+        "forecast": 14.591580121445473,
+        "gradient_norm": {
+          "manning": 377.1640518685412,
+          "boundary": 16392.915927151593
+        },
+        "tangent_norm": 1.4575552078085692,
+        "direct": 1.0022037573448248,
+        "projected": 1.0022037573448246,
+        "dot_error": 2.220446049250313e-16
+      },
+      "candidate": {
+        "diagnostics": {
+          "steps": 8,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.028297542,
+          "action_bytes": 146460224,
+          "prepare_s": 0.20995367699998724,
+          "record_s": 0.05228505999997424,
+          "backend": "rust_cpu",
+          "checkpoints": 4,
+          "threads": 4,
+          "replay": {
+            "replay_steps": 8,
+            "seconds": 0.034803629,
+            "action_bytes": 146460224
+          },
+          "tangent": {
+            "replay_steps": 8,
+            "seconds": 0.133394436,
+            "action_bytes": 146460224
+          },
+          "reverse": {
+            "replay_steps": 18,
+            "seconds": 0.150890817,
+            "action_bytes": 148164160
+          }
+        },
+        "seconds": 4,
+        "gauges": 12400,
+        "active": 304552,
+        "wet_over_1cm": 13822,
+        "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+        "construction_s": 0.3920510720000152,
+        "tangent_s": 0.1758089320000522,
+        "adjoint_s": 0.18568689100004576,
+        "prediction_norm": 44.57578564216404,
+        "forecast": 14.591580121445473,
+        "gradient_norm": {
+          "manning": 377.1640518685412,
+          "boundary": 16392.915927151593
+        },
+        "tangent_norm": 1.4575552078085692,
+        "direct": 1.0022037573448248,
+        "projected": 1.0022037573448244,
+        "dot_error": 4.440892098500626e-16
+      }
+    },
+    "pressure": [
+      {
+        "label": "control",
+        "n": 12400,
+        "dot": [
+          -0.15551035235285102,
+          -0.15551035235352265
+        ],
+        "record_loop_s": 0.071698155,
+        "replay_s": 0.08039562700002989,
+        "tangent_s": 0.2673889750000171,
+        "reverse_s": 0.43550751899999796,
+        "replay": {
+          "replay_steps": 8,
+          "seconds": 0.07785491,
+          "action_bytes": 148734068,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 8,
+          "pressure_iterations": 56,
+          "pressure_max_residual_ratio": 0.20791169604380835,
+          "pressure_prepare_s": 0.01118391,
+          "pressure_s": 0.026008087,
+          "correction_s": 0.004629955
+        },
+        "jvp": {
+          "replay_steps": 8,
+          "seconds": 0.2259479,
+          "action_bytes": 148734068,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 16,
+          "pressure_iterations": 112,
+          "pressure_max_residual_ratio": 0.24363036574475327,
+          "pressure_prepare_s": 0.012291629000000002,
+          "pressure_s": 0.05422250299999999,
+          "correction_s": 0.0047970370000000005
+        },
+        "vjp": {
+          "replay_steps": 18,
+          "seconds": 0.403776341,
+          "action_bytes": 150438004,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 26,
+          "pressure_iterations": 182,
+          "pressure_max_residual_ratio": 0.2707174787116007,
+          "pressure_prepare_s": 0.026026013,
+          "pressure_s": 0.086433826,
+          "correction_s": 0.010268294
+        }
+      },
+      {
+        "label": "candidate",
+        "n": 12400,
+        "dot": [
+          -0.15551035235285102,
+          -0.15551035235352265
+        ],
+        "record_loop_s": 0.06943586900000001,
+        "replay_s": 0.08086855499999501,
+        "tangent_s": 0.26054425000000947,
+        "reverse_s": 0.4020031270000004,
+        "replay": {
+          "replay_steps": 8,
+          "seconds": 0.078307262,
+          "action_bytes": 148734068,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 8,
+          "pressure_iterations": 56,
+          "pressure_max_residual_ratio": 0.20791169604380835,
+          "pressure_prepare_s": 0.011345505,
+          "pressure_s": 0.02688526,
+          "correction_s": 0.004581977
+        },
+        "jvp": {
+          "replay_steps": 8,
+          "seconds": 0.218823629,
+          "action_bytes": 148734068,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 16,
+          "pressure_iterations": 112,
+          "pressure_max_residual_ratio": 0.24363036574475327,
+          "pressure_prepare_s": 0.011508308,
+          "pressure_s": 0.052968223999999994,
+          "correction_s": 0.004566149
+        },
+        "vjp": {
+          "replay_steps": 18,
+          "seconds": 0.370173964,
+          "action_bytes": 150438004,
+          "warm_pressure": false,
+          "pressure_rows": 26516,
+          "pressure_levels": 3,
+          "pressure_solves": 26,
+          "pressure_iterations": 182,
+          "pressure_max_residual_ratio": 0.2707174800287875,
+          "pressure_prepare_s": 0.025295062,
+          "pressure_s": 0.085597512,
+          "correction_s": 0.009506592
+        }
+      }
+    ],
+    "front_max_error": 1.7763568394002505e-15
+  }
+}

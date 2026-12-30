@@ -371,6 +371,31 @@ def projected_river(control, *, both_sparse=False):
                 print("packed actions", json.dumps(dict(label=label, n=len(values), dot=[float(lhs), float(rhs)],
                       record_loop_s=sample["loop_seconds"], replay_s=forward-start, tangent_s=middle-forward,
                       reverse_s=finish-middle, replay=replay, jvp=jvp, vjp=vjp)), flush=True)
+                if plan.settings.get("leaf_forward_roots"):
+                    for slots in (1, 3, 7):
+                        start = perf_counter()
+                        saved, output = plan.fixed_action(checkpoints=slots)
+                        middle = perf_counter()
+                        cached, result = plan.fixed_action(seed=seed, checkpoints=slots)
+                        finish = perf_counter()
+                        np.testing.assert_array_equal(output, values)
+                        for key in gradient:
+                            np.testing.assert_array_equal(result[key], gradient[key])
+                        if slots == 7:
+                            assert cached["replay_steps"] == sample["steps"]
+                        print("river roots", json.dumps(dict(slots=slots, saved=saved, reverse=cached,
+                              replay_s=middle-start, reverse_s=finish-middle)), flush=True)
+                    # The same keys with different bits must also invalidate.
+                    n = case.roughness.copy()
+                    plan.fixed_action(controls=dict(manning=n), checkpoints=3)
+                    n[ids[0]] *= 1.01
+                    fresh, changed = plan.fixed_action(controls=dict(manning=n), seed=seed, checkpoints=3)
+                    assert fresh["replay_steps"] == vjp["replay_steps"]
+                    plan.fixed_action(controls=dict(manning=n), checkpoints=3)
+                    hit, repeated = plan.fixed_action(controls=dict(manning=n), seed=seed, checkpoints=3)
+                    assert hit["replay_steps"] < fresh["replay_steps"]
+                    for key in changed:
+                        np.testing.assert_array_equal(repeated[key], changed[key])
 
 
 def pressure_start(control=None):

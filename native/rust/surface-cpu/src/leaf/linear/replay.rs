@@ -223,6 +223,7 @@ impl Trajectory {
         depth: usize,
         budget: usize,
         seed: &[f64],
+        mut reuse: bool,
     ) -> Result<()> {
         while end > begin {
             if budget == 0 || end - begin == 1 {
@@ -242,12 +243,17 @@ impl Trajectory {
                 return Ok(());
             }
             let cut = begin + crate::linear::split(end - begin, budget);
-            self.restore(e, depth);
-            for i in begin..cut {
-                self.step(e, i, Pass::Prefix)?;
+            if !reuse {
+                self.restore(e, depth);
+                for i in begin..cut {
+                    self.step(e, i, Pass::Prefix)?;
+                }
+                self.save(e, depth);
             }
-            self.save(e, depth);
-            self.reverse(e, cut, end, depth + 1, budget - 1, seed)?;
+            self.reverse(e, cut, end, depth + 1, budget - 1, seed, reuse)?;
+            // Forward replay saved the rightmost chain of binomial
+            // splits. All earlier subtrees reuse the released slots.
+            reuse = false;
             end = cut;
         }
         Ok(())
@@ -260,13 +266,20 @@ impl Trajectory {
         budget: usize,
         weights: &[f64],
         mask: u8,
+        reuse: bool,
     ) -> Result<Vec<f64>> {
         let start = Instant::now();
         self.bind(e, command == "leaf-vjp")?;
         let l = self.l;
         let mut report = vec![0.; 3];
         if command == "leaf-vjp" {
-            self.reverse(e, 0, self.clock.len(), 0, budget, weights)?;
+            if reuse {
+                // Restoring a sparse frame must clear every initial wet
+                // cell, including those that dried before that frame.
+                e.active.rebuild(&e.mesh, &e.state, true, true);
+                e.valid_ids = true;
+            }
+            self.reverse(e, 0, self.clock.len(), 0, budget, weights, reuse)?;
             // Keep validating the complete derivative below, even for an
             // optimisation that only requests a single control plane.
             let cells = (mask & 127).count_ones() as usize * l.n;
@@ -283,10 +296,26 @@ impl Trajectory {
             let tangent = command == "leaf-jvp";
             let kind = if tangent { Pass::Tangent } else { Pass::Primal };
             let mut index = 0;
+            let mut depth = 0;
+            let end = self.clock.len();
+            let mut cut = if !tangent && budget > 0 && end > 1 {
+                crate::linear::split(end, budget)
+            } else {
+                end
+            };
             for w in 0..self.windows.len() {
                 while index < self.windows[w].stop {
                     self.step(e, index, kind)?;
                     index += 1;
+                    if index == cut && index < end {
+                        self.save(e, depth);
+                        depth += 1;
+                        cut = if depth < budget && end - index > 1 {
+                            index + crate::linear::split(end - index, budget - depth)
+                        } else {
+                            end
+                        };
+                    }
                 }
                 let row = &self.windows[w];
                 for &id in &self.codes[row.begin..row.end] {

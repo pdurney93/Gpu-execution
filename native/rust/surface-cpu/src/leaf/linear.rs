@@ -92,6 +92,8 @@ pub(super) struct Trajectory {
     initial: Vec<State>,
     controls: Vec<f64>,
     trial: Vec<f64>,
+    modified: u8,
+    cached_budget: usize,
     data: Vec<f64>,
     raw: Vec<Interface>,
     initial_ids: Vec<usize>,
@@ -208,6 +210,8 @@ pub(super) fn record(
         codes,
         initial,
         trial: controls.clone(),
+        modified: 0,
+        cached_budget: 0,
         controls,
         data: vec![0.; l.end + 16 + rows_pressure],
         extra_bytes,
@@ -223,18 +227,19 @@ pub(super) fn record(
 
 // Replace only selected continuous planes. A failed hydraulic trial can
 // be retried: bind() always reinstates both the initial and static data.
-fn ranges(r: &mut impl BufRead, l: Layout, dst: &mut [f64], direction: bool) -> Result<()> {
+fn ranges(r: &mut impl BufRead, l: Layout, dst: &mut [f64], direction: bool) -> Result<(u8, bool)> {
     let count = integer(r)?;
     if count > 8 {
         return Err("invalid local control count".into());
     }
-    let mut seen = [false; 8];
+    let mut seen = 0u8;
+    let mut same = true;
     for _ in 0..count {
         let j = integer(r)?;
-        if j >= 8 || seen[j] {
+        if j >= 8 || seen & (1 << j) != 0 {
             return Err("invalid local control plane".into());
         }
-        seen[j] = true;
+        seen |= 1 << j;
         let size = if j < 7 { l.n } else { l.m - l.interior };
         let start = if direction {
             l.address(j * l.n)
@@ -242,10 +247,12 @@ fn ranges(r: &mut impl BufRead, l: Layout, dst: &mut [f64], direction: bool) -> 
             j * l.n
         };
         for v in &mut dst[start..start + size] {
-            *v = crate::number(r)?;
+            let value = crate::number(r)?;
+            same &= v.to_bits() == value.to_bits();
+            *v = value;
         }
     }
-    Ok(())
+    Ok((seen, same))
 }
 
 pub(super) fn request(
@@ -274,18 +281,36 @@ pub(super) fn request(
     if mask == 0 || words.next().is_some() {
         return Err("invalid gradient mask".into());
     }
-    t.trial.copy_from_slice(&t.controls);
+    // Each request supplies absolute replacements. If a previous plane
+    // is omitted, restore its original values before any physical check.
+    // A forward checkpoint is valid only at identical replacement bits,
+    // plane set, immutable clock and checkpoint budget.
+    let (modified, same) = ranges(r, l, &mut t.trial, false)?;
+    let reuse = command == "leaf-vjp" && budget > 0 && budget == t.cached_budget
+        && same && modified == t.modified;
+    t.cached_budget = 0;
+    let removed = t.modified & !modified;
+    for plane in 0..8 {
+        if removed & (1 << plane) != 0 {
+            let start = plane * l.n;
+            let end = if plane == 7 { l.count() } else { start + l.n };
+            t.trial[start..end].copy_from_slice(&t.controls[start..end]);
+        }
+    }
+    t.modified = modified;
     if command != "leaf-replay" {
         t.data.fill(0.);
     }
-    ranges(r, l, &mut t.trial, false)?;
     let mut weights = Vec::new();
     if command == "leaf-jvp" {
         ranges(r, l, &mut t.data, true)?;
     } else if command == "leaf-vjp" {
         weights = values(r, t.codes.len())?;
     }
-    let result = t.action(e, command, budget, &weights, mask);
+    let result = t.action(e, command, budget, &weights, mask, reuse);
+    if result.is_ok() && command == "leaf-replay" {
+        t.cached_budget = budget;
+    }
     e.trajectory = Some(t);
     match result {
         Ok(result) => Ok(encode(&result)),

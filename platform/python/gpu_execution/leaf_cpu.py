@@ -30,7 +30,8 @@ class LeafSurface(_Leaf):
         self._sparse_pressure = b"leaf_sparse_pressure" in flags
         self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
-        self.settings = dict(leaf_selected_gradients=b"leaf_selected_gradients" in flags,
+        self.settings = dict(leaf_forward_roots=b"leaf_forward_roots" in flags,
+                             leaf_selected_gradients=b"leaf_selected_gradients" in flags,
                              leaf_gauges=b"leaf_gauges" in flags,
                              leaf_separate_fields=b"leaf_separate_fields" in flags,
                              leaf_actions=b"leaf_actions" in flags)

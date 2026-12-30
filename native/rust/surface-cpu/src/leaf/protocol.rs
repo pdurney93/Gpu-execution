@@ -422,7 +422,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
     };
     reply(
         output,
-        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients".to_vec()),
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients leaf_forward_roots".to_vec()),
     )?;
     let mut line = String::new();
     loop {

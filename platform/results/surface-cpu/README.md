@@ -297,3 +297,11 @@ changed the EPYC 9V74 time from 3.738 to 3.720 s at 30 s and from
 26.41 to 26.23 s at 180 s. Source plus screening took 7.94 and 7.82 s
 respectively on the longer clock. All eight arrays agreed exactly.
 The change was below 1% overall. We kept the simpler separate passes.
+
+[Signed predictor transpose](signed-predictor.json) uses the shared
+limited-slope pullback on regular cells. The quadtree's coupled skew
+correction retains its local Jacobian. On a Xeon 6975P-C with four
+threads the explicit eight-step reverse fell from 208 to 186 ms and
+the projected reverse from 436 to 402 ms. The mixed wet-front sample,
+tangent and gradient comparison differed by up to 1.78e-15. The explicit
+dot-product difference was 4.44e-16.

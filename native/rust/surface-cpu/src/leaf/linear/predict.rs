@@ -230,8 +230,8 @@ fn pull(
     let c = h * dn;
     let horizontal = dm * dh + tx * (a * hx + b * x[2] + c * x[3]);
     let vertical = dn * dh + ty * (a * hy + b * y[2] + c * y[3]);
-    v[from] += h0 + dm * du + dn * dw + a * (tx * x[2] + ty * y[3])
-        - (horizontal * u + vertical * w) / h;
+    v[from] +=
+        h0 + dm * du + dn * dw + a * (tx * x[2] + ty * y[3]) - (horizontal * u + vertical * w) / h;
     v[from + 1] += dm + horizontal / h;
     v[from + 2] += dn + vertical / h;
 

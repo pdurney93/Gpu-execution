@@ -129,6 +129,21 @@ class CpuTests(unittest.TestCase):
             _, values = plan.fixed_action()
             np.testing.assert_array_equal(track["predictions"], values)
 
+            # A VJP consumes at most one set of matching forward roots.
+            seed = [1., 2., 3.]
+            for budget in (1, 2, 4):
+                _, sample = plan.fixed_action(checkpoints=budget)
+                cached, gradient = plan.fixed_action(seed=seed, checkpoints=budget)
+                full, original = plan.fixed_action(seed=seed, checkpoints=budget)
+                np.testing.assert_array_equal(sample, track["predictions"])
+                self.assertLess(cached["replay_steps"], full["replay_steps"])
+                for key in gradient:
+                    np.testing.assert_array_equal(gradient[key], original[key])
+                plan.fixed_action(controls=dict(rain=[.027]), checkpoints=budget)
+                reset, gradient = plan.fixed_action(seed=seed, checkpoints=budget)
+                self.assertEqual(reset["replay_steps"], full["replay_steps"])
+                for key in gradient:
+                    np.testing.assert_array_equal(gradient[key], original[key])
             # Replay a fully retired cell. Its rain ledger remains
             # differentiable, even with no packed cells or incident faces.
             for sink in (.004, 0.):
