@@ -27,6 +27,7 @@ pub struct SurfaceForcing {
     pub stage_law: u32,
     pub constant_free: bool,
     pub low_froude: bool,
+    pub routed_contact: bool,
     pub directional_cfl: bool,
     pub geometric_predictor: bool,
     pub damped_predictor: bool,
@@ -545,7 +546,8 @@ impl Surface {
                 | (u32::from(forcing.linearize) << 10)
                 | (forcing.stage_law << 11)
                 | (u32::from(forcing.constant_free) << 13)
-                | (u32::from(forcing.low_froude) << 14);
+                | (u32::from(forcing.low_froude) << 14)
+                | (u32::from(forcing.routed_contact) << 15);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;

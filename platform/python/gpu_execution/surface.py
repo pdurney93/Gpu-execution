@@ -92,7 +92,9 @@ class Surface(_TransientWorker):
     """
 
     _full_header = False
+    _keep_dry_sentinel = False
     supports_face_options = True
+    supports_routed_contact = True
 
     def _binary(self):
         binary = executable()
@@ -120,6 +122,7 @@ class Surface(_TransientWorker):
         flux_scheme="contact_hll",
         stage_boundary_momentum="velocity_extrapolation",
         free_boundary_reconstruction="one_sided",
+        routed_contact_infiltration=False,
         gravity=9.81,
         dry_depth=1e-4,
         cfl=0.4,
@@ -195,9 +198,12 @@ class Surface(_TransientWorker):
             raise ValueError("Unsupported Hancock flux")
         if implicit_gravity and (free_boundary_reconstruction != "one_sided" or flux_scheme != "contact_hll"):
             raise ValueError("Gravity requires one-sided contact HLL")
+        if not isinstance(routed_contact_infiltration, bool):
+            raise ValueError("routed_contact_infiltration must be boolean")
         face_options = ((laws.index(stage_boundary_momentum) << 2)
                         | (int(free_boundary_reconstruction == "constant") << 4)
-                        | (int(flux_scheme == "low_froude_hll") << 5))
+                        | (int(flux_scheme == "low_froude_hll") << 5)
+                        | (int(routed_contact_infiltration) << 6))
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
@@ -276,6 +282,8 @@ class Surface(_TransientWorker):
             self.settings = json.loads(self._write(planes))
             self.settings.update(stage_boundary_momentum=stage_boundary_momentum, flux_scheme=flux_scheme,
                                  free_boundary_reconstruction=free_boundary_reconstruction)
+            if routed_contact_infiltration:
+                self.settings["routed_contact_infiltration"] = True
             if linearize and not self.settings.get("surface_hydraulic_actions"):
                 raise RuntimeError("Worker did not prepare hydraulic derivatives")
             if implicit_gravity and (not self.settings.get("surface_implicit_gravity")
@@ -320,6 +328,8 @@ class Surface(_TransientWorker):
         controls = ("dx", "dy", "gravity", "dry_depth", "cfl", "maximum_dt", "minimum_dt")
         options = {name: config[name] for name in controls}
         options.update(cls._face_options(config))
+        if "routed_contact_infiltration" in config:
+            options["routed_contact_infiltration"] = config["routed_contact_infiltration"]
         options.update(
             implicit_gravity=config.get("implicit_gravity", False),
             local_switching=config.get("local_switching", False),
@@ -361,7 +371,11 @@ class Surface(_TransientWorker):
             options["exponential_infiltration"] = tuple(
                 fields[key].reshape(ny, nx) for key in ("f0", "fd", "conductivity")
             )
-        if np.any(state["rain_rates"]):
+        # A dry forecast still defines forcing knots and rebindable
+        # ordinates. Omit only the built-in dry sentinel on forward plans.
+        keep_curve = cls._keep_dry_sentinel or backend_options.get("linearize")
+        if len(state["rain_times"]) and (keep_curve or np.any(state["rain_rates"])
+                                         or not np.array_equal(state["rain_times"], [0., 1.e100])):
             options["rainfall"] = state["rain_times"], state["rain_rates"]
             options["rainfall_multiplier"] = fields["multiplier"].reshape(ny, nx)
         for axis, shape in (("x", (ny, nx + 1)), ("y", (ny + 1, nx))):

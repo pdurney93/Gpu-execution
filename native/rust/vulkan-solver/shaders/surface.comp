@@ -33,6 +33,7 @@ int tileCell(int tile) {
 }
 #define GEOMETRIC ((OPTIONS & 16)!=0)
 #define LINEARIZED ((OPTIONS & 1024)!=0)
+#define ROUTED_CONTACT ((OPTIONS & 32768)!=0)
 #define LOW_FROUDE ((OPTIONS & 16384)!=0)
 #define STAGE_LAW ((OPTIONS >> 11) & 3)
 #define CONSTANT_FREE ((OPTIONS & 8192)!=0)
@@ -127,10 +128,18 @@ dvec2 velocity(dvec3 q,int k) {return q.yz*d[RECIP+k];}
 dvec3 drag(dvec3 q,int k) {
     return dragFor(q,d[ROUGH+k],0.5LF*DT);
 }
+// Only water received after the first source split can fund the
+// remaining demand. Exponential infiltration has its own history.
+double unmetContact(int k,bool second,double halfDt) {
+    if(!ROUTED_CONTACT || !second) return 0.0LF;
+    if(p.parent!=0 && (d[SOIL_PARAMS+k]!=0.0LF || d[SOIL_PARAMS+2*p.n+k]!=0.0LF))
+        return 0.0LF;
+    return max(0.0LF,d[SINK+k]-d[TAKEN+k]/halfDt);
+}
 dvec3 source(dvec3 q,int k,bool second,out double taken) {
     double halfDt=0.5LF*DT;
     double added=halfDt*rainAt(k,second?s[12]:s[11]);
-    double loss=d[SINK+k];
+    double loss=d[SINK+k]+unmetContact(k,second,halfDt);
     if(p.parent!=0) {
         double f0=d[SOIL_PARAMS+k],fd=d[SOIL_PARAMS+p.n+k],cond=d[SOIL_PARAMS+2*p.n+k];
         loss+=cond;

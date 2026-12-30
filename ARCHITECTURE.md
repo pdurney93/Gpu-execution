@@ -386,3 +386,13 @@ direct workers advertise `control_planes` and accept independent FP64
 rain, sink and exterior boundary updates. Steady input needs no rebind
 or worker synchronisation. A manual full replacement invalidates the
 comparison cache. Older workers continue to accept complete bindings.
+
+#### Routed infiltration on uniform terrain
+
+`routed_contact_infiltration=True` recovers unmet constant infiltration
+after conservative routing. For half-step duration h, sink r and first
+uptake U, the second rate is r + max(0, r − U/h). The water available
+after routing still caps the uptake. This option is inactive in cells
+with exponential losses. The tangent and reverse kernels include the
+dependence on U. Zero rates at user rainfall knots still delimit steps
+and permit resident rebinds and checkpoint restoration.

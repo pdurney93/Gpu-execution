@@ -43,6 +43,7 @@ double linearCurve(int slot,int curve,double frac) {
 // Jacobian of the split source. Each coefficient is reused by its transpose.
 struct SourceMap {
     double scale;
+    double first; // partial of second uptake wrt the first uptake
     dvec3 damper; // partials wrt initial depth, input, loss
     dvec3 take;   // partials wrt initial depth, input, constant sink rate
     dvec4 soil;   // partials wrt history, f0, fd, conductivity
@@ -50,7 +51,8 @@ struct SourceMap {
 SourceMap sourceMap(int k,dvec3 q,bool second) {
     double halfDt=0.5LF*DT;
     double added=halfDt*rainAt(k,second?s[12]:s[11]);
-    double loss=d[SINK+k],available=q.x+added;
+    double carry=unmetContact(k,second,halfDt);
+    double loss=d[SINK+k]+carry,available=q.x+added;
     double wet=0.0LF,sink=1.0LF;
     dvec4 ds=dvec4(0.0LF);
     if(p.parent!=0) {
@@ -78,6 +80,11 @@ SourceMap sourceMap(int k,dvec3 q,bool second) {
     m.take=halfDt*dvec3(wet,wet,sink);
     m.soil=halfDt*ds;
     if(available<halfDt*loss) {m.take=dvec3(1.,1.,0.);m.soil=dvec4(0.);}
+    m.first=0.0LF;
+    if(carry>0.0LF && available>=halfDt*loss) {
+        m.first=-1.0LF;
+        m.take.z+=halfDt;
+    }
     m.scale=0.0LF;m.damper=dvec3(0.);
     double h=available-taken;
     if(h<=DRY || q.x==0.0LF) return m;
@@ -114,6 +121,7 @@ dvec3 linearSource(int k,dvec3 q,dvec3 dq,bool second,out double dtaken) {
     double history=d[ASOIL+k]+(second?d[ATAKEN+k]:0.0LF);
     dtaken=dot(m.take,dvec3(dq.x,added,d[ASINK+k]))
         +dot(m.soil,dvec4(history,d[AF0+k],d[AFD+k],d[AK+k]));
+    if(second && ROUTED_CONTACT) dtaken+=m.first*d[ATAKEN+k];
     double ds=dot(m.damper,dvec3(dq.x,added,dtaken));
     return dvec3(dq.x+added-dtaken,m.scale*dq.yz+ds*q.yz);
 }

@@ -29,6 +29,7 @@ class CpuSurface(Surface):
     """Run FP64 hydraulics with one persistent native worker and a fixed CPU pool."""
 
     _full_header = True
+    _keep_dry_sentinel = True
     supports_routed_contact = True
     supports_face_options = True
     supports_projected_trajectory = True
@@ -82,17 +83,12 @@ class CpuSurface(Surface):
 
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="auto", threads=4, **controls):
-        # The clock still lands on a dry hyetograph's knots. Keep these
-        # ordinates and the multiplier available for subsequent rebinds.
         config = dict(state["configuration"])
         routed = config.pop("routed_contact_infiltration", False)
         if not isinstance(routed, bool):
             raise ValueError("routed_contact_infiltration must be boolean")
         fields = state["arrays"]
         shape = state["configuration"]["ny"], state["configuration"]["nx"]
-        if not np.any(state["rain_rates"]) and len(state["rain_times"]):
-            controls.update(rainfall=(state["rain_times"], state["rain_rates"]),
-                            rainfall_multiplier=fields["multiplier"].reshape(shape))
         if not np.any(fields["f0"]) and not np.any(fields["conductivity"]) and np.all(fields["fd"] > 0.):
             controls["exponential_infiltration"] = tuple(
                 fields[key].reshape(shape) for key in ("f0", "fd", "conductivity")

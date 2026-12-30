@@ -20,7 +20,7 @@ dvec3 pullSource(int k,dvec3 q,dvec3 seed,bool second) {
         d[DRIVER+(second?p.n:0)+k]=rain*d[MULTIPLIER+k];
     }
     d[ASOIL+k]+=loss*m.soil.x;
-    if(second) d[ATAKEN+k]=d[ASOIL+k];
+    if(second) d[ATAKEN+k]=d[ASOIL+k]+loss*m.first;
     if(p.parent!=0) {
         d[AF0+k]+=loss*m.soil.y;
         d[AFD+k]+=loss*m.soil.z;
