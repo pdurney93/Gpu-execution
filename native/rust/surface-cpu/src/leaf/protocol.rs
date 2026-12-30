@@ -226,7 +226,13 @@ impl Engine {
 
 fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<u8>> {
     let mut words = line.split_whitespace();
-    match words.next() {
+    let operation=words.next();
+    if engine.trajectory.is_some() && !matches!(operation,Some("leaf-replay"|"leaf-jvp"|"leaf-vjp")) {
+        return Err("worker reserved for a fixed trajectory".into());
+    }
+    match operation {
+        Some("trajectory") => linear::record(engine,r,words),
+        Some(command @ ("leaf-replay" | "leaf-jvp" | "leaf-vjp")) => linear::request(engine,r,command,words),
         Some("separate-fields") => {
             engine.separate_fields = true;
             Ok(vec![])
@@ -392,7 +398,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
     };
     reply(
         output,
-        Ok(b"leaf_gauges leaf_separate_fields leaf_planes".to_vec()),
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions".to_vec()),
     )?;
     let mut line = String::new();
     loop {

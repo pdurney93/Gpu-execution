@@ -3,15 +3,19 @@
 //! Adapted from FloodWarp and surface_linear.glsl by Patrick Durney.
 use super::*;
 
-fn drag<const N: usize>(g: &Grid, mut q: Vector<N>, n: Jet<N>, half: f64) -> Vector<N> {
+fn drag<const N: usize>(g:&Grid,q:Vector<N>,n:Jet<N>,half:f64)->Vector<N>{
+    drag_law(g.gravity,g.dry,g.mixed,q,n,half)
+}
+
+pub(crate) fn drag_law<const N: usize>(gravity:f64,dry:f64,mixed:bool, mut q: Vector<N>, n: Jet<N>, half: f64) -> Vector<N> {
     let [h, x, y] = q;
-    if h.x <= g.dry {
+    if h.x <= dry {
         return [h, Jet::constant(0.), Jet::constant(0.)];
     }
     if n.x == 0. || (x.x == 0. && y.x == 0.) {
         return q;
     }
-    let power = if g.mixed && (8.881784197001252e-16..=1.125899906842624e15).contains(&h.x) {
+    let power = if mixed && (8.881784197001252e-16..=1.125899906842624e15).contains(&h.x) {
         (h.x as f32).powf(7. / 3.) as f64
     } else {
         h.x.powf(7. / 3.)
@@ -19,7 +23,7 @@ fn drag<const N: usize>(g: &Grid, mut q: Vector<N>, n: Jet<N>, half: f64) -> Vec
     // Mixed precision keeps the production power in the primal. Its
     // sensitivity uses the same smooth power law as the Warp reference.
     let p = h.unary(power, (7. / 3.) * power / h.x);
-    let scale = Jet::constant(1.) + half * g.gravity * n * n * (x * x + y * y).sqrt() / p;
+    let scale = Jet::constant(1.) + half * gravity * n * n * (x * x + y * y).sqrt() / p;
     q[1] = x / scale;
     q[2] = y / scale;
     q

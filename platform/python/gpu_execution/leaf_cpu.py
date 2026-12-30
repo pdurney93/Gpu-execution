@@ -27,7 +27,8 @@ class LeafSurface(_Leaf):
         flags = self._send(b"", payload)
         self._plane_updates = b"leaf_planes" in flags
         self.settings = dict(leaf_gauges=b"leaf_gauges" in flags,
-                             leaf_separate_fields=b"leaf_separate_fields" in flags)
+                             leaf_separate_fields=b"leaf_separate_fields" in flags,
+                             leaf_actions=b"leaf_actions" in flags)
 
     def _details(self, reply):
         report = dict(backend="rust_cpu", threads=self.threads)
@@ -107,3 +108,85 @@ class LeafSurface(_Leaf):
                                         elapsed_s=float(elapsed), list_cells=int(size))
                                    for kind, step, elapsed, size in modes]
         return report
+
+    _action_planes = ("depth", "hu", "hv", "bed", "manning", "rain", "infil", "boundary")
+
+    def record_observations(self, durations, groups, *, limit=1000000):
+        """Reserve this worker for single-rate fixed-clock trials from the current state."""
+        if not self.settings.get("leaf_actions"):
+            raise RuntimeError("Update GPU Execution for CPU leaf actions")
+        if self.pressure or self.subcycle or not self.has_state or not self.has_controls:
+            raise ValueError("Bind an explicit single-rate leaf model")
+        if getattr(self, "_sample_count", 0):
+            raise RuntimeError("This plan already holds a recorded trajectory")
+        count = len(groups)
+        times = _field(durations, (count,))
+        if (not 1 <= count <= 65536 or np.any(times <= 0.) or isinstance(limit, bool)
+                or not 1 <= operator.index(limit) <= 2**24):
+            raise ValueError("Invalid local record durations or step limit")
+        planes = ("depth", "hu", "hv", "rain", "infiltration", "boundary_inflow",
+                  "boundary_outflow", "volume", "bed")
+        ids = []
+        sizes = []
+        for group in groups:
+            size = 0
+            for name, nodes in group:
+                offset = 7*self.n+self.m if name == "bed" else planes.index(name)*self.n
+                index = _field(nodes, (len(nodes),), "<u4")
+                if not len(index) or index.max() >= (self.m if name == "volume" else self.n):
+                    raise ValueError("Invalid signed-grid sample index")
+                ids.append(index+offset)
+                size += len(index)
+            sizes.append(size)
+        samples = sum(sizes)
+        if min(sizes) <= 0 or samples > 1048576:
+            raise ValueError("Expected nonempty groups with at most 1048576 samples in total")
+        line = f"trajectory {count} {samples} {int(limit)}\n"
+        raw = self._send(line.encode(), (times, np.array(sizes, dtype="<u4"), np.concatenate(ids)))
+        data = np.frombuffer(raw, dtype="<f8")
+        if len(data) < 4 or len(data) != 4+count+samples+int(data[0]) or not np.isfinite(data).all():
+            self.close()
+            raise RuntimeError("Invalid local trajectory")
+        self._sample_count = samples
+        return dict(steps=int(data[0]), rejected_cfl_trials=int(data[1]), loop_seconds=float(data[2]),
+                    action_bytes=int(data[3]), stops=data[4:4+count].astype(np.int64),
+                    predictions=data[4+count:4+count+samples], clock=data[4+count+samples:])
+
+    def _planes(self, fields):
+        parts = [np.array([len(fields)], dtype="<u4")]
+        for name, value in fields.items():
+            slot = self._action_planes.index(name)
+            size = self.m-self.interior if name == "boundary" else self.n
+            parts.extend((np.array([slot], dtype="<u4"), _field(value, (size,))))
+        return parts
+
+    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0):
+        """Apply the resident map, its tangent or its transpose at replacement controls."""
+        count = getattr(self, "_sample_count", 0)
+        if not count or self.closed:
+            raise RuntimeError("Record observations before applying local actions")
+        if direction is not None and seed is not None:
+            raise ValueError("Supply either a tangent direction or adjoint weights")
+        if isinstance(checkpoints, bool) or not 0 <= operator.index(checkpoints) <= 32:
+            raise ValueError("Invalid local checkpoint budget")
+        frames = self._planes({} if controls is None else controls)
+        action = "replay"
+        length = count
+        if direction is not None:
+            action = "jvp"
+            frames.extend(self._planes(direction))
+        if seed is not None:
+            action = "vjp"
+            length = 7*self.n+self.m-self.interior
+            frames.append(_field(seed, (count,)))
+        reply = np.empty(length+3, dtype="<f8")
+        self._send(f"leaf-{action} {int(checkpoints)}\n".encode(), frames, out=reply)
+        if not np.isfinite(reply).all():
+            raise ArithmeticError("Nonfinite local action")
+        stats = dict(replay_steps=int(reply[0]), seconds=float(reply[1]), action_bytes=int(reply[2]))
+        if seed is None:
+            return stats, reply[3:]
+        grad = {}
+        for j, name in enumerate(self._action_planes):
+            grad[name] = reply[3+j*self.n:3+(j+1)*self.n] if j < 7 else reply[3+j*self.n:]
+        return stats, grad

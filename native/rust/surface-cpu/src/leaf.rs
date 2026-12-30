@@ -6,6 +6,7 @@ mod commit;
 mod cycle;
 mod gauges;
 mod math;
+mod linear;
 mod policy;
 mod projection;
 use policy::{Method, Survey};
@@ -546,6 +547,8 @@ struct Engine {
     measured: bool,
     feedback: bool,
     separate_fields: bool,
+    recording: Option<Vec<f64>>,
+    trajectory: Option<linear::Trajectory>,
 }
 
 impl Engine {
@@ -561,6 +564,8 @@ impl Engine {
             measured: false,
             feedback: false,
             separate_fields: false,
+            recording: None,
+            trajectory: None,
             state: vec![State::default(); n],
             active: Active::new(n, m),
             base: vec![Base::default(); n],
@@ -854,6 +859,7 @@ impl Engine {
                     }
                 }
             }
+            if let Some(clock)=&mut self.recording {clock.push(dt);}
             elapsed = end;
             steps += 1;
             if one {

@@ -95,6 +95,19 @@ class CpuTests(unittest.TestCase):
             np.testing.assert_allclose(q, [[.0135, 0., 0.]], atol=1.e-15)
             np.testing.assert_allclose(totals, [[.0225, .009, 0., 0.]], atol=1.e-15)
 
+            rows = [[("depth", [0]), ("rain", [0])], [("depth", [0])]]
+            track = plan.record_observations([.25, .5], rows)
+            np.testing.assert_allclose(track["predictions"], [.015, .025, .018], atol=1.e-15)
+            _, jvp = plan.fixed_action(direction={"rain": [1.]})
+            np.testing.assert_allclose(jvp, [.25, .25, .75], atol=1.e-15)
+            _, adjoint = plan.fixed_action(seed=[1., 2., 3.], checkpoints=2)
+            np.testing.assert_allclose(adjoint["rain"], [3.], atol=1.e-15)
+            np.testing.assert_allclose(adjoint["infil"], [-2.5], atol=1.e-15)
+            with self.assertRaisesRegex(RuntimeError, "negative local input"):
+                plan.fixed_action(controls={"rain": [-1.]})
+            _, values = plan.fixed_action()
+            np.testing.assert_array_equal(track["predictions"], values)
+
     def test_restart_replay_and_parallel(self):
         options = storm()
         with CpuSurface(**options, threads=1, execution_mode="dense") as plan:

@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! The same accepted split source, MUSCL, face, donor and update passes
+//! serve both actions. Only q is needed to recompute an earlier stencil.
+use super::*;
+
+#[derive(PartialEq,Eq,Copy,Clone)]
+enum Pass { Primal, Tangent, Reverse }
+
+impl Trajectory {
+    fn step(&mut self,e:&mut Engine,index:usize,pass_type:Pass)->Result<()> {
+        let dt=self.clock[index];
+        let mesh=&e.mesh;
+        let a=&e.active;
+        let mut cap=mesh.maximum;
+        for (i,cell) in e.state.iter().enumerate() {
+            cap=cap.min(mesh.cell_cap(i,cell.q));
+        }
+        if dt>cap {return Err("fixed replay exceeds the cell CFL limit".into());}
+        pass(&(mesh,a,e.state.as_slice(),dt), &mut e.base,start);
+        pass(&(mesh,a,e.base.as_slice(),dt), &mut e.mid,reconstruct);
+        let face_cap=limited_pass(&(mesh,a,e.mid.as_slice()),&mut e.faces,0,interface);
+        if dt>face_cap {return Err("fixed replay exceeds the face CFL limit".into());}
+        let ctx=Fluxes {mesh,set:a,base:&e.base,dt};
+        let factor=limited_pass(&(&ctx,e.faces.as_slice()),&mut e.donor,0,draining);
+        self.raw.clear();
+        if factor<1. {
+            if pass_type!=Pass::Primal {self.raw.extend_from_slice(&e.faces);}
+            scale(mesh,a,&e.donor,0,&mut e.faces);
+        }
+        let bound=limited_pass(&(&ctx,e.faces.as_slice(),None),&mut e.pending,0,update::<false>);
+        if bound<=0. {return Err("negative or non-finite local replay".into());}
+        self.steps+=1;
+        let l=self.l;
+        let v=&mut self.data;
+        if pass_type==Pass::Tangent {
+            for i in 0..l.n {cells::start::<1>(e,l,i,dt,v);}
+            for i in 0..l.n {predict::apply::<1,false>(e,l,i,dt,v);}
+            for k in 0..l.m {faces::apply::<1>(e,l,k,v);}
+            if factor<1. {
+                cells::donors::<false>(e,l,&self.raw,dt,v);
+            }
+            cells::finish::<1,false>(e,l,dt,v);
+        } else if pass_type==Pass::Reverse {
+            cells::finish::<6,true>(e,l,dt,v);
+            if factor<1. {
+                cells::donors::<true>(e,l,&self.raw,dt,v);
+            }
+            for k in 0..l.m {faces::apply::<25>(e,l,k,v);}
+            for i in 0..l.n {predict::apply::<19,true>(e,l,i,dt,v);}
+            for i in 0..l.n {cells::start::<6>(e,l,i,dt,v);}
+            return Ok(());
+        }
+        commit_dense(mesh,dt,&e.pending,&e.faces,&mut e.state,&mut e.volume);
+        Ok(())
+    }
+
+    fn restore(&self,e:&mut Engine,depth:usize) {
+        if depth==0 {
+            let n=self.l.n;
+            for (i,s) in e.state.iter_mut().enumerate() {
+                s.q=[self.trial[i],self.trial[n+i],self.trial[2*n+i]];
+            }
+        } else {
+            for (s,q) in e.state.iter_mut().zip(&self.roots[depth-1]) {s.q=*q;}
+        }
+    }
+
+    fn save(&mut self,e:&Engine,depth:usize) {
+        if depth==self.roots.len() { self.roots.push(vec![[0.;3];self.l.n]); }
+        for (q,s) in self.roots[depth].iter_mut().zip(&e.state) {*q=s.q;}
+    }
+
+    fn reverse(&mut self,e:&mut Engine,begin:usize,mut end:usize,depth:usize,budget:usize,seed:&[f64])->Result<()> {
+        while end>begin {
+            if budget==0 || end-begin==1 {
+                for stop in (begin+1..=end).rev() {
+                    self.restore(e,depth);
+                    for i in begin..stop-1 {self.step(e,i,Pass::Primal)?;}
+                    if let Ok(slot)=self.windows.binary_search_by_key(&stop,window_stop) {
+                        let w=&self.windows[slot];
+                        for j in w.begin..w.end {
+                            self.data[self.codes[j]]+=seed[j];
+                        }
+                    }
+                    self.step(e,stop-1,Pass::Reverse)?;
+                }
+                return Ok(());
+            }
+            let cut=begin+crate::linear::split(end-begin,budget);
+            self.restore(e,depth);
+            for i in begin..cut {self.step(e,i,Pass::Primal)?;}
+            self.save(e,depth);
+            self.reverse(e,cut,end,depth+1,budget-1,seed)?;
+            end=cut;
+        }
+        Ok(())
+    }
+
+    pub(super) fn action(&mut self,e:&mut Engine,command:&str,budget:usize,weights:&[f64])->Result<Vec<f64>> {
+        let start=Instant::now();
+        self.bind(e)?;
+        let l=self.l;
+        let mut report=vec![0.;3];
+        if command=="leaf-vjp" {
+            self.reverse(e,0,self.clock.len(),0,budget,weights)?;
+            report.reserve(l.count());
+            for j in 0..l.count() {report.push(self.data[l.address(j)]);}
+        } else {
+            let tangent=command=="leaf-jvp";
+            let kind=if tangent {Pass::Tangent} else {Pass::Primal};
+            let mut index=0;
+            for w in 0..self.windows.len() {
+                while index<self.windows[w].stop {
+                    self.step(e,index,kind)?;
+                    index+=1;
+                }
+                let row=&self.windows[w];
+                for &id in &self.codes[row.begin..row.end] {
+                    report.push(if tangent {self.data[id]}else{sample(e,l,id)});
+                }
+            }
+        }
+        report[0]=self.steps as f64;
+        report[1]=start.elapsed().as_secs_f64();
+        report[2]=self.bytes() as f64;
+        if !report.iter().all(finite_value) || !self.data[..l.fields].iter().all(finite_value) {
+            return Err("non-finite local action".into());
+        }
+        Ok(report)
+    }
+}
+
+fn window_stop(w:&Window)->usize {w.stop}

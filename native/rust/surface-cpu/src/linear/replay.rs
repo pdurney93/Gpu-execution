@@ -21,7 +21,7 @@ enum Origin<'a> {
 
 #[path = "binomial.rs"]
 mod binomial;
-use binomial::split;
+pub(crate) use binomial::split;
 
 struct Samples<'a> {
     rows: &'a [f64],

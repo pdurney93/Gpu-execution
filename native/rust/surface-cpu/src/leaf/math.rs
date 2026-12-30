@@ -46,7 +46,7 @@ fn slope(a: Slope, b: Slope, mc: bool) -> Slope {
     [h, z, limited(a[2], b[2], mc), limited(a[3], b[3], mc)]
 }
 
-fn compression(q: Q, other: Q, link: &Link, axis: usize, g: f64) -> bool {
+pub(super) fn compression(q: Q, other: Q, link: &Link, axis: usize, g: f64) -> bool {
     let (l, r) = if link.side() == 0 {
         (q, other)
     } else {

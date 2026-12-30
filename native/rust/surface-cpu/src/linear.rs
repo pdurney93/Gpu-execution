@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Resident actions on the fixed accepted Hancock clock. The host layout
 //! follows Surface._derivative_layout for both direct backends.
-mod algebra;
+pub(crate) mod algebra;
 mod band;
 mod face;
 mod predict;
@@ -11,6 +11,9 @@ mod replay;
 mod reverse;
 pub(crate) use replay::MAX_SAMPLES;
 mod source;
+pub(crate) use face::contact;
+pub(crate) use source::drag_law;
+pub(crate) use replay::split;
 use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};
 use algebra::{Jet, Local};

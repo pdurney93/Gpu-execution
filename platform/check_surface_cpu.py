@@ -384,6 +384,72 @@ def check_boundary_actions():
         np.testing.assert_allclose(tangent, derivative, atol=2.e-8, rtol=1.e-5)
 
 
+def check_local_actions():
+    """Compare single-rate actions over split sides, rated and forced boundaries."""
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 2, 2) for y in range(0, 8, 2) for x in range(0, 8, 2)]
+    leaves += [(x, y, 1, 1) for y in range(8) for x in range(8, 22) if (x, y) != (8, 3)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    rng = np.random.default_rng(7312)
+    x, y = grid.centres.T
+    n = len(x)
+    solver = create_local_solver(grid, device="cpu", maximum_dt=.017,
+                                 bed_elevation=.002*(22.-x)+.003*rng.normal(size=n),
+                                 manning_n=.027+.001*y, boundaries={"north": .36, "south": "free"})
+    solver.set_boundary_inflow(side="west", discharge_m3_s=.48)
+    solver.set_boundary_normal_depth(side="east", friction_slope=.002)
+    solver.set_water_depth(.35+.012*rng.normal(size=n))
+    solver.set_momentum(hu=.015+.001*rng.normal(size=n), hv=-.002+.003*rng.normal(size=n))
+    solver.set_source_rates(rain=.0011, infil=.0003)
+    c = solver.cells
+    q = c.q.numpy().copy()
+    fields = dict(depth=q[:, 0], hu=q[:, 1], hv=q[:, 2], manning=c.roughness.numpy(),
+                  rain=c.rain.numpy(), infil=c.infil.numpy(), bed=c.bed.numpy(),
+                  boundary=solver.faces.boundary_value.numpy())
+    direction = {k: rng.normal(size=v.shape)*(.0001 if k in ("rain", "infil") else .001)
+                 for k, v in fields.items()}
+    rows = [(name, np.arange(n)) for name in ("depth", "hu", "hv", "rain", "infiltration",
+            "boundary_inflow", "boundary_outflow", "bed")]
+    durations = [.031, .04, .05]
+    m = solver.faces.axis.size
+    groups = [rows+[("volume", np.arange(m))] for _ in durations]
+    expected = None
+    for threads in (1, 4):
+        with LeafSurface.from_floodwarp(solver, threads=threads) as plan:
+            forward = plan.record_observations(durations, groups)
+            _, samples = plan.fixed_action()
+            np.testing.assert_array_equal(forward["predictions"], samples)
+            if expected is None:
+                expected = samples
+                seed = rng.normal(size=len(samples))
+            np.testing.assert_array_equal(expected, samples)
+            _, tangent = plan.fixed_action(direction=direction)
+            stats, gradient = plan.fixed_action(seed=seed, checkpoints=2)
+            lhs = tangent @ seed
+            rhs = sum(gradient[key] @ value for key, value in direction.items())
+            np.testing.assert_allclose(lhs, rhs, rtol=2.e-11, atol=1.e-12)
+            if threads == 1:
+                baseline = gradient
+            for key in direction:
+                np.testing.assert_array_equal(baseline[key], gradient[key])
+            eps = 1.e-6
+            trial = []
+            for delta in (-eps, eps):
+                replacement = {k: value+delta*direction[k] for k, value in fields.items()}
+                trial.append(plan.fixed_action(controls=replacement)[1])
+            error = np.max(abs(tangent-(trial[1]-trial[0])/(2*eps)))
+            print("Signed derivative", threads, stats, "transpose", abs(lhs-rhs), "direction", error, flush=True)
+            assert error < 2.e-8
+    reference = []
+    for duration in durations:
+        solver.run_device_loop(duration=duration)
+        reference.extend([c.q.numpy().T.ravel(), c.totals.numpy().T.ravel(), c.bed.numpy()])
+    cells = expected.reshape(len(durations), -1)[:, :8*n].ravel()
+    np.testing.assert_allclose(cells, np.concatenate(reference), atol=1.e-10, rtol=1.e-9)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
@@ -395,6 +461,7 @@ if __name__ == "__main__":
     check_pressure_trajectory(smooth=True)
     check_pressure_trajectory(smooth=True, local=True)
     check_leaf()
+    check_local_actions()
     check_leaf_pressure()
     check_two_rate()
     check_dry_clock()

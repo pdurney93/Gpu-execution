@@ -45,29 +45,29 @@ fn stage<const N: usize>(g: &Grid, inside: Vector<N>, h: Jet<N>, out: f64) -> Ve
     [h, u, v]
 }
 
-fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, g: &Grid) -> [Jet<N>; 5] {
+pub(crate) fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, gravity:f64,dry:f64,low_froude:bool) -> [Jet<N>; 5] {
     let (hl, hr) = (l[0], r[0]);
     let zero = Jet::constant(0.);
-    let (u, v) = if hl.x > g.dry {
+    let (u, v) = if hl.x > dry {
         (l[1], l[2])
     } else {
         (zero, zero)
     };
-    let (w, z) = if hr.x > g.dry {
+    let (w, z) = if hr.x > dry {
         (r[1], r[2])
     } else {
         (zero, zero)
     };
-    let cl = (g.gravity * hl).sqrt();
-    let cr = (g.gravity * hr).sqrt();
-    let (sl, sr) = if hl.x > g.dry && hr.x <= g.dry {
+    let cl = (gravity * hl).sqrt();
+    let cr = (gravity * hr).sqrt();
+    let (sl, sr) = if hl.x > dry && hr.x <= dry {
         (u - cl, u + 2. * cl)
-    } else if hr.x > g.dry && hl.x <= g.dry {
+    } else if hr.x > dry && hl.x <= dry {
         (w - 2. * cr, w + cr)
     } else {
         ((u - cl).min(w - cr), (u + cl).max(w + cr))
     };
-    let (pl, pr) = (0.5 * g.gravity * hl * hl, 0.5 * g.gravity * hr * hr);
+    let (pl, pr) = (0.5 * gravity * hl * hl, 0.5 * gravity * hr * hr);
     for j in 1..3 {
         l[j] = hl * l[j];
         r[j] = hr * r[j];
@@ -88,7 +88,7 @@ fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, g: &Grid) -> [Jet
         if dl + dr > 0. {
             flux[2] = flux[0] * if sr.x * dl + sl.x * dr >= 0. { v } else { z };
         }
-        if g.low_froude && hl.x > g.dry && hr.x > g.dry {
+        if low_froude && hl.x > dry && hr.x > dry {
             let one = Jet::constant(1.);
             let theta = (magnitude(u) / cl).max(magnitude(w) / cr).min(one);
             let penalty = -sl * sr / (sr - sl) * 0.5 * (hl + hr);
@@ -196,7 +196,7 @@ pub fn evaluate_local<const N: usize>(s: &Step, mut a: Local<N>, k: usize, axis:
             (ghost, inside)
         };
     }
-    let mut f = contact(l, r, g);
+    let mut f = contact(l, r, g.gravity, g.dry, g.low_froude);
     if left != right {
         if kind <= 1 {
             f[0] = zero;
