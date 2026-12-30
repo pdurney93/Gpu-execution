@@ -11,12 +11,12 @@ mod replay;
 mod reverse;
 pub(crate) use replay::MAX_SAMPLES;
 mod source;
-pub(crate) use face::contact;
-pub(crate) use source::drag_law;
-pub(crate) use replay::split;
 use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};
 use algebra::{Jet, Local};
+pub(crate) use face::contact;
+pub(crate) use replay::split;
+pub(crate) use source::drag_law;
 
 type Vector<const N: usize> = [Jet<N>; 3];
 const MID: usize = 4;

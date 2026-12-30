@@ -5,8 +5,8 @@
 mod commit;
 mod cycle;
 mod gauges;
-mod math;
 mod linear;
+mod math;
 mod policy;
 mod projection;
 use policy::{Method, Survey};
@@ -146,11 +146,9 @@ impl Active {
         }
     }
 
-    fn seed(&mut self, mesh: &Mesh, state: &[State], i: usize) {
+    fn seed(mesh: &Mesh, state: &[State], i: usize) -> bool {
         let site = &mesh.sites[i];
-        if state[i].q != [0.; 3] || site.control.rain > 0. || site.boundary {
-            self.seeds.push(i);
-        }
+        state[i].q != [0.; 3] || site.control.rain > 0. || site.boundary
     }
 
     // The production switch counts the two-ring stencil. The compact
@@ -184,16 +182,32 @@ impl Active {
         if sparse {
             if initial {
                 for i in 0..state.len() {
-                    self.seed(mesh, state, i);
+                    if Self::seed(mesh, state, i) {
+                        self.seeds.push(i);
+                    }
                 }
             } else {
-                for p in 0..self.ids.len() {
-                    let i = self.ids[p];
-                    self.seed(mesh, state, i);
+                // The last commit touched only these IDs. A change of
+                // forcing, upload or restored gauge window forces a full
+                // scan. Reuse sorted indices only for an identical core.
+                let mut same = self.compact;
+                for &i in &self.ids {
+                    let active = Self::seed(mesh, state, i);
+                    same &= active == self.core[i];
+                    if active {
+                        self.seeds.push(i);
+                    }
+                }
+                if same {
+                    return;
                 }
             }
         }
-        self.compact = sparse && self.seeds.len() * 10 < state.len() * 9;
+        let compact = sparse && self.seeds.len() * 10 < state.len() * 9;
+        if !compact && !self.compact && self.ids.len() == state.len() {
+            return;
+        }
+        self.compact = compact;
         for &i in &self.ids {
             self.cell[i] = NONE;
             self.core[i] = false;
@@ -534,6 +548,7 @@ struct Engine {
     saved: gauges::Backup,
     state: Vec<State>,
     active: Active,
+    valid_ids: bool,
     base: Vec<Base>,
     mid: Vec<Prediction>,
     faces: Vec<Interface>,
@@ -570,6 +585,7 @@ impl Engine {
             trajectory: None,
             state: vec![State::default(); n],
             active: Active::new(n, m),
+            valid_ids: false,
             base: vec![Base::default(); n],
             mid: vec![Prediction::default(); n],
             faces: vec![Interface::default(); m],
@@ -595,6 +611,7 @@ impl Engine {
         let timer = Instant::now();
         let mesh = &self.mesh;
         let a = &mut self.active;
+        let reuse = std::mem::take(&mut self.valid_ids);
         let automatic = !one && self.pressure.as_ref().is_some_and(automatic_pressure);
         if let Some(sub) = &mut self.two {
             if sparse {
@@ -650,7 +667,7 @@ impl Engine {
             let refresh_cap = repack;
             if repack {
                 let start = Instant::now();
-                a.rebuild(mesh, &self.state, sparse || automatic, steps == 0);
+                a.rebuild(mesh, &self.state, sparse || automatic, steps == 0 && !reuse);
                 if automatic {
                     let count = a.footprint(mesh);
                     let threshold = self.state.len() / if wide { 10 } else { 8 };
@@ -866,7 +883,9 @@ impl Engine {
                     }
                 }
             }
-            if let Some(clock)=&mut self.recording {clock.push(dt);}
+            if let Some(clock) = &mut self.recording {
+                clock.push(dt);
+            }
             elapsed = end;
             steps += 1;
             if one {
@@ -887,6 +906,7 @@ impl Engine {
         if elapsed < duration && !one {
             return Err("local step limit exceeded".into());
         }
+        self.valid_ids = true;
         Ok(vec![
             elapsed,
             steps as f64,

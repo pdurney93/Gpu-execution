@@ -85,6 +85,24 @@ def pressure(control):
 
 
 
+def river_actions(control):
+    """Compare the same four-checkpoint action on the actual dry floodplain."""
+    from benchmarks.rust_local_actions import measure
+
+    os.environ["SURFACE_CPU_BIN"] = str(control)
+    try:
+        reference = measure()
+    finally:
+        del os.environ["SURFACE_CPU_BIN"]
+    candidate = measure()
+    print("river result", json.dumps(dict(control=reference, candidate=candidate)), flush=True)
+    for name in ("gauges", "active", "identity", "tangent_norm", "direct", "projected"):
+        assert candidate[name] == reference[name], name
+    for action in ("reverse", "replay", "tangent"):
+        key = "replay_steps"
+        assert reference["diagnostics"][action][key] == candidate["diagnostics"][action][key]
+
+
 def channel(control):
     """Pair explicit sparse commits, full-window readbacks and resident gauges."""
     from benchmarks import floodplain_six_weeks as flood
@@ -472,6 +490,7 @@ if __name__ == "__main__":
         regimes(args.orton)
     elif args.channel is not None:
         channel(args.channel)
+        river_actions(args.channel)
     elif args.refined is not None:
         refined(args.refined)
     elif args.pressure is not None:

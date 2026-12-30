@@ -37,6 +37,7 @@ pub(super) fn request(
             std::mem::swap(&mut engine.saved.state, &mut engine.state);
             std::mem::swap(&mut engine.saved.volume, &mut engine.volume);
             engine.schedules = schedules;
+            engine.valid_ids = false;
             if let (Some(sub), Some((steps, rejected))) = (&mut engine.two, counters) {
                 sub.steps = steps;
                 sub.rejected = rejected;

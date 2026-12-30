@@ -45,7 +45,13 @@ fn stage<const N: usize>(g: &Grid, inside: Vector<N>, h: Jet<N>, out: f64) -> Ve
     [h, u, v]
 }
 
-pub(crate) fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, gravity:f64,dry:f64,low_froude:bool) -> [Jet<N>; 5] {
+pub(crate) fn contact<const N: usize>(
+    mut l: Vector<N>,
+    mut r: Vector<N>,
+    gravity: f64,
+    dry: f64,
+    low_froude: bool,
+) -> [Jet<N>; 5] {
     let (hl, hr) = (l[0], r[0]);
     let zero = Jet::constant(0.);
     let (u, v) = if hl.x > dry {

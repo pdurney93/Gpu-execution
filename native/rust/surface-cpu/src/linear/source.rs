@@ -3,11 +3,18 @@
 //! Adapted from FloodWarp and surface_linear.glsl by Patrick Durney.
 use super::*;
 
-fn drag<const N: usize>(g:&Grid,q:Vector<N>,n:Jet<N>,half:f64)->Vector<N>{
-    drag_law(g.gravity,g.dry,g.mixed,q,n,half)
+fn drag<const N: usize>(g: &Grid, q: Vector<N>, n: Jet<N>, half: f64) -> Vector<N> {
+    drag_law(g.gravity, g.dry, g.mixed, q, n, half)
 }
 
-pub(crate) fn drag_law<const N: usize>(gravity:f64,dry:f64,mixed:bool, mut q: Vector<N>, n: Jet<N>, half: f64) -> Vector<N> {
+pub(crate) fn drag_law<const N: usize>(
+    gravity: f64,
+    dry: f64,
+    mixed: bool,
+    mut q: Vector<N>,
+    n: Jet<N>,
+    half: f64,
+) -> Vector<N> {
     let [h, x, y] = q;
     if h.x <= dry {
         return [h, Jet::constant(0.), Jet::constant(0.)];
