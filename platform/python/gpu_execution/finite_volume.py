@@ -214,11 +214,13 @@ class Session(_Worker):
         """Bind the local exchange and discharge Jacobian per reach in routed order.
 
         Each row is exchange_h, exchange_upstream, outlet_h, outlet_upstream.
-        A new primal invalidates the binding.
+        Storage appends exchange and outlet slopes against prior inlet and
+        outlet, followed by the inlet update flag. A primal replay invalidates the binding.
         """
         import numpy as np
 
-        shape = self.settings["steps"], self.settings["reaches"], 4
+        columns = 9 if self.settings.get("channel_storage") else 4
+        shape = self.settings["steps"], self.settings["reaches"], columns
         fields = np.ascontiguousarray(partials, dtype="<f8")
         if not self.settings["linearized"] or not shape[1] or fields.shape != shape or not np.isfinite(fields).all():
             raise ValueError("Expected a finite routed channel Jacobian per endpoint")

@@ -267,8 +267,9 @@ harmonic log-K calibration route still performs its fused parameter
 gradient and can retain only one rolling reverse vector.
 
 For routed models call Session.bind_channel_partials after each accepted
-forward run. Supply (steps, reaches, 4) FP64 partials in routed order.
-The four columns are stream gain with respect to head and inlet, then
+forward run. Supply (steps, reaches, 4) FP64 partials in routed order
+for ordinary channels or nine columns for kinematic storage.
+The first four columns are stream gain with respect to head and inlet, then
 downstream discharge with respect to head and inlet. DarcyWarp computes
 these physical derivatives once from accepted depths and hydraulic data.
 The derivative stage replaces the local forward approximation with this
@@ -339,3 +340,13 @@ the stream. Each step appends three values per reach after the existing
 five-column table. Session.channel_storage and Plan::channel_storage
 expose checkpoint inlet, release and Courant. Session.trajectory bundles
 both tables with the heads. See test_kinematic_storage_replay.
+
+Kinematic linearization appends the exchange slopes with respect to
+previous inlet and outlet, the downstream discharge slopes in the same
+order, and a flag for advancing the inlet. In src/sensitivity.rs the
+channel_memory sweep applies adjacent discharge sensitivities to the
+source before each linear solve, then saves the complete response for
+the next step. Its transpose walks both time and the network backwards.
+No endpoint discharges cross the process boundary during these solves.
+test_kinematic_channel_transpose checks both actions against a dense
+three-step matrix on the device, including repeated use.

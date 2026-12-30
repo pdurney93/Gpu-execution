@@ -676,9 +676,13 @@ impl Model {
             }
             let history = schedule.as_ref().unwrap();
             let sensitivity = Sensitivity::linearized(&mut doubles, n, history.steps.len())?;
-            // Four local partials, a matrix action and routed discharge per reach.
+            // Keep temporal derivatives separate from the spatial action.
             doubles = doubles
-                .checked_add(6 * history.reaches * history.steps.len())
+                .checked_add(
+                    crate::streams::derivative_width(history.wave)
+                        * history.reaches
+                        * history.steps.len(),
+                )
                 .ok_or("channel derivative overflow")?;
             i32::try_from(doubles)?;
             Some(sensitivity)

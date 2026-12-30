@@ -46,8 +46,19 @@ impl Grid<'_> {
 }
 
 impl Plan {
+    pub fn channel_partial_count(&self) -> usize {
+        if let Some(schedule) = &self.model.schedule {
+            let count = if schedule.wave { 9 } else { 4 };
+            count * schedule.reaches * schedule.steps.len()
+        } else {
+            0
+        }
+    }
+
     /// Bind (exchange_h, exchange_upstream, outlet_h, outlet_upstream)
     /// in chronological, routed order for the most recent primal run.
+    /// A kinematic schedule appends exchange and outlet slopes with
+    /// respect to both prior discharges, then an inlet update flag.
     pub fn bind_channels(&mut self, partials: &[f64]) -> Result<()> {
         self.channels_bound = false;
         let data = self
@@ -56,20 +67,35 @@ impl Plan {
             .as_ref()
             .filter(|s| s.linearized)
             .ok_or("prepare with DW_VK_LINEARIZE=1")?;
-        let reaches = self.model.schedule.as_ref().ok_or("no schedule")?.reaches;
+        let schedule = self.model.schedule.as_ref().ok_or("no schedule")?;
+        let reaches = schedule.reaches;
         if !self.ready
             || reaches == 0
-            || partials.len() != 4 * reaches * self.steps()
+            || partials.len() != self.channel_partial_count()
             || partials.iter().any(|x| !x.is_finite())
         {
             return Err("expected finite channel partials for every accepted reach".into());
         }
-        let mut frame = Vec::with_capacity(6 * reaches * self.steps());
-        for row in partials.as_chunks::<4>().0 {
-            frame.extend_from_slice(row);
-            frame.extend([0., 0.]);
+        let width = if schedule.wave { 9 } else { 4 };
+        let mut frame = Vec::with_capacity(
+            crate::streams::derivative_width(schedule.wave) * reaches * self.steps(),
+        );
+        for step in partials.chunks_exact(width * reaches) {
+            for row in step.chunks_exact(width) {
+                frame.extend_from_slice(&row[..4]);
+                frame.extend([0., 0.]);
+            }
+            if schedule.wave {
+                for row in step.chunks_exact(width) {
+                    if row[8] != 0. && row[8] != 1. {
+                        return Err("invalid channel inlet update flag".into());
+                    }
+                    frame.extend_from_slice(&row[4..]);
+                    frame.extend([0., 0.]);
+                }
+            }
         }
-        // SAFETY: Model reserves six doubles per routed reach and step.
+        // SAFETY: Model reserves derivative_width doubles per reach and step.
         unsafe {
             self.engine
                 .write_fields(data.history + data.output_len, &frame)?;

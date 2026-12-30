@@ -243,6 +243,25 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bind channel"):
                 plan.solve_linearized(forcing)
 
+    def test_kinematic_channel_transpose(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        period = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], transient=True,
+                      channels=[(0, 1, 7., 1., 0., 1., 1., 0., 1.e-9, 100)],
+                      channel_storage=[(1., 1., .1, .8, 1., 1.)])
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]),
+                      periods=[period]*3)
+        # Exchange is .5 h + .4 previous_out and outflow is .3 h + .8 previous_out.
+        matrix = np.array([[2.5, 0., 0.], [.12, 2.5, 0.], [.096, .12, 2.5]])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 2, linearize=True) as plan:
+            plan.run()
+            plan.bind_channel_partials([[[.5, 0., .3, 0., 0., .4, 0., .8, 1.]]]*3)
+            for transpose, rhs in ((False, [1., 2., -1.]), (True, [0., 0., -1.]), (False, [0., 1., 0.])):
+                actual, _ = plan.solve_linearized(np.asarray(rhs)[:, None], transpose=transpose)
+                expected = np.linalg.solve(matrix.T if transpose else matrix, rhs)
+                np.testing.assert_allclose(actual[:, 0], expected, atol=1.e-12, rtol=1.e-10)
+
     def test_kinematic_storage_replay(self):
         import numpy as np
 

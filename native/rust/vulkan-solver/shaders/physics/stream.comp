@@ -255,7 +255,14 @@ void main() {
     for(int k=id;k>=0;k=indices[p.row-1-k]) diagonal+=d[p.offset+6*k];
     d[p.h0+p.n+t]+=diagonal;
     d[p.scale+t]+=diagonal;
-#elif defined(CHANNEL_ACTION)
+#elif defined(CHANNEL_SOURCE)
+    // One writer per free cell even when several reaches share a row.
+    int row=int(d[p.col+10*id]);
+    if(indices[p.row+row]!=id) return;
+    double value=0.0LF;
+    for(int k=id;k>=0;k=indices[p.row-1-k]) value+=d[p.offset+6*k+4];
+    d[p.bc+row]-=value;
+#elif defined(CHANNEL_ACTION) || defined(CHANNEL_MEMORY)
     if(s[26]==0.0LF) return;
     int start=int(s[22]);
     bool reverse=s[27]!=0.0LF;
@@ -272,9 +279,33 @@ void main() {
             int graph=reverse?indices[p.parent-1]:p.parent;
             carry=routedFlow(graph,k,int(s[26])+5,6);
         }
+#ifdef CHANNEL_MEMORY
+        // Before the linear solve, isolate the history part of the
+        // residual. Afterwards advance both endpoint perturbations
+        // with the solved cell field. Reverse mode transposes both maps.
+        double x=p.inv==0?0.0LF:d[p.delta+t];
+        int a=p.offset+6*p.pass+7*k;
+        int prior=p.xc+7*k;
+        dvec2 history=p.xc==0?dvec2(0.0LF):dvec2(d[prior+5],d[prior+6]);
+        double advance=d[a+4];
+        if(reverse) {
+            carry+=history.y;
+            d[j+4]=d[j+2]*carry;
+            d[a+5]=d[a]*x+d[a+2]*carry+(1.0LF-advance)*history.x;
+            d[a+6]=d[a+1]*x+d[a+3]*carry;
+            carry=d[j+1]*x+d[j+3]*carry+advance*history.x;
+        } else {
+            d[j+4]=d[j+1]*carry+d[a]*history.x+d[a+1]*history.y;
+            d[a+5]=advance*carry+(1.0LF-advance)*history.x;
+            carry=d[j+2]*x+d[j+3]*carry+d[a+2]*history.x+d[a+3]*history.y;
+            d[a+6]=carry;
+        }
+        if(!finite64(d[a+5]+d[a+6]+carry+d[j+4])) atomicOr(control[0],64u);
+#else
         double x=p.option==0 ? double(z[p.x+t]) : d[p.delta+t];
         d[j+4]=d[j+(reverse?2:1)]*carry;
         carry=d[j+(reverse?1:2)]*x+d[j+3]*carry;
+#endif
         if(p.parent!=0) d[j+5]=carry;
     }
 #elif defined(SLOPE) || defined(WAVE_SLOPE)

@@ -168,6 +168,7 @@ impl Pair {
                 } as i32;
                 p[31] = reverse as i32;
                 let mut cmd = e.record()?;
+                let mut carry = None;
                 // Seed reads the derivative at the adjacent endpoint
                 // directly from output storage, in free DIS order.
                 p[28] = 0;
@@ -185,10 +186,30 @@ impl Pair {
                         let mut bind = m.levels[0];
                         bind[27] = (m.indices.len() - m.rows) as i32;
                         bind[28] = schedule.reaches as i32;
-                        bind[30] = (s.history + s.output_len + step * 6 * schedule.reaches) as i32;
+                        let stride =
+                            crate::streams::derivative_width(schedule.wave) * schedule.reaches;
+                        bind[30] = (s.history + s.output_len + step * stride) as i32;
                         bind[26] = record.prescribed + schedule.fixed as i32;
                         bind[31] = reverse as i32;
                         cmd.launch("channel_bind", bind, bind[28]);
+                        if schedule.wave {
+                            bind[9] = schedule.network;
+                            bind[12] = 0;
+                            bind[13] = (s.history + step * n) as i32;
+                            bind[5] = 0;
+                            if (reverse == 0 && step > 0) || (reverse == 1 && step + 1 < steps) {
+                                let neighbor = if reverse == 0 { step - 1 } else { step + 1 };
+                                bind[12] = (s.history
+                                    + s.output_len
+                                    + neighbor * stride
+                                    + 6 * schedule.reaches)
+                                    as i32;
+                                cmd.launch("channel_memory", bind, bind[28]);
+                                cmd.launch("channel_source", bind, bind[28]);
+                            }
+                            bind[5] = 1;
+                            carry = Some(bind);
+                        }
                     }
                     Graph::factors(&mut cmd, m);
                     let future = reverse == 1;
@@ -248,6 +269,9 @@ impl Pair {
                     // Store only the solution, with the same DIS ordering as the seed.
                     output[30] = p[30];
                     output[31] = 0;
+                }
+                if let Some(bind) = carry {
+                    cmd.launch("channel_memory", bind, bind[28]);
                 }
                 cmd.launch("gradient", output, p[0]);
                 cmd.launch("check_gradient", output, 1);

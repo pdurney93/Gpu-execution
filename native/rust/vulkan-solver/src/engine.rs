@@ -360,6 +360,9 @@ impl Engine {
                     continue
                 }
                 "column" if !column => continue,
+                "channel_source" | "channel_memory" if !wave || model.sensitivity.is_none() => {
+                    continue
+                }
                 "channel_action" | "channel_bind" if !streams || model.sensitivity.is_none() => {
                     continue
                 }
