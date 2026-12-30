@@ -158,8 +158,6 @@ impl<'a> Step<'a> {
             }
         }
     }
-
-
 }
 
 fn drain<const N: usize>(s: &Step, v: &mut [f64], _: usize, k: usize) {
@@ -194,7 +192,9 @@ impl Actions {
     }
 
     pub fn bytes(&self) -> usize {
-        self.data.len() * 8 + self.work.bytes() + self.band.capacity()*std::mem::size_of::<band::Record>()
+        self.data.len() * 8
+            + self.work.bytes()
+            + self.band.capacity() * std::mem::size_of::<band::Record>()
     }
     pub fn len(&self) -> usize {
         self.layout.end
@@ -240,53 +240,58 @@ impl Actions {
             Some(p) if p.ready => Some(p),
             _ => None,
         };
-        let result = self.propagate(e,trial,t,reverse,projection);
+        let result = self.propagate(e, trial, t, reverse, projection);
         e.gravity = gravity;
         result
     }
 
-    fn propagate(&mut self, e: &mut Engine, trial: Trial, t: f64, reverse: bool,
-                 pressure: Option<&mut Gravity>) -> Result<()> {
+    fn propagate(
+        &mut self,
+        e: &mut Engine,
+        trial: Trial,
+        t: f64,
+        reverse: bool,
+        pressure: Option<&mut Gravity>,
+    ) -> Result<()> {
         let l = self.layout;
-        let s = Step::new(e,l,trial,t)?;
+        let s = Step::new(e, l, trial, t)?;
         let v = &mut self.data;
         if reverse {
-            s.cell_pass(v,reverse::finish);
-            s.faces(v,reverse::accept);
-            s.cell_pass(v,reverse::drain);
+            s.cell_pass(v, reverse::finish);
+            s.faces(v, reverse::accept);
+            s.cell_pass(v, reverse::drain);
             if let Some(p) = pressure {
-                self.work.apply(&s,v,p,true)?;
-                self.subcycle(e,&p.band,trial,t,true)?;
+                self.work.apply(&s, v, p, true)?;
+                self.subcycle(e, &p.band, trial, t, true)?;
             } else {
-                s.faces(v,reverse::interface);
+                s.faces(v, reverse::interface);
             }
-            let s = Step::new(e,l,trial,t)?;
-            s.cell_pass(&mut self.data,reverse::trace);
-            s.cell_pass(&mut self.data,reverse::start);
+            let s = Step::new(e, l, trial, t)?;
+            s.cell_pass(&mut self.data, reverse::trace);
+            s.cell_pass(&mut self.data, reverse::start);
         } else {
-            s.cell_pass(v,source::start::<1>);
+            s.cell_pass(v, source::start::<1>);
             if let Some(p) = pressure {
                 for i in 0..l.n {
-                    let k = e.grid.at(i % l.nx,i / l.nx);
+                    let k = e.grid.at(i % l.nx, i / l.nx);
                     if e.grid.geo[k].live && !p.band.contains(k) {
-                        predict::evaluate::<1>(&s,v,k);
+                        predict::evaluate::<1>(&s, v, k);
                     }
                 }
-                self.subcycle(e,&p.band,trial,t,false)?;
-                let s = Step::new(e,l,trial,t)?;
-                self.work.apply(&s,&mut self.data,p,false)?;
+                self.subcycle(e, &p.band, trial, t, false)?;
+                let s = Step::new(e, l, trial, t)?;
+                self.work.apply(&s, &mut self.data, p, false)?;
             } else {
-                s.cell_pass(v,reconstruct::<1>);
-                s.faces(v,face::evaluate::<1>);
+                s.cell_pass(v, reconstruct::<1>);
+                s.faces(v, face::evaluate::<1>);
             }
-            let s = Step::new(e,l,trial,t)?;
-            s.cell_pass(&mut self.data,drain::<1>);
-            s.faces(&mut self.data,face::accept::<1>);
-            s.cell_pass(&mut self.data,source::finish::<1>);
+            let s = Step::new(e, l, trial, t)?;
+            s.cell_pass(&mut self.data, drain::<1>);
+            s.faces(&mut self.data, face::accept::<1>);
+            s.cell_pass(&mut self.data, source::finish::<1>);
         }
         Ok(())
     }
-
 }
 
 impl Actions {

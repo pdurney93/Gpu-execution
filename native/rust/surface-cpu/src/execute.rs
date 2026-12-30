@@ -399,6 +399,7 @@ fn record_hazard(
 }
 
 fn sources(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First], b: &mut Block) {
+    let mut capacity = Capacity::default();
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
         if !g.geo[k].live {
@@ -406,7 +407,7 @@ fn sources(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First],
         }
         let w = &s.water[k];
         let c = &s.controls[k];
-        let (q, taken) = g.source(w.q, w.soil, c, t.rain[0], 0.5 * t.dt);
+        let (q, taken) = g.source(w.q, w.soil, c, t.rain[0], 0.5 * t.dt, &mut capacity);
         *v = First {
             q: g.drag(q, c.n, 0.5 * t.dt),
             inverse: if q[0] > g.dry { 1. / q[0] } else { 0. },
@@ -593,6 +594,7 @@ fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], 
     let g = ctx.grid;
     let t = ctx.trial;
     b.pending_wet = false;
+    let mut capacity = Capacity::default();
     for (j, w) in out.iter_mut().enumerate() {
         let k = start + j;
         let geom = &g.geo[k];
@@ -648,7 +650,7 @@ fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], 
         } else {
             c
         };
-        let (end, taken) = g.source(g.drag(q, c.n, half), w.soil + first, loss, t.rain[1], half);
+        let (end, taken) = g.source(g.drag(q, c.n, half), w.soil + first, loss, t.rain[1], half, &mut capacity);
         w.q = end;
         w.peak = w.peak.max(end[0]);
         w.soil += first + taken;

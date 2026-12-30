@@ -158,7 +158,10 @@ fn faces(s: &Step, v: &mut [f64], p: &Gravity, op: FacePass) {
         for y in 0..g.ny + axis {
             for x in 0..g.nx + 1 - axis {
                 let k = g.at(x, y);
-                if (g.geo[k].live || g.geo[k - d].live) && !p.band.contains(k) && !p.band.contains(k-d) {
+                if (g.geo[k].live || g.geo[k - d].live)
+                    && !p.band.contains(k)
+                    && !p.band.contains(k - d)
+                {
                     op(s, v, p, k, axis);
                 }
             }

@@ -40,7 +40,9 @@ impl Band {
     }
 
     pub fn bytes(&self) -> usize {
-        self.exposed.len() * 9 + self.states.capacity() * std::mem::size_of::<Q>() + self.cells.capacity() * std::mem::size_of::<Entry>()
+        self.exposed.len() * 9
+            + self.states.capacity() * std::mem::size_of::<Q>()
+            + self.cells.capacity() * std::mem::size_of::<Entry>()
     }
 
     pub fn clear(&mut self) {

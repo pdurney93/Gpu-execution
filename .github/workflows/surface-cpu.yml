@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]')
         with:
-          ref: 4ebf2e147a6f1b8dd36ce9dda0bd1f2ddf12b0e2
+          ref: 6447df1d904e71877e645c060dbc6c6778087689
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
