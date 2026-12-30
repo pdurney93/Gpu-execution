@@ -293,7 +293,10 @@ void acceptFlux(int f) {
     if(k>=0) for(int i=0;i<3;i++) d[FACES+i*M+f]*=d[THETA+k];
     if(p.wc==0) d[VOLUME+f]+=d[FACES+f]*d[GEOM+f]*DT;
 }
-double updateCell(int k) {
+// The derivative needs the flux-balanced state immediately before
+// the final source split. Reverse input comes from the accepted tape,
+// so check the same update but do not publish the outgoing fields.
+double updateCell(int k,bool publish,out dvec3 beforeSource,out bool positive) {
     dvec3 q=stateAt(FIRST,k);
     double area=d[AREA+k],volume=q.x*area;
     dvec2 exchange=dvec2(0.);
@@ -310,11 +313,13 @@ double updateCell(int k) {
     if(volume< -1.e-12LF*area || !finite64(volume+q.y+q.z)) return 0.0LF;
     q.x=max(0.0LF,volume)/area;
     if(q.x<=DRY) q.yz=dvec2(0.);
+    positive=volume>0.0LF;
+    beforeSource=q;
     double loss;
     q=splitSource(k,q,loss);
     dvec4 values=dvec4(DT*d[RAIN+k]*area,d[LOSS+k]+loss,exchange);
     if(!finite64(q.x+q.y+q.z+dot(values,dvec4(1.)))) return 0.0LF;
-    putState(NEXT,k,q);putField(CHANGE,k,values);
+    if(publish) {putState(NEXT,k,q);putField(CHANGE,k,values);}
     return cellCap(k,q);
 }
 shared double partial[256];
@@ -460,10 +465,15 @@ void main() {
     if(id<p.n && s[10]!=0.0LF) actionLimit(id,false);
 #elif defined(LF_AD_ACCEPT)
     if(id<M && s[10]!=0.0LF) tangentAccept(id);
-#elif defined(LF_AD_UPDATE)
-    if(id<p.n && s[10]!=0.0LF) updateAction(id,false);
-#elif defined(LF_AD_PULL_UPDATE)
-    if(id<p.n && s[10]!=0.0LF) updateAction(id,true);
+#elif defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE)
+    if(s[10]==0.0LF) return;
+#ifdef LF_AD_PULL_UPDATE
+    const bool reverse=true;
+#else
+    const bool reverse=false;
+#endif
+    double cap=minimumCap(id<p.n?updateAction(id,reverse):1e300LF);
+    if(lane==0) d[LIMITS+group]=cap;
 #elif defined(LF_AD_PULL_LIMIT)
     if(id<p.n && s[10]!=0.0LF) actionLimit(id,true);
 #elif defined(LF_AD_PULL_FACE)
@@ -662,7 +672,8 @@ void main() {
     }
 #elif defined(LF_UPDATE)
     if(s[10]==0.0LF) return;
-    double cap=minimumCap(id<COUNT?updateCell(cellIndex()):1e300LF);
+    dvec3 beforeSource;bool positive;
+    double cap=minimumCap(id<COUNT?updateCell(cellIndex(),true,beforeSource,positive):1e300LF);
     if(lane==0) d[LIMITS+group]=cap;
 #elif defined(LF_COMMIT)
     if(s[10]==0.0LF) return;
@@ -670,9 +681,10 @@ void main() {
         double cap=bound(LIMITS,int(s[11]));
         if(lane==0 && cap<=0.0LF) s[0]=4.0LF;
     }
+    if(p.offset==2) return;
     if(id<COUNT) {
         int k=cellIndex();
-        if(p.row>0 && p.offset!=2) {
+        if(p.row>0) {
             int index=int(d[12])+int(p.offset==0?s[3]:s[50])-1;
             putState(historyState(index),k,stateAt(WATER,k));
         }

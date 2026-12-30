@@ -704,3 +704,29 @@ Each transpose needed 23 more steps. Pressure required 522 iterations
 during reverse in both versions. The pressure submissions still include
 the convergence check between projection and hydraulic correction.
 The slight increases in reverse wall time are included above.
+
+### Sharing the hydraulic update with its derivative
+
+[Two release workers](leaf-action-update.json) on the same 304,552
+leaves and accepted clocks. The state between flux exchange and
+the last source half-step now comes directly from the primal update.
+The tangent also commits the outgoing state. Reverse keeps the
+positivity, finite-value, pressure and CFL checks but reads the next
+input from its history, so it only needs the final validation reduction.
+
+| 32-step public call in ms | Forward before / after | Reverse before / after | Combined before / after |
+|---|---:|---:|---:|
+| Explicit | 188.5 / 191.6 | 541.8 / 498.0 | 730.3 / 689.6 |
+| Diagonal pressure | 232.2 / 224.2 | 670.0 / 594.9 | 902.2 / 819.1 |
+
+These means include the 23 extra forward steps in reverse. The 522
+pressure iterations there did not change. Every prediction and all
+304,552 Manning gradients matched on both methods. The explicit
+recording cost increased slightly.
+
+For the separate four-step pressure test, update and commit kernel
+time fell from 16.05 to 11.24 ms in reverse and 24.72 to 17.47 ms
+in tangent. Total kernel time went from 60.22 to 60.76 ms and 61.86
+to 63.59 ms respectively, with different clock speeds. The absolute
+transpose error was 5.46e-14 or smaller. Only the longer public test
+showed a material total improvement.

@@ -77,47 +77,43 @@ dvec3 getFlux(int base,int f) {
 void putFlux(int base,int f,dvec3 q) {
     d[base+f]=q.x;d[base+M+f]=q.y;d[base+2*M+f]=q.z;
 }
-void updateAction(int k,bool reverse) {
+double updateAction(int k,bool reverse) {
+    dvec3 q;
+    bool positive;
+    double cap=updateCell(k,!reverse,q,positive);
+    if(cap<=0.0LF) return cap;
     double area=d[AREA+k];
-    dvec3 q=stateAt(FIRST,k),v=stateAt(AFIRST,k);
-    double volume=q.x*area;
-    dvec2 boundaryVolume=dvec2(0.);
-    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
-        int edge=edgeAt(e),f=abs(edge)-1,axis=indices[AXIS+f];
-        double signIn=edge>0?-1.0LF:1.0LF,span=d[GEOM+f];
-        int plane=edge>0?3:4;
-        dvec3 flux=getFlux(FACES,f);
-        volume+=signIn*(flux.x*span*DT);
-        flux[1+axis]-=d[FACES+plane*M+f];
-        double scale=signIn*DT*span/area;
-        q.yz+=scale*flux.yz;
-        if(!reverse) {
-            dvec3 df=getFlux(ATRACE,f);
-            df[1+axis]-=d[ATRACE+plane*M+f];
-            v+=scale*df;
-            if(f>=INTERIOR) {
-                if(signIn*flux.x>0.0LF) boundaryVolume.x+=signIn*DT*span*df.x;
-                if(signIn*flux.x<0.0LF) boundaryVolume.y-=signIn*DT*span*df.x;
-            }
-        }
-    }
-    q.x=max(0.0LF,volume)/area;
-    if(q.x<=DRY) q.yz=dvec2(0.);
     if(reverse) {
         double loss=d[ATOTAL+p.n+k];
-        v=actionSource(k,q,stateAt(AQ,k),loss,true);
-        if(volume<=0.0LF) v.x=0.0LF;
+        dvec3 v=actionSource(k,q,stateAt(AQ,k),loss,true);
+        if(!positive) v.x=0.0LF;
         if(q.x<=DRY) v.yz=dvec2(0.);
         putState(AFIRST,k,v);
         d[ARAIN+k]+=DT*area*d[ATOTAL+k];
         d[ALOSS+k]=loss;
     } else {
-        if(volume<=0.0LF) v.x=0.0LF;
+        dvec3 v=stateAt(AFIRST,k);
+        dvec2 boundaryVolume=dvec2(0.);
+        for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+            int edge=edgeAt(e),f=abs(edge)-1,axis=indices[AXIS+f];
+            double signIn=edge>0?-1.0LF:1.0LF,span=d[GEOM+f];
+            int plane=edge>0?3:4;
+            dvec3 df=getFlux(ATRACE,f);
+            df[1+axis]-=d[ATRACE+plane*M+f];
+            v+=(signIn*DT*span/area)*df;
+            if(f>=INTERIOR) {
+                double incoming=signIn*d[FACES+f];
+                if(incoming>0.0LF) boundaryVolume.x+=signIn*DT*span*df.x;
+                if(incoming<0.0LF) boundaryVolume.y-=signIn*DT*span*df.x;
+            }
+        }
+        if(!positive) v.x=0.0LF;
         if(q.x<=DRY) v.yz=dvec2(0.);
         double loss=0.0LF;
         putState(AQ,k,actionSource(k,q,v,loss,false));
         putField(ATOTAL,k,fieldAt(ATOTAL,k)+dvec4(DT*area*d[ARAIN+k],loss+d[ALOSS+k],boundaryVolume));
     }
+    return cap;
 }
 
 // Differentiate the selected minmod/MC slope and the separate bed cap.

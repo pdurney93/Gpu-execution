@@ -129,7 +129,6 @@ unsafe fn sweep(leaf: &Leaf, mut p: Params, pass: Pass, count: usize) -> Result<
             cmd.launch("lf_ad_raw", p, m);
         }
         cmd.launch("lf_accept", p, m);
-        cmd.launch("lf_update", p, n);
         match pass {
             Pass::Tangent => {
                 cmd.launch("lf_ad_start", p, n);
@@ -161,9 +160,12 @@ unsafe fn sweep(leaf: &Leaf, mut p: Params, pass: Pass, count: usize) -> Result<
                 cmd.launch("lf_ad_pull_predict", p, n);
                 cmd.launch("lf_ad_pull_first", p, n);
             }
-            Pass::Primal => {}
+            Pass::Primal => cmd.launch("lf_update", p, n),
         }
-        cmd.launch("lf_commit", p, n);
+        // Reverse still reduces the positivity and finite checks. The
+        // next reverse step reads its own input from history.
+        let width = if pass == Pass::Reverse { 256 } else { n };
+        cmd.launch("lf_commit", p, width);
         if pass != Pass::Reverse {
             cmd.launch("lf_ad_seed", p, p[29]);
         }
