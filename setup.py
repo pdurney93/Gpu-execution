@@ -19,8 +19,8 @@ class Build(build):
         super().finalize_options()
         if os.getenv("GPU_EXECUTION_NATIVE_WHEEL"):
             self.build_lib = self.build_platlib
-            if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct":
-                self.build_lib += "-direct"
+            if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") in ("direct", "cpu"):
+                self.build_lib += "-" + os.environ["GPU_EXECUTION_NATIVE_WHEEL"]
 
 
 class Wheel(bdist_wheel):
@@ -28,12 +28,12 @@ class Wheel(bdist_wheel):
         super().finalize_options()
         self.native = os.getenv("GPU_EXECUTION_NATIVE_WHEEL")
         if self.native:
-            if self.native not in ("debug", "release", "direct") or sys.platform not in ("linux", "win32"):
-                raise ValueError("select debug, release or direct on Linux or Windows")
+            if self.native not in ("debug", "release", "direct", "cpu") or sys.platform not in ("linux", "win32"):
+                raise ValueError("select debug, release, direct or cpu on Linux or Windows")
             self.root_is_pure = False
 
     def get_tag(self):
-        if self.native == "direct":
+        if self.native in ("direct", "cpu"):
             return "py3", "none", super().get_tag()[2]
         if self.native:
             return "cp310", "abi3", super().get_tag()[2]
@@ -46,13 +46,19 @@ def native_tools(dest, profile):
     target = Path(env.get("CARGO_TARGET_DIR", "target")).absolute()
     command = ["cargo", "build", "--locked", "--target-dir", str(target)]
     direct = profile == "direct"
-    if direct:
+    cpu = profile == "cpu"
+    if direct or cpu:
         profile = "release"
     if profile == "release":
         command.append("--release")
     windows = sys.platform == "win32"
     files = {}
-    if direct:
+    if cpu:
+        manifest = Path("native/rust/surface-cpu/Cargo.toml")
+        subprocess.run([*command, "--manifest-path", str(manifest)], env=env, check=True)
+        worker = "surface-cpu.exe" if windows else "surface-cpu"
+        files[worker] = worker
+    elif direct:
         manifest = Path("native/rust/vulkan-solver/Cargo.toml")
         subprocess.run([*command, "--manifest-path", str(manifest), "--features", "hydrology"],
                        env=env, check=True)
@@ -83,12 +89,14 @@ def native_tools(dest, profile):
 class BuildPython(build_py):
     def find_package_modules(self, package, package_dir):
         modules = super().find_package_modules(package, package_dir)
+        if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "cpu":
+            return [m for m in modules if m[1] in ("__init__", "finite_volume", "surface", "surface_cpu", "toolchain")]
         if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct":
             return [m for m in modules if m[1] in ("__init__", "finite_volume", "surface", "transport", "toolchain")]
         return modules
 
     def run(self):
-        direct = os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct"
+        direct = os.getenv("GPU_EXECUTION_NATIVE_WHEEL") in ("direct", "cpu")
         if direct:
             self.py_modules = []
             self.distribution.entry_points = {}
@@ -107,7 +115,7 @@ class BuildPython(build_py):
         src = Path(self.build_lib) / "gpu_execution/_engine"
         for name in self.get_finalized_command("egg_info").filelist.files:
             path = Path(name)
-            if path.parts[:3] == ("native", "rust", "vulkan-solver"):
+            if path.parts[:3] in (("native", "rust", "vulkan-solver"), ("native", "rust", "surface-cpu")):
                 continue
             if path.parts[:2] == ("native", "rust") or name in {"Cargo.toml", "Cargo.lock"}:
                 dest = src / path

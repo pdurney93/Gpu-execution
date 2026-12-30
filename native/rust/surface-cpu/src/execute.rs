@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Disjoint row segments with ordered reductions. Workers never scatter
+//! across a chunk boundary. A face belongs to the cell on its positive side.
+use crate::hancock::*;
+use crate::model::*;
+use rayon::prelude::*;
+use std::time::Instant;
+
+#[derive(Default, Clone)]
+struct Block {
+    wet: bool,
+    always: bool,
+    rain: bool,
+    needed: bool,
+    retire: u8,
+    run: bool,
+    speed: [f64;2],
+    cells: usize,
+    faces: usize,
+    invalid: bool,
+}
+
+type Kernel<C,T> = fn(&C, usize, &mut [T], &mut Block);
+type Work<'a,C,T> = (usize, ((&'a mut [T], &'a mut Block), (&'a C, Kernel<C,T>)));
+
+fn visit<C,T>((i,((out,block),(ctx,op))): Work<C,T>) {
+    if block.run { op(ctx,i*BLOCK,out,block); }
+}
+
+fn pass<C: Sync,T: Send>(ctx: &C, out: &mut [T], blocks: &mut [Block], parallel: bool, op: Kernel<C,T>) {
+    let count = blocks.len();
+    if parallel {
+        out.par_chunks_mut(BLOCK).zip(blocks.par_iter_mut())
+            .zip(rayon::iter::repeat_n((ctx,op),count))
+            .enumerate().with_min_len(4).for_each(visit::<C,T>);
+    } else {
+        for (i,(slice,block)) in out.chunks_mut(BLOCK).zip(blocks).enumerate() {
+            if block.run { op(ctx,i*BLOCK,slice,block); }
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Metrics {
+    pub cells: u64,
+    pub faces: u64,
+    pub lists: f64,
+    pub compact: u64,
+    pub dense: u64,
+}
+
+pub struct Engine {
+    pub grid: Grid,
+    pub state: State,
+    pub metrics: Metrics,
+    blocks: Vec<Block>,
+    first: Vec<First>,
+    mid: Vec<Trace>,
+    faces: Vec<[Face;2]>,
+    donor: Vec<f64>,
+    pending: Vec<Water>,
+    dense: bool,
+    parallel: bool,
+    pub failed: bool,
+}
+
+impl Engine {
+    pub fn new(grid: Grid, state: State) -> Self {
+        let n = grid.geo.len();
+        let mut engine = Self {
+            grid, state, metrics: Metrics::default(),
+            blocks: vec![Block::default(); n/BLOCK],
+            first: vec![First::default();n],
+            mid: vec![Trace::default();n],
+            faces: vec![[Face::default();2];n],
+            donor: vec![1.;n],
+            pending: vec![Water::default();n],
+            dense:false, parallel:false, failed:false,
+        };
+        engine.refresh();
+        engine
+    }
+
+    pub fn allocated(&self) -> usize {
+        use std::mem::size_of_val as bytes;
+        bytes(self.grid.geo.as_slice()) + bytes(self.state.controls.as_slice())
+        + 2*bytes(self.state.water.as_slice()) + bytes(self.blocks.as_slice())
+        + bytes(self.first.as_slice()) + bytes(self.mid.as_slice())
+        + bytes(self.faces.as_slice()) + bytes(self.donor.as_slice())
+    }
+
+    // Only an input rebind or external restore needs a full scan.
+    pub fn refresh(&mut self) {
+        self.pending.clone_from(&self.state.water);
+        self.first.fill(First::default());
+        self.mid.fill(Trace::default());
+        self.faces.fill([Face::default();2]);
+        self.donor.fill(1.);
+        self.blocks.fill(Block::default());
+        for (k,g) in self.grid.geo.iter().enumerate() {
+            let b = &mut self.blocks[k/BLOCK];
+            let c = &self.state.controls[k];
+            let w = &self.state.water[k];
+            b.wet |= w.q[0]>0.;
+            if w.flux != [0.;2] { b.retire = 2; }
+            b.always |= (g.live && c.rain>0.) || g.kind.contains(&3);
+            b.rain |= g.live && c.mult>0.;
+        }
+    }
+
+    fn select(&mut self, trial: Trial) {
+        let start = Instant::now();
+        let raining = trial.rain != [0.;2];
+        let stride = self.grid.stride/BLOCK;
+        let n = self.blocks.len();
+        for b in &mut self.blocks { b.needed = false; }
+        for i in 0..n {
+            let b = &self.blocks[i];
+            if !(b.wet || b.always || (raining && b.rain)) { continue; }
+            self.blocks[i].needed = true;
+            for off in [1,stride] {
+                if i>=off { self.blocks[i-off].needed = true; }
+                if i+off<n { self.blocks[i+off].needed = true; }
+            }
+        }
+        let mut active = 0;
+        for b in &self.blocks { active += usize::from(b.needed || b.retire>0); }
+        self.dense = match self.grid.mode {
+            Mode::Dense => true,
+            Mode::Compact => false,
+            Mode::Auto => active*100 >= n*if self.dense {60} else {80},
+        };
+        if self.dense { self.metrics.dense+=1; } else { self.metrics.compact+=1; }
+        self.parallel = (if self.dense {n} else {active})*BLOCK >= 2048 && rayon::current_num_threads()>1;
+        for b in &mut self.blocks {
+            b.run = self.dense || b.needed || b.retire>0;
+            b.speed = [0.;2];
+            b.cells = 0;
+            b.faces = 0;
+            b.invalid = false;
+        }
+        self.metrics.lists += start.elapsed().as_secs_f64();
+    }
+
+    fn attempt(&mut self, trial: Trial) -> Result<f64> {
+        self.select(trial);
+        let grid = &self.grid;
+        let blocks = &mut self.blocks;
+        let parallel = self.parallel;
+        pass(&(grid,&self.state,trial), &mut self.first,blocks,parallel,sources);
+        pass(&(grid,self.first.as_slice(),trial), &mut self.mid,blocks,parallel,predict);
+        pass(&(grid,&self.state,self.mid.as_slice(),trial), &mut self.faces,blocks,parallel,flux);
+        let mut rate = [0.0_f64;2];
+        for b in blocks.iter() {
+            rate[0] = rate[0].max(b.speed[0]);
+            rate[1] = rate[1].max(b.speed[1]);
+            self.metrics.cells += b.cells as u64;
+            self.metrics.faces += b.faces as u64;
+        }
+        let signal = if grid.directional {rate[0]+rate[1]} else {2.*rate[0].max(rate[1])};
+        let bound = if signal>0. {grid.cfl/signal} else {1e100};
+        if !signal.is_finite() || bound < grid.min_dt {
+            return Err("invalid signal or CFL below minimum dt".into());
+        }
+        if trial.dt > bound { return Ok(bound); }
+        pass(&(grid,self.first.as_slice(),self.faces.as_slice(),trial), &mut self.donor,blocks,parallel,budget);
+        let update = Update {grid,state:&self.state, first:&self.first, mid:&self.mid,
+                             faces:&self.faces, donor:&self.donor, trial};
+        pass(&update,&mut self.pending,blocks,parallel,advance);
+        for b in blocks.iter() {
+            if b.invalid { return Err("non-finite or negative hydraulic trial".into()); }
+        }
+        std::mem::swap(&mut self.pending,&mut self.state.water);
+        Ok(bound)
+    }
+}
+
+fn sources(&(g,s,t): &(&Grid,&State,Trial), start: usize, out: &mut [First], b: &mut Block) {
+    for (j,v) in out.iter_mut().enumerate() {
+        let k = start+j;
+        if !g.geo[k].live { continue; }
+        let w = &s.water[k];
+        let c = &s.controls[k];
+        let (q,taken) = g.source(w.q,w.soil,c,t.rain[0],0.5*t.dt);
+        *v = First {q:g.drag(q,c.n,0.5*t.dt),inverse:if q[0]>g.dry {1./q[0]} else {0.},taken};
+        b.cells += 1;
+    }
+}
+
+fn predict(&(g,f,t): &(&Grid,&[First],Trial), start: usize, out: &mut [Trace], b: &mut Block) {
+    for (j,v) in out.iter_mut().enumerate() {
+        let k = start+j;
+        if f[k].q[0] > 0. {
+            *v = g.predict(f,k,0.5*t.dt,&mut b.speed);
+        } else if v.mid[0] != 0. {
+            *v = Trace::default();
+        }
+    }
+}
+
+fn flux(&(g,s,mid,t): &(&Grid,&State,&[Trace],Trial), start: usize, out: &mut [[Face;2]], b: &mut Block) {
+    for (j,v) in out.iter_mut().enumerate() {
+        let k = start+j;
+        for axis in 0..2 {
+            let d = g.width(axis);
+            if k < d || (!g.geo[k].live && !g.geo[k-d].live) { continue; }
+            let stage = t.stage[axis].unwrap_or(s.controls[k].stage[axis]);
+            v[axis] = g.face(mid,k,axis,stage,&mut b.speed[axis]);
+            b.faces += 1;
+        }
+    }
+}
+
+fn budget(&(g,first,faces,t): &(&Grid,&[First],&[[Face;2]],Trial), start: usize, out: &mut [f64], _: &mut Block) {
+    for (j,factor) in out.iter_mut().enumerate() {
+        let k = start+j;
+        *factor = 1.;
+        let h = first[k].q[0];
+        if h == 0. { continue; }
+        let [dx,dy] = g.geo[k].size;
+        let x = faces[k+1][0].flux[0].max(0.)-faces[k][0].flux[0].min(0.);
+        let y = faces[k+g.stride][1].flux[0].max(0.)-faces[k][1].flux[0].min(0.);
+        let loss = t.dt*(x/dx+y/dy);
+        if loss >= h { *factor = (1.-2e-15)*h/loss; }
+    }
+}
+
+struct Update<'a> {
+    grid: &'a Grid,
+    state: &'a State,
+    first: &'a [First],
+    mid: &'a [Trace],
+    faces: &'a [[Face;2]],
+    donor: &'a [f64],
+    trial: Trial,
+}
+
+impl Update<'_> {
+    #[inline]
+    fn limited(&self, k: usize, axis: usize) -> Q {
+        let q = self.faces[k][axis].flux;
+        let scale = self.donor[if q[0]>0. {k-self.grid.width(axis)} else {k}];
+        [scale*q[0],scale*q[1],scale*q[2]]
+    }
+}
+
+fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
+    let g = ctx.grid;
+    let t = ctx.trial;
+    b.wet = false;
+    // Flush both ping-pong buffers on retirement, including exposed faces.
+    b.retire = if b.needed {2} else {b.retire.saturating_sub(1)};
+    for (j,w) in out.iter_mut().enumerate() {
+        let k = start+j;
+        let geom = &g.geo[k];
+        *w = ctx.state.water[k];
+        let mut q = ctx.first[k].q;
+        for axis in 0..2 {
+            let d = g.width(axis);
+            let mut lo = ctx.limited(k,axis);
+            w.flux[axis] = lo[0];
+            let span = t.dt*geom.size[1-axis];
+            w.volume[axis] += span*lo[0];
+            if !geom.live { continue; }
+            let mut hi = ctx.limited(k+d,axis);
+            if !g.geo[k-d].live {
+                w.incoming += span*lo[0].max(0.);
+                w.outgoing -= span*lo[0].min(0.);
+            }
+            if !g.geo[k+d].live {
+                w.incoming -= span*hi[0].min(0.);
+                w.outgoing += span*hi[0].max(0.);
+            }
+            lo[axis+1] -= ctx.faces[k][axis].pressure[1];
+            hi[axis+1] -= ctx.faces[k+d][axis].pressure[0];
+            let dt_dx = t.dt/geom.size[axis];
+            for m in 0..3 { q[m] += dt_dx*(lo[m]-hi[m]); }
+        }
+        if !geom.live { continue; }
+        let trace = &ctx.mid[k];
+        for axis in 0..2 {
+            q[axis+1] -= t.dt/geom.size[axis]*g.gravity*trace.mid[0]*trace.slopes[axis][0];
+        }
+        if q[0]<0. || !finite(q) { b.invalid = true; continue; }
+        let c = &ctx.state.controls[k];
+        let half = 0.5*t.dt;
+        let first = ctx.first[k].taken;
+        let (end,taken) = g.source(g.drag(q,c.n,half),w.soil+first,c,t.rain[1],half);
+        w.q = end;
+        w.peak = w.peak.max(end[0]);
+        w.soil += first+taken;
+        w.added += t.dt*(c.rain+c.mult*(0.5*(t.rain[0]+t.rain[1])));
+        b.wet |= end[0]>0.;
+        b.invalid |= !finite(end) || end[0]<0.;
+    }
+}
+
+impl Engine {
+    pub fn check(&self) -> Result<[f64;6]> {
+        let [water,soil,rain,inflow,outflow] = self.grid.totals(&self.state.water);
+        let net = inflow-outflow;
+        let residual = water+soil-rain-net-self.state.initial;
+        let scale = water.abs()+soil+rain+net.abs()+self.state.initial;
+        if !scale.is_finite() || !residual.is_finite() || residual.abs()>1e-10*scale.max(1.) {
+            return Err(format!("surface water balance failed: {residual}"));
+        }
+        Ok([water,soil,rain,inflow,outflow,residual])
+    }
+
+    pub fn run(&mut self, duration: f64, limit: usize, single: bool, clock: bool,
+               fixed: &[f64]) -> Result<Vec<f64>> {
+        if self.failed { return Err("restore a checkpoint after a failed interval".into()); }
+        self.failed = true;
+        self.metrics = Metrics::default();
+        let start = self.state.time;
+        let end = if fixed.is_empty() {start+duration} else {fixed[fixed.len()-2]+fixed[fixed.len()-1]};
+        if !end.is_finite() || end<=start || limit == 0 { return Err("invalid surface interval".into()); }
+        let mut v = vec![0.0_f64;86];
+        v[4] = f64::INFINITY;
+        let mut steps = 0;
+        let mut proposal = self.state.next;
+        let timer = Instant::now();
+        while self.state.time < end && steps < limit {
+            let time = self.state.time;
+            let mut dt = (end-time).min(self.grid.max_dt);
+            if proposal > 0. { dt = dt.min(proposal); }
+            if !fixed.is_empty() {
+                if fixed[2*steps] != time { return Err("surface replay clock mismatch".into()); }
+                dt = fixed[2*steps+1];
+            }
+            let trial = self.state.trial(dt)?;
+            if !fixed.is_empty() && trial.dt != dt { return Err("surface replay crosses forcing knot".into()); }
+            let dt = trial.dt;
+            let bound = self.attempt(trial)?;
+            proposal = 0.95*bound;
+            let rule = self.grid.predictor;
+            if rule==2 || (rule==1 && (dt>bound || bound>1.2*dt)) {
+                let product = dt*bound;
+                if product>0. && product.is_finite() {
+                    let safety = if rule==2 || dt>bound {0.90} else {0.95};
+                    proposal = safety*product.sqrt();
+                }
+            }
+            if dt>bound {
+                if !fixed.is_empty() { return Err("surface replay exceeds midpoint CFL limit".into()); }
+                v[6]+=1.;
+                continue;
+            }
+            self.state.time += dt;
+            self.state.steps += 1;
+            self.state.next = proposal;
+            steps += 1;
+            v[4] = v[4].min(dt);
+            v[5] = v[5].max(dt);
+            v[21] += dt*dt;
+            let bin = (((dt.to_bits() >> 52) as i32)-1023+32).clamp(0,63);
+            v[22+bin as usize] += 1.;
+            if clock { v.extend_from_slice(&[time,dt]); }
+        }
+        v[16] = timer.elapsed().as_secs_f64();
+        if !single && self.state.time<end { return Err("surface step limit exceeded".into()); }
+        let audit = Instant::now();
+        let [water,soil,rain,inflow,outflow,residual] = self.check()?;
+        v[17] = audit.elapsed().as_secs_f64();
+        v[1] = self.state.time-start;
+        v[2] = self.state.time;
+        v[3] = steps as f64;
+        v[7] = inflow;
+        v[8] = outflow;
+        v[9] = self.state.steps as f64;
+        v[11..16].copy_from_slice(&[water,soil,rain,inflow-outflow,residual]);
+        v[18] = 1.;
+        v[19] = -1.;
+        v[20] = self.state.next;
+        self.failed = false;
+        Ok(v)
+    }
+}

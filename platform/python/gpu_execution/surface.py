@@ -91,6 +91,14 @@ class Surface(_TransientWorker):
     constant infiltration rate and depletes with cumulative infiltration.
     """
 
+    _full_header = False
+
+    def _binary(self):
+        binary = executable()
+        if binary is None:
+            raise RuntimeError("Install the GPU Execution direct release worker")
+        return binary
+
     def __init__(
         self,
         *,
@@ -127,9 +135,7 @@ class Surface(_TransientWorker):
         exponential_infiltration=None,
         _history=None,
     ):
-        binary = executable()
-        if binary is None:
-            raise RuntimeError("Install the GPU Execution direct release worker")
+        binary = self._binary()
         self.shape = np.shape(bed_elevation)
         if len(self.shape) != 2 or not 0 < np.size(bed_elevation) <= 8_000_000:
             raise ValueError("expected a nonempty 2D bed")
@@ -178,7 +184,8 @@ class Surface(_TransientWorker):
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
-            implicit_gravity
+            self._full_header
+            or implicit_gravity
             or execution_mode == "tiles"
             or limiter != "adaptive"
             or cfl_policy != "legacy"
@@ -250,7 +257,7 @@ class Surface(_TransientWorker):
             raise
 
     @classmethod
-    def from_floodwarp(cls, state, *, execution_mode="dense"):
+    def from_floodwarp(cls, state, *, execution_mode="dense", **backend_options):
         """Start or resume a FloodWarp HancockSolver.capture_state() snapshot.
 
         No Warp runtime is needed for import. Use device checkpoints once
@@ -327,6 +334,7 @@ class Surface(_TransientWorker):
             options["stage_series_" + axis] = config["stage_forcing"][axis]
         return cls(
             **options,
+            **backend_options,
             execution_mode=execution_mode,
             depth=q[..., 0],
             hu=q[..., 1],

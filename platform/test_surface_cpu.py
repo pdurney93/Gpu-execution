@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Check the installed CPU-only release without loading a GPU runtime."""
+import unittest
+
+import numpy as np
+from gpu_execution.surface import ReplayCFLViolation
+from gpu_execution.surface_cpu import CpuSurface
+
+
+def observe(plan):
+    q, peak = plan.get_state_and_peak()
+    return (q, peak, *plan.get_water_ledger().values(), *plan.get_face_discharge().values(),
+            *plan.get_cumulative_face_volumes().values())
+
+
+def storm():
+    y, x = np.indices((48, 191))
+    active = (x < 17) | (y != 15)
+    boundary = np.zeros((48, 192), dtype=int)
+    boundary[3:9, 0] = 3
+    boundary[:, -1] = 2
+    return dict(bed_elevation=.007*(y-x), depth=np.where((x < 10) & active, .3, 0.),
+                active_mask=active, dx=np.linspace(.7, 1.4, 191), dy=.9, maximum_dt=.25,
+                manning_n=.025 + .0001*x, boundary_x=boundary,
+                stage_series_x=([0., .13, 1.], [.2, .4, .25]),
+                rainfall=([0., .09, .2, .3, .6], [0., 0., .002, .001, 0.]),
+                rainfall_multiplier=np.where(x > 160, 1., 0.),
+                exponential_infiltration=(.0001, .003, .00001), timestep_predictor="damped")
+
+
+class CpuTests(unittest.TestCase):
+    def test_restart_replay_and_parallel(self):
+        options = storm()
+        with CpuSurface(**options, threads=1, execution_mode="dense") as plan:
+            result = plan.run(.7, record_clock=True)
+            self.assertGreater(result["rejected_cfl_trials"], 0)
+            self.assertLess(abs(result["balance_error_m3"]), 1.e-10)
+            self.assertGreater(result["infiltration_m3"], 0.)
+            np.testing.assert_array_equal(result["dt_histogram"].sum(), result["steps"])
+            schedule = result["schedule"]
+            for knot in (.09, .13, .2, .3, .6):
+                self.assertIn(knot, schedule[:, 0])
+            expected = observe(plan)
+            self.assertGreater(expected[0][0, -2, 0], 0.)
+        for mode in ("compact", "auto"):
+            with CpuSurface(**options, threads=4, execution_mode=mode) as plan:
+                saved = plan.checkpoint()
+                other = plan.run(.7, record_clock=True)
+                np.testing.assert_array_equal(other["schedule"], schedule)
+                for left, right in zip(observe(plan), expected):
+                    np.testing.assert_array_equal(left, right)
+                plan.restore(saved)
+                with self.assertRaises(ReplayCFLViolation):
+                    plan.replay_steps([[0., .09]])
+                plan.restore(saved)
+                plan.replay_steps(schedule)
+                np.testing.assert_array_equal(plan.get_conservative_state(), expected[0])
+                np.testing.assert_array_equal(plan.gauges([("depth", [0, 1])]), expected[0][0, :2, 0])
+
+    def test_lake_and_dry_reactivation(self):
+        y, x = np.indices((34, 192))
+        z = .001*x + .002*y
+        with CpuSurface(bed_elevation=z, dx=1., dy=1., depth=.5-z, threads=4) as plan:
+            plan.run(.5)
+            q = plan.get_conservative_state()
+            np.testing.assert_allclose(q[..., 0], .5-z, atol=1.e-14, rtol=0.)
+            np.testing.assert_allclose(q[..., 1:], 0., atol=1.e-14)
+        with CpuSurface(bed_elevation=z, dx=1., dy=1., execution_mode="compact") as plan:
+            plan.run(.5)
+            self.assertEqual(plan.metrics()["cells"], 0)
+            plan.set_source_rates(rain=np.where(x==127, .001, 0.), infiltration=0.)
+            plan.run(.5)
+            self.assertGreater(plan.get_water_depth().sum(), 0.)
+            plan.set_source_rates(rain=0., infiltration=.2)
+            plan.run(4.)
+            np.testing.assert_array_equal(plan.get_water_depth(), 0.)
+            np.testing.assert_array_equal(plan.get_face_discharge()["qx"], 0.)
+
+
+if __name__ == "__main__":
+    unittest.main()

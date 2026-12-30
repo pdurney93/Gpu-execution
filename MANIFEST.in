@@ -9,3 +9,6 @@ recursive-include native/rust/gpu-execution/warp-native *.h *.md *.txt
 recursive-include native/rust/vulkan-solver Cargo.toml Cargo.lock *.rs *.comp *.glsl *.md
 prune native/rust/*/tests
 prune native/rust/vulkan-solver/target
+
+recursive-include native/rust/surface-cpu Cargo.toml Cargo.lock *.rs *.md
+prune native/rust/surface-cpu/target

@@ -1,0 +1,52 @@
+name: Resident CPU hydraulics
+on:
+  push:
+    branches: [main]
+    paths:
+      - native/rust/surface-cpu/**
+      - platform/python/gpu_execution/surface*.py
+      - platform/test_surface_cpu.py
+      - platform/check_surface_cpu.py
+      - .github/workflows/surface-cpu.yml
+      - setup.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  cpu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      CUDA_VISIBLE_DEVICES: ""
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: rustc -Vv && lscpu && free -h
+      - run: GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install .
+      - name: Verify the installed release
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/platform/test_surface_cpu.py"
+      - uses: actions/checkout@v6
+        with:
+          repository: Lincoln-Environmental/floodwarp
+          ref: 870abe3a028f5384ac58c0bb09ffe847abf457f1
+          path: peer
+          persist-credentials: false
+      - name: Compare native Warp with the resident CPU release
+        run: |
+          python -m pip install ./peer
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE/peer" python "$GITHUB_WORKSPACE/platform/check_surface_cpu.py"
