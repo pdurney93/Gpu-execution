@@ -35,6 +35,8 @@ pub struct Model {
     pub planes: bool,
     pub indices: Vec<i32>,
     pub input: Vec<f64>,
+    // Lattice owners of positive and incoming faces, in fine solver order.
+    pub face_owners: Vec<[u32; 4]>,
     pub doubles: usize,
     pub z_size: usize,
     pub rows: usize,
@@ -291,6 +293,12 @@ impl Model {
         let mut z_size = restart * n;
         let mut unrestrained = Vec::new();
         let mut levels: Vec<Params> = Vec::new();
+        let linearized = std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1");
+        let mut face_owners = if linearized && !routed && cells <= 2_000_000 {
+            vec![[u32::MAX; 4]; n]
+        } else {
+            Vec::new()
+        };
         let mut previous: Vec<(u32, u8)> = Vec::new();
         let mut count = n;
         let base = scale + n;
@@ -360,6 +368,12 @@ impl Model {
                     indices[adj as usize + plus + t] = a;
                     indices[adj as usize + minus + t] = b;
                     if fine {
+                        if let Some(owners) = face_owners.get_mut(t) {
+                            owners[0] = site.id;
+                            if let Some(j) = prev {
+                                owners[axis + 1] = j as u32;
+                            }
+                        }
                         let ca = data[id];
                         let cb = prev.map_or(0., |j| data[j]);
                         if !ca.is_finite()
@@ -677,7 +691,7 @@ impl Model {
                 );
             }
         }
-        let sensitivity = if std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1") {
+        let sensitivity = if linearized {
             if directed || derivatives || !scheduled {
                 return Err("linearization requires an undirected physical schedule".into());
             }
@@ -703,6 +717,7 @@ impl Model {
             planes,
             indices,
             input,
+            face_owners,
             doubles,
             z_size,
             rows: n,

@@ -97,6 +97,19 @@ fn serve(mut plan: Plan) -> Result<()> {
                 .map(|_| Vec::new())
         } else if let Some(length) = command.strip_prefix("replace_shared ") {
             replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
+        } else if command == "replace_faces" {
+            let cells = plan.face_rebind_cells();
+            if cells == 0 {
+                return Err("unexpected face request".into());
+            }
+            let faces = read_values::<f64>(&mut input, 3 * cells)?;
+            plan.try_rebind_faces(&faces).map(|updated| {
+                if updated {
+                    Vec::new()
+                } else {
+                    b"full".to_vec()
+                }
+            })
         } else if let Some(size) = command.strip_prefix("channels_linear ") {
             let count = size.parse::<usize>()?;
             if count != plan.channel_partial_count() {

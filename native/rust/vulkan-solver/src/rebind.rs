@@ -54,6 +54,77 @@ impl Model {
 }
 
 impl Plan {
+    /// Lattice extent for a conductivity-only update on a physical plan.
+    pub fn face_rebind_cells(&self) -> usize {
+        if self.model.face_owners.is_empty() {
+            0
+        } else {
+            self.model.cells
+        }
+    }
+
+    /// Update three positive DIS face planes. Take the full decoder path if
+    /// a link opens or closes, since that can change component grounding.
+    /// The caller supplies the original initial state and forcing by reuse.
+    pub fn try_rebind_faces(&mut self, faces: &[f64]) -> Result<bool> {
+        if self.transfer_failed {
+            return Err("rebuild plan after failed transfer".into());
+        }
+        let cells = self.face_rebind_cells();
+        if cells == 0 || faces.len() != 3 * cells {
+            return Err("invalid conductivity frame".into());
+        }
+        let model = &mut self.model;
+        let n = model.rows;
+        let p = model.levels[0];
+        let base = p[3] as usize;
+        let scale = p[21] as usize;
+        let mut values = vec![0.; 7 * n];
+        for axis in 0..3 {
+            let plane = &faces[axis * cells..(axis + 1) * cells];
+            for (i, owners) in model.face_owners.iter().enumerate() {
+                let slot = axis * n + i;
+                let a = plane[owners[0] as usize];
+                let b = plane.get(owners[axis + 1] as usize).copied().unwrap_or(0.);
+                if !a.is_finite() || !b.is_finite() || a < 0. || b < 0. {
+                    return Err("invalid or masked face conductance".into());
+                }
+                // Exact equality of the positive-edge graph also proves
+                // that masked links stay at zero, including CHD-owned faces.
+                if (a > 0.) != (model.input[base + slot] > 0.)
+                    || (b > 0.) != (model.input[base + 3 * n + slot] > 0.)
+                {
+                    return Ok(false);
+                }
+                values[n + slot] = a;
+                values[4 * n + slot] = b;
+                values[i] += a;
+                values[i] += b;
+            }
+        }
+        if !values[..n].iter().all(|v| v.is_finite()) {
+            return Err("nonfinite principal diagonal".into());
+        }
+        let schedule = model.schedule.as_mut().ok_or("missing physical schedule")?;
+        model.input[scale..base + 6 * n].copy_from_slice(&values);
+        if p[27] != 0 && schedule.convertible {
+            model.input[base + 6 * n..base + 8 * n].copy_from_slice(&values[n..3 * n]);
+            model.input[base + 8 * n..base + 10 * n].copy_from_slice(&values[4 * n..6 * n]);
+        }
+        schedule.forcing[..n].copy_from_slice(&values[..n]);
+        self.ready = false;
+        self.transfer_failed = true;
+        // SAFETY: original scheduled ranges, prior submissions fenced.
+        // Restore both the live and immutable principal diagonal.
+        unsafe {
+            self.engine.write_fields(scale, &model.input[scale..])?;
+            self.engine.write_fields(schedule.upload, &values[..n])?;
+        }
+        self.completed = 0;
+        self.transfer_failed = false;
+        Ok(true)
+    }
+
     /// Replace numerical inputs while keeping all Vulkan allocations, bindings,
     /// pipelines and recordings. This includes new face coefficients, initial
     /// state, forcing and derivative seeds. Revalidates the entire host model.

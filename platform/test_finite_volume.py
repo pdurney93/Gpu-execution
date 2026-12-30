@@ -218,6 +218,69 @@ class ClientTest(unittest.TestCase):
                     derivative, _ = plan.solve_linearized([[1.]], transpose=transpose)
                     self.assertAlmostEqual(derivative[0, 0], .5)
 
+    def test_conductivity_rebind_keeps_grounding_and_old_jacobian(self):
+        import numpy as np
+
+        state = np.array([[[2, 1, 1]]])
+        face = np.array([[[2., 4., 0.]]])
+        source = np.array([0., 4.])
+        fields = dict(state=state, initial=[10., 10., 10.], faces=(face, state*0, state*0),
+                      periods=[dict(source=source, prescribed=[10.])])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4, linearize=True) as plan:
+            plan.run()
+            old = plan.checkpoint_linearized()
+            face *= 2.
+            plan.rebind(fields)
+            self.assertEqual(plan.last_input_bytes, 3 * state.size * 8)
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [11., 11.5])
+            for transpose in (False, True):
+                saved, _ = plan.solve_linearized([[0., 4.]], transpose=transpose, checkpoint=old)
+                live, _ = plan.solve_linearized([[0., 4.]], transpose=transpose)
+                np.testing.assert_allclose(saved, [[2., 3.]])
+                np.testing.assert_allclose(live, [[1., 1.5]])
+            old.close()
+            face.flat[0] = 0.
+            with self.assertRaisesRegex(RuntimeError, "ungrounded"):
+                plan.rebind(fields)
+            face.flat[0] = np.nan
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
+                plan.rebind(fields)
+            np.testing.assert_allclose(plan.field(0), [11., 11.5])
+            face.flat[0] = 4.
+            source[1] = 8.
+            plan.rebind(fields)
+            self.assertGreater(plan.last_input_bytes, 3 * state.size * 8)
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [12., 13.])
+
+    def test_transient_line_conductivity_rebind(self):
+        import numpy as np
+
+        state = np.array([[[2, 1]], [[2, 1]]])
+        horizontal = np.array([[[2., 0.]], [[4., 0.]]])
+        vertical = np.array([[[0., 1.]], [[0., 0.]]])
+        start = dict(source=[.25, -.5], prescribed=[9., 8.])
+        end = dict(start, transient=True, storage=[.5, 1.], yield_rates=[1., 0.])
+        fields = dict(state=state, initial=[9., 9., 8., 8.], faces=(horizontal, state*0, vertical),
+                      mobility=([6., 0., 6., 0.], [5., -6., 5., -6.]), periods=[start, end])
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        with Session(binary, fields, 4, linearize=True, lines=True) as plan:
+            plan.run()
+            horizontal *= .75
+            vertical *= 1.5
+            plan.rebind(fields)
+            self.assertEqual(plan.last_input_bytes, 3 * state.size * 8)
+            plan.run()
+            with Session(binary, fields, 4, linearize=True, lines=True) as reference:
+                reference.run()
+                np.testing.assert_allclose(plan.trajectory()["heads"], reference.trajectory()["heads"])
+                for transpose in (False, True):
+                    rhs = [[.2, .1], [.05, .3]]
+                    result, _ = plan.solve_linearized(rhs, transpose=transpose)
+                    expected, _ = reference.solve_linearized(rhs, transpose=transpose)
+                    np.testing.assert_allclose(result, expected)
+
     def test_device_linearization_checkpoint(self):
         import numpy as np
 

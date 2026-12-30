@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import weakref
+from time import perf_counter
 
 
 def executable():
@@ -175,6 +176,7 @@ class Session(_Worker):
             if parts:
                 self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
+            self._remember_static(parts)
             self._retained = 0
             self._retired = False
         except BaseException:
@@ -249,10 +251,45 @@ class Session(_Worker):
         """Revalidate compatible new inputs while retaining the device plan."""
         parts = _parts(inputs, linearize=self.settings["linearized"])
         if parts:
+            if self._replace_faces(parts):
+                return
             self._send(parts, initial=False)
             self._receive()
         else:
             self._call('rebind ' + str(Path(inputs).resolve(strict=True)))
+        self._remember_static(parts)
+
+    def _remember_static(self, parts):
+        # Only snapshot small physical plans. All mutable client fields,
+        # including the mask and storage datum, must match bit for bit.
+        self._static = None
+        if parts and self.settings.get("face_rebind") and sum(map(len, parts)) <= 64 << 20:
+            self._static = tuple(bytes(field) for field in parts[:4] + parts[8:])
+
+    def _replace_faces(self, parts):
+        if self._static is None or len(parts) != len(self._static) + 4:
+            return False
+        import numpy as np
+
+        # The three positive face planes determine the principal diagonal
+        # at index 4. The worker derives it again in the same summation order.
+        for old, field in zip(self._static, parts[:4] + parts[8:]):
+            if len(old) != len(field) or not np.array_equal(
+                    np.frombuffer(old, dtype='u1'), np.frombuffer(field, dtype='u1')):
+                return False
+        start = perf_counter()
+        self._child.stdin.write(b"replace_faces\n")
+        self._child.stdin.writelines(parts[5:8])
+        self._child.stdin.flush()
+        self.last_send_seconds = perf_counter() - start
+        result = self._receive()
+        if result == b"full":
+            return False
+        if result:
+            raise RuntimeError("unexpected conductivity response")
+        self.last_input_bytes = sum(map(len, parts[5:8]))
+        self.last_expanded_bytes = sum(map(len, parts))
+        return True
 
     def _send(self, parts, *, initial):
         length = sum(map(len, parts))
@@ -264,9 +301,11 @@ class Session(_Worker):
                 header = f"replace_shared {sum(map(len, parts))}\n".encode()
         self.last_input_bytes = sum(map(len, parts))
         self.last_expanded_bytes = length
+        start = perf_counter()
         self._child.stdin.write(header)
         self._child.stdin.writelines(parts)
         self._child.stdin.flush()
+        self.last_send_seconds = perf_counter() - start
 
     def field(self, step):
         return self._field(f'field {int(step)}')

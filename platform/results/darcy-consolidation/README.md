@@ -553,3 +553,35 @@ readback and unpacking. A cold Vulkan call including driver pipeline
 preparation dropped from 20.52 s with nested inversions to 6.22 s with
 the direct depth equation. This is a small hydraulic stress test.
 Do not extrapolate its ratio to regional groundwater flow.
+
+### Canterbury native calibration with conductivity updates
+
+Run DarcyWarp dev's `python -m working_tests.benchmark_native_calibration vulkan result.npz`
+on the bundled 100 m fit. Use the release worker with hydrology. The
+control files are the earlier sequential GTX 1050 runs, including the
+fastest matched Warp CUDA layout. Each column is a median in seconds
+over three warm perturbations after the first evaluation. The objective
+and gradient span the K update through the reverse call. The tangent is
+a separate check. Setup includes the worker send and device upload.
+
+| Phase | CUDA packed | Vulkan 42a37cd with DarcyWarp 7801cf6 | Vulkan face update |
+|---|---:|---:|---:|
+| K update | .123 | .091 | .087 |
+| Numerical setup | .204 | .207 | .106 |
+| Forward iterations | .348 | .196 | .194 |
+| Retrieval | .0015 | .020 | .027 |
+| Forward call | .583 | .447 | .363 |
+| Bind | .017 | .029 | .025 |
+| Tangent | .212 | .185 | .175 |
+| Reverse | .204 | .190 | .198 |
+| Objective and gradient | .914 | .7625 | .663 |
+
+The new request sent 13,685,376 bytes of the 41,364,744-byte model.
+Writing the pipe took .0075 s. Device upload was not timed separately.
+Independent audits were off. The local and physical checks remained on.
+All three methods took 11 outer and 63 Krylov iterations without recovery.
+The new tangent and transpose solves took 33 and 34 iterations. Centered
+objective derivative error was 7.08e-10 relative or less. Maximum absolute
+difference from packed CUDA was below 3e-14 over all saved arrays. GPU
+allocation stayed at 197,227,552 bytes. Python peak RSS increased from
+596,168 to 620,100 KiB for the immutable copy of non-face data.

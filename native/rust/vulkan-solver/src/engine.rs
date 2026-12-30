@@ -891,6 +891,7 @@ mod tests {
             _ => (i % 5) as f64 / 3.,
         }));
         let model = Model {
+            face_owners: Vec::new(),
             levels: vec![p],
             planes: false,
             indices: vec![0],
@@ -961,6 +962,7 @@ mod tests {
         let first: Vec<_> = w.iter().zip(&v).map(|(a, b)| a * b).collect();
         input.extend(first.chunks(32).map(tile));
         let model = Model {
+            face_owners: Vec::new(),
             levels: vec![p],
             planes: false,
             indices: vec![0],
