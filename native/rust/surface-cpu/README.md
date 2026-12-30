@@ -246,3 +246,15 @@ the fast step and leaves the outer clock, CFL gates, positivity limits
 and rejection checks in force. In an automatic schedule the limit only
 applies while subcycling. Select a fixed subcycled method when studying
 the influence of this limit.
+
+## Installing an archived release
+
+The Ubuntu job builds from the Python source distribution, inspects the
+installed executable's dynamic libraries and runs the numerical checks
+outside the checkout. Desktop jobs build from the repository directly.
+The optional release workflow uploads platform wheels for 14 days.
+Extract the matching artifact and install its wheel with
+`python -m pip install path/to/file.whl`. Use a clean environment for
+each native backend. On older Linux systems, build from source if the
+host C library predates the version reported by the wheel job.
+The CPU worker needs neither a Rust toolchain nor shader tools at runtime.

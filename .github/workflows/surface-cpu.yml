@@ -11,6 +11,8 @@ on:
       - platform/profile_surface_cpu.py
       - .github/workflows/surface-cpu.yml
       - setup.py
+      - MANIFEST.in
+      - pyproject.toml
   workflow_dispatch:
 
 permissions:
@@ -37,12 +39,22 @@ jobs:
         with:
           python-version: "3.14"
       - run: rustc -Vv && lscpu && free -h
-      - name: Build and install the CPU-only release wheel
+      - name: Check stable Rust formatting
+        run: cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml --check
+      - name: Install the CPU-only release wheel built from the source distribution
         run: |
-          GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip wheel --no-deps -w cpu-dist .
+          python -m pip install build
+          python -m build --sdist --outdir cpu-source
+          GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip wheel --no-deps -w cpu-dist cpu-source/*.tar.gz
           python -m pip install cpu-dist/*.whl
-          ldd "$CARGO_TARGET_DIR/release/surface-cpu"
-          objdump -T "$CARGO_TARGET_DIR/release/surface-cpu" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
+          worker=$(python -I -c 'from gpu_execution.surface_cpu import executable; print(executable())')
+          ldd "$worker" > "$RUNNER_TEMP/cpu-libraries"
+          cat "$RUNNER_TEMP/cpu-libraries"
+          if grep -Ei 'lib(vulkan|cuda|nvidia|OpenCL)|not found' "$RUNNER_TEMP/cpu-libraries"; then
+            echo "Unexpected graphics driver requirement or unresolved library" >&2
+            exit 1
+          fi
+          objdump -T "$worker" | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1
       - run: cargo test --release --locked --manifest-path native/rust/surface-cpu/Cargo.toml
       - name: Verify the installed release
         run: |
@@ -185,11 +197,6 @@ jobs:
           path: cpu-dist/*.whl
           if-no-files-found: error
           retention-days: 14
-      - name: Inspect stable Rust formatting
-        if: always()
-        run: |
-          cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml
-          git diff -- native/rust/surface-cpu/src
 
   desktop:
     concurrency:
