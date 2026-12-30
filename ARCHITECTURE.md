@@ -38,8 +38,12 @@ fallback is selected by the direct client.
    drain classification. Unsupported controls fail explicitly.
 5. Session.run restores the physical initial field once per schedule.
    A transient step consumes the previous accepted endpoint. A steady
-   step drops storage coupling. MF6 groups up to 256 steps within a
-   schedule size estimate, splitting on topology and barrier changes.
+   step drops storage coupling. DarcyWarp dev 0b6f0c2 sizes MF6 schedules
+   from expanded plane and stream bytes within 128 MiB. Once the plan
+   reports a device memory budget, it also bounds batches by remaining
+   headroom and the storage buffer range. Topology and barrier changes
+   still split schedules. On the GTX 1050, all 302 output fields in the
+   mixed steady/transient fixture matched an 11-batch replay exactly.
    Session.trajectory retrieves the packed history and requested derivative
    planes in one response. Production device mode reads physical_accepted
    and failed_local_rows from the final physical reduction. Additional
