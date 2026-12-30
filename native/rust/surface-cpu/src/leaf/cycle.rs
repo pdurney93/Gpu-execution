@@ -118,6 +118,35 @@ impl Matrix {
     }
 }
 
+// Partition the fine grid only. Transfer sums and PCG inner products
+// stay in the original row order, independent of pool width.
+const STRIP: usize = 2048;
+
+type Range<'a> = (usize, &'a mut [f64]);
+type Multiply<'a> = (&'a Matrix, &'a [f64]);
+
+fn multiply(((j, out), (m, x)): (Range, Multiply)) {
+    for (k, value) in out.iter_mut().enumerate() {
+        *value = m.action(x, j * STRIP + k);
+    }
+}
+
+fn smooth(((j, out), (m, w, rhs)): (Range, (&Matrix, &[f64], &[f64]))) {
+    for (k, value) in out.iter_mut().enumerate() {
+        let i = j * STRIP + k;
+        let r = rhs[i] - m.action(w, i);
+        *value = w[i] + OMEGA * m.inverse[i] * r;
+    }
+}
+
+fn parallel_product(m: &Matrix, x: &[f64], out: &mut [f64]) {
+    let n = out.len().div_ceil(STRIP);
+    out.par_chunks_mut(STRIP)
+        .enumerate()
+        .zip(rayon::iter::repeat_n((m, x), n))
+        .for_each(multiply);
+}
+
 struct Transfer {
     parent: Vec<usize>,
     edge: Vec<usize>,
@@ -192,23 +221,39 @@ impl Level {
         }
     }
 
-    fn apply(&mut self) {
+    fn apply(&mut self, parallel: bool) {
         let m = &self.matrix;
         if let Some(t) = &mut self.transfer {
             for i in 0..self.x.len() {
                 self.x[i] = OMEGA * m.inverse[i] * self.rhs[i];
             }
             t.coarse.rhs.fill(0.);
-            for (i, &p) in t.parent.iter().enumerate() {
-                t.coarse.rhs[p] += self.rhs[i] - m.action(&self.x, i);
+            if parallel {
+                parallel_product(m, &self.x, &mut self.work);
+                for (i, &p) in t.parent.iter().enumerate() {
+                    t.coarse.rhs[p] += self.rhs[i] - self.work[i];
+                }
+            } else {
+                for (i, &p) in t.parent.iter().enumerate() {
+                    t.coarse.rhs[p] += self.rhs[i] - m.action(&self.x, i);
+                }
             }
-            t.coarse.apply();
+            t.coarse.apply(false);
             for (i, &p) in t.parent.iter().enumerate() {
                 self.work[i] = self.x[i] + t.coarse.x[p];
             }
-            for i in 0..self.x.len() {
-                let residual = self.rhs[i] - m.action(&self.work, i);
-                self.x[i] = self.work[i] + OMEGA * m.inverse[i] * residual;
+            if parallel {
+                let n = self.x.len().div_ceil(STRIP);
+                let ctx = (m, self.work.as_slice(), self.rhs.as_slice());
+                self.x.par_chunks_mut(STRIP)
+                    .enumerate()
+                    .zip(rayon::iter::repeat_n(ctx, n))
+                    .for_each(smooth);
+            } else {
+                for i in 0..self.x.len() {
+                    let residual = self.rhs[i] - m.action(&self.work, i);
+                    self.x[i] = self.work[i] + OMEGA * m.inverse[i] * residual;
+                }
             }
         } else {
             for i in 0..self.x.len() {
@@ -281,13 +326,14 @@ impl Cycle {
         if !retain {
             self.delta.fill(0.);
         }
+        let parallel = n >= 16384 && rayon::current_num_threads() > 1;
         let mut previous = 0.;
         let mut iterations = 0;
         if norm > tolerance {
             l.refresh();
         }
         while norm > tolerance && iterations < 200 {
-            l.apply();
+            l.apply(parallel);
             let mut rho = 0.;
             for i in 0..n {
                 rho += l.rhs[i] * l.x[i];
@@ -305,9 +351,16 @@ impl Cycle {
             }
             previous = rho;
             let mut den = 0.;
-            for i in 0..n {
-                self.ad[i] = l.matrix.action(&self.d, i);
-                den += self.d[i] * self.ad[i];
+            if parallel {
+                parallel_product(&l.matrix, &self.d, &mut self.ad);
+                for i in 0..n {
+                    den += self.d[i] * self.ad[i];
+                }
+            } else {
+                for i in 0..n {
+                    self.ad[i] = l.matrix.action(&self.d, i);
+                    den += self.d[i] * self.ad[i];
+                }
             }
             if !(den > 0. && den.is_finite()) {
                 return Err("invalid local pressure curvature".into());

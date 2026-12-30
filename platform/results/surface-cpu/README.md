@@ -271,3 +271,14 @@ The 12-step structured pressure fit reused states at its exact live
 checkpoint and clock. Mean reverse time went from 40.15 to 19.76 ms
 as replay work fell from 78 to 12 steps per evaluation. Final parameters
 and the complete objective history were identical.
+
+[Compact pressure support](packed-river.json) compares the full and
+compact signed pressure paths on EPYC 9V45. Both solved the same 26,516
+rows for 45 successive 20-second output windows. Cell work fell from
+152.28 to 15.26 million and face work from 305.87 to 27.59 million.
+All fields, gauges and signed volumes matched exactly. Both paths
+recorded 451 solves, 3,608 iterations and 495 accepted outer steps.
+The loop fell from 10.06 to 2.87 s, including 1.27 s for PCG. The
+separate eight-step pressure derivative case had identical samples
+and tangents, and gradients agreed within 1e-12 absolute and relative
+tolerance. The reverse dropped from 700 to 341 ms at four checkpoints.

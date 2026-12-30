@@ -307,7 +307,7 @@ def select_worker(control):
             os.environ["SURFACE_CPU_BIN"] = previous
 
 
-def projected_river(control):
+def projected_river(control, *, both_sparse=False):
     """Compare complete fields and fixed-clock actions using the same prepared mask."""
     from benchmarks import floodplain_six_weeks as flood
     from benchmarks.floodplain_crest import CASE, _forcing
@@ -327,7 +327,7 @@ def projected_river(control):
             with LeafSurface.from_floodwarp(model, threads=4) as plan:
                 clock = np.full(45, 20.)
                 started = perf_counter()
-                stats, fields, _ = plan.advance_gauges(clock, gauges, 10000, sparse=worker is None)
+                stats, fields, _ = plan.advance_gauges(clock, gauges, 10000, sparse=both_sparse or worker is None)
                 elapsed = perf_counter()-started
                 volumes = plan.face_volumes()
                 if worker:
@@ -338,7 +338,10 @@ def projected_river(control):
                     np.testing.assert_array_equal(stats["gauges"], samples["gauges"])
                     for k in ("steps", "rejected_cfl_trials", "pressure_solves", "pressure_iterations"):
                         assert stats[k] == samples[k]
-                    assert stats["cells"] < .25*samples["cells"]
+                    if both_sparse:
+                        assert stats["cells"] == samples["cells"]
+                    else:
+                        assert stats["cells"] < .25*samples["cells"]
                 assert stats["pressure_solves"] > 0 and stats["pressure_max_residual_ratio"]**2 <= 1.01
                 report = {key: value for key, value in stats.items() if not isinstance(value, np.ndarray)}
                 print("packed river", json.dumps(dict(label=label, wall_s=elapsed, **report)), flush=True)
@@ -654,6 +657,7 @@ if __name__ == "__main__":
         projected_river(args.projected)
     elif args.matrix is not None:
         pressure_start(args.matrix)
+        projected_river(args.matrix, both_sparse=True)
     elif args.warm:
         pressure_start()
     elif args.contraction is not None:

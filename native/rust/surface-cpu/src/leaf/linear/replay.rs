@@ -18,8 +18,7 @@ impl Trajectory {
         // Checkpoints contain conserved fields, never a stale support.
         // Within an interval, only a previously packed cell could have
         // gained water. Rebinding any field requires a complete scan.
-        e.active
-            .rebuild(mesh, &e.state, true, !e.valid_ids);
+        e.active.rebuild(mesh, &e.state, true, !e.valid_ids);
         e.valid_ids = true;
         let a = &e.active;
         let (n, m) = (a.ids.len(), a.faces.len());
@@ -102,7 +101,15 @@ impl Trajectory {
             }
             if e.pressure.is_some() {
                 projected::correct::<true>(e, l, dt, v);
-                projected::solve::<true>(e.pressure.as_mut().unwrap(), mesh, a, &e.faces, l, dt, v)?;
+                projected::solve::<true>(
+                    e.pressure.as_mut().unwrap(),
+                    mesh,
+                    a,
+                    &e.faces,
+                    l,
+                    dt,
+                    v,
+                )?;
             }
             projected::predict::<true>(e, l, dt, v);
             for &i in &a.ids {

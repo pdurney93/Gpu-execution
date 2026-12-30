@@ -156,7 +156,7 @@ derivative. Such ledgers use the same fixed supply and demand branches
 as the full stencil.
 
 For a pressure trajectory the worker records the accepted clock with a
-fixed pressure mask and uses the full face order. It reassembles coefficients
+fixed pressure mask. It reassembles coefficients
 during replay. The provisional mass rate, momentum diffusion, jump, depth
 and conductance all contribute to the derivative. The tangent load includes
 the divergence of explicit boundary fluxes and the change to the matrix
@@ -190,3 +190,13 @@ Changing forcing, uploading state or rolling back a gauge window forces a
 full support check. Otherwise the worker checks for changes in the
 previous active set, including the receiving fringe. Identical membership
 allows reuse of the sorted indices across output windows.
+
+For a fixed single-rate pressure plan, `sparse=True` on either `advance`
+or `advance_gauges` packs work around the pressure rows, wet cells and
+active boundary and rainfall inputs. This covers every load and matrix
+coefficient even if an entire pressure component is dry. An initial
+scan follows each change to the mask, forcing or input state. The
+receiver ring must be rebuilt before a newly wet cell can send water.
+Use the dense default when the pressure mask fills the domain. Pressure
+trajectories use this same compact support automatically. Derivatives
+keep the original full output and control addresses.
