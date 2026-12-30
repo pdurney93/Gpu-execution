@@ -498,3 +498,24 @@ budget checks. Vulkan spent 82.3 ms inside the worker solve and sent
 Of the Vulkan setup, 98.7 ms was worker preparation including 23.4 ms
 for pipelines. GPU peaks are device-wide 100 ms samples. Host peak
 covers Python only. Reuse the prepared plan for repeated evaluations.
+
+### Regional Warp CUDA qualification, incomplete
+
+GTX 1050, prepared 1503 and 1504 DEM starts, DarcyWarp dev device
+acceptance, final relative target 1e-10 and automatic mixed-fast
+FGMRES K-cycle with restart 16. Both trials stopped for temperature.
+The measurements below describe the last accepted Newton updates.
+Seconds are elapsed since application entry including setup. Memory
+and temperature are device-wide peaks sampled every 200 ms.
+
+| Model | Elapsed s | Newton / Krylov | Relative imbalance | MiB | °C |
+|---|---:|---:|---:|---:|---:|
+| 1503 | 371.59 | 37 / 4108 | 0.00111156 | 3510 | 96 |
+| 1504 | 40.96 | 17 / 386 | 0.156974 | 3391 | 90 |
+
+1503 accepted a SciPy SuperLU correction at update 36 because cuDSS was
+unavailable. The 1504 trial used a 90 °C stop and had no sparse recovery.
+Neither reached an accepted physical solution. No matched speed ratio,
+final head comparison or warm timing follows from these attempts. Use
+a cooled device and check CUDA sparse recovery availability before a
+full regional comparison. Preserve the separate Vulkan receipts above.
