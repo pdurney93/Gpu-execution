@@ -258,7 +258,12 @@ impl Subcycle {
                 *remaining = (*remaining - demand).max(0.);
             }
             pass(&(&flux, &*w.donor), &mut w.accepted[..nf], accept);
-            let next = limited_pass(&(&flux, &*w.accepted, pressure.as_deref()), &mut w.pending[..n], 0, advance);
+            let next = limited_pass(
+                &(&flux, &*w.accepted, pressure.as_deref()),
+                &mut w.pending[..n],
+                0,
+                advance,
+            );
             for (j, total) in self.integral.iter_mut().enumerate() {
                 let face = w.accepted[j];
                 for a in 0..3 {

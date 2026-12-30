@@ -174,6 +174,48 @@ def compare(directory, control):
         assert max(candidate["max_error"].values()) == 0.
 
 
+def regimes(directory):
+    """Separate layout cost from physical gravity selection on the matched clock."""
+    from examples.orton_bradley.run_model import build_model
+
+    for seconds in (30, 180):
+        reference = None
+        variants = (("dense", False), ("compact", False), ("auto", False), ("auto", True))
+        if seconds == 180:
+            variants = (("dense", False), ("auto", True))
+        for mode, gravity in variants:
+            started = perf_counter()
+            model = build_model(directory=directory, method="hancock", device="rust:cpu", maximum_dt=1.,
+                                rainfall_start_s=86250., timestep_predictor="damped", implicit_gravity=gravity)
+            assert model.terrain.active.sum() == 559985
+            with model.solver as solver:
+                solver.configure_execution(mode=mode)
+                constructed = perf_counter()
+                setup = solver.prepare()
+                prepared = perf_counter()
+                reports = []
+                for _ in range(3):
+                    run = solver.run_device_loop(duration=seconds/3.)
+                    reports.append(dict(steps=run["steps"], rejected=run["rejected_cfl_trials"],
+                                        seconds=run["loop_seconds"], pressure_steps=run.get("pressure_steps", 0),
+                                        **solver.execution_diagnostics()))
+                loop = sum(row["seconds"] for row in reports)
+                steps = sum(row["steps"] for row in reports)
+                rejected = sum(row["rejected"] for row in reports)
+                projected = sum(row["pressure_steps"] for row in reports)
+                flux = solver.get_cumulative_face_volumes()
+                outputs = (solver.get_conservative_state(), solver.get_max_water_depth(), flux["qx"], flux["qy"])
+                if reference is None:
+                    reference = outputs
+                differences = [float(np.max(abs(v-w))) for v,w in zip(outputs, reference, strict=True)]
+                print("regime", json.dumps(dict(seconds=seconds, mode=mode, gravity=gravity,
+                      build_s=constructed-started, prepare_s=prepared-constructed, settings=setup,
+                      steps=steps, rejected=rejected, projected=projected, loop_s=loop,
+                      peak_m=float(outputs[1].max()), error=differences, intervals=reports)), flush=True)
+                assert (steps, rejected) == (110 if seconds == 30 else 745, 1)
+                assert projected == 0 and max(differences) == 0.
+
+
 def orton(directory):
     from examples.orton_bradley.run_model import build_model
     model = build_model(directory=directory, method="hancock", device="rust:cpu", maximum_dt=1.,
@@ -192,10 +234,13 @@ if __name__ == "__main__":
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
+    parser.add_argument("--regimes", action="store_true", help="time the layout and gravity policies")
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.refined is not None:
+    if args.regimes:
+        regimes(args.orton)
+    elif args.refined is not None:
         refined(args.refined)
     elif args.pressure is not None:
         pressure(args.pressure)

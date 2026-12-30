@@ -88,3 +88,13 @@ pullbacks and shared checkpoint controls reduced average reverse time
 from 3.089 s to 1.850 s on EPYC 7763. Binding fell from 233 to 148 ms.
 The four objective evaluations were identical. This short test checks
 speed and reproducibility. It does not establish parameter recovery.
+
+[Refined channel](refined.json) uses the 304,552-cell mesh after a
+900 s spin-up. Another 900 s of baseflow, 120 s at the peak and 60 s of
+recession took 10.41 s on the automatic schedule, down from 11.46 s.
+Explicit subcycling changed from 18.42 s to 17.86 s. Single-rate explicit
+was essentially unchanged at 33.46 s. All measured intervals reproduced
+the full conservative fields, totals, face volumes and work counts
+exactly. Face limits and next-step cell limits were reduced as their
+output strips were written. The automatic schedule still uses the
+original hydraulic thresholds.

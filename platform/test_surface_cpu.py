@@ -106,6 +106,39 @@ class CpuTests(unittest.TestCase):
                 np.testing.assert_array_equal(plan.get_conservative_state(), expected[0])
                 np.testing.assert_array_equal(plan.gauges([("depth", [0, 1])]), expected[0][0, :2, 0])
 
+    def test_projected_channel_and_reactivation(self):
+        # Use a wall at a strip boundary and a hole inside the channel.
+        # Rebind to a detached reach after projection, then restore.
+        y, x = np.indices((137, 263))
+        use = (x != 63) | (y > 12)
+        low = ((y >= 6) & (y < 21)) | ((y >= 104) & (y < 125))
+        depth = np.where(low & use, 1.2 + .00005*np.sin(.04*x), 0.)
+        reference = []
+        for mode, layout, threads in (("dense", "dense", 1), ("compact", "packed", 4), ("auto", "auto", 4)):
+            with CpuSurface(dx=1., dy=1., bed_elevation=np.where(low, 0., 3.), active_mask=use,
+                            threads=threads, execution_mode=mode, pressure_layout=layout,
+                            local_switching=True, implicit_gravity=True, maximum_dt=2.) as plan:
+                start = plan.checkpoint()
+                for trial, wet in enumerate((y < 60, y >= 60, y < 60)):
+                    plan.restore(start)
+                    water = np.where(wet, depth, 0.)
+                    plan.set_initial_state(depth=water, hu=2.*water if trial == 2 else 0.)
+                    report = plan.run(.11 if trial == 2 else 1.)
+                    if trial == 2:
+                        self.assertEqual(report["pressure_steps"], 0)
+                    else:
+                        self.assertGreater(report["pressure_steps"], 0)
+                        self.assertLessEqual(report["pressure_residual_fraction"]**2, 1.01)
+                    self.assertLess(abs(report["balance_error_m3"]), 1.e-8)
+                    v = plan.get_cumulative_face_volumes()
+                    actual = (plan.get_conservative_state(), v["qx"], v["qy"])
+                    if mode == "dense":
+                        reference.append(actual)
+                    else:
+                        self.assertGreater(plan.metrics()["compact_trials"], 0)
+                        for check, expected in zip(actual, reference[trial], strict=True):
+                            np.testing.assert_allclose(check, expected, atol=1.e-9, rtol=1.e-9)
+
     def test_fixed_clock_actions(self):
         y, x = np.indices((9, 23))
         rng = np.random.default_rng(357)

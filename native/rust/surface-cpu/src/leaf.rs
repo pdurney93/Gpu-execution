@@ -234,32 +234,47 @@ trait Limit {
 }
 
 impl Limit for Interface {
-    fn limit(&self) -> f64 { self.limit }
+    fn limit(&self) -> f64 {
+        self.limit
+    }
 }
 
 impl Limit for Update {
-    fn limit(&self) -> f64 { self.cap }
+    fn limit(&self) -> f64 {
+        self.cap
+    }
 }
 
-fn no_limit() -> f64 { 1e300 }
+fn no_limit() -> f64 {
+    1e300
+}
 
-fn limit_chunk<C,T:Limit>((j,(slice,(ctx,skip,op))):(usize,(&mut [T],(&C,usize,Operation<C,T>)))) -> f64 {
+fn limit_chunk<C, T: Limit>(
+    (j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, Operation<C, T>))),
+) -> f64 {
     let mut cap = no_limit();
-    for (k,v) in slice.iter_mut().enumerate() {
-        *v = op(ctx, skip+j*GRAIN+k);
+    for (k, v) in slice.iter_mut().enumerate() {
+        *v = op(ctx, skip + j * GRAIN + k);
         cap = cap.min(v.limit());
     }
     cap
 }
 
-fn limited_pass<C:Sync,T:Send+Limit>(ctx:&C, out:&mut [T], skip:usize, op:Operation<C,T>) -> f64 {
+fn limited_pass<C: Sync, T: Send + Limit>(
+    ctx: &C,
+    out: &mut [T],
+    skip: usize,
+    op: Operation<C, T>,
+) -> f64 {
     let n = out.len();
     if n >= 4096 && rayon::current_num_threads() > 1 {
         out.par_chunks_mut(GRAIN)
-            .zip(rayon::iter::repeat_n((ctx,skip,op), n.div_ceil(GRAIN)))
-            .enumerate().map(limit_chunk::<C,T>).reduce(no_limit, f64::min)
+            .zip(rayon::iter::repeat_n((ctx, skip, op), n.div_ceil(GRAIN)))
+            .enumerate()
+            .map(limit_chunk::<C, T>)
+            .reduce(no_limit, f64::min)
     } else {
-        limit_chunk((0,(out,(ctx,skip,op))))
+        limit_chunk((0, (out, (ctx, skip, op))))
     }
 }
 
@@ -368,8 +383,8 @@ fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p:
         q: out.q,
         exchange: [rain, loss, incoming, outgoing],
         cap: match pressure {
-            Some(p) => p.cap(mesh,i,out.q),
-            None => mesh.cell_cap(i,out.q),
+            Some(p) => p.cap(mesh, i, out.q),
+            None => mesh.cell_cap(i, out.q),
         },
     }
 }
@@ -580,7 +595,9 @@ impl Engine {
                 } else {
                     limited_pass(
                         &(mesh, &*a, self.mid.as_slice()),
-                        &mut self.faces[..m], 0, interface,
+                        &mut self.faces[..m],
+                        0,
+                        interface,
                     )
                 }
             };
@@ -625,10 +642,16 @@ impl Engine {
                 );
                 // Until the active set or method changes, this is exactly
                 // the proposal of the next step, evaluated on accepted q.
-                let projection = if project {self.pressure.as_ref()} else { None };
+                let projection = if project {
+                    self.pressure.as_ref()
+                } else {
+                    None
+                };
                 cap = mesh.maximum.min(limited_pass(
                     &(&fluxes, self.accepted.as_slice(), projection),
-                    &mut self.pending[..n], 0, advance,
+                    &mut self.pending[..n],
+                    0,
+                    advance,
                 ));
                 if cap <= 0. {
                     return Err("negative or non-finite local Hancock trial".into());

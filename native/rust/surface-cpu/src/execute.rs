@@ -19,7 +19,7 @@ pub(crate) struct Block {
     needed: bool,
     retire: u8,
     pub run: bool,
-    speed: [f64; 2],
+    pub speed: [f64; 2],
     cells: usize,
     faces: usize,
     invalid: bool,
@@ -39,7 +39,7 @@ fn visit<C, T>((i, ((out, block), (ctx, op))): Work<C, T>) {
     }
 }
 
-fn pass<C: Sync, T: Send>(
+pub(crate) fn pass<C: Sync, T: Send>(
     ctx: &C,
     out: &mut [T],
     blocks: &mut [Block],
@@ -84,6 +84,7 @@ pub struct Engine {
     pub(crate) donor: Vec<f64>,
     pub(crate) pending: Vec<Water>,
     dense: bool,
+    dense_span:usize,
     parallel: bool,
     pub failed: bool,
 }
@@ -104,6 +105,7 @@ impl Engine {
             donor: vec![1.; n],
             pending: vec![Water::default(); n],
             dense: false,
+            dense_span:0,
             parallel: false,
             failed: false,
         };
@@ -196,7 +198,9 @@ impl Engine {
         // and all four of its neighbours must be inside the live mask.
         let geo = &self.grid.geo;
         let stride = self.grid.stride;
+        self.dense_span=0;
         for (index, block) in self.blocks.iter_mut().enumerate() {
+            self.dense_span+=block.end-block.begin;
             block.interior = block.begin < block.end;
             for offset in block.begin..block.end {
                 let k = index * BLOCK + offset;
@@ -218,39 +222,47 @@ impl Engine {
         let raining = trial.rain != [0.; 2];
         let stride = self.grid.stride / BLOCK;
         let n = self.blocks.len();
-        for b in &mut self.blocks {
-            b.needed = false;
-        }
-        for i in 0..n {
-            let b = &self.blocks[i];
-            if !(b.wet || b.always || (raining && b.rain)) {
-                continue;
-            }
-            self.blocks[i].needed = true;
-            for off in [1, stride] {
-                if i >= off {
-                    self.blocks[i - off].needed = true;
-                }
-                if i + off < n {
-                    self.blocks[i + off].needed = true;
-                }
-            }
-        }
         let mut active = 0;
-        for b in &self.blocks {
-            active += usize::from(b.needed || b.retire > 0);
+        let eligible = self.dense_span;
+        if self.grid.mode != Mode::Dense {
+            for b in &mut self.blocks {
+                b.needed = false;
+            }
+            for i in 0..n {
+                let b = &self.blocks[i];
+                if !(b.wet || b.always || (raining && b.rain)) {
+                    continue;
+                }
+                self.blocks[i].needed = true;
+                for off in [1, stride] {
+                    if i >= off {
+                        self.blocks[i - off].needed = true;
+                    }
+                    if i + off < n {
+                        self.blocks[i + off].needed = true;
+                    }
+                }
+            }
+            // Empty spans are skipped by both schedules. Compare actual
+            // work on the geometry, excluding padding and inactive holes.
+            for b in &self.blocks {
+                let span = b.end - b.begin;
+                if b.needed || b.retire > 0 {
+                    active += span;
+                }
+            }
         }
         self.dense = match self.grid.mode {
             Mode::Dense => true,
             Mode::Compact => false,
-            Mode::Auto => active * 100 >= n * if self.dense { 60 } else { 80 },
+            Mode::Auto => active * 100 >= eligible * if self.dense { 60 } else { 80 },
         };
         if self.dense {
             self.metrics.dense += 1;
         } else {
             self.metrics.compact += 1;
         }
-        self.parallel = (if self.dense { n } else { active }) * BLOCK >= 2048
+        self.parallel = (if self.dense { eligible } else { active }) >= 2048
             && rayon::current_num_threads() > 1;
         for b in &mut self.blocks {
             b.run = b.end > 0 && (self.dense || b.needed || b.retire > 0);
@@ -273,7 +285,7 @@ impl Engine {
             &mut self.first,
             blocks,
             parallel,
-            sources,
+            if self.gravity.is_some() {sources::<true>} else {sources::<false>},
         );
         self.metrics.phases[0] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
@@ -332,6 +344,8 @@ impl Engine {
                 &mut self.faces,
                 trial,
                 cap,
+                blocks,
+                parallel,
             )
         } else if signal > 0. {
             grid.cfl / signal
@@ -432,7 +446,7 @@ fn record_hazard(
     }
 }
 
-fn sources(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First], b: &mut Block) {
+fn sources<const PROJECT:bool>(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First], b: &mut Block) {
     let mut capacity = Capacity::default();
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
@@ -447,6 +461,15 @@ fn sources(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First],
             inverse: if q[0] > g.dry { 1. / q[0] } else { 0. },
             taken,
         };
+        if PROJECT {
+            let velocity = (v.q[1].abs() + v.q[2].abs()) * v.inverse;
+            b.speed[0] = b.speed[0].max(q[0]);
+            b.speed[1] = if velocity * velocity > 0.25 * g.gravity * q[0] {
+                f64::INFINITY
+            } else {
+                b.speed[1].max(velocity)
+            };
+        }
         b.cells += 1;
     }
 }
@@ -466,6 +489,8 @@ fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _: &mut Blo
 type Predictor<'a> = (&'a Grid, &'a [First], Trial, &'a [u8]);
 
 fn predict(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
+    // The projection screen has consumed the source-pass maxima.
+    b.speed = [0.;2];
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") {
         // SAFETY: feature detection covers OS support for the YMM state.

@@ -46,10 +46,11 @@ impl Band {
     }
 
     pub fn clear(&mut self) {
+        for entry in &self.cells {
+            self.mask[entry.k] = 0;
+        }
         self.cells.clear();
         self.states.clear();
-        self.mask.fill(0);
-        self.exposed.fill(0.);
     }
 
     pub fn contains(&self, k: usize) -> bool {
@@ -66,17 +67,19 @@ impl Band {
         self.cells.len()
     }
 
-    pub fn select(&mut self, g: &Grid, f: &[First], hmax: f64) -> bool {
+    pub fn select(&mut self, g: &Grid, f: &[First], hmax: f64, sites:&[usize]) -> bool {
         if self.capacity == 0 {
             return false;
         }
         // A five-cell Chebyshev halo. Bound the work by the permitted
         // band size and stop as soon as an unsafe member is encountered.
-        for y in 0..g.ny {
-            for x in 0..g.nx {
-                if self.exposed[g.at(x, y)] * 16. <= hmax {
+        // Only these sites have exposure values for this trial.
+        for &site in sites {
+                if self.exposed[site] * 16. <= hmax {
                     continue;
                 }
+                let x = site % g.stride - 1;
+                let y = site / g.stride - 1;
                 for row in y.saturating_sub(5)..=(y + 5).min(g.ny - 1) {
                     for col in x.saturating_sub(5)..=(x + 5).min(g.nx - 1) {
                         let k = g.at(col, row);
@@ -106,7 +109,6 @@ impl Band {
                         });
                     }
                 }
-            }
         }
         !self.cells.is_empty()
     }
