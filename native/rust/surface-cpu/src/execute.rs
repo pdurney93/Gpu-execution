@@ -254,17 +254,26 @@ impl Engine {
             }
             for i in 0..n {
                 let b = &self.blocks[i];
-                if !(b.wet || b.always || (raining && b.rain)) {
+                let forced = b.always || (raining && b.rain);
+                if !b.wet && !forced {
                     continue;
                 }
                 self.blocks[i].needed = true;
-                for off in [1, stride] {
-                    if i >= off {
-                        self.blocks[i - off].needed = true;
-                    }
-                    if i + off < n {
-                        self.blocks[i + off].needed = true;
-                    }
+                if i >= stride {
+                    self.blocks[i - stride].needed = true;
+                }
+                if i + stride < n {
+                    self.blocks[i + stride].needed = true;
+                }
+                // Water moves through one face per accepted surface
+                // update. Only a wet end cell can feed a different
+                // horizontal segment. A forced segment always gets
+                // both neighbours, since its source precedes the flux.
+                if i > 0 && (forced || self.state.water[i * BLOCK].q[0] > 0.) {
+                    self.blocks[i - 1].needed = true;
+                }
+                if i + 1 < n && (forced || self.state.water[(i + 1) * BLOCK - 1].q[0] > 0.) {
+                    self.blocks[i + 1].needed = true;
                 }
             }
             // Empty spans are skipped by both schedules. Compare actual

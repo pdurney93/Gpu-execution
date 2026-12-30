@@ -286,8 +286,11 @@ pub(super) fn request(
     // A forward checkpoint is valid only at identical replacement bits,
     // plane set, immutable clock and checkpoint budget.
     let (modified, same) = ranges(r, l, &mut t.trial, false)?;
-    let reuse = command == "leaf-vjp" && budget > 0 && budget == t.cached_budget
-        && same && modified == t.modified;
+    let reuse = command == "leaf-vjp"
+        && budget > 0
+        && budget == t.cached_budget
+        && same
+        && modified == t.modified;
     t.cached_budget = 0;
     let removed = t.modified & !modified;
     for plane in 0..8 {

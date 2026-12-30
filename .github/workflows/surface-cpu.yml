@@ -65,9 +65,9 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py"
       - uses: actions/checkout@v6
-        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]') || contains(github.event.head_commit.message, '[projected-cpu]')
+        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[lateral-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]') || contains(github.event.head_commit.message, '[projected-cpu]')
         with:
-          ref: 01dfb8ec5fff5845d589921ba05a57950f4f8243
+          ref: 96bf8f9dd69c668c9f805cce774c03c5fa81413d
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
@@ -84,9 +84,9 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" --history "$RUNNER_TEMP/base/release/surface-cpu"
       - name: Compare signed derivatives or compact 900 s baseflow
-        if: contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]')
+        if: contains(github.event.head_commit.message, '[lateral-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]')
         env:
-          MODE: ${{ contains(github.event.head_commit.message, '[signed-cpu]') && '--signed' || '--channel' }}
+          MODE: ${{ contains(github.event.head_commit.message, '[lateral-cpu]') && '--lateral' || contains(github.event.head_commit.message, '[signed-cpu]') && '--signed' || '--channel' }}
         run: |
           python -m pip install 'shapely>=2.0'
           CARGO_TARGET_DIR="$RUNNER_TEMP/base" cargo build --locked --release \
@@ -179,11 +179,8 @@ jobs:
           path: cpu-dist/*.whl
           if-no-files-found: error
           retention-days: 14
-      - name: Inspect stable Rust formatting
-        if: always()
-        run: |
-          cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml
-          git diff -- native/rust/surface-cpu/src
+      - name: Check stable Rust formatting
+        run: cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml --check
 
   desktop:
     concurrency:

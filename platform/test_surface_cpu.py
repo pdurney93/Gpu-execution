@@ -185,6 +185,34 @@ class CpuTests(unittest.TestCase):
                 np.testing.assert_array_equal(plan.get_conservative_state(), expected[0])
                 np.testing.assert_array_equal(plan.gauges([("depth", [0, 1])]), expected[0][0, :2, 0])
 
+    def test_two_fronts_cross_block_edges(self):
+        # Physical columns 62 and 63 straddle the padded worker boundary.
+        # Both initially dry end cells receive water from their own side.
+        bed = np.zeros((16, 704))
+        depth = np.zeros_like(bed)
+        depth[4:9, 59:62] = .48
+        depth[5:11, 64:68] = .26
+        depth[7, 316] = .2
+        multiplier = np.zeros_like(bed)
+        multiplier[7, 510] = 1.
+        config = dict(bed_elevation=bed, depth=depth, dx=1., dy=1., manning_n=.025,
+                      rainfall=([0., .6, .8, 1., 1.8], [0., 0., .04, 0., 0.]),
+                      rainfall_multiplier=multiplier, maximum_dt=.05)
+        with CpuSurface(**config, threads=1, execution_mode="dense") as full, \
+                CpuSurface(**config, threads=4, execution_mode="compact") as small:
+            for duration in (.35, .25, .4, .8):
+                baseline = full.run(duration)
+                result = small.run(duration)
+                self.assertEqual(baseline["steps"], result["steps"])
+                self.assertLess(abs(result["balance_error_m3"]), 1.e-10)
+                for a, b in zip(full.get_state_and_peak(), small.get_state_and_peak(), strict=True):
+                    np.testing.assert_array_equal(a, b)
+                for key, q in full.get_cumulative_face_volumes().items():
+                    np.testing.assert_array_equal(q, small.get_cumulative_face_volumes()[key])
+            h = small.get_water_depth()
+            self.assertTrue(np.all(h[7, 62:64] > 0.))
+            self.assertGreater(h[7, 511], 0.)
+
     def test_projected_channel_and_reactivation(self):
         # Use a wall at a strip boundary and a hole inside the channel.
         # Rebind to a detached reach after projection, then restore.

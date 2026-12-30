@@ -305,3 +305,11 @@ threads the explicit eight-step reverse fell from 208 to 186 ms and
 the projected reverse from 436 to 402 ms. The mixed wet-front sample,
 tangent and gradient comparison differed by up to 1.78e-15. The explicit
 dot-product difference was 4.44e-16.
+
+[Forward checkpoint reuse on a signed pressure record](signed-roots.json)
+reduced reverse evaluations from 18 to 12 with three scratch slots and
+to eight with seven. The latter needed 16 pressure solves, down from
+26, and took 370 ms versus 452 ms for the ordinary three-slot reverse.
+All gradients were identical. The seven-slot action workspace reached
+152.54 MB on the 304,552-cell river. This includes allocated scratch
+retained from previous actions and excludes the forward worker.

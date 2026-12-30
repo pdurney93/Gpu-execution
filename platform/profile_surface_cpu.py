@@ -49,6 +49,26 @@ def channels():
             del control
 
 
+def lateral_support(control):
+    """A winding reach, scattered basins and a wet front on the same 524,288 cells."""
+    y, x = np.indices((512, 1024))
+    middle = 480 + 152*np.sin(2.*np.pi*y/512.)
+    winding = abs(x-middle) < 11.
+    ponds = ((x % 256)-94)**2 + ((y % 128)-51)**2 < 16**2
+    front = ((x-449)**2+(y-207)**2 < 58**2) | ((x-189)**2+(y-360)**2 < 41**2)
+    for name, wet in (("bends", winding), ("ponds", ponds), ("spreading", front)):
+        options = dict(dx=2., dy=2., maximum_dt=.1,
+                       bed_elevation=np.zeros_like(x, dtype=float) if name == "spreading" else np.where(wet, 0., 3.),
+                       depth=np.where(wet, 1.2+.015*np.cos(np.pi*(y+.5)/512.), 0.),
+                       manning_n=.03, threads=4, fp32_power=True)
+        print("occupancy", name, float(wet.mean()), flush=True)
+        expected = report(CpuSurface(**options, execution_mode="dense"), 3., name+"-dense")
+        for label, binary in (("control", control), ("candidate", None)):
+            with select_worker(binary):
+                report(CpuSurface(**options, execution_mode="compact"), 3., name+"-"+label, expected)
+        report(CpuSurface(**options, execution_mode="auto"), 3., name+"-auto", expected)
+
+
 def gravity_run(state, threads, method, name):
     with CpuSurface.from_floodwarp(state, execution_mode="dense", threads=threads,
                                    pressure_solver=method) as plan:
@@ -663,6 +683,7 @@ def orton(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lateral", type=Path, help="compare sparse row-edge coverage")
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--projected", type=Path, help="compare signed pressure work and actions")
     parser.add_argument("--matrix", type=Path, help="compare packed CPU pressure builds")
@@ -678,7 +699,9 @@ if __name__ == "__main__":
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.projected is not None:
+    if args.lateral is not None:
+        lateral_support(args.lateral)
+    elif args.projected is not None:
         projected_river(args.projected)
     elif args.matrix is not None:
         pressure_start(args.matrix)

@@ -202,3 +202,10 @@ receiver ring must be rebuilt before a newly wet cell can send water.
 Use the dense default when the pressure mask fills the domain. Pressure
 trajectories use this same compact support automatically. Derivatives
 keep the original full output and control addresses.
+
+For repeated optimisation trials, supply the same nonzero `checkpoints`
+argument to the forward and immediately following reverse `fixed_action`.
+The forward pass saves the rightmost binomial splits as it advances.
+The reverse consumes these states once. A different clock, changed
+control bits, omitted plane, failed trial or different slot budget
+prevents reuse. Each call still sets absolute replacement controls.
