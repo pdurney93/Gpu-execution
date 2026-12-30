@@ -108,14 +108,19 @@ dvec4 limited(dvec4 a,dvec4 b,bool mc) {
     if(abs(grad.y)>cap) grad.xy*=cap/abs(grad.y);
     return grad;
 }
-dvec3 reconstruct(int k,dvec3 q,out dvec4 x,out dvec4 y) {
-    x=dvec4(0.);y=dvec4(0.);
+void skewCorrection(int k,inout dvec4 delta[4]) {
+    dvec4 skew=fieldAt(SKEW,k);
+    double kx=0.5LF*(skew.x+skew.y),ky=0.5LF*(skew.z+skew.w);
+    dvec4 dx=0.5LF*(delta[0]+delta[1]),dy=0.5LF*(delta[2]+delta[3]);
+    dvec4 gx=(dx-kx*dy)/(1.0LF-kx*ky),gy=(dy-ky*dx)/(1.0LF-kx*ky);
+    delta[0]-=skew.x*gy;delta[1]-=skew.y*gy;
+    delta[2]-=skew.z*gx;delta[3]-=skew.w*gx;
+}
+int reconstructionInputs(int k,dvec3 q,out dvec4 delta[4],out bool mc) {
     int complete=indices[k];
-    if(q.x<=DRY || complete==0) return q;
     dvec2 u=q.yz/q.x;
-    dvec4 delta[4];
     for(int j=0;j<4;j++) delta[j]=dvec4(0.);
-    bool mc=RULE!=0;
+    mc=RULE!=0;
     for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
         int linkId=edgeAt(e),f=abs(linkId)-1;
         if(f>=INTERIOR) continue;
@@ -127,15 +132,18 @@ dvec3 reconstruct(int k,dvec3 q,out dvec4 x,out dvec4 y) {
         int side=2*axis+int(linkId>0);
         delta[side]+=d[METRIC+e]*dvec4(other.x-q.x,d[BED+j]-d[BED+k],other.yz/other.x-u);
     }
+    if(complete==3) skewCorrection(k,delta);
+    return complete;
+}
+dvec3 reconstruct(int k,dvec3 q,out dvec4 x,out dvec4 y) {
+    x=dvec4(0.);y=dvec4(0.);
+    int complete=indices[k];
+    if(q.x<=DRY || complete==0) return q;
+    dvec2 u=q.yz/q.x;
+    dvec4 delta[4];
+    bool mc;
+    complete=reconstructionInputs(k,q,delta,mc);
     if(complete==0) return q;
-    if(complete==3) {
-        dvec4 skew=fieldAt(SKEW,k);
-        double kx=0.5LF*(skew.x+skew.y),ky=0.5LF*(skew.z+skew.w);
-        dvec4 dx=0.5LF*(delta[0]+delta[1]),dy=0.5LF*(delta[2]+delta[3]);
-        dvec4 gx=(dx-kx*dy)/(1.0LF-kx*ky),gy=(dy-ky*dx)/(1.0LF-kx*ky);
-        delta[0]-=skew.x*gy;delta[1]-=skew.y*gy;
-        delta[2]-=skew.z*gx;delta[3]-=skew.w*gx;
-    }
     if((complete&1)!=0) x=limited(delta[0],delta[1],mc);
     if((complete&2)!=0) y=limited(delta[2],delta[3],mc);
     dvec2 jump=dvec2(x.x-x.y,y.x-y.y),t=0.5LF*DT/cellWidth(k);
@@ -172,6 +180,11 @@ dvec3 inflow(double rate,double side,dvec3 inside,out double speed) {
     speed=max(wave+abs(inside.y),c+u);
     return dvec3(side*rate,rate*u+0.5LF*G*h*h,0.);
 }
+double ratingSpeed(double c,double factor) {
+    double h0=c*c/G,root=positiveRoot(h0);
+    double exponent=0.666666686534881591796875LF-2.0LF/3.0LF;
+    return factor*root*root*attenuation(-exponent*logRatio(h0));
+}
 dvec3 normalDepth(double factor,double side,dvec3 inside,out double speed) {
     double h=inside.x;
     if(h<=0.0LF) {speed=0.0LF;return dvec3(0.);}
@@ -185,9 +198,7 @@ dvec3 normalDepth(double factor,double side,dvec3 inside,out double speed) {
             for(int i=0;i<5;i++) {
                 // local_fv1 widens the two literal quotients from float32.
                 // The tiny exponent correction stays in the series range.
-                double h0=c*c/G,root=positiveRoot(h0);
-                double exponent=0.666666686534881591796875LF-2.0LF/3.0LF;
-                double v0=factor*root*root*attenuation(-exponent*logRatio(h0));
+                double v0=ratingSpeed(c,factor);
                 c=max(critical,c-(v0+2.0LF*c-characteristic)/(2.0LF+1.33333337306976318359375LF*v0/c));
             }
             h=c*c/G;u=max(0.0LF,characteristic-2.0LF*c);
@@ -339,8 +350,62 @@ double faceCap(int f) {
     }
     return cap;
 }
+#if defined(LF_AD_CLOCK) || defined(LF_AD_CHECK) || defined(LF_AD_RAW) || defined(LF_AD_CLEAR) || defined(LF_AD_SEED) || defined(LF_AD_START) || defined(LF_AD_PREDICT) || defined(LF_AD_FACE) || defined(LF_AD_LIMIT) || defined(LF_AD_ACCEPT) || defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE) || defined(LF_AD_PULL_LIMIT) || defined(LF_AD_PULL_FACE) || defined(LF_AD_PULL_PREDICT) || defined(LF_AD_PULL_FIRST)
+#include "leaf_actions.glsl"
+#include "leaf_face_actions.glsl"
+#endif
+
 void main() {
-#ifdef LF_INIT
+#if defined(LF_AD_CLOCK)
+    double cap=min(d[4],bound(LIMITS,blocks));
+    if(id==0) {
+        DT=d[p.row+int(d[12])+int(s[50])];
+        s[50]+=1.0LF;
+        if(DT>cap && s[0]==0.0LF) s[0]=6.0LF;
+        s[9]=s[0]==0.0LF?1.0LF:0.0LF;
+        s[10]=0.0LF;
+    }
+#elif defined(LF_AD_CHECK)
+    double cap=bound(BOUNDS,FACE_BLOCKS);
+    if(id==0 && s[0]==0.0LF) {
+        if(DT>cap) s[0]=7.0LF;
+        else s[10]=1.0LF;
+    }
+#elif defined(LF_AD_RAW)
+    if(id<M && s[10]!=0.0LF) putFlux(RAW,id,getFlux(FACES,id));
+#elif defined(LF_AD_CLEAR)
+    if(id<p.n) for(int j=id;j<AFIRST-AQ;j+=p.n) d[AQ+j]=0.0LF;
+#elif defined(LF_AD_SEED)
+    // Duplicate addresses are summed in observation order before upload.
+    int base=p.row+p.pass;
+    if(id<int(d[13])) d[AQ+int(d[base+2*id])]+=d[base+2*id+1];
+#elif defined(LF_AD_START)
+    if(id<p.n && s[10]!=0.0LF) {
+        double loss=0.0LF;
+        putState(AFIRST,id,actionSource(id,stateAt(WATER,id),stateAt(AQ,id),loss,false));
+        d[ALOSS+id]=loss;
+    }
+#elif defined(LF_AD_PREDICT)
+    if(id<p.n && s[10]!=0.0LF) tangentPredict(id);
+#elif defined(LF_AD_FACE)
+    if(id<M && s[10]!=0.0LF) faceAction(id,false);
+#elif defined(LF_AD_LIMIT)
+    if(id<p.n && s[10]!=0.0LF) actionLimit(id,false);
+#elif defined(LF_AD_ACCEPT)
+    if(id<M && s[10]!=0.0LF) tangentAccept(id);
+#elif defined(LF_AD_UPDATE)
+    if(id<p.n && s[10]!=0.0LF) updateAction(id,false);
+#elif defined(LF_AD_PULL_UPDATE)
+    if(id<p.n && s[10]!=0.0LF) updateAction(id,true);
+#elif defined(LF_AD_PULL_LIMIT)
+    if(id<p.n && s[10]!=0.0LF) actionLimit(id,true);
+#elif defined(LF_AD_PULL_FACE)
+    if(id<M && s[10]!=0.0LF) faceAction(id,true);
+#elif defined(LF_AD_PULL_PREDICT)
+    if(id<p.n && s[10]!=0.0LF) pullPredict(id);
+#elif defined(LF_AD_PULL_FIRST)
+    if(id<p.n && s[10]!=0.0LF) pullFirst(id);
+#elif defined(LF_INIT)
     if(id==0) {
         for(int i=0;i<64;i++) s[i]=0.0LF;
         control[0]=1u;
@@ -486,6 +551,7 @@ void main() {
             if(d[5]-end<=8.881784197001252e-16LF*d[5]) end=d[5];
             if(end<d[5] && (DT<d[3] || d[8]!=0.0LF)) {s[0]=3.0LF;return;}
             s[11]=double(max(1,(COUNT+255)/256));
+            if(p.row>0) d[p.row+int(s[3])]=DT;
             s[10]=1.0LF;s[7]=0.0LF;s[1]=end;s[3]+=1.0LF;
         }
     }

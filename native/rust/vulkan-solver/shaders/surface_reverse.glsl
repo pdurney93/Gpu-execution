@@ -68,59 +68,6 @@ void pullLimit(int k) {
     }
     d[ALIMIT+k]=seed/loss;
 }
-// Pull conservative momentum and the physical flux back to a face trace.
-// Velocities below the dry threshold contribute only via h times velocity.
-dvec3 pullPhysical(dvec3 trace,dvec3 cons,dvec3 flux,dvec2 velocitySeed,double wave) {
-    bool wet=trace.x>DRY;
-    dvec2 u=wet?trace.yz:dvec2(0.);
-    cons.x+=G*trace.x*flux.y;
-    cons.y+=flux.x+dot(flux.yz,u);
-    velocitySeed+=trace.x*trace.y*flux.yz;
-    if(trace.x>0.0LF) cons.x+=0.5LF*G*wave/sqrt(G*trace.x);
-    return dvec3(cons.x+dot(cons.yz,trace.yz),trace.x*cons.yz+(wet?velocitySeed:dvec2(0.)));
-}
-// Transpose of linearContact, including the derivative of the selected
-// wave speeds. Accumulate all six trace sensitivities in one evaluation.
-void pullContact(FaceMap m,dvec3 seed,out dvec3 l,out dvec3 r) {
-    dvec2 u=m.l.x>DRY?m.l.yz:dvec2(0.),w=m.r.x>DRY?m.r.yz:dvec2(0.);
-    double cl=sqrt(G*m.l.x),cr=sqrt(G*m.r.x);
-    double sl=min(u.x-cl,w.x-cr),sr=max(u.x+cl,w.x+cr);
-    bool dryRight=m.l.x>DRY && m.r.x<=DRY,dryLeft=m.l.x<=DRY && m.r.x>DRY;
-    if(dryRight) {sl=u.x-cl;sr=u.x+2.0LF*cl;}
-    if(dryLeft) {sl=w.x-2.0LF*cr;sr=w.x+cr;}
-    dvec3 zero=dvec3(0.);
-    if(sl>=0.0LF) {l=pullPhysical(m.l,zero,seed,dvec2(0.),0.0LF);r=zero;return;}
-    if(sr<=0.0LF) {r=pullPhysical(m.r,zero,seed,dvec2(0.),0.0LF);l=zero;return;}
-    dvec3 left=dvec3(m.l.x,m.l.x*m.l.yz),right=dvec3(m.r.x,m.r.x*m.r.yz);
-    dvec3 fl=dvec3(left.y,left.y*u.x+0.5LF*G*left.x*left.x,left.y*u.y);
-    dvec3 fr=dvec3(right.y,right.y*w.x+0.5LF*G*right.x*right.x,right.y*w.y);
-    dvec3 jump=right-left;
-    dvec3 f=(sr*fl-sl*fr+sl*sr*jump)/(sr-sl);
-    double a=left.x*(u.x-sl),b=right.x*(sr-w.x);
-    dvec2 du=dvec2(0.),dw=dvec2(0.);
-    if(a+b>0.0LF) {
-        if(sr*a+sl*b>=0.0LF) {du.y=seed.z*f.x;seed.x+=seed.z*u.y;}
-        else {dw.y=seed.z*f.x;seed.x+=seed.z*w.y;}
-        seed.z=0.0LF;
-    }
-    dvec3 t=seed/(sr-sl);
-    double low=dot(t,f-fr+sr*jump),high=dot(t,fl-f+sl*jump);
-    double dl=0.0LF,dr=0.0LF;
-    if(dryRight) {du.x=low+high;dl=2.0LF*high-low;}
-    else if(dryLeft) {dw.x=low+high;dr=high-2.0LF*low;}
-    else {
-        if(u.x-cl<w.x-cr) {du.x=low;dl=-low;}
-        else {dw.x=low;dr=-low;}
-        if(u.x+cl>w.x+cr) {du.x+=high;dl+=high;}
-        else {dw.x+=high;dr+=high;}
-    }
-    l=pullPhysical(m.l,-sl*sr*t,sr*t,du,dl);
-    r=pullPhysical(m.r,sl*sr*t,-sl*t,dw,dr);
-    if(LOW_FROUDE && m.l.x>DRY && m.r.x>DRY) {
-        dvec4 dp=seed.y*pressureGradient(m.l.x,u.x,m.r.x,w.x,cl,cr,sl,sr);
-        l.xy+=dp.xy;r.xy+=dp.zw;
-    }
-}
 struct TraceSeed {
     dvec3 q;
     dvec4 grad;
@@ -178,7 +125,7 @@ void pullTraces(int f,FaceMap m,dvec3 flow,dvec2 pressure,out TraceSeed left,out
     if((a<0 || b<0) && m.kind<=1) flow.xz=dvec2(0.);
     dvec3 l=dvec3(0.),r=l;
     if(closedOutflow(m)) pressure[int(a<0)]+=flow.y;
-    else pullContact(m,flow,l,r);
+    else pullContact(m.l,m.r,flow,l,r);
     l.x+=G*m.l.x*pressure.x;r.x+=G*m.r.x*pressure.y;
     double level=0.0LF;
     if(a<0 || b<0) {

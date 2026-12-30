@@ -734,6 +734,25 @@ fn empty_field(_: ()) -> Vec<f64> {
     Vec::new()
 }
 
+fn leaf_planes(input: &mut impl Read, n: usize, external: usize) -> Result<Vec<(usize, Vec<f64>)>> {
+    let count = read_values::<i32>(input, 1)?[0] as usize;
+    if count > 8 {
+        return Err("invalid local plane count".into());
+    }
+    let mut planes = Vec::with_capacity(count);
+    let mut seen = [false; 8];
+    for _ in 0..count {
+        let index = read_values::<i32>(input, 1)?[0] as usize;
+        if index >= 8 || seen[index] {
+            return Err("invalid local control plane".into());
+        }
+        seen[index] = true;
+        let data = read_values::<f64>(input, if index == 7 { external } else { n })?;
+        planes.push((index, data));
+    }
+    Ok(planes)
+}
+
 pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     use gpu_execution_fvm::Leaf;
     let mut input = io::stdin().lock();
@@ -750,7 +769,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
         &read_values::<i32>(&mut input, 3 * m)?,
         &read_values::<f64>(&mut input, 6 * m)?,
         &read_values::<f64>(&mut input, 2 * interior)?,
-        &if mode != "--surface-leaf" {
+        &if matches!(mode, "--surface-leaf-pressure" | "--surface-leaf-cycle") {
             let len = read_values::<i32>(&mut input, 1)?[0] as usize;
             if (len == 0 && mode == "--surface-leaf-pressure") || len > 32 * (n + m) + 64 {
                 return Err("invalid leaf projection dimensions".into());
@@ -764,17 +783,23 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
         } else {
             Vec::new()
         },
+        &if mode == "--surface-leaf-actions" {
+            read_values::<i32>(&mut input, 2)?
+        } else {
+            Vec::new()
+        },
     ) {
         Ok(plan) => plan,
         Err(e) => return field_response(&mut output, Err(e), None),
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
-        started.elapsed().as_secs_f64()
+        started.elapsed().as_secs_f64(),
+        mode == "--surface-leaf-actions"
     );
     session_reply(
         &mut output,
@@ -790,6 +815,33 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
         }
         let tokens = line.split_whitespace().collect::<Vec<_>>();
         let result = match tokens.as_slice() {
+            ["trajectory", rows, samples, limit] => {
+                let rows = rows.parse::<usize>()?;
+                let samples = samples.parse::<usize>()?;
+                if !(1..=65536).contains(&rows) || !(rows..=1 << 20).contains(&samples) {
+                    return Err("invalid local observation dimensions".into());
+                }
+                plan.trajectory(
+                    &read_values::<f64>(&mut input, rows)?,
+                    &read_values::<i32>(&mut input, rows)?,
+                    &read_values::<i32>(&mut input, samples)?,
+                    limit.parse()?,
+                )
+            }
+            [name @ ("leaf-replay" | "leaf-jvp" | "leaf-vjp"), budget] => {
+                let controls = leaf_planes(&mut input, n, m - interior)?;
+                let tangent = if *name == "leaf-jvp" {
+                    Some(leaf_planes(&mut input, n, m - interior)?)
+                } else {
+                    None
+                };
+                let seed = if *name == "leaf-vjp" {
+                    Some(read_values::<f64>(&mut input, plan.sample_count())?)
+                } else {
+                    None
+                };
+                plan.fixed_action(controls, tangent, seed, budget.parse()?)
+            }
             ["controls"] => plan.controls(
                 &read_values::<f64>(&mut input, 2 * n)?,
                 &read_values::<i32>(&mut input, m - interior)?,

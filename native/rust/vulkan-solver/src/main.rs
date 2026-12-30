@@ -21,7 +21,10 @@ fn main() -> Result<()> {
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
     if matches!(
         args[1].as_str(),
-        "--surface-leaf" | "--surface-leaf-pressure" | "--surface-leaf-cycle"
+        "--surface-leaf"
+            | "--surface-leaf-actions"
+            | "--surface-leaf-pressure"
+            | "--surface-leaf-cycle"
     ) {
         return session::leaf(&pci, &args[1]);
     }

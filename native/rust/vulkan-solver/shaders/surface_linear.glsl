@@ -1,3 +1,4 @@
+#include "surface_partials.glsl"
 // SPDX-License-Identifier: AGPL-3.0-only
 // Fixed-clock linearization of FloodWarp's Hancock step. All decisions
 // (including the dry threshold and shock sensor) use primal values.
@@ -86,31 +87,7 @@ SourceMap sourceMap(int k,dvec3 q,bool second) {
         m.first=-1.0LF;
         m.take.z+=halfDt;
     }
-    m.scale=0.0LF;m.damper=dvec3(0.);
-    double h=available-taken;
-    if(h<=DRY || q.x==0.0LF) return m;
-    if(taken==0.0LF) {m.scale=1.0LF;return m;}
-    if(added<=0.0LF) {
-        m.scale=h/q.x;
-        m.damper=dvec3(1.0LF-m.scale,1.,-1.)/q.x;
-        return m;
-    }
-    double diff=added-taken,inv=2.0LF/(q.x+h);
-    dvec3 dd=dvec3(0.,1.,-1.);
-    dvec3 dinv=-0.5LF*inv*inv*dvec3(2.,1.,-1.);
-    if(abs(diff)>1.e-5LF*q.x) {
-        double r=0.5LF*diff*inv;
-        if(abs(r)<0.01LF) {
-            double rr=r*r,poly=1.0LF+rr*(1.0LF/3.0LF+rr*(0.2LF+rr/7.0LF));
-            dinv=poly*dinv+inv*r*(1.0LF/3.0LF+rr*(0.4LF+rr*3.0LF/7.0LF))*(diff*dinv+inv*dd);
-            inv*=poly;
-        } else {
-            inv=logRatio(h/q.x)/diff;
-            dinv=(dvec3(-diff/(h*q.x),1.0LF/h,-1.0LF/h)-inv*dd)/diff;
-        }
-    }
-    m.scale=attenuation(taken*inv);
-    m.damper=-m.scale*(taken*dinv+dvec3(0.,0.,inv));
+    exchangePartials(q,added,taken,m.scale,m.damper);
     return m;
 }
 dvec3 linearSource(int k,dvec3 q,dvec3 dq,bool second,out double dtaken) {
@@ -229,55 +206,6 @@ void linearPredict(int k,double duration) {
 
 // Directional and reverse actions share this gradient with respect to
 // the two wet traces (hL, uL, hR, uR). The selected fan straddles zero.
-dvec4 pressureGradient(double hl,double u,double hr,double w,
-                       double cl,double cr,double sl,double sr) {
-    double left=abs(u)/cl,right=abs(w)/cr,theta=max(left,right);
-    if(theta>=1.0LF) return dvec4(0.);
-    dvec4 sensor=left>right?dvec4(-0.5LF*left/hl,sign(u)/cl,0.,0.)
-                              :dvec4(0.,0.,-0.5LF*right/hr,sign(w)/cr);
-    dvec4 low=u-cl<w-cr?dvec4(-0.5LF*G/cl,1.,0.,0.):dvec4(0.,0.,-0.5LF*G/cr,1.);
-    dvec4 high=u+cl>w+cr?dvec4(0.5LF*G/cl,1.,0.,0.):dvec4(0.,0.,0.5LF*G/cr,1.);
-    double width=sr-sl, factor=-sl*sr/width, h=0.5LF*(hl+hr);
-    dvec4 df=(sl*sl*high-sr*sr*low)/(width*width);
-    dvec4 dp=h*df+factor*dvec4(.5,0.,.5,0.);
-    return (w-u)*((1.0LF-theta)*dp-h*factor*sensor)
-        +(1.0LF-theta)*h*factor*dvec4(0.,-1.,0.,1.);
-}
-
-// Linearize the HLL contact flux on the accepted wave and upwind branches.
-dvec3 linearContact(dvec3 l,dvec3 r,dvec3 dl,dvec3 dr) {
-    dvec2 u=l.x>DRY?l.yz:dvec2(0.),w=r.x>DRY?r.yz:dvec2(0.);
-    dvec2 du=l.x>DRY?dl.yz:dvec2(0.),dw=r.x>DRY?dr.yz:dvec2(0.);
-    double cl=sqrt(G*l.x),cr=sqrt(G*r.x);
-    double dcl=cl>0.0LF?0.5LF*G*dl.x/cl:0.0LF;
-    double dcr=cr>0.0LF?0.5LF*G*dr.x/cr:0.0LF;
-    double sl=min(u.x-cl,w.x-cr),sr=max(u.x+cl,w.x+cr);
-    double dsl=u.x-cl<w.x-cr?du.x-dcl:dw.x-dcr;
-    double dsr=u.x+cl>w.x+cr?du.x+dcl:dw.x+dcr;
-    if(l.x>DRY && r.x<=DRY) {
-        sl=u.x-cl;sr=u.x+2.0LF*cl;dsl=du.x-dcl;dsr=du.x+2.0LF*dcl;
-    }
-    if(l.x<=DRY && r.x>DRY) {
-        sl=w.x-2.0LF*cr;sr=w.x+cr;dsl=dw.x-2.0LF*dcr;dsr=dw.x+dcr;
-    }
-    dl.yz=l.x*dl.yz+dl.x*l.yz;
-    dr.yz=r.x*dr.yz+dr.x*r.yz;
-    l.yz*=l.x;r.yz*=r.x;
-    dvec3 fl=dvec3(l.y,l.y*u.x+0.5LF*G*l.x*l.x,l.y*u.y);
-    dvec3 fr=dvec3(r.y,r.y*w.x+0.5LF*G*r.x*r.x,r.y*w.y);
-    dvec3 dfl=dvec3(dl.y,l.y*du+dl.y*u);dfl.y+=G*l.x*dl.x;
-    dvec3 dfr=dvec3(dr.y,r.y*dw+dr.y*w);dfr.y+=G*r.x*dr.x;
-    if(sl>=0.0LF) return dfl;
-    if(sr<=0.0LF) return dfr;
-    dvec3 f=(sr*fl-sl*fr+sl*sr*(r-l))/(sr-sl);
-    dvec3 df=(dsr*(fl-f)-dsl*(fr-f)+sr*dfl-sl*dfr+
-        (dsl*sr+sl*dsr)*(r-l)+sl*sr*(dr-dl))/(sr-sl);
-    double a=l.x*(u.x-sl),b=r.x*(sr-w.x);
-    if(a+b>0.0LF) df.z=sr*a+sl*b>=0.0LF?df.x*u.y+f.x*du.y:df.x*w.y+f.x*dw.y;
-    if(LOW_FROUDE && l.x>DRY && r.x>DRY)
-        df.y+=dot(pressureGradient(l.x,u.x,r.x,w.x,cl,cr,sl,sr),dvec4(dl.x,du.x,dr.x,dw.x));
-    return df;
-}
 struct FaceMap {
     int a,b,axis,kind;
     double rise;

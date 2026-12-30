@@ -501,3 +501,37 @@ A measured switching survey belongs to the full advance, including
 every sparse observation interval. Both native workers retain the
 samples across those intervals. A new request starts a fresh survey.
 Timing history is not a hydraulic checkpoint variable.
+
+### Signed-grid derivative plans
+
+The direct wheel uses `gpu_execution.leaf.LeafSurface.from_floodwarp`
+with `action_capacity=(step_limit, sample_count)`. The CPU and Vulkan
+workers use the same observation codes, absolute continuous controls
+and plane batching in `platform/python/gpu_execution/leaf.py`.
+Preparation is opt-in. Ordinary signed-grid plans allocate no derivative
+workspace and compile no derivative pipelines at runtime.
+
+`src/leaf/actions.rs` records one single-rate explicit trajectory, including
+the accepted dt after all retries. Each observation group ends an adaptive
+window. The root snapshot includes h, hu, hv, cumulative source and
+boundary accounting, terrain, friction, rates and external values.
+Every action restores it before applying absolute trial planes. A
+fixed replay enforces cell and face CFL and the primal positivity
+guard. A failed trial cannot become the next trial's starting state.
+Eight-step and single-step commands reuse the nonlinear source, slope,
+Riemann, donor and update passes. Reverse recomputation uses the same
+binomial split rule as the Rust CPU worker with bounded GPU checkpoints
+of h, hu and hv. Cumulative observation seeds pass through unchanged.
+
+`shaders/leaf_actions.glsl` differentiates both split exchanges,
+quarter-interval drag, skew corrections, slope caps and the signed
+update. `leaf_face_actions.glsl` differentiates hydrostatic cuts,
+inlet discharge, stage and normal-depth ratings, face limiting and
+volume. `surface_partials.glsl` holds the contact flux and source
+partials shared with rectangular Hancock. Each face writes two
+disjoint reverse records. A cell collects all signed incidences,
+including split subfaces, and uses the opposite incidence's weight to
+transpose reconstruction. No floating point atomics or global Jacobian
+are required. Local pressure, multiple rates and adaptive branch
+decisions have no derivative in this signed-mesh interface. The
+structured pressure actions are separate and remain available.

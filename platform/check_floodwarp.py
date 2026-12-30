@@ -313,6 +313,40 @@ def pressure_series():
         print("Pressure observations", len(clock), steps["pressure_steps"], lhs, rhs)
 
 
+def signed_budget():
+    """Differentiate volume on both sides of a face between unequal cells."""
+    from gpu_execution.leaf import LeafSurface
+
+    sites = [[0., .02, 2., 2., 1., 0., 0., 0., 0.], [.01, .025, 1., 1., 1., 0., 0., 0., 0.]]
+    ends = [[1, 2, 0], [0, 1, 0], [2, 0, 0], [0, 1, 1], [1, 0, 1], [0, 2, 1], [2, 0, 1]]
+    geometry = [[1., 1., .5, 0., -.5, 0.], [1., 2., 0., 0., -.5, 0.],
+                [1., 1., .5, 0., 0., 0.], [2., 1., 0., 0., 0., -.5],
+                [2., 1., 0., .5, 0., 0.], [1., 1., 0., 0., 0., -.5], [1., 1., 0., .5, 0., 0.]]
+    with LeafSurface(sites=sites, coverage=[0, 0], endpoints=ends, geometry=geometry,
+                     metric=[1., 1.], interior=1, rule=2, gravity=9.81, dry=1.e-8, cfl=.8,
+                     minimum=0., maximum=.01, action_capacity=(16, 16)) as plan:
+        plan.set_state([[.25, .03, 0.], [.23, .01, 0.]], np.zeros((2, 4)))
+        plan.set_controls([[.02, .001], [.01, .004]], [4, 3, 1, 1, 1, 1], [.03, .235, 0., 0., 0., 0.])
+        groups = [[("volume", [0, 0])], [("depth", [0, 1]), ("rain", [0, 1]),
+                  ("infiltration", [0, 1]), ("volume", [0, 1, 2]),
+                  ("boundary_inflow", [0]), ("boundary_outflow", [1])]]
+        track = plan.record_observations([.01, .09], groups, limit=16)
+        assert track["steps"] == 10
+        np.testing.assert_allclose(track["predictions"][9], .003, atol=1.e-14)
+        direction = dict(boundary=[.07, -.023, 0., 0., 0., 0.], rain=[.003, .004], infil=[.002, .001])
+        _, v = plan.fixed_action(direction=direction)
+        np.testing.assert_allclose(v[9], .007, atol=1.e-14)
+        np.testing.assert_allclose(v[2:4]*[2., 1.]-v[4:6]+v[6:8]+[v[8]-v[9], v[10]-v[8]], 0., atol=1.e-13)
+        np.testing.assert_allclose(v[11:], v[9:11], atol=1.e-13)
+        weights = np.linspace(-1., 2., len(v))
+        stats, gradient = plan.fixed_action(seed=weights, checkpoints=2)
+        rhs = sum(gradient[name] @ value for name, value in direction.items())
+        np.testing.assert_allclose(weights @ v, rhs, atol=1.e-12)
+        _, replay = plan.fixed_action()
+        np.testing.assert_array_equal(replay, track["predictions"])
+        print("Signed face budget", plan.settings["device"], stats["replay_steps"], weights @ v, rhs)
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
@@ -322,4 +356,5 @@ if __name__ == "__main__":
     local_channel()
     bank_overtopping()
     pressure_series()
+    signed_budget()
     print("Installed direct Vulkan hydraulic checks passed")

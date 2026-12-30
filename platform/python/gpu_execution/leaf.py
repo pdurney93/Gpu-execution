@@ -24,6 +24,7 @@ _METHODS = ("compact", "implicit", "dense", "subcycled", "single-packed", "packe
 class _Leaf(_Worker):
     """One prepared graph, with explicit state and forcing rebinds at output times."""
 
+    _capacity = None
     auto_switch = False
     _plane_updates = False
 
@@ -245,10 +246,95 @@ class _Leaf(_Worker):
         self._bound = tuple(field.copy() if changed[i] else old[i]
                             for i, field in enumerate(fields))
 
+    _action_planes = ("depth", "hu", "hv", "bed", "manning", "rain", "infil", "boundary")
+
+    def record_observations(self, durations, groups, *, limit=1000000):
+        """Reserve this worker for single-rate fixed-clock trials from the current state."""
+        if not self.settings.get("leaf_actions"):
+            raise RuntimeError("Prepare a signed-grid action worker before recording observations")
+        if self.pressure or self.subcycle or not self.has_state or not self.has_controls:
+            raise ValueError("Bind an explicit single-rate leaf model")
+        if getattr(self, "_sample_count", 0):
+            raise RuntimeError("This plan already holds a recorded trajectory")
+        count = len(groups)
+        times = _field(durations, (count,))
+        if (not 1 <= count <= 65536 or np.any(times <= 0.) or isinstance(limit, bool)
+                or not 1 <= operator.index(limit) <= 2**24):
+            raise ValueError("Invalid local record durations or step limit")
+        planes = ("depth", "hu", "hv", "rain", "infiltration", "boundary_inflow",
+                  "boundary_outflow", "volume", "bed")
+        ids = []
+        sizes = []
+        for group in groups:
+            size = 0
+            for name, nodes in group:
+                offset = 7*self.n+self.m if name == "bed" else planes.index(name)*self.n
+                index = _field(nodes, (len(nodes),), "<u4")
+                if not len(index) or index.max() >= (self.m if name == "volume" else self.n):
+                    raise ValueError("Invalid signed-grid sample index")
+                ids.append(index+offset)
+                size += len(index)
+            sizes.append(size)
+        samples = sum(sizes)
+        if min(sizes) <= 0 or samples > 1048576:
+            raise ValueError("Expected nonempty groups with at most 1048576 samples in total")
+        if self._capacity and (limit > self._capacity[0] or samples > self._capacity[1]):
+            raise ValueError("Observation request exceeds the prepared action workspace")
+        line = f"trajectory {count} {samples} {int(limit)}\n"
+        raw = self._send(line.encode(), (times, np.array(sizes, dtype="<u4"), np.concatenate(ids)))
+        data = np.frombuffer(raw, dtype="<f8")
+        if len(data) < 4 or len(data) != 4+count+samples+int(data[0]) or not np.isfinite(data).all():
+            self.close()
+            raise RuntimeError("Invalid local trajectory")
+        self._sample_count = samples
+        return dict(steps=int(data[0]), rejected_cfl_trials=int(data[1]), loop_seconds=float(data[2]),
+                    action_bytes=int(data[3]), stops=data[4:4+count].astype(np.int64),
+                    predictions=data[4+count:4+count+samples], clock=data[4+count+samples:])
+
+    def _planes(self, fields):
+        parts = [np.array([len(fields)], dtype="<u4")]
+        for name, value in fields.items():
+            slot = self._action_planes.index(name)
+            size = self.m-self.interior if name == "boundary" else self.n
+            parts.extend((np.array([slot], dtype="<u4"), _field(value, (size,))))
+        return parts
+
+    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0):
+        """Apply the resident map, its tangent or its transpose at replacement controls."""
+        count = getattr(self, "_sample_count", 0)
+        if not count or self.closed:
+            raise RuntimeError("Record observations before applying local actions")
+        if direction is not None and seed is not None:
+            raise ValueError("Supply either a tangent direction or adjoint weights")
+        if isinstance(checkpoints, bool) or not 0 <= operator.index(checkpoints) <= 32:
+            raise ValueError("Invalid local checkpoint budget")
+        frames = self._planes({} if controls is None else controls)
+        action = "replay"
+        length = count
+        if direction is not None:
+            action = "jvp"
+            frames.extend(self._planes(direction))
+        if seed is not None:
+            action = "vjp"
+            length = 7*self.n+self.m-self.interior
+            frames.append(_field(seed, (count,)))
+        reply = np.empty(length+3, dtype="<f8")
+        self._send(f"leaf-{action} {int(checkpoints)}\n".encode(), frames, out=reply)
+        if not np.isfinite(reply).all():
+            raise ArithmeticError("Nonfinite local action")
+        stats = dict(replay_steps=int(reply[0]), seconds=float(reply[1]), action_bytes=int(reply[2]))
+        if seed is None:
+            return stats, reply[3:]
+        grad = {}
+        for j, name in enumerate(self._action_planes):
+            grad[name] = reply[3+j*self.n:3+(j+1)*self.n] if j < 7 else reply[3+j*self.n:]
+        return stats, grad
+
 
 class LeafSurface(_Leaf):
     """Direct Vulkan signed-face Hancock execution in the finite-volume worker."""
 
+    supports_local_actions = True
     supports_subcycles = True
     supports_face_prediction = True
     supports_measured_switching = True
@@ -272,7 +358,8 @@ class LeafSurface(_Leaf):
         plan.auto_switch = solver.auto_switch
         return plan
 
-    def _start(self, payload, *, hierarchy=None, fast=None, predictor="cell", policy="hydraulic"):
+    def _start(self, payload, *, hierarchy=None, fast=None, predictor="cell", policy="hydraulic",
+               action_capacity=None):
         if policy not in ("hydraulic", "measured") or (policy == "measured" and hierarchy is None):
             raise ValueError("Invalid local switching policy")
         self.policy = policy
@@ -281,6 +368,16 @@ class LeafSurface(_Leaf):
         self.predictor = predictor
         self.hierarchy = None
         command = "--surface-leaf"
+        self.pressure = hierarchy is not None
+        self.subcycle = fast is not None
+        if action_capacity is not None:
+            steps, samples = action_capacity
+            if (self.pressure or self.subcycle or not 1 <= operator.index(steps) <= 2**24
+                    or not 1 <= operator.index(samples) <= 2**20):
+                raise ValueError("Expected explicit single-rate local action dimensions")
+            self._capacity = steps, samples
+            command = "--surface-leaf-actions"
+            payload += (np.array(self._capacity, dtype="<u4"),)
         if hierarchy is not None:
             command = "--surface-leaf-pressure"
             levels = hierarchy.levels

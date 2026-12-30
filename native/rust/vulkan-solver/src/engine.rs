@@ -222,6 +222,9 @@ impl Engine {
             {
                 continue;
             }
+            if name.starts_with("lf_ad_") && specialization.unwrap_or(0) & 4 == 0 {
+                continue;
+            }
             if name.starts_with("lf_sc_") && specialization.unwrap_or(0) & 2 == 0 {
                 continue;
             }

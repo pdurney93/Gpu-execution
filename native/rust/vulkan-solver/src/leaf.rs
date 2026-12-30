@@ -10,6 +10,8 @@ use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
 use policy::{Method, Survey};
 use std::time::Instant;
 
+mod actions;
+
 struct Candidates {
     dense: Replay,
     subcycled: Option<Replay>,
@@ -38,6 +40,7 @@ pub struct Leaf {
     state: bool,
     controls: bool,
     checkpoints: Checkpoints,
+    trajectory: Option<actions::Trajectory>,
 }
 
 fn invalid_duration(d: &f64) -> bool {
@@ -112,6 +115,7 @@ impl Leaf {
         metric: &[f64],
         maps: &[i32],
         fast: &[i32],
+        actions: &[i32],
     ) -> Result<Self> {
         let (n, m, interior) = Self::dimensions(header)?;
         if settings.len() != 5
@@ -206,6 +210,12 @@ impl Leaf {
         let projection = Projection::bind(maps, &mut ids, &mut fields, sites, &mut p)?;
         let projected = p[4] != 0;
         crate::leaf_subcycle::bind(fast, &mut ids, &mut fields, &mut p)?;
+        if !actions.is_empty() {
+            if projected || !fast.is_empty() {
+                return Err("local actions require single-rate explicit steps".into());
+            }
+            actions::workspace(&mut ids, &mut fields, &mut p, actions)?;
+        }
         unsafe {
             let engine = Engine::explicit(
                 pci,
@@ -214,7 +224,11 @@ impl Leaf {
                 &ids,
                 n.max(m),
                 None,
-                Some(projected as u32 | (2 * (!fast.is_empty()) as u32)),
+                Some(
+                    projected as u32
+                        | (2 * (!fast.is_empty()) as u32)
+                        | (4 * (!actions.is_empty()) as u32),
+                ),
             )?;
             if projected {
                 engine.write_fields(9, &[projection.absolute])?;
@@ -290,6 +304,7 @@ impl Leaf {
                 state: false,
                 controls: false,
                 checkpoints: Checkpoints::default(),
+                trajectory: None,
             })
         }
     }
@@ -434,6 +449,9 @@ impl Leaf {
         one: bool,
         fixed: bool,
     ) -> Result<Vec<f64>> {
+        if self.params[27] != 0 {
+            return Err("use trajectory commands on this leaf worker".into());
+        }
         if auto && !self.projected {
             return Err("automatic execution requires a pressure graph".into());
         }
@@ -516,7 +534,16 @@ impl Leaf {
                 &self.continuation
             };
             let report = self.interval(
-                initial, duration, limit, one, fixed, mode, auto, schedule, samples, &mut survey,
+                initial,
+                duration,
+                limit,
+                one,
+                fixed,
+                mode,
+                auto,
+                schedule,
+                samples,
+                &mut survey,
             )?;
             limit -= report[1] as usize;
             result.extend(report);
