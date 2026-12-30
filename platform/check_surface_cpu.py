@@ -119,6 +119,37 @@ def qualify_projection(solver, duration, band):
             np.testing.assert_array_equal(plan.get_conservative_state(), q)
 
 
+def check_leaf():
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    # One transition with split faces and one exposed half face.
+    leaves = [(x, y, 2, 2) for y in range(0, 16, 2) for x in range(0, 16, 2)]
+    leaves += [(x, y, 1, 1) for y in range(16) for x in range(16, 48) if (x, y) != (16, 3)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    model = create_local_solver(grid, bed_elevation=.002*(48.-x), manning_n=.027+.001*y,
+                                maximum_dt=.3, device="cpu")
+    model.set_boundary_inflow(side="west", discharge_m3_s=.5)
+    model.set_boundary_normal_depth(side="east", friction_slope=.002)
+    model.set_water_depth(np.where(y<4., .08, 0.))
+    model.set_source_rates(rain=np.where(y>14., 2.e-5, 0.), infil=1.e-5)
+    with LeafSurface.from_floodwarp(model, threads=1) as dense, LeafSurface.from_floodwarp(model) as compact:
+        for duration in (.8, 2.):
+            warp = model.run_device_loop(duration=duration)
+            direct, fields, _ = dense.advance(duration, 10000, sparse=False)
+            packed, other, _ = compact.advance(duration, 10000, sparse=True)
+            expected = np.column_stack((model.cells.q.numpy(), model.cells.totals.numpy()))
+            print("Leaf", warp, direct, packed, np.max(abs(expected-fields), axis=0), flush=True)
+            assert direct["steps"] == warp["steps"] == packed["steps"]
+            np.testing.assert_array_equal(fields, other)
+            np.testing.assert_array_equal(dense.face_volumes(), compact.face_volumes())
+            np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
+            model.set_source_rates(rain=0., infil=1.e-5)
+            dense.bind_forcing(model)
+            compact.bind_forcing(model)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
@@ -126,3 +157,4 @@ if __name__ == "__main__":
     parser.add_argument("--duration", type=float, default=30.)
     run(**vars(parser.parse_args()))
     check_gravity()
+    check_leaf()

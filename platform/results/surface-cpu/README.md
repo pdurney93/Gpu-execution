@@ -1,0 +1,39 @@
+# CPU hydraulic receipts
+
+All times are in seconds unless the field specifies another unit. Hosted
+runners vary between jobs. Compare implementations within one receipt.
+The machines expose two cores with two hardware threads per core.
+
+- [Dry-start Orton Bradley](orton-initial.json) uses the 5 m grid and damped
+  predictor, with outputs at thirds of each independent interval. Four
+  Rust threads took 63.674 s for 180 s versus 191.015 s on Warp CPU. The
+  archived GTX 1050 times are 24.498 s for Vulkan and 23.705 s for CUDA
+  graphs. All four accepted 745 steps and rejected one trial.
+- [Compact hydraulics](compact.json) includes a 20 s standing wave on the
+  512 × 256 corridor and controlled pairs with coherent wet rows. In the
+  corridor the Xeon job took 233 ms for explicit and 69 ms for packed
+  PCG. The EPYC 9V45 job took 49 ms with packed Chebyshev. Compare the
+  [physical GPU receipt](../surface-gtx1050/pressure-corridor.json) with
+  the same geometry, exposure screen and duration.
+- On the 1024 × 512 grid compact execution was 11.2 times as fast at 2%
+  wet and 1.42 times as fast at 50%. The modes converged near full
+  occupancy. Results depend on spatial coherence and hardware. A thin
+  wet strip traversing many different rows can touch many more segments.
+  The paired tests require exact equality of state and integrated volumes.
+
+The cell and face work counts include rejected trials. Projected face
+counts cover candidate sites, excluding repeated band substeps. Allocated
+bytes estimate the persistent numeric workspace and exclude checkpoints,
+allocator overhead and Python. The CPU solver checks full-domain volumes
+with compensated sums outside the hydraulic timer.
+
+[Scaling on EPYC 9V74](orton-scaled.json) measured 143.76, 73.58 and
+51.14 seconds with one, two and four Rust threads. Warp CPU took 168.45
+seconds in the same job. Rust fields were identical across thread counts.
+Maximum depth disagreement with Warp was 3.82e-10 m. The four-thread loop
+was 3.29 times faster than Warp CPU and took 2.09 times the GTX 1050
+Vulkan interval. See [analytical checks](analytical.json) for the same build.
+
+The [row sweep experiment](sweep.json) used only one output at 30 seconds.
+Pipelining the five passes in bands improved donor locality but did not
+improve the whole advance. The release retains whole passes.

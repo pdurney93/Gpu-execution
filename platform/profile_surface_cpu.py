@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Compare explicit sweep lengths and dry-region scheduling on CPU only."""
+"""Profile explicit hydraulics and dry-region scheduling on CPU only."""
 import argparse
 import json
 from pathlib import Path
@@ -54,14 +54,10 @@ def orton(directory):
     assert model.terrain.active.sum() == 559985
     with model.solver as solver:
         state = solver.capture_state()
-    expected = None
-    # This single advance is a locality microbenchmark. Use FloodWarp's
-    # three-output runner for matched GTX comparisons.
-    for rows in (0, 16, 48, 128):
-        plan = CpuSurface.from_floodwarp(state, execution_mode="dense", cache_rows=rows, threads=4)
-        result = report(plan, 30., "orton-single-output", expected)
-        if expected is None:
-            expected = result
+    # A single output for compiler comparisons. Use the three-output
+    # FloodWarp benchmark when comparing with the physical GPU results.
+    plan = CpuSurface.from_floodwarp(state, execution_mode="dense", threads=4)
+    report(plan, 30., "orton-single-output")
 
 
 if __name__ == "__main__":

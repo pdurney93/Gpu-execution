@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Explicit MUSCL-Hancock on FloodWarp's oriented local mesh. Shared
+//! face values are computed once, then gathered in signed incidence order.
+//! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
+mod math;
+mod protocol;
+pub use protocol::serve;
+use crate::hancock::{finite,Face,Physics};
+use crate::model::{Control,Q,Result};
+use math::{Base,Interface,Prediction};
+use rayon::prelude::*;
+use std::time::Instant;
+
+const NONE:usize=usize::MAX;
+
+struct Site {
+    bed:f64,
+    width:[f64;2],
+    area:f64,
+    skew:[f64;4],
+    complete:usize,
+    control:Control,
+    boundary:bool,
+}
+
+struct Edge {
+    ends:[usize;2],
+    axis:usize,
+    span:f64,
+    width:f64,
+    offset:[f64;4],
+    kind:usize,
+    value:f64,
+}
+
+struct Link {
+    face:usize,
+    side:usize,
+    other:usize,
+    metric:f64,
+}
+
+struct Mesh {
+    physics:Physics,
+    cfl:f64,
+    minimum:f64,
+    maximum:f64,
+    rule:usize,
+    interior:usize,
+    sites:Vec<Site>,
+    edges:Vec<Edge>,
+    offsets:Vec<usize>,
+    links:Vec<Link>,
+}
+
+impl Mesh {
+    fn row(&self,i:usize)->&[Link] {&self.links[self.offsets[i]..self.offsets[i+1]]}
+}
+
+#[derive(Clone,Copy,Default)]
+struct State {
+    q:Q,
+    totals:[f64;4],
+}
+
+#[derive(Clone,Copy,Default)]
+struct Update {
+    q:Q,
+    exchange:[f64;4],
+    cap:f64,
+}
+
+struct Active {
+    ids:Vec<usize>,
+    faces:Vec<usize>,
+    cell:Vec<usize>,
+    edge:Vec<usize>,
+    seeds:Vec<usize>,
+    core:Vec<bool>,
+    compact:bool,
+}
+
+impl Active {
+    fn new(n:usize,m:usize)->Self {
+        Self {ids:Vec::with_capacity(n),faces:Vec::with_capacity(m),cell:vec![NONE;n],
+            edge:vec![NONE;m],seeds:Vec::with_capacity(n),core:vec![false;n],compact:false}
+    }
+
+    fn add(&mut self,i:usize) {
+        if i!=NONE && self.cell[i]==NONE {
+            self.cell[i]=self.ids.len();
+            self.ids.push(i);
+        }
+    }
+
+    fn seed(&mut self,mesh:&Mesh,state:&[State],i:usize) {
+        let site=&mesh.sites[i];
+        if state[i].q != [0.;3] || site.control.rain>0. || site.boundary {
+            self.seeds.push(i);
+        }
+    }
+
+    fn rebuild(&mut self,mesh:&Mesh,state:&[State],sparse:bool,initial:bool) {
+        self.seeds.clear();
+        if sparse {
+            if initial {
+                for i in 0..state.len() { self.seed(mesh,state,i); }
+            } else {
+                for p in 0..self.ids.len() { let i=self.ids[p]; self.seed(mesh,state,i); }
+            }
+        }
+        self.compact=sparse && self.seeds.len()*10<state.len()*9;
+        for &i in &self.ids {self.cell[i]=NONE;self.core[i]=false;}
+        for &k in &self.faces {self.edge[k]=NONE;}
+        self.ids.clear();
+        self.faces.clear();
+        if !self.compact {
+            self.ids.extend(0..state.len());
+            self.faces.extend(0..mesh.edges.len());
+            for (i,k) in self.cell.iter_mut().enumerate() {*k=i;}
+            for (i,k) in self.edge.iter_mut().enumerate() {*k=i;}
+            return;
+        }
+        // The receiving ring has zero initial depth and zero rain. Its
+        // remaining faces join two dry traces. A newly wet receiver is a
+        // seed before any subsequent trial, including after a failed CFL.
+        for p in 0..self.seeds.len() {
+            let i=self.seeds[p];
+            self.add(i);
+            self.core[i]=true;
+            for link in mesh.row(i) {
+                self.add(link.other);
+                let k=link.face;
+                if self.edge[k]==NONE {
+                    self.edge[k]=self.faces.len();
+                    self.faces.push(k);
+                }
+            }
+        }
+        self.ids.sort_unstable();
+        self.faces.sort_unstable();
+        for (p,&k) in self.ids.iter().enumerate() {self.cell[k]=p;}
+        for (p,&k) in self.faces.iter().enumerate() {self.edge[k]=p;}
+    }
+}
+
+const GRAIN:usize=256;
+type Operation<C,T>=fn(&C,usize)->T;
+
+fn chunk<C,T>((j,(slice,(ctx,op))):(usize,(&mut[T],(&C,Operation<C,T>)))) {
+    for (k,v) in slice.iter_mut().enumerate() {*v=op(ctx,j*GRAIN+k);}
+}
+
+fn pass<C:Sync,T:Send>(ctx:&C,out:&mut[T],op:Operation<C,T>) {
+    let n=out.len();
+    if n>=4096 && rayon::current_num_threads()>1 {
+        out.par_chunks_mut(GRAIN).zip(rayon::iter::repeat_n((ctx,op),n.div_ceil(GRAIN)))
+            .enumerate().for_each(chunk::<C,T>);
+    } else {
+        for (p,v) in out.iter_mut().enumerate() {*v=op(ctx,p);}
+    }
+}
+
+fn start(&(mesh,active,state,dt):&(&Mesh,&Active,&[State],f64),p:usize)->Base {
+    let i=active.ids[p];
+    mesh.source(i,state[i].q,dt)
+}
+
+fn reconstruct(&(mesh,active,base,dt):&(&Mesh,&Active,&[Base],f64),p:usize)->Prediction {
+    mesh.reconstruct(active.ids[p],base,active,dt)
+}
+
+fn interface(&(mesh,active,mid):&(&Mesh,&Active,&[Prediction]),p:usize)->Interface {
+    mesh.interface(active.faces[p],mid,active)
+}
+
+struct Fluxes<'a> {
+    mesh:&'a Mesh,
+    set:&'a Active,
+    base:&'a [Base],
+    faces:&'a [Interface],
+    dt:f64,
+}
+
+fn draining(ctx:&Fluxes,p:usize)->f64 {
+    let i=ctx.set.ids[p];
+    let mut outgoing=0.;
+    for link in ctx.mesh.row(i) {
+        let j=ctx.set.edge[link.face];
+        if j==NONE {continue;}
+        let q=ctx.faces[j].face.flux[0]*ctx.mesh.edges[link.face].span;
+        outgoing+=(if link.side==0 {q} else {-q}).max(0.);
+    }
+    if outgoing>0. {(ctx.base[p].q[0]*ctx.mesh.sites[i].area/(ctx.dt*outgoing)).min(1.)} else {1.}
+}
+
+fn accept(&(ctx,theta):&(&Fluxes,&[f64]),j:usize)->Face {
+    let f=&ctx.mesh.edges[ctx.set.faces[j]];
+    let mut face=ctx.faces[j].face;
+    let donor=f.ends[usize::from(face.flux[0]<0.)];
+    if donor!=NONE {
+        let scale=theta[ctx.set.cell[donor]];
+        for q in &mut face.flux {*q*=scale;}
+    }
+    face
+}
+
+fn advance(&(ctx,faces):&(&Fluxes,&[Face]),p:usize)->Update {
+    let mesh=ctx.mesh;
+    let i=ctx.set.ids[p];
+    let s=&mesh.sites[i];
+    let mut q=ctx.base[p].q;
+    let mut volume=q[0]*s.area;
+    let mut incoming=0.;
+    let mut outgoing=0.;
+    for link in mesh.row(i) {
+        let j=ctx.set.edge[link.face];
+        if j==NONE {continue;}
+        let f=&mesh.edges[link.face];
+        let mut flux=faces[j].flux;
+        let sign=if link.side==0 {-1.} else {1.};
+        let change=sign*(flux[0]*f.span*ctx.dt);
+        volume+=change;
+        if link.face>=mesh.interior {incoming+=change.max(0.);outgoing+=(-change).max(0.);}
+        flux[f.axis+1]-=faces[j].pressure[link.side];
+        let factor=sign*ctx.dt*f.span/s.area;
+        q[1]+=factor*flux[1];
+        q[2]+=factor*flux[2];
+    }
+    if volume< -1e-12*s.area || !volume.is_finite() || !finite(q) {return Update::default();}
+    q[0]=volume.max(0.)/s.area;
+    if q[0]<=mesh.physics.dry {q[1]=0.;q[2]=0.;}
+    let out=mesh.source(i,q,ctx.dt);
+    let rain=ctx.dt*s.control.rain*s.area;
+    let loss=ctx.base[p].lost+out.lost;
+    if !finite(out.q) || !(rain+loss+incoming+outgoing).is_finite() {return Update::default();}
+    Update {q:out.q,exchange:[rain,loss,incoming,outgoing],cap:mesh.cell_cap(i,out.q)}
+}
+
+struct Engine {
+    mesh:Mesh,
+    state:Vec<State>,
+    active:Active,
+    base:Vec<Base>,
+    mid:Vec<Prediction>,
+    faces:Vec<Interface>,
+    accepted:Vec<Face>,
+    donor:Vec<f64>,
+    pending:Vec<Update>,
+    volume:Vec<f64>,
+    exchange:Vec<[f64;4]>,
+}
+
+impl Engine {
+    fn new(mesh:Mesh)->Self {
+        let n=mesh.sites.len();
+        let m=mesh.edges.len();
+        Self {mesh,state:vec![State::default();n],active:Active::new(n,m),base:vec![Base::default();n],
+            mid:vec![Prediction::default();n],faces:vec![Interface::default();m],
+            accepted:vec![Face::default();m],donor:vec![1.;n],pending:vec![Update::default();n],
+            volume:vec![0.;m],exchange:vec![[0.;4];n]}
+    }
+
+    fn run(&mut self,duration:f64,limit:usize,sparse:bool,one:bool,fixed:bool)->Result<Vec<f64>> {
+        if duration<=0. || !duration.is_finite() || limit==0 {return Err("invalid local interval".into());}
+        let timer=Instant::now();
+        let mesh=&self.mesh;
+        let a=&mut self.active;
+        let mut lists=0.;
+        let mut packs=0;
+        let mut cells=0u64;
+        let mut faces=0u64;
+        let mut steps=0;
+        let mut elapsed=0.;
+        let mut remainder=0.;
+        let mut retries=0;
+        let mut rejected=0;
+        let mut cap=mesh.maximum;
+        let mut repack=true;
+        let mut review=0;
+        self.volume.fill(0.);
+        if one {self.exchange.fill([0.;4]);}
+        while elapsed<duration && steps<limit {
+            if repack {
+                let start=Instant::now();
+                a.rebuild(mesh,&self.state,sparse,steps==0);
+                packs+=1;
+                lists+=start.elapsed().as_secs_f64();
+                repack=false;
+                review=steps+64;
+            }
+            let n=a.ids.len();
+            let m=a.faces.len();
+            cells+=n as u64;
+            faces+=m as u64;
+            if steps==0 && retries==0 {
+                for &i in &a.ids {cap=cap.min(mesh.cell_cap(i,self.state[i].q));}
+            }
+            let dt=cap.min((duration-elapsed)+remainder);
+            if dt<=0. || !dt.is_finite() {return Err("invalid local timestep".into());}
+            pass(&(mesh,&*a,self.state.as_slice(),dt),&mut self.base[..n],start);
+            pass(&(mesh,&*a,self.base.as_slice(),dt),&mut self.mid[..n],reconstruct);
+            pass(&(mesh,&*a,self.mid.as_slice()),&mut self.faces[..m],interface);
+            let mut bound=1e300_f64;
+            for face in &self.faces[..m] {bound=bound.min(face.limit);}
+            if dt>bound {
+                retries+=1;
+                rejected+=1;
+                if retries>=12 || fixed {return Err("local face CFL retry limit exceeded".into());}
+                cap=0.95*bound;
+                continue;
+            }
+            retries=0;
+            let increment=dt-remainder;
+            let mut end=elapsed+increment;
+            remainder=(end-elapsed)-increment;
+            if end<=elapsed {return Err("local clock did not advance".into());}
+            if duration-end<=8.881784197001252e-16*duration {end=duration;}
+            if dt<mesh.minimum && end<duration {return Err("local CFL below minimum_dt".into());}
+            if fixed && end<duration {return Err("CFL restricted the requested interval".into());}
+            let fluxes=Fluxes {mesh,set:a,base:&self.base,faces:&self.faces,dt};
+            pass(&fluxes,&mut self.donor[..n],draining);
+            pass(&(&fluxes,self.donor.as_slice()),&mut self.accepted[..m],accept);
+            pass(&(&fluxes,self.accepted.as_slice()),&mut self.pending[..n],advance);
+            cap=mesh.maximum;
+            for out in &self.pending[..n] {cap=cap.min(out.cap);}
+            if cap<=0. {return Err("negative or non-finite local Hancock trial".into());}
+            for (p,&i) in a.ids.iter().enumerate() {
+                let out=self.pending[p];
+                self.state[i].q=out.q;
+                if one {self.exchange[i]=out.exchange;}
+                for k in 0..4 {self.state[i].totals[k]+=out.exchange[k];}
+                if a.compact && out.q[0]>0. && !a.core[i] {repack=true;}
+            }
+            for (p,&k) in a.faces.iter().enumerate() {
+                self.volume[k]+=self.accepted[p].flux[0]*mesh.edges[k].span*dt;
+            }
+            elapsed=end;
+            steps+=1;
+            if one {break;}
+            if sparse && steps>=review {repack=true;}
+        }
+        if elapsed<duration && !one {return Err("local step limit exceeded".into());}
+        Ok(vec![elapsed,steps as f64,rejected as f64,cells as f64,faces as f64,
+            packs as f64,lists,timer.elapsed().as_secs_f64()])
+    }
+}

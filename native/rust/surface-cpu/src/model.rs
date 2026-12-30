@@ -52,7 +52,11 @@ impl Curve {
         let (mut next, mut high) = (0, end);
         while next < high {
             let mid = (next + high) / 2;
-            if self.time[mid] <= t { next = mid + 1; } else { high = mid; }
+            if self.time[mid] <= t {
+                next = mid + 1;
+            } else {
+                high = mid;
+            }
         }
         if next == 0 || next >= end {
             return Err("stage curve does not cover trial".into());
@@ -63,8 +67,8 @@ impl Curve {
 
     pub fn sample(&self, segment: Option<usize>, t: f64, offset: f64) -> Option<f64> {
         let i = segment?;
-        let fraction = ((t - self.time[i]) + offset) / (self.time[i+1] - self.time[i]);
-        Some(self.value[i] + fraction * (self.value[i+1] - self.value[i]))
+        let fraction = ((t - self.time[i]) + offset) / (self.time[i + 1] - self.time[i]);
+        Some(self.value[i] + fraction * (self.value[i + 1] - self.value[i]))
     }
 }
 
@@ -80,7 +84,11 @@ pub struct State {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Mode { Dense, Compact, Auto }
+pub enum Mode {
+    Dense,
+    Compact,
+    Auto,
+}
 
 pub struct Grid {
     pub nx: usize,
@@ -102,11 +110,15 @@ pub struct Grid {
 
 impl Grid {
     pub fn at(&self, x: usize, y: usize) -> usize {
-        (y+1)*self.stride + x+1
+        (y + 1) * self.stride + x + 1
     }
 
     pub fn width(&self, axis: usize) -> usize {
-        if axis == 0 { 1 } else { self.stride }
+        if axis == 0 {
+            1
+        } else {
+            self.stride
+        }
     }
 
     pub fn totals(&self, water: &[Water]) -> [f64; 5] {
@@ -114,9 +126,17 @@ impl Grid {
         let mut total = [0.; 5];
         let mut correction = [0.; 5];
         for (g, w) in self.geo.iter().zip(water) {
-            if !g.live { continue; }
-            let area = g.size[0]*g.size[1];
-            let values = [area*w.q[0], area*w.soil, area*w.added, w.incoming, w.outgoing];
+            if !g.live {
+                continue;
+            }
+            let area = g.size[0] * g.size[1];
+            let values = [
+                area * w.q[0],
+                area * w.soil,
+                area * w.added,
+                w.incoming,
+                w.outgoing,
+            ];
             for j in 0..5 {
                 let value = values[j] - correction[j];
                 let sum = total[j] + value;
@@ -147,9 +167,11 @@ impl State {
         }
         Ok(Trial {
             dt,
-            rain: [rain.sample(r, t, 0.25*dt).unwrap_or_default(),
-                   rain.sample(r, t, 0.75*dt).unwrap_or_default()],
-            stage: [x.sample(a, t, 0.5*dt), y.sample(b, t, 0.5*dt)],
+            rain: [
+                rain.sample(r, t, 0.25 * dt).unwrap_or_default(),
+                rain.sample(r, t, 0.75 * dt).unwrap_or_default(),
+            ],
+            stage: [x.sample(a, t, 0.5 * dt), y.sample(b, t, 0.5 * dt)],
         })
     }
 }

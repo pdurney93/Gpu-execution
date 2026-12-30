@@ -40,3 +40,28 @@ graph. Rebinds, restores and explicit steps invalidate this system.
 
 The hydraulic kernels adapt FloodWarp by Lincoln Agritech Ltd and Patrick
 Durney under AGPL-3.0-only. See the source headers and native notices.
+
+## Reproduce the locality measurements
+
+Run the coherent wet-fraction pairs in the installed environment. To test
+the explicit worker, install rasterio and unpack FloodWarp's verified
+Orton Bradley v0.1.0 archive first. Use Python's safe path option so the
+platform directory cannot shadow rasterio's affine dependency.
+
+```sh
+python -I platform/profile_surface_cpu.py
+PYTHONPATH=../FloodWarp python -P platform/profile_surface_cpu.py --orton orton_bradley_v0.1.0
+```
+
+The single-output profiling interval differs from the three-output Orton
+Bradley timing protocol. The row pipeline tested on b7d3ec7 was slower
+than whole passes on this case. See the archived CPU measurements.
+
+## Refined grids
+
+LeafSurface.from_floodwarp binds the oriented local face graph and the
+original reconstruction moments. The resident worker runs explicit
+Hancock with signed gathers, inlet and normal-depth closures, finite
+supply losses and an expanding active halo. A complete interval returns
+the conservative state, ledger and work counters. The face_volumes
+request reads signed integrated volumes for that interval.

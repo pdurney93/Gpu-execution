@@ -1,0 +1,656 @@
+{
+  "gpu_execution": "9922fac24240d4f7eb9b4ca5891cb560c0a92825",
+  "floodwarp": "9d47b70687990449e9c5244202ea02e355d24114",
+  "runner": "ubuntu-24.04 AMD EPYC 9V74, 2 cores, 4 logical CPUs, 15 GiB",
+  "job": 163160219206,
+  "results": [
+    {
+      "case": "lake",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 32,
+      "construct_s": 0.003203939999934846,
+      "prepare_s": 0.004496457000072951,
+      "advance_s": 0.027384569999981068,
+      "read_s": 0.00023820699993848393,
+      "budget": {
+        "rain": 0,
+        "infiltration": 0,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 1288.415101213961,
+        "residual": 0
+      },
+      "stats": {
+        "steps": 190,
+        "time_s": 32,
+        "loop_seconds": 0.027150179,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.000008893,
+        "dt_min_s": 0.05850686846525832,
+        "dt_max_s": 0.16900260916155993,
+        "dt_mean_s": 0.16842105263157894,
+        "dt_rms_s": 0.16861071223700078,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 1,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 2266848,
+        "threads": 4,
+        "cells": 391168,
+        "faces": 800672,
+        "list_s": 0.0000835430000000001,
+        "dense_trials": 191,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.0037154570000000006,
+          0.007423824000000001,
+          0.007398916000000002,
+          0.0022048819999999996,
+          0.006242638000000003
+        ]
+      },
+      "warp": {
+        "case": "lake",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 32,
+        "construct_s": 0.021271651000006386,
+        "prepare_s": 7.410000080199097e-7,
+        "advance_s": 0.20545271499997853,
+        "read_s": 0.0001094039999998131,
+        "budget": {
+          "rain": 0,
+          "infiltration": 0,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 1288.415101213961,
+          "residual": 0
+        },
+        "stats": {
+          "steps": 190,
+          "time_s": 32,
+          "loop_seconds": 0.15314226999998937,
+          "compilation_seconds": 0.05222255399996811,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.05850686846525832,
+          "dt_max_s": 0.1690026091615599,
+          "dt_mean_s": 0.16842105263157894,
+          "dt_rms_s": 0.16861071223700078,
+          "host_state_syncs": 191,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 1
+        }
+      },
+      "max_error": [
+        2.220446049250313e-16,
+        1.6211282795673708e-15,
+        2.4270748799130448e-15
+      ],
+      "max_peak_error": 2.220446049250313e-16,
+      "max_volume_error": {
+        "qx": 6.624257538682866e-14,
+        "qy": 8.886655163221262e-14
+      }
+    },
+    {
+      "case": "ritter",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 32,
+      "construct_s": 0.0041404529999908846,
+      "prepare_s": 0.004615765999915311,
+      "advance_s": 0.17128635400001713,
+      "read_s": 0.0004889020000291566,
+      "budget": {
+        "rain": 0,
+        "infiltration": 0,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 25600,
+        "residual": -3.637978807091713e-12
+      },
+      "stats": {
+        "steps": 552,
+        "time_s": 32,
+        "loop_seconds": 0.170974236,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.000015694,
+        "dt_min_s": 0.008016875780299415,
+        "dt_max_s": 0.10655049742308163,
+        "dt_mean_s": 0.057971014492753624,
+        "dt_rms_s": 0.05818049838033077,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 4,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 3000240,
+        "threads": 4,
+        "cells": 2277376,
+        "faces": 4705984,
+        "list_s": 0.00029667400000000073,
+        "dense_trials": 556,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.017463694999999984,
+          0.062038356999999975,
+          0.051769959,
+          0.007856033000000005,
+          0.03132706800000003
+        ]
+      },
+      "analytical_mae": [
+        0.0023447538430732,
+        0.008549539718425841,
+        0
+      ],
+      "warp": {
+        "case": "ritter",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 32,
+        "construct_s": 0.005390285999965272,
+        "prepare_s": 3.500000502754119e-7,
+        "advance_s": 0.6585200450000457,
+        "read_s": 0.00011298899994471867,
+        "budget": {
+          "rain": 0,
+          "infiltration": 0,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 25600,
+          "residual": -3.637978807091713e-12
+        },
+        "stats": {
+          "steps": 552,
+          "time_s": 32,
+          "loop_seconds": 0.6584184119999463,
+          "compilation_seconds": 0.00003400100001726969,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.00801687578029231,
+          "dt_max_s": 0.10655049742308163,
+          "dt_mean_s": 0.057971014492753624,
+          "dt_rms_s": 0.058180498380330785,
+          "host_state_syncs": 556,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 4
+        },
+        "analytical_mae": [
+          0.0023447538430731558,
+          0.008549539718425609,
+          0
+        ]
+      },
+      "max_error": [
+        6.8833827526759706e-15,
+        2.7783331191244542e-14,
+        0
+      ],
+      "max_peak_error": 1.7763568394002505e-15,
+      "max_volume_error": {
+        "qx": 1.1368683772161603e-13,
+        "qy": 0
+      }
+    },
+    {
+      "case": "stoker",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 32,
+      "construct_s": 0.0042316400000572685,
+      "prepare_s": 0.0044975189999831855,
+      "advance_s": 0.1468189549999579,
+      "read_s": 0.00036115099999278755,
+      "budget": {
+        "rain": 0,
+        "infiltration": 0,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 30719.999999999996,
+        "residual": 0
+      },
+      "stats": {
+        "steps": 385,
+        "time_s": 32,
+        "loop_seconds": 0.146544854,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.000015654,
+        "dt_min_s": 0.0251237183134414,
+        "dt_max_s": 0.1072368647341111,
+        "dt_mean_s": 0.08311688311688312,
+        "dt_rms_s": 0.08320741444724405,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 1,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 3000240,
+        "threads": 4,
+        "cells": 1581056,
+        "faces": 3267104,
+        "list_s": 0.00022146699999999996,
+        "dense_trials": 386,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.012402498,
+          0.06029444100000004,
+          0.04548851400000002,
+          0.005914295999999999,
+          0.022058359999999992
+        ]
+      },
+      "analytical_mae": [
+        0.0019883979246791447,
+        0.006480841851784853,
+        0
+      ],
+      "warp": {
+        "case": "stoker",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 32,
+        "construct_s": 0.00492794399997365,
+        "prepare_s": 5.510000846697949e-7,
+        "advance_s": 0.5261871129999918,
+        "read_s": 0.0001588879999872006,
+        "budget": {
+          "rain": 0,
+          "infiltration": 0,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 30720,
+          "residual": 0
+        },
+        "stats": {
+          "steps": 385,
+          "time_s": 32,
+          "loop_seconds": 0.5260921909999752,
+          "compilation_seconds": 0.000037266000049385184,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.025123718313448506,
+          "dt_max_s": 0.10723686473411109,
+          "dt_mean_s": 0.08311688311688312,
+          "dt_rms_s": 0.08320741444724407,
+          "host_state_syncs": 386,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 1
+        },
+        "analytical_mae": [
+          0.0019883979246792007,
+          0.006480841851785033,
+          0
+        ]
+      },
+      "max_error": [
+        2.020605904817785e-14,
+        8.910829973202139e-14,
+        0
+      ],
+      "max_peak_error": 3.4416913763379853e-15,
+      "max_volume_error": {
+        "qx": 2.5579538487363607e-13,
+        "qy": 0
+      }
+    },
+    {
+      "case": "thacker",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 32,
+      "construct_s": 0.005189716000018052,
+      "prepare_s": 0.004340092999996159,
+      "advance_s": 0.08042265500000667,
+      "read_s": 0.00041906800004198885,
+      "budget": {
+        "rain": 0,
+        "infiltration": 0,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 9216,
+        "residual": 0
+      },
+      "stats": {
+        "steps": 339,
+        "time_s": 32,
+        "loop_seconds": 0.080157477,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.000015303,
+        "dt_min_s": 0.050867479728019305,
+        "dt_max_s": 0.12623659289888567,
+        "dt_mean_s": 0.0943952802359882,
+        "dt_rms_s": 0.09523771368903544,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 1,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 3000240,
+        "threads": 4,
+        "cells": 1392640,
+        "faces": 2877760,
+        "list_s": 0.0001779830000000003,
+        "dense_trials": 340,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.010178835999999993,
+          0.023160848000000005,
+          0.02330999299999999,
+          0.004242389,
+          0.01894419200000001
+        ]
+      },
+      "analytical_mae": [
+        0.0006097484916012548,
+        0.0017994445537406964,
+        0
+      ],
+      "warp": {
+        "case": "thacker",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 32,
+        "construct_s": 0.006128943000021536,
+        "prepare_s": 4.1099997361015994e-7,
+        "advance_s": 0.3272427090000747,
+        "read_s": 0.00010637999992013647,
+        "budget": {
+          "rain": 0,
+          "infiltration": 0,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 9216.000000000002,
+          "residual": 0
+        },
+        "stats": {
+          "steps": 339,
+          "time_s": 32,
+          "loop_seconds": 0.3271504410000716,
+          "compilation_seconds": 0.00003728599995156401,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.05086747972802286,
+          "dt_max_s": 0.12623659289888567,
+          "dt_mean_s": 0.0943952802359882,
+          "dt_rms_s": 0.09523771368903544,
+          "host_state_syncs": 340,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 1
+        },
+        "analytical_mae": [
+          0.0006097484916012581,
+          0.00179944455374076,
+          0
+        ]
+      },
+      "max_error": [
+        1.5543122344752192e-15,
+        3.9968028886505635e-15,
+        0
+      ],
+      "max_peak_error": 1.5543122344752192e-15,
+      "max_volume_error": {
+        "qx": 1.1368683772161603e-13,
+        "qy": 0
+      }
+    },
+    {
+      "case": "weak",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 20,
+      "construct_s": 0.000961680000045817,
+      "prepare_s": 0.0030852029999550723,
+      "advance_s": 0.01889570100001947,
+      "read_s": 0.00013044500008163595,
+      "budget": {
+        "rain": 0,
+        "infiltration": 0,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 2662.3999999999996,
+        "residual": 4.547473508864641e-13
+      },
+      "stats": {
+        "steps": 175,
+        "time_s": 20,
+        "loop_seconds": 0.018731164,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.000002514,
+        "dt_min_s": 0.07462499280229906,
+        "dt_max_s": 0.11674471120641432,
+        "dt_mean_s": 0.11428571428571428,
+        "dt_rms_s": 0.11432564658679205,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 1,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 700056,
+        "threads": 4,
+        "cells": 112640,
+        "faces": 248688,
+        "list_s": 0.000014965999999999965,
+        "dense_trials": 176,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.0007324079999999997,
+          0.0077143459999999995,
+          0.00731851,
+          0.0002871250000000004,
+          0.002620978000000001
+        ]
+      },
+      "warp": {
+        "case": "weak",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 20,
+        "construct_s": 0.0010438340000291646,
+        "prepare_s": 3.000000106112566e-7,
+        "advance_s": 0.10231936299999234,
+        "read_s": 0.00008535799997844151,
+        "budget": {
+          "rain": 0,
+          "infiltration": 0,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 2662.4,
+          "residual": 0
+        },
+        "stats": {
+          "steps": 175,
+          "time_s": 20,
+          "loop_seconds": 0.10222793599996294,
+          "compilation_seconds": 0.00003564299993286113,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.07462499280229551,
+          "dt_max_s": 0.11674471120641432,
+          "dt_mean_s": 0.11428571428571428,
+          "dt_rms_s": 0.11432564658679206,
+          "host_state_syncs": 176,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 1
+        }
+      },
+      "max_error": [
+        1.354472090042691e-14,
+        4.245909179800833e-14,
+        0
+      ],
+      "max_peak_error": 1.354472090042691e-14,
+      "max_volume_error": {
+        "qx": 2.915809954595616e-14,
+        "qy": 0
+      }
+    },
+    {
+      "case": "rain",
+      "device": "rust:cpu",
+      "implicit": false,
+      "duration": 240,
+      "construct_s": 0.002638703999991776,
+      "prepare_s": 0.009955977000004168,
+      "advance_s": 1.0244402260000243,
+      "read_s": 0.0011803479999343836,
+      "budget": {
+        "rain": 1919.9999999999989,
+        "infiltration": 272.361317036078,
+        "boundary_inflow": 0,
+        "boundary_outflow": 0,
+        "storage": 59407.378839150035,
+        "residual": 3.637978807091713e-11
+      },
+      "stats": {
+        "steps": 590,
+        "time_s": 240,
+        "loop_seconds": 1.0241094,
+        "compilation_seconds": 0,
+        "graph_capture_seconds": 0,
+        "setup_seconds": 0,
+        "pipeline_seconds": 0,
+        "balance_check_seconds": 0.00005373,
+        "dt_min_s": 0.22816676635315503,
+        "dt_max_s": 0.4090132375277949,
+        "dt_mean_s": 0.4067796610169492,
+        "dt_rms_s": 0.4069035015822403,
+        "host_state_syncs": 1,
+        "cuda_graph": false,
+        "cpu_graph": false,
+        "rejected_cfl_trials": 1,
+        "backend": "rust_cpu",
+        "adapter": "Rust CPU"
+      },
+      "execution": {
+        "backend": "rust_cpu",
+        "device": "rust:cpu",
+        "execution": "auto",
+        "adapter": "Rust CPU",
+        "allocated_bytes": 9800784,
+        "threads": 4,
+        "cells": 9077760,
+        "faces": 18306816,
+        "list_s": 0.0009047209999999996,
+        "dense_trials": 591,
+        "compact_trials": 0,
+        "pressure_prepare_s": 0,
+        "pressure_s": 0,
+        "phase_s": [
+          0.19225005700000022,
+          0.3170403689999998,
+          0.2274042820000002,
+          0.02035563699999997,
+          0.26583821700000027
+        ]
+      },
+      "warp": {
+        "case": "rain",
+        "device": "cpu",
+        "implicit": false,
+        "duration": 240,
+        "construct_s": 0.005225530000075196,
+        "prepare_s": 3.499999365885742e-7,
+        "advance_s": 3.5128704319999997,
+        "read_s": 0.00015391099998396385,
+        "budget": {
+          "rain": 1919.999999999999,
+          "infiltration": 272.36131703607805,
+          "boundary_inflow": 0,
+          "boundary_outflow": 0,
+          "storage": 59407.378839150035,
+          "residual": 3.637978807091713e-11
+        },
+        "stats": {
+          "steps": 590,
+          "time_s": 240,
+          "loop_seconds": 3.5127814390000367,
+          "compilation_seconds": 0.000033140000027742644,
+          "graph_capture_seconds": 0,
+          "dt_min_s": 0.22816676635315503,
+          "dt_max_s": 0.4090132375277949,
+          "dt_mean_s": 0.4067796610169492,
+          "dt_rms_s": 0.4069035015822403,
+          "host_state_syncs": 591,
+          "cuda_graph": false,
+          "cpu_graph": false,
+          "rejected_cfl_trials": 1
+        }
+      },
+      "max_error": [
+        4.440892098500626e-16,
+        1.1813466871402056e-15,
+        1.322631782742223e-15
+      ],
+      "max_peak_error": 4.440892098500626e-16,
+      "max_volume_error": {
+        "qx": 6.139533326177116e-13,
+        "qy": 9.459794059196724e-13
+      }
+    }
+  ]
+}

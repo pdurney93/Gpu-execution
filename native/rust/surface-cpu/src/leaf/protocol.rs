@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! One mesh upload, resident state, and one transaction per water interval.
+//! Cell geometry and interface moments are prepared in FloodWarp.
+use super::*;
+use crate::{arg,encode,integer,number,reply};
+use std::io::{self,BufRead,Write};
+
+fn endpoint(value:usize)->usize {
+    if value==0 {NONE} else {value-1}
+}
+
+fn load(r:&mut impl BufRead)->Result<Engine> {
+    let n=integer(r)?;
+    let m=integer(r)?;
+    let interior=integer(r)?;
+    let rule=integer(r)?;
+    let gravity=number(r)?;
+    let dry=number(r)?;
+    let cfl=number(r)?;
+    let minimum=number(r)?;
+    let maximum=number(r)?;
+    if n==0 || n>4_000_000 || m==0 || m>6*n || interior>m || rule>2
+        || gravity<=0. || dry<0. || cfl<=0. || cfl>1. || minimum<0. || maximum<=0. || minimum>maximum {
+        return Err("invalid local hydraulic dimensions or time controls".into());
+    }
+    let mut sites=Vec::with_capacity(n);
+    for _ in 0..n {
+        let bed=number(r)?;
+        let rough=number(r)?;
+        let area=number(r)?;
+        let width=[number(r)?,number(r)?];
+        let skew=[number(r)?,number(r)?,number(r)?,number(r)?];
+        if area<=0. || width[0]<=0. || width[1]<=0. || rough<0. {
+            return Err("invalid local cell geometry or roughness".into());
+        }
+        sites.push(Site {bed,width,area,skew,complete:0,boundary:false,
+            control:Control{n:rough,..Control::default()}});
+    }
+    for s in &mut sites {
+        s.complete=integer(r)?;
+        if s.complete>3 {return Err("invalid local coverage".into());}
+    }
+    let mut edges=Vec::with_capacity(m);
+    let mut offsets=vec![0usize;n+1];
+    for k in 0..m {
+        let a=integer(r)?;
+        let b=integer(r)?;
+        let axis=integer(r)?;
+        if a>n || b>n || a==b || axis>1 || (a>0 && b>0)!=(k<interior) {
+            return Err("invalid signed local interface".into());
+        }
+        if a!=0 {offsets[a]+=1;}
+        if b!=0 {offsets[b]+=1;}
+        edges.push(Edge {ends:[endpoint(a),endpoint(b)],axis,span:0.,width:0.,
+            offset:[0.;4],kind:0,value:0.});
+    }
+    for e in &mut edges {
+        e.span=number(r)?;
+        e.width=number(r)?;
+        if e.width<=0. || e.span<=0. {return Err("invalid local interface span".into());}
+        for x in &mut e.offset {*x=number(r)?;}
+    }
+    for i in 0..n {offsets[i+1]+=offsets[i];}
+    let mut next=offsets[..n].to_vec();
+    let mut links=Vec::with_capacity(m+interior);
+    for _ in 0..m+interior {links.push(Link{face:0,side:0,other:NONE,metric:0.});}
+    // Stable positive incidences then stable negative incidences per row.
+    for side in 0..2 {
+        for (k,edge) in edges.iter().enumerate() {
+            let i=edge.ends[side];
+            if i==NONE {continue;}
+            links[next[i]]=Link{face:k,side,other:edge.ends[1-side],metric:0.};
+            next[i]+=1;
+        }
+    }
+    for link in &mut links {
+        if link.face<interior {link.metric=number(r)?;}
+    }
+    let physics=Physics {gravity,dry,mixed:false};
+    Ok(Engine::new(Mesh {physics,cfl,minimum,maximum,rule,interior,sites,edges,offsets,links}))
+}
+
+fn controls(mesh:&mut Mesh,r:&mut impl BufRead)->Result<()> {
+    for s in &mut mesh.sites {
+        s.control.rain=number(r)?;
+        s.control.sink=number(r)?;
+        s.boundary=false;
+        if s.control.rain<0. || s.control.sink<0. {return Err("negative local source".into());}
+    }
+    for e in &mut mesh.edges[mesh.interior..] {
+        e.kind=integer(r)?;
+        if !(1..=5).contains(&e.kind) {return Err("invalid exterior type".into());}
+        if e.kind==3 || e.kind==4 {mesh.sites[e.ends[0].min(e.ends[1])].boundary=true;}
+    }
+    for e in &mut mesh.edges[mesh.interior..] {
+        e.value=number(r)?;
+        if e.kind>=4 && e.value<=0. {return Err("invalid rating or discharge".into());}
+    }
+    Ok(())
+}
+
+fn upload(state:&mut [State],r:&mut impl BufRead)->Result<()> {
+    for s in state {
+        s.q=[number(r)?,number(r)?,number(r)?];
+        if s.q[0]<0. {return Err("negative starting depth".into());}
+        for t in &mut s.totals {*t=number(r)?;}
+    }
+    Ok(())
+}
+
+fn request(engine:&mut Engine,r:&mut impl BufRead,line:&str)->Result<Vec<u8>> {
+    let mut words=line.split_whitespace();
+    match words.next() {
+        Some("controls")=>{controls(&mut engine.mesh,r)?;Ok(vec![])},
+        Some("state")=>{upload(&mut engine.state,r)?;Ok(vec![])},
+        Some("volume")=>Ok(encode(&engine.volume)),
+        Some("advance")=>{
+            let duration=arg(&mut words)?;
+            let limit=arg(&mut words)?;
+            let sparse=arg::<usize>(&mut words)?!=0;
+            let one=arg::<usize>(&mut words)?!=0;
+            let fixed=arg::<usize>(&mut words)?!=0;
+            let mut fields=engine.run(duration,limit,sparse,one,fixed)?;
+            fields.reserve(7*engine.state.len());
+            for s in &engine.state {
+                fields.extend_from_slice(&s.q);
+                fields.extend_from_slice(&s.totals);
+            }
+            if one {
+                for row in &engine.exchange {fields.extend_from_slice(row);}
+            }
+            Ok(encode(&fields))
+        },
+        _=>Err("unknown leaf command".into())
+    }
+}
+
+pub fn serve(input:&mut impl BufRead,output:&mut impl Write)->io::Result<()> {
+    let mut engine=match load(input) {
+        Ok(e)=>e,
+        Err(msg)=>return reply(output,Err(msg))
+    };
+    reply(output,Ok(vec![]))?;
+    let mut line=String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)?==0 {return Ok(());}
+        let result=request(&mut engine,input,&line);
+        let failed=result.is_err();
+        reply(output,result)?;
+        // A short control/restart frame or failed interval invalidates this
+        // worker. FloodWarp keeps the complete pre-interval host state.
+        if failed {return Ok(());}
+    }
+}
