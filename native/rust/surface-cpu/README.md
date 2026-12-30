@@ -1,0 +1,42 @@
+# Resident Rust CPU surface worker
+
+This separate locked workspace needs neither Vulkan, shader tools nor a GPU.
+From the repository root, run the following commands with a stable Rust toolchain.
+
+```sh
+GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install .
+python -I platform/test_surface_cpu.py
+```
+
+From a FloodWarp Python 3.14 environment, add the FloodWarp checkout to
+PYTHONPATH for the channel and pressure qualification cases.
+
+```sh
+PYTHONPATH=../FloodWarp python platform/check_surface_cpu.py
+```
+
+CpuSurface shares the Surface input validation and binary options frame,
+accepted clock, gauges, durable fields and checkpoint protocol. A worker
+owns one fixed Rayon pool. Set threads=1 for deterministic qualification.
+The storage layout gives each padded cell its west and south face. Static
+row spans include high-side boundary faces. Positive films, rain, stage
+faces and their neighbours reactivate compact segments. Retired segments
+clear both state buffers. CFL rejections leave the accepted state untouched.
+Restore a checkpoint after a failed interval. Confirm the actual backend
+and allocation in plan.settings. The five phase_s values in plan.metrics()
+cover split sources, prediction and screening, faces and gravity, donor
+budgets, and the final hydraulic update. The pressure timers are subsets.
+
+Uniform square adaptive Hancock accepts implicit_gravity=True. The standard
+FloodWarp physical screen still selects full explicit steps at fast or
+exposed cells. Set local_switching=True for the bounded ten-substep band.
+The pressure operator is symmetric with a unit storage term. Select
+pressure_layout="dense", "packed" or "auto" and pressure_solver="pcg" or
+"chebyshev". Packed rows omit only disconnected zero-RHS identities.
+The polynomial path uses PCG beyond the approved spectral range. Check
+the true residual on every trial. The pressure_jvp and pressure_vjp
+methods differentiate the last accepted linear system on its fixed
+graph. Rebinds, restores and explicit steps invalidate this system.
+
+The hydraulic kernels adapt FloodWarp by Lincoln Agritech Ltd and Patrick
+Durney under AGPL-3.0-only. See the source headers and native notices.

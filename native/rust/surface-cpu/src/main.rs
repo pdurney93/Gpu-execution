@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Surface's little-endian options frame. One command per interval,
 //! observation group or explicit checkpoint. No Python step callbacks.
+mod band;
+mod gravity;
+mod pressure;
 mod execute;
 mod hancock;
 mod model;
@@ -235,10 +238,21 @@ impl Session {
                 let fixed = values(r,2*count)?;
                 return Ok(encode(&e.run(0.,count,false,false,&fixed)?));
             }
+            "pressure_system"|"pressure_jvp"|"pressure_vjp" => {
+                let planes = match op {"pressure_system"=>0,"pressure_jvp"=>3,_=>1};
+                let inputs = values(r,planes*n)?;
+                if e.failed { return Err("restore a checkpoint after a failed interval".into()); }
+                let pressure = e.gravity.as_mut().ok_or("gravity was not requested")?;
+                return Ok(encode(&pressure.action(&e.grid,op,&inputs)?));
+            }
             "metrics" => {
                 let m = &e.metrics;
-                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{}}}"#,
-                    m.cells,m.faces,m.lists,m.dense,m.compact).into_bytes());
+                let (prep,solve) = match &e.gravity {
+                    Some(p)=>(p.stats.prepare_s,p.stats.solve_s),
+                    None=>(0.,0.),
+                };
+                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"phase_s":{:?}}}"#,
+                    m.cells,m.faces,m.lists,m.dense,m.compact,m.phases).into_bytes());
             }
             "fields"|"volume"|"discharge" => {
                 let (start,len) = if op=="fields" {
@@ -307,6 +321,9 @@ impl Session {
             }
             _ => return Err("unknown CPU surface request".into()),
         }
+        if op!="release" {
+            if let Some(p) = &mut e.gravity { p.ready = false; }
+        }
         Ok(vec![])
     }
 }
@@ -331,11 +348,36 @@ fn main() -> io::Result<()> {
     rayon::ThreadPoolBuilder::new().num_threads(threads).build_global().expect("CPU thread pool");
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
-    let engine = match load(&mut input,mode) {
+    let mut engine = match load(&mut input,mode) {
         Ok(e)=>e,
         Err(error)=>return reply(&mut output,Err(error)),
     };
+    let method = args.next().unwrap_or_default();
+    let local = method=="--surface-local";
+    let implicit = local || method=="--surface-gravity";
+    if implicit {
+        let g = &engine.grid;
+        let [dx,dy] = g.geo[g.at(0,0)].size;
+        if dx!=dy || g.graded || g.limiter!=0 || g.directional {
+            return reply(&mut output,Err("gravity requires uniform square adaptive Hancock".into()));
+        }
+        let layout = match args.next().as_deref() {
+            Some("dense")=>pressure::Layout::Dense,
+            Some("packed")=>pressure::Layout::Packed,
+            Some("auto")=>pressure::Layout::Auto,
+            _=>return reply(&mut output,Err("invalid pressure layout".into())),
+        };
+        let polynomial = match args.next().as_deref() {
+            Some("chebyshev")=>true,
+            Some("pcg")=>false,
+            _=>return reply(&mut output,Err("invalid pressure solver".into())),
+        };
+        engine.gravity = Some(gravity::Gravity::new(g,layout,local,polynomial));
+    } else if method!="--surface-options" && !method.is_empty() {
+        return reply(&mut output,Err("unsupported CPU surface method".into()));
+    }
     let settings = format!(r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
+        "surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated());
     reply(&mut output,Ok(settings.into_bytes()))?;

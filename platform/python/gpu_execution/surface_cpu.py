@@ -28,9 +28,14 @@ class CpuSurface(Surface):
 
     _full_header = True
 
-    def __init__(self, *, threads=4, execution_mode="auto", **options):
-        if options.get("implicit_gravity"):
-            raise NotImplementedError("CPU gravity projection is not enabled in this release")
+    def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
+                 pressure_solver="pcg", **options):
+        if pressure_layout not in ("dense", "packed", "auto"):
+            raise ValueError("expected dense, packed or auto pressure layout")
+        if pressure_solver not in ("pcg", "chebyshev"):
+            raise ValueError("expected pcg or chebyshev pressure solver")
+        self.pressure_layout = pressure_layout
+        self.pressure_solver = pressure_solver
         self.threads = operator.index(threads)
         if isinstance(threads, bool) or not 1 <= self.threads <= 256:
             raise ValueError("threads must be between 1 and 256")
@@ -43,11 +48,12 @@ class CpuSurface(Surface):
         return executable()
 
     def _open(self, args, env=None):
-        super()._open([args[0], str(self.threads), self.mode])
+        super()._open([args[0], str(self.threads), self.mode, args[1],
+                       self.pressure_layout, self.pressure_solver])
 
     @classmethod
-    def from_floodwarp(cls, state, *, execution_mode="auto", threads=4):
-        return super().from_floodwarp(state, execution_mode=execution_mode, threads=threads)
+    def from_floodwarp(cls, state, *, execution_mode="auto", threads=4, **controls):
+        return super().from_floodwarp(state, execution_mode=execution_mode, threads=threads, **controls)
 
     def metrics(self):
         """Return work counts including rejected trials in the most recent interval."""

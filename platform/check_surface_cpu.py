@@ -52,9 +52,69 @@ def run(nx, ny, duration):
                                                atol=1.e-6, rtol=1.e-6)
 
 
+def check_gravity():
+    from check_floodwarp import compare_pressure_actions
+    from check_gravity import corridor
+    from floodwarp import create_overland_solver
+
+    y, x = np.indices((5, 9))
+    reference = create_overland_solver(
+        nx=9, ny=5, dx=2., dy=2., active_mask=np.ones_like(y, dtype=bool),
+        bed_elevation=np.zeros_like(x), manning_n=0., device="cpu",
+        implicit_gravity=True, local_switching=False, explicit_maximum_dt=2.)
+    reference.set_water_depth(depth=1. + .003*np.cos(np.pi*(x+.5)/9))
+    with CpuSurface.from_floodwarp(reference.capture_state()) as plan:
+        for interval in (1.26, .5):
+            reference.run_device_loop(duration=interval)
+            plan.run(interval)
+            compare_pressure_actions(plan, reference)
+
+    for local in (False, True):
+        y, x = np.indices((39, 97))
+        raised = (abs(x-48) <= 2) & (abs(y-19) <= 2)
+        solver = create_overland_solver(
+            nx=97, ny=39, dx=2., dy=2., device="cpu", bed_elevation=np.zeros_like(x), manning_n=0., active_mask=np.ones_like(raised),
+            implicit_gravity=True, local_switching=local)
+        solver.set_water_depth(depth=1.+.08*raised)
+        solver.set_momentum(hu=.2*raised, hv=.1*raised)
+        solver.set_source_rates(rain=2.e-5, infil=1.e-5)
+        qualify_projection(solver, 1.2, local)
+    solver, dt = corridor("cpu", implicit_gravity=True, local_switching=True)
+    qualify_projection(solver, dt, False)
+
+
+def qualify_projection(solver, duration, band):
+    initial = solver.capture_state()
+    reference = solver.run_device_loop(duration=duration)
+    expected = solver.get_conservative_state()
+    print("Warp pressure", reference, solver.cumulative_accounting(), flush=True)
+    for method, layout in (("pcg", "packed"), ("chebyshev", "dense"), ("chebyshev", "packed")):
+        with CpuSurface.from_floodwarp(initial, threads=4, pressure_solver=method,
+                                       pressure_layout=layout) as plan:
+            start = plan.checkpoint()
+            report = plan.run(duration, record_clock=True)
+            schedule = report.pop("schedule")
+            q = plan.get_conservative_state()
+            print("Rust pressure", method, layout, report, plan.metrics(),
+                  "max error", np.max(abs(q-expected)), flush=True)
+            for name in ("steps", "pressure_steps", "rejected_cfl_trials"):
+                assert report[name] == reference[name]
+            if band:
+                assert report["local_steps"] == reference["local_steps"] == 2
+                assert report["local_peak_cells"] == reference["local_peak_cells"]
+            assert report["pressure_residual_fraction"] <= 1.005
+            np.testing.assert_allclose(q, expected, atol=1.e-9)
+            for key, value in solver.get_cumulative_face_volumes().items():
+                np.testing.assert_allclose(plan.get_cumulative_face_volumes()[key], value, atol=1.e-8)
+            plan.restore(start)
+            plan.replay_steps(schedule)
+            np.testing.assert_array_equal(plan.get_conservative_state(), q)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
     parser.add_argument("--ny", type=int, default=128)
     parser.add_argument("--duration", type=float, default=30.)
     run(**vars(parser.parse_args()))
+    check_gravity()

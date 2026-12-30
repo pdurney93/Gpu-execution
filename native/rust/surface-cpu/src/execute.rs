@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Disjoint row segments with ordered reductions. Workers never scatter
 //! across a chunk boundary. A face belongs to the cell on its positive side.
+use crate::gravity::Gravity;
 use crate::hancock::*;
 use crate::model::*;
 use rayon::prelude::*;
 use std::time::Instant;
 
 #[derive(Default, Clone)]
-struct Block {
+pub(crate) struct Block {
+    begin: usize,
+    end: usize,
     wet: bool,
     always: bool,
     rain: bool,
     needed: bool,
     retire: u8,
-    run: bool,
+    pub run: bool,
     speed: [f64;2],
     cells: usize,
     faces: usize,
@@ -24,7 +27,7 @@ type Kernel<C,T> = fn(&C, usize, &mut [T], &mut Block);
 type Work<'a,C,T> = (usize, ((&'a mut [T], &'a mut Block), (&'a C, Kernel<C,T>)));
 
 fn visit<C,T>((i,((out,block),(ctx,op))): Work<C,T>) {
-    if block.run { op(ctx,i*BLOCK,out,block); }
+    if block.run { op(ctx,i*BLOCK+block.begin,&mut out[block.begin..block.end],block); }
 }
 
 fn pass<C: Sync,T: Send>(ctx: &C, out: &mut [T], blocks: &mut [Block], parallel: bool, op: Kernel<C,T>) {
@@ -35,7 +38,7 @@ fn pass<C: Sync,T: Send>(ctx: &C, out: &mut [T], blocks: &mut [Block], parallel:
             .enumerate().with_min_len(4).for_each(visit::<C,T>);
     } else {
         for (i,(slice,block)) in out.chunks_mut(BLOCK).zip(blocks).enumerate() {
-            if block.run { op(ctx,i*BLOCK,slice,block); }
+            visit((i,((slice,block),(ctx,op))));
         }
     }
 }
@@ -47,12 +50,14 @@ pub struct Metrics {
     pub lists: f64,
     pub compact: u64,
     pub dense: u64,
+    pub phases: [f64;5],
 }
 
 pub struct Engine {
     pub grid: Grid,
     pub state: State,
     pub metrics: Metrics,
+    pub gravity: Option<Gravity>,
     blocks: Vec<Block>,
     first: Vec<First>,
     mid: Vec<Trace>,
@@ -68,7 +73,7 @@ impl Engine {
     pub fn new(grid: Grid, state: State) -> Self {
         let n = grid.geo.len();
         let mut engine = Self {
-            grid, state, metrics: Metrics::default(),
+            grid, state, gravity:None, metrics: Metrics::default(),
             blocks: vec![Block::default(); n/BLOCK],
             first: vec![First::default();n],
             mid: vec![Trace::default();n],
@@ -83,7 +88,8 @@ impl Engine {
 
     pub fn allocated(&self) -> usize {
         use std::mem::size_of_val as bytes;
-        bytes(self.grid.geo.as_slice()) + bytes(self.state.controls.as_slice())
+        let extra = self.gravity.as_ref().map_or(0,Gravity::bytes);
+        extra + bytes(self.grid.geo.as_slice()) + bytes(self.state.controls.as_slice())
         + 2*bytes(self.state.water.as_slice()) + bytes(self.blocks.as_slice())
         + bytes(self.first.as_slice()) + bytes(self.mid.as_slice())
         + bytes(self.faces.as_slice()) + bytes(self.donor.as_slice())
@@ -101,6 +107,14 @@ impl Engine {
             let b = &mut self.blocks[k/BLOCK];
             let c = &self.state.controls[k];
             let w = &self.state.water[k];
+            // Static mask spans must also own high-side external faces.
+            // Retain arbitrary imported face history until cleared.
+            if g.live || (k>0 && self.grid.geo[k-1].live)
+                || (k>=self.grid.stride && self.grid.geo[k-self.grid.stride].live)
+                || w.flux != [0.;2] {
+                if b.end==0 { b.begin = k%BLOCK; }
+                b.end = k%BLOCK+1;
+            }
             b.wet |= w.q[0]>0.;
             if w.flux != [0.;2] { b.retire = 2; }
             b.always |= (g.live && c.rain>0.) || g.kind.contains(&3);
@@ -133,7 +147,7 @@ impl Engine {
         if self.dense { self.metrics.dense+=1; } else { self.metrics.compact+=1; }
         self.parallel = (if self.dense {n} else {active})*BLOCK >= 2048 && rayon::current_num_threads()>1;
         for b in &mut self.blocks {
-            b.run = self.dense || b.needed || b.retire>0;
+            b.run = b.end>0 && (self.dense || b.needed || b.retire>0);
             b.speed = [0.;2];
             b.cells = 0;
             b.faces = 0;
@@ -147,9 +161,20 @@ impl Engine {
         let grid = &self.grid;
         let blocks = &mut self.blocks;
         let parallel = self.parallel;
+        let phase = Instant::now();
         pass(&(grid,&self.state,trial), &mut self.first,blocks,parallel,sources);
+        self.metrics.phases[0] += phase.elapsed().as_secs_f64();
+        let phase = Instant::now();
+        let projection = match &mut self.gravity {
+            Some(pressure) => pressure.screen(grid,&self.first,blocks),
+            None => None,
+        };
         pass(&(grid,self.first.as_slice(),trial), &mut self.mid,blocks,parallel,predict);
-        pass(&(grid,&self.state,self.mid.as_slice(),trial), &mut self.faces,blocks,parallel,flux);
+        self.metrics.phases[1] += phase.elapsed().as_secs_f64();
+        let phase = Instant::now();
+        if projection.is_none() {
+            pass(&(grid,&self.state,self.mid.as_slice(),trial), &mut self.faces,blocks,parallel,flux);
+        }
         let mut rate = [0.0_f64;2];
         for b in blocks.iter() {
             rate[0] = rate[0].max(b.speed[0]);
@@ -158,18 +183,26 @@ impl Engine {
             self.metrics.faces += b.faces as u64;
         }
         let signal = if grid.directional {rate[0]+rate[1]} else {2.*rate[0].max(rate[1])};
-        let bound = if signal>0. {grid.cfl/signal} else {1e100};
-        if !signal.is_finite() || bound < grid.min_dt {
+        let bound = if let (Some(pressure),Some(cap)) = (&mut self.gravity,projection) {
+            self.metrics.faces += pressure.face_count(grid);
+            pressure.project(grid,&self.state,&mut self.first,&mut self.mid,&mut self.faces,trial,cap)
+        } else if signal>0. {grid.cfl/signal} else {1e100};
+        if !signal.is_finite() || !bound.is_finite() || bound<=0. || bound < grid.min_dt {
             return Err("invalid signal or CFL below minimum dt".into());
         }
+        self.metrics.phases[2] += phase.elapsed().as_secs_f64();
         if trial.dt > bound { return Ok(bound); }
+        let phase = Instant::now();
         pass(&(grid,self.first.as_slice(),self.faces.as_slice(),trial), &mut self.donor,blocks,parallel,budget);
+        self.metrics.phases[3] += phase.elapsed().as_secs_f64();
+        let phase = Instant::now();
         let update = Update {grid,state:&self.state, first:&self.first, mid:&self.mid,
                              faces:&self.faces, donor:&self.donor, trial};
         pass(&update,&mut self.pending,blocks,parallel,advance);
         for b in blocks.iter() {
             if b.invalid { return Err("non-finite or negative hydraulic trial".into()); }
         }
+        self.metrics.phases[4] += phase.elapsed().as_secs_f64();
         std::mem::swap(&mut self.pending,&mut self.state.water);
         Ok(bound)
     }
@@ -315,7 +348,8 @@ impl Engine {
         let start = self.state.time;
         let end = if fixed.is_empty() {start+duration} else {fixed[fixed.len()-2]+fixed[fixed.len()-1]};
         if !end.is_finite() || end<=start || limit == 0 { return Err("invalid surface interval".into()); }
-        let mut v = vec![0.0_f64;86];
+        let mut v = vec![0.0_f64; if self.gravity.is_some() {96} else {86}];
+        if let Some(p) = &mut self.gravity { p.stats = Default::default(); }
         v[4] = f64::INFINITY;
         let mut steps = 0;
         let mut proposal = self.state.next;
@@ -372,6 +406,7 @@ impl Engine {
         v[18] = 1.;
         v[19] = -1.;
         v[20] = self.state.next;
+        if let Some(p) = &self.gravity { v[86..96].copy_from_slice(&p.stats.report()); }
         self.failed = false;
         Ok(v)
     }
