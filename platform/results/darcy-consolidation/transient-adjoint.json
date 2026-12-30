@@ -1,0 +1,302 @@
+{
+  "cuda": {
+    "profile": "cuda",
+    "shape": [
+      3,
+      161,
+      257
+    ],
+    "model_s": 0.40650778700364754,
+    "forward_and_bind_s": 1.1772921119991224,
+    "cold": {
+      "tangent_s": 0.7650226000114344,
+      "reverse_s": 0.8430935009964742,
+      "tangent_iterations": 120,
+      "reverse_iterations": 125,
+      "duality_error": 1.3905543383430086e-14,
+      "product": -0.14285758822209507
+    },
+    "warm": [
+      {
+        "tangent_s": 0.7452026899845805,
+        "reverse_s": 0.6818991510081105,
+        "tangent_iterations": 120,
+        "reverse_iterations": 125,
+        "duality_error": 1.4016565685892601e-14,
+        "product": -0.14285758822209507
+      },
+      {
+        "tangent_s": 0.7129080749873538,
+        "reverse_s": 0.6850404030119535,
+        "tangent_iterations": 120,
+        "reverse_iterations": 125,
+        "duality_error": 1.404432126150823e-14,
+        "product": -0.14285758822209518
+      },
+      {
+        "tangent_s": 0.7235981169797014,
+        "reverse_s": 0.7286145060206763,
+        "tangent_iterations": 120,
+        "reverse_iterations": 125,
+        "duality_error": 1.4099832412739488e-14,
+        "product": -0.14285758822209527
+      }
+    ],
+    "python_rss_kib": 598496,
+    "seconds": 0.5854719780327287,
+    "numerical_setup_seconds": 0.5370060699642636,
+    "solution_retrieval_seconds": 0.002212463994510472,
+    "independent_acceptance_seconds": 0,
+    "outer_iterations": 23,
+    "krylov_iterations": 160,
+    "sparse_recovery_solves": 0,
+    "derivative_rtol": 1e-11,
+    "max_abs_difference_from_cached_vulkan": {
+      "heads": 1.49036338825681e-11,
+      "gradient": 2.310995839138741e-11,
+      "tangent": 5.5246250824959875e-12
+    },
+    "warm_median_reverse_s": 0.6850404030119535,
+    "warm_median_tangent_s": 0.7235981169797014
+  },
+  "cuda-matched": {
+    "profile": "cuda",
+    "derivative_rtol": 1e-12,
+    "shape": [
+      3,
+      161,
+      257
+    ],
+    "model_s": 0.44734684500144795,
+    "forward_and_bind_s": 1.3632878479838837,
+    "cold": {
+      "tangent_s": 0.7928704580117483,
+      "reverse_s": 0.8121345539984759,
+      "tangent_iterations": 131,
+      "reverse_iterations": 138,
+      "duality_error": 4.371503159461554e-13,
+      "product": -0.1428575882235147
+    },
+    "warm": [
+      {
+        "tangent_s": 0.8408127280126791,
+        "reverse_s": 0.7634415199863724,
+        "tangent_iterations": 131,
+        "reverse_iterations": 138,
+        "duality_error": 4.3703929364369287e-13,
+        "product": -0.1428575882235148
+      },
+      {
+        "tangent_s": 0.8044845690019429,
+        "reverse_s": 0.8485431819863152,
+        "tangent_iterations": 131,
+        "reverse_iterations": 138,
+        "duality_error": 4.3703929364369287e-13,
+        "product": -0.14285758822351474
+      },
+      {
+        "tangent_s": 0.7924614099902101,
+        "reverse_s": 0.7748568789975252,
+        "tangent_iterations": 131,
+        "reverse_iterations": 138,
+        "duality_error": 4.3712256037053976e-13,
+        "product": -0.14285758822351463
+      }
+    ],
+    "python_rss_kib": 595848,
+    "seconds": 0.6871760850190185,
+    "numerical_setup_seconds": 0.6108010409516282,
+    "solution_retrieval_seconds": 0.0027271990256849676,
+    "independent_acceptance_seconds": 0,
+    "outer_iterations": 23,
+    "krylov_iterations": 160,
+    "sparse_recovery_solves": 0,
+    "max_abs_difference_from_cached_vulkan": {
+      "heads": 1.49036338825681e-11,
+      "gradient": 3.4690444961071876e-12,
+      "tangent": 5.018986962146421e-12
+    },
+    "warm_median_reverse_s": 0.7748568789975252,
+    "warm_median_tangent_s": 0.8044845690019429
+  },
+  "vulkan": {
+    "profile": "vulkan",
+    "shape": [
+      3,
+      161,
+      257
+    ],
+    "model_s": 0.4181431149772834,
+    "forward_and_bind_s": 0.805270177021157,
+    "cold": {
+      "tangent_s": 0.48923577897949144,
+      "reverse_s": 0.5717047910147812,
+      "tangent_iterations": 89,
+      "reverse_iterations": 101,
+      "duality_error": 5.829225990794384e-13,
+      "product": -0.1428575882240518
+    },
+    "warm": [
+      {
+        "tangent_s": 0.4764586199889891,
+        "reverse_s": 0.5757616609917022,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      },
+      {
+        "tangent_s": 0.44800220598699525,
+        "reverse_s": 0.5132517199963331,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      },
+      {
+        "tangent_s": 0.49556781200226396,
+        "reverse_s": 0.5409512350161094,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      }
+    ],
+    "python_rss_kib": 326844,
+    "seconds": 0.216868671,
+    "numerical_setup_seconds": 0.1845037280092894,
+    "solution_retrieval_seconds": 0.04960444406509417,
+    "independent_acceptance_seconds": 0,
+    "outer_iterations": 21,
+    "krylov_iterations": 90,
+    "sparse_recovery_solves": 0,
+    "derivative_rtol": 1e-12,
+    "max_abs_difference_from_cached_vulkan": {
+      "heads": 0.0,
+      "gradient": 0.0,
+      "tangent": 0.0
+    },
+    "warm_median_reverse_s": 0.5409512350161094,
+    "warm_median_tangent_s": 0.4764586199889891
+  },
+  "vulkan-cached": {
+    "profile": "vulkan",
+    "shape": [
+      3,
+      161,
+      257
+    ],
+    "model_s": 0.5462450189806987,
+    "forward_and_bind_s": 0.897840896010166,
+    "cold": {
+      "tangent_s": 0.36437557300087065,
+      "reverse_s": 0.671242224983871,
+      "tangent_iterations": 89,
+      "reverse_iterations": 101,
+      "duality_error": 5.829225990794384e-13,
+      "product": -0.1428575882240518
+    },
+    "warm": [
+      {
+        "tangent_s": 0.3245207979925908,
+        "reverse_s": 0.40943292499287054,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      },
+      {
+        "tangent_s": 0.35182732800603844,
+        "reverse_s": 0.3963469360023737,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      },
+      {
+        "tangent_s": 0.31921547499950975,
+        "reverse_s": 0.4075174239987973,
+        "tangent_iterations": 89,
+        "reverse_iterations": 101,
+        "duality_error": 5.829225990794384e-13,
+        "product": -0.1428575882240518
+      }
+    ],
+    "python_rss_kib": 331796,
+    "seconds": 0.206113331,
+    "numerical_setup_seconds": 0.1857697769910034,
+    "solution_retrieval_seconds": 0.029850967021816822,
+    "independent_acceptance_seconds": 0,
+    "outer_iterations": 21,
+    "krylov_iterations": 90,
+    "sparse_recovery_solves": 0,
+    "derivative_rtol": 1e-12,
+    "max_abs_difference_from_cached_vulkan": {
+      "heads": 0.0,
+      "gradient": 0.0,
+      "tangent": 0.0
+    },
+    "warm_median_reverse_s": 0.4075174239987973,
+    "warm_median_tangent_s": 0.3245207979925908
+  },
+  "rust": {
+    "profile": "rust",
+    "shape": [
+      3,
+      161,
+      257
+    ],
+    "model_s": 0.10322113902657293,
+    "forward_and_bind_s": 4.665594431979116,
+    "cold": {
+      "tangent_s": 1.5218272529891692,
+      "reverse_s": 1.516637502994854,
+      "tangent_iterations": 124,
+      "reverse_iterations": 142,
+      "duality_error": 1.5059897773284092e-12,
+      "product": -0.14285758822214575
+    },
+    "warm": [
+      {
+        "tangent_s": 1.2656569780083373,
+        "reverse_s": 1.4870200320146978,
+        "tangent_iterations": 124,
+        "reverse_iterations": 142,
+        "duality_error": 1.5059897773284092e-12,
+        "product": -0.14285758822214575
+      },
+      {
+        "tangent_s": 1.2607085170166101,
+        "reverse_s": 1.384042657999089,
+        "tangent_iterations": 124,
+        "reverse_iterations": 142,
+        "duality_error": 1.5059897773284092e-12,
+        "product": -0.14285758822214575
+      },
+      {
+        "tangent_s": 1.248618580022594,
+        "reverse_s": 1.6083323489874601,
+        "tangent_iterations": 124,
+        "reverse_iterations": 142,
+        "duality_error": 1.5059897773284092e-12,
+        "product": -0.14285758822214575
+      }
+    ],
+    "python_rss_kib": 400212,
+    "seconds": 4.655079777992796,
+    "numerical_setup_seconds": 0.001235371979419142,
+    "solution_retrieval_seconds": 0,
+    "independent_acceptance_seconds": 0,
+    "outer_iterations": 14,
+    "krylov_iterations": 427,
+    "sparse_recovery_solves": 0,
+    "derivative_rtol": 1e-12,
+    "max_abs_difference_from_cached_vulkan": {
+      "heads": 1.4937384662516706e-11,
+      "gradient": 8.851586130731448e-12,
+      "tangent": 1.8424900494196095e-11
+    },
+    "warm_median_reverse_s": 1.4870200320146978,
+    "warm_median_tangent_s": 1.2607085170166101
+  }
+}

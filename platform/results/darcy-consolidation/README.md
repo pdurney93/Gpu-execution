@@ -341,3 +341,35 @@ with graphs took 8.497 s for trials and 9.247 s for the warm run. Vulkan
 took 4.39 s and 5.51 s respectively. Trials include scalar reports.
 Maximum concentration difference was 7.22e-15. Both preserved mass to
 better than 1e-12 relative.
+
+## Native transient adjoint actions on the GTX 1050
+
+[Trajectory results](transient-adjoint.json) use the four-step 124,131-site
+convertible problem with changing source rates. DarcyWarp 9f956ad and
+GPU Execution 7336178. Run
+`python -m working_tests.benchmark_transient_adjoint PROFILE OUTPUT.npz`
+in the DarcyWarp dev checkout separately for cuda, vulkan and rust.
+Compare heads, tangent and gradient in the archives. The first action
+pair warms the plan. The table gives the median of the next three
+pairs on the same accepted trajectory. Timings include physical control
+maps, device operations, checkpoint restores and NumPy results. They
+exclude forward preparation, solve and binding, recorded separately.
+CUDA and Rust use per-step native checkpoints. Vulkan uses one resident
+schedule per trajectory. The benchmark checks the transpose product on
+each pair. It uses native DarcyWarp construction throughout.
+
+| Backend | Derivative relative target | Tangent s | Reverse s |
+|---|---:|---:|---:|
+| Warp CUDA packed default derivative | 1e-11 | 0.724 | 0.685 |
+| Warp CUDA packed matched derivative | 1e-12 | 0.804 | 0.775 |
+| Rust CPU one thread | 1e-12 | 1.261 | 1.487 |
+| Direct Vulkan before reuse | 1e-12 | 0.476 | 0.541 |
+| Direct Vulkan after reuse | 1e-12 | 0.325 | 0.408 |
+
+The script selects the matched target. Omit the explicit CUDA rtol for
+the default derivative. Reuse applies only to the current accepted
+state. Refresh or close releases the cached partials. Long histories
+stream when the additional maps would exceed 64 MiB. No head, tangent
+or gradient changed with reuse. The maximum absolute gradient difference
+against matched CUDA was 3.47e-12. The largest transpose discrepancy over
+all backends was below 1.6e-12. No sparse recovery was recorded.
