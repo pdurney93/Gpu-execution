@@ -61,6 +61,9 @@ class SurfaceTest(unittest.TestCase):
             state = plan.get_conservative_state()
             plan.restore(before)
             plan.set_bed(bed_elevation=-z)
+            bed = [("bed", [4, 12, 4])]
+            sample = z.ravel()[[4, 12, 4]]
+            np.testing.assert_array_equal(plan.gauges(bed), -sample)
             plan.replay_steps(clock)
             self.assertGreater(abs(plan.get_conservative_state()-state).max(), 1.e-5)
             plan.restore(before)
@@ -69,6 +72,8 @@ class SurfaceTest(unittest.TestCase):
             self.assertEqual(plan.take_transfers()["bulk_upload_bytes"], z.nbytes)
             plan.replay_steps(clock, tangent=True)
             np.testing.assert_array_equal(state, plan.get_conservative_state())
+            np.testing.assert_array_equal(plan.gauges(bed), sample)
+            np.testing.assert_array_equal(plan.gauges(bed, tangent=True), sample)
             gauges = [("depth", np.arange(z.size))]
             first = plan.gauges(gauges, tangent=True)
             self.assertGreater(abs(first).max(), 1.e-6)

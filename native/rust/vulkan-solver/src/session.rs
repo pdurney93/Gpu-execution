@@ -441,7 +441,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_record_replay":{linear},"surface_links":{links},"surface_opening_actions":{linear},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_bed_gauges":true,"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_record_replay":{linear},"surface_links":{links},"surface_opening_actions":{linear},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),

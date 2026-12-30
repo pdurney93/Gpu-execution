@@ -470,3 +470,13 @@ last accepted volumes and logs. `opening_controls` replaces continuous
 fields, including any required ordering change. Types, cells and check
 valves stay fixed. The action conditions on the current signed ordering
 and all executed branches. It excludes the derivative of switching.
+
+### Hydraulic elevation gauges
+
+A worker advertising `surface_bed_gauges` accepts sparse bed samples after
+the existing cell, face and opening planes. Their values belong to the
+current device state. This matters for terrain trials and checkpoint
+restoration. FloodWarp uses two aligned sets of addresses for water level,
+so depth and bed travel in the same call. The tangent uses the same pair
+and the reverse seed table coalesces repeated addresses. A fixed offset
+for the initial terrain is appropriate only when elevations stay fixed.

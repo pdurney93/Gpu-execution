@@ -642,7 +642,7 @@ class Surface(_TransientWorker):
         nodes, weights = [], []
         for name, ids, seed in observations:
             if name not in layout or name not in (
-                "depth", "hu", "hv", "soil", "flux_x", "flux_y", "volume_x", "volume_y",
+                "depth", "hu", "hv", "soil", "bed", "flux_x", "flux_y", "volume_x", "volume_y",
                 "structure_volume", "structure_discharge",
             ):
                 raise ValueError(f"Unsupported observation {name!r}")
@@ -822,7 +822,7 @@ class Surface(_TransientWorker):
         """Gather accepted cell and face values in request order.
 
         Pass (name, flat indices) pairs. Cell fields are depth, hu, hv,
-        peak, soil, rain_sum, inflow and outflow. Face fields are flux_x,
+        peak, soil, rain_sum, inflow, outflow and bed. Face fields are flux_x,
         flux_y, volume_x and volume_y. Fluxes are signed per unit width.
         """
         ny, nx = self.shape
@@ -837,11 +837,15 @@ class Surface(_TransientWorker):
             first = 8*n + 2*(fx+fy)
             layout["structure_volume"] = first, self.link_count
             layout["structure_discharge"] = first+self.link_count, self.link_count
+        if self.settings.get("surface_bed_gauges"):
+            layout["bed"] = 8*n + 2*(fx+fy+self.link_count), n
         if tangent:
             fields, _ = self._derivative_layout()
             layout = {name: (sl.start, sl.stop-sl.start) for name, sl in fields.items() if name in layout}
         addresses = []
         for field, nodes in requests:
+            if field == "bed" and field not in layout:
+                raise RuntimeError("Update GPU Execution to sample the current bed elevation")
             if field not in layout:
                 raise ValueError(f"unknown gauge field {field!r}")
             start, count = layout[field]

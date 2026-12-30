@@ -1324,6 +1324,10 @@ impl Surface {
                     base + len + link
                 } else if link < 2 * count {
                     base + 7 * (link - count)
+                } else if link < 2 * count + self.n {
+                    // Stage observations must see the bed of the live
+                    // checkpoint, including a trial elevation rebind.
+                    16 + link - 2 * count
                 } else {
                     return Err("unknown surface gauge".into());
                 });

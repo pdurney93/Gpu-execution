@@ -317,6 +317,11 @@ fn at(e: &Engine, address: usize) -> Result<f64> {
     let nf = fx + n + g.nx;
     let offset = address - 8 * n;
     if offset >= 2 * nf {
+        let first_bed = 2 * (nf + e.state.records.len());
+        if (first_bed..first_bed + n).contains(&offset) {
+            let i = offset - first_bed;
+            return Ok(g.geo[g.at(i % g.nx, i / g.nx)].bed);
+        }
         return e.state.records.gauge(offset - 2 * nf);
     }
     let axis = usize::from(offset % nf >= fx);
@@ -833,7 +838,7 @@ fn main() -> io::Result<()> {
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_reverse_seeds":{samples},"surface_tape_steps":1,
-        "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},
+        "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},"surface_bed_gauges":true,
         "surface_structures":{network},"surface_opening_actions":{openings},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)
     );
