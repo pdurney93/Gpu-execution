@@ -128,7 +128,10 @@ pub(super) unsafe fn mask_bits(mask: V) -> i32 {
     let lo = vreinterpretq_u64_f64(mask[0]);
     let hi = vreinterpretq_u64_f64(mask[1]);
     let selector = vld1q_u64([1, 2].as_ptr());
-    let merged = vorrq_u64(vandq_u64(lo, selector), vandq_u64(hi, vshlq_n_u64::<2>(selector)));
+    let merged = vorrq_u64(
+        vandq_u64(lo, selector),
+        vandq_u64(hi, vshlq_n_u64::<2>(selector)),
+    );
     vaddvq_u64(merged) as i32
 }
 
@@ -139,7 +142,10 @@ pub(super) unsafe fn smooth(code: i32, axis: usize) -> V {
     let flags = vmovl_u16(low);
     let bit = vdupq_n_u64(1 << axis);
     let mut masks = zero();
-    for (i, pair) in [vget_low_u32(flags), vget_high_u32(flags)].into_iter().enumerate() {
+    for (i, pair) in [vget_low_u32(flags), vget_high_u32(flags)]
+        .into_iter()
+        .enumerate()
+    {
         let set = vandq_u64(vmovl_u32(pair), bit);
         masks[i] = vreinterpretq_f64_u64(vceqq_u64(set, vdupq_n_u64(0)));
     }

@@ -5,24 +5,12 @@ use std::arch::x86_64::*;
 pub(super) type V = __m256d;
 
 pub(super) use std::arch::x86_64::{
-    _mm256_add_pd as vadd,
-    _mm256_sub_pd as vsub,
-    _mm256_mul_pd as vmul,
-    _mm256_div_pd as vdiv,
-    _mm256_sqrt_pd as vsqrt,
-    _mm256_set1_pd as splat,
-    _mm256_setzero_pd as zero,
-    _mm256_setr_pd as pack,
-    _mm256_and_pd as vand,
-    _mm256_andnot_pd as and_not,
-    _mm256_or_pd as vor,
-    _mm256_xor_pd as vxor,
-    _mm256_movemask_pd as mask_bits,
-    _mm256_blendv_pd as choose,
-    _mm256_min_pd as vmin,
-    _mm256_max_pd as vmax,
-    _mm256_loadu_pd as load4,
-    _mm256_storeu_pd as store4,
+    _mm256_add_pd as vadd, _mm256_and_pd as vand, _mm256_andnot_pd as and_not,
+    _mm256_blendv_pd as choose, _mm256_div_pd as vdiv, _mm256_loadu_pd as load4,
+    _mm256_max_pd as vmax, _mm256_min_pd as vmin, _mm256_movemask_pd as mask_bits,
+    _mm256_mul_pd as vmul, _mm256_or_pd as vor, _mm256_set1_pd as splat, _mm256_setr_pd as pack,
+    _mm256_setzero_pd as zero, _mm256_sqrt_pd as vsqrt, _mm256_storeu_pd as store4,
+    _mm256_sub_pd as vsub, _mm256_xor_pd as vxor,
 };
 
 #[inline]

@@ -5,6 +5,7 @@ import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 from time import perf_counter
 
 import numpy as np
@@ -47,6 +48,20 @@ def channels():
             control = report(CpuSurface(**options, execution_mode="dense"), 1., tag)
             report(CpuSurface(**options, execution_mode="compact"), 1., tag, control)
             del control
+
+
+def occupancy():
+    """Measure the schedule crossover for coherent channel widths on a full raster."""
+    y, x = np.indices((512, 1024))
+    for percent in (64, 80, 90, 95, 98):
+        wet = abs(2*y+1-512) <= 512*percent/100
+        opts = dict(dx=2., dy=2., maximum_dt=.1, bed_elevation=np.where(wet, 0., 3.),
+                    depth=np.where(wet, 1.2+.015*np.cos(np.pi*(x+.5)/1024), 0.),
+                    manning_n=.03, threads=4, fp32_power=True)
+        tag = f"width-{percent}"
+        ref = report(CpuSurface(**opts, execution_mode="dense"), 3., tag)
+        for mode in ("compact", "auto"):
+            report(CpuSurface(**opts, execution_mode=mode), 3., tag, ref)
 
 
 def lateral_support(control):
@@ -507,21 +522,27 @@ def adjoint(directory, control):
     np.testing.assert_array_equal(histories[0], histories[1])
 
 
-def series(directory, control, *, contraction=False):
+def series(directory, control, *, contraction=False, tape=False):
     """Compare full-grid pullbacks, including final flux and integrated volume seeds."""
     from examples.orton_bradley.run_model import build_model
     from floodwarp.hydraulic_adjoint import Observation
 
     expected = None
-    control_budget = 8 if contraction else 2
-    for label, budgets in (("control", (control_budget,)), ("candidate", (2, 8))):
+    control_budget = 8 if contraction or tape else 2
+    variants = [("control", (control_budget,), 0, 1)]
+    if tape:
+        variants.extend([("quarter", (2,), 275, 4), ("full", (2,), 1100, 1)])
+    else:
+        variants.append(("candidate", (2, 8), 0, 1))
+    for label, budgets, mib, stride in variants:
+        config = dict(SURFACE_CPU_TAPE_MIB=str(mib), SURFACE_CPU_TAPE_STRIDE=str(stride))
         if label == "control":
-            os.environ["SURFACE_CPU_BIN"] = str(control)
-        try:
+            config["SURFACE_CPU_BIN"] = str(control)
+        with patch.dict(os.environ, config):
             model = build_model(directory=directory, method="hancock", device="rust:cpu",
                                 maximum_dt=.18, rainfall_start_s=86250., timestep_predictor="damped")
             with model.solver as solver:
-                solver.prepare(linearize=True)
+                settings = solver.prepare(linearize=True)
                 solver.run_device_loop(duration=30.)
                 initial = solver.capture_device_state()
                 active = np.flatnonzero(solver._fields["active"].numpy())
@@ -563,13 +584,39 @@ def series(directory, control, *, contraction=False):
                             expected = grad
                         for field, value in grad.items():
                             np.testing.assert_array_equal(value, expected[field], err_msg=field)
+                        if mib:
+                            assert settings["surface_tape_stride"] == stride
+                            assert settings["surface_tape_bytes"] <= mib << 20
+                            assert op.diagnostics["reverse_replay_steps"] == (24 if stride == 1 else 60)
                         size = solver._plan.metrics().get("checkpoint_bytes")
                         print("series", json.dumps(dict(label=label, budget=budget, forward_s=forward,
                               reverse_s=reverse, checkpoint_bytes=size, samples=len(weights),
-                              detail=op.diagnostics)), flush=True)
-        finally:
-            if label == "control":
-                del os.environ["SURFACE_CPU_BIN"]
+                              tape_mib=mib, stride=stride, detail=op.diagnostics)), flush=True)
+
+
+def long_clock():
+    """Compare accepted tapes on the shared 192-cell multi-day channel."""
+    from benchmarks.hancock_month import history
+
+    for days, spatial, cases in (
+        (4, False, [(0, 1), (16, 4), (64, 1)]),
+        (4, True, [(0, 1), (64, 1)]),
+        (42, False, [(64, 10), (640, 1)]),
+    ):
+        expected = None
+        for mib, stride in cases:
+            config = dict(SURFACE_CPU_TAPE_MIB=str(mib), SURFACE_CPU_TAPE_STRIDE=str(stride))
+            with patch.dict(os.environ, config):
+                record, grad = history("rust:cpu", days=days, weekly=days == 42, asymmetric=spatial,
+                                       budget=6 if days == 42 else 8, verify=spatial and mib > 0)
+            diagnostics = record["diagnostics"]
+            if mib and stride == 1:
+                assert diagnostics["reverse_replay_steps"] == 1440*days
+            if expected is not None:
+                np.testing.assert_array_equal(grad, expected)
+            else:
+                expected = grad.copy()
+            print("long clock", json.dumps(dict(mib=mib, stride=stride, gradient=grad.tolist(), **record)), flush=True)
 
 
 def compare(directory, control):
@@ -702,6 +749,8 @@ def orton(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--occupancy", action="store_true", help="time dense and compact near the crossover")
+    parser.add_argument("--tape", action="store_true", help="measure multi-day and spatial checkpoint costs")
     parser.add_argument("--lateral", type=Path, help="compare sparse row-edge coverage")
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--projected", type=Path, help="compare signed pressure work and actions")
@@ -718,7 +767,13 @@ if __name__ == "__main__":
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.lateral is not None:
+    if args.occupancy:
+        occupancy()
+    elif args.tape:
+        long_clock()
+        if args.series is not None:
+            series(args.orton, args.series, tape=True)
+    elif args.lateral is not None:
         lateral_support(args.lateral)
     elif args.projected is not None:
         projected_river(args.projected)

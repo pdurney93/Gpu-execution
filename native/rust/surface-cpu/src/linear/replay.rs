@@ -21,6 +21,7 @@ pub(super) struct Saved {
 enum Origin<'a> {
     Root(&'a [Water]),
     Slot(usize),
+    Tape(usize),
 }
 
 #[path = "binomial.rs"]
@@ -76,9 +77,10 @@ impl Actions {
         }
     }
 
-    fn restore(&self, origin: Origin, water: &mut [Water]) {
+    fn restore(&self, origin: Origin, history: &History, water: &mut [Water]) {
         match origin {
             Origin::Root(root) => water.copy_from_slice(root),
+            Origin::Tape(frame) => history.restore(frame, water),
             Origin::Slot(slot) => {
                 for (v, w) in self.saved[slot].iter().zip(water) {
                     w.q = v.q;
@@ -106,7 +108,7 @@ impl Actions {
             let count = clock.len() / 2;
             if budget == 0 || count - first == 1 {
                 for stop in (first + 1..=count).rev() {
-                    self.restore(origin, &mut e.state.water);
+                    self.restore(origin, &e.history, &mut e.state.water);
                     e.state.time = clock[0];
                     samples.inject(offset + stop, &mut self.data);
                     self.replay(e, &clock[..2 * stop], true)?;
@@ -114,7 +116,7 @@ impl Actions {
                 return Ok(());
             }
             let cut = first + split(count - first, budget);
-            self.restore(origin, &mut e.state.water);
+            self.restore(origin, &e.history, &mut e.state.water);
             e.state.time = clock[0];
             self.replay(e, &clock[..2 * cut], false)?;
             self.save(used, &e.state.water);
@@ -155,16 +157,27 @@ impl Actions {
         self.saved.truncate(budget);
         e.failed = true;
         e.restore(root);
-        let block = if e.history.matches(id, clock) {
-            // Reconstruct each accepted stencil exactly once. The
-            // retained slice stores inputs, not the pressure operator.
-            for index in (first..clock.len() / 2).rev() {
-                samples.inject(index + 1, &mut self.data);
-                e.history.restore(index, &mut e.state.water);
-                e.state.time = clock[2 * index];
-                self.replay(e, &clock[2 * index..2 * index + 2], true)?;
+        let block = if let Some((frame, stride)) = e.history.frames(id, clock) {
+            // An exact clock prefix lets each retained input serve as an
+            // independent binomial root. Keep observation indices absolute
+            // within the caller's clock, including partial end blocks.
+            let count = clock.len()/2;
+            let mut stop = count;
+            while stop > first {
+                let index = (stop-1)/stride;
+                let start = index*stride;
+                if stride == 1 {
+                    samples.inject(stop, &mut self.data);
+                    e.history.restore(frame+index, &mut e.state.water);
+                    e.state.time = clock[2*start];
+                    self.replay(e, &clock[2*start..2*stop], true)?;
+                } else {
+                    self.segment(e, Origin::Tape(frame+index), &clock[2*start..2*stop],
+                        first.saturating_sub(start), budget, 0, start, &mut samples)?;
+                }
+                stop = start;
             }
-            clock.len() / 2 - first
+            count.div_ceil(stride) - first/stride
         } else {
             self.segment(
                 e,

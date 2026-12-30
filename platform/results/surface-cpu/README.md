@@ -332,3 +332,11 @@ water state, totals and all face volumes exactly. On a Xeon 6975P-C,
 the CPU worker pipe. A single gauge history returned 17.11 MB in 2.45 s
 with identical samples. The underlying loops took 2.46 and 2.41 s.
 The maximum budget error was 1.23e-9 m³ or less.
+
+[Shared vector arithmetic](shared-vectors.json) compares the original
+x86 AVX2 implementation and the common four-cell kernels on a Xeon
+6975P-C. The 30 s pair took 3.049 and 3.058 s. The 180 s pair took
+21.258 and 21.113 s. All eight fields and the 745/1 counts agreed
+exactly. This small timing difference does not establish an x86 gain.
+The paired streaming test measured 18.13, 32.40 and 34.69 GB/s on one,
+two and four threads.

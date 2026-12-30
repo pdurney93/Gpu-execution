@@ -2,8 +2,8 @@
 //! Four adjacent interior faces per vector, including hydrostatic cuts
 //! and the dry-side contact-HLL signal speeds. See Grid::riemann.
 //! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
-use super::*;
 use super::lanes::*;
+use super::*;
 
 #[inline(always)]
 unsafe fn traces(mid: &[Trace], axis: usize) -> ([V; 4], [V; 4]) {
@@ -23,19 +23,10 @@ unsafe fn cut(axis: usize, mid: [V; 4], grad: [V; 4], side: V, rise: V, dry: V) 
     let change = vmul(side, vsub(grad[0], grad[1]));
     let full = vadd(mid[0], change);
     let h = vmax(vsub(full, vmax(rise, zero)), zero);
-    let original = vand(
-        vgt(full, dry),
-        vgt(mid[0], dry),
-    );
+    let original = vand(vgt(full, dry), vgt(mid[0], dry));
     let shift = vmul(side, vsub(mid[0], change));
-    let x = vmul(
-        vadd(mid[1 + axis], vmul(shift, grad[2 + axis])),
-        mid[3],
-    );
-    let y = vmul(
-        vadd(mid[2 - axis], vmul(shift, grad[3 - axis])),
-        mid[3],
-    );
+    let x = vmul(vadd(mid[1 + axis], vmul(shift, grad[2 + axis])), mid[3]);
+    let y = vmul(vadd(mid[2 - axis], vmul(shift, grad[3 - axis])), mid[3]);
     [h, vand(original, x), vand(original, y)]
 }
 
@@ -60,14 +51,7 @@ unsafe fn interfaces<const AXIS: usize>(g: &Grid, a: &[Trace], b: &[Trace], dz: 
     let zero = zero();
     let rise = vsub(dz, vmul(half, vadd(dl[1], dr[1])));
     let [hl, x, y] = cut(AXIS, l, dl, half, rise, dry);
-    let [hr, s, t] = cut(
-        AXIS,
-        r,
-        dr,
-        splat(-0.5),
-        vsub(zero, rise),
-        dry,
-    );
+    let [hr, s, t] = cut(AXIS, r, dr, splat(-0.5), vsub(zero, rise), dry);
     // Retain momentum from before cutting for the HLL jump. The
     // characteristic velocities are zero below the wet threshold.
     let wet_l = vgt(hl, dry);
@@ -95,39 +79,20 @@ unsafe fn interfaces<const AXIS: usize>(g: &Grid, a: &[Trace], b: &[Trace], dz: 
     let mr = vadd(vmul(qr, w), pr);
     let to_right = vge(sl, zero);
     let to_left = vle(sr, zero);
-    let span = choose(
-        vsub(sr, sl),
-        splat(1.),
-        vor(to_left, to_right),
-    );
+    let span = choose(vsub(sr, sl), splat(1.), vor(to_left, to_right));
     let mass = through(ql, qr, hl, hr, sl, sr, span);
     let normal = through(ml, mr, ql, qr, sl, sr, span);
     let dl = vmul(hl, vsub(u, sl));
     let dr = vmul(hr, vsub(sr, w));
     let contact = vadd(vmul(sr, dl), vmul(sl, dr));
-    let mut tangent = vmul(
-        mass,
-        choose(z, v, vge(contact, zero)),
-    );
+    let mut tangent = vmul(mass, choose(z, v, vge(contact, zero)));
     let degenerate = vle(vadd(dl, dr), zero);
     let tl = vmul(ql, v);
     let tr = vmul(qr, z);
-    if mask_bits(and_not(
-        vor(to_left, to_right),
-        degenerate,
-    )) != 0
-    {
+    if mask_bits(and_not(vor(to_left, to_right), degenerate)) != 0 {
         tangent = choose(
             tangent,
-            through(
-                tl,
-                tr,
-                vmul(y, hl),
-                vmul(t, hr),
-                sl,
-                sr,
-                span,
-            ),
+            through(tl, tr, vmul(y, hl), vmul(t, hr), sl, sr, span),
             degenerate,
         );
     }
@@ -165,17 +130,11 @@ unsafe fn four<const AXIS: usize>(
     let mut out = [[0.; 4]; 5];
     for t in 0..5 {
         if t < 3 {
-            finite = vand(
-                finite,
-                vle(abs(f[t]), splat(f64::MAX)),
-            );
+            finite = vand(finite, vle(abs(f[t]), splat(f64::MAX)));
         }
         store4(out[t].as_mut_ptr(), f[t]);
     }
-    *speed = vmax(
-        *speed,
-        choose(splat(f64::INFINITY), wave, finite),
-    );
+    *speed = vmax(*speed, choose(splat(f64::INFINITY), wave, finite));
     for p in 0..4 {
         dst[p][AXIS] = Face {
             flux: [out[0][p], out[1][p], out[2][p]],

@@ -53,10 +53,7 @@ unsafe fn shock_axis<const AXIS: usize>(g: &Grid, f: &[First], k: usize, wet: V)
     let (u, w) = (a[1 + AXIS], b[1 + AXIS]);
     let low = vmin(l, r);
     let depth = vgt(low, splat(g.dry));
-    let steep = vgt(
-        abs(vsub(l, r)),
-        vmul(splat(0.04), low),
-    );
+    let steep = vgt(abs(vsub(l, r)), vmul(splat(0.04), low));
     let converging = vgt(vmul(u, r), vmul(w, l));
     let possible = vand(vand(wet, depth), vand(steep, converging));
     if mask_bits(possible) == 0 {
@@ -76,20 +73,14 @@ unsafe fn shock_axis<const AXIS: usize>(g: &Grid, f: &[First], k: usize, wet: V)
         vand(vgt(r, l), positive),
         vand(
             vgt(uu, vmul(lo, fl)),
-            vor(
-                vle(w, zero),
-                vlt(ww, vmul(hi, fr)),
-            ),
+            vor(vle(w, zero), vlt(ww, vmul(hi, fr))),
         ),
     );
     let left = vand(
         vand(vgt(l, r), negative),
         vand(
             vgt(ww, vmul(lo, fr)),
-            vor(
-                vge(u, zero),
-                vlt(uu, vmul(hi, fl)),
-            ),
+            vor(vge(u, zero), vlt(uu, vmul(hi, fl))),
         ),
     );
     mask_bits(vand(possible, vor(left, right)))
@@ -127,10 +118,7 @@ unsafe fn bed(g: &Grid, k: usize) -> V {
 #[inline(always)]
 unsafe fn limited(left: V, right: V, mc: V) -> V {
     let zero = zero();
-    let disagree = vxor(
-        vgt(left, zero),
-        vgt(right, zero),
-    );
+    let disagree = vxor(vgt(left, zero), vgt(right, zero));
     let m = vmin(abs(left), abs(right));
     let centered = vmul(splat(0.5), abs(vadd(left, right)));
     let magnitude = choose(m, vmin(vadd(m, m), centered), mc);
@@ -173,36 +161,18 @@ unsafe fn slopes<const AXIS: usize>(
     let l = vsub(z, bed(g, k - d));
     let r = vsub(bed(g, k + d), z);
     let mut dz = limited(l, r, mc);
-    let mut surface = limited(
-        vadd(vsub(h, a[0]), l),
-        vadd(vsub(b[0], h), r),
-        mc,
-    );
+    let mut surface = limited(vadd(vsub(h, a[0]), l), vadd(vsub(b[0], h), r), mc);
     let bound = vmin(abs(l), abs(r));
     let steep = vgt(abs(dz), bound);
     if mask_bits(steep) != 0 {
         let one = splat(1.);
-        let scale = vdiv(
-            choose(one, bound, steep),
-            choose(one, abs(dz), steep),
-        );
+        let scale = vdiv(choose(one, bound, steep), choose(one, abs(dz), steep));
         surface = vmul(surface, scale);
         dz = vmul(dz, scale);
     }
-    let du = limited(
-        vsub(u, vmul(a[1], a[3])),
-        vsub(vmul(b[1], b[3]), u),
-        mc,
-    );
-    let dv = limited(
-        vsub(v, vmul(a[2], a[3])),
-        vsub(vmul(b[2], b[3]), v),
-        mc,
-    );
-    let safe = vand(
-        wet,
-        vlt(abs(vsub(surface, dz)), vadd(h, h)),
-    );
+    let du = limited(vsub(u, vmul(a[1], a[3])), vsub(vmul(b[1], b[3]), u), mc);
+    let dv = limited(vsub(v, vmul(a[2], a[3])), vsub(vmul(b[2], b[3]), v), mc);
+    let safe = vand(wet, vlt(abs(vsub(surface, dz)), vadd(h, h)));
     [
         vand(safe, surface),
         vand(safe, dz),
@@ -213,10 +183,7 @@ unsafe fn slopes<const AXIS: usize>(
 
 #[inline(always)]
 unsafe fn momentum(u: V, v: V, dx: V, dy: V, gravity: V, grad: V, x: V, y: V, factor: V) -> V {
-    let advection = vadd(
-        vdiv(vmul(u, x), dx),
-        vdiv(vmul(v, y), dy),
-    );
+    let advection = vadd(vdiv(vmul(u, x), dx), vdiv(vmul(v, y), dy));
     let force = vdiv(vmul(gravity, grad), factor);
     vadd(advection, force)
 }
@@ -248,14 +215,8 @@ unsafe fn four(&(g, f, t, mask): &Predictor, k: usize, out: &mut [Trace], maxima
     let hy = vsub(y[0], y[1]);
     let factor = splat(-0.5 * t.dt);
     let divergence = vadd(vdiv(x[2], dx), vdiv(y[3], dy));
-    let transport = vadd(
-        vmul(u, vdiv(hx, dx)),
-        vmul(v, vdiv(hy, dy)),
-    );
-    let dh = vmul(
-        factor,
-        vadd(transport, vmul(h, divergence)),
-    );
+    let transport = vadd(vmul(u, vdiv(hx, dx)), vmul(v, vdiv(hy, dy)));
+    let dh = vmul(factor, vadd(transport, vmul(h, divergence)));
     let du = vmul(
         factor,
         momentum(u, v, dx, dy, gravity, x[0], x[2], y[2], dx),
@@ -265,34 +226,18 @@ unsafe fn four(&(g, f, t, mask): &Predictor, k: usize, out: &mut [Trace], maxima
         momentum(u, v, dx, dy, gravity, y[0], x[3], y[3], dy),
     );
     let depth = vadd(h, dh);
-    let mx = vadd(
-        hu,
-        vadd(vmul(u, dh), vmul(h, du)),
-    );
-    let my = vadd(
-        hv,
-        vadd(vmul(v, dh), vmul(h, dv)),
-    );
+    let mx = vadd(hu, vadd(vmul(u, dh), vmul(h, du)));
+    let my = vadd(hv, vadd(vmul(v, dh), vmul(h, dv)));
     let limit = splat(f64::MAX);
     let valid = vand(
         vle(abs(depth), limit),
-        vand(
-            vle(abs(mx), limit),
-            vle(abs(my), limit),
-        ),
+        vand(vle(abs(mx), limit), vle(abs(my), limit)),
     );
     let bad = and_not(valid, wet);
-    let max_x = choose(
-        vand(wet, vadd(abs(u), c)),
-        splat(f64::INFINITY),
-        bad,
-    );
+    let max_x = choose(vand(wet, vadd(abs(u), c)), splat(f64::INFINITY), bad);
     maxima[0] = vmax(maxima[0], max_x);
     maxima[1] = vmax(maxima[1], vand(wet, vadd(abs(v), c)));
-    let threshold = vadd(
-        dry,
-        vmul(splat(0.5), vmax(abs(hx), abs(hy))),
-    );
+    let threshold = vadd(dry, vmul(splat(0.5), vmax(abs(hx), abs(hy))));
     let keep = vand(wet, vgt(depth, threshold));
     let one = splat(1.);
     let r = vdiv(one, choose(one, depth, keep));

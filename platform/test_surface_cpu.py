@@ -257,6 +257,51 @@ class CpuTests(unittest.TestCase):
                         for check, expected in zip(actual, reference[trial], strict=True):
                             np.testing.assert_allclose(check, expected, atol=1.e-9, rtol=1.e-9)
 
+    def test_strided_explicit_intervals(self):
+        import os
+        from unittest.mock import patch
+
+        y, x = np.indices((12, 16))
+        settings = dict(SURFACE_CPU_TAPE_MIB="1", SURFACE_CPU_TAPE_STRIDE="4")
+        with patch.dict(os.environ, settings):
+            worker = CpuSurface(dx=2., dy=2., bed_elevation=.0001*(x+y), manning_n=.025,
+                                depth=.25+.0005*np.sin(.2*x), hu=.004, maximum_dt=1./32.,
+                                execution_mode="dense", threads=1, linearize=True)
+        with worker as plan:
+            self.assertEqual(plan.settings["surface_tape_stride"], 4)
+            self.assertLessEqual(plan.settings["surface_tape_bytes"], 1 << 20)
+            fields = ("depth", "hu", "bed", "manning", "volume_x")
+            obs = [(4, [("depth", [17], [.5])]), (9, [("volume_x", [33, 34], [-.2, .3])]),
+                   (13, [("hu", [22], [.7])])]
+            initial = plan.checkpoint()
+            with self.assertRaisesRegex(RuntimeError, "exceeds maximum timestep"):
+                plan.replay_steps([[0., 1./16]])
+            plan.restore(initial)
+            blocks = []
+            for _ in range(2):
+                other = plan.checkpoint()
+                saved = plan.checkpoint()
+                clock = plan.run(13./32, record_clock=True)["schedule"]
+                self.assertEqual(len(clock), 13)
+                blocks.append((saved, other, clock))
+            for saved, other, clock in blocks:
+                for key, cost in ((other, 85), (saved, 25)):
+                    plan.begin_reverse()
+                    report = plan.reverse_steps(key, clock, first=3, observations=obs)
+                    self.assertEqual(report["replayed"], cost)
+                    actual = np.concatenate([plan.gradient(name) for name in fields])
+                    if key is other:
+                        expected = actual
+                    else:
+                        np.testing.assert_array_equal(actual, expected)
+                shorter = clock.copy()
+                shorter[-1, 1] *= .95
+                plan.begin_reverse()
+                report = plan.reverse_steps(saved, shorter, first=3, observations=obs)
+                self.assertEqual(report["replayed"], 85)
+                saved.release()
+                other.release()
+
     def test_pressure_history_matches_ordinary_reverse(self):
         y, x = np.indices((24, 48))
         u, v = np.pi*(x+.5)/48, np.pi*(y+.5)/24

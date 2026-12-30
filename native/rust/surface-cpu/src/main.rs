@@ -524,7 +524,7 @@ impl Session {
             }
             "replay" | "linear_replay" | "record_replay" => {
                 if op == "record_replay" && e.history.steps() == 0 {
-                    return Err("pressure history unavailable".into());
+                    return Err("hydraulic history unavailable".into());
                 }
                 let count: usize = arg(&mut words)?;
                 if !(1..=4096).contains(&count) {
@@ -602,6 +602,7 @@ impl Session {
             "release" => {
                 let id: usize = arg(&mut words)?;
                 self.slots.remove(&id);
+                e.history.release(id);
             }
             "restore" => {
                 let id: usize = arg(&mut words)?;
@@ -838,7 +839,14 @@ fn main() -> io::Result<()> {
     };
     if projected_actions && engine.network.is_none() {
         engine.history = linear::History::pressure(engine.state.water.len());
+    } else if linearize && engine.network.is_none() {
+        engine.history = match linear::History::explicit(&engine.grid) {
+            Ok(tape) => tape,
+            Err(error) => return reply(&mut output, Err(error)),
+        };
     }
+    let spacing = engine.history.spacing();
+    let history_bytes = engine.history.bytes();
     let retain = engine.history.steps() > 0;
     let tape = engine.history.steps().max(1);
     let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
@@ -848,6 +856,7 @@ fn main() -> io::Result<()> {
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_reverse_seeds":{samples},"surface_tape_steps":{tape},"surface_record_replay":{retain},
+        "surface_tape_stride":{spacing},"surface_tape_bytes":{history_bytes},
         "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},"surface_bed_gauges":true,
         "surface_structures":{network},"surface_opening_actions":{openings},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)

@@ -219,3 +219,23 @@ The forward pass saves the rightmost binomial splits as it advances.
 The reverse consumes these states once. A different clock, changed
 control bits, omitted plane, failed trial or different slot budget
 prevents reuse. Each call still sets absolute replacement controls.
+
+## Bounded structured replay
+
+For explicit trajectories without structures, set `SURFACE_CPU_TAPE_MIB`
+before preparing a linearised worker to reserve an optional memory
+budget for accepted inputs. The default is zero. Set
+`SURFACE_CPU_TAPE_STRIDE` to retain every Nth input, starting with the
+first input at each observation checkpoint. The default stride is one.
+The reported `surface_tape_bytes` includes the clock and interval index.
+External checkpoints, the derivative workspace and binomial scratch
+remain separate. Read `surface_tape_steps` for maximum contiguous
+coverage. A partial final group at each checkpoint consumes one frame.
+
+Only the same checkpoint and an identical accepted prefix may reuse a
+record. The reverse reconstructs hydraulic stencils at least once per
+step, using binomial replay between retained inputs. When the clock
+exceeds the retained prefix it uses ordinary checkpoint replay. Release
+unused roots promptly. Gravity trajectories keep their independent
+small cache. Neither option stores branch derivatives for the timestep
+controller or permits a trial to exceed the hydraulic CFL.

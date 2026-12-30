@@ -940,6 +940,9 @@ impl Engine {
                     return Err("surface replay clock mismatch".into());
                 }
                 dt = fixed[2 * steps + 1];
+                if dt > self.grid.max_dt {
+                    return Err("surface replay exceeds maximum timestep".into());
+                }
             }
             let trial = self.state.trial(dt)?;
             if !fixed.is_empty() && trial.dt != dt {
