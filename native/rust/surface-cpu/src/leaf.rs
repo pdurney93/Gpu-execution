@@ -22,13 +22,23 @@ use std::time::Instant;
 
 const NONE: usize = usize::MAX;
 
+// The local formulation binds a constant rainfall and infiltration
+// rate per interval. It has no structured stage or soil parameter planes.
+#[derive(Default)]
+struct Rates {
+    n: f64,
+    rain: f64,
+    sink: f64,
+}
+
 struct Site {
     bed: f64,
     width: [f64; 2],
     area: f64,
     skew: [f64; 4],
     complete: usize,
-    control: Control,
+    control: Rates,
+    aligned: [u32; 4],
     boundary: bool,
     projected: bool,
 }
@@ -962,7 +972,8 @@ mod tests {
                 area: 1.,
                 skew: [0.; 4],
                 complete: 0,
-                control: Control::default(),
+                control: Rates::default(),
+                aligned: [u32::MAX; 4],
                 boundary: false,
                 projected: false,
             });

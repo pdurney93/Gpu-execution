@@ -52,6 +52,11 @@ pub(super) fn compression(q: Q, other: Q, link: &Link, axis: usize, g: f64) -> b
     } else {
         (other, q)
     };
+    compresses(l, r, axis, g)
+}
+
+#[inline]
+fn compresses(l: Q, r: Q, axis: usize, g: f64) -> bool {
     let (a, b) = (l[0], r[0]);
     let (x, y) = (l[axis + 1], r[axis + 1]);
     if x * b <= y * a || (a - b).abs() <= 0.04 * a.min(b) {
@@ -91,7 +96,7 @@ impl Mesh {
         let (wet, lost) = p.source(
             before,
             0.,
-            c,
+            &Control {rain: c.rain, sink: c.sink, n:c.n, ..Control::default()},
             0.,
             0.5 * dt,
             &mut crate::hancock::Capacity::default(),
@@ -128,29 +133,57 @@ impl Mesh {
         let g = self.physics.gravity;
         let mut mc = self.rule != 0;
         let mut d = [[0.; 4]; 4];
-        for link in self.row(i) {
-            if link.other() == NONE {
-                continue;
+        if s.aligned[0] != u32::MAX {
+            let mut neighbours = [[0.; 3]; 4];
+            for (j, &id) in s.aligned.iter().enumerate() {
+                neighbours[j] = base[set.cell[id as usize]].q;
             }
-            let axis = link.axis();
-            let j = link.other();
-            let other = base[set.cell[j]].q;
-            if other[0] <= self.physics.dry {
-                complete &= !(1 << axis);
-                continue;
+            let dry = self.physics.dry;
+            if self.rule == 2 {
+                let [west, east, south, north] = neighbours;
+                mc = !((west[0] > dry && compresses(west,q,0,g))
+                    || (east[0] > dry && compresses(q,east,0,g))
+                    || (south[0] > dry && compresses(south,q,1,g))
+                    || (north[0] > dry && compresses(q,north,1,g)));
             }
-            if self.rule == 2 && mc && compression(q, other, link, axis, g) {
-                mc = false;
+            for axis in 0..2 {
+                let l = 2*axis;
+                let r = l+1;
+                let (a,b) = (neighbours[l], neighbours[r]);
+                if a[0] <= dry || b[0] <= dry {
+                    complete &= !(1 << axis);
+                    continue;
+                }
+                d[l] = [h-a[0], s.bed-self.sites[s.aligned[l] as usize].bed,
+                        u-a[1]/a[0], v-a[2]/a[0]];
+                d[r] = [b[0]-h, self.sites[s.aligned[r] as usize].bed-s.bed,
+                        b[1]/b[0]-u, b[2]/b[0]-v];
             }
-            let k = 2 * axis + 1 - link.side();
-            let jump = [
-                other[0] - h,
-                self.sites[j].bed - s.bed,
-                other[1] / other[0] - u,
-                other[2] / other[0] - v,
-            ];
-            for t in 0..4 {
-                d[k][t] += link.metric * jump[t];
+        } else {
+            for link in self.row(i) {
+                if link.other() == NONE {
+                    continue;
+                }
+                let axis = link.axis();
+                let j = link.other();
+                let other = base[set.cell[j]].q;
+                if other[0] <= self.physics.dry {
+                    complete &= !(1 << axis);
+                    continue;
+                }
+                if self.rule == 2 && mc && compression(q, other, link, axis, g) {
+                    mc = false;
+                }
+                let k = 2 * axis + 1 - link.side();
+                let jump = [
+                    other[0] - h,
+                    self.sites[j].bed - s.bed,
+                    other[1] / other[0] - u,
+                    other[2] / other[0] - v,
+                ];
+                for t in 0..4 {
+                    d[k][t] += link.metric * jump[t];
+                }
             }
         }
         if complete == 0 {

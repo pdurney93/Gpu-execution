@@ -363,3 +363,17 @@ fields agreed exactly. The extra storage stays optional.
 524,288-cell raster on this runner. Compact took 360 versus dense 517 ms
 at 64%, 517 versus 543 ms at 80% and 537 versus 527 ms at 90%. Extent
 alone cannot predict sparse work on isolated or winding fronts.
+
+[Receding rain and compact pressure rows](incidences.json) on EPYC
+9V74 used a short shower over 64% wet rows. Changing the return to
+compact execution from 60 to 72% of eligible spans reduced the loop
+from 912 to 710 ms, compared with 708 ms for manual compact. The
+dense entry threshold remains 80%. The installed test also reactivates
+the banks with a second shower.
+
+On the refined mesh, precomputing signed incidences reduced baseflow
+pressure preparation from 696 to 562 ms and total time from 4.12 to
+4.03 s. Diagonal PCG at the crest took 7.02 versus 7.22 s. V-cycle
+PCG stayed at 7.47 s and recession varied by up to 4%. The additional
+storage is 24 bytes per equation and 16 per incidence on this host.
+All compared states, integrals, samples and hydraulic counts agreed.

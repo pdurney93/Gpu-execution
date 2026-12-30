@@ -70,7 +70,7 @@ impl Projection {
             }
         }
         let mut equations = Vec::with_capacity(ids.len());
-        let mut entries = Vec::with_capacity(4*ids.len());
+        let mut entries = Vec::with_capacity(4 * ids.len());
         for &i in &ids {
             let start = entries.len();
             for link in mesh.row(i) {
@@ -79,10 +79,18 @@ impl Projection {
                 entries.push(Entry {
                     face: k as u32,
                     weight: weight as u32,
-                    signed_span: if link.side() == 0 { -link.span } else { link.span },
+                    signed_span: if link.side() == 0 {
+                        -link.span
+                    } else {
+                        link.span
+                    },
                 });
             }
-            equations.push(Equation { start, end: entries.len(), area:mesh.sites[i].area });
+            equations.push(Equation {
+                start,
+                end: entries.len(),
+                area: mesh.sites[i].area,
+            });
         }
         Ok(Self {
             equations,

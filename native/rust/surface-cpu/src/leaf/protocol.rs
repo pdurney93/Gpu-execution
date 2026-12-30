@@ -57,9 +57,10 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
             complete: 0,
             boundary: false,
             projected: false,
-            control: Control {
+            aligned: [u32::MAX; 4],
+            control: Rates {
                 n: rough,
-                ..Control::default()
+                ..Rates::default()
             },
         });
     }
@@ -123,6 +124,24 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
     for link in &mut links {
         if link.face() < interior {
             link.metric = number(r)?;
+        }
+    }
+    // As in local_fv2.py, only exact unit moments can bypass the
+    // general stencil. Partial, skew, graded and split sides retain it.
+    for (i, site) in sites.iter_mut().enumerate() {
+        let row = &links[offsets[i]..offsets[i+1]];
+        if site.complete != 3 || row.len() != 4 || site.skew != [0.; 4] {
+            continue;
+        }
+        let mut ids = [u32::MAX; 4];
+        for link in row {
+            let unit = if link.side() == 0 {1.} else {-1.};
+            if link.metric == unit {
+                ids[2*link.axis()+1-link.side()] = link.neighbor;
+            }
+        }
+        if !ids.contains(&u32::MAX) {
+            site.aligned = ids;
         }
     }
     let physics = Physics {
