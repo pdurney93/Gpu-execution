@@ -502,6 +502,9 @@ impl Leaf {
         schedule: &mut Vec<f64>,
         samples: &mut Vec<f64>,
     ) -> Result<Vec<f64>> {
+        // Gauge windows share unchanged controls. Carry method timings
+        // until this transaction ends, including partial two-step samples.
+        let mut survey = Survey::default();
         let mut result = Vec::new();
         for (i, &duration) in durations.iter().enumerate() {
             if limit == 0 {
@@ -513,7 +516,7 @@ impl Leaf {
                 &self.continuation
             };
             let report = self.interval(
-                initial, duration, limit, one, fixed, mode, auto, schedule, samples,
+                initial, duration, limit, one, fixed, mode, auto, schedule, samples, &mut survey,
             )?;
             limit -= report[1] as usize;
             result.extend(report);
@@ -588,6 +591,7 @@ impl Leaf {
         auto: bool,
         schedule: &mut Vec<f64>,
         samples: &mut Vec<f64>,
+        survey: &mut Survey,
     ) -> Result<Vec<f64>> {
         let mut out = [0.; REPORT];
         let mut syncs = 0;
@@ -605,7 +609,6 @@ impl Leaf {
                 schedule.extend([1., 0., 0., self.n as f64]);
             }
             let mut choose = switching;
-            let mut survey = Survey::default();
             let mut method = Method::Implicit;
             let mut sample = [0.; REPORT];
             let start = Instant::now();

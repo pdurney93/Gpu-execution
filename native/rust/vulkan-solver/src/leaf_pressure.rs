@@ -152,21 +152,25 @@ impl Projection {
         // Continue an unfinished solve in the next recorded trial slot.
         // All hydraulic mutations wait for the recomputed physical residual.
         for _ in 0..9 {
-            for (j, &(r, _)) in self.levels.iter().enumerate() {
-                q[13] = j as i32;
-                if j > 0 {
-                    cmd.launch("lf_gr_restrict", q, r as i32);
+            // Single-level Jacobi and rho are fused into system/update
+            // and init/next, retaining the same residual checks.
+            if self.levels.len() > 1 {
+                for (j, &(r, _)) in self.levels.iter().enumerate() {
+                    q[13] = j as i32;
+                    if j > 0 {
+                        cmd.launch("lf_gr_restrict", q, r as i32);
+                    }
+                    cmd.launch("lf_gr_smooth", q, r as i32);
                 }
-                cmd.launch("lf_gr_smooth", q, r as i32);
+                for j in (0..self.levels.len() - 1).rev() {
+                    q[13] = j as i32;
+                    let r = self.levels[j].0 as i32;
+                    cmd.launch("lf_gr_prolong", q, r);
+                    cmd.launch("lf_gr_post", q, r);
+                }
+                cmd.launch("lf_gr_dot", p, rows);
+                cmd.launch("lf_gr_beta", p, 256);
             }
-            for j in (0..self.levels.len() - 1).rev() {
-                q[13] = j as i32;
-                let r = self.levels[j].0 as i32;
-                cmd.launch("lf_gr_prolong", q, r);
-                cmd.launch("lf_gr_post", q, r);
-            }
-            cmd.launch("lf_gr_dot", p, rows);
-            cmd.launch("lf_gr_beta", p, 256);
             cmd.launch("lf_gr_direction", p, rows);
             cmd.launch("lf_gr_action", p, rows);
             cmd.launch("lf_gr_alpha", p, 256);

@@ -545,6 +545,7 @@ struct Engine {
     two: Option<subcycle::Subcycle>,
     schedules: Vec<[f64; 4]>,
     measured: bool,
+    survey: Survey,
     feedback: bool,
     separate_fields: bool,
     recording: Option<Vec<f64>>,
@@ -562,6 +563,7 @@ impl Engine {
             two: None,
             schedules: Vec::new(),
             measured: false,
+            survey: Survey::default(),
             feedback: false,
             separate_fields: false,
             recording: None,
@@ -614,7 +616,12 @@ impl Engine {
         }
         self.schedules.clear();
         let measured = automatic && self.measured;
-        let mut survey = Survey::default();
+        // Gauge windows share a fixed forcing transaction. A fresh
+        // transaction also clears samples from any failed attempt.
+        if !append {
+            self.survey = Survey::default();
+        }
+        let survey = &mut self.survey;
         let mut wide = false;
         let mut project = self.pressure.is_some() && !automatic;
         let mut two_rate = !one && self.two.is_some() && !automatic;

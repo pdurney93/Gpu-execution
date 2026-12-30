@@ -487,3 +487,17 @@ restoration. FloodWarp uses two aligned sets of addresses for water level,
 so depth and bed travel in the same call. The tangent uses the same pair
 and the reverse seed table coalesces repeated addresses. A fixed offset
 for the initial terrain is appropriate only when elevations stay fixed.
+
+### Signed-grid pressure and timing surveys
+
+In the one-level pressure plan, assembly and vector update form the
+Jacobi vector and reduce both rᵀr and rᵀz in one pass. The first
+controls convergence and the second determines PCG coefficients.
+The true-residual acceptance pass remains independent. Prolongation
+scratch holds partial sums only when there are no coarse levels.
+Multilevel plans keep the original V-cycle and Krylov schedule.
+
+A measured switching survey belongs to the full advance, including
+every sparse observation interval. Both native workers retain the
+samples across those intervals. A new request starts a fresh survey.
+Timing history is not a hydraulic checkpoint variable.

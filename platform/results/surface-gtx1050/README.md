@@ -504,3 +504,23 @@ full checkpoint prefix when short of slots, dominates long histories.
 The Orton Bradley measurement above covers dense explicit Hancock.
 Dense pressure and local-interface trajectories now have native actions
 too. See ARCHITECTURE.md for the projection and band derivative contracts.
+
+### Diagonal pressure reduction on a refined mesh
+
+[Timestamp profile](diagonal-profile.json) from the first four seconds
+of FloodWarp's crest window. Use the 20 s CUDA hydrograph output,
+`--pressure-window crest --methods diagonal --subcycle-predictor face`,
+a restored one-second warmup and `DW_VK_PROFILE=1`. Both release runs
+used the same 26,516 rows, 11 solves, 59 PCG iterations and two worker
+synchronisations. Maximum differences were zero for h, hu and hv.
+
+Combining the unscaled residual and Jacobi products reduced standalone
+reductions from 4.61 to 2.29 ms. Jacobi now runs in assembly and vector
+update. Matrix actions took 3.49 then 5.10 ms. Total pressure stages
+fell from 14.88 to 12.45 ms and the worker from 120.44 to 117.04 ms.
+These individual timestamps are noisy. Across four unprofiled crest
+and recession trials worker times summed to 1.012 then 0.802 s.
+Do not extrapolate to multilevel PCG. A separate trial fusing the
+initial smoother into multilevel restriction showed mixed results and
+was left out. Source, reconstruction, face and update kernels dominate
+the profiled hydraulic interval.

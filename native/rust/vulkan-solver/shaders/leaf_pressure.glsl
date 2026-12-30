@@ -109,6 +109,47 @@ double finalSum(){
     for(int i=lane;i<(ROWS+255)/256;i+=256) value+=d[SUMS+i];
     return blockSum(value);
 }
+// With a diagonal preconditioner the new preconditioned residual
+// is available as soon as the residual is written. Reduce both norms
+// together and keep the original unscaled norm for physical acceptance.
+// TEMP(0) is scratch for prolongation, unused on a single level.
+shared dvec2 pairSum[256];
+dvec2 reducePair(dvec2 value) {
+    pairSum[lane]=value;barrier();
+    for(int i=128;i>0;i/=2) {
+        if(lane<i) pairSum[lane]+=pairSum[lane+i];
+        barrier();
+    }
+    return pairSum[0];
+}
+void storeResidual(double r) {
+    if(LAST_LEVEL!=0) {
+        storeSum(r*r);
+        return;
+    }
+    double z=0.0LF;
+    if(id<ROWS) {
+        z=d[INV(0)+id]*r;
+        d[SOL(0)+id]=z;
+    }
+    dvec2 sums=reducePair(dvec2(r*r,z*r));
+    if(lane==0) {
+        d[SUMS+group]=sums.x;
+        d[TEMP(0)+group]=sums.y;
+    }
+}
+double residualNorm(bool first) {
+    if(LAST_LEVEL!=0) return finalSum();
+    dvec2 value=dvec2(0.0LF);
+    for(int i=lane;i<(ROWS+255)/256;i+=256)
+        value+=dvec2(d[SUMS+i],d[TEMP(0)+i]);
+    dvec2 sums=reducePair(value);
+    if(lane==0) {
+        SCALE=first || RHO==0.0LF ? 0.0LF : sums.y/RHO;
+        RHO=sums.y;
+    }
+    return sums.x;
+}
 void enableCycle(bool run) {
     ACTIVE_CG=run?1.0LF:0.0LF;
     for(int j=0;j<=LAST_LEVEL;j++) dispatchSize(24+4*j,run?(SIZE(j)+255)/256:0);
@@ -131,7 +172,7 @@ void pressureStep(){
         }
         d[LOAD+id]=b;d[RHS(0)+id]=b;d[DELTA+id]=0.0LF;d[DIR+id]=0.0LF;
     }
-    storeSum(b*b);
+    storeResidual(b);
 #elif defined(LF_GR_LINKS)
     if(s[10]==0.0LF || s[6]!=0.0LF || id>=LINKS_AT(LEVEL)) return;
     int j=LEVEL-1;
@@ -144,10 +185,11 @@ void pressureStep(){
 #elif defined(LF_GR_INIT)
     if(s[6]!=0.0LF) return;
     if(s[10]==0.0LF) {if(lane==0) enableCycle(false);return;}
-    double norm2=finalSum();
+    double norm2=residualNorm(true);
     if(lane==0){
         TOL=max(d[9],1.e-18LF*norm2);
-        STEPS=0.0LF;RHO=0.0LF;
+        STEPS=0.0LF;
+        if(LAST_LEVEL!=0) RHO=0.0LF;
         enableCycle(norm2>TOL);
     }
 #elif defined(LF_GR_SMOOTH)
@@ -192,10 +234,10 @@ void pressureStep(){
         d[DELTA+id]+=SCALE*d[DIR+id];
         r=d[RHS(0)+id]-SCALE*d[AP+id];d[RHS(0)+id]=r;
     }
-    storeSum(r*r);
+    storeResidual(r);
 #elif defined(LF_GR_NEXT)
     if(ACTIVE_CG==0.0LF) return;
-    double norm2=finalSum();
+    double norm2=residualNorm(false);
     if(lane==0){
         STEPS+=1.0LF;
         enableCycle(norm2>TOL && STEPS<200.0LF);
