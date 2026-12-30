@@ -292,7 +292,11 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     }
     let mut engine = Engine::new(g, s);
     if attached {
-        engine.network=Some(structures::Network::load(r, &engine.grid, &mut engine.state.records)?);
+        engine.network = Some(structures::Network::load(
+            r,
+            &engine.grid,
+            &mut engine.state.records,
+        )?);
         engine.refresh();
     }
     engine.check()?;
@@ -350,6 +354,40 @@ struct Session {
     next: usize,
 }
 
+impl State {
+    fn curve_bytes(&self) -> usize {
+        let mut size = 0;
+        for c in &self.curves {
+            size += (c.time.len() + c.value.len()) * 8;
+        }
+        size
+    }
+}
+
+// Additional array payload held by external slots. Count a shared control
+// or bed plane only once and exclude the live engine's own copy.
+fn checkpoint_bytes(current: &State, slots: &HashMap<usize, State>) -> usize {
+    use std::collections::HashSet;
+    use std::mem::size_of_val;
+    use std::sync::Arc;
+    let mut bed = HashSet::from([Arc::as_ptr(&current.bed)]);
+    let mut controls = HashSet::from([Arc::as_ptr(&current.controls)]);
+    let mut total = 0;
+    for state in slots.values() {
+        total += size_of_val(state.water.as_slice())
+            + size_of_val(state.hazard.as_slice())
+            + state.curve_bytes()
+            + state.records.bytes();
+        if bed.insert(Arc::as_ptr(&state.bed)) {
+            total += size_of_val(state.bed.as_slice());
+        }
+        if controls.insert(Arc::as_ptr(&state.controls)) {
+            total += size_of_val(state.controls.as_slice());
+        }
+    }
+    total
+}
+
 impl Session {
     fn request(&mut self, cmd: &str, r: &mut impl BufRead) -> Result<Vec<u8>> {
         let e = &mut self.engine;
@@ -369,11 +407,13 @@ impl Session {
             }
             "structure_records" => return Ok(e.state.records.encode()),
             "pump_enabled" => {
-                let flags=values(r,e.state.records.enabled.len())?;
+                let flags = values(r, e.state.records.enabled.len())?;
                 for &v in &flags {
-                    if v!=0. && v!=1. {return Err("invalid pump switch".into());}
+                    if v != 0. && v != 1. {
+                        return Err("invalid pump switch".into());
+                    }
                 }
-                e.state.records.enabled=flags;
+                e.state.records.enabled = flags;
             }
             "bed" => {
                 if self.actions.is_none() {
@@ -448,9 +488,10 @@ impl Session {
                         let clock = values(r, 2 * count)?;
                         let weights = values(r, 3 * samples)?;
                         let root = self.slots.get(&id).ok_or("missing reverse checkpoint")?;
-                        return Ok(encode(
-                            &actions.pullback(e, root, &clock, first, budget, &weights)?,
-                        ));
+                        let mut report = actions.pullback(e, root, &clock, first, budget, &weights)?;
+                        report[2] += (checkpoint_bytes(&e.state, &self.slots)
+                            + std::mem::size_of_val(clock.as_slice())) as f64;
+                        return Ok(encode(&report));
                     }
                 }
                 return Ok(Vec::new());
@@ -487,11 +528,13 @@ impl Session {
             }
             "metrics" => {
                 let m = &e.metrics;
+                let checkpoint_bytes = checkpoint_bytes(&e.state, &self.slots);
+                let checkpoints = self.slots.len();
                 let (prep, solve) = match &e.gravity {
                     Some(p) => (p.stats.prepare_s, p.stats.solve_s),
                     None => (0., 0.),
                 };
-                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"fused_budgets":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"phase_s":{:?}}}"#,
+                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"fused_budgets":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"checkpoints":{checkpoints},"checkpoint_bytes":{checkpoint_bytes},"phase_s":{:?}}}"#,
                     m.cells,m.faces,m.lists,m.dense,m.compact,m.unit_donor_cells,m.fused_budgets,m.phases).into_bytes());
             }
             "fields" | "volume" | "discharge" => {
@@ -587,7 +630,7 @@ impl Session {
                 e.initial_hazard()?;
             }
             "allocated" => {
-                let total = e.allocated() + self.actions.as_ref().map_or(0, linear::Actions::bytes);
+                let total = e.allocated() + checkpoint_bytes(&e.state, &self.slots) + self.actions.as_ref().map_or(0, linear::Actions::bytes);
                 return Ok(total.to_string().into_bytes());
             }
             "hazard" => {
@@ -737,7 +780,10 @@ fn main() -> io::Result<()> {
         return reply(&mut output, Err("unsupported CPU surface method".into()));
     }
     if linearize && engine.network.is_some() {
-        return reply(&mut output,Err("linear actions for hydraulic structures are unavailable".into()));
+        return reply(
+            &mut output,
+            Err("linear actions for hydraulic structures are unavailable".into()),
+        );
     }
     let actions = if linearize {
         if engine.grid.mode != Mode::Dense {
@@ -759,7 +805,7 @@ fn main() -> io::Result<()> {
         None
     };
     let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
-    let network=engine.network.is_some();
+    let network = engine.network.is_some();
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},

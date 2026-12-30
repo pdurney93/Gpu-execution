@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Lincoln-Environmental/floodwarp
-          ref: 320b4ea65b4d4d802d96e7f2d03ca903cc366a6b
+          ref: da2a4483bf49c6ff92a02a98c3dd5176af1e3931
           path: peer
           persist-credentials: false
       - name: Compare native Warp with the resident CPU release
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]')
         with:
-          ref: ec126a1d7f09d14a2df0c8ee0e0de75930b32a49
+          ref: ec31240324d76945b980437f1f09d723adaa66cd
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
@@ -98,6 +98,7 @@ jobs:
         env:
           REGIMES: ${{ contains(github.event.head_commit.message, '[regimes-cpu]') }}
           ADJOINT: ${{ contains(github.event.head_commit.message, '[adjoint-cpu]') }}
+          SERIES: ${{ contains(github.event.head_commit.message, '[series-cpu]') }}
           COMPARE: ${{ contains(github.event.head_commit.message, '[compare-cpu]') }}
           PROFILE: ${{ contains(github.event.head_commit.message, '[compiler-cpu]') }}
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[orton-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[compiler-cpu]') || contains(github.event.head_commit.message, '[regimes-cpu]')
@@ -118,6 +119,7 @@ jobs:
           if [[ "$COMPARE" == true || "$ADJOINT" == true ]]; then
             task=--compare
             if [[ "$ADJOINT" == true ]]; then task=--adjoint; fi
+            if [[ "$SERIES" == true ]]; then task=--series; fi
             CARGO_TARGET_DIR="$RUNNER_TEMP/base" cargo build --locked --release \
               --manifest-path "$GITHUB_WORKSPACE/control/native/rust/surface-cpu/Cargo.toml"
             python -P "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" --orton orton_bradley_v0.1.0 \

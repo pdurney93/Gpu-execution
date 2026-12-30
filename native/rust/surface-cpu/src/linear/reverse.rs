@@ -20,6 +20,36 @@ pub fn finish(s: &Step, v: &mut [f64], i: usize, k: usize) {
     }
 }
 
+// With all donor factors equal to one, the accepted face map is
+// exactly the identity on the fixed branch. Finish has already written
+// the cell contributions into FACE. Only external discharge and volume
+// cotangents remain. Integrated volumes carry their seed into the past.
+pub fn unscaled(s: &Step, v: &mut [f64]) {
+    let g = &s.engine.grid;
+    let l = s.layout;
+    let mut id = 0;
+    for axis in 0..2 {
+        let stride = g.width(axis);
+        for y in 0..g.ny+axis {
+            let start = g.at(0,y);
+            for x in 0..g.nx+1-axis {
+                let q = v[l.flux+id];
+                let volume = v[l.volume+id];
+                if q != 0. || volume != 0. {
+                    let k = start+x;
+                    if g.geo[k].live || g.geo[k-stride].live {
+                        let slot = l.work(k)+FACE+5*axis;
+                        let factor = s.trial.dt * g.geo[k].size[1-axis];
+                        v[slot] = (v[slot]+q)+volume*factor;
+                        v[l.flux+id] = 0.;
+                    }
+                }
+                id += 1;
+            }
+        }
+    }
+}
+
 pub fn accept(s: &Step, v: &mut [f64], k: usize, axis: usize) {
     let l = s.layout;
     let id = l.face(k, axis);

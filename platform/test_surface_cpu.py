@@ -217,6 +217,13 @@ class CpuTests(unittest.TestCase):
             plan.set_manning(manning_n=.035)
             plan.set_exponential_infiltration(f0=.0001, fd=.002, conductivity=.00002)
             modified = plan.checkpoint()
+            saved_bytes = plan.metrics()["checkpoint_bytes"]
+            duplicate = plan.checkpoint()
+            extra = plan.metrics()["checkpoint_bytes"] - saved_bytes
+            self.assertGreater(extra, 0)
+            self.assertGreater(saved_bytes, 2*extra)
+            duplicate.release()
+            self.assertEqual(plan.metrics()["checkpoint_bytes"], saved_bytes)
             plan.replay_steps(schedule)
             other = plan.get_conservative_state()
             self.assertGreater(np.max(abs(endpoint-other)),1.e-6)

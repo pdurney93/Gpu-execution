@@ -156,6 +156,56 @@ def adjoint(directory, control):
     np.testing.assert_array_equal(histories[0], histories[1])
 
 
+def series(directory, control):
+    """Compare full-grid pullbacks, including final flux and integrated volume seeds."""
+    from examples.orton_bradley.run_model import build_model
+    from floodwarp.hydraulic_adjoint import Observation
+
+    expected = None
+    for label, budgets in (("control", (2,)), ("candidate", (2, 8))):
+        if label == "control":
+            os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            model = build_model(directory=directory, method="hancock", device="rust:cpu",
+                                maximum_dt=.18, rainfall_start_s=86250., timestep_predictor="damped")
+            with model.solver as solver:
+                solver.prepare(linearize=True)
+                solver.run_device_loop(duration=30.)
+                initial = solver.capture_device_state()
+                active = np.flatnonzero(solver._fields["active"].numpy())
+                coast = np.flatnonzero(solver._fields["types_y"].numpy() == 3)
+                rng = np.random.default_rng(1395)
+                nodes = rng.choice(active, size=5120, replace=False)
+                times = [30.+.68*(k+1) for k in range(6)]
+                observations = []
+                for t in times:
+                    for component in range(3):
+                        observations.append(Observation(t, nodes, "q", component))
+                    observations.append(Observation(t, nodes[:64], "flux_x"))
+                    observations.append(Observation(t, coast, "volume_y"))
+                for budget in budgets:
+                    solver.restore_device_state(state=initial)
+                    start = perf_counter()
+                    with solver.record_trajectory(observations, checkpoint_budget=budget, linearize=True) as op:
+                        forward = perf_counter()-start
+                        weights = np.random.default_rng(101).normal(size=op.predictions.shape)
+                        start = perf_counter()
+                        grad = op.vjp(weights, fields=["manning", "f0", "rain_rates", "q", "bed"])
+                        reverse = perf_counter()-start
+                        grad["samples"] = op.predictions.copy()
+                        if expected is None:
+                            expected = grad
+                        for field, value in grad.items():
+                            np.testing.assert_array_equal(value, expected[field], err_msg=field)
+                        size = solver._plan.metrics().get("checkpoint_bytes")
+                        print("series", json.dumps(dict(label=label, budget=budget, forward_s=forward,
+                              reverse_s=reverse, checkpoint_bytes=size, samples=len(weights),
+                              detail=op.diagnostics)), flush=True)
+        finally:
+            if label == "control":
+                del os.environ["SURFACE_CPU_BIN"]
+
+
 def compare(directory, control):
     """Use identical inputs, runner and Python stack for both release workers."""
     from examples.orton_bradley.rust_cpu import run
@@ -287,6 +337,7 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--series", type=Path, help="control worker for repeated samples")
     parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
     parser.add_argument("--history", type=Path, help="release control worker for reverse histories")
@@ -302,6 +353,8 @@ if __name__ == "__main__":
         refined(args.refined)
     elif args.pressure is not None:
         pressure(args.pressure)
+    elif args.series is not None:
+        series(args.orton, args.series)
     elif args.adjoint is not None:
         adjoint(args.orton,args.adjoint)
     elif args.compare is not None:

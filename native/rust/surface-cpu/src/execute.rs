@@ -122,11 +122,13 @@ impl Engine {
     pub fn allocated(&self) -> usize {
         use std::mem::size_of_val as bytes;
         let extra = self.gravity.as_ref().map_or(0, Gravity::bytes);
-        let structures=match &self.network {
-            Some(v)=>v.bytes(&self.state.records),
-            None=>0,
+        let structures = match &self.network {
+            Some(v) => v.bytes(&self.state.records),
+            None => 0,
         };
-        extra + structures
+        extra
+            + structures
+            + self.state.curve_bytes()
             + bytes(self.grid.geo.as_slice())
             + bytes(self.state.controls.as_slice())
             + bytes(self.state.bed.as_slice())
@@ -205,7 +207,7 @@ impl Engine {
             b.always |= (g.live && c.rain > 0.) || g.kind.contains(&3);
             b.rain |= g.live && c.mult > 0.;
         }
-        if let Some(network)=&self.network {
+        if let Some(network) = &self.network {
             network.mark(&mut self.blocks);
         }
         // Classify by static geometry, never by wetness. Each owned cell
@@ -454,6 +456,10 @@ impl Engine {
         self.accept(bound, trial.dt)
     }
 
+    pub(crate) fn unit_donors(&self) -> bool {
+        self.blocks.iter().all(unlimited)
+    }
+
     pub fn initial_hazard(&mut self) -> Result<()> {
         for (v, w) in self.state.hazard.iter_mut().zip(&self.state.water) {
             if !endpoint(v, w.q, self.grid.dry) {
@@ -463,8 +469,8 @@ impl Engine {
         Ok(())
     }
 
-    fn accept(&mut self, bound: f64, dt:f64) -> Result<f64> {
-        if let Some(network)=&mut self.network {
+    fn accept(&mut self, bound: f64, dt: f64) -> Result<f64> {
+        if let Some(network) = &mut self.network {
             // Post-surface transfers run only on an admissible trial.
             // Replace temporary peak depths before sampling hazard.
             for b in &self.blocks {
@@ -472,7 +478,13 @@ impl Engine {
                     return Err("invalid pre-transfer hydraulic state".into());
                 }
             }
-            network.apply(&self.grid,&self.state.water,&mut self.pending,&mut self.state.records,dt)?;
+            network.apply(
+                &self.grid,
+                &self.state.water,
+                &mut self.pending,
+                &mut self.state.records,
+                dt,
+            )?;
         }
         if !self.state.hazard.is_empty() {
             // This point is beyond all CFL and projection retry gates.
@@ -847,9 +859,9 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
 impl Engine {
     pub fn check(&self) -> Result<[f64; 6]> {
         let [water, soil, rain, inflow, outflow] = self.grid.totals(&self.state.water);
-        let exported=match &self.network {
-            Some(net)=>net.exported(&self.state.records),
-            None=>0.,
+        let exported = match &self.network {
+            Some(net) => net.exported(&self.state.records),
+            None => 0.,
         };
         let net = inflow - outflow - exported;
         let residual = water + soil - rain - net - self.state.initial;

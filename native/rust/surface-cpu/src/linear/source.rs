@@ -129,10 +129,14 @@ pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usiz
         for (side, face) in [k, k + d].into_iter().enumerate() {
             let origin = l.work(face);
             let f = e.faces[face][axis];
-            let from = if f.flux[0] > 0. { face - d } else { face };
+            let (offset, scale) = if N > 1 && s.direct_flux {
+                (origin + FACE + 5 * axis, 1.)
+            } else {
+                let from = if f.flux[0] > 0. { face - d } else { face };
+                (origin + LIMITED + 3 * axis, e.donor[from])
+            };
             for j in 0..3 {
-                sides[side][j] =
-                    a.input(origin + LIMITED + axis * 3 + j, f.flux[j] * e.donor[from]);
+                sides[side][j] = a.input(offset + j, f.flux[j] * scale);
             }
             let pressure = a.input(origin + FACE + axis * 5 + 4 - side, f.pressure[1 - side]);
             sides[side][axis + 1] = sides[side][axis + 1] - pressure;

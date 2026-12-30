@@ -106,6 +106,7 @@ impl Interpolation {
 
 struct Step<'a> {
     engine: &'a Engine,
+    direct_flux: bool,
     layout: Layout,
     trial: Trial,
     rain: [Interpolation; 2],
@@ -127,6 +128,7 @@ impl<'a> Step<'a> {
         ];
         Ok(Self {
             engine,
+            direct_flux: false,
             layout,
             trial,
             rain,
@@ -271,12 +273,17 @@ impl Actions {
         pressure: Option<&mut Gravity>,
     ) -> Result<()> {
         let l = self.layout;
-        let s = Step::new(e, l, trial, t)?;
+        let mut s = Step::new(e, l, trial, t)?;
         let v = &mut self.data;
         if reverse {
+            s.direct_flux = e.unit_donors();
             self.batch.run(&s, v, reverse::Pass::Finish);
-            s.faces(v, reverse::accept);
-            s.cell_pass(v, reverse::drain);
+            if s.direct_flux {
+                reverse::unscaled(&s, v);
+            } else {
+                s.faces(v, reverse::accept);
+                s.cell_pass(v, reverse::drain);
+            }
             if let Some(p) = pressure {
                 self.work.apply(&s, v, p, true)?;
                 self.subcycle(e, &p.band, trial, t, true)?;
