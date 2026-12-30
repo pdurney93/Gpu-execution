@@ -653,3 +653,66 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
 fn empty_field(_: ()) -> Vec<f64> {
     Vec::new()
 }
+
+pub fn leaf(pci: &str) -> Result<()> {
+    use gpu_execution_fvm::Leaf;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let started = std::time::Instant::now();
+    let header = read_values::<i32>(&mut input, 4)?;
+    let (n, m, interior) = Leaf::dimensions(&header)?;
+    let mut plan = match Leaf::prepare(
+        pci,
+        &header,
+        &read_values::<f64>(&mut input, 5)?,
+        &read_values::<f64>(&mut input, 9 * n)?,
+        &read_values::<i32>(&mut input, n)?,
+        &read_values::<i32>(&mut input, 3 * m)?,
+        &read_values::<f64>(&mut input, 6 * m)?,
+        &read_values::<f64>(&mut input, 2 * interior)?,
+    ) {
+        Ok(plan) => plan,
+        Err(e) => return field_response(&mut output, Err(e), None),
+    };
+    let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
+    let settings = format!(
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1}}"#,
+        plan.device(),
+        plan.allocated_bytes(),
+        plan.pipeline_seconds(),
+        started.elapsed().as_secs_f64()
+    );
+    session_reply(
+        &mut output,
+        "ok",
+        settings.as_bytes(),
+        timed.then_some(plan.take_transfers()),
+    )?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let tokens = line.split_whitespace().collect::<Vec<_>>();
+        let result = match tokens.as_slice() {
+            ["controls"] => plan.controls(
+                &read_values::<f64>(&mut input, 2 * n)?,
+                &read_values::<i32>(&mut input, m - interior)?,
+                &read_values::<f64>(&mut input, m - interior)?,
+            ),
+            ["state"] => plan.state(&read_values::<f64>(&mut input, 7 * n)?),
+            ["volume"] => plan.volumes(),
+            ["advance", duration, limit, sparse, one, fixed] => plan.advance(
+                duration.parse()?,
+                limit.parse()?,
+                *sparse == "1",
+                *one == "1",
+                *fixed == "1",
+            ),
+            _ => Err("unknown leaf command".into()),
+        };
+        field_response(&mut output, result, timed.then_some(plan.take_transfers()))?;
+    }
+    Ok(())
+}

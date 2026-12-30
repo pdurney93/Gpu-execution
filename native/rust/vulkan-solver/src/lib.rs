@@ -13,11 +13,13 @@ pub use engine::TransferStats;
 mod hydrology;
 #[cfg(feature = "hydrology")]
 pub use hydrology::{ChannelStorage, DrainControls, Reach};
+mod leaf;
 mod model;
 mod rebind;
 mod schedule;
 mod sensitivity;
 mod streams;
+pub use leaf::Leaf;
 mod surface;
 pub use surface::{Surface, SurfaceForcing, SurfaceLimiter};
 mod transport;

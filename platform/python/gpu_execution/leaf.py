@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Resident workers for signed FloodWarp leaf graphs."""
+import operator
+import json
+import os
+
+import numpy as np
+
+from .finite_volume import _Worker, executable
+
+
+def _field(values, shape, dtype="<f8"):
+    raw = np.asarray(values)
+    if raw.shape != shape or raw.dtype.kind not in "buif" or not np.isfinite(raw).all():
+        raise ValueError(f"Expected finite local input of shape {shape}")
+    if dtype == "<u4" and (raw.dtype.kind not in "bui" or raw.min(initial=0) < 0 or raw.max(initial=0) >= 2**32):
+        raise ValueError("Expected unsigned local indices")
+    return np.ascontiguousarray(raw, dtype=dtype)
+
+
+class _Leaf(_Worker):
+    """One prepared graph, with explicit state and forcing rebinds at output times."""
+
+    def __init__(self, *, sites, coverage, endpoints, geometry, metric, interior, rule,
+                 gravity, dry, cfl, minimum, maximum, **options):
+        n, m = len(sites), len(endpoints)
+        if not (0 < n <= 4_000_000 and 0 < m <= 6*n and 0 <= interior <= m):
+            raise ValueError("Invalid leaf graph size")
+        self.n, self.m, self.interior = n, m, interior
+        self.has_state = self.has_controls = False
+        payload = (_field([n, m, interior, rule], (4,), "<u4"),
+                   _field([gravity, dry, cfl, minimum, maximum], (5,)),
+                   _field(sites, (n, 9)), _field(coverage, (n,), "<u4"),
+                   _field(endpoints, (m, 3), "<u4"), _field(geometry, (m, 6)),
+                   _field(metric, (2*interior,)))
+        self._start(payload, **options)
+
+    def _send(self, command, values):
+        try:
+            self._child.stdin.write(command)
+            for value in values:
+                if value.size:
+                    self._child.stdin.write(memoryview(value).cast("B"))
+            self._child.stdin.flush()
+            return self._receive()
+        except BaseException:
+            self.close()
+            raise
+
+    def set_controls(self, rates, kinds, values):
+        count = self.m-self.interior
+        arrays = (_field(rates, (self.n, 2)), _field(kinds, (count,), "<u4"), _field(values, (count,)))
+        if np.any(arrays[0] < 0.) or not np.isin(arrays[1], (1, 2, 3, 4, 5)).all():
+            raise ValueError("Invalid local sources or boundary types")
+        self._send(b"controls\n", arrays)
+        self.has_controls = True
+
+    def set_state(self, q, totals):
+        array = np.column_stack((_field(q, (self.n, 3)), _field(totals, (self.n, 4))))
+        if np.any(array[:, 0] < 0.):
+            raise ValueError("Negative local depth")
+        self._send(b"state\n", (_field(array, (self.n, 7)),))
+        self.has_state = True
+
+    def advance(self, duration, limit, *, sparse, one=False, fixed=False):
+        if not self.has_state or not self.has_controls:
+            raise ValueError("Bind local hydraulic state and forcing first")
+        if not np.isfinite(duration) or duration <= 0 or not 1 <= operator.index(limit) < 2**53:
+            raise ValueError("Invalid local interval")
+        command = (f"advance {float(duration)!r} {int(limit)} {int(bool(sparse))} "
+                   f"{int(bool(one))} {int(bool(fixed))}")
+        offset = self._report_size
+        reply = np.empty(offset+(11 if one else 7)*self.n, dtype="<f8")
+        try:
+            self._call(command, out=reply)
+        except RuntimeError:
+            if not self._rollback:
+                self.close()
+            raise
+        fields = reply[offset:offset+7*self.n].reshape(self.n, 7)
+        if not np.isfinite(reply).all() or fields[:, 0].min() < 0.:
+            self.close()
+            raise ArithmeticError("Invalid accepted leaf state")
+        stats = dict(cuda_graph=False, duration_s=float(reply[0]),
+                     steps=int(reply[1]), rejected_cfl_trials=int(reply[2]), cells=int(reply[3]),
+                     faces=int(reply[4]), rebuilds=int(reply[5]), list_s=float(reply[6]),
+                     loop_seconds=float(reply[7]))
+        stats.update(self._details(reply))
+        exchange = reply[offset+7*self.n:].reshape(self.n, 4) if one else None
+        return stats, fields, exchange
+
+    def face_volumes(self):
+        return self._call("volume", out=np.empty(self.m, dtype="<f8"))
+
+    @classmethod
+    def from_floodwarp(cls, solver, **options):
+        """Bind the model's exact integer-tick reconstruction and signed graph."""
+        c, f, g = solver.cells, solver.faces, solver._geometry
+        sites = np.column_stack((c.bed.numpy(), c.roughness.numpy(), c.area.numpy(),
+                                 g.width.numpy(), g.skew.numpy()))
+        endpoints = np.column_stack((f.conn.left.numpy()+1, f.conn.right.numpy()+1, f.axis.numpy()))
+        geometry = np.column_stack((f.geometry.numpy(), g.offset.numpy()))
+        plan = cls(**options, sites=sites, coverage=g.complete.numpy(), endpoints=endpoints,
+                   geometry=geometry, metric=g.metric.numpy(), interior=solver.graph.m, rule=solver._rule,
+                   gravity=solver.gravity, dry=solver.dry_depth, cfl=solver.cfl,
+                   minimum=solver.minimum_dt, maximum=solver.maximum_dt)
+        try:
+            plan.set_state(c.q.numpy(), c.totals.numpy())
+            plan.bind_forcing(solver)
+            return plan
+        except BaseException:
+            plan.close()
+            raise
+
+    def bind_forcing(self, solver):
+        c, f = solver.cells, solver.faces
+        self.set_controls(np.column_stack((c.rain.numpy(), c.infil.numpy())),
+                          f.kind.numpy()[self.interior:], f.boundary_value.numpy())
+
+
+class LeafSurface(_Leaf):
+    """Direct Vulkan signed-face Hancock execution in the finite-volume worker."""
+
+    _report_size = 9
+    _rollback = True
+
+    def _start(self, payload):
+        binary = executable()
+        if binary is None:
+            raise RuntimeError("Install the GPU Execution direct release worker")
+        self._open([binary, "--surface-leaf", "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
+        self.settings = json.loads(self._send(b"", payload))
+        if self.settings.get("leaf_version") != 1:
+            self.close()
+            raise RuntimeError("Unsupported signed leaf worker")
+
+    def _details(self, reply):
+        return dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))

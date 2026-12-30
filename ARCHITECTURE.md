@@ -248,3 +248,23 @@ accepted Hancock states and face transfers with native FloodWarp CPU.
 It exercises unsaturated supply, stage knots, changing controls, rollback,
 prescribed clocks and sparse gauges. Use the physical receipts for timing.
 Both workflows record the tested peer SHA and local SHA in their job summary.
+
+### Signed hydraulic faces
+
+FloodWarp's local grids supply integer-tick geometry, side coverage, skew
+and ordered subface lengths to `gpu_execution.leaf.LeafSurface`. The direct
+release worker's `--surface-leaf` session retains the graph, fields, signed
+volume ledger and rollback buffers. `src/leaf.rs` records batches on the
+same Vulkan engine as raster hydrology. `shaders/leaf.comp` gathers each
+subface with opposite signs on the adjacent cells. It shares source,
+drag and contact flux arithmetic in `surface_physics.glsl` with the raster
+solver. No mesh resampling is involved.
+
+Compact execution seeds every positive film, moving cell, rainfall source,
+stage and prescribed inflow. Two rings supply the stencils. Water reaching
+the outer ring invalidates the lists before the next proposal. Lists are
+also refreshed on forcing changes and after 128 steps. Dense dispatch is
+used above half coverage. Only accepted trials modify accumulated volumes.
+A failed interval restores the incoming state and previous volume ledger.
+Run the installed FloodWarp split-interface and wet-front tests with
+`FLOODWARP_VULKAN=1` on Lavapipe or physical Vulkan.

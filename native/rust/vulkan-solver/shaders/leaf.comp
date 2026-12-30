@@ -1,0 +1,403 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// FloodWarp local_fv1.py, local_fv2.py and the shared signed leaf contract.
+// Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+#define M p.red
+#define INTERIOR p.adj
+#define RULE p.weight
+#define G d[0]
+#define DRY d[1]
+#define CFL d[2]
+#define DT s[2]
+#define LEFT (2*p.n+1+M+INTERIOR)
+#define RIGHT (LEFT+M)
+#define AXIS (RIGHT+M)
+#define WATER 16
+#define TOTAL (WATER+3*p.n)
+#define CHANGE (TOTAL+4*p.n)
+#define BED (CHANGE+4*p.n)
+#define ROUGH (BED+p.n)
+#define AREA (ROUGH+p.n)
+#define WIDTH (AREA+p.n)
+#define SKEW (WIDTH+2*p.n)
+#define RAIN (SKEW+4*p.n)
+#define SINK (RAIN+p.n)
+#define FIRST (SINK+p.n)
+#define LOSS (FIRST+3*p.n)
+#define MID (LOSS+p.n)
+#define SX (MID+3*p.n)
+#define SY (SX+4*p.n)
+#define THETA (SY+4*p.n)
+#define NEXT (THETA+p.n)
+#define GEOM (NEXT+3*p.n)
+#define FACES (GEOM+6*M)
+#define VOLUME (FACES+5*M)
+#define KIND (VOLUME+M)
+#define VALUE (KIND+M)
+#define METRIC (VALUE+M)
+#define LIMITS (METRIC+M+INTERIOR)
+#define BOUNDS (LIMITS+blocks)
+#define FACE_BLOCKS ((M+255)/256)
+#define WET (BOUNDS+FACE_BLOCKS)
+#define CORE (WET+p.n)
+#define CELLS (CORE+p.n)
+#define EDGES (CELLS+p.n)
+#define PACKED (p.option!=0 && s[13]!=0.0LF)
+#define COUNT (PACKED?int(control[1]):p.n)
+#define LINKS (PACKED?int(control[2]):M)
+#include "surface_physics.glsl"
+
+int rowBegin(int k) {return indices[p.n+k];}
+int edgeAt(int e) {return indices[2*p.n+1+e];}
+dvec3 stateAt(int base,int k) {
+    return dvec3(d[base+k],d[base+p.n+k],d[base+2*p.n+k]);
+}
+void putState(int base,int k,dvec3 q) {
+    d[base+k]=q.x;d[base+p.n+k]=q.y;d[base+2*p.n+k]=q.z;
+}
+dvec4 fieldAt(int base,int k) {
+    return dvec4(d[base+k],d[base+p.n+k],d[base+2*p.n+k],d[base+3*p.n+k]);
+}
+void putField(int base,int k,dvec4 value) {
+    for(int i=0;i<4;i++) d[base+k+i*p.n]=value[i];
+}
+dvec2 cellWidth(int k) {return dvec2(d[WIDTH+k],d[WIDTH+p.n+k]);}
+double cellCap(int k,dvec3 q) {
+    if(q.x<=DRY) return 1e300LF;
+    dvec2 speed=(abs(q.yz)/q.x+sqrt(G*q.x))/cellWidth(k);
+    return 0.45LF*CFL/max(speed.x,speed.y);
+}
+dvec3 splitSource(int k,dvec3 q,out double loss) {
+    double amount=0.5LF*DT*d[RAIN+k];
+    double n=d[ROUGH+k];
+    dvec3 before=dragFor(q,n,0.25LF*DT);
+    double taken=min(before.x+amount,0.5LF*DT*d[SINK+k]);
+    loss=d[AREA+k]*taken;
+    return dragFor(integrateSource(before,amount,taken),n,0.25LF*DT);
+}
+
+bool compression(dvec3 l,dvec3 r,int axis) {
+    double x=l[axis+1],y=r[axis+1];
+    if(x*r.x<=y*l.x || abs(l.x-r.x)<=0.04LF*min(l.x,r.x)) return false;
+    double fl=G*l.x*l.x*l.x,fr=G*r.x*r.x*r.x;
+    return (r.x>l.x && x>0.0LF && x*x>0.64LF*fl && (y<=0.0LF || y*y<1.5625LF*fr))
+        || (l.x>r.x && y<0.0LF && y*y>0.64LF*fr && (x>=0.0LF || x*x<1.5625LF*fl));
+}
+dvec4 limited(dvec4 a,dvec4 b,bool mc) {
+    a.x+=a.y;b.x+=b.y;
+    dvec4 m=min(abs(a),abs(b));
+    double cap=m.y;
+    if(mc) m=min(2.0LF*m,0.5LF*abs(a+b));
+    dvec4 grad=0.5LF*(sign(a)+sign(b))*m;
+    if(abs(grad.y)>cap) grad.xy*=cap/abs(grad.y);
+    return grad;
+}
+dvec3 reconstruct(int k,dvec3 q,out dvec4 x,out dvec4 y) {
+    x=dvec4(0.);y=dvec4(0.);
+    int complete=indices[k];
+    if(q.x<=DRY || complete==0) return q;
+    dvec2 u=q.yz/q.x;
+    dvec4 delta[4];
+    for(int j=0;j<4;j++) delta[j]=dvec4(0.);
+    bool mc=RULE!=0;
+    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+        int linkId=edgeAt(e),f=abs(linkId)-1;
+        if(f>=INTERIOR) continue;
+        int axis=indices[AXIS+f];
+        int j=indices[(linkId>0?RIGHT:LEFT)+f];
+        dvec3 other=stateAt(FIRST,j);
+        if(other.x<=DRY) {complete&=~(1<<axis);continue;}
+        if(RULE==2 && mc && (linkId>0?compression(q,other,axis):compression(other,q,axis))) mc=false;
+        int side=2*axis+int(linkId>0);
+        delta[side]+=d[METRIC+e]*dvec4(other.x-q.x,d[BED+j]-d[BED+k],other.yz/other.x-u);
+    }
+    if(complete==0) return q;
+    if(complete==3) {
+        dvec4 skew=fieldAt(SKEW,k);
+        double kx=0.5LF*(skew.x+skew.y),ky=0.5LF*(skew.z+skew.w);
+        dvec4 dx=0.5LF*(delta[0]+delta[1]),dy=0.5LF*(delta[2]+delta[3]);
+        dvec4 gx=(dx-kx*dy)/(1.0LF-kx*ky),gy=(dy-ky*dx)/(1.0LF-kx*ky);
+        delta[0]-=skew.x*gy;delta[1]-=skew.y*gy;
+        delta[2]-=skew.z*gx;delta[3]-=skew.w*gx;
+    }
+    if((complete&1)!=0) x=limited(delta[0],delta[1],mc);
+    if((complete&2)!=0) y=limited(delta[2],delta[3],mc);
+    dvec2 jump=dvec2(x.x-x.y,y.x-y.y),t=0.5LF*DT/cellWidth(k);
+    double dh=-dot(t,u*jump+q.x*dvec2(x.z,y.w));
+    dvec2 du=-t.x*u.x*x.zw-t.y*u.y*y.zw-G*t*dvec2(x.x,y.x);
+    dvec3 mid=q+dvec3(dh,u*dh+q.x*du);
+    if(min(q.x,mid.x)<=DRY+0.5LF*(abs(jump.x)+abs(jump.y)) || !finite64(mid.x+mid.y+mid.z)) {
+        x=dvec4(0.);y=dvec4(0.);return q;
+    }
+    return mid;
+}
+
+dvec3 cut(dvec3 q,dvec4 grad,double rise,int axis) {
+    double dh=grad.x-grad.y,h=q.x+dh;
+    double depth=max(0.0LF,h-max(0.0LF,rise));
+    if(h<=DRY || q.x<=DRY) return dvec3(depth,0.,0.);
+    dvec2 u=(q.yz+(q.x-dh)*grad.zw)/q.x;
+    return dvec3(depth,axis==0?u:u.yx);
+}
+double correction(dvec3 q,dvec4 grad,double depth) {
+    return G*(0.5LF*depth*depth-grad.x*(q.x+0.5LF*(grad.x-grad.y)));
+}
+dvec3 inflow(double rate,double side,dvec3 inside,out double speed) {
+    double wave=sqrt(G*inside.x),characteristic=side*inside.y-2.0LF*wave;
+    double critical=positiveRoot(G*rate),c=critical;
+    if(characteristic < -critical) {
+        c=max(critical,-0.5LF*characteristic);
+        for(int i=0;i<6;i++) {
+            double u=G*rate/(c*c);
+            c-=(2.0LF*c-u+characteristic)/(2.0LF+2.0LF*u/c);
+        }
+    }
+    double h=c*c/G,u=rate/h;
+    speed=max(wave+abs(inside.y),c+u);
+    return dvec3(side*rate,rate*u+0.5LF*G*h*h,0.);
+}
+dvec3 normalDepth(double factor,double side,dvec3 inside,out double speed) {
+    double h=inside.x;
+    if(h<=0.0LF) {speed=0.0LF;return dvec3(0.);}
+    double u=side*inside.y,wave=sqrt(G*h);
+    speed=wave+abs(u);
+    if(u<wave) {
+        double characteristic=u+2.0LF*wave;
+        if(characteristic<=0.0LF) u=0.0LF;
+        else {
+            double critical=characteristic/3.0LF,c=characteristic*0.5LF;
+            for(int i=0;i<5;i++) {
+                // local_fv1 widens the two literal quotients from float32.
+                // The tiny exponent correction stays in the series range.
+                double h0=c*c/G,root=positiveRoot(h0);
+                double exponent=0.666666686534881591796875LF-2.0LF/3.0LF;
+                double v0=factor*root*root*attenuation(-exponent*logRatio(h0));
+                c=max(critical,c-(v0+2.0LF*c-characteristic)/(2.0LF+1.33333337306976318359375LF*v0/c));
+            }
+            h=c*c/G;u=max(0.0LF,characteristic-2.0LF*c);
+            speed=max(speed,c+u);
+        }
+    }
+    double flow=side*h*u;
+    return dvec3(flow,h*u*u+0.5LF*G*h*h,flow*inside.z);
+}
+double hydraulicFace(int f) {
+    int a=indices[LEFT+f],b=indices[RIGHT+f],axis=indices[AXIS+f];
+    int i=a<0?b:a,j=b<0?a:b;
+    int kind=int(d[KIND+f]);
+    dvec3 l=stateAt(MID,i),r=stateAt(MID,j);
+    if(kind<=2 && l.x==0.0LF && r.x==0.0LF) {
+        for(int t=0;t<5;t++) d[FACES+t*M+f]=0.0LF;
+        return 1e300LF;
+    }
+    dvec4 dl=d[GEOM+2*M+f]*fieldAt(SX,i)+d[GEOM+3*M+f]*fieldAt(SY,i);
+    dvec4 dr=d[GEOM+4*M+f]*fieldAt(SX,j)+d[GEOM+5*M+f]*fieldAt(SY,j);
+    double jump=kind==0?(d[BED+j]-d[BED+i])+(dr.y-dl.y):0.0LF;
+    dvec3 left=cut(l,dl,jump,axis),right=cut(r,dr,-jump,axis);
+    dvec3 inside=a<0?right:left;
+    if(kind!=0) {
+        dvec3 ghost=inside;
+        if(kind==1) ghost.y=-ghost.y;
+        if(kind==3) {
+            ghost.x=max(0.0LF,d[VALUE+f]-d[BED+i]-(a<0?dr.y:dl.y));
+            if(ghost.x<=DRY || inside.x<=DRY) ghost.yz=dvec2(0.);
+        }
+        if(a<0) left=ghost;else right=ghost;
+    }
+    dvec2 force=dvec2(correction(l,dl,left.x),correction(r,dr,right.x));
+    double side=a<0?1.0LF:-1.0LF,speed;
+    dvec3 flux;
+    if(kind==4) flux=inflow(d[VALUE+f],side,inside,speed);
+    else if(kind==5) flux=normalDepth(d[VALUE+f],-side,inside,speed);
+    else flux=contactFlux(left,right,0.5LF*G*dvec2(left.x*left.x,right.x*right.x),speed);
+    if(kind==1) flux.xz=dvec2(0.);
+    if(kind==2 && side*flux.x>0.0LF) flux=dvec3(0.,a<0?force.y:force.x,0.);
+    if(axis==1) flux.yz=flux.zy;
+    d[FACES+f]=flux.x;d[FACES+M+f]=flux.y;d[FACES+2*M+f]=flux.z;
+    d[FACES+3*M+f]=force.x;d[FACES+4*M+f]=force.y;
+    if(!finite64(speed+flux.x+flux.y+flux.z)) return 0.0LF;
+    return speed>0.0LF?0.5LF*CFL*d[GEOM+M+f]/speed:1e300LF;
+}
+double donor(int k) {
+    double outgoing=0.0LF;
+    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+        int linkId=edgeAt(e),f=abs(linkId)-1;
+        double flow=d[FACES+f]*d[GEOM+f];
+        outgoing+=max(linkId>0?flow:-flow,0.0LF);
+    }
+    return outgoing>0.0LF?min(1.0LF,d[FIRST+k]*d[AREA+k]/(DT*outgoing)):1.0LF;
+}
+void acceptFlux(int f) {
+    int k=indices[(d[FACES+f]>=0.0LF?LEFT:RIGHT)+f];
+    if(k>=0) for(int i=0;i<3;i++) d[FACES+i*M+f]*=d[THETA+k];
+    d[VOLUME+f]+=d[FACES+f]*d[GEOM+f]*DT;
+}
+double updateCell(int k) {
+    dvec3 q=stateAt(FIRST,k);
+    double area=d[AREA+k],volume=q.x*area;
+    dvec2 exchange=dvec2(0.);
+    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+        int linkId=edgeAt(e),f=abs(linkId)-1;
+        double side=linkId>0?-1.0LF:1.0LF;
+        double span=d[GEOM+f],change=side*(d[FACES+f]*span*DT);
+        volume+=change;
+        if(f>=INTERIOR) exchange+=max(dvec2(change,-change),0.0LF);
+        dvec2 flux=dvec2(d[FACES+M+f],d[FACES+2*M+f]);
+        flux[indices[AXIS+f]]-=d[FACES+(linkId>0?3:4)*M+f];
+        q.yz+=side*DT*span/area*flux;
+    }
+    if(volume< -1.e-12LF*area || !finite64(volume+q.y+q.z)) return 0.0LF;
+    q.x=max(0.0LF,volume)/area;
+    if(q.x<=DRY) q.yz=dvec2(0.);
+    double loss;
+    q=splitSource(k,q,loss);
+    dvec4 values=dvec4(DT*d[RAIN+k]*area,d[LOSS+k]+loss,exchange);
+    if(!finite64(q.x+q.y+q.z+dot(values,dvec4(1.)))) return 0.0LF;
+    putState(NEXT,k,q);putField(CHANGE,k,values);
+    return cellCap(k,q);
+}
+shared double partial[256];
+double minimumCap(double value) {
+    partial[lane]=value;barrier();
+    for(int i=128;i>0;i/=2) {
+        if(lane<i) partial[lane]=min(partial[lane],partial[lane+i]);
+        barrier();
+    }
+    return partial[0];
+}
+double bound(int offset,int count) {
+    double value=1e300LF;
+    for(int i=lane;i<count;i+=256) value=min(value,d[offset+i]);
+    return minimumCap(value);
+}
+void dispatchSize(int base,int size) {
+    control[base]=uint(size);
+    control[base+1]=1u;
+    control[base+2]=1u;
+}
+bool touches(int base,int k) {
+    if(d[base+k]!=0.0LF) return true;
+    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+        int edge=edgeAt(e),f=abs(edge)-1;
+        if(f<INTERIOR && d[base+indices[(edge>0?RIGHT:LEFT)+f]]!=0.0LF) return true;
+    }
+    return false;
+}
+int cellIndex() {return PACKED?int(d[CELLS+id]):id;}
+int faceIndex() {return PACKED?int(d[EDGES+id]):id;}
+void main() {
+#ifdef LF_INIT
+    if(id==0) {
+        for(int i=0;i<20;i++) s[i]=0.0LF;
+        control[0]=1u;
+        s[11]=double(blocks);
+    }
+    if(id<M) d[VOLUME+id]=0.0LF;
+    double cap=minimumCap(id<p.n?cellCap(id,stateAt(WATER,id)):1e300LF);
+    if(lane==0 && group<blocks) d[LIMITS+group]=cap;
+#elif defined(LF_BEGIN)
+    double cap=min(d[4],bound(LIMITS,int(s[11])));
+    if(lane==0) {
+        s[10]=0.0LF;
+        s[9]=s[0]==0.0LF && s[1]<d[5] && s[3]<d[6] && (d[7]==0.0LF || s[3]==0.0LF)?1.0LF:0.0LF;
+        if(s[9]!=0.0LF) {
+            if(s[7]>0.0LF) cap=min(cap,s[8]);
+            DT=min(cap,(d[5]-s[1])+s[4]);
+            if(DT<=0.0LF || !finite64(DT)) {s[0]=1.0LF;s[9]=0.0LF;}
+        }
+        if(p.option!=0) {
+            bool rebuild=s[9]!=0.0LF && (control[0]!=0u || s[3]-s[12]>=128.0LF);
+            dispatchSize(12,rebuild?blocks:0);
+            dispatchSize(16,rebuild?FACE_BLOCKS:0);
+            if(rebuild) {
+                control[0]=0u;control[1]=0u;control[2]=0u;
+                s[12]=s[3];s[16]+=1.0LF;
+            }
+        }
+    }
+#elif defined(LF_SEED)
+    if(id>=p.n) return;
+    bool live=any(notEqual(stateAt(WATER,id),dvec3(0.))) || d[RAIN+id]>0.0LF;
+    for(int e=rowBegin(id);!live && e<rowBegin(id+1);e++) {
+        int f=abs(edgeAt(e))-1;
+        live=f>=INTERIOR && (d[KIND+f]==3.0LF || d[KIND+f]==4.0LF);
+    }
+    d[WET+id]=live?1.0LF:0.0LF;
+#elif defined(LF_RING)
+    if(id<p.n) d[CORE+id]=touches(WET,id)?1.0LF:0.0LF;
+#elif defined(LF_PACK)
+    // A second ring supplies both traces at the edge of the update region.
+    if(id>=p.n) return;
+    if(touches(CORE,id)) d[CELLS+int(atomicAdd(control[1],1u))]=double(id);
+    else putState(FIRST,id,dvec3(0.));
+#elif defined(LF_EDGES)
+    if(id>=M) return;
+    int a=indices[LEFT+id],b=indices[RIGHT+id];
+    if((a>=0 && d[CORE+a]!=0.0LF) || (b>=0 && d[CORE+b]!=0.0LF))
+        d[EDGES+int(atomicAdd(control[2],1u))]=double(id);
+    else for(int j=0;j<5;j++) d[FACES+j*M+id]=0.0LF;
+#elif defined(LF_QUEUE)
+    if(id!=0) return;
+    s[13]=control[1]*2u<uint(p.n)?1.0LF:0.0LF;
+    dispatchSize(4,s[9]==0.0LF?0:max(1,(COUNT+255)/256));
+    dispatchSize(8,s[9]==0.0LF?0:max(1,(LINKS+255)/256));
+#elif defined(LF_SOURCE)
+    if(s[9]==0.0LF || id>=COUNT) return;
+    int k=cellIndex();
+    double loss;
+    putState(FIRST,k,splitSource(k,stateAt(WATER,k),loss));
+    d[LOSS+k]=loss;
+#elif defined(LF_PREDICT)
+    if(s[9]==0.0LF || id>=COUNT) return;
+    int k=cellIndex();
+    dvec4 x,y;
+    putState(MID,k,reconstruct(k,stateAt(FIRST,k),x,y));
+    putField(SX,k,x);putField(SY,k,y);
+#elif defined(LF_FACE)
+    if(s[9]==0.0LF) return;
+    double cap=minimumCap(id<LINKS?hydraulicFace(faceIndex()):1e300LF);
+    if(lane==0) d[BOUNDS+group]=cap;
+#elif defined(LF_DECIDE)
+    if(s[9]==0.0LF) return;
+    double cap=bound(BOUNDS,max(1,(LINKS+255)/256));
+    if(lane==0) {
+        s[14]+=double(COUNT);s[15]+=double(LINKS);
+        if(DT>cap) {
+            s[7]+=1.0LF;s[5]+=1.0LF;s[8]=0.95LF*cap;
+            if(s[7]>=12.0LF || d[8]!=0.0LF || cap<=0.0LF) s[0]=2.0LF;
+        } else {
+            double step=DT-s[4],end=s[1]+step;
+            s[4]=(end-s[1])-step;
+            if(end<=s[1]) {s[0]=1.0LF;return;}
+            if(d[5]-end<=8.881784197001252e-16LF*d[5]) end=d[5];
+            if(end<d[5] && (DT<d[3] || d[8]!=0.0LF)) {s[0]=3.0LF;return;}
+            s[11]=double(max(1,(COUNT+255)/256));
+            s[10]=1.0LF;s[7]=0.0LF;s[1]=end;s[3]+=1.0LF;
+        }
+    }
+#elif defined(LF_DONOR)
+    if(s[10]!=0.0LF && id<COUNT) {int k=cellIndex();d[THETA+k]=donor(k);}
+#elif defined(LF_ACCEPT)
+    if(s[10]!=0.0LF && id<LINKS) acceptFlux(faceIndex());
+#elif defined(LF_UPDATE)
+    if(s[10]==0.0LF) return;
+    double cap=minimumCap(id<COUNT?updateCell(cellIndex()):1e300LF);
+    if(lane==0) d[LIMITS+group]=cap;
+#elif defined(LF_COMMIT)
+    if(s[10]==0.0LF) return;
+    if(group==0) {
+        double cap=bound(LIMITS,int(s[11]));
+        if(lane==0 && cap<=0.0LF) s[0]=4.0LF;
+    }
+    if(id<COUNT) {
+        int k=cellIndex();
+        dvec3 q=stateAt(NEXT,k);
+        putState(WATER,k,q);
+        putField(TOTAL,k,fieldAt(TOTAL,k)+fieldAt(CHANGE,k));
+        if(PACKED && q.x>0.0LF && d[CORE+k]==0.0LF) atomicOr(control[0],1u);
+    }
+#endif
+}

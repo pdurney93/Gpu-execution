@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Direct execution of FloodWarp's signed coarse/fine face list. The wire
+//! layout is shared with the CPU worker. No hydraulic timesteps run here.
+use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
+use std::time::Instant;
+
+pub struct Leaf {
+    engine: Engine,
+    n: usize,
+    m: usize,
+    interior: usize,
+    initial: Replay,
+    single: [Replay; 2],
+    batch: [Replay; 2],
+    state: bool,
+    controls: bool,
+    checkpoints: Checkpoints,
+}
+
+fn invalid(value: &f64) -> bool {
+    !value.is_finite()
+}
+fn planes(values: &[f64], n: usize, width: usize) -> Vec<f64> {
+    let mut result = vec![0.; values.len()];
+    for (i, row) in values.chunks_exact(width).enumerate() {
+        for (j, value) in row.iter().enumerate() {
+            result[j * n + i] = *value;
+        }
+    }
+    result
+}
+
+unsafe fn record(engine: &Engine, p: Params, count: usize) -> Result<Replay> {
+    let mut cmd = engine.record()?;
+    for _ in 0..count {
+        cmd.launch("lf_begin", p, 256);
+        if p[31] == 1 {
+            for name in ["lf_seed", "lf_ring", "lf_pack"] {
+                cmd.launch(name, p, p[0]);
+            }
+            cmd.launch("lf_edges", p, p[1]);
+            cmd.launch("lf_queue", p, 256);
+        }
+        cmd.launch("lf_source", p, p[0]);
+        cmd.launch("lf_predict", p, p[0]);
+        cmd.launch("lf_face", p, p[1]);
+        cmd.launch("lf_decide", p, 256);
+        cmd.launch("lf_donor", p, p[0]);
+        cmd.launch("lf_accept", p, p[1]);
+        cmd.launch("lf_update", p, p[0]);
+        cmd.launch("lf_commit", p, p[0]);
+    }
+    cmd.finish(true)
+}
+
+impl Leaf {
+    pub fn dimensions(header: &[i32]) -> Result<(usize, usize, usize)> {
+        let [n, m, inside, rule] = *header else {
+            return Err("invalid leaf header".into());
+        };
+        if !(1..=4_000_000).contains(&n)
+            || !(1..=6 * n).contains(&m)
+            || !(0..=m).contains(&inside)
+            || !(0..=2).contains(&rule)
+        {
+            return Err("invalid leaf dimensions".into());
+        }
+        Ok((n as usize, m as usize, inside as usize))
+    }
+
+    pub fn prepare(
+        pci: &str,
+        header: &[i32],
+        settings: &[f64],
+        sites: &[f64],
+        coverage: &[i32],
+        edges: &[i32],
+        geometry: &[f64],
+        metric: &[f64],
+    ) -> Result<Self> {
+        let (n, m, interior) = Self::dimensions(header)?;
+        if settings.len() != 5
+            || sites.len() != 9 * n
+            || coverage.len() != n
+            || edges.len() != 3 * m
+            || geometry.len() != 6 * m
+            || metric.len() != 2 * interior
+            || settings
+                .iter()
+                .chain(sites)
+                .chain(geometry)
+                .chain(metric)
+                .any(invalid)
+            || settings[0] <= 0.
+            || settings[1] < 0.
+            || settings[2] <= 0.
+            || settings[2] > 1.
+            || settings[3] < 0.
+            || settings[4] <= 0.
+            || settings[3] > settings[4]
+        {
+            return Err("invalid leaf geometry or controls".into());
+        }
+        for (row, &mask) in sites.chunks_exact(9).zip(coverage) {
+            if row[1] < 0.
+                || row[2] <= 0.
+                || row[3] <= 0.
+                || row[4] <= 0.
+                || !(0..=3).contains(&mask)
+            {
+                return Err("invalid leaf cell".into());
+            }
+        }
+        let left = 2 * n + 1 + m + interior;
+        let mut ids = vec![0; left + 3 * m];
+        ids[..n].copy_from_slice(coverage);
+        for (f, row) in edges.chunks_exact(3).enumerate() {
+            if row[0] == row[1]
+                || ((row[0] > 0 && row[1] > 0) != (f < interior))
+                || !(0..=1).contains(&row[2])
+                || geometry[6 * f] <= 0.
+                || geometry[6 * f + 1] <= 0.
+            {
+                return Err("invalid signed leaf face".into());
+            }
+            for side in 0..2 {
+                let node = row[side] as usize;
+                if node > n {
+                    return Err("invalid leaf endpoint".into());
+                }
+                ids[left + side * m + f] = row[side] - 1;
+                if node != 0 {
+                    ids[n + node] += 1;
+                }
+            }
+            ids[left + 2 * m + f] = row[2];
+        }
+        for k in n..2 * n {
+            ids[k + 1] += ids[k];
+        }
+        let mut next = ids[n..2 * n].to_vec();
+        // Match FloodWarp's stable positive then negative signed incidences.
+        for side in 0..2 {
+            for f in 0..m {
+                let k = ids[left + side * m + f];
+                if k < 0 {
+                    continue;
+                }
+                let at = &mut next[k as usize];
+                ids[2 * n + 1 + *at as usize] = if side == 0 {
+                    1 + f as i32
+                } else {
+                    -1 - f as i32
+                };
+                *at += 1;
+            }
+        }
+        let mut weights = vec![0.; m + interior];
+        let mut cursor = 0;
+        for (value, edge) in weights.iter_mut().zip(&ids[2 * n + 1..left]) {
+            if edge.unsigned_abs() as usize <= interior {
+                *value = metric[cursor];
+                cursor += 1;
+            }
+        }
+        let geom = 16 + 41 * n;
+        let fields = geom + 14 * m + weights.len() + n.div_ceil(256) + m.div_ceil(256) + 3 * n + m;
+        let mut p = [0; 32];
+        p[..4].copy_from_slice(header);
+        unsafe {
+            let engine = Engine::explicit(pci, "lf_", fields, &ids, n.max(m), None, None)?;
+            engine.write_fields(0, settings)?;
+            engine.write_fields(16 + 11 * n, &planes(sites, n, 9))?;
+            engine.write_fields(geom, &planes(geometry, m, 6))?;
+            engine.write_fields(geom + 11 * m, &vec![0.; 3 * m])?;
+            engine.write_fields(geom + 14 * m, &weights)?;
+            let mut cmd = engine.record()?;
+            cmd.launch("lf_init", p, n.max(m) as i32);
+            let initial = cmd.finish(false)?;
+            let mut sparse = p;
+            sparse[31] = 1;
+            let single = [record(&engine, p, 1)?, record(&engine, sparse, 1)?];
+            let batch = [record(&engine, p, 16)?, record(&engine, sparse, 16)?];
+            Ok(Self {
+                engine,
+                n,
+                m,
+                interior,
+                initial,
+                single,
+                batch,
+                state: false,
+                controls: false,
+                checkpoints: Checkpoints::default(),
+            })
+        }
+    }
+    pub fn device(&self) -> &str {
+        &self.engine.c.name
+    }
+    pub fn pipeline_seconds(&self) -> f64 {
+        self.engine.pipeline_s
+    }
+    pub fn allocated_bytes(&self) -> u64 {
+        self.engine.c.committed()
+    }
+    pub fn take_transfers(&self) -> crate::TransferStats {
+        self.engine.transfers.take()
+    }
+
+    pub fn controls(&mut self, rates: &[f64], kinds: &[i32], values: &[f64]) -> Result<Vec<f64>> {
+        let ext = self.m - self.interior;
+        if rates.len() != 2 * self.n
+            || kinds.len() != ext
+            || values.len() != ext
+            || values.iter().any(invalid)
+        {
+            return Err("invalid leaf control dimensions".into());
+        }
+        for &rate in rates {
+            if !rate.is_finite() || rate < 0. {
+                return Err("invalid leaf rate".into());
+            }
+        }
+        let mut types = Vec::with_capacity(ext);
+        for (&kind, &val) in kinds.iter().zip(values) {
+            if !(1..=5).contains(&kind) || (kind >= 4 && val <= 0.) {
+                return Err("invalid leaf boundary".into());
+            }
+            types.push(kind as f64);
+        }
+        self.controls = false;
+        unsafe {
+            self.engine
+                .write_fields(16 + 20 * self.n, &planes(rates, self.n, 2))?;
+            if ext != 0 {
+                let offset = 16 + 41 * self.n + 12 * self.m + self.interior;
+                self.engine.write_fields(offset, &types)?;
+                self.engine.write_fields(offset + self.m, values)?;
+            }
+        }
+        self.controls = true;
+        Ok(vec![])
+    }
+    pub fn state(&mut self, data: &[f64]) -> Result<Vec<f64>> {
+        if data.len() != 7 * self.n || data.iter().any(invalid) {
+            return Err("invalid leaf state".into());
+        }
+        for row in data.chunks_exact(7) {
+            if row[0] < 0. {
+                return Err("negative leaf depth".into());
+            }
+        }
+        self.state = false;
+        unsafe {
+            self.engine.write_fields(16, &planes(data, self.n, 7))?;
+        }
+        self.state = true;
+        Ok(vec![])
+    }
+    pub fn volumes(&self) -> Result<Vec<f64>> {
+        unsafe { self.engine.read(16 + 41 * self.n + 11 * self.m, self.m) }
+    }
+
+    pub fn advance(
+        &mut self,
+        duration: f64,
+        limit: usize,
+        sparse: bool,
+        one: bool,
+        fixed: bool,
+    ) -> Result<Vec<f64>> {
+        if !self.state
+            || !self.controls
+            || !duration.is_finite()
+            || duration <= 0.
+            || !(1..1usize << 53).contains(&limit)
+        {
+            return Err("invalid leaf interval".into());
+        }
+        let regions = [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)];
+        let slot = self.checkpoints.save(&mut self.engine, &regions)?;
+        let result = self.interval(duration, limit, one, fixed, sparse as usize);
+        if result.is_err() {
+            self.checkpoints.restore(&self.engine, slot, &regions)?;
+        }
+        self.checkpoints.release(slot)?;
+        result
+    }
+    fn interval(
+        &self,
+        duration: f64,
+        limit: usize,
+        one: bool,
+        fixed: bool,
+        mode: usize,
+    ) -> Result<Vec<f64>> {
+        let mut out = [0.; REPORT];
+        let mut syncs = 0;
+        unsafe {
+            self.engine.write_fields(
+                5,
+                &[duration, limit as f64, one as u8 as f64, fixed as u8 as f64],
+            )?;
+            let start = Instant::now();
+            self.engine.run(&self.initial, &mut out)?;
+            loop {
+                let replay = if one || limit == 1 {
+                    &self.single[mode]
+                } else {
+                    &self.batch[mode]
+                };
+                self.engine.run(replay, &mut out)?;
+                syncs += 1;
+                if out[1] >= duration || (one && out[3] > 0.) {
+                    break;
+                }
+                if out[3] >= limit as f64 {
+                    return Err("local step limit exceeded".into());
+                }
+            }
+            let seconds = start.elapsed().as_secs_f64();
+            let mut result = vec![
+                out[1],
+                out[3],
+                out[5],
+                out[14],
+                out[15],
+                out[16],
+                0.,
+                seconds,
+                syncs as f64,
+            ];
+            let data = self
+                .engine
+                .read(16, if one { 11 * self.n } else { 7 * self.n })?;
+            for k in 0..self.n {
+                for j in 0..7 {
+                    result.push(data[j * self.n + k]);
+                }
+            }
+            if one {
+                for k in 0..self.n {
+                    for j in 7..11 {
+                        result.push(data[j * self.n + k]);
+                    }
+                }
+            }
+            Ok(result)
+        }
+    }
+}

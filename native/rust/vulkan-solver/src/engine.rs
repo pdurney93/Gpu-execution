@@ -775,7 +775,9 @@ impl Commands<'_> {
             name,
             "sw_gr_select" | "sw_gr_enable" | "sw_gr_choose" | "sw_gr_limit" | "sw_gr_save"
         );
-        if (tiled && name == "sw_begin") || gravity_dispatch {
+        let leaf = p[31] == 1 && name.starts_with("lf_");
+        let leaf_dispatch = leaf && matches!(name, "lf_begin" | "lf_queue");
+        if (tiled && name == "sw_begin") || gravity_dispatch || leaf_dispatch {
             c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
         }
         if gate {
@@ -790,7 +792,16 @@ impl Commands<'_> {
             0,
             bytes(&p),
         );
-        if name.starts_with("sw_gr_local_") {
+        if leaf && !matches!(name, "lf_begin" | "lf_queue" | "lf_decide") {
+            let offset = match name {
+                "lf_face" | "lf_accept" => 8,
+                "lf_seed" | "lf_ring" | "lf_pack" => 12,
+                "lf_edges" => 16,
+                _ => 4,
+            };
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], offset * 4);
+        } else if name.starts_with("sw_gr_local_") {
             c.device
                 .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 140 * 4);
         } else if matches!(name, "sw_gr_mark" | "sw_gr_pack") {
@@ -835,7 +846,7 @@ impl Commands<'_> {
         c.barrier(
             self.cmd,
             COMPUTE,
-            if gate || (tiled && name == "sw_queue") || gravity_dispatch {
+            if gate || (tiled && name == "sw_queue") || gravity_dispatch || leaf_dispatch {
                 COMPUTE | Stage::DRAW_INDIRECT
             } else {
                 COMPUTE
