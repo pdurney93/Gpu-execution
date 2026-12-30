@@ -69,10 +69,14 @@ class _Leaf(_Worker):
         self._bound = None
 
     def set_state(self, q, totals):
-        array = np.column_stack((_field(q, (self.n, 3)), _field(totals, (self.n, 4))))
-        if np.any(array[:, 0] < 0.):
+        water = _field(q, (self.n, 3))
+        ledger = _field(totals, (self.n, 4))
+        if np.any(water[:, 0] < 0.):
             raise ValueError("Negative local depth")
-        self._send(b"state\n", (_field(array, (self.n, 7)),))
+        if self.settings.get("leaf_separate_state"):
+            self._send(b"state-fields\n", (water, ledger))
+        else:
+            self._send(b"state\n", (np.column_stack((water, ledger)),))
         self.has_state = True
 
     _separate_fields = False
@@ -451,6 +455,12 @@ class LeafSurface(_Leaf):
     def _check_support(self, sparse):
         if sparse and self.pressure and not self.settings.get("leaf_sparse_pressure"):
             raise RuntimeError("Update the direct Vulkan worker for compact single-rate pressure")
+
+    def undo_interval(self):
+        """Restore the water, totals and signed face ledger from before the last advance."""
+        if not self.settings.get("leaf_undo"):
+            raise RuntimeError("Update the direct Vulkan worker for local interval undo")
+        self._call("undo")
 
     def _pressure_stats(self, result, counters):
         result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,

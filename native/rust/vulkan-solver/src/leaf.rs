@@ -41,6 +41,7 @@ pub struct Leaf {
     state: bool,
     controls: bool,
     checkpoints: Checkpoints,
+    previous: Option<usize>,
     trajectory: Option<actions::Trajectory>,
 }
 
@@ -331,6 +332,7 @@ impl Leaf {
                 state: false,
                 controls: false,
                 checkpoints: Checkpoints::default(),
+                previous: None,
                 trajectory: None,
             })
         }
@@ -409,21 +411,45 @@ impl Leaf {
         self.controls = true;
         Ok(vec![])
     }
-    pub fn state(&mut self, data: &[f64]) -> Result<Vec<f64>> {
+    fn state_regions(&self) -> [(usize, usize); 2] {
+        [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)]
+    }
+    fn forget_previous(&mut self) -> Result<()> {
+        if let Some(slot) = self.previous.take() {
+            self.checkpoints.release(slot)?;
+        }
+        Ok(())
+    }
+    pub fn undo(&mut self) -> Result<Vec<f64>> {
+        let slot = self.previous.ok_or("no accepted local interval to undo")?;
+        self.checkpoints
+            .restore(&self.engine, slot, &self.state_regions())?;
+        self.forget_previous()?;
+        self.schedules.clear();
+        self.samples.clear();
+        Ok(vec![])
+    }
+    pub fn state(&mut self, data: &[f64], separate: bool) -> Result<Vec<f64>> {
         if self.trajectory.is_some() {
             return Err("bind trial state through fixed_action".into());
         }
         if data.len() != 7 * self.n || data.iter().any(invalid) {
             return Err("invalid leaf state".into());
         }
-        for row in data.chunks_exact(7) {
-            if row[0] < 0. {
-                return Err("negative leaf depth".into());
-            }
+        let width = if separate { 3 } else { 7 };
+        let first = &data[..width * self.n];
+        if first.chunks_exact(width).any(|row| row[0] < 0.) {
+            return Err("negative leaf depth".into());
         }
+        self.forget_previous()?;
         self.state = false;
         unsafe {
-            self.engine.write_fields(16, &planes(data, self.n, 7))?;
+            self.engine
+                .write_fields(16, &planes(first, self.n, width))?;
+            if separate {
+                self.engine
+                    .write_fields(16 + 3 * self.n, &planes(&data[3 * self.n..], self.n, 4))?;
+            }
         }
         self.state = true;
         Ok(vec![])
@@ -513,7 +539,10 @@ impl Leaf {
             };
             offsets.push(offset);
         }
-        let regions = [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)];
+        // The same slot protects this transaction and remains available
+        // until the next advance if a downstream receiver rejects it.
+        self.forget_previous()?;
+        let regions = self.state_regions();
         let slot = self.checkpoints.save(&mut self.engine, &regions)?;
         let mut schedule = Vec::new();
         let mut samples = Vec::new();
@@ -531,11 +560,11 @@ impl Leaf {
         if result.is_ok() {
             self.schedules = schedule;
             self.samples = samples;
-        }
-        if result.is_err() {
+            self.previous = Some(slot);
+        } else {
             self.checkpoints.restore(&self.engine, slot, &regions)?;
+            self.checkpoints.release(slot)?;
         }
-        self.checkpoints.release(slot)?;
         result
     }
     // All observation windows share one transaction and face ledger.

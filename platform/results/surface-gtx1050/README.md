@@ -615,3 +615,27 @@ of small time differences. Prefer compact execution on narrow channels
 and dense on widespread water. Maximum absolute difference against
 CUDA across depth and both momenta was 3.11e-15. Water residuals stayed
 below 2.8e-9 m³. Maximum pressure residual ratio was 0.977.
+
+### Retained rollback and dry traces
+
+[Paired reverse and rollback timings](leaf-reverse-restore.json) on
+the 304,552-leaf pressure case. The two reverse kernels for faces and
+reconstruction took 25.64 ms together before and 16.01 ms after skipping
+inactive traces. Total profiled reverse dispatch fell from 69.87 to
+58.74 ms. Public reverse calls took 77.37 and 66.45 ms. The mixed
+directional product was -0.6720103069218634 with 5.46e-14 or smaller
+absolute transpose error in both builds. The GTX clock varied.
+
+The first five-second advance following warmup undo sent 40 bytes
+instead of 17,054,952. The measured call including retrieval fell
+from 63.68 to 40.35 ms. The undo call itself is outside that timing.
+Subsequent intervals already used 40 bytes. All four outputs matched
+the original worker exactly.
+
+A four-neighbour pressure product with cached weights was also tested
+on the first 20 s of baseflow. Its product time fell from 8.59 to
+7.01 ms. The unchanged explicit control varied from 44.06 to 38.07 ms
+and the full projected kernel sum from 52.05 to 43.47 ms. Relative to
+that control the change in the projected loop was only about 3%.
+Keep the general graph product. The measurement does not justify a
+second layout, extra indexing storage and special handling of split faces.

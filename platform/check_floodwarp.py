@@ -272,6 +272,7 @@ def local_channel():
     model.set_water_depth(np.where(channel, 1.+.002*np.sin(x+y), 0.))
     with LeafSurface.from_floodwarp(model) as plan:
         assert plan.settings["leaf_sparse_pressure"]
+        assert plan.settings["leaf_separate_state"]
         expected = model.run_device_loop(duration=.56)
         with np.testing.assert_raises_regex(RuntimeError, "step limit"):
             plan.advance(.56, 1, sparse=True)
@@ -281,7 +282,16 @@ def local_channel():
         assert report["pressure_iterations"] > 9*report["steps"]
         assert report["pressure_max_residual_ratio"]**2 <= 1.01
         np.testing.assert_allclose(q[:, :3], model.get_conservative_state(), atol=1.e-11, rtol=1.e-9)
-        np.testing.assert_allclose(grid.areas @ q[:, 0], np.sum(1.+.002*np.sin(x[channel]+y[channel])), atol=1.e-12, rtol=0.)
+        expected_water = np.sum(1.+.002*np.sin(x[channel]+y[channel]))
+        np.testing.assert_allclose(grid.areas @ q[:, 0], expected_water, atol=1.e-12, rtol=0.)
+        ledger = plan.face_volumes()
+        plan.advance(.28, 1, sparse=True)
+        plan.take_transfers()
+        plan.undo_interval()
+        assert plan.take_transfers()["bulk_upload_bytes"] == 0
+        np.testing.assert_array_equal(plan.face_volumes(), ledger)
+        with np.testing.assert_raises_regex(RuntimeError, "no accepted local interval"):
+            plan.undo_interval()
 
 
 def bank_overtopping():

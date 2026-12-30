@@ -800,7 +800,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"leaf_sparse_pressure":true,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_selected_gradients":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"leaf_sparse_pressure":true,"leaf_undo":true,"leaf_separate_state":true,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_selected_gradients":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -873,7 +873,11 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
                     &read_values::<f64>(&mut input, ext)?,
                 )
             }
-            ["state"] => plan.state(&read_values::<f64>(&mut input, 7 * n)?),
+            ["undo"] => plan.undo(),
+            [name @ ("state" | "state-fields")] => plan.state(
+                &read_values::<f64>(&mut input, 7 * n)?,
+                *name == "state-fields",
+            ),
             ["volume"] => plan.volumes(),
             ["schedules"] => Ok(plan.schedules.clone()),
             ["samples"] => Ok(plan.samples.clone()),

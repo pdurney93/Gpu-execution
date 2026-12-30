@@ -179,13 +179,14 @@ void faceAction(int f,bool reverse) {
     }
     int a=indices[LEFT+f],b=indices[RIGHT+f],axis=indices[AXIS+f];
     int i=a<0?b:a,j=b<0?a:b;
-    int kind=int(d[KIND+f]);
-    Side l=readSide(f,i,0,false),r=readSide(f,j,1,false);
-    if(kind<=2 && l.q.x==0.0LF && r.q.x==0.0LF) {
-        int end=reverse?16:5;
-        for(int j=0;j<end;j++) d[ATRACE+j*M+f]=0.0LF;
+    if(dryTrace(f,i,j)) {
+        // pullPredict skips this pair. Tangent consumers still read
+        // the five flux/pressure planes, including the volume ledger.
+        if(!reverse) for(int t=0;t<5;t++) d[ATRACE+t*M+f]=0.0LF;
         return;
     }
+    int kind=int(d[KIND+f]);
+    Side l=readSide(f,i,0,false),r=readSide(f,j,1,false);
     double jump=kind==0?(r.bed-l.bed)+(r.grad.y-l.grad.y):0.0LF;
     dvec3 left=cut(l.q,l.grad,jump,axis),right=cut(r.q,r.grad,-jump,axis);
     bool fromLeft=a<0;

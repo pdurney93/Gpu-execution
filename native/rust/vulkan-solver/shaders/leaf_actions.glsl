@@ -205,6 +205,12 @@ void tangentPredict(int k) {
 
 // Each face owns two disjoint (midpoint, bed, increment) pullbacks.
 // Gather them at the node, including all subfaces of split sides.
+// Match hydraulicFace exactly. A positive film, an imposed stage or
+// an inlet still needs the full face action. A projected link always
+// has two wet FIRST states, and reconstruction preserves positive MID.
+bool dryTrace(int f,int i,int j) {
+    return d[MID+i]==0.0LF && d[MID+j]==0.0LF && d[KIND+f]<=2.0LF;
+}
 void pullPredict(int k) {
     dvec3 v=dvec3(0.);
     dvec4 dx=dvec4(0.),dy=dvec4(0.);
@@ -212,6 +218,8 @@ void pullPredict(int k) {
     for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
         int edge=edgeAt(e),f=abs(edge)-1;
         int side=edge>0?0:1;
+        int other=indices[(edge>0?RIGHT:LEFT)+f];
+        if(dryTrace(f,k,other<0?k:other)) continue;
         int base=ATRACE+side*8*M;
         v+=getFlux(base,f);
         bed+=d[base+3*M+f];
@@ -250,7 +258,8 @@ void pullPredict(int k) {
         if((complete&2)!=0) slopeAction(a[2],a[3],mc,da[2],da[3],dy,true);
         if(complete==3) pullSkew(k,da);
     }
-    for(int i=0;i<4;i++) putField(ADELTA+4*i*p.n,k,da[i]);
+    // pullFirst gathers slope seeds only between wet FIRST states.
+    if(d[FIRST+k]>DRY) for(int i=0;i<4;i++) putField(ADELTA+4*i*p.n,k,da[i]);
     d[ABED+k]+=bed;
     v.x+=d[ATHETA+k]*d[AREA+k]/DT+firstDepth;
     putState(AFIRST,k,stateAt(AFIRST,k)+v);

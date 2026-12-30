@@ -594,3 +594,20 @@ Continuation blocks retain the original list, coefficients and trial
 while PCG finishes. They do not rebuild lists or commit provisional flux.
 The dense hydraulic dispatch remains available when the two-ring footprint
 covers half the grid. See [matched windows](platform/results/surface-gtx1050/leaf-compact-pressure.json).
+
+### Signed rollback and reverse traffic
+
+Every advance already saves water, cumulative totals and the signed
+face ledger in a single transaction slot. Keep that slot live after
+success for a possible downstream rejection. An undo consumes it. The
+next advance or a replacement state releases it before reuse. Host
+backups still protect the public clock and arrays. State edits after
+undo must trigger a rebind. The negotiated `state-fields` request
+sends conservative and budget arrays directly without joining them.
+
+In the signed transpose, skip a dry trace only when both midpoint
+depths are exactly zero and the hydraulic law is interior, wall or free.
+The producer and gather apply the same predicate. Positive films,
+stages, inlets and rating boundaries still run. Limiter pullbacks only
+read slope seeds between wet neighbours. Preserve source and loss
+derivatives even for otherwise isolated cells.
