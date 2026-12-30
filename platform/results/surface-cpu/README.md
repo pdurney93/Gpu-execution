@@ -291,3 +291,9 @@ baseflow, pressure time increased from 1.71 to 2.13 s and the loop from
 diagonal PCG 0.51 versus 0.33 s. Recession showed the same trend. We
 restored the serial matrix kernel for this mesh. The hydrodynamic passes
 still use the worker pool.
+
+[Streaming the source and compression passes](screen-rows.json)
+changed the EPYC 9V74 time from 3.738 to 3.720 s at 30 s and from
+26.41 to 26.23 s at 180 s. Source plus screening took 7.94 and 7.82 s
+respectively on the longer clock. All eight arrays agreed exactly.
+The change was below 1% overall. We kept the simpler separate passes.

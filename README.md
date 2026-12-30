@@ -133,6 +133,37 @@ support separate forward steps. See [the device checkpoint contract](native/rust
 
 ## Shallow water
 
+### Resident Rust CPU
+
+Install the [CPU worker](native/rust/surface-cpu/README.md) in a separate
+environment with stable Rust and a system linker. The wheel needs no
+Vulkan or CUDA installation. This example advances a dam break and
+reads the accepted time and water balance.
+
+```sh
+GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install .
+```
+
+```python
+import numpy as np
+from gpu_execution.surface_cpu import CpuSurface
+
+bed = np.zeros((32, 160))
+depth = np.zeros_like(bed)
+depth[:, :40] = 0.5
+with CpuSurface(bed_elevation=bed, depth=depth, dx=2, dy=2, manning_n=0.03,
+                threads=4, execution_mode="auto") as model:
+    result = model.run(10.0)
+    print(result["time_s"], result["balance_error_m3"], model.metrics())
+```
+
+For prepared terrain or a refined mesh, select `device="rust:cpu"` in
+[FloodWarp](https://github.com/Lincoln-Environmental/FloodWarp/blob/dev/docs/rust_cpu.md).
+See [paired CPU measurements](platform/results/surface-cpu/README.md)
+for sparse execution, pressure solves, full-grid timings and derivatives.
+
+### Direct Vulkan
+
 The direct wheel also provides an explicit, GPU-resident full shallow-water
 solver using FloodWarp's adaptive MUSCL–Hancock scheme. For example, run a
 dam break on a flat bed with reflecting sides.
