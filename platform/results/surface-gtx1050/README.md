@@ -496,8 +496,9 @@ including checkpoint restoration, recomputation and readout went from
 Short timings on this laptop are sensitive to temperature. Full phase
 receipts are in FloodWarp's examples/orton_bradley/spatial_gtx1050.json.
 
-The device tape contains at most 16 water and infiltration snapshots.
-It targets 64 MiB with a minimum of one step. The 1123 by 843 raster
+The worker in this measurement held up to 16 water and infiltration snapshots.
+The current worker separates 16-step commands from the 64 MiB history
+budget. It can retain up to 4,096 input states. The 1123 by 843 raster
 fits two steps at once. Recomputing the forward stages, including the
 full checkpoint prefix when short of slots, dominates long histories.
 The Orton Bradley measurement above covers dense explicit Hancock.

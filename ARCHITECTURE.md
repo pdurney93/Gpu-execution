@@ -184,8 +184,15 @@ invalidates reuse. Restore breaks recording continuity. Derivatives still
 recompute each hydraulic trial with its original clock and convergence
 checks. A failed step never writes the tape.
 
-The default capacity is 64 MiB, at least one and at most 16 complete
-states of depth, momenta and cumulative infiltration. Set
+A recorded reverse command handles at most 16 states. The circular
+history has a separate 64 MiB budget. It holds at least one and up to
+4,096 complete states of depth, momenta and cumulative infiltration.
+Saving another checkpoint marks a cut on this clock. It preserves states
+on either side that still fit. Each cut must match the original live
+slot and the exact accepted clock segment. Reverse commands visit
+consecutive windows from last to first, applying observation weights at
+the local step and mapping the input state back to its circular slot.
+Set `DW_VK_SURFACE_TAPE_STEPS` to limit the retained count, or
 `DW_VK_SURFACE_TAPE_MIB` before creating a worker to choose a different
 budget. The allocation per stored step is 32 bytes per raster cell,
 including masked cells. Read the actual count in `surface_tape_steps`.

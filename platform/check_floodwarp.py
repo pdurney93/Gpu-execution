@@ -3,6 +3,7 @@
 from importlib.metadata import version
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import warp
@@ -271,6 +272,7 @@ def bank_overtopping():
             assert abs(compact.cumulative_accounting()["residual"]) < 1.e-10
 
 
+@patch.dict(os.environ, DW_VK_SURFACE_TAPE_STEPS="16")
 def pressure_series():
     """Seed multiple accepted times across tape and recursive checkpoint cuts."""
     rng = np.random.default_rng(129)

@@ -109,12 +109,39 @@ const TRIALS: usize = 16;
 #[path = "../../surface-cpu/src/linear/binomial.rs"]
 mod binomial;
 
-// The most recent contiguous recorded clock from one live checkpoint.
-// The device stores only its final tape_steps() input states.
+// Contiguous accepted controls. Saving an intermediate checkpoint
+// marks a segment boundary without discarding earlier input states.
 struct AcceptedTape {
-    root: usize,
+    roots: Vec<(usize, usize)>, // live slot and first step on this clock
     clock: Vec<f64>,
     at_end: bool,
+}
+
+impl AcceptedTape {
+    fn contains_root(&self, slot: usize) -> bool {
+        for &(root, _) in &self.roots {
+            if root == slot {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn matching_tail(&self, slot: usize, clock: &[f64], capacity: usize) -> Option<(usize, usize)> {
+        let total = self.clock.len() / 2;
+        let mut end = total;
+        for &(root, start) in self.roots.iter().rev() {
+            if slot == root && self.clock[2 * start..2 * end] == *clock {
+                let oldest = total.saturating_sub(capacity);
+                if oldest < end {
+                    return Some((start, oldest.saturating_sub(start)));
+                }
+                break;
+            }
+            end = start;
+        }
+        None
+    }
 }
 
 pub struct Surface {
@@ -308,6 +335,9 @@ unsafe fn record_reverse(
         p[28] = i as i32;
         if observed {
             let mut seed = p;
+            // The seed table follows the current command window, not
+            // the larger device history used by sw_ad_rewind.
+            seed[24] = trials as i32;
             seed[30] = -1;
             cmd.launch("sw_ad_seed", seed, 256);
         }
@@ -655,7 +685,17 @@ impl Surface {
                 if !(1..=4096).contains(&mib) {
                     return Err("DW_VK_SURFACE_TAPE_MIB must be between 1 and 4096".into());
                 }
-                let steps = (mib * 1024 * 1024 / (32 * n)).clamp(1, TRIALS);
+                // Retention is limited by the memory budget and the device
+                // clock. It does not require unrolling more commands.
+                let limit = match std::env::var("DW_VK_SURFACE_TAPE_STEPS") {
+                    Ok(text) => text.parse::<usize>()?,
+                    Err(std::env::VarError::NotPresent) => CLOCK_STEPS,
+                    Err(error) => return Err(error.into()),
+                };
+                if !(1..=CLOCK_STEPS).contains(&limit) {
+                    return Err("DW_VK_SURFACE_TAPE_STEPS must be between 1 and 4096".into());
+                }
+                let steps = (mib * 1024 * 1024 / (32 * n)).clamp(1, limit);
                 p[24] = steps as i32;
                 end += 3 * n + 16 * f + 4 * n * steps;
                 i32::try_from(end)?;
@@ -881,11 +921,15 @@ impl Surface {
     pub fn tape_steps(&self) -> usize {
         self.params[24] as usize
     }
+    fn reverse_width(&self) -> usize {
+        self.tape_steps().min(TRIALS)
+    }
     fn prepare_snapshots(&mut self) -> Result<()> {
         if self.snapshot_batch.is_none() {
             let mut save = self.params;
             save[22] = 2;
-            self.snapshot_batch = Some(unsafe { record(&self.engine, save, self.tape_steps())? });
+            self.snapshot_batch =
+                Some(unsafe { record(&self.engine, save, self.reverse_width())? });
         }
         Ok(())
     }
@@ -902,7 +946,7 @@ impl Surface {
                 self.reverse_batch = Some(record_reverse(
                     &self.engine,
                     self.params,
-                    self.tape_steps(),
+                    self.reverse_width(),
                     false,
                 )?);
             }
@@ -967,7 +1011,7 @@ impl Surface {
     // No persistent observation volume or extra device allocation is needed.
     pub const MAX_OBSERVED_SEEDS: usize = CLOCK_STEPS - 2 * TRIALS - 1;
     fn stage_seeds(&self, observations: &[f64], first: usize, count: usize) -> Result<()> {
-        let mut offsets = vec![0.; self.tape_steps() + 1];
+        let mut offsets = vec![0.; self.reverse_width() + 1];
         for row in observations.chunks_exact(3) {
             let step = row[0] as usize;
             if step > first && step <= first + count {
@@ -975,12 +1019,12 @@ impl Surface {
                 offsets.extend([row[1], row[2]]);
             }
         }
-        for i in 1..=self.tape_steps() {
+        for i in 1..=self.reverse_width() {
             offsets[i] += offsets[i - 1];
         }
         unsafe {
             self.engine
-                .write_fields(self.clock + 2 * self.tape_steps(), &offsets)?;
+                .write_fields(self.clock + 2 * self.reverse_width(), &offsets)?;
         }
         Ok(())
     }
@@ -1005,6 +1049,39 @@ impl Surface {
                 }
                 eprintln!("surface reverse kernels_ms={kernels:?}");
             }
+        }
+        Ok(())
+    }
+
+    // Reverse a contiguous piece of the circular tape in bounded command
+    // windows. Each window gets its own local clock and seed offsets. Its
+    // first tape address includes the rotation from accepted forward steps.
+    fn pull_tape(
+        &mut self,
+        clock: &[f64],
+        observations: &[f64],
+        offset: usize,
+        origin: usize,
+    ) -> Result<()> {
+        let mut end = clock.len() / 2;
+        self.valid = false;
+        while end > 0 {
+            let start = end.saturating_sub(self.reverse_width());
+            let window = &clock[2 * start..2 * end];
+            let finish = window[window.len() - 2] + window[window.len() - 1];
+            unsafe {
+                self.engine.write_fields(self.clock, window)?;
+                self.engine
+                    .write_fields(7, &[finish - window[0], (end - start) as f64])?;
+                // Snapshot replay leaves the forward clock at the end.
+                // The reverse caller always restores the actual endpoint.
+                self.engine.write_fields(11, &[window[0]])?;
+                self.engine
+                    .write_fields(14, &[((origin + start) % self.tape_steps()) as f64])?;
+                self.engine.run(&self.fixed_start, &mut [0.; REPORT])?;
+            }
+            self.pull_block(observations, offset + start, end - start)?;
+            end = start;
         }
         Ok(())
     }
@@ -1042,12 +1119,20 @@ impl Surface {
         while end > 0 {
             let start = end.saturating_sub(capacity);
             self.prefix(slot, &clock[..start], steps)?;
+            // Snapshot replay always starts at the first tape slot.
+            unsafe {
+                self.engine.write_fields(14, &[0.])?;
+            }
             self.recording = true;
             let result = self.replay_clock(&clock[start..end]);
             self.recording = false;
             result?;
             *steps += (end - start) / 2;
-            self.pull_block(observations, offset + start / 2, (end - start) / 2)?;
+            if end - start <= 2 * self.reverse_width() {
+                self.pull_block(observations, offset + start / 2, (end - start) / 2)?;
+            } else {
+                self.pull_tape(&clock[start..end], observations, offset + start / 2, 0)?;
+            }
             end = start;
         }
         Ok(())
@@ -1062,36 +1147,21 @@ impl Surface {
         steps: &mut usize,
         observations: &[f64],
     ) -> Result<()> {
-        if matches!(&self.retained, Some(tape) if tape.root == slot && tape.clock == clock) {
-            let end = clock.len() / 2;
-            let start = first.max(end.saturating_sub(self.tape_steps()));
+        let tail = match &self.retained {
+            Some(tape) => tape.matching_tail(slot, clock, self.tape_steps()),
+            None => None,
+        };
+        if let Some((base, oldest)) = tail {
+            let start = first.max(oldest);
             let tail = &clock[2 * start..];
             // Rewind reads h, hu, hv and soil from the accepted forward pass.
             // Recompute the full hydraulic trial and all stability checks.
             self.restore(slot)?;
-            self.valid = false;
-            unsafe {
-                self.engine.write_fields(self.clock, tail)?;
-                self.engine.write_fields(
-                    7,
-                    &[
-                        tail[tail.len() - 2] + tail[tail.len() - 1] - tail[0],
-                        (end - start) as f64,
-                    ],
-                )?;
-                self.engine
-                    .write_fields(14, &[(start % self.tape_steps()) as f64])?;
-                self.engine.run(&self.fixed_start, &mut [0.; REPORT])?;
-            }
-            self.pull_block(observations, start, end - start)?;
+            self.pull_tape(tail, observations, start, base + start)?;
             clock = &clock[..2 * start];
             if start == first {
                 return Ok(());
             }
-        }
-        // Prefix replays write their first snapshot to slot zero.
-        unsafe {
-            self.engine.write_fields(14, &[0.])?;
         }
         if first == 0 {
             return self.reverse_range(slot, clock, budget, steps, observations, 0);
@@ -1152,7 +1222,7 @@ impl Surface {
         }
         if !observations.is_empty() && self.observed_batch.is_none() {
             self.observed_batch = Some(unsafe {
-                record_reverse(&self.engine, self.params, self.tape_steps(), true)?
+                record_reverse(&self.engine, self.params, self.reverse_width(), true)?
             });
         }
         self.reverse_ready = false;
@@ -1283,7 +1353,7 @@ impl Surface {
         if self.origin == Some(slot) {
             self.origin = None;
         }
-        if matches!(&self.retained, Some(record) if record.root == slot) {
+        if matches!(&self.retained, Some(record) if record.contains_root(slot)) {
             self.retained = None;
         }
         Ok(())
@@ -1463,18 +1533,18 @@ impl Surface {
     }
 
     fn start_tape(&mut self) -> Result<Option<AcceptedTape>> {
-        let tape = if let Some(root) = self.origin {
-            Some(AcceptedTape {
-                root,
+        let mut tape = match self.retained.take() {
+            Some(saved) if saved.at_end && saved.clock.len() < 2 * CLOCK_STEPS => Some(saved),
+            _ => None,
+        };
+        if let Some(root) = self.origin {
+            let record = tape.get_or_insert(AcceptedTape {
+                roots: Vec::new(),
                 clock: Vec::new(),
                 at_end: true,
-            })
-        } else {
-            match self.retained.take() {
-                Some(saved) if saved.at_end => Some(saved),
-                _ => None,
-            }
-        };
+            });
+            record.roots.push((root, record.clock.len() / 2));
+        }
         if self.linearize() {
             let cursor = match &tape {
                 Some(saved) => (saved.clock.len() / 2 % self.tape_steps()) as f64,
