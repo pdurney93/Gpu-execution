@@ -537,6 +537,7 @@ void main() {
         if(occupied==0u) {
             if(live) {
                 putState(FIRST,id,dvec3(0.0LF));d[TAKEN+id]=0.0LF;d[MID+id]=0.0LF;
+                if(GRAVITY) d[RECIP+id]=0.0LF;
             }
             return;
         }
@@ -598,7 +599,9 @@ void main() {
     if(s[9]==0.0LF || !SOLVE) return;
     dvec4 value=dvec4(0.0LF);
     if(id<p.n) value=matrixCell(id);
-    writePart(combineGravity(value,true));
+    dvec4 totals=combineGravity(value,true);
+    writePart(totals);
+    packPressure(uint(totals.z));
 #elif defined(SW_GR_SELECT)
     if(s[9]!=0.0LF && SOLVE) {
         dvec4 metric=reduceGravity(true);
@@ -607,12 +610,14 @@ void main() {
     memoryBarrierBuffer();
     barrier();
     if(lane<40) {
-        control[16+3*lane]=lane<int(DEGREE)?uint(blocks):0u;
+        int groups=USE_PACKED?(PACKED_ROWS+255)/256:blocks;
+        control[16+3*lane]=lane<int(DEGREE)?uint(groups):0u;
         control[17+3*lane]=1u;
         control[18+3*lane]=1u;
     }
 #elif defined(SW_GR_SWEEP)
-    if(id<p.n) sweepGravity(id);
+    int row=pressureRow(id);
+    if(row<p.n) sweepGravity(row);
 #elif defined(SW_GR_PCG)
     if(DEGREE<0.0LF) pressurePCG();
 #elif defined(SW_GR_MID)

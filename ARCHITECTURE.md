@@ -131,7 +131,12 @@ assembly. Keep the horizontal dilation plane separate from packed records.
 East and north weights define the symmetric positive definite operator
 I + L. The inverse diagonal, right hand side and first Jacobi iterate
 share a pass. A bounded Chebyshev recurrence uses 14, 32 or 40 iterations
-according to the diagonal bound. Small or stiff cases can use a single
+according to the diagonal bound. During assembly the GPU collects
+16-row segments touching a pressure link. When less than half the rows
+are covered, polynomial sweeps visit only these segments. Identity rows
+are solved exactly during assembly. The full residual is still tested.
+See the [corridor measurements](platform/results/surface-gtx1050/pressure-corridor.json).
+Small or stiff cases can use a single
 workgroup diagonal PCG solve with at most 200 iterations. The solver
 starts from zero and tests the true squared residual against
 `1.01 * max(1e-24 * cells, 1e-18 * dot(b,b))`. Failure halves the trial

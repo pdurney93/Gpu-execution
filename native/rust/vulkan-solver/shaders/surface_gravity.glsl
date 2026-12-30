@@ -13,6 +13,8 @@
 #define TOL2 s[23]
 #define DEGREE s[24]
 #define HMAX s[25]
+#define PACKED_ROWS (int(control[144])*16)
+#define USE_PACKED (PACKED_ROWS < p.n/2)
 #define EAST p.colour
 #define NORTH (EAST+p.n)
 #define INV (NORTH+p.n)
@@ -68,6 +70,9 @@ dvec4 combineGravity(dvec4 value,bool sumFirst) {
             dvec4 a=grPartial[lane],b=grPartial[lane+j];
             dvec4 v4=max(a,b);
             if(sumFirst) v4.x=a.x+b.x;
+#ifdef SW_GR_MATRIX
+            v4.z=double(uint(a.z)|uint(b.z));
+#endif
             grPartial[lane]=v4;
         }
         barrier();
@@ -96,7 +101,7 @@ void chooseGravity(dvec4 sig) {
     s[22]=0.0LF;
     s[26]=candidate && !PROJECT?1.0LF:0.0LF;
     s[27]=0.0LF;
-    control[136]=0u;control[137]=0u;
+    control[136]=0u;control[137]=0u;control[144]=0u;
 }
 // True means that the face is complete. All other faces use the original
 // hydrostatic contact-HLL function and enter the same continuity equation.
@@ -136,9 +141,32 @@ dvec4 matrixCell(int k) {
     if(liveCell(k) && !inBand(k)) rhs=(DT/d[0])*((d[FACES+w]-d[FACES+w+1])+(d[FACES+b]-d[FACES+b+NX]));
     d[RHS+k]=rhs;
     d[INV+k]=1.0LF/diag;
-    d[DELTA+k]=0.0LF;
+    // Solve isolated rows exactly in both ping-pong vectors. No
+    // coupled row can read a skipped value through a nonzero link.
+    d[DELTA+k]=diag==1.0LF?rhs:0.0LF;
     d[WORK+k]=rhs*d[INV+k];
-    return dvec4(rhs*rhs,diag,0.0LF,0.0LF);
+    uint bit=diag>1.0LF?1u<<uint(lane/16):0u;
+    return dvec4(rhs*rhs,diag,double(bit),0.0LF);
+}
+#ifdef SW_GR_MATRIX
+// A segment is 16 adjacent rows. Reserve them once per workgroup while
+// reducing the RHS. The PCG direction vector is dead on polynomial steps.
+shared uint segmentBase;
+void packPressure(uint mask) {
+    if(mask==0u) return;
+    if(lane==0) segmentBase=atomicAdd(control[144],uint(bitCount(mask)));
+    barrier();
+    if(lane<16 && (mask & (1u<<lane))!=0u) {
+        int prior=bitCount(mask & ((1u<<lane)-1u));
+        d[DIR+int(segmentBase)+prior]=double(group*256+lane*16);
+    }
+}
+#endif
+
+int pressureRow(int slot) {
+    if(!USE_PACKED) return slot;
+    if(slot>=PACKED_ROWS) return p.n;
+    return int(d[DIR+slot/16])+slot%16;
 }
 double pressureAction(int i,int x) {
     double c=d[x+i],v0=c;
@@ -171,6 +199,10 @@ void selectGravity(dvec4 metric) {
         s[40+i]=weight;
     }
     d[STAT+2]+=DEGREE;
+    if(USE_PACKED) {
+        d[STAT+8]+=1.0LF;
+        d[STAT+9]+=double(PACKED_ROWS);
+    }
 }
 void sweepGravity(int i) {
     int x=(p.pass%2==1)?WORK:DELTA;
@@ -203,6 +235,7 @@ void pressurePCG() {
     double rho=0.0LF;
     for(int i=lane;i<p.n;i+=256) {
         double r=d[RHS+i];
+        d[DELTA+i]=0.0LF;
         d[WORK+i]=r;
         d[DIR+i]=d[INV+i]*r;
         rho+=r*d[DIR+i];

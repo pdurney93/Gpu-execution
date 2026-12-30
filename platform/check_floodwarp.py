@@ -127,9 +127,38 @@ def gravity_wave():
                                        reference.get_conservative_state(), atol=1.e-10)
 
 
+def packed_channel():
+    """A dry high bank leaves only a narrow interior with coupled rows."""
+    y, x = np.indices((37, 101))
+    wet = abs(y - 18) < 2
+    depth = np.where(wet, 1.2 + .015*np.cos(np.pi*(x+.5)/101), 0.)
+    reference = create_overland_solver(
+        nx=101, ny=37, dx=2., dy=2., active_mask=np.ones_like(wet),
+        bed_elevation=np.where(wet, 0., 3.), manning_n=.03, device="cpu",
+        implicit_gravity=True, explicit_maximum_dt=2.,
+    )
+    reference.set_water_depth(depth=depth)
+    with Surface.from_floodwarp(reference.capture_state()) as plan:
+        initial = plan.checkpoint()
+        report = plan.run(2., record_clock=True)
+        native = reference.run_device_loop(duration=2.)
+        assert 0 < report["packed_pressure_solves"] <= report["pressure_steps"]
+        assert 0 < report["packed_pressure_rows"] < report["packed_pressure_solves"] * x.size // 2
+        assert report["steps"] == native["steps"] and report["pressure_retries"] == 0
+        assert abs(report["balance_error_m3"]) < 1.e-9
+        state = plan.get_conservative_state()
+        np.testing.assert_allclose(state, reference.get_conservative_state(), atol=1.e-9)
+        np.testing.assert_array_equal(state[~wet], 0.)
+        plan.restore(initial)
+        plan.replay_steps(report["schedule"])
+        np.testing.assert_array_equal(plan.get_conservative_state(), state)
+        initial.release()
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
     dry_down()
     gravity_wave()
+    packed_channel()
     print("Installed direct Vulkan hydraulic checks passed")

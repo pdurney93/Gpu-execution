@@ -375,3 +375,52 @@ The 320 s case covers a rejected proposal, a rainfall knot and more than
 4,096 accepted steps. Recorded and prescribed runs have identical depth
 and duration histograms. A separate tiled test checks clock, knot and CFL
 failures followed by device restore and return to adaptive stepping.
+
+## Uniform gravity and packed pressure sweeps
+
+The [release corridor receipt](pressure-corridor.json) uses FloodWarp dev
+870abe3a, Warp 1.17.0 and the same GTX 1050 for all runs. A 512 × 256
+raster with 2 m cells has a wet 31-row channel between high banks. The
+initial depth is 1.2 m plus a 15 mm cosine displacement. The run spans
+20 s with a 2 s cap, CFL acceptance, default roughness precision and
+one final read of conserved fields and cumulative face volumes.
+Run from this checkout with the FloodWarp checkout and its src directory
+on PYTHONPATH and the release worker selected. Use writable RAM paths
+for the output prefixes. Run each command separately.
+
+```sh
+python platform/check_gravity.py corridor local vulkan:0 /dev/shm/vk-local
+python platform/check_gravity.py corridor explicit vulkan:0 /dev/shm/vk-explicit
+python platform/check_gravity.py corridor local cuda:0 /dev/shm/cu-local
+python platform/check_gravity.py corridor global cuda:0 /dev/shm/cu-global
+python platform/check_gravity.py corridor explicit cuda:0 /dev/shm/cu-explicit
+```
+
+| Solver | Hydraulic ms | Steps | Rejected | Simulated s / wall s |
+|---|---:|---:|---:|---:|
+| CUDA explicit dense | 394.61 | 182 | 1 | 50.7 |
+| Vulkan explicit | 165.00 | 182 | 1 | 121.2 |
+| CUDA global gravity | 138.21 | 19 | 1 | 144.7 |
+| CUDA local enabled | 110.19 | 19 | 1 | 181.5 |
+| Vulkan local before packing | 104.34 | 19 | 1 | 191.7 |
+| Vulkan local with packing | 66.47 | 19 | 1 | 300.9 |
+
+No explicit subcycling was needed inside the pressure steps. The solver
+visited 15,872 polynomial row slots per solve, with 590 sweeps in total.
+The assembled matrix retains all cells for true residual checks.
+Packing preserved the uncompressed result exactly. The maximum conserved
+state difference from CUDA local was 1.31e-11 and the Vulkan water ledger
+closed to 1.46e-11 m³. The changed explicit timestep sequence and
+formulation gave a maximum state difference of 0.00115 from projection.
+
+With DW_VK_PROFILE=1 in separate runs, sweep time fell from 61.54 to
+14.82 ms, while assembly including diagonal refresh rose from 4.51 to
+4.94 ms. The preconditioner is the current inverse diagonal. No coarse
+hierarchy or stale coefficients are carried between steps. Profiled
+dispatch totals include instrumentation and are separate from the
+unprofiled hydraulic clock. The receipt records construction, device
+preparation, CUDA capture, verification, readback and application wall
+time. The reproduction script also retrieves peak depth at output.
+The worker allocation is a plan size. Whole-process peak device memory
+and separate CUDA transfer times were not measured for these runs.
+This case does not qualify the separate leaf-grid floodplain model.

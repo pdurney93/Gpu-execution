@@ -534,7 +534,8 @@ class Surface(_TransientWorker):
                           pressure_chebyshev_sweeps=int(values[88]), pressure_retries=int(values[89]),
                           pressure_residual_fraction=values[90], local_steps=int(values[91]),
                           local_substeps=10 * int(values[91]), local_cell_steps=int(values[92]),
-                          local_peak_cells=int(values[93]))
+                          local_peak_cells=int(values[93]), packed_pressure_solves=int(values[94]),
+                          packed_pressure_rows=int(values[95]))
         return result
 
     def _fields(self, first, count):
