@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Conservative two-stage solute transport. Topology, forcing, dispersion
+//! SSPRK2 and backward Euler solute transport. Topology, forcing, dispersion
 //! and accepted/trial buffers persist for the whole water interval.
-use crate::{Engine, Replay, Result, REPORT};
+use crate::{Engine, Equation, KrylovGraph, Replay, Result, Stats, REPORT};
 
 pub struct Transport {
     engine: Engine,
@@ -12,11 +12,15 @@ pub struct Transport {
     mass: usize,
     stage_width: usize,
     staged: bool,
+    implicit_only: bool,
+    fixed: bool,
+    linear: Option<KrylovGraph>,
+    assembly: Option<Replay>,
     backups: Vec<(ash::vk::Buffer, bool)>,
     pending: bool,
     initialized: bool,
     commands: [Option<Replay>; 3],
-    recorded: [Option<(f64, bool)>; 2],
+    recorded: [Option<(f64, bool, bool)>; 2],
 }
 
 impl Transport {
@@ -28,7 +32,7 @@ impl Transport {
         data: &[f64],
         pci: &str,
     ) -> Result<Self> {
-        Self::build(n, faces, terms, ids, data, pci, false)
+        Self::build(n, faces, terms, ids, data, pci, None)
     }
 
     pub fn prepare_transient(
@@ -38,8 +42,9 @@ impl Transport {
         ids: &[i32],
         data: &[f64],
         pci: &str,
+        restart: usize,
     ) -> Result<Self> {
-        Self::build(n, faces, terms, ids, data, pci, true)
+        Self::build(n, faces, terms, ids, data, pci, Some(restart))
     }
 
     fn build(
@@ -49,8 +54,10 @@ impl Transport {
         ids: &[i32],
         data: &[f64],
         pci: &str,
-        transient: bool,
+        settings: Option<usize>,
     ) -> Result<Self> {
+        let transient = settings.is_some();
+        let restart = settings.unwrap_or_default();
         if !(1..=16_000_000).contains(&n)
             || !(n..=6 * n).contains(&faces)
             || terms > i32::MAX as usize
@@ -97,19 +104,29 @@ impl Transport {
         let fields = base + 4 * n + faces;
         // Three mass slots mirror the concentration slots.
         let (mass, size) = if transient {
-            let mass = fields + 22 * n.div_ceil(256);
+            let mass = fields + 24 * n.div_ceil(256);
             (mass, mass + 3 * n)
         } else {
             (0, fields + 20 * n.div_ceil(256))
         };
+        let linear = if restart > 0 {
+            Some((n, restart))
+        } else {
+            None
+        };
+        let size = if restart > 0 {
+            size + 1 + 5 * n + 9 * n.div_ceil(256)
+        } else {
+            size
+        };
         // SAFETY: all offsets and indirect reads checked above. No command
         // uses more than the maximum of the face and cell counts.
         let engine = unsafe {
-            let engine = Engine::explicit(pci, "tr_", size, ids, faces)?;
+            let engine = Engine::explicit(pci, "tr_", size, ids, faces, linear)?;
             engine.write_fields(0, data)?;
             engine
         };
-        Ok(Self {
+        let mut plan = Self {
             engine,
             n,
             faces,
@@ -118,12 +135,23 @@ impl Transport {
             mass,
             stage_width,
             staged: false,
+            implicit_only: false,
+            fixed: false,
+            linear: None,
+            assembly: None,
             backups: Vec::new(),
             pending: false,
             initialized: false,
             commands: [None, None, None],
             recorded: [None, None],
-        })
+        };
+        if restart > 0 {
+            let mut p = plan.params();
+            p[29] = restart as i32;
+            plan.linear =
+                Some(unsafe { KrylovGraph::record(&plan.engine, Equation::Scalar(p), restart)? });
+        }
+        Ok(plan)
     }
 
     pub fn device(&self) -> &str {
@@ -163,15 +191,47 @@ impl Transport {
             || data[..n]
                 .iter()
                 .zip(&data[width..])
-                .any(|(&a, &b)| a < 0. || b < 0. || (a == 0.) != (b == 0.))
+                .any(|(&a, &b)| a < 0. || b < 0.)
         {
             return Err("invalid transient stage or wet/dry transition".into());
+        }
+        self.fixed = false;
+        self.implicit_only = false;
+        for i in 0..n {
+            if (data[i] == 0.) != (data[width + i] == 0.) {
+                self.implicit_only = true;
+                if self.linear.is_none() {
+                    return Err("wet/dry transition requires an implicit plan".into());
+                }
+            }
         }
         // The active coefficients may change on a retry. Never overwrite
         // either accepted state plane while binding a new candidate.
         unsafe {
             self.engine.write_fields(dispersion, data)?;
         }
+        self.staged = true;
+        Ok(())
+    }
+
+    /// Backward Euler only needs the final water and dispersion planes.
+    pub fn endpoint(&mut self, data: &[f64], fixed: bool) -> Result<()> {
+        self.pending = false;
+        self.staged = false;
+        if self.linear.is_none()
+            || !self.initialized
+            || data.len() != self.stage_width
+            || data.iter().any(|v| !v.is_finite())
+            || data[..self.n].iter().any(|&x| x < 0.)
+        {
+            return Err("invalid implicit endpoint".into());
+        }
+        unsafe {
+            self.engine
+                .write_fields(self.base - self.stage_width, data)?;
+        }
+        self.fixed = fixed;
+        self.implicit_only = true;
         self.staged = true;
         Ok(())
     }
@@ -254,12 +314,87 @@ impl Transport {
             p[2] = (self.mass - self.base) as i32;
             p[11] = (self.base - self.stage_width) as i32;
             p[10] = p[11] + p[0];
+            p[16] = (10 * self.n) as i32;
+            p[17] = (12 * self.n + 3 * self.faces) as i32;
+            p[18] = (12 * self.n) as i32;
+            if self.mass + 3 * self.n < self.engine.buffer_bytes[0] / 8 {
+                p[20] = (self.mass + 3 * self.n) as i32;
+                p[19] = p[20] + 1;
+                p[21] = p[19] + p[0];
+                p[22] = p[21] + p[0];
+                p[23] = p[22] + p[0];
+                p[24] = p[23] + p[0];
+                p[25] = p[24] + p[0];
+            }
         }
         p[6] = (self.base + self.n * self.current) as i32;
         p[7] = (self.base + self.n * (1 - self.current)) as i32;
         p
     }
     pub fn trial(&mut self, dt: f64, muscl: bool) -> Result<[f64; REPORT]> {
+        if self.implicit_only {
+            return Err("wet/dry transition requires backward Euler".into());
+        }
+        self.evaluate(dt, muscl, false)
+    }
+
+    pub fn implicit(
+        &mut self,
+        dt: f64,
+        rtol: f64,
+        atol: f64,
+        budget: usize,
+    ) -> Result<[f64; REPORT]> {
+        self.pending = false;
+        if !self.initialized
+            || !self.staged
+            || !dt.is_finite()
+            || dt <= 0.
+            || !rtol.is_finite()
+            || !atol.is_finite()
+            || rtol < 0.
+            || atol < 0.
+            || budget == 0
+        {
+            return Err("invalid implicit transport controls".into());
+        }
+        let linear = self.linear.as_ref().ok_or("implicit plan required")?;
+        let mut p = self.params();
+        for (i, value) in [(4, dt), (12, rtol), (14, atol)] {
+            p[i] = value.to_bits() as i32;
+            p[i + 1] = (value.to_bits() >> 32) as i32;
+        }
+        p[9] = i32::try_from(budget)?;
+        p[31] = 1;
+        let mut stats = Stats::default();
+        let start = std::time::Instant::now();
+        // SAFETY: assembly and the matrix action use the same checked DIS
+        // and CSR arrays. No trial writes an accepted inventory slot.
+        unsafe {
+            let mut cmd = match &self.assembly {
+                Some(old) => self.engine.rerecord(old)?,
+                None => self.engine.record()?,
+            };
+            cmd.launch("tr_assemble", p, p[0]);
+            cmd.launch("fv_residual", p, p[0]);
+            cmd.launch("fv_norm", p, 256);
+            self.assembly = Some(cmd.finish(true)?);
+            stats.run(&self.engine, self.assembly.as_ref().unwrap())?;
+            if stats.report[1] > stats.report[2] {
+                stats.solve_recorded(&self.engine, linear, None, budget)?;
+            }
+        }
+        let mut report = self.evaluate(dt, false, true)?;
+        report[11] = start.elapsed().as_secs_f64();
+        report[12] += stats.gpu_ns * 1e-9;
+        report[15] = stats.report[7];
+        report[16] = stats.report[1];
+        report[17] = stats.report[2];
+        self.pending &= report[16] <= report[17];
+        Ok(report)
+    }
+
+    fn evaluate(&mut self, dt: f64, muscl: bool, implicit: bool) -> Result<[f64; REPORT]> {
         self.pending = false;
         if !self.initialized || (self.mass != 0 && !self.staged) || !dt.is_finite() || dt <= 0. {
             return Err("invalid transport step".into());
@@ -268,38 +403,42 @@ impl Transport {
         p[4] = dt.to_bits() as i32;
         p[5] = (dt.to_bits() >> 32) as i32;
         p[8] = i32::from(muscl);
+        p[27] = i32::from(implicit);
         let mut report = [0.; REPORT];
         // SAFETY: all accesses use prepare's validated layout. Submissions
         // are fenced before changing a recording or exposing an endpoint.
         unsafe {
             let slot = self.current;
-            if self.recorded[slot] != Some((dt, muscl)) {
+            if self.recorded[slot] != Some((dt, muscl, implicit)) {
                 self.recorded[slot] = None;
                 let mut cmd = match &self.commands[slot] {
                     Some(old) => self.engine.rerecord(old)?,
                     None => self.engine.record()?,
                 };
-                for stage in 0..2 {
+                for stage in i32::from(implicit)..2 {
                     p[3] = stage;
                     cmd.launch("tr_flux", p, p[1]);
-                    cmd.launch("tr_limit", p, p[0]);
+                    if !implicit {
+                        cmd.launch("tr_limit", p, p[0]);
+                    }
                     cmd.launch("tr_update", p, p[0]);
                 }
                 cmd.launch("tr_report", p, 256);
                 let replay = cmd.finish(true)?;
                 self.commands[slot] = Some(replay);
-                self.recorded[slot] = Some((dt, muscl));
+                self.recorded[slot] = Some((dt, muscl, implicit));
             }
             let replay = self.commands[slot]
                 .as_ref()
                 .ok_or("missing transport replay")?;
             let time = self.engine.run(replay, &mut report)?;
             report[13] = report[11];
+            report[14] = report[12];
             report[11] = time.wall as f64 * 1e-9;
             report[12] = time.gpu.unwrap_or_default() * 1e-9;
         }
         self.pending = report[1..11].iter().copied().all(f64::is_finite)
-            && (self.mass == 0 || report[13].is_finite());
+            && (self.mass == 0 || (report[13].is_finite() && report[14].is_finite()));
         Ok(report)
     }
     pub fn accept(&mut self) -> Result<()> {
@@ -307,7 +446,7 @@ impl Transport {
             return Err("no valid transport candidate".into());
         }
         self.current = 1 - self.current;
-        self.staged = false;
+        self.staged = self.fixed;
         self.pending = false;
         Ok(())
     }

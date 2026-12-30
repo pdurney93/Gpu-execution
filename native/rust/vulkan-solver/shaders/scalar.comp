@@ -47,6 +47,9 @@ void main() {
     columns=double(j+1);
     norm=r;
     stopped=happy?2.0LF:(abs(g(j+1))<=estimate?1.0LF:(j+1==p.restart?3.0LF:0.0LF));
+    // Integrated transport can retry with a smaller timestep. Stop at
+    // its exact limit, including when the limit falls inside a batch.
+    if(p.offset!=0 && iterations>=s[18]) stopped=3.0LF;
     if(stopped!=0.0LF)
         for(int k=0;k<p.option;k+=3) control[4+k]=0u;
 #elif defined(BACKSOLVE)

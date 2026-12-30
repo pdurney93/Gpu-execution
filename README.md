@@ -42,7 +42,7 @@ equations raise an error. See [the original qualification](platform/results/fini
 for solver controls and cold versus warm definitions.
 
 DarcyWarp TransportSolver and TransientTransportSolver select the
-shared FP64 SSPRK2 worker on vulkan:0 for wet solute transport.
+shared FP64 worker on vulkan:0 for SSPRK2 and implicit upwind solute transport, including wet/dry event steps.
 [Application timings and scope](platform/results/darcy-consolidation/README.md)
 cover flow, adjoints and solute on the GTX 1050.
 

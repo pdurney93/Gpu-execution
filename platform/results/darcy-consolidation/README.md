@@ -398,3 +398,34 @@ both inventory and concentration. The application retains its positivity
 and local and cumulative mass gates. Neither run rejected a step. Maximum
 concentration difference was 4.44e-16. The separate check took under
 0.001 s per application. Wet/dry implicit events are outside this case.
+
+### Implicit solute on a GTX 1050
+
+Run the same interval case with backward Euler and upwind advection.
+Use a release hydrology worker and the paired DarcyWarp dev checkout.
+Run the commands consecutively.
+
+```sh
+python -m working_tests.benchmark_resident_models implicit vulkan /tmp/iv.npz
+python -m working_tests.benchmark_resident_models implicit auto /tmp/ic.npz
+```
+
+[Measurements](implicit-solute.json) use FP64, 32,768 cells, four flow
+intervals and 32 accepted steps. Each backend used 152 Krylov iterations
+and zero retries. The relative mass error was -4.04e-10 on both, within
+the native 1e-9 gate. Maximum concentration difference was 1.89e-15.
+Fixed water tests separately cover reuse, rejection and restoration.
+A dry inventory test covers evaporation, loading and redissolution.
+
+| Backend | Prepare s | Cold wall s | Warm reset s | Warm staging s | Trial calls s | Read s | Audit s | Warm wall s | Peak host KiB | GPU increase MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Direct Vulkan | .00386 | 1.069 | .0509 | .1742 | .1247 | .0145 | .00060 | .978 | 233476 | 42 |
+| Warp CUDA auto | .00284 | 1.475 | .0308 | .1008 | .4476 | .0064 | .00055 | 1.152 | 488956 | 110 |
+
+Warm wall includes reset, per-interval construction, lazy solver setup,
+transfers, trials with scalar reports and requested outputs. Add initial
+preparation and independent audit for measured totals of .982 and 1.155 s.
+Staging combines setup and uploads. GPU use is device-wide sampled every
+100 ms above 401 MiB idle. Host peak covers the Python process only.
+Backward Euler uses the native implicit CUDA path. CUDA graph capture
+in this transport implementation covers explicit stages.

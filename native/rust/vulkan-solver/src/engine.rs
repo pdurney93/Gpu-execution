@@ -158,6 +158,7 @@ impl Engine {
         fields: usize,
         indices: &[i32],
         threads: usize,
+        linear: Option<(usize, usize)>,
     ) -> Result<Self> {
         let mut c = Context::open(pci)?;
         if !cfg!(target_endian = "little")
@@ -167,7 +168,15 @@ impl Engine {
         {
             return Err("explicit problem exceeds device limits".into());
         }
-        let sizes = [8 * fields, 4 * indices.len(), 8, 8, 8 * REPORT, 4096];
+        let (rows, restart) = linear.unwrap_or((1, 1));
+        if !(1..=64).contains(&restart) || rows * restart > i32::MAX as usize {
+            return Err("invalid finite-volume basis".into());
+        }
+        let mode = if c.shuffle32 { "lanes" } else { "shared" };
+        let column = c.group_size >= 1024 && c.shuffle32 && rows <= 4096;
+        let basis = 8 * rows * restart;
+        let state = if linear.is_some() { 4608 } else { REPORT };
+        let sizes = [8 * fields, 4 * indices.len(), basis, basis, 8 * state, 4096];
         let mut buffers = Vec::new();
         for size in sizes {
             buffers.push(c.allocate(size as u64, false)?);
@@ -175,8 +184,18 @@ impl Engine {
         let start = Instant::now();
         let (staging, layout, set) = bindings(&mut c, &buffers, &sizes)?;
         let mut pipelines = HashMap::new();
-        for &(name, _, _, _, blob) in SHADERS {
-            if name.starts_with(prefix) {
+        for &(name, reduction, width, variant, blob) in SHADERS {
+            let krylov = linear.is_some()
+                && (name.starts_with("fv_")
+                    || matches!(
+                        name,
+                        "combine" | "project" | "rotate" | "backsolve" | "correction"
+                    )
+                    || (name == "column" && column))
+                && (reduction.is_empty() || reduction == mode)
+                && variant == 0
+                && width != 32;
+            if name.starts_with(prefix) || krylov {
                 pipelines.insert(name, make_pipeline(&mut c, layout, blob, false, 256)?);
             }
         }
@@ -200,13 +219,13 @@ impl Engine {
             tight_derivatives: false,
             directed: false,
             planes: false,
-            batch: 1,
-            column: false,
+            batch: restart.min(4),
+            column,
             split: false,
             coarse: false,
             reencode: false,
             reuse: false,
-            sizes: Vec::new(),
+            sizes: vec![1, 1, 1, rows.div_ceil(256) as u32, 1, 1],
         };
         e.upload(1, bytes(indices))?;
         Ok(e)
@@ -316,7 +335,7 @@ impl Engine {
         let directed = model.directed();
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         for &(name, reduction, width, variant, blob) in SHADERS {
-            if name.starts_with("tr_") || name.starts_with("sw_") {
+            if name.starts_with("tr_") || name.starts_with("sw_") || name.starts_with("fv_") {
                 continue;
             }
             let select = match name {

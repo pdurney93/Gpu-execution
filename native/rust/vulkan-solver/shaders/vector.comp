@@ -80,7 +80,7 @@ void partialSum(int channel,double value) {
 double finalSum(int channel) {
     precise double sum=0.0LF;
     for(int k=lane;k<blocks;k+=256) {
-#if defined(MODE_LANES) && (defined(COMBINE) || defined(SCALED_NORM))
+#if defined(MODE_LANES) && (defined(COMBINE) || defined(SCALED_NORM) || defined(FV_NORM))
         precise double total=d[p.part+8*k];
         for(int j=1;j<8;++j) total+=d[p.part+8*k+j];
         sum+=total;
@@ -92,7 +92,7 @@ double finalSum(int channel) {
 }
 
 double element(int i) {
-#ifdef VERIFY
+#if defined(VERIFY) || defined(FV_RESIDUAL)
     return d[p.delta+i];
 #else
     return z[p.x+i];
@@ -127,7 +127,56 @@ double action(int t) {
 }
 void main() {
     int i=id;
-#if defined(JACOBIAN) || defined(VERIFY)
+#if defined(FV_PRECONDITION)
+    if(i>=p.n) return;
+    double q=d[p.w+i]/(p.col==0?beta:norm);
+    v[p.x+i]=q;
+    if(p.col==0 && i==0) {g(0)=beta;stopped=0.0LF;columns=0.0LF;}
+    double diag=d[p.scale+i];
+    z[p.x+i]=abs(diag)>1.e-300LF ? q/diag : q;
+#elif defined(FV_ACTION) || defined(FV_RESIDUAL)
+    // Six oriented faces with upwind advection and a sparse diffusive
+    // stencil. Material storage and extraction live on the cell diagonal.
+    double term=0.0LF;
+    if(i<p.n) {
+        double x=element(i);
+        double value=x;
+        if(d[p.h0+i]>=0.0LF) {
+            double div=0.0LF;
+            for(int side=0;side<6;side++) {
+                int f=indices[6*i+side];
+                double q=d[p.dis+f];
+                int donor=indices[p.head+3*f+(q>=0.0LF?0:1)];
+                double flux=donor<0 ? 0.0LF : q*element(donor);
+                for(int j=indices[p.colour+f];j<indices[p.colour+f+1];j++)
+                    flux+=d[p.kids+p.red+j]*element(indices[p.colour+p.red+1+j]);
+                div+=(side&1)==0 ? -flux:flux;
+            }
+            value=d[p.h0+i]*x+d[p.src]*div;
+        }
+#ifdef FV_RESIDUAL
+        value=d[p.rhs+i]-value;
+        term=value*value;
+#else
+        term=value*v[i];
+#endif
+        d[p.w+i]=value;
+    }
+    partialSum(0,term);
+#elif defined(FV_NORM)
+    double r=sqrt(finalSum(0));
+    if(lane==0) {
+        if(p.option!=0) {
+            s[0]=0.0LF;
+            iterations=0.0LF;
+            s[18]=double(p.parent);
+            target=max(packDouble2x32(uvec2(p.ac,p.wc)),packDouble2x32(uvec2(p.xc,p.bc))*r);
+            estimate=target;
+        } else if(stopped==1.0LF && r>target) estimate*=0.5LF;
+        beta=r;
+        if(!finite64(beta) || !finite64(target)) s[0]=10.0LF;
+    }
+#elif defined(JACOBIAN) || defined(VERIFY)
     double term=0.0LF;
     if(i<p.n){
         int t=indices[p.dis+i];

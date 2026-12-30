@@ -141,28 +141,78 @@ struct Graph {
     save: Vec<Replay>,
     physical: [Replay; 3],
     directed: Option<Replay>,
-    columns: Vec<Replay>,
-    correct: Option<Replay>,
+    linear: KrylovGraph,
     pairs: Vec<sensitivity::Pair>,
 }
-impl Graph {
+
+#[derive(Clone, Copy)]
+enum Equation<'a> {
+    Groundwater(&'a Model),
+    Scalar(Params),
+}
+
+impl Equation<'_> {
+    fn params(self) -> Params {
+        match self {
+            Self::Groundwater(model) => model.levels[0],
+            Self::Scalar(p) => p,
+        }
+    }
+}
+
+// The operator and preconditioner are equation-specific. The Arnoldi
+// projection, Givens rotations, backsolve and true-residual loop are shared.
+struct KrylovGraph {
+    columns: Vec<Replay>,
+    correct: Option<Replay>,
+    restart: usize,
+}
+impl KrylovGraph {
+    unsafe fn record(e: &Engine, equation: Equation, restart: usize) -> Result<Self> {
+        let mut columns = Vec::new();
+        for first in (0..restart).step_by(e.batch) {
+            columns.push(Self::arnoldi(e.record()?, equation, first, e.batch)?);
+        }
+        let correct = if columns.len() > 1 {
+            let mut cmd = e.record()?;
+            Self::correction(&mut cmd, equation);
+            Some(cmd.finish(true)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            columns,
+            correct,
+            restart,
+        })
+    }
+
     unsafe fn arnoldi(
         mut cmd: Commands<'_>,
-        m: &Model,
+        equation: Equation,
         first: usize,
         batch: usize,
     ) -> Result<Replay> {
-        let f = m.levels[0];
+        let f = equation.params();
+        let restart = f[29] as usize;
         if batch > 1 {
             cmd.begin_batch();
         }
-        for j in first as i32..(first + batch).min(m.restart) as i32 {
+        for j in first as i32..(first + batch).min(restart) as i32 {
             cmd.indirect = j as usize != first;
             let mut p = f;
             p[26] = j;
             p[8] = j * p[0];
-            cycle(&mut cmd, &m.levels, j, 0);
-            cmd.launch("jacobian", p, p[0]);
+            match equation {
+                Equation::Groundwater(m) => {
+                    cycle(&mut cmd, &m.levels, j, 0);
+                    cmd.launch("jacobian", p, p[0]);
+                }
+                Equation::Scalar(_) => {
+                    cmd.launch("fv_precondition", p, p[0]);
+                    cmd.launch("fv_action", p, p[0]);
+                }
+            }
             if cmd.column() {
                 cmd.launch("column", p, 1024);
             } else {
@@ -179,23 +229,35 @@ impl Graph {
                 }
             }
             p[31] = 0;
+            p[30] = i32::from(matches!(equation, Equation::Scalar(_)));
             cmd.launch("rotate", p, 1);
         }
         // On the last batch the host always requests a correction. Restore
         // direct dispatch even when an earlier rotation disabled the tail.
-        if first + batch >= m.restart {
+        if first + batch >= restart {
             cmd.indirect = false;
-            Self::correction(&mut cmd, f);
+            Self::correction(&mut cmd, equation);
         }
         cmd.finish(true)
     }
-    unsafe fn correction(cmd: &mut Commands<'_>, f: Params) {
+    unsafe fn correction(cmd: &mut Commands<'_>, equation: Equation) {
+        let f = equation.params();
         cmd.launch("backsolve", f, 1);
         cmd.launch("correction", f, f[0]);
-        cmd.launch("verify", f, f[0]);
-        cmd.launch("combine", f, 256);
-        cmd.launch("trial", f, 256);
+        match equation {
+            Equation::Groundwater(_) => {
+                cmd.launch("verify", f, f[0]);
+                cmd.launch("combine", f, 256);
+                cmd.launch("trial", f, 256);
+            }
+            Equation::Scalar(_) => {
+                cmd.launch("fv_residual", f, f[0]);
+                cmd.launch("fv_norm", f, 256);
+            }
+        }
     }
+}
+impl Graph {
     unsafe fn factors(cmd: &mut Commands<'_>, m: &Model) {
         for (depth, &level) in m.levels.iter().enumerate() {
             let mut p = level;
@@ -334,25 +396,13 @@ impl Graph {
         } else {
             None
         };
-        let mut columns = Vec::new();
-        for first in (0..m.restart).step_by(e.batch) {
-            columns.push(Self::arnoldi(e.record()?, m, first, e.batch)?);
-        }
-        let correct = if columns.len() > 1 {
-            let mut cmd = e.record()?;
-            Self::correction(&mut cmd, f);
-            Some(cmd.finish(true)?)
-        } else {
-            None
-        };
         Ok(Self {
             restore,
             assembly,
             save,
             physical: physical.try_into().ok().unwrap(),
             directed,
-            columns,
-            correct,
+            linear: KrylovGraph::record(e, Equation::Groundwater(m), m.restart)?,
             pairs: sensitivity::Pair::record(e, m)?,
         })
     }
@@ -380,15 +430,33 @@ impl Stats {
         model: &Model,
         budget: usize,
     ) -> Result<Vec<f64>> {
+        self.solve_recorded(e, &g.linear, Some(model), budget)
+    }
+
+    unsafe fn solve_recorded(
+        &mut self,
+        e: &Engine,
+        g: &KrylovGraph,
+        model: Option<&Model>,
+        budget: usize,
+    ) -> Result<Vec<f64>> {
         let mut residuals = vec![self.report[1]];
         loop {
             for (k, cmd) in g.columns.iter().enumerate() {
                 // A stopped batch can still execute every enabled column.
                 // Commit before replay, never inside the recorded graph.
-                e.c.ensure_columns(((k + 1) * e.batch).min(model.restart))?;
+                if model.is_some() {
+                    e.c.ensure_columns(((k + 1) * e.batch).min(g.restart))?;
+                }
                 if e.reencode {
+                    let model = model.ok_or("re-encoding requires a flow model")?;
                     let record = Instant::now();
-                    let fresh = Graph::arnoldi(e.rerecord(cmd)?, model, k * e.batch, e.batch)?;
+                    let fresh = KrylovGraph::arnoldi(
+                        e.rerecord(cmd)?,
+                        Equation::Groundwater(model),
+                        k * e.batch,
+                        e.batch,
+                    )?;
                     self.encode_ns += record.elapsed().as_nanos();
                     self.run(e, &fresh)?;
                 } else {
@@ -410,10 +478,13 @@ impl Stats {
             }
             let r = self.report;
             residuals.push(r[1]);
-            if r[1] <= r[2] {
+            if r[1] <= r[2] || (model.is_none() && r[7] >= budget as f64) {
                 break;
             }
             if residuals.len() >= 5 && r[1] >= 0.999 * residuals[residuals.len() - 5] {
+                if model.is_none() {
+                    break;
+                }
                 return Err("true residual stagnation".into());
             }
         }

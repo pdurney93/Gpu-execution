@@ -89,6 +89,31 @@ class ClientTest(unittest.TestCase):
             plan.restore(updated)
             np.testing.assert_equal(plan.inventory(), [5])
 
+    def test_implicit_inventory_and_retained_mass(self):
+        from python.gpu_execution.transport import Transport
+
+        with Transport(volume=[1], extraction=[1], injection=[0], loading=[0],
+                       widths=[1]*3, centres=[0]*3, discharge=[0]*6, inflow=[0]*6,
+                       offset=[0]*6, cell_faces=range(6), neighbours=[-1]*6,
+                       left=[-1, 0]*3, right=[0, -1]*3, axis=[0, 0, 1, 1, 2, 2],
+                       indptr=[0]*7, indices=[], coefficients=[], transient=True, restart=8) as plan:
+            plan.reset([2], mass=[6])
+            plan.endpoint([3], [0]*6, [], fixed=True)
+            for expected in (1.5, 1.125):
+                report = plan.trial(1., "upwind", implicit=True)
+                self.assertEqual(report["linear_iterations"], 1)
+                self.assertAlmostEqual(report["extraction"], expected)
+                plan.accept()
+                self.assertAlmostEqual(plan.field()[0], expected)
+            plan.forcing([0], [0], [.125], [0]*6, [0]*6)
+            plan.endpoint([0], [0]*6, [])
+            report = plan.trial(1., "upwind", implicit=True)
+            self.assertAlmostEqual(report["dry_mass_after"], 3.5)
+            self.assertEqual(report["linear_iterations"], 0)
+            plan.accept()
+            self.assertAlmostEqual(plan.inventory()[0], 3.5)
+            self.assertEqual(plan.field()[0], 0.)
+
     def test_damped_single_row(self):
         import numpy as np
 

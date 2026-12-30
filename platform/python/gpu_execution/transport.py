@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Resident FP64 explicit finite-volume transport on prescribed water flows."""
+"""Resident FP64 finite-volume transport on prescribed water flows."""
 import json
 import weakref
 
@@ -25,7 +25,7 @@ class Transport(_Worker):
 
     def __init__(self, *, volume, extraction, injection, loading, widths, centres,
                  discharge, inflow, offset, cell_faces, neighbours, left, right,
-                 axis, indptr, indices, coefficients, transient=False):
+                 axis, indptr, indices, coefficients, transient=False, restart=0):
         self.n, f, k = np.size(volume), np.size(discharge), np.size(coefficients)
         self.transient = transient
         self.faces, self.terms = f, k
@@ -37,7 +37,13 @@ class Transport(_Worker):
                   (discharge, f), (inflow, f), (offset, f), (coefficients, k))
         topology = (([n, f, k], 3), (cell_faces, 6*n), (neighbours, 6*n),
                     (np.column_stack((left, right, axis)), 3*f), (indptr, f+1), (indices, k))
-        self._open([binary, "--transport-transient" if transient else "--transport", "-"])
+        if restart and (not transient or not 1 <= restart <= 64):
+            raise ValueError("Implicit transport needs a transient plan with restart in [1, 64]")
+        self.restart = restart
+        command = [binary, "--transport-transient" if transient else "--transport", "-"]
+        if restart:
+            command.append(str(int(restart)))
+        self._open(command)
         try:
             for group, dtype in ((topology, "<i4"), (fields, "<f8")):
                 for plane, length in group:
@@ -83,6 +89,13 @@ class Transport(_Worker):
         self._send_fields(b"forcing\n", ((extraction, self.n), (injection, self.n),
                           (loading, self.n), (discharge, self.faces), (inflow, self.faces)))
 
+    def endpoint(self, volume, offset, coefficients, *, fixed=False):
+        """Bind a single implicit endpoint, optionally for reuse across steps."""
+        if not self.restart:
+            raise ValueError("Expected a Krylov transport plan")
+        self._send_fields(b"fixed\n" if fixed else b"endpoint\n",
+                          ((volume, self.n), (offset, self.faces), (coefficients, self.terms)))
+
     def stage(self, start, end):
         if not self.transient:
             raise ValueError("Expected a transient transport plan")
@@ -113,15 +126,26 @@ class Transport(_Worker):
             return self.sample(unique)[inverse]
         return self._array(f"sample {len(cells)}\n".encode(), cells)
 
-    def trial(self, dt, advection):
+    def trial(self, dt, advection, *, implicit=False, relative_tolerance=1.e-10,
+              absolute_tolerance=1.e-12, maximum_iterations=300):
         if advection not in ("muscl", "upwind"):
             raise ValueError("Unsupported advection")
-        report = np.frombuffer(self._call(f"{advection} {float(dt)}"), dtype="<f8")
+        command = f"{advection} {float(dt)}"
+        if implicit:
+            if not self.restart or advection != "upwind":
+                raise ValueError("Implicit transport requires an upwind Krylov plan")
+            command = (f"implicit {float(dt)} {float(relative_tolerance)} "
+                       f"{float(absolute_tolerance)} {int(maximum_iterations)}")
+        report = np.frombuffer(self._call(command), dtype="<f8")
         keys = ("boundary_in", "boundary_out", "injection", "extraction", "loading", "limited_faces",
                 "mass_before", "mass_after", "minimum", "maximum", "seconds", "gpu_seconds")
         metrics = dict(zip(keys, report[1:13].tolist(), strict=True), finite=bool(np.isfinite(report[1:11]).all()))
         if self.transient:
             metrics["minimum_mass"] = float(report[13])
+            metrics["dry_mass_after"] = float(report[14])
+        metrics.update(linear_converged=not implicit or bool(report[16] <= report[17]),
+                       linear_iterations=int(report[15]) if implicit else 0,
+                       linear_residual=float(report[16]) if implicit else 0.)
         return metrics
 
     def accept(self):

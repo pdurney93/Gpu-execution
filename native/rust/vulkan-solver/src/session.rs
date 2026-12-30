@@ -210,7 +210,7 @@ fn read_values<T: Plain>(input: &mut impl io::Read, len: usize) -> Result<Vec<T>
     Ok(data)
 }
 
-pub fn transport(pci: &str, transient: bool) -> Result<()> {
+pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let header = read_values::<i32>(&mut input, 3)?;
@@ -222,7 +222,7 @@ pub fn transport(pci: &str, transient: bool) -> Result<()> {
         let ids = read_values::<i32>(&mut input, 12 * n + 4 * f + 1 + k)?;
         let data = read_values::<f64>(&mut input, 10 * n + 3 * f + k)?;
         if transient {
-            gpu_execution_fvm::Transport::prepare_transient(n, f, k, &ids, &data, pci)?
+            gpu_execution_fvm::Transport::prepare_transient(n, f, k, &ids, &data, pci, restart)?
         } else {
             gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
         }
@@ -255,6 +255,9 @@ pub fn transport(pci: &str, transient: bool) -> Result<()> {
                     if transient { 2 * n } else { n },
                 )?)
                 .map(|_| Vec::new()),
+            (cmd @ ("endpoint" | "fixed"), "") if transient => plan
+                .endpoint(&read_values::<f64>(&mut input, n + f + k)?, cmd == "fixed")
+                .map(|_| Vec::new()),
             ("stage", "") if transient => plan
                 .stage(&read_values::<f64>(&mut input, 2 * (n + f + k))?)
                 .map(|_| Vec::new()),
@@ -273,6 +276,19 @@ pub fn transport(pci: &str, transient: bool) -> Result<()> {
                     return Err("too many observations".into());
                 }
                 plan.sample(&read_values::<f64>(&mut input, count)?)
+            }
+            ("implicit", controls) if transient => {
+                let fields = controls.split_whitespace().collect::<Vec<_>>();
+                if fields.len() != 4 {
+                    return Err("invalid implicit controls".into());
+                }
+                plan.implicit(
+                    fields[0].parse()?,
+                    fields[1].parse()?,
+                    fields[2].parse()?,
+                    fields[3].parse()?,
+                )
+                .map(Vec::from)
             }
             (mode @ ("muscl" | "upwind"), step) => {
                 plan.trial(step.parse()?, mode == "muscl").map(Vec::from)
