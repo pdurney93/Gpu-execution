@@ -480,3 +480,25 @@ device="vulkan:0"), explicit_maximum_dt=cap, implicit_gravity=gravity)`
 for one 64 s interval. For the four-core run use
 `CpuSurface.from_floodwarp(model.capture_state(), threads=4)` with
 the CPU native initial state from `corridor` in check_gravity.py.
+
+## Native explicit trajectory adjoint
+
+Use FloodWarp's `examples.orton_bradley.spatial_adjoint.check_gradient`
+with the original 5 m release directory, a 30 s spin-up and a 0.36 s
+observation window. Set DW_VK_PROFILE=1 to reproduce per-dispatch
+timestamps. This window has two fixed accepted steps. On the GTX 1050,
+the six directional evaluations at each reconstructed contact in
+63e7d4f93ddf0888f43705f5288b700d089eee01 took 114.41 ms. Accumulating
+the analytical transpose of both selected signal speeds, transverse
+contact and physical fluxes together took 46.46 ms. The complete VJP
+including checkpoint restoration, recomputation and readout went from
+0.370 to 0.340 s. Both weighted products were -1.29147715418e-6.
+Short timings on this laptop are sensitive to temperature. Full phase
+receipts are in FloodWarp's examples/orton_bradley/spatial_gtx1050.json.
+
+The device tape contains at most 16 water and infiltration snapshots.
+It targets 64 MiB with a minimum of one step. The 1123 by 843 raster
+fits two steps at once. Recomputing the forward stages, including the
+full checkpoint prefix when short of slots, dominates long histories.
+This trajectory derivative covers dense explicit Hancock. The separate
+pressure actions differentiate a converged assembled system only.
