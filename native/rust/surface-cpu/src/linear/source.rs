@@ -183,20 +183,24 @@ pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usiz
         for axis in 0..2 {
             let dt = s.trial.dt / g.geo[k].size[axis];
             let d = g.width(axis);
-            for (side, face) in [k,k+d].into_iter().enumerate() {
+            for (side, face) in [k, k + d].into_iter().enumerate() {
                 let origin = l.work(face);
-                let flux = if s.direct_flux { FACE + 5 * axis } else { LIMITED + 3 * axis };
+                let flux = if s.direct_flux {
+                    FACE + 5 * axis
+                } else {
+                    LIMITED + 3 * axis
+                };
                 let sign = if side == 0 { dt } else { -dt };
                 for j in 0..3 {
                     a.accumulate(origin + flux + j, sign * seed[j]);
                 }
-                a.accumulate(origin + FACE + 5 * axis + 4 - side, -sign * seed[axis+1]);
+                a.accumulate(origin + FACE + 5 * axis + 4 - side, -sign * seed[axis + 1]);
             }
-            let force = -dt * g.gravity * seed[axis+1];
+            let force = -dt * g.gravity * seed[axis + 1];
             height += force * e.mid[k].slopes[axis][0];
-            a.accumulate(b+SX+4*axis, force * e.mid[k].mid[0]);
+            a.accumulate(b + SX + 4 * axis, force * e.mid[k].mid[0]);
         }
-        a.accumulate(b+MID,height);
+        a.accumulate(b + MID, height);
     }
     a.output(ids, result);
 }

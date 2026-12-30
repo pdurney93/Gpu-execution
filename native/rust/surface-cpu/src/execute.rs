@@ -592,7 +592,11 @@ fn predict(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
     #[cfg(target_arch = "x86_64")]
     if std::is_x86_feature_detected!("avx2") {
         // SAFETY: feature detection covers OS support for the YMM state.
-        unsafe { simd::block(ctx, start, out, b) }
+        if b.interior && !ctx.0.graded && out.len() >= 4 {
+            unsafe { reconstruct::block(ctx, start, out, b) }
+        } else {
+            unsafe { simd::block(ctx, start, out, b) }
+        }
         return;
     }
     predict_block::<Portable>(ctx, start, out, b);
@@ -666,6 +670,8 @@ fn predict_block<L: Limiter>(
 
 #[cfg(target_arch = "x86_64")]
 mod contact;
+#[cfg(target_arch = "x86_64")]
+mod reconstruct;
 
 fn flux(
     &(g, s, mid, t): &(&Grid, &State, &[Trace], Trial),

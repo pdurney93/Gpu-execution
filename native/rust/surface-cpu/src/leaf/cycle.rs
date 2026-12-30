@@ -217,9 +217,9 @@ impl Cycle {
             for i in 0..n {
                 let r = self.b[i] - l.matrix.action(&self.delta, i);
                 l.rhs[i] = r;
-                trial += r*r;
+                trial += r * r;
             }
-            if trial < 0.25*norm {
+            if trial < 0.25 * norm {
                 retain = true;
                 norm = trial;
             } else {
@@ -289,21 +289,21 @@ mod tests {
 
     #[test]
     fn warm_guess_rechecks_the_current_operator() {
-        let mut cycle = Cycle::new(vec![1.; 3], &[[0,1],[1,2]], &[]).unwrap();
+        let mut cycle = Cycle::new(vec![1.; 3], &[[0, 1], [1, 2]], &[]).unwrap();
         let (weights, rhs) = cycle.system();
-        weights.copy_from_slice(&[0.2,0.45]);
-        rhs.copy_from_slice(&[-0.06,0.04,0.02]);
+        weights.copy_from_slice(&[0.2, 0.45]);
+        rhs.copy_from_slice(&[-0.06, 0.04, 0.02]);
         assert!(cycle.solve(0.).unwrap().0 > 0);
         let expected = cycle.delta.clone();
         assert_eq!(cycle.solve(1.).unwrap().0, 0);
-        assert_eq!(cycle.delta,expected);
+        assert_eq!(cycle.delta, expected);
         let (weights, rhs) = cycle.system();
         weights.fill(0.);
         rhs.copy_from_slice(&[1., -1., 0.]);
         assert_eq!(cycle.solve(1.).unwrap().0, 1);
-        assert_eq!(cycle.delta,[1.,-1.,0.]);
+        assert_eq!(cycle.delta, [1., -1., 0.]);
         cycle.b.fill(0.);
         cycle.solve(1.).unwrap();
-        assert_eq!(cycle.delta,[0.;3]);
+        assert_eq!(cycle.delta, [0.; 3]);
     }
 }

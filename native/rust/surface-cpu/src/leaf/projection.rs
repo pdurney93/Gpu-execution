@@ -133,7 +133,7 @@ impl Projection {
         self.stats.assembly += now.elapsed().as_secs_f64();
         let now = Instant::now();
         let initial = if self.warm && self.previous_dt > 0. {
-            dt/self.previous_dt
+            dt / self.previous_dt
         } else {
             0.
         };

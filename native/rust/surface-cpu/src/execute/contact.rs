@@ -7,10 +7,10 @@ use std::arch::x86_64::*;
 
 type V = __m256d;
 
-// All helpers are private and inlined into the AVX2 entry point below.
+// These helpers are only called inside AVX2-dispatched kernels.
 // Transposing four contiguous rows keeps the scalar trace storage intact.
 #[inline(always)]
-unsafe fn columns([a, b, c, d]: [V; 4]) -> [V; 4] {
+pub(super) unsafe fn columns([a, b, c, d]: [V; 4]) -> [V; 4] {
     let x = _mm256_unpacklo_pd(a, b);
     let y = _mm256_unpackhi_pd(a, b);
     let z = _mm256_unpacklo_pd(c, d);
@@ -65,7 +65,7 @@ unsafe fn through(fl: V, fr: V, left: V, right: V, sl: V, sr: V, span: V) -> V {
 }
 
 #[inline(always)]
-unsafe fn abs(x: V) -> V {
+pub(super) unsafe fn abs(x: V) -> V {
     _mm256_andnot_pd(_mm256_set1_pd(-0.), x)
 }
 
@@ -234,14 +234,11 @@ pub(super) unsafe fn block(
     }
 }
 
-#[test]
-fn cut_faces_match_scalar_across_wet_fronts() {
-    if !std::is_x86_feature_detected!("avx2") {
-        return;
-    }
+#[cfg(test)]
+pub(super) fn fixture() -> Grid {
     let stride = 2 * BLOCK;
     let n = 3 * stride;
-    let mut grid = Grid {
+    Grid {
         nx: stride - 2,
         ny: 1,
         stride,
@@ -268,7 +265,17 @@ fn cut_faces_match_scalar_across_wet_fronts() {
         directional: false,
         predictor: 0,
         mode: Mode::Dense,
-    };
+    }
+}
+
+#[test]
+fn cut_faces_match_scalar_across_wet_fronts() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let mut grid = fixture();
+    let stride = grid.stride;
+    let n = grid.geo.len();
     let mut mid = vec![Trace::default(); n];
     for (j, t) in mid.iter_mut().enumerate() {
         let x = j as f64;
