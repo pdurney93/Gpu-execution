@@ -113,6 +113,32 @@ impl Active {
         }
     }
 
+    // The production switch counts the two-ring stencil. The compact
+    // CPU sweep only advances the first ring, rebuilding before another
+    // trial can use a newly wet receiver. Count the dry fringe separately.
+    fn footprint(&mut self, mesh: &Mesh) -> usize {
+        if !self.compact {
+            return self.ids.len();
+        }
+        self.seeds.clear();
+        for &i in &self.ids {
+            if self.core[i] {
+                continue;
+            }
+            for link in mesh.row(i) {
+                let j = link.other;
+                if j != NONE && self.cell[j] == NONE {
+                    self.cell[j] = NONE - 1;
+                    self.seeds.push(j);
+                }
+            }
+        }
+        for &i in &self.seeds {
+            self.cell[i] = NONE;
+        }
+        self.ids.len() + self.seeds.len()
+    }
+
     fn rebuild(&mut self, mesh: &Mesh, state: &[State], sparse: bool, initial: bool) {
         self.seeds.clear();
         if sparse {
@@ -198,12 +224,12 @@ fn pass<C: Sync, T: Send>(ctx: &C, out: &mut [T], op: Operation<C, T>) {
     }
 }
 
-fn offset<C,T>(&(ctx,skip,op): &(&C,usize,Operation<C,T>), j:usize)->T {
-    op(ctx,skip+j)
+fn offset<C, T>(&(ctx, skip, op): &(&C, usize, Operation<C, T>), j: usize) -> T {
+    op(ctx, skip + j)
 }
 
-fn pass_at<C:Sync,T:Send>(ctx:&C, out:&mut [T], skip:usize, op:Operation<C,T>) {
-    pass(&(ctx,skip,op),&mut out[skip..], offset::<C,T>);
+fn pass_at<C: Sync, T: Send>(ctx: &C, out: &mut [T], skip: usize, op: Operation<C, T>) {
+    pass(&(ctx, skip, op), &mut out[skip..], offset::<C, T>);
 }
 
 fn start(&(mesh, active, state, dt): &(&Mesh, &Active, &[State], f64), p: usize) -> Base {
@@ -320,7 +346,7 @@ struct Engine {
     exchange: Vec<[f64; 4]>,
     pressure: Option<Projection>,
     two: Option<subcycle::Subcycle>,
-    schedules: Vec<[f64;4]>,
+    schedules: Vec<[f64; 4]>,
 }
 
 impl Engine {
@@ -360,14 +386,18 @@ impl Engine {
         let mesh = &self.mesh;
         let a = &mut self.active;
         let automatic = !one && self.pressure.as_ref().is_some_and(automatic_pressure);
-        if let Some(sub)=&mut self.two {
-            if sparse {return Err("sparse requires single-rate explicit hydraulics".into());}
-            sub.steps=0;
-            sub.rejected=0;
+        if let Some(sub) = &mut self.two {
+            if sparse {
+                return Err("sparse requires single-rate explicit hydraulics".into());
+            }
+            sub.steps = 0;
+            sub.rejected = 0;
         }
         if let Some(p) = &mut self.pressure {
             p.stats = projection::Statistics::default();
-            if sparse { return Err("sparse requires explicit local hydraulics".into()); }
+            if sparse {
+                return Err("sparse requires explicit local hydraulics".into());
+            }
         }
         self.schedules.clear();
         let mut project = self.pressure.is_some() && !automatic;
@@ -383,6 +413,7 @@ impl Engine {
         let mut cap = mesh.maximum;
         let mut repack = true;
         let mut review = 0;
+        let rain_all = automatic && mesh.sites.iter().all(raining);
         self.volume.fill(0.);
         if one {
             self.exchange.fill([0.; 4]);
@@ -391,34 +422,42 @@ impl Engine {
             if repack {
                 let start = Instant::now();
                 a.rebuild(mesh, &self.state, sparse || automatic, steps == 0);
-                let count = a.seeds.len();
                 if automatic {
-                    let threshold = self.state.len()/if project {10} else {8};
+                    let count = a.footprint(mesh);
+                    let threshold = self.state.len() / if project { 10 } else { 8 };
                     project = count > threshold;
                     if project && a.compact {
-                        a.rebuild(mesh,&self.state,false,false);
+                        a.rebuild(mesh, &self.state, false, false);
                     }
-                    let mode = if project {1.} else {0.};
+                    let mode = if project { 1. } else { 0. };
                     if self.schedules.last().map(schedule_mode) != Some(mode) {
-                        self.schedules.push([mode,steps as f64,elapsed,count as f64]);
+                        self.schedules
+                            .push([mode, steps as f64, elapsed, count as f64]);
                     }
                 }
                 packs += 1;
                 lists += start.elapsed().as_secs_f64();
                 repack = false;
-                review = steps + if project {32} else {64};
+                review = if rain_all {
+                    usize::MAX
+                } else {
+                    steps + if project { 32 } else { 64 }
+                };
             }
             let n = a.ids.len();
             let m = a.faces.len();
             let two_rate = !one && self.two.is_some() && (!automatic || project);
-            if retries==0 && two_rate {
-                cap=self.two.as_ref().unwrap().propose(mesh,&self.state);
+            if retries == 0 && two_rate {
+                cap = self.two.as_ref().unwrap().propose(mesh, &self.state);
             } else if retries == 0 && (steps == 0 || project || automatic) {
                 cap = mesh.maximum;
                 for &i in &a.ids {
                     let q = self.state[i].q;
-                    let limit = if project { self.pressure.as_ref().unwrap().cap(mesh,i,q) }
-                        else {mesh.cell_cap(i,q)};
+                    let limit = if project {
+                        self.pressure.as_ref().unwrap().cap(mesh, i, q)
+                    } else {
+                        mesh.cell_cap(i, q)
+                    };
                     cap = cap.min(limit);
                 }
             }
@@ -427,24 +466,53 @@ impl Engine {
                 return Err("invalid local timestep".into());
             }
             let bound = if two_rate {
-                let stage=subcycle::Stage {
-                    mesh,state:&mut self.state,base:&mut self.base,mid:&mut self.mid,
-                    faces:&mut self.faces,accepted:&mut self.accepted,donor:&mut self.donor,
-                    pending:&mut self.pending,volume:&mut self.volume,pressure:self.pressure.as_mut(),
-                    cells:&mut cells,count:&mut faces,
+                let stage = subcycle::Stage {
+                    mesh,
+                    state: &mut self.state,
+                    base: &mut self.base,
+                    mid: &mut self.mid,
+                    faces: &mut self.faces,
+                    accepted: &mut self.accepted,
+                    donor: &mut self.donor,
+                    pending: &mut self.pending,
+                    volume: &mut self.volume,
+                    pressure: self.pressure.as_mut(),
+                    cells: &mut cells,
+                    count: &mut faces,
                 };
-                self.two.as_mut().unwrap().trial(stage,dt)?
+                self.two.as_mut().unwrap().trial(stage, dt)?
             } else {
                 cells += n as u64;
                 faces += m as u64;
-                pass(&(mesh,&*a,self.state.as_slice(),dt), &mut self.base[..n],start);
-                pass(&(mesh,&*a,self.base.as_slice(),dt),&mut self.mid[..n],reconstruct);
+                pass(
+                    &(mesh, &*a, self.state.as_slice(), dt),
+                    &mut self.base[..n],
+                    start,
+                );
+                pass(
+                    &(mesh, &*a, self.base.as_slice(), dt),
+                    &mut self.mid[..n],
+                    reconstruct,
+                );
                 if project {
-                    self.pressure.as_mut().unwrap().project(mesh,a,&self.base,&self.mid,dt,&mut self.faces[..m])?
+                    self.pressure.as_mut().unwrap().project(
+                        mesh,
+                        a,
+                        &self.base,
+                        &self.mid,
+                        dt,
+                        &mut self.faces[..m],
+                    )?
                 } else {
-                    pass(&(mesh, &*a, self.mid.as_slice()), &mut self.faces[..m], interface);
+                    pass(
+                        &(mesh, &*a, self.mid.as_slice()),
+                        &mut self.faces[..m],
+                        interface,
+                    );
                     let mut limit = 1e300_f64;
-                    for face in &self.faces[..m] { limit = limit.min(face.limit); }
+                    for face in &self.faces[..m] {
+                        limit = limit.min(face.limit);
+                    }
                     limit
                 }
             };
@@ -474,47 +542,47 @@ impl Engine {
                 return Err("CFL restricted the requested interval".into());
             }
             if !two_rate {
-            let fluxes = Fluxes {
-                mesh,
-                set: a,
-                base: &self.base,
-                faces: &self.faces,
-                dt,
-            };
-            pass(&fluxes, &mut self.donor[..n], draining);
-            pass(
-                &(&fluxes, self.donor.as_slice()),
-                &mut self.accepted[..m],
-                accept,
-            );
-            pass(
-                &(&fluxes, self.accepted.as_slice()),
-                &mut self.pending[..n],
-                advance,
-            );
-            cap = mesh.maximum;
-            for out in &self.pending[..n] {
-                cap = cap.min(out.cap);
-            }
-            if cap <= 0. {
-                return Err("negative or non-finite local Hancock trial".into());
-            }
-            for (p, &i) in a.ids.iter().enumerate() {
-                let out = self.pending[p];
-                self.state[i].q = out.q;
-                if one {
-                    self.exchange[i] = out.exchange;
+                let fluxes = Fluxes {
+                    mesh,
+                    set: a,
+                    base: &self.base,
+                    faces: &self.faces,
+                    dt,
+                };
+                pass(&fluxes, &mut self.donor[..n], draining);
+                pass(
+                    &(&fluxes, self.donor.as_slice()),
+                    &mut self.accepted[..m],
+                    accept,
+                );
+                pass(
+                    &(&fluxes, self.accepted.as_slice()),
+                    &mut self.pending[..n],
+                    advance,
+                );
+                cap = mesh.maximum;
+                for out in &self.pending[..n] {
+                    cap = cap.min(out.cap);
                 }
-                for k in 0..4 {
-                    self.state[i].totals[k] += out.exchange[k];
+                if cap <= 0. {
+                    return Err("negative or non-finite local Hancock trial".into());
                 }
-                if a.compact && out.q[0] > 0. && !a.core[i] {
-                    repack = true;
+                for (p, &i) in a.ids.iter().enumerate() {
+                    let out = self.pending[p];
+                    self.state[i].q = out.q;
+                    if one {
+                        self.exchange[i] = out.exchange;
+                    }
+                    for k in 0..4 {
+                        self.state[i].totals[k] += out.exchange[k];
+                    }
+                    if a.compact && out.q[0] > 0. && !a.core[i] {
+                        repack = true;
+                    }
                 }
-            }
-            for (p, &k) in a.faces.iter().enumerate() {
-                self.volume[k] += self.accepted[p].flux[0] * mesh.edges[k].span * dt;
-            }
+                for (p, &k) in a.faces.iter().enumerate() {
+                    self.volume[k] += self.accepted[p].flux[0] * mesh.edges[k].span * dt;
+                }
             }
             elapsed = end;
             steps += 1;
@@ -541,7 +609,15 @@ impl Engine {
     }
 }
 
+fn automatic_pressure(p: &Projection) -> bool {
+    p.auto
+}
 
-fn automatic_pressure(p:&Projection)->bool {p.auto}
+fn schedule_mode(s: &[f64; 4]) -> f64 {
+    s[0]
+}
 
-fn schedule_mode(s:&[f64;4])->f64 {s[0]}
+
+fn raining(s: &Site) -> bool {
+    s.control.rain > 0.
+}

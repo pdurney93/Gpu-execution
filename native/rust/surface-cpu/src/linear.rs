@@ -4,6 +4,7 @@
 mod algebra;
 mod face;
 mod predict;
+mod reverse;
 mod source;
 use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};
@@ -159,12 +160,12 @@ impl<'a> Step<'a> {
         // The only overlap between stencils is read-only in forward mode.
         // Reverse accumulation uses a deterministic signed gather order.
         if reverse {
-            self.cell_pass(v, source::finish::<34>);
-            self.faces(v, face::accept::<5>);
-            self.cell_pass(v, drain::<5>);
-            self.faces(v, face::evaluate::<16>);
-            self.cell_pass(v, reconstruct::<20>);
-            self.cell_pass(v, source::start::<13>);
+            self.cell_pass(v, reverse::finish);
+            self.faces(v, reverse::accept);
+            self.cell_pass(v, reverse::drain);
+            self.faces(v, reverse::interface);
+            self.cell_pass(v, reverse::trace);
+            self.cell_pass(v, reverse::start);
         } else {
             self.cell_pass(v, source::start::<1>);
             self.cell_pass(v, reconstruct::<1>);

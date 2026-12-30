@@ -20,31 +20,37 @@ impl Matrix {
     fn new(area: Vec<f64>, edges: &[[usize; 2]]) -> Self {
         let n = area.len();
         let mut offsets = vec![0; n + 1];
-        for &[a,b] in edges {
-            offsets[a+1] += 1;
-            offsets[b+1] += 1;
+        for &[a, b] in edges {
+            offsets[a + 1] += 1;
+            offsets[b + 1] += 1;
         }
         for i in 0..n {
-            offsets[i+1] += offsets[i];
+            offsets[i + 1] += offsets[i];
         }
         let mut next = offsets.clone();
-        let mut links = vec![(0,0); edges.len()*2];
+        let mut links = vec![(0, 0); edges.len() * 2];
         // Stable incidence order, left endpoints before right endpoints.
         for d in 0..2 {
-            for (k,pair) in edges.iter().enumerate() {
+            for (k, pair) in edges.iter().enumerate() {
                 let i = pair[d];
-                links[next[i]] = (pair[1-d], k);
+                links[next[i]] = (pair[1 - d], k);
                 next[i] += 1;
             }
         }
-        Self { area, offsets, links, weight: vec![0.;edges.len()], inverse: vec![0.;n] }
+        Self {
+            area,
+            offsets,
+            links,
+            weight: vec![0.; edges.len()],
+            inverse: vec![0.; n],
+        }
     }
 
     fn action(&self, x: &[f64], i: usize) -> f64 {
         let xi = x[i];
-        let mut value = self.area[i]*xi;
-        for &(j,k) in &self.links[self.offsets[i]..self.offsets[i+1]] {
-            value += self.weight[k]*(xi-x[j]);
+        let mut value = self.area[i] * xi;
+        for &(j, k) in &self.links[self.offsets[i]..self.offsets[i + 1]] {
+            value += self.weight[k] * (xi - x[j]);
         }
         value
     }
@@ -52,10 +58,10 @@ impl Matrix {
     fn refresh(&mut self) {
         for (i, v) in self.inverse.iter_mut().enumerate() {
             let mut d = self.area[i];
-            for &(_,k) in &self.links[self.offsets[i]..self.offsets[i+1]] {
+            for &(_, k) in &self.links[self.offsets[i]..self.offsets[i + 1]] {
                 d += self.weight[k];
             }
-            *v = 1./d;
+            *v = 1. / d;
         }
     }
 }
@@ -75,37 +81,49 @@ struct Level {
 }
 
 impl Level {
-    fn build(area: Vec<f64>, edges: &[[usize;2]], parents: &[Vec<usize>]) -> Result<Self> {
+    fn build(area: Vec<f64>, edges: &[[usize; 2]], parents: &[Vec<usize>]) -> Result<Self> {
         let n = area.len();
         let transfer = if let Some((parent, tail)) = parents.split_first() {
             if parent.len() != n || parent.iter().copied().max().unwrap_or(n) >= n {
                 return Err("invalid pressure parent".into());
             }
             let count = 1 + *parent.iter().max().ok_or("empty pressure level")?;
-            let mut summed = vec![0.;count];
-            for (i,&p) in parent.iter().enumerate() {
+            let mut summed = vec![0.; count];
+            for (i, &p) in parent.iter().enumerate() {
                 summed[p] += area[i];
             }
             if summed.contains(&0.) {
                 return Err("missing pressure aggregate".into());
             }
             let mut pairs = BTreeMap::new();
-            let mut edge = vec![NONE;edges.len()];
-            for (k,&[a,b]) in edges.iter().enumerate() {
-                let (x,y) = (parent[a],parent[b]);
-                if x!=y {
+            let mut edge = vec![NONE; edges.len()];
+            for (k, &[a, b]) in edges.iter().enumerate() {
+                let (x, y) = (parent[a], parent[b]);
+                if x != y {
                     let index = pairs.len();
-                    edge[k] = *pairs.entry([x.min(y),x.max(y)]).or_insert(index);
+                    edge[k] = *pairs.entry([x.min(y), x.max(y)]).or_insert(index);
                 }
             }
-            let mut coarse_edges = vec![[0,0];pairs.len()];
+            let mut coarse_edges = vec![[0, 0]; pairs.len()];
             for (pair, index) in pairs {
                 coarse_edges[index] = pair;
             }
-            let coarse = Box::new(Self::build(summed,&coarse_edges,tail)?);
-            Some(Transfer {parent: parent.clone(), edge, coarse})
-        } else { None };
-        Ok(Self {matrix:Matrix::new(area,edges), rhs:vec![0.;n], x:vec![0.;n], work:vec![0.;n], transfer})
+            let coarse = Box::new(Self::build(summed, &coarse_edges, tail)?);
+            Some(Transfer {
+                parent: parent.clone(),
+                edge,
+                coarse,
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            matrix: Matrix::new(area, edges),
+            rhs: vec![0.; n],
+            x: vec![0.; n],
+            work: vec![0.; n],
+            transfer,
+        })
     }
 
     fn refresh(&mut self) {
@@ -114,7 +132,9 @@ impl Level {
             let weights = &mut t.coarse.matrix.weight;
             weights.fill(0.);
             for (&target, &w) in t.edge.iter().zip(&self.matrix.weight) {
-                if target!=NONE { weights[target]+=w; }
+                if target != NONE {
+                    weights[target] += w;
+                }
             }
             t.coarse.refresh();
         }
@@ -124,23 +144,23 @@ impl Level {
         let m = &self.matrix;
         if let Some(t) = &mut self.transfer {
             for i in 0..self.x.len() {
-                self.x[i] = OMEGA*m.inverse[i]*self.rhs[i];
+                self.x[i] = OMEGA * m.inverse[i] * self.rhs[i];
             }
             t.coarse.rhs.fill(0.);
-            for (i,&p) in t.parent.iter().enumerate() {
-                t.coarse.rhs[p] += self.rhs[i]-m.action(&self.x,i);
+            for (i, &p) in t.parent.iter().enumerate() {
+                t.coarse.rhs[p] += self.rhs[i] - m.action(&self.x, i);
             }
             t.coarse.apply();
-            for (i,&p) in t.parent.iter().enumerate() {
-                self.work[i] = self.x[i]+t.coarse.x[p];
+            for (i, &p) in t.parent.iter().enumerate() {
+                self.work[i] = self.x[i] + t.coarse.x[p];
             }
             for i in 0..self.x.len() {
-                let residual = self.rhs[i]-m.action(&self.work,i);
-                self.x[i] = self.work[i]+OMEGA*m.inverse[i]*residual;
+                let residual = self.rhs[i] - m.action(&self.work, i);
+                self.x[i] = self.work[i] + OMEGA * m.inverse[i] * residual;
             }
         } else {
             for i in 0..self.x.len() {
-                self.x[i] = m.inverse[i]*self.rhs[i];
+                self.x[i] = m.inverse[i] * self.rhs[i];
             }
         }
     }
@@ -156,13 +176,16 @@ pub struct Cycle {
 }
 
 impl Cycle {
-    pub fn new(area: Vec<f64>, edges: &[[usize;2]], parents: &[Vec<usize>]) -> Result<Self> {
+    pub fn new(area: Vec<f64>, edges: &[[usize; 2]], parents: &[Vec<usize>]) -> Result<Self> {
         let n = area.len();
         let minimum = area.iter().copied().fold(1., f64::min);
         Ok(Self {
-            level: Level::build(area,edges,parents)?,
-            b:vec![0.;n], delta:vec![0.;n], d:vec![0.;n], ad:vec![0.;n],
-            absolute_sq:1e-24*n as f64*minimum*minimum,
+            level: Level::build(area, edges, parents)?,
+            b: vec![0.; n],
+            delta: vec![0.; n],
+            d: vec![0.; n],
+            ad: vec![0.; n],
+            absolute_sq: 1e-24 * n as f64 * minimum * minimum,
         })
     }
 
@@ -175,12 +198,12 @@ impl Cycle {
         let n = self.b.len();
         self.delta.fill(0.);
         let mut norm = 0.;
-        for (i,&b) in self.b.iter().enumerate() {
+        for (i, &b) in self.b.iter().enumerate() {
             l.rhs[i] = b;
-            norm += b*b;
+            norm += b * b;
         }
-        let tolerance = self.absolute_sq.max(1e-18*norm);
-        if !norm.is_finite() || tolerance<=0. {
+        let tolerance = self.absolute_sq.max(1e-18 * norm);
+        if !norm.is_finite() || tolerance <= 0. {
             return Err("invalid local pressure RHS".into());
         }
         let mut previous = 0.;
@@ -188,47 +211,51 @@ impl Cycle {
         if norm > tolerance {
             l.refresh();
         }
-        while norm > tolerance && iterations<200 {
+        while norm > tolerance && iterations < 200 {
             l.apply();
             let mut rho = 0.;
-            for i in 0..n { rho += l.rhs[i]*l.x[i]; }
-            if !(rho>0. && rho.is_finite()) {
+            for i in 0..n {
+                rho += l.rhs[i] * l.x[i];
+            }
+            if !(rho > 0. && rho.is_finite()) {
                 return Err("nonpositive local pressure residual product".into());
             }
             if iterations == 0 {
                 self.d.copy_from_slice(&l.x);
             } else {
-                let beta = rho/previous;
-                for i in 0..n { self.d[i] = l.x[i]+beta*self.d[i]; }
+                let beta = rho / previous;
+                for i in 0..n {
+                    self.d[i] = l.x[i] + beta * self.d[i];
+                }
             }
             previous = rho;
             let mut den = 0.;
             for i in 0..n {
-                self.ad[i] = l.matrix.action(&self.d,i);
-                den += self.d[i]*self.ad[i];
+                self.ad[i] = l.matrix.action(&self.d, i);
+                den += self.d[i] * self.ad[i];
             }
             if !(den > 0. && den.is_finite()) {
                 return Err("invalid local pressure curvature".into());
             }
-            let alpha = rho/den;
+            let alpha = rho / den;
             norm = 0.;
             for i in 0..n {
-                self.delta[i] += alpha*self.d[i];
-                l.rhs[i] -= alpha*self.ad[i];
-                norm += l.rhs[i]*l.rhs[i];
+                self.delta[i] += alpha * self.d[i];
+                l.rhs[i] -= alpha * self.ad[i];
+                norm += l.rhs[i] * l.rhs[i];
             }
             iterations += 1;
         }
         // Always verify the true residual in volume units.
         norm = 0.;
         for i in 0..n {
-            let r = self.b[i]-l.matrix.action(&self.delta,i);
-            norm += r*r;
+            let r = self.b[i] - l.matrix.action(&self.delta, i);
+            norm += r * r;
         }
-        let fraction = norm/tolerance;
-        if !fraction.is_finite() || fraction>1.01 {
+        let fraction = norm / tolerance;
+        if !fraction.is_finite() || fraction > 1.01 {
             return Err(format!("local pressure convergence failure {fraction}"));
         }
-        Ok((iterations,fraction.sqrt()))
+        Ok((iterations, fraction.sqrt()))
     }
 }
