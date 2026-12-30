@@ -32,6 +32,7 @@ pub struct Leaf {
     projected: bool,
     projection: Projection,
     cycle: Option<Replay>,
+    minimum_dt: f64,
     choose: Option<Replay>,
     pub schedules: Vec<f64>,
     pub samples: Vec<f64>,
@@ -290,6 +291,7 @@ impl Leaf {
             }
             engine.write_fields(0, settings)?;
             engine.write_fields(11, &[0.])?;
+            engine.write_fields(14, &[settings[4]])?;
             engine.write_fields(16 + 11 * n, &planes(sites, n, 9))?;
             engine.write_fields(geom, &planes(geometry, m, 6))?;
             engine.write_fields(geom + 11 * m, &vec![0.; 3 * m])?;
@@ -340,6 +342,7 @@ impl Leaf {
             };
             Ok(Self {
                 params: p,
+                minimum_dt: settings[3],
                 candidates: None,
                 projected,
                 projection,
@@ -510,6 +513,15 @@ impl Leaf {
                     explicit_cap,
                 });
             }
+        }
+        Ok(vec![])
+    }
+    pub fn limit_substeps(&self, seconds: f64) -> Result<Vec<f64>> {
+        if self.cycle.is_none() || invalid_duration(&seconds) || seconds < self.minimum_dt {
+            return Err("invalid fast timestep or missing subcycle mask".into());
+        }
+        unsafe {
+            self.engine.write_fields(14, &[seconds])?;
         }
         Ok(vec![])
     }

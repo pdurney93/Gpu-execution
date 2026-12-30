@@ -509,6 +509,13 @@ every sparse observation interval. Both native workers retain the
 samples across those intervals. A new request starts a fresh survey.
 Timing history is not a hydraulic checkpoint variable.
 
+Workers advertising `leaf_fast_cap` accept `fast-cap seconds` on a
+subcycled plan. The channel timestep takes the minimum of the
+hydraulic proposal (including the face predictor or retry), this cap
+and the remaining outer interval. The outer proposal and conservative
+interface ledger are unchanged. This limits only the fast steps.
+Small caps can take every inner step below the projection threshold.
+
 ### Signed-grid derivative plans
 
 The direct wheel uses `gpu_execution.leaf.LeafSurface.from_floodwarp`

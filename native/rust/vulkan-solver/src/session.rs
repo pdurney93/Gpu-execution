@@ -800,7 +800,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"leaf_sparse_pressure":true,"leaf_undo":true,"leaf_separate_state":true,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_forward_roots":true,"leaf_selected_gradients":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"leaf_fast_cap":true,"leaf_sparse_pressure":true,"leaf_undo":true,"leaf_separate_state":true,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_forward_roots":true,"leaf_selected_gradients":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -881,6 +881,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
             ["volume"] => plan.volumes(),
             ["schedules"] => Ok(plan.schedules.clone()),
             ["samples"] => Ok(plan.samples.clone()),
+            ["fast-cap", seconds] => plan.limit_substeps(seconds.parse()?),
             ["predict-substeps"] => plan.predict_substeps(),
             ["measure-methods"] => plan.measure_methods(),
             ["separate-fields"] => {

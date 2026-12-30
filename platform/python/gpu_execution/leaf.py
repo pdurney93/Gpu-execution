@@ -34,6 +34,8 @@ class _Leaf(_Worker):
         if not (0 < n <= 4_000_000 and 0 < m <= 6*n and 0 <= interior <= m):
             raise ValueError("Invalid leaf graph size")
         self.n, self.m, self.interior = n, m, interior
+        self._minimum_dt = minimum
+        self.maximum_substep = None
         self.has_state = self.has_controls = False
         self._bound = None
         payload = (_field([n, m, interior, rule], (4,), "<u4"),
@@ -42,6 +44,16 @@ class _Leaf(_Worker):
                    _field(endpoints, (m, 3), "<u4"), _field(geometry, (m, 6)),
                    _field(metric, (2*interior,)))
         self._start(payload, **options)
+
+    def set_maximum_substep(self, seconds):
+        """Cap only the fast mesh clock without changing the outer synchronisation."""
+        if not self.settings.get("leaf_fast_cap"):
+            raise RuntimeError("Update the signed mesh worker for fast-step control")
+        if (not self.subcycle or isinstance(seconds, (bool, np.bool_))
+                or not np.isfinite(seconds) or seconds <= 0. or seconds < self._minimum_dt):
+            raise ValueError("A positive finite maximum substep and a subcycle mask are required")
+        self._call(f"fast-cap {float(seconds)!r}")
+        self.maximum_substep = float(seconds)
 
     def _send(self, command, values, *, out=None):
         try:
@@ -483,6 +495,7 @@ class LeafSurface(_Leaf):
         if self.hierarchy is not None:
             self._pressure_stats(result, reply[9:12])
         if self.fast:
-            result.update(subcycle_predictor=self.predictor, subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
+            result.update(subcycle_predictor=self.predictor, maximum_substep=self.maximum_substep,
+                          subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
                           rejected_substeps=int(reply[self._report_size-1]))
         return result

@@ -234,7 +234,9 @@ def local_channel():
             plan.bind_forcing(worker)
             assert plan.take_transfers()["bulk_upload_bytes"] == 16*(plan.m-plan.interior)
         before = worker.cumulative_accounting()
-        worker.run_device_loop(duration=.25)
+        plan.set_maximum_substep(.025)
+        capped = worker.run_device_loop(duration=.25)
+        assert capped["maximum_substep"] == .025 and capped["substeps"] >= 10
         after = worker.cumulative_accounting()
         np.testing.assert_allclose(after["boundary_inflow"]-before["boundary_inflow"], .05, atol=1.e-12)
         expected = .25*.0001*(grid.areas.sum()+grid.areas[3])

@@ -20,7 +20,6 @@ class LeafSurface(_Leaf):
     def _start(self, payload, *, threads=4):
         self.pressure = self.subcycle = False
         self.warm_pressure = False
-        self.maximum_substep = None
         self.cpu_policy = "hydraulic"
         self.predictor = "cell"
         self.threads = operator.index(threads)
@@ -127,16 +126,6 @@ class LeafSurface(_Leaf):
         self._call(f"policy {measured} {feedback}")
         self.cpu_policy = policy
         self.predictor = predictor
-
-    def set_maximum_substep(self, seconds):
-        """Cap only the fast mesh clock without changing the outer synchronisation."""
-        if not self.settings.get("leaf_fast_cap"):
-            raise RuntimeError("Update the CPU worker for fast-step control")
-        if (not self.subcycle or isinstance(seconds, (bool, np.bool_))
-                or not np.isfinite(seconds) or seconds <= 0.):
-            raise ValueError("A positive finite maximum substep and a subcycle mask are required")
-        self._call(f"fast-cap {float(seconds)!r}")
-        self.maximum_substep = float(seconds)
 
     def set_warm_pressure(self, enabled):
         """Reuse the last accepted inner pressure increment within each outer trial."""

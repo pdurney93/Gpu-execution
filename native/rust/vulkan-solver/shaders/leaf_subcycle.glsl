@@ -102,7 +102,9 @@ void cycleStep(){
         } else {
             if(INNER_RETRY!=0.0LF) cap=min(cap,INNER_CAP);
             else if(FACE_CAP>0.0LF && cap>FACE_CAP) cap=0.95LF*FACE_CAP;
-            DT=min(cap,(OUTER_DT-INNER_TIME)+INNER_COMP);
+            // Match the native channel cap after face prediction and
+            // retries. Keep the slow-cell clock and its reserve unchanged.
+            DT=min(min(cap,d[14]),(OUTER_DT-INNER_TIME)+INNER_COMP);
         }
         if(DT<=0.0LF || !finite64(DT)){s[0]=1.0LF;s[9]=0.0LF;}
     }
