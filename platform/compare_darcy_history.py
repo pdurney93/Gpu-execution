@@ -38,6 +38,11 @@ def report(folder, device_acceptance):
             "reference_setup_seconds", "state_update_seconds", "solver_setup_seconds",
             "saturated_preconditioner_retries", "diagonal_preconditioner_retries")
     totals = {k: sum(r.get(k) or 0 for r in rows) for k in keys}
+    # Optional host-to-worker IPC counters first appeared after the
+    # original Hāwea runs. Missing instrumentation is different from zero.
+    for key in ("worker_input_bytes", "worker_expanded_bytes", "worker_send_seconds"):
+        if all(row.get(key) is not None for row in rows):
+            totals[key] = sum(row[key] for row in rows)
     totals.update({k: data.get(k) for k in ("setup_id", "shape", "device", "backend", "precision_profile",
                    "model_construction_seconds", "import_seconds", "head_output_seconds",
                    "accepted_steps", "run_seconds", "resident_history", "head_output_interval")})

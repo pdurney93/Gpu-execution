@@ -2,7 +2,7 @@
 
 ## Hāwea production comparison on the GTX 1050
 
-[Full timings and agreement](hawea-production.json) cover 1,807 accepted
+[Full timings and agreement](hawea-journal.json) cover 1,807 accepted
 steps, 419 reaches and 32,436 active cells. Both automatic paths used
 the same prepared input, FP64, starting heads, step durations, output
 every step, checkpoints every four steps and the same physical limits.
@@ -11,16 +11,16 @@ These are fresh sessions, including startup and report writing in wall time.
 
 | Automatic path | Model prep s | Numerical setup s | Solve s | Retrieval s | Production checks and budgets s | Independent s | Wall s |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Warp CUDA | 5.574 | 9.110 | 60.974 | 0.073 | 3.358 | 0 | 115.668 |
-| Shared direct Vulkan | 1.789 | 16.275 | 48.879 | 4.339 | 2.341 | 0 | 97.848 |
+| Warp CUDA | 4.122 | 6.634 | 57.223 | 0.054 | 2.504 | 0 | 105.479 |
+| Shared direct Vulkan | 1.558 | 13.063 | 47.895 | 2.468 | 2.319 | 0 | 87.884 |
 
-Vulkan used 15.4% less wall time and 19.8% less solve time in this pair.
-Warp retained a 7.17 s setup advantage. These measurements include host
+Vulkan used 16.7% less wall time and 16.3% less solve time in this pair.
+Warp retained a 6.43 s setup advantage. These measurements include host
 work and overlap. Retrieval includes archive work on Vulkan. The CUDA
 history transfers also occur during output. Neither timer isolates PCIe.
-Board peaks sampled every 200 ms including display use were 689 MiB for
-CUDA and 500 MiB for Vulkan. Python RSS excludes the Rust worker. Peak
-temperatures were 92 and 88 °C respectively. Treat a single pair as an
+Board peaks sampled every 200 ms including display use were 682 MiB for
+CUDA and 496 MiB for Vulkan. Python RSS excludes the Rust worker. Peak
+temperatures were 88 and 81 °C respectively. Treat a single pair as an
 application measurement, especially given the different preparation costs.
 
 | Direct Vulkan changes | Setup s | Solve s | Wall s |
@@ -28,13 +28,23 @@ application measurement, especially given the different preparation costs.
 | Before schedule alignment | 63.187 | 49.073 | 187.281 |
 | Reusable plans and shared transient state | 25.705 | 49.367 | 138.442 |
 | Shared inputs and device flow totals | 16.275 | 48.879 | 97.848 |
+| Reuse accepted storage and validated well inputs | 13.063 | 47.895 | 87.884 |
 
-The last run used two workers for 43 successive schedules. Reusing stress
+The importer reuses packed wells on replay and the preceding accepted
+head for routed device budgets. Independent audits and initial inputs
+still take the full validation path. Both paths now write finite reach
+histories directly into the journal. The 43 accepted schedule frames
+accounted for 1.342 GB of worker input and 0.712 s of pipe writes,
+included in setup. These counters cover successful bindings only.
+Differences in clocks, temperatures and file caching also affect timings.
+
+The [earlier full comparison](hawea-production.json) used two workers for
+43 successive schedules. Reusing stress
 and storage arrays reduced Python-to-worker input from 3.70 GB expanded
 to 1.37 GB sent. The archive submission now reduces storage and GHB flows
 once per accepted endpoint. A 134-step integration check reduced production
 checks and budgets from 1.752 to 0.172 s. Full saved Vulkan heads were
-unchanged. All three Vulkan runs used 5,226 Newton and 47,870 Krylov
+unchanged. All four Vulkan runs used 5,226 Newton and 47,870 Krylov
 iterations. CUDA used 4,700 and 45,202. Neither used sparse recovery.
 
 All endpoints passed physical and local acceptance. Across backends the
@@ -44,11 +54,10 @@ storage from the production acceptance record. An offline check applied
 DarcyWarp storage_terms to each saved pair of consecutive heads, using
 the prepared layer geometry, active mask, storage and timestep. This case
 has no fixed cells. Over 1,806 transient steps the accumulation differences
-had RMS 0.05645 and maximum 0.75336 m³/day. That comparison took 37.98 s
+had RMS 0.05645 and maximum 0.75336 m³/day. That comparison took 46.35 s
 across both histories, outside the two application timings.
 
-Use DarcyWarp c17fc78 for CUDA and 6dec8c7 for Vulkan with GPU Execution
-8959c01. Build the locked release worker with hydrology enabled. Set
+Use DarcyWarp 89d5016 for both paths with GPU Execution a7e8e40. Build the locked release worker with hydrology enabled. Set
 DARCY_FLOAT=float64. Use a new output folder per invocation.
 
 ```python

@@ -1,0 +1,160 @@
+{
+  "cuda": {
+    "numerical_setup_seconds": 6.633897091203835,
+    "solve_seconds": 57.223449936311226,
+    "solution_retrieval_seconds": 0.05356464532087557,
+    "independent_acceptance_seconds": 0,
+    "production_acceptance_seconds": 2.5043244824919384,
+    "outer_iterations": 4700,
+    "krylov_iterations": 45202,
+    "sparse_recovery_solves": 0,
+    "stalled_linear_solves": 0,
+    "reference_setup_seconds": 0.7520682979666162,
+    "state_update_seconds": 1.5006230694707483,
+    "solver_setup_seconds": 3.8628055906447116,
+    "saturated_preconditioner_retries": 0,
+    "diagonal_preconditioner_retries": 0,
+    "setup_id": "8a38d823cb714f149bd31cb2db5563b3",
+    "shape": [
+      3,
+      235,
+      170
+    ],
+    "device": "cuda:0",
+    "backend": "warp",
+    "precision_profile": "float64",
+    "model_construction_seconds": 4.122397761035245,
+    "import_seconds": 4.023332576005487,
+    "head_output_seconds": 1.456636659859214,
+    "accepted_steps": 1807,
+    "run_seconds": 104.54672268597642,
+    "resident_history": {
+      "device_storage_steps": 1806,
+      "accepted_device_heads": 1807,
+      "written_device_heads": 1807,
+      "output_history_downloads": 452,
+      "output_history_wait_seconds": 0.005464307148940861,
+      "allocated_head_bytes": 8629200,
+      "device_stream_report_steps": 1807,
+      "output_stream_downloads": 4520
+    },
+    "head_output_interval": 1,
+    "max_relative_imbalance": 1.9880519861219738e-06,
+    "max_head_rms": 9.935738061560946e-07,
+    "max_plan_bytes": null,
+    "thresholds": {
+      "physical_rms_m3_day": 1e-12,
+      "relative_cell_imbalance": 2e-06,
+      "head_equivalent_rms_m": 1e-06,
+      "prescribed_head_error_m": 1e-10
+    },
+    "resident_batches": 0,
+    "darcywarp": "89d5016a03f5eff234eff86b549c335ca8335f69",
+    "application_wall_seconds": 105.47927019698545,
+    "python_peak_rss_kib": 1029776,
+    "peak_board_mib": 682,
+    "peak_celsius": 88
+  },
+  "vulkan": {
+    "numerical_setup_seconds": 13.063038871893768,
+    "solve_seconds": 47.894907308,
+    "solution_retrieval_seconds": 2.468465204359495,
+    "independent_acceptance_seconds": 0,
+    "production_acceptance_seconds": 2.3189089455117937,
+    "outer_iterations": 5226,
+    "krylov_iterations": 47870,
+    "sparse_recovery_solves": 0,
+    "stalled_linear_solves": 0,
+    "reference_setup_seconds": 1.5845179636380635,
+    "state_update_seconds": 1.5394254691782407,
+    "solver_setup_seconds": 4.879602919099852,
+    "saturated_preconditioner_retries": 0,
+    "diagonal_preconditioner_retries": 0,
+    "worker_input_bytes": 1341752326,
+    "worker_expanded_bytes": 3618369986,
+    "worker_send_seconds": 0.7121421749179717,
+    "setup_id": "8a38d823cb714f149bd31cb2db5563b3",
+    "shape": [
+      3,
+      235,
+      170
+    ],
+    "device": "vulkan:0",
+    "backend": "direct_vulkan",
+    "precision_profile": "float64",
+    "model_construction_seconds": 1.5576503698830493,
+    "import_seconds": 1.1842102808586787,
+    "head_output_seconds": 1.8850090259802528,
+    "accepted_steps": 1807,
+    "run_seconds": 87.21593059200677,
+    "resident_history": {
+      "schedules": 43,
+      "maximum_steps": 43
+    },
+    "head_output_interval": 1,
+    "max_relative_imbalance": 1.9854228081692027e-06,
+    "max_head_rms": 9.935683373912842e-07,
+    "max_plan_bytes": 74641040,
+    "thresholds": {
+      "physical_rms_m3_day": 1e-12,
+      "relative_cell_imbalance": 2e-06,
+      "head_equivalent_rms_m": 1e-06,
+      "prescribed_head_error_m": 1e-10
+    },
+    "resident_batches": 43,
+    "darcywarp": "89d5016a03f5eff234eff86b549c335ca8335f69",
+    "gpu_execution": "a7e8e40d39475cd942ff9a091b3402db59165305",
+    "application_wall_seconds": 87.88350065899431,
+    "python_peak_rss_kib": 665092,
+    "peak_board_mib": 496,
+    "peak_celsius": 81
+  },
+  "max_head_difference_m": 0.008078991288982706,
+  "rms_active_m": 5.529196278024343e-06,
+  "acceptance": "device",
+  "flow_differences": {
+    "sfr_inflow": {
+      "steps": 1807,
+      "maximum": 0.041785315894230735
+    },
+    "sfr_outflow": {
+      "steps": 1807,
+      "maximum": 0.06386831353302114
+    },
+    "ghb_inflow": {
+      "steps": 1807,
+      "maximum": 0.03296918293926865
+    },
+    "ghb_outflow": {
+      "steps": 1807,
+      "maximum": 0.007958078640513122
+    },
+    "drn_outflow": {
+      "steps": 1807,
+      "maximum": 0.0
+    },
+    "riv_inflow": {
+      "steps": 1807,
+      "maximum": 0.0
+    },
+    "riv_outflow": {
+      "steps": 1807,
+      "maximum": 0.0
+    },
+    "reducing_wel_outflow": {
+      "steps": 1807,
+      "maximum": 0.0016776781230873894
+    }
+  },
+  "max_package_difference": 0.06386831353302114,
+  "solve_ratio_cuda_over_vulkan": 1.1947710759376093,
+  "hardware": "GeForce GTX 1050",
+  "checkpoint_interval": 4,
+  "wall_ratio_cuda_over_vulkan": 1.2002169850546383,
+  "offline_storage_comparison": {
+    "steps": 1806,
+    "max_abs_difference_m3_day": 0.7533602883049753,
+    "rms_m3_day": 0.05645086724904803,
+    "elapsed_seconds": 46.348537726007635
+  }
+}
