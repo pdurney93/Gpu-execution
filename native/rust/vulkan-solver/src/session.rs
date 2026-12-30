@@ -748,7 +748,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -789,8 +789,25 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
             ["samples"] => Ok(plan.samples.clone()),
             ["predict-substeps"] => plan.predict_substeps(),
             ["measure-methods"] => plan.measure_methods(),
+            ["gauges", rows, cols, limit, mode] => {
+                let rows = rows.parse::<usize>()?;
+                let cols = cols.parse::<usize>()?;
+                if !(1..=65536).contains(&rows) || cols == 0 || cols > 8_388_608 / rows {
+                    return Err("invalid leaf gauge dimensions".into());
+                }
+                plan.advance(
+                    &read_values::<f64>(&mut input, rows)?,
+                    &read_values::<i32>(&mut input, cols)?,
+                    limit.parse()?,
+                    *mode == "1",
+                    *mode == "2",
+                    false,
+                    false,
+                )
+            }
             ["advance", duration, limit, sparse, one, fixed] => plan.advance(
-                duration.parse()?,
+                &[duration.parse()?],
+                &[],
                 limit.parse()?,
                 *sparse == "1",
                 *sparse == "2",

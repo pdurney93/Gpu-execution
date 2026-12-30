@@ -396,3 +396,16 @@ after routing still caps the uptake. This option is inactive in cells
 with exponential losses. The tangent and reverse kernels include the
 dependence on U. Zero rates at user rainfall knots still delimit steps
 and permit resident rebinds and checkpoint restoration.
+
+#### Signed-grid observation windows
+
+`LeafSurface.advance_gauges` sends the output intervals and packed
+plane offsets once. `Leaf::windows` reuses the accepted step loop and
+`Engine::gather` to sample depth, both momenta, four accounting totals
+and signed face volume. The first window clears the face ledger, and
+subsequent windows retain it while restarting the same CFL and automatic
+mode checks as a normal output. The complete host mirror is returned
+only at the last endpoint. One device checkpoint protects all windows
+against a late failure. The wire contract bounds both the window count
+(65,536) and total sampled values (8,388,608) per call. FloodWarp owns
+the forcing changes and absolute time conversion.

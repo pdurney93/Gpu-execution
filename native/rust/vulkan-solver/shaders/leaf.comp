@@ -346,7 +346,8 @@ void main() {
         control[0]=1u;
         s[11]=double(blocks);
     }
-    if(id<M) d[VOLUME+id]=0.0LF;
+    // Only the first output window starts a new face ledger.
+    if(p.option==0 && id<M) d[VOLUME+id]=0.0LF;
     double cap=minimumCap(id<p.n?cellCap(id,stateAt(WATER,id)):1e300LF);
     if(lane==0 && group<blocks) d[LIMITS+group]=cap;
 #elif defined(LF_AUTO_CLEAR)

@@ -24,6 +24,7 @@ pub struct Leaf {
     m: usize,
     interior: usize,
     initial: Replay,
+    continuation: Replay,
     single: Vec<Replay>,
     batch: Vec<Replay>,
     projected: bool,
@@ -37,6 +38,9 @@ pub struct Leaf {
     checkpoints: Checkpoints,
 }
 
+fn invalid_duration(d: &f64) -> bool {
+    !d.is_finite() || *d <= 0.
+}
 fn invalid(value: &f64) -> bool {
     !value.is_finite()
 }
@@ -225,6 +229,11 @@ impl Leaf {
             let mut cmd = engine.record()?;
             cmd.launch("lf_init", p, n.max(m) as i32);
             let initial = cmd.finish(false)?;
+            let mut resume = p;
+            resume[31] = 2;
+            let mut cmd = engine.record()?;
+            cmd.launch("lf_init", resume, n as i32);
+            let continuation = cmd.finish(false)?;
             let mut sparse = p;
             sparse[31] = 1;
             let mut single = vec![record(&engine, p, 1, &projection)?];
@@ -272,6 +281,7 @@ impl Leaf {
                 m,
                 interior,
                 initial,
+                continuation,
                 single,
                 batch,
                 state: false,
@@ -413,7 +423,8 @@ impl Leaf {
 
     pub fn advance(
         &mut self,
-        duration: f64,
+        durations: &[f64],
+        gauges: &[i32],
         limit: usize,
         sparse: bool,
         auto: bool,
@@ -428,18 +439,33 @@ impl Leaf {
         }
         if !self.state
             || !self.controls
-            || !duration.is_finite()
-            || duration <= 0.
+            || durations.is_empty()
+            || durations.iter().any(invalid_duration)
+            || !durations.iter().sum::<f64>().is_finite()
+            || ((one || fixed) && durations.len() != 1)
             || !(1..1usize << 53).contains(&limit)
         {
             return Err("invalid leaf interval".into());
+        }
+        let mut offsets = Vec::with_capacity(gauges.len());
+        for &code in gauges {
+            let index = code as usize;
+            let offset = if index < 7 * self.n {
+                16 + index
+            } else if index < 7 * self.n + self.m {
+                16 + 41 * self.n + 11 * self.m + (index - 7 * self.n)
+            } else {
+                return Err("invalid leaf gauge".into());
+            };
+            offsets.push(offset);
         }
         let regions = [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)];
         let slot = self.checkpoints.save(&mut self.engine, &regions)?;
         let mut schedule = Vec::new();
         let mut samples = Vec::new();
-        let result = self.interval(
-            duration,
+        let result = self.windows(
+            durations,
+            &offsets,
             limit,
             one,
             fixed,
@@ -458,8 +484,82 @@ impl Leaf {
         self.checkpoints.release(slot)?;
         result
     }
+    // All observation windows share one transaction and face ledger.
+    // Each still ends at its own accepted time and uses the usual
+    // hydraulic review, including any local pressure or subcycle recovery.
+    fn windows(
+        &self,
+        durations: &[f64],
+        offsets: &[usize],
+        mut limit: usize,
+        one: bool,
+        fixed: bool,
+        mode: usize,
+        auto: bool,
+        schedule: &mut Vec<f64>,
+        samples: &mut Vec<f64>,
+    ) -> Result<Vec<f64>> {
+        let mut result = Vec::new();
+        for (i, &duration) in durations.iter().enumerate() {
+            if limit == 0 {
+                return Err("local step limit exceeded".into());
+            }
+            let initial = if i == 0 {
+                &self.initial
+            } else {
+                &self.continuation
+            };
+            let report = self.interval(
+                initial, duration, limit, one, fixed, mode, auto, schedule, samples,
+            )?;
+            limit -= report[1] as usize;
+            result.extend(report);
+            if i + 1 < durations.len() && !offsets.is_empty() {
+                result.extend(self.engine.gather(offsets)?);
+            }
+        }
+        let data = unsafe {
+            self.engine
+                .read(16, if one { 11 * self.n } else { 7 * self.n })?
+        };
+        result.reserve(data.len() + offsets.len());
+        for k in 0..self.n {
+            for j in 0..7 {
+                result.push(data[j * self.n + k]);
+            }
+        }
+        if one {
+            for k in 0..self.n {
+                for j in 7..11 {
+                    result.push(data[j * self.n + k]);
+                }
+            }
+        }
+        if !offsets.is_empty() {
+            // The final cell planes are already on the host. Only the
+            // requested cumulative face volumes still need a transfer.
+            let mut faces = Vec::new();
+            for &index in offsets {
+                if index >= 16 + 7 * self.n {
+                    faces.push(index);
+                }
+            }
+            let volumes = self.engine.gather(&faces)?;
+            let mut next = 0;
+            for &i in offsets {
+                if i < 16 + 7 * self.n {
+                    result.push(data[i - 16]);
+                } else {
+                    result.push(volumes[next]);
+                    next += 1;
+                }
+            }
+        }
+        Ok(result)
+    }
     fn interval(
         &self,
+        initial: &Replay,
         duration: f64,
         limit: usize,
         one: bool,
@@ -477,6 +577,7 @@ impl Leaf {
                 &[duration, limit as f64, one as u8 as f64, fixed as u8 as f64],
             )?;
             let measured = auto && self.candidates.is_some();
+            let start_events = schedule.len();
             let switching = auto && (measured || !self.rain_all);
             let mut review = if measured { 2. } else { switching as u8 as f64 };
             self.engine.write_fields(10, &[review])?;
@@ -489,7 +590,7 @@ impl Leaf {
             let mut sample = [0.; REPORT];
             let start = Instant::now();
             let mut work = start;
-            self.engine.run(&self.initial, &mut out)?;
+            self.engine.run(initial, &mut out)?;
             loop {
                 if choose {
                     work = Instant::now();
@@ -508,7 +609,7 @@ impl Leaf {
                         Method::Compact
                     };
                     mode = usize::from(method == Method::Compact);
-                    if schedule.is_empty() || previous != method {
+                    if schedule.len() == start_events || previous != method {
                         schedule.extend([method as usize as f64, out[3], out[1], count]);
                     }
                     // Recompute CFL with the explicit operator before switching
@@ -617,25 +718,10 @@ impl Leaf {
                     self.n as f64
                 };
                 result.extend([
-                    (schedule.len() / 4) as f64,
+                    ((schedule.len() - start_events) / 4) as f64,
                     nc,
                     if compact { out[10] } else { self.m as f64 },
                 ]);
-            }
-            let data = self
-                .engine
-                .read(16, if one { 11 * self.n } else { 7 * self.n })?;
-            for k in 0..self.n {
-                for j in 0..7 {
-                    result.push(data[j * self.n + k]);
-                }
-            }
-            if one {
-                for k in 0..self.n {
-                    for j in 7..11 {
-                        result.push(data[j * self.n + k]);
-                    }
-                }
             }
             Ok(result)
         }

@@ -42,17 +42,21 @@ class _Leaf(_Worker):
                    _field(metric, (2*interior,)))
         self._start(payload, **options)
 
-    def _send(self, command, values):
+    def _send(self, command, values, *, out=None):
         try:
             self._child.stdin.write(command)
             for value in values:
                 if value.size:
                     self._child.stdin.write(memoryview(value).cast("B"))
             self._child.stdin.flush()
-            return self._receive()
+            if out is None:
+                return self._receive()
         except BaseException:
             self.close()
             raise
+        # The worker has rolled back a failed observation window. Keep
+        # the connection alive for the prior ledger and the next request.
+        return self._receive(out)
 
     def set_controls(self, rates, kinds, values):
         count = self.m-self.interior
@@ -91,6 +95,12 @@ class _Leaf(_Worker):
         if not np.isfinite(reply).all() or fields[:, 0].min() < 0.:
             self.close()
             raise ArithmeticError("Invalid accepted leaf state")
+        stats = self._report(reply[:offset], auto)
+        exchange = reply[offset+7*self.n:].reshape(self.n, 4) if one else None
+        return stats, fields, exchange
+
+    def _report(self, reply, auto):
+        offset = len(reply)
         stats = dict(cuda_graph=False, duration_s=float(reply[0]),
                      steps=int(reply[1]), rejected_cfl_trials=int(reply[2]), cells=int(reply[3]),
                      faces=int(reply[4]), rebuilds=int(reply[5]), list_s=float(reply[6]),
@@ -105,8 +115,7 @@ class _Leaf(_Worker):
                      elapsed_s=float(elapsed), list_cells=int(size))
                 for kind, step, elapsed, size in events
             ])
-        exchange = reply[offset+7*self.n:].reshape(self.n, 4) if one else None
-        return stats, fields, exchange
+        return stats
 
     def face_volumes(self):
         return self._call("volume", out=np.empty(self.m, dtype="<f8"))
@@ -236,6 +245,64 @@ class LeafSurface(_Leaf):
             self._send(b"measure-methods\n", ())
         if predictor == "face":
             self._send(b"predict-substeps\n", ())
+
+    def advance_gauges(self, durations, gauges, limit, *, sparse):
+        """Sample signed-grid fields at successive common times in one transaction."""
+        if not self.settings.get("leaf_gauges"):
+            raise RuntimeError("Update GPU Execution for signed-grid gauge histories")
+        if not self.has_state or not self.has_controls:
+            raise ValueError("Bind local hydraulic state and forcing first")
+        rows = len(durations)
+        times = _field(durations, (rows,))
+        if not 1 <= rows <= 65536 or np.any(times <= 0.) or not 1 <= operator.index(limit) < 2**53:
+            raise ValueError("Invalid local observation windows")
+        planes = ("depth", "hu", "hv", "rain", "infiltration", "boundary_inflow",
+                  "boundary_outflow", "volume")
+        offsets = []
+        for name, nodes in gauges:
+            index = planes.index(name)
+            ids = _field(nodes, (len(nodes),), "<u4")
+            if len(ids) == 0 or ids.max() >= (self.m if name == "volume" else self.n):
+                raise ValueError("Invalid leaf gauge indices")
+            offsets.append(ids + index*self.n)
+        width = sum(ids.size for ids in offsets)
+        if width == 0 or rows*width > 8_388_608:
+            raise ValueError("Expected between one and 8,388,608 samples")
+        mode = 2 if self.auto_switch else int(bool(sparse))
+        command = f"gauges {rows} {width} {int(limit)} {mode}\n"
+        size = self._report_size + 3*int(self.auto_switch)
+        reply = np.empty(rows*(size+width)+7*self.n, dtype="<f8")
+        self._send(command.encode(), (times, np.concatenate(offsets)), out=reply)
+        fields = reply[-7*self.n-width:-width].reshape(self.n, 7)
+        if not np.isfinite(reply).all() or fields[:, 0].min() < 0.:
+            self.close()
+            raise ArithmeticError("Invalid accepted leaf state")
+        # The final sample follows the full checkpoint mirror.
+        prior = reply[:(rows-1)*(size+width)].reshape(rows-1, size+width)
+        last = reply[(rows-1)*(size+width):rows*(size+width)-width]
+        reports = np.vstack((prior[:, :size], last))
+        samples = np.vstack((prior[:, size:], reply[-width:]))
+        summary = reports.sum(axis=0)
+        if self.hierarchy is not None:
+            summary[11] = reports[:, 11].max()
+        if self.auto_switch:
+            summary[-2:] = last[-2:]
+        stats = self._report(summary, self.auto_switch)
+        if self.auto_switch:
+            begin = 0
+            elapsed = 0.
+            steps = 0
+            for report in reports:
+                end = begin + int(report[-3])
+                for event in stats["schedules"][begin:end]:
+                    event["step"] += steps
+                    event["elapsed_s"] += elapsed
+                begin = end
+                steps += int(report[1])
+                elapsed += report[0]
+        stats.update(gauges=samples, window_steps=reports[:, 1].astype(np.int64),
+                     window_seconds=reports[:, 7].copy())
+        return stats, fields, None
 
     def _details(self, reply):
         result = dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
