@@ -35,46 +35,44 @@ The earlier 954 ms importer trial does not qualify production performance.
   to CPU, CubeCL or Warp import. Keep the optional importer for general Warp
   programs. Native CUDA and Rust CPU remain separate reference backends.
 
-## Implementation and gates
+## Implementation status and remaining work
 
-1. **Established**. Review history through b46a93c, the session protocol,
-   typed Grid and Period API, shaders, release checks and regional replay.
-   The direct solver already owns packed multigrid, FGMRES, wetting/drying,
-   transient storage, threshold and limited exchanges, routed chains,
-   directed drain planes, tangent sweeps and reverse calibration.
-   Main now packages the release worker without replacing NVIDIA Warp
-   (3db50d2) and writes the existing plan formats (5998de1).
-2. **In progress**. Bind normal DarcyWarp construction and MF6 preparation
-   to that worker. Map Cartesian and layered faces, CHD, source/gross rates,
-   GHB, repeated DRN/RIV entries, SS/SY, prescribed schedules and SFR.
-   Preserve reach order, low terms, HDS exports, diagnostics and restart
-   identity. Check heads, fluxes and local balance before publishing results.
-   Verify direct dispatch on hardware, including failures and rebind.
-3. **Next**. Use multi-period resident plans for compatible histories and
-   expose existing tangent, reverse and observation replay APIs. Test
-   steady-to-transient changes, dry cells, restart, finite differences,
-   transpose consistency, Freyberg and regional prepared data. Demonstrate
-   the actual dispatch through DarcyWarp. A standalone worker run alone
-   does not qualify an application path.
-4. **Close proven gaps**. Ordinary plans currently require prescribed
-   restraint. Audit and extend this for independently grounded GHB and
-   storage cases. The direct channel contract covers chains with one reach
-   per free row. Branching, channel storage and stream derivatives require
-   extensions. Check pass-through faces, reducing wells, EVT, transport and
-   heat against dev before claiming parity. Keep missing features explicit.
-5. **Consolidate**. Inventory the old application crates, probes, CubeCL
-   static example and dependent workflows. Preserve useful unique kernels,
-   tests, licenses and receipts. Tag verified tips before retiring obsolete
-   implementations and remote branches. Archive tags exist locally. Remote
-   tag publication and branch deletion require authenticated Git access.
-   Recheck clean builds, source export, installed packages and CI. Maintain
-   AGENTS.md, ARCHITECTURE.md and README.md with the verified results.
-6. **FloodWarp follows DarcyWarp qualification**. Establish the fastest
-   validated CUDA reference first. Reuse the direct device, buffer,
-   command and reduction infrastructure. Implement the surface-water
-   equations and validate wet fronts, conservation and timing against CUDA.
-   Keep groundwater discretisation and the importer out of this path.
+The [capability matrix](ARCHITECTURE.md) describes the current execution
+paths and their limits. Use the [application measurements](platform/results/darcy-consolidation/README.md)
+for performance comparisons against the fastest matched Warp CUDA settings.
+Reuse the earlier receipts when a change leaves the relevant path untouched.
 
-A phase is complete only when its implementation and validation evidence
-are on the appropriate branch. Record unqualified cases and failures in
-the handover. Do not count historical measurements as new application runs.
+1. **Groundwater and streams.** DarcyWarp dev constructs direct Vulkan
+   plans for native and imported models. Storage and GHB can ground a
+   component. The worker supports branched streams, repeated exchanges,
+   routed storage and stream-control derivatives. Keep the weak-anchor,
+   steady-to-transient and directed-drain switch tests when changing
+   acceptance. The 2D unconfined Picard outer iteration remains on the host.
+2. **Resident histories.** Hāwea completed 1,807 steps in 43 batches with
+   every head saved. The [installed run](platform/results/darcy-consolidation/hawea-cli.json)
+   reduced setup to 10.236 s. CUDA setup took 6.634 s. Profile remaining
+   host packing, rebinds and output separately before changing the solver.
+   Keep restart identity, low head terms and period budgets intact.
+3. **Native calibration.** Use NPFLinearization for matrix-free actions
+   on accepted steady and transient states. Keep the native Canterbury fit,
+   transpose and finite-difference checks and Model Optimizers compatibility.
+   MF6 remains a forward reference. Continue testing active-set changes
+   with physically admissible directions.
+4. **Transport and heat.** Direct explicit and implicit solute paths and
+   orthogonal heat are integrated. Keep dry inventory and rollback tests.
+   Heat still needs end-to-end improvement, especially around host work.
+5. **Regional qualification.** Forward Vulkan runs completed on 1503 and
+   1504. The matched CUDA attempts hit thermal limits. Resume only on a
+   cooled, monitored system, running each backend separately. Incomplete
+   CUDA attempts cannot establish a speed ratio.
+6. **Retirement.** The [archive table](ARCHITECTURE.md#retired-routes)
+   records the retired crates, preserved reference kernels and original
+   receipts. Publish and verify the local archive tags with Git credentials,
+   recheck the five remote tips against those tags, then retire those heads.
+   Keep main as the only maintained GPU Execution branch.
+7. **FloodWarp.** The [matched Hancock cases](platform/results/surface-gtx1050/README.md)
+   cover uniform and graded grids, wet fronts, storm forcing, conservation,
+   restart and timestep options. Reuse the resident surface solver and
+   combined state readback. Project import, structures and implicit gravity
+   remain outside this implementation. Use the corresponding validated
+   CUDA equations and fixtures for each extension.

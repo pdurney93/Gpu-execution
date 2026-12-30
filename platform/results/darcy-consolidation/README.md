@@ -659,6 +659,12 @@ difference from packed CUDA was below 3e-14 over all saved arrays. GPU
 allocation stayed at 197,227,552 bytes. Python peak RSS increased from
 596,168 to 620,100 KiB for the immutable copy of non-face data.
 
+The subsequent [DarcyWarp conductance reuse change](https://github.com/pdurney93/DarcyWarp/commit/7702940)
+reduced warm setup from 0.106 to 0.092 s and objective plus gradient
+from 0.663 to 0.633 s on this fit. The packed CUDA control remained
+0.914 s. Independent recomputation rejected a deliberately incorrect
+reciprocal face. The table above isolates the earlier worker change.
+
 ### Proportional changes in transient solute storage
 
 [Matched GTX 1050 receipts](proportional-solute.json) cover the existing
