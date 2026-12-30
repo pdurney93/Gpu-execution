@@ -109,7 +109,7 @@ dvec3 linearSource(int k,dvec3 q,dvec3 dq,bool second,out double dtaken) {
     SourceMap m=sourceMap(k,q,second);
     double rate=d[ARAIN+k];
     if(p.anchor>0) rate+=d[AMULT+k]*(second?s[12]:s[11])
-        +d[MULTIPLIER+k]*linearCurve(20,ARATES,second?0.75LF:0.25LF);
+        +d[MULTIPLIER+k]*linearCurve(80,ARATES,second?0.75LF:0.25LF);
     double added=0.5LF*DT*rate;
     double history=d[ASOIL+k]+(second?d[ATAKEN+k]:0.0LF);
     dtaken=dot(m.take,dvec3(dq.x,added,d[ASINK+k]))
@@ -322,8 +322,8 @@ void linearFace(int f) {
         if(m.kind<=1) ghost.y=-ghost.y;
         if(m.kind==3) {
             double level=d[ASTAGE+f];
-            if(vertical && p.x>0) level=linearCurve(26,ALEVELY,0.5LF);
-            if(!vertical && p.b>0) level=linearCurve(23,ALEVELX,0.5LF);
+            if(vertical && p.x>0) level=linearCurve(86,ALEVELY,0.5LF);
+            if(!vertical && p.b>0) level=linearCurve(83,ALEVELX,0.5LF);
             ghost.x=(left?m.r.x:m.l.x)>0.0LF?level-d[ABED+(left?m.a:m.b)]-0.5LF*(a.y-b.y):0.0LF;
             if(m.l.x<=DRY || m.r.x<=DRY) ghost.yz=dvec2(0.);
         }

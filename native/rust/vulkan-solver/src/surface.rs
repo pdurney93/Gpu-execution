@@ -183,20 +183,77 @@ unsafe fn record_action(engine: &Engine, mut p: Params, transpose: bool) -> Resu
     cmd.finish(true)
 }
 
+unsafe fn hydraulic_trial(cmd: &mut crate::Commands, p: Params) {
+    cmd.launch("sw_begin", p, 1);
+    if p[15] != 0 {
+        cmd.launch("sw_source", p, 256 * p[15]);
+        cmd.launch("sw_queue", p, p[15]);
+    } else {
+        cmd.launch("sw_source", p, p[0]);
+    }
+    if p[17] != 0 {
+        cmd.launch("sw_gr_screen", p, p[0]);
+        cmd.launch("sw_gr_choose", p, 256);
+    }
+    if p[19] != 0 {
+        cmd.launch("sw_gr_mark", p, p[0]);
+        cmd.launch("sw_gr_pack", p, p[0]);
+        cmd.launch("sw_gr_enable", p, 1);
+    }
+    cmd.launch("sw_predict", p, p[0]);
+    if p[19] != 0 {
+        for substep in 0..10 {
+            let mut local = p;
+            local[28] = substep;
+            cmd.launch("sw_gr_local_predict", local, p[0]);
+            cmd.launch("sw_gr_local_flux", local, p[0]);
+            cmd.launch("sw_gr_local_advance", local, p[0]);
+            cmd.launch("sw_gr_next", local, 256);
+        }
+        cmd.launch("sw_gr_local_average", p, p[0]);
+    }
+    cmd.launch("sw_flux", p, p[4]);
+    if p[17] != 0 {
+        cmd.launch("sw_gr_limit", p, 256);
+        pressure_solve(cmd, p);
+        cmd.launch("sw_gr_check", p, 256);
+        cmd.launch("sw_gr_correct", p, p[4]);
+    }
+    cmd.launch("sw_decide", p, 256);
+    cmd.launch("sw_donor", p, p[0]);
+}
+
+// Solve for the pressure increment direction or its cotangent using
+// the very same preconditioner, matrix and physical residual check.
+unsafe fn project_action(cmd: &mut crate::Commands, mut p: Params, reverse: bool) {
+    p[31] = if reverse { 4 } else { 3 };
+    if reverse {
+        cmd.launch("sw_ad_gr_seed", p, p[0]);
+    }
+    cmd.launch("sw_ad_gr_rhs", p, p[0]);
+    pressure_solve(cmd, p);
+    cmd.launch("sw_ad_gr_check", p, 256);
+    if !reverse {
+        cmd.launch("sw_ad_gr_velocity", p, p[0]);
+        cmd.launch("sw_ad_gr_correct", p, p[4]);
+    }
+}
+
 unsafe fn record_reverse(engine: &Engine, mut p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
     p[23] = 1;
     for i in (0..trials).rev() {
         p[28] = i as i32;
         cmd.launch("sw_ad_rewind", p, p[0]);
-        cmd.launch("sw_begin", p, 1);
-        cmd.launch("sw_source", p, p[0]);
-        cmd.launch("sw_predict", p, p[0]);
-        cmd.launch("sw_flux", p, p[4]);
-        cmd.launch("sw_decide", p, 256);
-        cmd.launch("sw_donor", p, p[0]);
+        hydraulic_trial(&mut cmd, p);
+        if p[17] != 0 {
+            cmd.launch("sw_ad_gr_stage", p, p[0]);
+        }
         cmd.launch("sw_ad_post", p, p[0]);
         cmd.launch("sw_ad_budget", p, p[0]);
+        if p[17] != 0 {
+            project_action(&mut cmd, p, true);
+        }
         cmd.launch("sw_ad_contact", p, p[4]);
         cmd.launch("sw_ad_mid", p, p[0]);
         cmd.launch("sw_ad_slope", p, p[0]);
@@ -217,47 +274,17 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
             save[28] = i as i32;
             cmd.launch("sw_ad_snapshot", save, p[0]);
         }
-        cmd.launch("sw_begin", p, 1);
-        if p[15] != 0 {
-            cmd.launch("sw_source", p, 256 * p[15]);
-            cmd.launch("sw_queue", p, p[15]);
-        } else {
-            cmd.launch("sw_source", p, p[0]);
-        }
-        if p[17] != 0 {
-            cmd.launch("sw_gr_screen", p, p[0]);
-            cmd.launch("sw_gr_choose", p, 256);
-        }
-        if p[19] != 0 {
-            cmd.launch("sw_gr_mark", p, p[0]);
-            cmd.launch("sw_gr_pack", p, p[0]);
-            cmd.launch("sw_gr_enable", p, 1);
-        }
-        cmd.launch("sw_predict", p, p[0]);
-        if p[19] != 0 {
-            for substep in 0..10 {
-                let mut local = p;
-                local[28] = substep;
-                cmd.launch("sw_gr_local_predict", local, p[0]);
-                cmd.launch("sw_gr_local_flux", local, p[0]);
-                cmd.launch("sw_gr_local_advance", local, p[0]);
-                cmd.launch("sw_gr_next", local, 256);
-            }
-            cmd.launch("sw_gr_local_average", p, p[0]);
-        }
-        cmd.launch("sw_flux", p, p[4]);
-        if p[17] != 0 {
-            cmd.launch("sw_gr_limit", p, 256);
-            pressure_solve(&mut cmd, p);
-            cmd.launch("sw_gr_check", p, 256);
-            cmd.launch("sw_gr_correct", p, p[4]);
-        }
-        cmd.launch("sw_decide", p, 256);
-        cmd.launch("sw_donor", p, p[0]);
+        hydraulic_trial(&mut cmd, p);
         if p[22] == 1 {
+            if p[17] != 0 {
+                cmd.launch("sw_ad_gr_stage", p, p[0]);
+            }
             cmd.launch("sw_ad_source", p, p[0]);
             cmd.launch("sw_ad_predict", p, p[0]);
             cmd.launch("sw_ad_face", p, p[4]);
+            if p[17] != 0 {
+                project_action(&mut cmd, p, false);
+            }
             cmd.launch("sw_ad_limit", p, p[0]);
             cmd.launch("sw_ad_update", p, p[0]);
         }
@@ -486,8 +513,15 @@ impl Surface {
                 end += 9 * n + 4 * n.div_ceil(256).max(tiles);
             }
             if forcing.linearize {
-                if forcing.tiles || forcing.implicit_gravity {
-                    return Err("hydraulic derivatives require dense explicit execution".into());
+                if forcing.tiles || forcing.local_switching {
+                    return Err(
+                        "hydraulic derivatives require dense execution without local subcycles"
+                            .into(),
+                    );
+                }
+                if forcing.implicit_gravity {
+                    p[25] = i32::try_from(end)?;
+                    end += 4 * n;
                 }
                 p[20] = i32::try_from(end)?;
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();

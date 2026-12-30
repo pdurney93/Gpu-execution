@@ -227,6 +227,9 @@ impl Engine {
             if name.starts_with("lf_gr_") && specialization.unwrap_or(0) & 1 == 0 {
                 continue;
             }
+            if name.starts_with("sw_ad_gr_") && !gravity {
+                continue;
+            }
             if name.starts_with("sw_ad_") && specialization.unwrap_or(0) & 1024 == 0 {
                 continue;
             }
@@ -782,7 +785,12 @@ impl Commands<'_> {
         let tiled = p[15] != 0 && name.starts_with("sw_");
         let gravity_dispatch = matches!(
             name,
-            "sw_gr_select" | "sw_gr_enable" | "sw_gr_choose" | "sw_gr_limit" | "sw_gr_save"
+            "sw_gr_select"
+                | "sw_gr_enable"
+                | "sw_gr_choose"
+                | "sw_gr_limit"
+                | "sw_gr_save"
+                | "sw_ad_gr_stage"
         );
         let leaf = p[31] == 1 && name.starts_with("lf_");
         let leaf_dispatch = (leaf && matches!(name, "lf_begin" | "lf_queue"))

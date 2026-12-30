@@ -150,6 +150,7 @@ double linkDirection(int i,int j,int links,int direction) {
     return d[direction+i]*(d[MASK+i]-d[MASK+j]);
 }
 double pressureDirection(int k) {
+    if(p.option>=3) return d[WORK+k];
     double rhs=d[FACES+k];
     if(p.option==2) return rhs;
     if(k%NX!=0) rhs+=linkDirection(k-1,k,EAST,FACES+p.n);
@@ -328,6 +329,9 @@ dvec4 midpointCell(int i) {
         if(i>=NX) force.y+=halfForce(i-NX,i,d[NORTH+i-NX]);
         double kick=0.5LF*DT*G*d[FIRST+i]/d[0];
         u=(stateAt(MID,i).yz+kick*dvec2(d[SX+i],d[SY+i])-force*d[0]/DT)/h;
+    }
+    if(LINEARIZED) {
+        d[p.part+i]=d[MID+p.n+i];d[p.part+p.n+i]=d[MID+2*p.n+i];
     }
     d[MID+p.n+i]=u.x;
     d[MID+2*p.n+i]=u.y;

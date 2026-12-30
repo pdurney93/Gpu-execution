@@ -153,9 +153,14 @@ final timestep. They differentiate the converged solve at fixed topology
 and clock. For A u = b, solve A du = db − dA u. For a cotangent z solve
 A w = z, return w for b, and return −(w_i − w_j)(u_i − u_j) for each
 positive link. Absent links are fixed. These are operator actions for the
-assembled pressure system. The full trajectory also requires derivatives
-of the hydraulic assembly, boundary conditions, sources, correction and
-transport of momentum.
+assembled pressure system. For dense trajectories, `--surface-linear-gravity`
+additionally differentiates the hydraulic assembly, sources, correction
+and momentum transport. The global screen and trial kernels are shared
+between ordinary execution and reverse recomputation. The converged
+pressure equation supplies the tangent and transpose solves in
+`shaders/surface_projected.glsl`. Conditioning on the recorded clock and
+executed branches excludes derivatives of the switching decisions.
+Local substeps and refined grids currently support forward execution.
 
 Both actions reuse forward pressure dispatches and a relative true
 residual test. Each command buffer is recorded on first use. Face scratch

@@ -194,10 +194,34 @@ def packed_channel():
         initial.release()
 
 
+def local_channel():
+    """Installed-package check on a real 2:1 interface with projected short steps."""
+    from floodwarp import LocalGrid, create_local_solver
+
+    leaves = [(x, y, 2, 2) for y in range(0, 8, 2) for x in range(0, 8, 2)]
+    leaves.extend((x, y, 1, 1) for y in range(8) for x in range(8, 28))
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    options = dict(subcycle_mask=x > 8., implicit_gravity=True, auto_switch=True, maximum_dt=1.)
+    model = create_local_solver(grid, device="cpu", **options)
+    with create_local_solver(grid, device="vulkan:0", **options) as worker:
+        for solver in (model, worker):
+            solver.set_water_depth(.35+.002*np.sin(x+y))
+            solver.set_source_rates(rain=.0001, infil=.00001)
+        expected = model.run_device_loop(duration=1.5)
+        stats = worker.run_device_loop(duration=1.5)
+        assert stats["backend"] == "direct_vulkan"
+        assert stats["substeps"] == expected["substeps"] > 0
+        assert stats["pressure_iterations"] and stats["pressure_max_residual_ratio"]**2 <= 1.01
+        np.testing.assert_allclose(worker.get_conservative_state(), model.get_conservative_state(), atol=1.e-11)
+        assert abs(worker.cumulative_accounting()["residual"]) < 1.e-10
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
     dry_down()
     gravity_wave()
     packed_channel()
+    local_channel()
     print("Installed direct Vulkan hydraulic checks passed")

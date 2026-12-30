@@ -419,6 +419,7 @@ void advanceCell(int k) {
 
 #include "surface_linear.glsl"
 #include "surface_reverse.glsl"
+#include "surface_projected.glsl"
 
 #ifdef SW_SOURCE
 shared uint occupied;
@@ -465,9 +466,9 @@ void main() {
             int row=segment(Y_CURVE,p.x,false);
             if(s[19]<0.0LF && DT!=d[at+1]) {s[0]=5.0LF;s[9]=0.0LF;return;}
             if(LINEARIZED) {
-                saveWeights(20,RAIN_CURVE,rain);
-                saveWeights(23,X_CURVE,x);
-                saveWeights(26,Y_CURVE,row);
+                saveWeights(80,RAIN_CURVE,rain);
+                saveWeights(83,X_CURVE,x);
+                saveWeights(86,Y_CURVE,row);
             }
             s[11]=interpolate(rain,p.anchor,0.25LF);
             s[12]=interpolate(rain,p.anchor,0.75LF);
@@ -808,7 +809,9 @@ void main() {
 #elif defined(SW_AD_BUDGET)
     if(s[10]!=0.0LF && liveCell(id)) pullLimit(id);
 #elif defined(SW_AD_CONTACT)
-    if(s[10]!=0.0LF && id<NF) pullFace(id);
+    if(s[10]!=0.0LF && id<NF) {
+        if(PROJECTED) pullProjectedFace(id);else pullFace(id);
+    }
 #elif defined(SW_AD_MID)
     if(s[10]!=0.0LF && liveCell(id)) pullPredict(id);
 #elif defined(SW_AD_SLOPE)
@@ -822,7 +825,25 @@ void main() {
 #elif defined(SW_AD_PREDICT)
     if(s[10]!=0.0LF && liveCell(id)) linearPredict(id);
 #elif defined(SW_AD_FACE)
-    if(s[10]!=0.0LF && id<NF) linearFace(id);
+    if(s[10]!=0.0LF && id<NF) {
+        if(PROJECTED) projectedFluxDirection(id);else linearFace(id);
+    }
+#elif defined(SW_AD_GR_STAGE)
+    stageProjection(id);
+#elif defined(SW_AD_GR_SEED)
+    if(SOLVE && id<p.n) pullVelocity(id);
+#elif defined(SW_AD_GR_RHS)
+    if(SOLVE && id<p.n) d[WORK+id]=p.option==3?projectedLoad(id):transposeLoad(id);
+#elif defined(SW_AD_GR_CHECK)
+    if(!SOLVE) return;
+    dvec4 metric=reduceGravity(true);
+    if(lane==0 && (!finite64(metric.x/TOL2) || metric.x>1.01LF*TOL2)) {
+        s[0]=7.0LF;s[10]=0.0LF;
+    }
+#elif defined(SW_AD_GR_VELOCITY)
+    if(SOLVE && liveCell(id)) midpointDirection(id);
+#elif defined(SW_AD_GR_CORRECT)
+    if(SOLVE && id<NF) correctionDirection(id);
 #elif defined(SW_AD_LIMIT)
     if(s[10]!=0.0LF && liveCell(id)) linearLimit(id);
 #elif defined(SW_AD_UPDATE)

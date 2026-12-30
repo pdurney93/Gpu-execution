@@ -151,6 +151,23 @@ void storeTrace(int f,int side,TraceSeed t) {
     d[offset+5*NF]=t.grad.z;d[offset+6*NF]=t.grad.w;
     d[offset+7*NF]=t.bed;
 }
+dvec3 limitedSeed(int f,int a,int b,int axis) {
+    dvec3 flow=flowSeed(f,a,b);
+    double discharge=d[FACES+f];
+    int donor=discharge>=0.0LF?a:b;
+    if(donor>=0) {
+        flow*=d[LIMITER+donor];
+        if(discharge!=0.0LF)
+            flow.x-=(a==donor?DT:-DT)/sizeAlong(donor,axis)*d[LIMITER+donor]*d[ALIMIT+donor];
+    }
+    return flow;
+}
+dvec2 pressureSeed(int a,int b,int axis) {
+    dvec2 pressure=dvec2(0.);
+    if(a>=0) pressure.x=DT/sizeAlong(a,axis)*d[AFIRST+(axis+1)*p.n+a];
+    if(b>=0) pressure.y=-DT/sizeAlong(b,axis)*d[AFIRST+(axis+1)*p.n+b];
+    return pressure;
+}
 void pullFace(int f) {
     FaceMap m;
     if(!faceMap(f,m)) {
@@ -161,18 +178,10 @@ void pullFace(int f) {
     }
     int a=m.a,b=m.b,axis=m.axis;
     bool vertical=axis!=0;
-    dvec3 flow=flowSeed(f,a,b);
+    dvec3 flow=limitedSeed(f,a,b,axis);
+    if(GRAVITY && PROJECT) flow.x+=DT/d[0]*((b>=0?d[DELTA+b]:0.0LF)-(a>=0?d[DELTA+a]:0.0LF));
     d[ADIS+f]=0.0LF;
-    double discharge=d[FACES+f];
-    int donor=discharge>=0.0LF?a:b;
-    if(donor>=0) {
-        flow*=d[LIMITER+donor];
-        if(discharge!=0.0LF)
-            flow.x-=(a==donor?DT:-DT)/sizeAlong(donor,axis)*d[LIMITER+donor]*d[ALIMIT+donor];
-    }
-    dvec2 pressure=dvec2(0.);
-    if(a>=0) pressure.x=DT/sizeAlong(a,axis)*d[AFIRST+(axis+1)*p.n+a];
-    if(b>=0) pressure.y=-DT/sizeAlong(b,axis)*d[AFIRST+(axis+1)*p.n+b];
+    dvec2 pressure=pressureSeed(a,b,axis);
     if(vertical) flow.yz=flow.zy;
     if((a<0 || b<0) && m.kind<=1) flow.xz=dvec2(0.);
     dvec3 l=dvec3(0.),r=l;
@@ -223,6 +232,15 @@ void pullPredict(int k) {
         dvec2 force=-G*DT*seed.yz/dvec2(xSize(k),ySize(k));
         mid.x+=dot(force,dvec2(d[SX+k],d[SY+k]));
         sx.x+=force.x*d[MID+k];sy.x+=force.y*d[MID+k];
+    }
+    if(GRAVITY && PROJECT) {
+        dvec2 velocity=dvec2(d[p.part+k],d[p.part+p.n+k]);
+        dvec2 adj=dvec2(d[p.part+2*p.n+k],d[p.part+3*p.n+k]);
+        double kick=0.5LF*DT*G/d[0];
+        seed.x+=d[AFACES+NF+w]+d[AFACES+w+1]+d[AFACES+NF+b]+d[AFACES+b+NX];
+        seed.x+=dot(adj,kick*dvec2(d[SX+k],d[SY+k])-velocity);
+        mid.yz+=adj;
+        sx.x+=kick*q.x*adj.x;sy.x+=kick*q.x*adj.y;
     }
     seed+=mid;
     if(q.x>DRY && d[p.scale+k]!=0.0LF) {
@@ -326,8 +344,8 @@ void pullCurves() {
         barrier();
     }
     if(lane==0) {
-        curveSeed(20,ARATES,0.25LF,sums[0].x);curveSeed(20,ARATES,0.75LF,sums[0].y);
-        curveSeed(23,ALEVELX,0.5LF,sums[0].z);curveSeed(26,ALEVELY,0.5LF,sums[0].w);
+        curveSeed(80,ARATES,0.25LF,sums[0].x);curveSeed(80,ARATES,0.75LF,sums[0].y);
+        curveSeed(83,ALEVELX,0.5LF,sums[0].z);curveSeed(86,ALEVELY,0.5LF,sums[0].w);
     }
 }
 #endif
