@@ -271,13 +271,27 @@ impl System {
         transpose: bool,
     ) -> crate::model::Result<Vec<f64>> {
         let mut out = Vec::new();
-        self.action_into(grid, delta, inputs, transpose, &mut out, &mut Vec::new(), &mut Vec::new())?;
+        self.action_into(
+            grid,
+            delta,
+            inputs,
+            transpose,
+            &mut out,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        )?;
         Ok(out)
     }
 
     pub(crate) fn action_into(
-        &mut self, grid: &crate::model::Grid, delta: &[f64], inputs: &[f64], transpose: bool,
-        out: &mut Vec<f64>, scratch: &mut Vec<f64>, saved: &mut Vec<f64>
+        &mut self,
+        grid: &crate::model::Grid,
+        delta: &[f64],
+        inputs: &[f64],
+        transpose: bool,
+        out: &mut Vec<f64>,
+        scratch: &mut Vec<f64>,
+        saved: &mut Vec<f64>,
     ) -> crate::model::Result<()> {
         let n = grid.nx * grid.ny;
         out.clear();

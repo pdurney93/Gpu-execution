@@ -2,6 +2,7 @@
 //! Resident actions on the fixed accepted Hancock clock. The host layout
 //! follows Surface._derivative_layout for both direct backends.
 mod algebra;
+mod band;
 mod face;
 mod predict;
 mod projected;
@@ -158,34 +159,7 @@ impl<'a> Step<'a> {
         }
     }
 
-    fn apply(&self, v: &mut [f64], reverse: bool, pressure: Option<&mut Gravity>, work: &mut projected::Workspace) -> Result<()> {
-        // The only overlap between stencils is read-only in forward mode.
-        // Reverse accumulation uses a deterministic signed gather order.
-        if reverse {
-            self.cell_pass(v, reverse::finish);
-            self.faces(v, reverse::accept);
-            self.cell_pass(v, reverse::drain);
-            if let Some(p) = pressure {
-                work.apply(self, v, p, true)?;
-            } else {
-                self.faces(v, reverse::interface);
-            }
-            self.cell_pass(v, reverse::trace);
-            self.cell_pass(v, reverse::start);
-        } else {
-            self.cell_pass(v, source::start::<1>);
-            self.cell_pass(v, reconstruct::<1>);
-            if let Some(p) = pressure {
-                work.apply(self, v, p, false)?;
-            } else {
-                self.faces(v, face::evaluate::<1>);
-            }
-            self.cell_pass(v, drain::<1>);
-            self.faces(v, face::accept::<1>);
-            self.cell_pass(v, source::finish::<1>);
-        }
-        Ok(())
-    }
+
 }
 
 fn drain<const N: usize>(s: &Step, v: &mut [f64], _: usize, k: usize) {
@@ -199,6 +173,7 @@ pub struct Actions {
     layout: Layout,
     data: Vec<f64>,
     work: projected::Workspace,
+    band: Vec<band::Record>,
     replayed: usize,
     peak_slots: usize,
     reverse: bool,
@@ -211,6 +186,7 @@ impl Actions {
             layout,
             data: vec![0.; layout.end + SCRATCH * e.grid.geo.len()],
             work: projected::Workspace::new(e),
+            band: Vec::new(),
             replayed: 0,
             peak_slots: 0,
             reverse: false,
@@ -218,7 +194,7 @@ impl Actions {
     }
 
     pub fn bytes(&self) -> usize {
-        self.data.len() * 8 + self.work.bytes()
+        self.data.len() * 8 + self.work.bytes() + self.band.capacity()*std::mem::size_of::<band::Record>()
     }
     pub fn len(&self) -> usize {
         self.layout.end
@@ -264,13 +240,53 @@ impl Actions {
             Some(p) if p.ready => Some(p),
             _ => None,
         };
-        let result = match Step::new(e, self.layout, trial, t) {
-            Ok(step) => step.apply(&mut self.data, reverse, projection, &mut self.work),
-            Err(err) => Err(err),
-        };
+        let result = self.propagate(e,trial,t,reverse,projection);
         e.gravity = gravity;
         result
     }
+
+    fn propagate(&mut self, e: &mut Engine, trial: Trial, t: f64, reverse: bool,
+                 pressure: Option<&mut Gravity>) -> Result<()> {
+        let l = self.layout;
+        let s = Step::new(e,l,trial,t)?;
+        let v = &mut self.data;
+        if reverse {
+            s.cell_pass(v,reverse::finish);
+            s.faces(v,reverse::accept);
+            s.cell_pass(v,reverse::drain);
+            if let Some(p) = pressure {
+                self.work.apply(&s,v,p,true)?;
+                self.subcycle(e,&p.band,trial,t,true)?;
+            } else {
+                s.faces(v,reverse::interface);
+            }
+            let s = Step::new(e,l,trial,t)?;
+            s.cell_pass(&mut self.data,reverse::trace);
+            s.cell_pass(&mut self.data,reverse::start);
+        } else {
+            s.cell_pass(v,source::start::<1>);
+            if let Some(p) = pressure {
+                for i in 0..l.n {
+                    let k = e.grid.at(i % l.nx,i / l.nx);
+                    if e.grid.geo[k].live && !p.band.contains(k) {
+                        predict::evaluate::<1>(&s,v,k);
+                    }
+                }
+                self.subcycle(e,&p.band,trial,t,false)?;
+                let s = Step::new(e,l,trial,t)?;
+                self.work.apply(&s,&mut self.data,p,false)?;
+            } else {
+                s.cell_pass(v,reconstruct::<1>);
+                s.faces(v,face::evaluate::<1>);
+            }
+            let s = Step::new(e,l,trial,t)?;
+            s.cell_pass(&mut self.data,drain::<1>);
+            s.faces(&mut self.data,face::accept::<1>);
+            s.cell_pass(&mut self.data,source::finish::<1>);
+        }
+        Ok(())
+    }
+
 }
 
 impl Actions {

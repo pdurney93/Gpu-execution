@@ -5,8 +5,8 @@ use crate::hancock::{finite, Face, First, Trace};
 use crate::model::*;
 
 #[derive(Default)]
-struct Entry {
-    k: usize,
+pub(crate) struct Entry {
+    pub k: usize,
     initial: First,
     force: [f64; 2],
     remaining: f64,
@@ -16,12 +16,14 @@ struct Entry {
 pub struct Band {
     exposed: Vec<f64>,
     mask: Vec<u8>,
-    cells: Vec<Entry>,
+    pub(crate) cells: Vec<Entry>,
+    pub(crate) states: Vec<Q>,
+    record: bool,
     capacity: usize,
 }
 
 impl Band {
-    pub fn new(g: &Grid, local: bool) -> Self {
+    pub fn new(g: &Grid, local: bool, record: bool) -> Self {
         let n = if local { g.geo.len() } else { 0 };
         let mut live = 0;
         for cell in &g.geo[..n] {
@@ -31,16 +33,19 @@ impl Band {
             exposed: vec![0.; n],
             mask: vec![0; n],
             cells: Vec::with_capacity(live / 4),
+            states: Vec::new(),
+            record,
             capacity: live / 4,
         }
     }
 
     pub fn bytes(&self) -> usize {
-        self.exposed.len() * 9 + self.cells.capacity() * std::mem::size_of::<Entry>()
+        self.exposed.len() * 9 + self.states.capacity() * std::mem::size_of::<Q>() + self.cells.capacity() * std::mem::size_of::<Entry>()
     }
 
     pub fn clear(&mut self) {
         self.cells.clear();
+        self.states.clear();
         self.mask.fill(0);
         self.exposed.fill(0.);
     }
@@ -118,10 +123,16 @@ impl Band {
         }
         let dt = t.dt / 10.;
         let scale = dt / g.geo[g.at(0, 0)].size[0];
+        if self.record {
+            self.states.reserve(10 * self.cells.len());
+        }
         for _ in 0..10 {
             let mut rate = [0.; 2];
             for entry in &self.cells {
                 let k = entry.k;
+                if self.record {
+                    self.states.push(first[k].q);
+                }
                 mid[k] = g.predict::<crate::hancock::Portable>(first, k, 0.5 * dt, &mut rate, &[]);
             }
             for entry in &mut self.cells {

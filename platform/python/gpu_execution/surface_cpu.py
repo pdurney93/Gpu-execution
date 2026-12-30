@@ -31,6 +31,7 @@ class CpuSurface(Surface):
     _full_header = True
     supports_routed_contact = True
     supports_projected_trajectory = True
+    supports_band_trajectory = True
 
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
                  pressure_solver="pcg", **options):
@@ -49,8 +50,6 @@ class CpuSurface(Surface):
         if options.get("linearize"):
             if self.mode == "compact":
                 raise ValueError("Use dense or auto for hydraulic derivatives")
-            if options.get("local_switching"):
-                raise ValueError("Disable local switching for projected CPU derivatives")
             self.mode = "dense"
         super().__init__(execution_mode="dense", **options)
 

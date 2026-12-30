@@ -65,3 +65,30 @@ Hancock with signed gathers, inlet and normal-depth closures, finite
 supply losses and an expanding active halo. A complete interval returns
 the conservative state, ledger and work counters. The face_volumes
 request reads signed integrated volumes for that interval.
+
+Local pressure uses the prepared FloodWarp row order, static aggregates,
+and diagonal or symmetric multigrid preconditioning. A supplied fast-cell
+mask enables two rates with one owner for each crossing face. The optional
+face predictor carries a reconstructed limit across substeps within one
+output interval. Measured scheduling times accepted hydraulic steps
+including all trial and reconstruction costs. The shared policy in
+`src/leaf/policy.rs` is also used by the direct Vulkan worker. Preserve
+the default hydraulic schedule for reproducibility.
+
+## Structured derivatives
+
+Request `linearize=True` when preparing a dense structured model.
+`set_direction`, `replay_steps` and `gauges` implement accepted-clock
+tangent observations. Use `begin_reverse`, `seed_reverse`, `reverse_steps`
+and `gradient` for the transpose. The pressure actions differentiate
+the link weights, provisional mass flux, right hand side, corrected
+velocity and both hydrostatic offsets. They use the same symmetric
+operator for the transpose. The explicit band records ten local states
+per selected cell for one hydraulic step. Its reverse sweeps propagate
+the time-averaged face seeds and bed force into all neighbouring traces.
+No band tape is reserved by a forward-only model. Decisions about the
+clock, links, limiter and band membership are held fixed.
+
+The release checks exercise both outcomes of the pressure screen and
+compare directional derivatives with a small perturbation on the same
+clock. Run `cargo test --release --locked` here for policy tests.

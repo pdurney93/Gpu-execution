@@ -52,11 +52,11 @@ def run(nx, ny, duration):
                                                atol=1.e-6, rtol=1.e-6)
 
 
-def check_pressure_trajectory(*, smooth):
+def check_pressure_trajectory(*, smooth, local=False):
     """Probe the composite pressure map on a frozen clock, including wall corrections."""
     from floodwarp import create_overland_solver
 
-    shape = (9, 17)
+    shape = (39, 97) if local else (9, 17)
     rng = np.random.default_rng(7107)
     n = int(np.prod(shape))
     # For the original realization max |second difference of eta| is
@@ -68,6 +68,13 @@ def check_pressure_trajectory(*, smooth):
                    manning=np.full(shape,.025))
     direction = {key: .003*rng.normal(size=shape) for key in initial}
     ids = np.arange(n)
+    if local:
+        y,x = np.indices(shape)
+        block = (abs(x-48)<=2) & (abs(y-19)<=2)
+        initial["depth"] += .08*block
+        initial["hu"] += .2*block
+        initial["hv"] += .1*block
+        ids = np.unique(np.r_[ids[::37], n//2+np.arange(-15,16)])
     requests = [(key, ids) for key in ("depth","hu","hv","flux_x","volume_y")]
 
     def state(epsilon):
@@ -75,7 +82,7 @@ def check_pressure_trajectory(*, smooth):
         model = create_overland_solver(
             nx=shape[1], ny=shape[0], dx=1., dy=1., device="cpu", active_mask=np.ones(shape,bool),
             manning_n=fields["manning"], manning_precision="fp64", bed_elevation=fields["bed"],
-            implicit_gravity=True, local_switching=False)
+            implicit_gravity=True, local_switching=local)
         model.set_water_depth(depth=fields["depth"])
         model.set_momentum(hu=fields["hu"], hv=fields["hv"])
         return model.capture_state()
@@ -83,6 +90,7 @@ def check_pressure_trajectory(*, smooth):
     with CpuSurface.from_floodwarp(state(0.), linearize=True, pressure_layout="packed") as plan:
         origin = plan.checkpoint()
         stats = plan.run(.41, record_clock=True)
+        assert bool(stats["local_steps"]) == local
         if smooth:
             assert stats["pressure_steps"] == stats["steps"] == 1
         else:
@@ -94,7 +102,7 @@ def check_pressure_trajectory(*, smooth):
         plan.replay_steps(clock,tangent=True)
         np.testing.assert_array_equal(plan.gauges(requests), truth)
         tangent = plan.gauges(requests, tangent=True)
-        seeds = rng.normal(size=(len(requests),n))
+        seeds = rng.normal(size=(len(requests),len(ids)))
         plan.begin_reverse()
         plan.seed_reverse([(name, cells, seeds[i]) for i, (name,cells) in enumerate(requests)])
         plan.reverse_steps(origin, clock, checkpoints=1)
@@ -102,12 +110,13 @@ def check_pressure_trajectory(*, smooth):
         print("Hydraulic transpose", stats["pressure_steps"], tangent @ seeds.ravel(), dot, flush=True)
         np.testing.assert_allclose(tangent @ seeds.ravel(), dot, rtol=1.e-7, atol=1.e-10)
     check = []
-    for amount in (0., 1.e-6, -1.e-6):
+    eps = 3.e-7 if local else 1.e-6
+    for amount in (0., eps, -eps):
         with CpuSurface.from_floodwarp(state(amount)) as plan:
             plan.replay_steps(clock)
             check.append(plan.gauges(requests))
     np.testing.assert_array_equal(check[0],truth)
-    numeric = (check[1]-check[2])/2.e-6
+    numeric = (check[1]-check[2])/(2.*eps)
     print("Hydraulic derivative", len(clock), np.max(abs(tangent-numeric)), flush=True)
     np.testing.assert_allclose(tangent,numeric,rtol=1.e-5,atol=5.e-8)
 
@@ -316,6 +325,7 @@ if __name__ == "__main__":
     check_gravity()
     check_pressure_trajectory(smooth=False)
     check_pressure_trajectory(smooth=True)
+    check_pressure_trajectory(smooth=True, local=True)
     check_leaf()
     check_leaf_pressure()
     check_two_rate()

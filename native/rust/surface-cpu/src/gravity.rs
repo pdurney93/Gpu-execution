@@ -17,7 +17,7 @@ pub struct Gravity {
     pub(crate) links: Vec<[f64; 2]>,
     pub(crate) delta: Vec<f64>,
     pub(crate) velocity: Vec<[f64; 2]>,
-    band: Band,
+    pub(crate) band: Band,
     packed: bool,
 }
 
@@ -67,7 +67,7 @@ impl Gravity {
             links: vec![[0.; 2]; n],
             delta: vec![0.; n],
             velocity: vec![[0.; 2]; if linearize { n } else { 0 }],
-            band: Band::new(g, local),
+            band: Band::new(g, local, linearize),
             packed: false,
         }
     }
@@ -85,7 +85,8 @@ impl Gravity {
 
     pub fn bytes(&self) -> usize {
         self.system.bytes()
-            + self.delta.len() * 24 + self.velocity.len() * 16
+            + self.delta.len() * 24
+            + self.velocity.len() * 16
             + self.sites.capacity() * std::mem::size_of::<usize>()
             + self.band.bytes()
     }
@@ -305,7 +306,7 @@ impl Gravity {
                     let speed = if self.velocity.is_empty() {
                         mid[donor].mid[i]
                     } else {
-                        self.velocity[donor][i-1]
+                        self.velocity[donor][i - 1]
                     };
                     flux[i] = water * (speed + side * mid[donor].slopes[axis][i + 1]);
                 }
