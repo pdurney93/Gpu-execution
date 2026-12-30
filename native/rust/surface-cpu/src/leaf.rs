@@ -3,6 +3,7 @@
 //! face values are computed once, then gathered in signed incidence order.
 //! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 mod cycle;
+mod gauges;
 mod math;
 mod policy;
 mod projection;
@@ -425,6 +426,7 @@ fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p:
 
 struct Engine {
     mesh: Mesh,
+    saved: gauges::Backup,
     state: Vec<State>,
     active: Active,
     base: Vec<Base>,
@@ -448,6 +450,7 @@ impl Engine {
         let m = mesh.edges.len();
         Self {
             mesh,
+            saved: gauges::Backup::default(),
             pressure: None,
             two: None,
             schedules: Vec::new(),
@@ -473,6 +476,7 @@ impl Engine {
         sparse: bool,
         one: bool,
         fixed: bool,
+        append: bool,
     ) -> Result<Vec<f64>> {
         if duration <= 0. || !duration.is_finite() || limit == 0 {
             return Err("invalid local interval".into());
@@ -485,12 +489,16 @@ impl Engine {
             if sparse {
                 return Err("sparse requires single-rate explicit hydraulics".into());
             }
-            sub.steps = 0;
+            if !append {
+                sub.steps = 0;
+                sub.rejected = 0;
+            }
             sub.suggestion = mesh.maximum;
-            sub.rejected = 0;
         }
         if let Some(p) = &mut self.pressure {
-            p.stats = projection::Statistics::default();
+            if !append {
+                p.stats = projection::Statistics::default();
+            }
             if sparse {
                 return Err("sparse requires explicit local hydraulics".into());
             }
@@ -515,7 +523,9 @@ impl Engine {
         let mut repack = true;
         let mut review = 0;
         let rain_all = automatic && mesh.sites.iter().all(raining);
-        self.volume.fill(0.);
+        if !append {
+            self.volume.fill(0.);
+        }
         if one {
             self.exchange.fill([0.; 4]);
         }

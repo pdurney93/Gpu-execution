@@ -23,7 +23,8 @@ class LeafSurface(_Leaf):
         if isinstance(threads, bool) or not 1 <= self.threads <= 256:
             raise ValueError("Expected 1 to 256 threads")
         self._open([executable(), str(self.threads), "leaf"])
-        self._send(b"", payload)
+        flags = self._send(b"", payload)
+        self.settings = dict(leaf_gauges=b"leaf_gauges" in flags)
 
     def _details(self, reply):
         report = dict(backend="rust_cpu", threads=self.threads)

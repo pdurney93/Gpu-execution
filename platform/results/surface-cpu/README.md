@@ -127,3 +127,17 @@ predictor with its AVX2 limiter. Maximum differences were zero for all
 eight output fields. The same runner streamed 15.63, 30.58 and 32.66
 GB/s with one, two and four threads. This indicates little additional
 streaming capacity from SMT. It does not directly measure solver traffic.
+
+[Memory layout](layout.json) compares the complete loops on EPYC 9V45.
+Separating the diagonal and right hand side reduced the 524,288-cell
+PCG time from 269 to 166 ms and the full run from 691 to 574 ms.
+Preparation grew by 5 ms. This preserved exact agreement with the old
+PCG result and one thread. On this runner PCG beat Chebyshev at the
+largest size, while Chebyshev won on both smaller cases.
+
+On the refined grid a 24-byte signed incidence now holds the span and
+orientation. The 304,552-cell series took 8.79 s with automatic
+switching, 14.34 s subcycled and 28.27 s explicit, compared with
+9.18, 15.14 and 30.87 s before. All three reproduced their own water
+fields, totals, face volumes and work counts exactly. The automatic
+crest still incurred 266 rejected inner trials for 281 accepted substeps.

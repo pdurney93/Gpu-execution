@@ -23,6 +23,8 @@ pub(crate) struct Block {
     cells: usize,
     faces: usize,
     invalid: bool,
+    limited: bool,
+    scale: bool,
 }
 
 type Kernel<C, T> = fn(&C, usize, &mut [T], &mut Block);
@@ -67,6 +69,7 @@ pub struct Metrics {
     pub faces: u64,
     pub lists: f64,
     pub compact: u64,
+    pub unit_donor_cells: u64,
     pub dense: u64,
     pub phases: [f64; 5],
 }
@@ -371,6 +374,24 @@ impl Engine {
             parallel,
             budget,
         );
+        // Skip four donor lookups and twelve multiplications only if
+        // the entire strip and all possible donors have factor one.
+        // The budget pass always runs, including for replay and gauges.
+        let stride = grid.stride / BLOCK;
+        for k in 0..blocks.len() {
+            if !blocks[k].run {
+                continue;
+            }
+            let scale = blocks[k].limited
+                || (k > 0 && blocks[k - 1].limited)
+                || (k + 1 < blocks.len() && blocks[k + 1].limited)
+                || (k >= stride && blocks[k - stride].limited)
+                || (k + stride < blocks.len() && blocks[k + stride].limited);
+            blocks[k].scale = scale;
+            if !scale {
+                self.metrics.unit_donor_cells += blocks[k].cells as u64;
+            }
+        }
         self.metrics.phases[3] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
         let update = Update {
@@ -608,8 +629,9 @@ fn budget(
     &(g, first, faces, t): &(&Grid, &[First], &[[Face; 2]], Trial),
     start: usize,
     out: &mut [f64],
-    _: &mut Block,
+    block: &mut Block,
 ) {
+    block.limited = false;
     for (j, factor) in out.iter_mut().enumerate() {
         let k = start + j;
         *factor = 1.;
@@ -622,6 +644,7 @@ fn budget(
         let y = faces[k + g.stride][1].flux[0].max(0.) - faces[k][1].flux[0].min(0.);
         let loss = t.dt * (x / dx + y / dy);
         if loss >= h {
+            block.limited = true;
             *factor = (1. - 2e-15) * h / loss;
         }
     }
@@ -639,8 +662,11 @@ struct Update<'a> {
 
 impl Update<'_> {
     #[inline]
-    fn limited(&self, k: usize, axis: usize) -> Q {
+    fn limited<const SCALE: bool>(&self, k: usize, axis: usize) -> Q {
         let q = self.faces[k][axis].flux;
+        if !SCALE {
+            return q;
+        }
         let scale = self.donor[if q[0] > 0. {
             k - self.grid.width(axis)
         } else {
@@ -651,14 +677,15 @@ impl Update<'_> {
 }
 
 fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
-    if b.interior {
-        correct::<true>(ctx, start, out, b);
-    } else {
-        correct::<false>(ctx, start, out, b);
+    match (b.interior, b.scale) {
+        (true, false) => correct::<true, false>(ctx, start, out, b),
+        (false, false) => correct::<false, false>(ctx, start, out, b),
+        (true, true) => correct::<true, true>(ctx, start, out, b),
+        (false, true) => correct::<false, true>(ctx, start, out, b),
     }
 }
 
-fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
+fn correct<const INTERIOR: bool, const SCALE: bool>(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
     let g = ctx.grid;
     let t = ctx.trial;
     b.pending_wet = false;
@@ -670,14 +697,14 @@ fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], 
         let mut q = ctx.first[k].q;
         for axis in 0..2 {
             let d = g.width(axis);
-            let mut lo = ctx.limited(k, axis);
+            let mut lo = ctx.limited::<SCALE>(k, axis);
             w.flux[axis] = lo[0];
             let span = t.dt * geom.size[1 - axis];
             w.volume[axis] += span * lo[0];
             if !INTERIOR && !geom.live {
                 continue;
             }
-            let mut hi = ctx.limited(k + d, axis);
+            let mut hi = ctx.limited::<SCALE>(k + d, axis);
             if !INTERIOR && !g.geo[k - d].live {
                 w.incoming += span * lo[0].max(0.);
                 w.outgoing -= span * lo[0].min(0.);

@@ -4,7 +4,7 @@
 use super::*;
 use cycle::Cycle;
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub struct Statistics {
     pub solves: usize,
     pub iterations: usize,

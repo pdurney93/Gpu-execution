@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Lincoln-Environmental/floodwarp
-          ref: 08f01d1527bb45fecc8c180bb651ca7ebfe8874b
+          ref: 64a1ef1b16f920a365fd134da64fa840d75170ce
           path: peer
           persist-credentials: false
       - name: Compare native Warp with the resident CPU release
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]')
         with:
-          ref: 3c41a3cd29901022d685c6328acbe0c6d6f3f0c3
+          ref: 5aecf735c629da3f5b8001a86612d3ea7a05d679
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
@@ -163,6 +163,17 @@ jobs:
           python-version: "3.14"
       - run: rustc -Vv
       - run: python -m pip install .
+      - name: Check the wheel matches the single native architecture
+        if: runner.os == 'macOS'
+        run: |
+          python -I - <<'PYTHON'
+          import importlib.metadata
+          import platform
+          dist = importlib.metadata.distribution("gpu-execution-warp")
+          wheel = dist.read_text("WHEEL")
+          print(wheel)
+          assert "Tag: py3-none-macosx_14_0_" + platform.machine() in wheel
+          PYTHON
       - run: cargo test --release --locked --manifest-path native/rust/surface-cpu/Cargo.toml
       - name: Check the installed CPU-only package outside the source tree
         shell: bash

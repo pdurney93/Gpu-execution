@@ -121,3 +121,12 @@ To measure logical streaming throughput independently of hydraulics, run
 reads two 128 MiB planes and writes a third. This is a reference for
 large sequential transfers. It does not count physical memory traffic
 from the hydraulic solver.
+
+## Local observations
+
+The signed graph exposes `advance_gauges` through the common leaf API.
+Depth, hu, hv and accumulated source or boundary volumes use cell indices.
+Signed face volumes use oriented face indices and accumulate across
+the observation windows in one request. A single saved state and volume
+array are reused for transaction rollback. The maximum step count covers
+the whole request, including earlier successful windows.

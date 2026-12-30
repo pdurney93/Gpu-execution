@@ -36,6 +36,15 @@ class Wheel(bdist_wheel):
             self.root_is_pure = False
 
     def get_tag(self):
+        if self.native == "cpu" and sys.platform == "darwin":
+            # A universal Python can launch Cargo, but Cargo produces one
+            # executable for its host by default. Advertise only that slice.
+            from platform import mac_ver, machine
+            target = os.getenv("MACOSX_DEPLOYMENT_TARGET") or mac_ver()[0]
+            major, minor, *_ = (target + ".0").split(".")
+            if int(major) >= 11:
+                minor = "0"
+            return "py3", "none", f"macosx_{major}_{minor}_{machine()}"
         if self.native in ("direct", "cpu"):
             return "py3", "none", super().get_tag()[2]
         if self.native:

@@ -284,13 +284,14 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
         }
         Some("schedules") => Ok(encode(engine.schedules.as_flattened())),
         Some("volume") => Ok(encode(&engine.volume)),
+        Some("gauges") => gauges::request(engine, r, words),
         Some("advance") => {
             let duration = arg(&mut words)?;
             let limit = arg(&mut words)?;
             let sparse = arg::<usize>(&mut words)? != 0;
             let one = arg::<usize>(&mut words)? != 0;
             let fixed = arg::<usize>(&mut words)? != 0;
-            let mut fields = engine.run(duration, limit, sparse, one, fixed)?;
+            let mut fields = engine.run(duration, limit, sparse, one, fixed, false)?;
             fields.reserve(7 * engine.state.len());
             for s in &engine.state {
                 fields.extend_from_slice(&s.q);
@@ -312,7 +313,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
         Ok(e) => e,
         Err(msg) => return reply(output, Err(msg)),
     };
-    reply(output, Ok(vec![]))?;
+    reply(output, Ok(b"leaf_gauges".to_vec()))?;
     let mut line = String::new();
     loop {
         line.clear();
@@ -320,7 +321,10 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
             return Ok(());
         }
         let result = request(&mut engine, input, &line);
-        let failed = result.is_err();
+        let failed = match &result {
+            Ok(_) => false,
+            Err(msg) => !msg.starts_with(gauges::ROLLBACK),
+        };
         reply(output, result)?;
         // A short control/restart frame or failed interval invalidates this
         // worker. FloodWarp keeps the complete pre-interval host state.

@@ -78,6 +78,15 @@ class CpuTests(unittest.TestCase):
             np.testing.assert_allclose(fields, [[.006, 0., 0., .01, .004, 0., 0.]], atol=1.e-15)
             np.testing.assert_array_equal(plan.face_volumes(), 0.)
 
+            gauges = [("rain", [0]), ("depth", [0, 0]), ("volume", [1])]
+            with self.assertRaisesRegex(RuntimeError, "local observation rolled back"):
+                plan.advance_gauges([.25, .25], gauges, 1, sparse=True)
+            report, fields, _ = plan.advance_gauges([.25, .25], gauges, 2, sparse=True)
+            np.testing.assert_array_equal(report["window_steps"], [1, 1])
+            np.testing.assert_allclose(report["gauges"], [[.0125, .0075, .0075, 0.],
+                                                           [.015, .009, .009, 0.]], atol=1.e-15)
+            np.testing.assert_allclose(fields, [[.009, 0., 0., .015, .006, 0., 0.]], atol=1.e-15)
+
     def test_restart_replay_and_parallel(self):
         options = storm()
         with CpuSurface(**options, threads=1, execution_mode="dense") as plan:
