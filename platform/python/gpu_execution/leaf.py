@@ -103,6 +103,7 @@ class _Leaf(_Worker):
             raise ValueError("Bind local hydraulic state and forcing first")
         if not np.isfinite(duration) or duration <= 0 or not 1 <= operator.index(limit) < 2**53:
             raise ValueError("Invalid local interval")
+        self._check_support(sparse)
         auto = self.auto_switch and not one
         mode = 2 if auto else int(bool(sparse))
         command = (f"advance {float(duration)!r} {int(limit)} {mode} "
@@ -122,6 +123,7 @@ class _Leaf(_Worker):
 
     def advance_gauges(self, durations, gauges, limit, *, sparse):
         """Sample signed-grid fields at successive common times in one transaction."""
+        self._check_support(sparse)
         if not self.settings.get("leaf_gauges"):
             raise RuntimeError("Update GPU Execution for signed-grid gauge histories")
         if not self.has_state or not self.has_controls:
@@ -362,6 +364,7 @@ class LeafSurface(_Leaf):
 
     supports_local_actions = True
     supports_pressure_actions = True
+    supports_sparse_pressure = True
     supports_subcycles = True
     supports_face_prediction = True
     supports_measured_switching = True
@@ -444,6 +447,10 @@ class LeafSurface(_Leaf):
             self._send(b"measure-methods\n", ())
         if predictor == "face":
             self._send(b"predict-substeps\n", ())
+
+    def _check_support(self, sparse):
+        if sparse and self.pressure and not self.settings.get("leaf_sparse_pressure"):
+            raise RuntimeError("Update the direct Vulkan worker for compact single-rate pressure")
 
     def _pressure_stats(self, result, counters):
         result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,

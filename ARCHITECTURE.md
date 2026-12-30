@@ -581,3 +581,16 @@ the native workers share pure scheduling code. The direct workflow
 builds the two finite-volume feature configurations and the direct
 wheel from the exported tree. The portable wheel still embeds only
 the five compiler and runtime crates.
+
+### Compact signed pressure
+
+With fixed single-rate gravity, `sparse=True` on the public local solver
+uses the same device lists and escape test as explicit FV2. Immutable
+pressure rows keep their own dispatch sizes. The list rebuild clears
+obsolete fluxes and pressure weights outside the active region. Both
+traces must be wet for projection. An excluded dry cell can therefore
+receive water only across a face checked by the ordinary escape guard.
+Continuation blocks retain the original list, coefficients and trial
+while PCG finishes. They do not rebuild lists or commit provisional flux.
+The dense hydraulic dispatch remains available when the two-ring footprint
+covers half the grid. See [matched windows](platform/results/surface-gtx1050/leaf-compact-pressure.json).

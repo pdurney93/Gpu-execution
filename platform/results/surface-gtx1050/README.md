@@ -592,3 +592,26 @@ Both replies give exactly the same physical Manning pullback. Median bulk
 download took 1.24 versus 6.30 ms. Median public reverse time was 82.87
 versus 115.25 ms. Five alternating calls with varying clocks establish
 the transfer reduction more precisely than the runtime effect.
+
+### Compact single-rate pressure on refined leaves
+
+[Matched hydraulic windows](leaf-compact-pressure.json) with one-level
+diagonal PCG on the 304,552-leaf river. All public times in ms include
+the requested advance and synchronisation. Native calls also pay for
+restoring 17.05 MB of host state after warmup and reading back the result.
+CUDA holds its state on the device. Separate native loop times exclude
+these costs. All three use the original FV2 equations and FP64 controls.
+
+| Window | Accepted / native retries | PCG iterations | Vulkan loop dense / compact | Vulkan public dense / compact | Warp CUDA public | Rust four threads public dense / compact |
+|---|---:|---:|---:|---:|---:|---:|
+| Channel 5 s | 3 / 1 | 39 | 27.3 / 13.9 | 76.1 / 59.3 | 52.9 | 208 / 98 |
+| Crest 2 s | 6 / 5 | 27 | 221.6 / 189.4 | 286.4 / 250.1 | 219.4 | 719 / 708 |
+| Recession 2 s | 4 / 2 | 31 | 95.7 / 99.5 | 142.6 / 168.5 | 136.1 | 418 / 488 |
+
+Channel work fell from 1,218,208 to 56,720 cell visits on Vulkan.
+At crest and recession both schedules processed identical numbers
+of cells. Clock variation and host contention limit interpretation
+of small time differences. Prefer compact execution on narrow channels
+and dense on widespread water. Maximum absolute difference against
+CUDA across depth and both momenta was 3.11e-15. Water residuals stayed
+below 2.8e-9 m³. Maximum pressure residual ratio was 0.977.

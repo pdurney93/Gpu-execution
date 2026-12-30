@@ -39,14 +39,6 @@ class LeafSurface(_Leaf):
         if self.pressure and sparse and not self._sparse_pressure:
             raise RuntimeError("Update the Rust CPU worker for sparse single-rate pressure")
 
-    def advance(self, duration, limit, *, sparse, one=False, fixed=False):
-        self._check_support(sparse)
-        return super().advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
-
-    def advance_gauges(self, durations, gauges, limit, *, sparse):
-        self._check_support(sparse)
-        return super().advance_gauges(durations, gauges, limit, sparse=sparse)
-
     def record_observations(self, durations, groups, *, limit=1000000):
         """Record a fixed single-rate method and its accepted pressure statistics."""
         if self.pressure and not self._pressure_actions:

@@ -496,7 +496,15 @@ void main() {
         s[10]=double(LINKS);
     }
 #elif defined(LF_BEGIN)
-    if(s[6]!=0.0LF){if(id==0){s[9]=0.0LF;s[10]=1.0LF;}return;}
+    if(s[6]!=0.0LF) {
+        if(id==0) {
+            s[9]=0.0LF;s[10]=1.0LF;
+            // A pressure continuation reuses the pending trial's list,
+            // predictor, face weights and indirect correction dispatch.
+            if(p.option!=0) {dispatchSize(12,0);dispatchSize(16,0);}
+        }
+        return;
+    }
     double cap=min(d[4],bound(LIMITS,int(s[11])));
     if(lane==0) {
         s[10]=0.0LF;
@@ -547,9 +555,13 @@ void main() {
     int a=indices[LEFT+id],b=indices[RIGHT+id];
     if(included(a) || included(b))
         d[EDGES+int(atomicAdd(control[2],1u))]=double(id);
-    else for(int j=0;j<5;j++) d[FACES+j*M+id]=0.0LF;
+    else {
+        for(int j=0;j<5;j++) d[FACES+j*M+id]=0.0LF;
+        // Omitted edges cannot carry pressure across an old wet region.
+        if(ROWS>0 && PRESSURE_FACE(id)>=0) d[WEIGHT(0)+PRESSURE_FACE(id)]=0.0LF;
+    }
 #elif defined(LF_QUEUE)
-    if(id!=0) return;
+    if(id!=0 || s[6]!=0.0LF) return;
     s[33]=FOOTPRINT*2u<uint(p.n)?1.0LF:0.0LF;
     if(d[10]!=0.0LF && s[38]==0.0LF && FOOTPRINT>uint(p.n)/8u && s[7]==0.0LF){
         s[34]=s[3];s[9]=0.0LF;

@@ -80,7 +80,11 @@ unsafe fn record(
         cmd.launch("lf_predict", p, p[0]);
         cmd.launch("lf_face", p, p[1]);
         cmd.launch("lf_decide", p, 256);
-        projection.record(&mut cmd, p);
+        // Pressure has its own packed row/edge graph and dispatch slots.
+        // A compact hydraulic list does not change its topology.
+        let mut system = p;
+        system[31] = 0;
+        projection.record(&mut cmd, system);
         cmd.launch("lf_donor", p, p[0]);
         cmd.launch("lf_accept", p, p[1]);
         cmd.launch("lf_update", p, p[0]);
@@ -278,12 +282,15 @@ impl Leaf {
                 if projected { 4 } else { 16 },
                 &projection,
             )?];
-            sparse[4] = 0;
-            let explicit = Projection::default();
-            if !projected {
-                single.push(record(&engine, sparse, 1, &explicit)?);
+            if fast.is_empty() && p[27] == 0 {
+                single.push(record(&engine, sparse, 1, &projection)?);
             }
-            batch.push(record(&engine, sparse, 16, &explicit)?);
+            let mut compact = sparse;
+            compact[4] = 0;
+            batch.push(record(&engine, compact, 16, &Projection::default())?);
+            if projected && fast.is_empty() && p[27] == 0 {
+                batch.push(record(&engine, sparse, 4, &projection)?);
+            }
             let choose = if projected {
                 let mut cmd = engine.record()?;
                 cmd.launch("lf_auto_clear", p, 256);
@@ -481,8 +488,8 @@ impl Leaf {
         if auto && !self.projected {
             return Err("automatic execution requires a pressure graph".into());
         }
-        if sparse && (self.projected || self.cycle.is_some()) {
-            return Err("compact mode requires explicit steps".into());
+        if sparse && (auto || self.cycle.is_some()) {
+            return Err("compact mode requires fixed single-rate steps".into());
         }
         if !self.state
             || !self.controls
@@ -712,6 +719,8 @@ impl Leaf {
                     self.cycle.as_ref().unwrap()
                 } else if one || limit == 1 {
                     &self.single[mode]
+                } else if mode == 1 && self.projected {
+                    &self.batch[2]
                 } else {
                     &self.batch[mode]
                 };
