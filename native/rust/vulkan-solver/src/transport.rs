@@ -221,6 +221,7 @@ impl Transport {
                 ids,
                 faces,
                 linear,
+                None,
             )?;
             engine.write_fields(0, data)?;
             engine

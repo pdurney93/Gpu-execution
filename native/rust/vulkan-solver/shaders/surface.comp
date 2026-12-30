@@ -1,19 +1,27 @@
 #version 450
-// SPDX-License-Identifier: AGPL-3.0-only
+// SPxSize(k)-License-Identifier: AGPL-3.0-only
 // Adapted from FloodWarp fv1_plus_kernels.py and fv2_kernels.py.
 // Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
 layout(local_size_x=256) in;
 
-// Uniform rectangular finite volumes. Positive x and y point toward
+// Rectangular finite volumes. Positive x and y point toward
 // increasing column and row respectively. All scalar fields are SoA.
 #define NX p.red
 #define NY p.adj
 #define FX p.weight
 #define NF p.diag
-#define DX d[0]
-#define DY d[1]
+// Optional widths in column then row order. The uniform pipeline uses
+// specialization default zero and retains the two scalar widths.
+layout(constant_id=0) const int GRADED=0;
+double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
+double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
+double sizeAlong(int k,int axis) {return axis==0?xSize(k):ySize(k);}
+double incrementScale(int k,int a,int b,int axis) {
+    if(GRADED==0) return 1.0LF;
+    return 2.0LF*sizeAlong(k,axis)/(sizeAlong(a,axis)+sizeAlong(b,axis));
+}
 #define G d[2]
 #define DRY d[3]
 #define CFL d[4]
@@ -194,14 +202,14 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
         int side=a>=0?1:-1;
         double dz=double(side)*(d[BED+k]-d[BED+nearCell]);
         double dh=double(side)*(q.x-d[FIRST+nearCell]);
-        dl=dvec4(dh+dz,dz,0.0LF,0.0LF);
+        dl=dvec4(dh+dz,dz,0.0LF,0.0LF)*incrementScale(k,k,nearCell,axis);
         dr=dl;
         compressed=false;
         int farCell=neighbor(nearCell,axis,-side);
         if(farCell>=0 && d[FIRST+farCell]>DRY) {
             dz=double(side)*(d[BED+nearCell]-d[BED+farCell]);
             dh=double(side)*(d[FIRST+nearCell]-d[FIRST+farCell]);
-            dr=dvec4(dh+dz,dz,0.0LF,0.0LF);
+            dr=dvec4(dh+dz,dz,0.0LF,0.0LF)*incrementScale(k,nearCell,farCell,axis);
             compressed=side>0?shock(farCell,k,axis):shock(k,farCell,axis);
         }
     } else {
@@ -210,6 +218,8 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
         double back=d[BED+k]-d[BED+a],front=d[BED+b]-d[BED+k];
         dl=dvec4((q.x-l.x)+back,back,u-velocity(l,a));
         dr=dvec4((r.x-q.x)+front,front,velocity(r,b)-u);
+        dl*=incrementScale(k,k,a,axis);
+        dr*=incrementScale(k,k,b,axis);
         compressed=shock(a,b,axis) || shock(neighbor(a,axis,-1),k,axis)
                     || shock(k,neighbor(b,axis,1),axis);
     }
@@ -246,8 +256,8 @@ double predict(int k) {
         yg=slope(k,1,q,u);
         dvec2 jump=dvec2(xg.x-xg.y,yg.x-yg.y);
         double halfDt=0.5LF*DT;
-        double dh=-halfDt*(dot(u,jump/dvec2(DX,DY))+q.x*(xg.z/DX+yg.w/DY));
-        dvec2 du=-halfDt*(u.x*xg.zw/DX+u.y*yg.zw/DY+G*dvec2(xg.x/DX,yg.x/DY));
+        double dh=-halfDt*(dot(u,jump/dvec2(xSize(k),ySize(k)))+q.x*(xg.z/xSize(k)+yg.w/ySize(k)));
+        dvec2 du=-halfDt*(u.x*xg.zw/xSize(k)+u.y*yg.zw/ySize(k)+G*dvec2(xg.x/xSize(k),yg.x/ySize(k)));
         mid+=dvec3(dh,u*dh+q.x*du);
         if(!finite64(mid.x+mid.y+mid.z)) atomicOr(control[0],1u);
         if(mid.x<=DRY+0.5LF*max(abs(jump.x),abs(jump.y))) {
@@ -257,7 +267,7 @@ double predict(int k) {
     d[MID_RECIP+k]=mid.x>DRY?1.0LF/mid.x:0.0LF;
     putState(MID,k,mid);putSlopes(SX,k,xg);putSlopes(SY,k,yg);
     double c=sqrt(G*q.x);
-    return q.x>DRY?max((abs(u.x)+c)/DX,(abs(u.y)+c)/DY):0.0LF;
+    return q.x>DRY?max((abs(u.x)+c)/xSize(k),(abs(u.y)+c)/ySize(k)):0.0LF;
 }
 
 dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
@@ -347,13 +357,18 @@ double face(int f) {
     d[FACES+NF+f]=alongY?flux.z:flux.y;
     d[FACES+2*NF+f]=alongY?flux.y:flux.z;
     d[FACES+3*NF+f]=pressure.x;d[FACES+4*NF+f]=pressure.y;
-    return speed/(alongY?DY:DX);
+    // Both geometric neighbours limit the face wave, including a masked
+    // cell on an interior wall. At the outer edge there is only one width.
+    int axis=int(alongY);
+    double distance=sizeAlong(a<0?b:a,axis);
+    if(GRADED!=0 && b>=0 && b<p.n) distance=min(distance,sizeAlong(b,axis));
+    return speed/distance;
 }
 void budget(int k) {
     if(d[FIRST+k]==0.0LF) {d[LIMITER+k]=1.0LF;return;}
     int w=k+k/NX,b=FX+k;
-    double drain=(max(0.0LF,d[FACES+w+1])-min(0.0LF,d[FACES+w]))/DX
-                +(max(0.0LF,d[FACES+b+NX])-min(0.0LF,d[FACES+b]))/DY;
+    double drain=(max(0.0LF,d[FACES+w+1])-min(0.0LF,d[FACES+w]))/xSize(k)
+                +(max(0.0LF,d[FACES+b+NX])-min(0.0LF,d[FACES+b]))/ySize(k);
     double loss=drain*DT,h=d[FIRST+k];
     d[LIMITER+k]=loss>0.0LF && loss>=h?(1.0LF-2e-15LF)*h/loss:1.0LF;
 }
@@ -389,7 +404,7 @@ void advanceCell(int k) {
     dvec3 fs=limitedFlux(b,south,k),fn=limitedFlux(b+NX,k,north);
     fw.y-=d[FACES+4*NF+w];fe.y-=d[FACES+3*NF+w+1];
     fs.z-=d[FACES+4*NF+b];fn.z-=d[FACES+3*NF+b+NX];
-    double x=DT/DX,yScale=DT/DY;
+    double x=DT/xSize(k),yScale=DT/ySize(k);
     dvec3 q=stateAt(FIRST,k)+x*(fw-fe)+yScale*(fs-fn);
     if(d[MID+k]>0.0LF) {
         q.y-=x*G*d[MID+k]*d[SX+k];
@@ -403,13 +418,13 @@ void advanceCell(int k) {
     d[PEAK+k]=max(d[PEAK+k],q.x);
     d[SOIL+k]+=d[TAKEN+k]+taken;
     d[ADDED+k]+=DT*rainAt(k,0.5LF*(s[11]+s[12]));
-    postFace(w,fw.x,DY);postFace(b,fs.x,DX);
-    if(east<0) postFace(w+1,fe.x,DY);
-    if(north<0) postFace(b+NX,fn.x,DX);
+    postFace(w,fw.x,ySize(k));postFace(b,fs.x,xSize(k));
+    if(east<0) postFace(w+1,fe.x,ySize(k));
+    if(north<0) postFace(b+NX,fn.x,xSize(k));
     if(west<0 || east<0 || south<0 || north<0) {
         dvec4 incoming=dvec4(west<0?fw.x:0.0LF,east<0?-fe.x:0.0LF,
                              south<0?fs.x:0.0LF,north<0?-fn.x:0.0LF);
-        dvec4 areaTime=DT*dvec4(DY,DY,DX,DX);
+        dvec4 areaTime=DT*dvec4(ySize(k),ySize(k),xSize(k),xSize(k));
         d[INLET+k]+=dot(max(incoming,0.0LF),areaTime);
         d[OUTLET+k]+=dot(max(-incoming,0.0LF),areaTime);
     }
@@ -530,7 +545,9 @@ void main() {
     double loss=0.0LF;
     for(int k=lane;k<p.n;k+=256) {
         if(liveCell(k)) {
-            sum+=dvec4(d[WATER+k],d[SOIL+k],d[ADDED+k],d[INLET+k]);
+            dvec3 depths=dvec3(d[WATER+k],d[SOIL+k],d[ADDED+k]);
+            if(GRADED!=0) depths*=xSize(k)*ySize(k);
+            sum+=dvec4(depths,d[INLET+k]);
             loss+=d[OUTLET+k];
         }
     }
@@ -540,7 +557,7 @@ void main() {
         barrier();
     }
     if(lane==0) {
-        dvec4 volume=dvec4(totals[0].xyz*(DX*DY),totals[0].w-losses[0]);
+        dvec4 volume=dvec4(totals[0].xyz*(GRADED==0?d[0]*d[1]:1.0LF),totals[0].w-losses[0]);
         for(int i=0;i<4;i++) s[11+i]=volume[i];
         s[15]=volume.x+volume.y-volume.z-volume.w-d[10];
         double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Direct FP64 adaptive MUSCL–Hancock shallow water on uniform rectangular cells."""
+"""Direct FP64 adaptive MUSCL–Hancock shallow water on rectangular cells."""
 
 import json
 import operator
@@ -63,7 +63,8 @@ def _flood_history(state, nx, ny):
 class Surface(_TransientWorker):
     """Resident shallow-water plan, with physical fields in SI units.
 
-    Arrays have shape (ny, nx). X and Y faces have one additional column
+    Supply dx as a scalar or one width per column and dy as a scalar or
+    one height per row. Fields have shape (ny, nx). X and Y faces add a column
     and row respectively. Codes 0 and 1 reflect, 2 permits outflow only,
     and 3 prescribes a stage with velocity extrapolation. They apply to
     exterior and mask edges only. Positive hu and hv follow increasing
@@ -117,6 +118,13 @@ class Surface(_TransientWorker):
         ny, nx = self.shape
         self.x_faces = (ny, nx + 1)
         self.y_faces = (ny + 1, nx)
+        widths = ()
+        if np.ndim(dx) or np.ndim(dy):
+            columns = _plane(dx, (nx,), "column widths")
+            rows = _plane(dy, (ny,), "row widths")
+            dx, dy = columns.min(), rows.min()
+            if columns.max() != dx or rows.max() != dy:
+                widths = (columns, rows)
         controls = np.array([dx, dy, gravity, dry_depth, cfl, maximum_dt, minimum_dt], dtype="<f8")
         if (
             controls.shape != (7,)
@@ -126,11 +134,11 @@ class Surface(_TransientWorker):
             or not 0 <= minimum_dt <= maximum_dt
         ):
             raise ValueError("invalid mesh or timestep controls")
-        self._area = float(dx) * float(dy)
+        self._area = rows[:, None] * columns if widths else float(dx) * float(dy)
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
         extra = []
-        if _history is not None or any(counts) or exponential_infiltration is not None:
+        if widths or _history is not None or any(counts) or exponential_infiltration is not None:
             extra.append(np.array([*counts, int(exponential_infiltration is not None)], dtype="<i4"))
             for pair in series:
                 extra.extend(pair)
@@ -147,6 +155,7 @@ class Surface(_TransientWorker):
         planes = (
             np.array([nx, ny, int(bool(fp32_power))], dtype="<i4"),
             *extra,
+            *widths,
             _plane(active_mask, self.shape, "mask", code=1),
             _plane(boundary_x, self.x_faces, "boundary_x", code=3),
             _plane(boundary_y, self.y_faces, "boundary_y", code=3),
@@ -163,6 +172,8 @@ class Surface(_TransientWorker):
         if _history is not None:
             command = "--surface-restart"
             planes += _history
+        if widths:
+            command = "--surface-grid-restart" if _history is not None else "--surface-grid"
         self._open([binary, command, "-"])
         try:
             self.settings = json.loads(self._write(planes))
@@ -206,8 +217,6 @@ class Surface(_TransientWorker):
         precision = config.get("manning_precision", "fp64")
         if precision not in ("fp64", "fp32_power"):
             raise ValueError("unsupported Manning precision")
-        if np.ndim(config["dx"]) or np.ndim(config["dy"]):
-            raise ValueError("uniform FloodWarp grid required")
         nx, ny = config["nx"], config["ny"]
         fields = state["arrays"]
         q = fields["q"].reshape(ny, nx, 3)

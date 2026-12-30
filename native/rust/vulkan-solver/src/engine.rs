@@ -114,8 +114,7 @@ unsafe fn make_pipeline(
     c: &mut Context,
     layout: vk::PipelineLayout,
     blob: &[u8],
-    project: bool,
-    block: u32,
+    constant: Option<u32>,
 ) -> Result<vk::Pipeline> {
     let d = &c.device;
     let code = ash::util::read_spv(&mut Cursor::new(blob))?;
@@ -125,7 +124,7 @@ unsafe fn make_pipeline(
         .constant_id(0)
         .offset(0)
         .size(4)];
-    let val = block.to_ne_bytes();
+    let val = constant.unwrap_or_default().to_ne_bytes();
     let spec = vk::SpecializationInfo::default()
         .map_entries(&entries)
         .data(&val);
@@ -133,7 +132,7 @@ unsafe fn make_pipeline(
         .stage(vk::ShaderStageFlags::COMPUTE)
         .module(module)
         .name(c"main");
-    if project {
+    if constant.is_some() {
         stage = stage.specialization_info(&spec);
     }
     let result = d.create_compute_pipelines(
@@ -159,6 +158,7 @@ impl Engine {
         indices: &[i32],
         threads: usize,
         linear: Option<(usize, usize)>,
+        specialization: Option<u32>,
     ) -> Result<Self> {
         let mut c = Context::open(pci)?;
         if !cfg!(target_endian = "little")
@@ -199,7 +199,7 @@ impl Engine {
                 && (name.starts_with("ht_")
                     || (name.starts_with("tvd_") && (reduction.is_empty() || reduction == mode)));
             if (prefix != "tvd_" && name.starts_with(prefix)) || limited || krylov {
-                pipelines.insert(name, make_pipeline(&mut c, layout, blob, false, 256)?);
+                pipelines.insert(name, make_pipeline(&mut c, layout, blob, specialization)?);
             }
         }
         if pipelines.is_empty() {
@@ -413,8 +413,7 @@ impl Engine {
                 &mut c,
                 layout,
                 blob,
-                name == "project" && mode == "lanes",
-                block,
+                (name == "project" && mode == "lanes").then_some(block),
             )?;
             pipelines.insert(name, pipeline);
         }

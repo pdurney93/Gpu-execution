@@ -48,10 +48,10 @@ process peak memory. The independent comparison was outside both timers.
 
 ## Scope
 
-Use uniform rectangular meshes, static masks and reflecting, free or
+Use uniform or graded rectangular meshes, static masks and reflecting, free or
 velocity-extrapolated stage faces. Update prescribed stages, rain and
 finite-supply loss rates between calls. No automatic conversion of
-FloodWarp project files, graded grids, sparse tiles, structures
+FloodWarp project files, sparse tiles, structures
 or implicit gravity is implied by this result. Face volumes, last unit-width discharge and
 gross boundary exchanges are available from the accepted state.
 
@@ -197,3 +197,42 @@ outside the warm timer took 0.0108 and 0.1982 s. Same 42 steps and one
 rejection. Maximum integrated face volume difference stayed at 1.60e-7 m³.
 The channel result preceded the static rain bypass, which that case never
 activates. No memory or kernel compilation costs were remeasured.
+
+## Graded rectangular cells
+
+Pass one width per column and one height per row, or a scalar on either
+axis. The shader scales each slope by the cell width divided by the distance
+between centres. Both adjacent widths constrain the face CFL. Face volumes
+use the transverse span. Rain, soil and storage use each cell's area.
+The same shader supports scalar spacing without the width table. The
+specialization flag stays fixed across graded grid sizes and storm histories.
+
+Use the masked dam break above with the same 512 × 256 geometry and forcing.
+Column widths increase linearly from 1 to 3 m and row heights decrease
+from 2 to 1 m. Run each process separately with the locked release worker.
+
+```sh
+python platform/check_surface.py --graded cuda /tmp/graded-cuda.npz
+python platform/check_surface.py --graded vulkan /tmp/graded-vk.npz
+python platform/check_surface.py compare /tmp/graded-cuda.npz /tmp/graded-vk.npz
+(cd platform && FLOODWARP_CUDA_RESTART=1 python -m unittest test_surface)
+```
+
+GTX 1050 with FloodWarp 702f1b1e dense CUDA graphs and mixed Manning
+power on both paths. Setup includes the initial snapshot. The warm wall
+interval includes the loop and state output. Compilation, restore, the
+extra face ledger and independent comparison are outside that interval.
+
+| Implementation | Prep s | Setup s | Restore s | Warm solve s | State output s | Warm wall s | Ledger s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA | 0.0141 | 0.1364 | 0.0113 | 0.3910 | 0.0032 | 0.3958 | 0.0069 |
+| Direct Vulkan | 0.0154 | 0.1187 | 0.0009 | 0.3541 | 0.0073 | 0.3620 | 0.0089 |
+
+Vulkan setup includes 0.0268 s for cached pipelines and reports 58,271,072
+device bytes before checkpointing. The Vulkan volume gate took 0.00049 s
+within wall time and closed to 1.46e-10 m³. CUDA accounting closed to
+4.37e-11 m³. The independent check took 0.204 s. Both accepted 73 steps
+and rejected one trial. Maximum differences were 2.10e-8 m in depth,
+2.90e-8 m²/s in momentum and 2.67e-7 m³ in integrated face volumes.
+The tests check cellwise volume changes and a separate graded CUDA
+checkpoint continued on Vulkan.

@@ -12,6 +12,8 @@ pub struct SurfaceForcing {
     pub counts: [usize; 3],
     pub exponential: bool,
     pub data: Vec<f64>,
+    /// Optional graded mesh. Column widths followed by row heights.
+    pub widths: Vec<f64>,
 }
 
 impl SurfaceForcing {
@@ -135,6 +137,15 @@ impl Surface {
             return Err("invalid surface fields or controls".into());
         }
         forcing.validate(n)?;
+        let widths = &forcing.widths;
+        let graded = !widths.is_empty();
+        if graded
+            && (widths.len() != nx + ny
+                || widths.iter().any(nonfinite)
+                || widths.iter().any(nonpositive))
+        {
+            return Err("invalid surface cell widths".into());
+        }
         let mut data = vec![0.; 16 + 12 * n + 3 * f];
         data[..7].copy_from_slice(&values[..7]);
         data[13] = widespread_rain(&values[7 + 2 * n..7 + 3 * n]);
@@ -163,12 +174,21 @@ impl Surface {
                 data[16 + 6 * n + k] = 0.;
             }
             data[16 + 7 * n + k] = h;
-            let increment = h - error;
+            let volume = if graded {
+                h * (widths[k % nx] * widths[nx + k / nx])
+            } else {
+                h
+            };
+            let increment = volume - error;
             let next = depth + increment;
             error = (next - depth) - increment;
             depth = next;
         }
-        data[10] = depth * data[0] * data[1];
+        data[10] = if graded {
+            depth
+        } else {
+            depth * data[0] * data[1]
+        };
         if !data[10].is_finite() {
             return Err("invalid surface inventory".into());
         }
@@ -227,7 +247,22 @@ impl Surface {
             p[11] = p[11].max((row + 1).min(ny) as i32);
         }
         unsafe {
-            let engine = Engine::explicit(pci, "sw_", fields + forcing.data.len(), ids, f, None)?;
+            let offset = fields + forcing.data.len();
+            // Specialize only on whether the grid is graded. Keep the
+            // pipeline reusable across different shapes and storm series.
+            p[12] = i32::try_from(offset)?;
+            let engine = Engine::explicit(
+                pci,
+                "sw_",
+                offset + widths.len(),
+                ids,
+                f,
+                None,
+                graded.then_some(1),
+            )?;
+            if graded {
+                engine.write_fields(offset, widths)?;
+            }
             if !forcing.data.is_empty() {
                 engine.write_fields(fields, &forcing.data)?;
             }

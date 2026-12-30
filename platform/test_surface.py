@@ -25,6 +25,70 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_allclose(q[..., 1:], 0, atol=1e-12)
             self.assertAlmostEqual(status["water_m3"], h.sum() * 1.3 * 0.8)
 
+    def test_graded_cell_ledger(self):
+        ny, nx = 9, 23
+        dx = np.geomspace(0.8, 3.5, nx)
+        dy = np.geomspace(2.1, 0.6, ny)
+        y, x = np.indices((ny, nx))
+        mask = (x != 6) | (y > 5)
+        depth = np.where(mask & (x < 7), 0.15, 0.0)
+        area = dy[:, None] * dx
+        bx = np.zeros((ny, nx + 1))
+        bx[:, 0] = 3
+        with Surface(
+            dx=dx,
+            dy=dy,
+            bed_elevation=0.002 * (x + y),
+            active_mask=mask,
+            depth=depth,
+            rain=1e-4,
+            infiltration=4e-5,
+            boundary_x=bx,
+            stage_x=0.3,
+        ) as plan:
+            report = plan.run(1.2)
+            soil, rain, boundary = plan.get_cumulative_depths()
+            h = plan.get_conservative_state()[..., 0]
+            faces = plan.get_cumulative_face_volumes()
+            net = -np.diff(faces["qx"], axis=1) - np.diff(faces["qy"], axis=0)
+            np.testing.assert_allclose(((h - depth + soil - rain) * area)[mask], net[mask], atol=1.0e-12)
+            self.assertAlmostEqual((h * area).sum(), report["water_m3"])
+            self.assertAlmostEqual((boundary * area).sum(), report["boundary_net_m3"])
+        for invalid in ([1.0, 0.0], [-1.0, 2.0], [np.nan, 1.0], [1.0], [[1.0, 2.0]]):
+            with self.assertRaises(ValueError):
+                Surface(dx=invalid, dy=1.0, bed_elevation=[[0.0, 0.0]])
+
+    @unittest.skipUnless(os.environ.get("FLOODWARP_CUDA_RESTART") == "1", "requires FloodWarp CUDA")
+    def test_graded_floodwarp_restart(self):
+        import warp as wp
+        from floodwarp.solver_factory import create_overland_solver
+
+        wp.init()
+        nx, ny = 47, 17
+        y, x = np.indices((ny, nx))
+        solver = create_overland_solver(
+            nx=nx,
+            ny=ny,
+            device="cuda:0",
+            explicit_maximum_dt=0.25,
+            dx=np.linspace(0.7, 1.8, nx),
+            dy=1.5,
+            bed_elevation=0.002 * (x + y),
+            active_mask=np.ones_like(x, dtype=bool),
+            manning_n=np.full(x.shape, 0.035),
+        )
+        solver.set_water_depth(depth=np.where(x < 18, 0.5, 0.1))
+        solver.run_device_loop(duration=0.7, use_cuda_graph=True)
+        saved = solver.capture_state()
+        solver.run_device_loop(duration=0.5, use_cuda_graph=True)
+        end = solver.capture_state()
+        wp.synchronize_device("cuda:0")
+        with Surface.from_floodwarp(saved) as plan:
+            self._compare_snapshot(plan, saved, 0.0)
+            result = plan.run(0.5)
+            self.assertEqual(result["total_steps"], end["steps"])
+            self._compare_snapshot(plan, end, 1.0e-7)
+
     def test_sparse_rows_follow_sources_and_masked_stages(self):
         # An unused positive rain curve asks the worker to visit all rows.
         # The zero multiplier keeps the two physical models identical.

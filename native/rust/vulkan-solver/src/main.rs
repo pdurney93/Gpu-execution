@@ -21,9 +21,18 @@ fn main() -> Result<()> {
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
     if matches!(
         args[1].as_str(),
-        "--surface" | "--surface-forcing" | "--surface-restart"
+        "--surface"
+            | "--surface-forcing"
+            | "--surface-restart"
+            | "--surface-grid"
+            | "--surface-grid-restart"
     ) {
-        return session::surface(&pci, args[1] != "--surface", args[1] == "--surface-restart");
+        return session::surface(
+            &pci,
+            args[1] != "--surface",
+            args[1].ends_with("-restart"),
+            args[1].starts_with("--surface-grid"),
+        );
     }
     if matches!(
         args[1].as_str(),
