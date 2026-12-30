@@ -19,6 +19,7 @@ impl Model {
                     && a.network == b.network
                     && a.surface == b.surface
                     && a.wave == b.wave
+                    && a.sections == b.sections
                     && a.exchanges == b.exchanges
                     && a.shared_bytes == b.shared_bytes
             }

@@ -405,7 +405,12 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     routed = periods[0].get("channels") is not None
     wave = any(step.get("channel_storage") is not None for step in periods)
     allocations = any(step.get("allocations") is not None for step in periods)
-    surface = allocations or wave or any(step.get("channel_evaporation") is not None for step in periods)
+    capacity = 0
+    for step in periods:
+        sections = step.get("channel_sections")
+        if sections is not None:
+            capacity = max(capacity, sum(len(table) for table in sections))
+    surface = capacity or allocations or wave or any(step.get("channel_evaporation") is not None for step in periods)
     if surface and not routed:
         raise ValueError("Channel evaporation requires routed reaches")
     connections = periods[0].get("connections")
@@ -422,7 +427,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         kind = b"B" if mobility is not None else b"9"
     elif routed:
         kind = b"C" if connections is not None else b"7"
-        if allocations:
+        if capacity:
+            kind = b"I" if wave else b"H"
+        elif allocations:
             kind = b"G" if wave else b"F"
         elif surface:
             kind = b"E" if wave else b"D"
@@ -498,7 +505,11 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             write(struct.pack("<I", len(edges)))
             table = np.empty(len(edges), dtype=[("a", "<u4"), ("b", "<u4"), ("fraction", "<f8")])
             table["a"], table["b"], table["fraction"] = edges.T
+            if capacity and not allocations:
+                table["fraction"] = 0.
             write(memoryview(table).cast("B"))
+        if capacity:
+            write(struct.pack("<I", capacity))
     if mobility is not None:
         bottom, height = mobility
         plane(bottom, n + fixed)
@@ -554,5 +565,26 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 if step.get("allocations") is None:
                     raise ValueError("Missing channel allocation controls")
                 plane(step["allocations"], len(connections))
+            elif capacity and connections is not None:
+                plane(edges[:, 2], len(connections))
+            if capacity:
+                sections = step.get("channel_sections")
+                if sections is None:
+                    sections = [()] * reaches
+                if len(sections) != reaches:
+                    raise ValueError("Expected a cross section for every reach")
+                offsets = np.zeros(reaches+1)
+                points = np.zeros((capacity,3))
+                count = 0
+                for i, section in enumerate(sections):
+                    if len(section):
+                        values = np.asarray(section, dtype=float)
+                        if values.shape != (len(section),3):
+                            raise ValueError("Expected station, height and roughness multiplier")
+                        points[count:count+len(section)] = values
+                        count += len(section)
+                    offsets[i+1] = count
+                plane(offsets, reaches+1)
+                plane(points, 3*capacity)
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")

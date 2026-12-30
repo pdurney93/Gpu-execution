@@ -176,6 +176,43 @@ impl Grid<'_> {
         analysis: Analysis<'_>,
         previous: Option<&[f64]>,
     ) -> Result<Vec<u8>> {
+        self.encode_sections(periods, analysis, previous, &[])
+    }
+
+    /// Bind optional station, height and roughness triples per period
+    /// and ordered reach. Empty rows select the rectangular rating.
+    pub fn encode_sections(
+        &self,
+        periods: &[Period<'_>],
+        analysis: Analysis<'_>,
+        previous: Option<&[f64]>,
+        sections: &[&[&[[f64; 3]]]],
+    ) -> Result<Vec<u8>> {
+        #[cfg(not(feature = "hydrology"))]
+        if !sections.is_empty() {
+            return Err("channel sections require hydrology".into());
+        }
+        #[cfg(feature = "hydrology")]
+        let mut capacity = 0;
+        #[cfg(feature = "hydrology")]
+        if !sections.is_empty() {
+            let Analysis::Allocation { series, .. } = analysis else {
+                return Err("use Analysis::Allocation for channel sections".into());
+            };
+            if sections.len() != periods.len() || series.len() != sections.len() {
+                return Err("expected one section set per period".into());
+            }
+            for (tables, channels) in sections.iter().zip(series) {
+                if tables.len() != channels.len() {
+                    return Err("expected one section per reach".into());
+                }
+                let mut count = 0;
+                for table in *tables {
+                    count += table.len();
+                }
+                capacity = capacity.max(count);
+            }
+        }
         let [nx, ny, nz] = self.shape;
         let n = nx.saturating_mul(ny).saturating_mul(nz);
         if !(1..=16_000_000).contains(&n)
@@ -324,6 +361,10 @@ impl Grid<'_> {
                     bytes.extend(from.to_le_bytes());
                     bytes.extend(to.to_le_bytes());
                     bytes.extend(fraction.to_le_bytes());
+                }
+                if capacity > 0 {
+                    bytes[7] = if bytes[7] == b'G' { b'I' } else { b'H' };
+                    bytes.extend(u32::try_from(capacity)?.to_le_bytes());
                 }
             }
         }
@@ -509,6 +550,18 @@ impl Grid<'_> {
                         );
                     }
                     plane(&mut bytes, values[_step], connections.len())?;
+                    if capacity > 0 {
+                        let mut end = 0;
+                        bytes.extend(0f64.to_le_bytes());
+                        for section in sections[_step] {
+                            end += section.len();
+                            bytes.extend((end as f64).to_le_bytes());
+                        }
+                        for section in sections[_step] {
+                            plane(&mut bytes, section.as_flattened(), 3 * section.len())?;
+                        }
+                        plane(&mut bytes, &[], 3 * (capacity - end))?;
+                    }
                 }
             }
         }

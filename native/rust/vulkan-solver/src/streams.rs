@@ -118,6 +118,40 @@ pub fn network(
     Ok(start as i32)
 }
 
+/// Offsets count station triples within this step's bounded section plane.
+/// Empty slices use rectangular hydraulics. Unused capacity is padding.
+pub fn check_sections(reaches: usize, table: &[f64]) -> Result<()> {
+    let (offsets, entries) = table.split_at(reaches + 1);
+    let points = entries.as_chunks::<3>().0;
+    if offsets[0] != 0. {
+        return Err("invalid section origin".into());
+    }
+    let mut first = 0;
+    for &end in &offsets[1..] {
+        if end.fract() != 0. || end < first as f64 || end > points.len() as f64 {
+            return Err("invalid station offset".into());
+        }
+        let last = end as usize;
+        if last == first {
+            continue;
+        }
+        let mut bottom = false;
+        let mut previous = -1.;
+        for &[station, height, multiplier] in &points[first..last] {
+            if station < 0. || station < previous || height < 0. || multiplier <= 0. {
+                return Err("invalid channel station".into());
+            }
+            bottom |= height == 0.;
+            previous = station;
+        }
+        if !bottom || points[first][0] >= previous {
+            return Err("channel section needs a width and bed datum".into());
+        }
+        first = last;
+    }
+    Ok(())
+}
+
 pub fn check_allocations(
     indices: &[i32],
     network: usize,

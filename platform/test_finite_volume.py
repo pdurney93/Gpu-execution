@@ -274,6 +274,26 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bind channel"):
                 plan.solve_linearized(forcing)
 
+    def test_tabulated_section_rating_and_changing_geometry(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        # A three-unit flat bed between two vertical walls. At depth one
+        # the conveying slice has area three and wetted perimeter five.
+        flow = 3.*(3./5.)**(2./3.)
+        section = [(0., 2., 1.), (0., 0., 1.), (3., 0., 1.), (3., 2., 1.)]
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[],
+                    channels=[(0, 1, 7., 1., 0., 1., flow, 0., 1.e-10, 100)])
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]),
+                      periods=[dict(step, channel_sections=[section]), step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4) as plan:
+            plan.run()
+            self.assertAlmostEqual(plan.channel_state(0)[1], 1., places=9)
+            self.assertAlmostEqual(plan.channel_state(1)[1], flow**.6, places=9)
+            section[-1] = (1., 2., 1.)
+            with self.assertRaisesRegex(RuntimeError, "station"):
+                plan.rebind(fields)
+
     def test_kinematic_channel_transpose(self):
         import numpy as np
 

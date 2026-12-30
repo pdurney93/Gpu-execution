@@ -29,6 +29,7 @@ pub struct Schedule {
     pub directed: bool,
     pub reaches: usize,
     pub network: i32,
+    pub sections: i32,
     pub surface: bool,
     pub wave: bool,
     pub exchanges: usize,
@@ -215,8 +216,9 @@ impl Schedule {
     ) -> Result<Self> {
         let (p, indices) = grid;
         let directed = version == b'6';
-        let rules = matches!(version, b'F' | b'G');
-        let wave = matches!(version, b'E' | b'G');
+        let tabular = matches!(version, b'H' | b'I');
+        let rules = matches!(version, b'F' | b'G') || tabular;
+        let wave = matches!(version, b'E' | b'G' | b'I');
         let surface = rules || wave || version == b'D';
         let routed = surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
@@ -241,7 +243,7 @@ impl Schedule {
                 0
             })
             * reaches;
-        let network = if rules || links != 0 || version == b'C' {
+        let network = if (rules && !tabular) || links != 0 || version == b'C' {
             streams::network(
                 file,
                 links,
@@ -253,6 +255,12 @@ impl Schedule {
             0
         };
         let routing = routing + if rules { links } else { 0 };
+        let sections = if tabular { i32::try_from(routing)? } else { 0 };
+        let routing = if tabular {
+            routing + reaches + 1 + 3 * count(file)?
+        } else {
+            routing
+        };
         let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
@@ -417,7 +425,10 @@ impl Schedule {
                 {
                     return Err("invalid channel evaporation controls".into());
                 }
-                if rules {
+                if tabular {
+                    streams::check_sections(reaches, &step[len + sections as usize..])?;
+                }
+                if rules && links != 0 {
                     streams::check_allocations(indices, network as usize, reaches, &step[len..])?;
                 }
                 if wave
@@ -531,6 +542,7 @@ impl Schedule {
             directed,
             reaches,
             network,
+            sections,
             surface,
             wave,
             exchanges,

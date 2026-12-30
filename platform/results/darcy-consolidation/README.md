@@ -519,3 +519,37 @@ Neither reached an accepted physical solution. No matched speed ratio,
 final head comparison or warm timing follows from these attempts. Use
 a cooled device and check CUDA sparse recovery availability before a
 full regional comparison. Preserve the separate Vulkan receipts above.
+
+### Tabulated stream integration on GTX 1050
+
+DarcyWarp working_tests.npf_adjoint.run with streams, structures,
+tabular, storage and prepare_only enabled, dt=4, other fixture defaults.
+Use layout="auto" or "packed", device="vulkan:0" or "cuda:0" and pass
+the returned controls to model.solve. This 2 × 4 × 8 layered model has
+six reaches, a confluence, repeated cells, diversion requests, evaporation
+and a prescribed stage. The first channel has four station points and
+different roughness multipliers. Use FP64, relative target 1e-11 and
+independent acceptance. Solve is the iteration interval, including the
+physical convergence gates. The call includes setup and verification
+but excludes model preparation. Times in seconds, separate device runs
+with cached kernels. Each call uses a fresh model.
+
+| Method | Prep | Setup | Solve | Retrieval | Audit | Call | Newton / Krylov |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct Vulkan auto | .0018 | .0978 | .2839 | .0022 | .0292 | .4148 | 5 / 39 |
+| Warp CUDA packed | .0020 | 2.7323 | 11.0045 | .00009 | .0574 | 13.8035 | 5 / 39 |
+| Warp CUDA auto dense | .1640 | 2.8340 | 13.5093 | .00009 | .0697 | 16.4406 | 6 / 26 |
+
+The dense call was first in a fresh process. The packed and Vulkan
+trials shared a Python process. CUDA used graphs throughout. No sparse
+recoveries. Maximum absolute difference was 8.63e-13 or less over active
+heads, channel depth, outlet flow, exchange, release, evaporation and
+connection rates. Inactive-cell fill values differ. Vulkan reported
+8,454,736 device bytes. Device-wide peaks for the sequential Vulkan and
+packed trials combined and the separate dense trial were 569 and 579 MiB
+at 100 ms sampling. Cumulative Python peak RSS was 374, 459 and 493 MiB
+respectively. Input transfer is included in setup. Retrieval combines
+readback and unpacking. A cold Vulkan call including driver pipeline
+preparation dropped from 20.52 s with nested inversions to 6.22 s with
+the direct depth equation. This is a small hydraulic stress test.
+Do not extrapolate its ratio to regional groundwater flow.

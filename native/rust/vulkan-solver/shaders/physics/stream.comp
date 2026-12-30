@@ -6,6 +6,9 @@
 #include "common.glsl"
 layout(local_size_x=256) in;
 
+#if defined(SECTION_ROUTE) || defined(SECTION_SLOPE) || defined(SECTION_WAVE_ROUTE) || defined(SECTION_WAVE_SLOPE)
+#define SECTIONS
+#endif
 struct Reach {
     double top;
     double thickness;
@@ -13,6 +16,9 @@ struct Reach {
     double manning;
     double tol;
     int limit;
+#ifdef SECTIONS
+    int first,last;
+#endif
 };
 
 // GLSL has no FP64 pow. Factor out an exact power of two, then use
@@ -33,18 +39,36 @@ double rootOf(double a, int degree) {
     }
     return ldexp(x,q);
 }
-double depthAt(Reach r,double flow) {
-    if(flow<=0.0LF) return 0.0LF;
-    double x=rootOf(flow/r.manning,5);
-    return x*x*x;
-}
 double smoothBed(double depth) {
     if(depth<=0.0LF) return 0.0LF;
     if(depth>1.0e-5LF-1.0e-14LF) return 1.0LF;
     double x=depth/1.0e-5LF;
     return 2.0LF*x-x*x;
 }
+#ifdef SECTIONS
+#include "physics/section.glsl"
+#endif
+double depthAt(Reach r,double flow) {
+    if(flow<=0.0LF) return 0.0LF;
+#ifdef SECTIONS
+    if(r.last>r.first) {
+        r.bed=0.0LF;
+        return sectionRoot(r,0.0LF,flow,flow).x;
+    }
+#endif
+    double x=rootOf(flow/r.manning,5);
+    return x*x*x;
+}
+double storageArea(Reach r,double width,double depth) {
+#ifdef SECTIONS
+    if(r.last>r.first) return section(r,depth).x;
+#endif
+    return width*depth;
+}
 double exchange(Reach r,double h,double depth) {
+#ifdef SECTIONS
+    if(r.last>r.first) r.bed*=section(r,depth).y;
+#endif
     return smoothBed(depth)*r.bed*(max(h,r.top-r.thickness)-(r.top+depth));
 }
 double discharge(Reach r,double depth) {
@@ -97,6 +121,13 @@ dvec3 wet(Reach r,double h,double total,double mid) {
 // MF6 hybrid Newton/bisection safeguard for dry, smoothed, and
 // supply-limited reaches. The same limits apply to the shifted solve.
 dvec3 solveReach(Reach r,double h,double total,double mid) {
+#ifdef SECTIONS
+    if(r.last>r.first) {
+        if(h<=r.top && (mid<=0.0LF || total<1.e-30LF))
+            return dvec3(depthAt(r,mid),total,0.0LF);
+        return sectionRoot(r,h,total,mid);
+    }
+#endif
     dvec3 result=wet(r,h,total,mid);
     if(result.x>=0.0LF) return result;
     const double eps=1.0e-30LF;
@@ -170,7 +201,7 @@ double surfaceWetting(double depth) {
     return 1.0LF-distance*distance*(2.0LF-distance/interval)/interval;
 }
 
-#if defined(WAVE_SLOPE) || defined(WAVE_ROUTE)
+#if defined(WAVE_SLOPE) || defined(WAVE_ROUTE) || defined(SECTION_WAVE_ROUTE) || defined(SECTION_WAVE_SLOPE)
 #define WAVE
 #include "physics/wave.glsl"
 #endif
@@ -187,7 +218,17 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
 #endif
     int j=start+10*k;
     int cell=indices[int(d[j])];
-    Reach r=Reach(d[j+2],d[j+3],d[j+4],d[j+5],d[j+8],int(d[j+9]));
+    Reach r=Reach(d[j+2],d[j+3],d[j+4],d[j+5],d[j+8],int(d[j+9])
+#ifdef SECTIONS
+        ,0,0
+#endif
+    );
+#ifdef SECTIONS
+    int offsets=start+p.nc;
+    int points=offsets+p.pass+1;
+    r.first=points+3*int(d[offsets+k]);
+    r.last=points+3*int(d[offsets+k+1]);
+#endif
     double lateral=max(d[j+7],-upstream);
     double h=d[p.head+cell]+perturbation;
     double supply=upstream+lateral;
@@ -209,6 +250,9 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
         int limit=(potential==0.0LF || supply==0.0LF)?1:int(d[extra+1]);
         double loss=0.0LF, lower=0.0LF, upper=supply;
         a=dvec3(-1.0LF);
+#ifdef SECTIONS
+        double lastLoss=0.0LF,lastResidual=0.0LF;
+#endif
         for(int it=0;it<limit;it++) {
             dvec3 trial;
 #ifdef WAVE
@@ -218,11 +262,29 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
 #endif
             trial=solveReach(r,h,supply-loss,upstream+0.5LF*(lateral-loss));
             if(trial.x<0.0LF) break;
-            double demand=min(supply,potential*surfaceWetting(trial.x));
+            double rate=potential;
+#ifdef SECTIONS
+            if(r.last>r.first && rate>0.0LF) rate*=section(r,trial.x).z;
+#endif
+            double demand=min(supply,rate*surfaceWetting(trial.x));
             if(abs(demand-loss)<=1.e-12LF*max(1.0LF,supply)) {a=trial;break;}
             if(demand>loss) lower=loss;
             else upper=loss;
-            loss=it==0?demand:0.5LF*(lower+upper);
+            double nextLoss=it==0?demand:0.5LF*(lower+upper);
+#ifdef SECTIONS
+            // Only tabulated reaches have a varying exposed top width
+            // above the wetting interval. Keep a bisection safeguard.
+            if(r.first!=r.last) {
+                double residual=demand-loss;
+                if(it>0 && residual!=lastResidual) {
+                    double candidate=loss-residual*(loss-lastLoss)/(residual-lastResidual);
+                    if(candidate>lower && candidate<upper) nextLoss=candidate;
+                }
+                lastResidual=residual;
+                lastLoss=loss;
+            }
+#endif
+            loss=nextLoss;
         }
     }
     if(a.x<0.0LF || a.y<0.0LF || !finite64(a.x+a.y+a.z)) atomicOr(control[0],512u);
@@ -348,7 +410,7 @@ void main() {
 #endif
         if(p.parent!=0) d[j+5]=carry;
     }
-#elif defined(SLOPE) || defined(WAVE_SLOPE)
+#elif defined(SLOPE) || defined(WAVE_SLOPE) || defined(SECTION_SLOPE) || defined(SECTION_WAVE_SLOPE)
     // A reach's local perturbation holds upstream discharge fixed.
     // All shifted solves can therefore run concurrently after routing.
     int state=int(s[23])+5*id;

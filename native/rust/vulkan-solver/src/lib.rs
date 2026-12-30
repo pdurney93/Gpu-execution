@@ -346,7 +346,12 @@ impl Graph {
         let mut assembly = Vec::new();
         let reaches = m.schedule.as_ref().map_or(0, |s| s.reaches) as i32;
         let wave = m.schedule.as_ref().is_some_and(|s| s.wave);
-        let (route, slope) = if wave {
+        let tables = matches!(&m.schedule,Some(s) if s.sections!=0);
+        let (route, slope) = if tables && wave {
+            ("section_wave_route", "section_wave_slope")
+        } else if tables {
+            ("section_route", "section_slope")
+        } else if wave {
             ("wave_route", "wave_slope")
         } else {
             ("route", "slope")
@@ -359,6 +364,9 @@ impl Graph {
             physical_params[28] = reaches;
             let schedule = m.schedule.as_ref().unwrap();
             physical_params[9] = schedule.network;
+            if tables {
+                physical_params[11] = schedule.sections;
+            }
             if wave {
                 physical_params[13] = schedule.exchanges as i32;
             }

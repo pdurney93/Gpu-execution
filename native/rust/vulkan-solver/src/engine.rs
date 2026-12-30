@@ -344,6 +344,7 @@ impl Engine {
         let directed = model.directed();
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
+        let tables = matches!(&model.schedule,Some(s) if s.sections!=0);
         for &(name, reduction, width, variant, blob) in SHADERS {
             if name.starts_with("ht_")
                 || name.starts_with("tvd_")
@@ -367,8 +368,10 @@ impl Engine {
                     continue
                 }
                 "jacobian" | "verify" if streams && model.sensitivity.is_some() => 3,
-                "route" | "slope" if !streams || wave => continue,
-                "wave_route" | "wave_slope" if !wave => continue,
+                "route" | "slope" if !streams || wave || tables => continue,
+                "section_route" | "section_slope" if !tables || wave => continue,
+                "section_wave_route" | "section_wave_slope" if !tables || !wave => continue,
+                "wave_route" | "wave_slope" if !wave || tables => continue,
                 "physical" | "stage" | "metrics" if streams => 3,
                 "physical" | "trial" if head_pair => 4,
                 "roots" | "join" | "labels" | "grounded" | "local_plane" | "confirm_plane"

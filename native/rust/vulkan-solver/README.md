@@ -393,3 +393,24 @@ device pool used by transport plans. memory_bytes gives the payload
 size per slot. Use one resident schedule when the complete trajectory is
 available. An incompatible replacement plan must retain its old worker
 until the last reference is released. Session.retire handles that case.
+
+### Tabulated sections
+
+Grid::encode_sections accepts Analysis::Allocation with ordered station,
+height and roughness multiplier triples for each reach per step. In
+Python pass channel_sections in each period. Use an empty row for a
+rectangular channel. DWVK000H and DWVK000I carry a maximum point count
+after the topology and append reach offsets and padded station triples to
+each period, with I also carrying kinematic storage. For tabulated rows
+supply the bed coefficient, Manning factor and active evaporation per
+unit width. Fixed stages keep their integrated evaporation rate.
+
+The section pipelines use physics/section.glsl for wetted area,
+perimeter, exposed width and roughness-weighted conveyance. Vertical
+walls enter the adjacent slice. A bracketed inversion interpolates the
+last interval to preserve the wave speed probe. In wave.glsl the
+downstream depth directly determines outlet flow, storage and midpoint
+exchange on the selected Courant branch. Use the continuity bound and
+the depth tolerance together. Repeated inverse rating solves inside the
+old discharge loop took most of the transient runtime. Keep the ordinary
+rectangular specialization for models without tables.
