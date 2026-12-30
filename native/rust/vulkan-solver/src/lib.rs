@@ -803,7 +803,7 @@ impl Plan {
         self.graph.assembly.len()
     }
     pub fn allocated_bytes(&self) -> u64 {
-        self.engine.c.committed() as u64
+        self.engine.c.committed()
     }
     pub fn settings(&self) -> &[u8] {
         &self.settings

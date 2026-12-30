@@ -1,0 +1,112 @@
+{
+  "cuda": {
+    "prepare_s": 0.0033449229958932847,
+    "cold": {
+      "reset_s": 0.30329961600364186,
+      "wall_s": 1.2494633409951348,
+      "trial_s": 0.11233477698988281,
+      "staging_s": 0.11208457706379704,
+      "read_s": 0.02243631999590434,
+      "audit_s": 0.0006453540117945522,
+      "steps": 32,
+      "rejected": 0,
+      "cuda_graphs": true,
+      "budget": {
+        "initial_mass": 0.14904496253303567,
+        "final_mass": 0.17773943388744792,
+        "boundary_in": 0.0015,
+        "boundary_out": 0.0010827541026953585,
+        "injection": 0.05400000000000005,
+        "extraction": 0.025722774542892422,
+        "loading": 0.0,
+        "mass_error": -1.8431436932253575e-17,
+        "relative_mass_error": -1.036991990417002e-16
+      }
+    },
+    "warm": {
+      "reset_s": 0.033643850998487324,
+      "wall_s": 0.8709583329909947,
+      "trial_s": 0.09949073888128623,
+      "staging_s": 0.10593444187543355,
+      "read_s": 0.00855470192618668,
+      "audit_s": 0.000548374984646216,
+      "steps": 32,
+      "rejected": 0,
+      "cuda_graphs": true,
+      "budget": {
+        "initial_mass": 0.14904496253303567,
+        "final_mass": 0.17773943388744792,
+        "boundary_in": 0.0015,
+        "boundary_out": 0.0010827541026953585,
+        "injection": 0.05400000000000005,
+        "extraction": 0.025722774542892422,
+        "loading": 0.0,
+        "mass_error": -1.8431436932253575e-17,
+        "relative_mass_error": -1.036991990417002e-16
+      }
+    },
+    "profile": "auto",
+    "case": "interval",
+    "process_peak_kib": 489804,
+    "previous_warm_s": 2.7588496299867984
+  },
+  "vulkan": {
+    "prepare_s": 0.0033406719740014523,
+    "cold": {
+      "reset_s": 0.052507343993056566,
+      "wall_s": 0.9905596300086472,
+      "trial_s": 0.035616355045931414,
+      "staging_s": 0.25169950604322366,
+      "read_s": 0.014864971919450909,
+      "audit_s": 0.0006435390096157789,
+      "steps": 32,
+      "rejected": 0,
+      "cuda_graphs": false,
+      "budget": {
+        "initial_mass": 0.14904496253303567,
+        "final_mass": 0.17773943388744795,
+        "boundary_in": 0.0015,
+        "boundary_out": 0.0010827541026953585,
+        "injection": 0.05400000000000005,
+        "extraction": 0.025722774542892422,
+        "loading": 0.0,
+        "mass_error": 9.324138683375338e-18,
+        "relative_mass_error": 5.245959480933068e-17
+      }
+    },
+    "warm": {
+      "reset_s": 0.043728051998186857,
+      "wall_s": 0.9062767569848802,
+      "trial_s": 0.03707576496526599,
+      "staging_s": 0.22500963392667472,
+      "read_s": 0.01868084495072253,
+      "audit_s": 0.0004969779984094203,
+      "steps": 32,
+      "rejected": 0,
+      "cuda_graphs": false,
+      "budget": {
+        "initial_mass": 0.14904496253303567,
+        "final_mass": 0.17773943388744795,
+        "boundary_in": 0.0015,
+        "boundary_out": 0.0010827541026953585,
+        "injection": 0.05400000000000005,
+        "extraction": 0.025722774542892422,
+        "loading": 0.0,
+        "mass_error": 9.324138683375338e-18,
+        "relative_mass_error": 5.245959480933068e-17
+      }
+    },
+    "profile": "vulkan",
+    "case": "interval",
+    "process_peak_kib": 233076,
+    "previous_warm_s": 2.8356996350048576
+  },
+  "maximum_absolute_difference": {
+    "concentration": 4.440892098500626e-16,
+    "water_volume": 0.0,
+    "solute_mass": 3.3881317890172014e-21,
+    "retained_mass": 0.0,
+    "observations": 0.0,
+    "mass": 2.7755575615628914e-17
+  }
+}

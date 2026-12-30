@@ -451,6 +451,45 @@ impl Engine {
         }
         Ok(())
     }
+    // Copy the accepted concentration and inventory together at a fenced
+    // transaction boundary. The context owns the two-plane backup buffer.
+    pub(super) unsafe fn checkpoint_pair(
+        &self,
+        backup: vk::Buffer,
+        fields: [usize; 2],
+        n: usize,
+        restore: bool,
+    ) -> Result<()> {
+        let c = &self.c;
+        let mut copies = [vk::BufferCopy::default(); 2];
+        for (i, field) in fields.iter().copied().enumerate() {
+            if field + n > self.buffer_bytes[0] / 8 {
+                return Err("checkpoint exceeds field range".into());
+            }
+            let (src, dst) = if restore {
+                (i * n, field)
+            } else {
+                (field, i * n)
+            };
+            copies[i] = vk::BufferCopy::default()
+                .src_offset((8 * src) as u64)
+                .dst_offset((8 * dst) as u64)
+                .size((8 * n) as u64);
+        }
+        let (src, dst) = if restore {
+            (backup, self.buffers[0])
+        } else {
+            (self.buffers[0], backup)
+        };
+        c.begin(c.transfer)?;
+        c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+        c.device.cmd_copy_buffer(c.transfer, src, dst, &copies);
+        c.barrier(c.transfer, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
+        c.end(c.transfer)?;
+        c.submit(c.transfer)?;
+        Ok(())
+    }
+
     pub unsafe fn read(&self, offset: usize, count: usize) -> Result<Vec<f64>> {
         self.read_plane(0, offset, count)
     }

@@ -373,3 +373,28 @@ stream when the additional maps would exceed 64 MiB. No head, tangent
 or gradient changed with reuse. The maximum absolute gradient difference
 against matched CUDA was 3.47e-12. The largest transpose discrepancy over
 all backends was below 1.6e-12. No sparse recovery was recorded.
+
+## Transient solute on changing water volumes
+
+[Four intervals and 32 accepted SSPRK2 steps](transient-solute.json).
+Use DarcyWarp ce38df5 with the direct release worker. Invoke
+`python -m working_tests.benchmark_resident_models interval PROFILE OUTPUT.npz`
+with auto and vulkan separately. Each second session includes reset and
+backend setup, accepted-step observations and a final field snapshot.
+Both exclude the separate host inventory check. The first CUDA run
+compiled the transient module, so only warmed sessions are compared.
+
+| GTX 1050, 32,768 cells | Earlier wall s | Reused geometry wall s | Stage binding s | Trial calls s | Sample and snapshot s |
+|---|---:|---:|---:|---:|---:|
+| Warp CUDA graphs | 2.759 | 0.871 | 0.106 | 0.099 | 0.009 |
+| Direct Vulkan | 2.836 | 0.906 | 0.225 | 0.037 | 0.019 |
+
+The application builds one grid and flow operator per interval and
+updates water-dependent coefficients, reusing the last accepted endpoint.
+Trial calls include scalar reports. Vulkan binding includes lazy plan
+creation, uploads and dispersion checks. The worker stages both endpoint
+volumes and dispersion fields in one upload. Its device checkpoint holds
+both inventory and concentration. The application retains its positivity
+and local and cumulative mass gates. Neither run rejected a step. Maximum
+concentration difference was 4.44e-16. The separate check took under
+0.001 s per application. Wet/dry implicit events are outside this case.

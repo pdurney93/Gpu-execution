@@ -35,3 +35,9 @@ The primary comparator is the fastest validated personal DarcyWarp dev Warp
 CUDA path. Run workloads sequentially. Use native NPFLinearization and the
 bundled Canterbury model for calibration. Preserve MF6 forward compatibility.
 See [the matched application receipts](platform/results/darcy-consolidation/README.md).
+
+For explicit transport retain the single shared implementation in
+src/transport.rs and shaders/transport.comp under native/rust/vulkan-solver.
+Reuse the stationary flux and donor limiter for changing water. Advance
+mass at both stages. Check rejected trials and interval rollback before
+changing the device state layout. Keep checkpoint and output costs separate.

@@ -66,7 +66,8 @@ fallback is selected by the direct client.
 | Streams | Rectangular active and prescribed-stage chains with unique free rows, returned in package order. Fixed stages support evaporation and depletion. Branches, storage, active-stage evaporation, diversions and stream adjoints remain outstanding. |
 | Calibration | DarcyWarp solve and solve_transient_npf with npf_vulkan_calibration, then differentiate_vulkan. Harmonic shared log-K, source tangents and reverse gradients. Native NPFLinearization uses Session.solve_linearized for matrix-free physical actions on a step or a complete trajectory. The host maps physical fields and the device propagates storage coupling. Directed and stream derivatives are unavailable. |
 | Stationary solute | DarcyWarp TransportSolver selects the direct FP64 SSPRK2 plan on vulkan:0. Supports MUSCL and upwind, prescribed flows, full sparse dispersion stencils, donor limiting, source accounts, snapshots and point observations. |
-| Missing direct operators | Changing water volumes, implicit solute and general advective heat still need separate qualification. |
+| Transient solute | TransientTransportSolver uses the same FP64 kernels on wet SSPRK2 steps. Bind both stages with Transport.stage, retain accepted mass and concentration, copy both on device for interval rollback. A changed dispersion pattern between intervals starts a new plan. |
+| Missing direct operators | Implicit solute, drying and rewetting events in transport, changes in dispersion topology within a step and general advective heat need further work. |
 | FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |
 
 ## Evidence and reproduction

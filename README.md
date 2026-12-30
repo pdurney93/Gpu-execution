@@ -41,6 +41,11 @@ solve_transient_npf use the same direct client on Vulkan. Unsupported
 equations raise an error. See [the original qualification](platform/results/finite-volume-gtx1050/README.md)
 for solver controls and cold versus warm definitions.
 
+DarcyWarp TransportSolver and TransientTransportSolver select the
+shared FP64 SSPRK2 worker on vulkan:0 for wet solute transport.
+[Application timings and scope](platform/results/darcy-consolidation/README.md)
+cover flow, adjoints and solute on the GTX 1050.
+
 ## Optional Warp compiler
 
 Run supported NVIDIA Warp kernels from a Python repository on Vulkan or CPU.

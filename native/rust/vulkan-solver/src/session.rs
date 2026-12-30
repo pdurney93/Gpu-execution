@@ -178,7 +178,7 @@ fn reseed(plan: &mut Plan, input: &mut impl io::Read) -> Result<Vec<u8>> {
         planes.push(read_values::<f64>(input, n)?);
     }
     let mut observations = Vec::with_capacity(plan.steps());
-    for p in planes[1..].chunks_exact(3) {
+    for p in planes[1..].as_chunks::<3>().0 {
         observations.push(gpu_execution_fvm::Observation {
             source_direction: &p[0],
             target: &p[1],
@@ -210,7 +210,7 @@ fn read_values<T: Plain>(input: &mut impl io::Read, len: usize) -> Result<Vec<T>
     Ok(data)
 }
 
-pub fn transport(pci: &str) -> Result<()> {
+pub fn transport(pci: &str, transient: bool) -> Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let header = read_values::<i32>(&mut input, 3)?;
@@ -221,7 +221,11 @@ pub fn transport(pci: &str) -> Result<()> {
     let mut plan = {
         let ids = read_values::<i32>(&mut input, 12 * n + 4 * f + 1 + k)?;
         let data = read_values::<f64>(&mut input, 10 * n + 3 * f + k)?;
-        gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
+        if transient {
+            gpu_execution_fvm::Transport::prepare_transient(n, f, k, &ids, &data, pci)?
+        } else {
+            gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
+        }
     };
     frame(
         &mut output,
@@ -246,8 +250,22 @@ pub fn transport(pci: &str) -> Result<()> {
         }
         let result = match name.split_once(' ').unwrap_or((name, "")) {
             ("reset", "") => plan
-                .reset(&read_values::<f64>(&mut input, n)?)
+                .reset(&read_values::<f64>(
+                    &mut input,
+                    if transient { 2 * n } else { n },
+                )?)
                 .map(|_| Vec::new()),
+            ("stage", "") if transient => plan
+                .stage(&read_values::<f64>(&mut input, 2 * (n + f + k))?)
+                .map(|_| Vec::new()),
+            ("forcing", "") if transient => plan
+                .forcing(&read_values::<f64>(&mut input, 3 * n + 2 * f)?)
+                .map(|_| Vec::new()),
+            ("checkpoint", "") if transient => plan.checkpoint().map(|slot| vec![slot as f64]),
+            (cmd @ ("restore" | "release"), slot) if transient => plan
+                .restore(slot.parse()?, cmd == "release")
+                .map(|_| Vec::new()),
+            ("inventory", "") if transient => plan.inventory(),
             ("field", "") => plan.field(),
             ("sample", count) => {
                 let count = count.parse::<usize>()?;

@@ -18,6 +18,17 @@ layout(local_size_x=256) in;
 #define faceIds (12*p.n)
 #define pointers (faceIds+3*faces)
 #define internal (10*p.n)
+// Transient trials advance mass. The start and end dispersion operators
+// share connectivity. Concentration is derived from the end volume.
+#define moving (p.adj!=0)
+#define endVolume p.nc
+#define endOffset p.kids
+#define accounts (moving?11:10)
+
+bool wet(int i) {return d[(moving?endVolume:0)+i]>0.0LF;}
+double inventory(int i) {
+    return d[p.adj+(stage==0?accepted:intermediate)+i];
+}
 
 int donor(int f,double q) { return indices[faceIds+3*f+(q>=0.0LF?0:1)]; }
 double value(int i) {return d[(stage==0?accepted:intermediate)+i];}
@@ -48,13 +59,13 @@ void reduceAccount(int channel,double v0) {
     for(int width=128;width>0;width>>=1) {
         if(lane<width) {
             double a=sums[lane], b=sums[lane+width];
-            sums[lane]=channel==8?min(a,b):(channel==9?max(a,b):a+b);
+            sums[lane]=(channel==8 || channel==10)?min(a,b):(channel==9?max(a,b):a+b);
         }
         barrier();
     }
     if(lane==0) {
 #ifdef TR_UPDATE
-        int dst=ledger+(stage*10+channel)*blocks+group;
+        int dst=ledger+(stage*accounts+channel)*blocks+group;
         d[dst]=sums[0];
 #else
         s[channel+1]=sums[0];
@@ -70,9 +81,11 @@ void main() {
     if(i>=faces) return;
     double q=d[internal+i];
     double dispersive=0.0LF;
+    int offset=internal+2*faces;
+    if(moving) offset=stage==1 ? endOffset : offset+p.n;
     for(int j=indices[pointers+i];j<indices[pointers+i+1];j++)
-        dispersive+=d[internal+3*faces+j]*value(indices[pointers+faces+1+j]);
-    d[rates+i]=q*traceValue(i,q)+dispersive+d[internal+2*faces+i];
+        dispersive+=d[offset+faces+j]*value(indices[pointers+faces+1+j]);
+    d[rates+i]=q*traceValue(i,q)+dispersive+d[offset+i];
 #elif defined(TR_LIMIT)
     if(i>=p.n) return;
     double outgoing=d[p.n+i]*value(i);
@@ -80,14 +93,15 @@ void main() {
         int f=indices[6*i+k];
         outgoing+=max(0.0LF,d[rates+f]*((k&1)==1?1.0LF:-1.0LF));
     }
-    double available=max(0.0LF,d[i]*value(i)+dt*(d[2*p.n+i]+d[3*p.n+i]));
-    d[factors+i]=d[i]>0.0LF && dt*outgoing>available
+    double mass=moving?inventory(i):d[i]*value(i);
+    double available=max(0.0LF,mass+dt*(d[2*p.n+i]+d[3*p.n+i]));
+    d[factors+i]=wet(i) && dt*outgoing>available
         ? (1.0LF-8.881784197001252e-16LF)*available/(dt*outgoing) : 1.0LF;
 #elif defined(TR_UPDATE)
     double income=0.0LF, expense=0.0LF, extracted=0.0LF, limited=0.0LF;
     double before=0.0LF, after=0.0LF, injection=0.0LF, loading=0.0LF;
     double lo=1.e300LF, hi=-1.e300LF;
-    if(i<p.n && d[i]>0.0LF) {
+    if(i<p.n && wet(i)) {
         double div=0.0LF;
         for(int k=0;k<6;k++) {
             int f=indices[6*i+k];
@@ -105,19 +119,38 @@ void main() {
         injection=d[2*p.n+i];
         loading=d[3*p.n+i];
         extracted=d[p.n+i]*value(i)*d[factors+i];
-        double next=(d[i]*value(i)+dt*(injection+loading-extracted-div))/d[i];
-        if(stage==0) {
+        double change=dt*(injection+loading-extracted-div);
+        double next;
+        if(moving) {
+            double mass=inventory(i)+change;
+            if(stage==1) {
+                before=d[p.adj+accepted+i];
+                mass=0.5LF*before+0.5LF*mass;
+                after=mass;
+            }
+            next=mass/d[endVolume+i];
+            int slot=stage==0?intermediate:candidate;
+            d[p.adj+slot+i]=mass;
+            d[slot+i]=next;
+            lo=next;
+            hi=next;
+        } else if(stage==0) {
+            next=(d[i]*value(i)+change)/d[i];
             d[intermediate+i]=next;
         } else {
             double old=d[accepted+i];
-            next=0.5LF*(old+next);
+            next=0.5LF*(old+(d[i]*value(i)+change)/d[i]);
             d[candidate+i]=next;
             before=old*d[i];
             after=next*d[i];
             lo=next;
             hi=next;
         }
-    } else if(i<p.n) d[(stage==0?intermediate:candidate)+i]=0.0LF;
+    } else if(i<p.n) {
+        int slot=stage==0?intermediate:candidate;
+        d[slot+i]=0.0LF;
+        if(moving) d[p.adj+slot+i]=0.0LF;
+    }
     reduceAccount(0,income*dt*0.5LF);
     reduceAccount(1,expense*dt*0.5LF);
     reduceAccount(2,injection*dt*0.5LF);
@@ -129,15 +162,16 @@ void main() {
         reduceAccount(7,after);
         reduceAccount(8,lo);
         reduceAccount(9,hi);
+        if(moving) reduceAccount(10,i<p.n && wet(i) ? after : 1.e300LF);
     }
 #elif defined(TR_REPORT)
     if(lane==0) s[0]=0.0LF;
-    for(int ch=0;ch<10;ch++) {
-        double x=ch==8?1.e300LF:(ch==9?-1.e300LF:0.0LF);
+    for(int ch=0;ch<accounts;ch++) {
+        double x=(ch==8 || ch==10)?1.e300LF:(ch==9?-1.e300LF:0.0LF);
         for(int j=lane;j<blocks;j+=256) {
-            double v1=d[ledger+(10+ch)*blocks+j];
+            double v1=d[ledger+(accounts+ch)*blocks+j];
             if(ch<6) v1+=d[ledger+ch*blocks+j];
-            x=ch==8?min(x,v1):(ch==9?max(x,v1):x+v1);
+            x=(ch==8 || ch==10)?min(x,v1):(ch==9?max(x,v1):x+v1);
         }
         reduceAccount(ch,x);
     }

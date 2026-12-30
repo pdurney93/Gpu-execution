@@ -64,6 +64,31 @@ class ClientTest(unittest.TestCase):
                 np.testing.assert_allclose(plan.sample([0]), [value])
             np.testing.assert_allclose(plan.field(), [value])
 
+    def test_transient_inventory_checkpoint(self):
+        import numpy as np
+        from python.gpu_execution.transport import Transport
+
+        with Transport(volume=[2], extraction=[0], injection=[3], loading=[0],
+                       widths=[1]*3, centres=[0]*3, discharge=[0]*6, inflow=[0]*6,
+                       offset=[0]*6, cell_faces=range(6), neighbours=[-1]*6,
+                       left=[-1, 0]*3, right=[0, -1]*3, axis=[0, 0, 1, 1, 2, 2],
+                       indptr=[0]*7, indices=[], coefficients=[], transient=True) as plan:
+            plan.reset([1], mass=[2])
+            saved = plan.checkpoint()
+            plan.stage(([2], [0]*6, []), ([3], [0]*6, []))
+            report = plan.trial(1., "upwind")
+            self.assertAlmostEqual(report["minimum_mass"], 5.)
+            np.testing.assert_equal(plan.inventory(), [2])
+            plan.accept()
+            np.testing.assert_allclose(plan.field(), [5./3.])
+            updated = plan.checkpoint()
+            with self.assertRaisesRegex(RuntimeError, "wet/dry"):
+                plan.stage(([3], [0]*6, []), ([0], [0]*6, []))
+            plan.restore(saved)
+            np.testing.assert_equal(plan.inventory(), [2])
+            plan.restore(updated)
+            np.testing.assert_equal(plan.inventory(), [5])
+
     def test_damped_single_row(self):
         import numpy as np
 
