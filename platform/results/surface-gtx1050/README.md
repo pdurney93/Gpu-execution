@@ -639,3 +639,22 @@ and the full projected kernel sum from 52.05 to 43.47 ms. Relative to
 that control the change in the projected loop was only about 3%.
 Keep the general graph product. The measurement does not justify a
 second layout, extra indexing storage and special handling of split faces.
+
+### Signed river checkpoint reuse
+
+[Matched trial and transpose](leaf-forward-checkpoints.json) on the
+304,552-leaf river. Take 32 accepted steps, measure 768 sites at every
+step, retain nine inputs on the 64 MiB tape and allow four checkpoint
+slots including the initial state. Values are means of two calls in ms.
+
+| Scheme | Record before / after | Reverse before / after | Sum before / after |
+|---|---:|---:|---:|
+| Explicit | 226 / 216 | 653 / 561 | 879 / 777 |
+| Diagonal pressure | 249 / 271 | 791 / 680 | 1,040 / 951 |
+
+Saving two device checkpoints during the trial reduced the additional
+steps from 41 to 23 for both methods. Reverse pressure iterations fell
+from 630 to 522. Pressure action allocations stayed at 582.51 MB and
+explicit at 545.51 MB. Predictions and all 304,552 Manning gradients
+matched exactly. The pressure recording cost increased, but the combined
+cost decreased. Time per call varied with temperature and clock speed.

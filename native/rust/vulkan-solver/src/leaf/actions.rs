@@ -62,6 +62,9 @@ pub(super) struct Trajectory {
     root: usize,
     regions: Vec<(usize, usize)>,
     history: Checkpoints,
+    // Forward cuts along the rightmost path of the existing replay tree.
+    cuts: Vec<(usize, usize)>,
+    cut_budget: usize,
     samples: usize,
     windows: Vec<Window>,
     kinds: Vec<f64>,
@@ -315,6 +318,8 @@ impl Leaf {
                 root,
                 regions,
                 history: Checkpoints::default(),
+                cuts: Vec::new(),
+                cut_budget: 0,
                 samples: codes.len(),
                 windows,
                 kinds: if ext > 0 {
@@ -355,7 +360,14 @@ impl Leaf {
             .take()
             .ok_or("expected a recorded local trajectory")?;
         let result = t.action(self, controls, direction, seed, budget, mask);
+        let cleanup = if result.is_err() {
+            t.retained = None;
+            t.release_cuts()
+        } else {
+            Ok(())
+        };
         self.trajectory = Some(t);
+        cleanup?;
         result
     }
 }
@@ -479,6 +491,22 @@ impl Trajectory {
         Ok(())
     }
 
+    fn release_cuts(&mut self) -> Result<()> {
+        while let Some((_, slot)) = self.cuts.pop() {
+            self.history.release(slot)?;
+        }
+        Ok(())
+    }
+
+    fn split(begin: usize, end: usize, capacity: usize, budget: usize) -> Option<usize> {
+        let blocks = (end - begin).div_ceil(capacity);
+        if budget == 0 || blocks < 2 {
+            None
+        } else {
+            Some(begin + capacity * binomial::split(blocks, budget))
+        }
+    }
+
     // Split in units of complete tape lengths. Each leaf of the replay
     // tree fills a circular history in one forward sweep and consumes it
     // backwards in bounded command buffers. Only q enters the next step.
@@ -493,23 +521,21 @@ impl Trajectory {
         let q = [(16, 3 * l.n)];
         let capacity = l.params[24] as usize;
         while end > begin {
-            let blocks = (end - begin).div_ceil(capacity);
             self.history.restore(&l.engine, root, &q)?;
             self.reset(l, begin)?;
-            if budget == 0 || blocks == 1 {
-                self.run(l, end - begin, Pass::Primal)?;
-                let count = capacity.min(end - begin);
-                self.reset(l, end - 1)?;
-                self.run(l, count, Pass::Reverse)?;
-                end -= count;
-            } else {
-                let cut = begin + capacity * binomial::split(blocks, budget);
+            if let Some(cut) = Self::split(begin, end, capacity, budget) {
                 self.run(l, cut - begin, Pass::Primal)?;
                 let slot = self.history.save(&mut l.engine, &q)?;
                 let result = self.pull(l, slot, cut, end, budget - 1);
                 self.history.release(slot)?;
                 result?;
                 end = cut;
+            } else {
+                self.run(l, end - begin, Pass::Primal)?;
+                let count = capacity.min(end - begin);
+                self.reset(l, end - 1)?;
+                self.run(l, count, Pass::Reverse)?;
+                end -= count;
             }
         }
         Ok(())
@@ -526,7 +552,17 @@ impl Trajectory {
             self.reset(l, stop - 1)?;
             self.run(l, stop - prefix, Pass::Reverse)?;
         }
-        self.pull(l, root, 0, prefix, budget)
+        // Each completed suffix releases one slot to the earlier subtree.
+        // The tail came from the tape. Its states need no extra slots.
+        let mut end = prefix;
+        while let Some((cut, slot)) = self.cuts.pop() {
+            let free = budget - self.cuts.len() - 1;
+            let result = self.pull(l, slot, cut, end, free);
+            self.history.release(slot)?;
+            result?;
+            end = cut;
+        }
+        self.pull(l, root, 0, end, budget)
     }
     fn action(
         &mut self,
@@ -546,6 +582,11 @@ impl Trajectory {
         self.pressure = [0.; 3];
         self.steps = 0;
         let matching = self.retained.take().as_ref() == Some(&controls);
+        // The clock, geometry and base fields are immutable on this plan.
+        // No partial field comparison or stale slot after a failed action.
+        if seed.is_none() || !matching || budget != self.cut_budget {
+            self.release_cuts()?;
+        }
         l.checkpoints.restore(&l.engine, self.root, &self.regions)?;
         self.bind(l, &controls, false)?;
         let tangent = direction.is_some();
@@ -608,8 +649,22 @@ impl Trajectory {
             };
             self.reset(l, 0)?;
             let mut at = 0;
+            let capacity = l.params[24] as usize;
+            let prefix = self.windows.last().unwrap().stop.saturating_sub(capacity);
+            self.cut_budget = if tangent { 0 } else { budget };
+            let mut next = Self::split(0, prefix, capacity, self.cut_budget);
             for i in 0..self.windows.len() {
                 let stop = self.windows[i].stop;
+                while let Some(cut) = next {
+                    if cut > stop {
+                        break;
+                    }
+                    self.run(l, cut - at, pass)?;
+                    at = cut;
+                    let slot = self.history.save(&mut l.engine, &[(16, 3 * l.n)])?;
+                    self.cuts.push((cut, slot));
+                    next = Self::split(cut, prefix, capacity, self.cut_budget - self.cuts.len());
+                }
                 self.run(l, stop - at, pass)?;
                 let mut offsets = Vec::new();
                 for &id in &self.windows[i].codes {

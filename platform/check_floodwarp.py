@@ -412,8 +412,18 @@ def signed_budget():
         assert stats["replay_steps"] > 10
         rhs = sum(gradient[name] @ value for name, value in direction.items())
         np.testing.assert_allclose(weights @ v, rhs, atol=1.e-12)
-        _, replay = plan.fixed_action()
+        assert plan.settings["leaf_forward_roots"]
+        _, replay = plan.fixed_action(checkpoints=2)
         np.testing.assert_array_equal(replay, track["predictions"])
+        reused, saved = plan.fixed_action(seed=weights, checkpoints=2)
+        assert reused["replay_steps"] == 17 < stats["replay_steps"]
+        for name in saved:
+            np.testing.assert_array_equal(saved[name], gradient[name])
+        plan.fixed_action(checkpoints=2)
+        resized, again = plan.fixed_action(seed=weights, checkpoints=1)
+        assert resized["replay_steps"] > reused["replay_steps"]
+        np.testing.assert_array_equal(again["manning"], saved["manning"])
+        plan.fixed_action(checkpoints=1)
         changed = dict(manning=[.04, .06])
         fresh, shifted = plan.fixed_action(seed=weights, controls=changed, checkpoints=1)
         assert fresh["retained_steps"] == 0

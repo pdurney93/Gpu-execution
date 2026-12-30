@@ -1,0 +1,480 @@
+{
+  "hardware": "GTX 1050, 4 GiB, FP64 direct release. Serial runs. Temperature in Celsius, free MiB and graphics clock in MHz.",
+  "floodwarp": "2896caacce6bbeb31536a7b3ec283ff9b39ed6dc",
+  "reference": "4874bf0582010a259a1504b583f7c0c31a251da3",
+  "experiment": "Same worker plus the signed forward checkpoint change in this revision. Read benchmarks.floodplain_crest.CASE, apply first forcing, use 32 observations at multiples of 0.62 s (single-diagonal) or 0.5 s (explicit). Sample depth then q component 1 at 768 sites drawn without replacement by NumPy default_rng(4213) from initial depth > 1 cm. checkpoint_budget=4, default 64 MiB. Multiply roughness on those wet cells by 1 + .012*cos(.0006*x) with x in metres. Two linearized trials. 49152 seed entries uniformly spaced from .5 to 1.5. Request Manning only. Every prediction and every gradient entry matched exactly. Durations in seconds. Public trial recording and transpose timed separately. Control array preparation, cooling and final comparison excluded.",
+  "explicit": {
+    "before": {
+      "integration": "explicit",
+      "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "evaluations": [
+        {
+          "forward": 0.2232696060091257,
+          "reverse": 0.6595151080109645,
+          "gradient_norm": 475.7366476507184,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.217263867,
+            "action_bytes": 523579888,
+            "tape_steps": 9,
+            "hydraulic_batches": 32,
+            "retained_steps": 0,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.001173617,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.035568544
+          },
+          "r": {
+            "replay_steps": 73,
+            "seconds": 0.648472051,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 24,
+            "retained_steps": 9,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240112,
+            "bulk_upload_seconds": 0.003522247,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.0019446670000000002,
+            "additional_forward_steps": 41
+          },
+          "after": [
+            78,
+            3065,
+            1683
+          ]
+        },
+        {
+          "forward": 0.22852592999697663,
+          "reverse": 0.6461203040089458,
+          "gradient_norm": 475.7366476507184,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.22292273,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 32,
+            "retained_steps": 0,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.0010648320000000001,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.040996086
+          },
+          "r": {
+            "replay_steps": 73,
+            "seconds": 0.638978142,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 24,
+            "retained_steps": 9,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240112,
+            "bulk_upload_seconds": 0.002705353,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.0008937680000000001,
+            "additional_forward_steps": 41
+          },
+          "after": [
+            79,
+            3049,
+            1683
+          ]
+        }
+      ],
+      "construct": 0.6199366170039866,
+      "record": 4.551795898994897,
+      "diagnostics": {
+        "steps": 32,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.26323865700000004,
+        "action_bytes": 523579888,
+        "prepare_s": 4.233441702002892,
+        "record_s": 0.3157259399886243,
+        "backend": "direct_vulkan",
+        "checkpoints": 4,
+        "adapter": "NVIDIA GeForce GTX 1050",
+        "pipeline_s": 3.9552986580000002,
+        "allocated_bytes": 496762896,
+        "setup_transfers": {
+          "bulk_upload_bytes": 117253564,
+          "bulk_upload_seconds": 0.024923926000000002,
+          "bulk_download_bytes": 0,
+          "bulk_download_seconds": 0.0
+        },
+        "record_transfers": {
+          "bulk_upload_bytes": 1792,
+          "bulk_upload_seconds": 0.010697085,
+          "bulk_download_bytes": 409888,
+          "bulk_download_seconds": 0.034548374
+        }
+      }
+    },
+    "after": {
+      "integration": "explicit",
+      "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "evaluations": [
+        {
+          "forward": 0.2059390319918748,
+          "reverse": 0.5503843170008622,
+          "gradient_norm": 475.7366476507184,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.200609796,
+            "action_bytes": 538198384,
+            "tape_steps": 9,
+            "hydraulic_batches": 32,
+            "retained_steps": 0,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.000900555,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.016765883000000002
+          },
+          "r": {
+            "replay_steps": 55,
+            "seconds": 0.543668744,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 20,
+            "retained_steps": 9,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240096,
+            "bulk_upload_seconds": 0.00320292,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.0011053640000000002,
+            "additional_forward_steps": 23
+          },
+          "after": [
+            81,
+            3065,
+            1670
+          ]
+        },
+        {
+          "forward": 0.2255058840091806,
+          "reverse": 0.5722533859952819,
+          "gradient_norm": 475.7366476507184,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.218979692,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 32,
+            "retained_steps": 0,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.001010454,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.040169773000000006
+          },
+          "r": {
+            "replay_steps": 55,
+            "seconds": 0.564867797,
+            "action_bytes": 545507632,
+            "tape_steps": 9,
+            "hydraulic_batches": 20,
+            "retained_steps": 9,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240096,
+            "bulk_upload_seconds": 0.004252939,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.0008148480000000001,
+            "additional_forward_steps": 23
+          },
+          "after": [
+            81,
+            3065,
+            1670
+          ]
+        }
+      ],
+      "construct": 0.5252586150018033,
+      "record": 5.5210704910277855,
+      "diagnostics": {
+        "steps": 32,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.3203053209999999,
+        "action_bytes": 523579888,
+        "prepare_s": 5.134881923993817,
+        "record_s": 0.38384252300602384,
+        "backend": "direct_vulkan",
+        "checkpoints": 4,
+        "adapter": "NVIDIA GeForce GTX 1050",
+        "pipeline_s": 4.8611054209999995,
+        "allocated_bytes": 496762896,
+        "setup_transfers": {
+          "bulk_upload_bytes": 117253564,
+          "bulk_upload_seconds": 0.024520531,
+          "bulk_download_bytes": 0,
+          "bulk_download_seconds": 0.0
+        },
+        "record_transfers": {
+          "bulk_upload_bytes": 1792,
+          "bulk_upload_seconds": 0.013413524000000001,
+          "bulk_download_bytes": 409888,
+          "bulk_download_seconds": 0.041061144
+        }
+      }
+    }
+  },
+  "single-diagonal": {
+    "before": {
+      "integration": "single-diagonal",
+      "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "evaluations": [
+        {
+          "forward": 0.27124308500788175,
+          "reverse": 0.7921330370008945,
+          "gradient_norm": 574.7306450129763,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.266631508,
+            "action_bytes": 560579536,
+            "tape_steps": 9,
+            "hydraulic_batches": 64,
+            "retained_steps": 0,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 32,
+            "pressure_iterations": 192,
+            "pressure_max_residual_ratio": 0.13040374298758153,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.0005873800000000001,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.039348502
+          },
+          "r": {
+            "replay_steps": 73,
+            "seconds": 0.784494306,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 178,
+            "retained_steps": 9,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 105,
+            "pressure_iterations": 630,
+            "pressure_max_residual_ratio": 0.16051621005712582,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240112,
+            "bulk_upload_seconds": 0.0023032300000000003,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.000845158,
+            "additional_forward_steps": 41
+          },
+          "after": [
+            77,
+            3029,
+            1683
+          ]
+        },
+        {
+          "forward": 0.22671657099272124,
+          "reverse": 0.7907293819880579,
+          "gradient_norm": 574.7306450129763,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.223818162,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 64,
+            "retained_steps": 0,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 32,
+            "pressure_iterations": 192,
+            "pressure_max_residual_ratio": 0.13040374298758153,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.000653403,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.013309873000000002
+          },
+          "r": {
+            "replay_steps": 73,
+            "seconds": 0.781398425,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 178,
+            "retained_steps": 9,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 105,
+            "pressure_iterations": 630,
+            "pressure_max_residual_ratio": 0.16051621005712582,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240112,
+            "bulk_upload_seconds": 0.00188695,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.001596493,
+            "additional_forward_steps": 41
+          },
+          "after": [
+            77,
+            3029,
+            1683
+          ]
+        }
+      ],
+      "construct": 1.7712801079906058,
+      "record": 4.935337778006215,
+      "diagnostics": {
+        "steps": 32,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.26927984699999996,
+        "action_bytes": 560579536,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 32,
+        "pressure_iterations": 192,
+        "pressure_max_residual_ratio": 0.1265394673422177,
+        "prepare_s": 4.614474103000248,
+        "record_s": 0.3146068440109957,
+        "backend": "direct_vulkan",
+        "checkpoints": 4,
+        "adapter": "NVIDIA GeForce GTX 1050",
+        "pipeline_s": 4.350987048,
+        "allocated_bytes": 533762544,
+        "setup_transfers": {
+          "bulk_upload_bytes": 122360640,
+          "bulk_upload_seconds": 0.023965674000000003,
+          "bulk_download_bytes": 0,
+          "bulk_download_seconds": 0.0
+        },
+        "record_transfers": {
+          "bulk_upload_bytes": 1792,
+          "bulk_upload_seconds": 0.008724969,
+          "bulk_download_bytes": 409888,
+          "bulk_download_seconds": 0.028561964000000002
+        }
+      }
+    },
+    "after": {
+      "integration": "single-diagonal",
+      "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+      "evaluations": [
+        {
+          "forward": 0.2651820089959074,
+          "reverse": 0.6643736739933956,
+          "gradient_norm": 574.7306450129763,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.26014033,
+            "action_bytes": 575198032,
+            "tape_steps": 9,
+            "hydraulic_batches": 64,
+            "retained_steps": 0,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 32,
+            "pressure_iterations": 192,
+            "pressure_max_residual_ratio": 0.13040374298758153,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.000936712,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.033506273
+          },
+          "r": {
+            "replay_steps": 55,
+            "seconds": 0.658775112,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 142,
+            "retained_steps": 9,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 87,
+            "pressure_iterations": 522,
+            "pressure_max_residual_ratio": 0.16051621005712582,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240096,
+            "bulk_upload_seconds": 0.001949013,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.001408343,
+            "additional_forward_steps": 23
+          },
+          "after": [
+            80,
+            3029,
+            1670
+          ]
+        },
+        {
+          "forward": 0.2761494570004288,
+          "reverse": 0.6952878269948997,
+          "gradient_norm": 574.7306450129763,
+          "f": {
+            "replay_steps": 32,
+            "seconds": 0.2709449,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 64,
+            "retained_steps": 0,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 32,
+            "pressure_iterations": 192,
+            "pressure_max_residual_ratio": 0.13040374298758153,
+            "bulk_upload_bytes": 2452840,
+            "bulk_upload_seconds": 0.001008707,
+            "bulk_download_bytes": 393216,
+            "bulk_download_seconds": 0.039048619
+          },
+          "r": {
+            "replay_steps": 55,
+            "seconds": 0.68825992,
+            "action_bytes": 582507280,
+            "tape_steps": 9,
+            "hydraulic_batches": 142,
+            "retained_steps": 9,
+            "pressure_rows": 26516,
+            "pressure_levels": 1,
+            "pressure_solves": 87,
+            "pressure_iterations": 522,
+            "pressure_max_residual_ratio": 0.16051621005712582,
+            "gradient_bytes": 2452832,
+            "bulk_upload_bytes": 3240096,
+            "bulk_upload_seconds": 0.003943635,
+            "bulk_download_bytes": 2452832,
+            "bulk_download_seconds": 0.001685325,
+            "additional_forward_steps": 23
+          },
+          "after": [
+            80,
+            3029,
+            1670
+          ]
+        }
+      ],
+      "construct": 1.9142169260012452,
+      "record": 5.423340223991545,
+      "diagnostics": {
+        "steps": 32,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.27806542800000006,
+        "action_bytes": 560579536,
+        "pressure_rows": 26516,
+        "pressure_levels": 1,
+        "pressure_solves": 32,
+        "pressure_iterations": 192,
+        "pressure_max_residual_ratio": 0.1265394673422177,
+        "prepare_s": 5.086513174988795,
+        "record_s": 0.331269587011775,
+        "backend": "direct_vulkan",
+        "checkpoints": 4,
+        "adapter": "NVIDIA GeForce GTX 1050",
+        "pipeline_s": 4.807945597,
+        "allocated_bytes": 533762544,
+        "setup_transfers": {
+          "bulk_upload_bytes": 122360640,
+          "bulk_upload_seconds": 0.024457359,
+          "bulk_download_bytes": 0,
+          "bulk_download_seconds": 0.0
+        },
+        "record_transfers": {
+          "bulk_upload_bytes": 1792,
+          "bulk_upload_seconds": 0.011727951,
+          "bulk_download_bytes": 409888,
+          "bulk_download_seconds": 0.033858901000000004
+        }
+      }
+    }
+  }
+}

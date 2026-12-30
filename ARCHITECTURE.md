@@ -618,3 +618,14 @@ The producer and gather apply the same predicate. Positive films,
 stages, inlets and rating boundaries still run. Limiter pullbacks only
 read slope seeds between wet neighbours. Preserve source and loss
 derivatives even for otherwise isolated cells.
+
+For a signed single-rate calibration trial, workers advertising
+`leaf_forward_roots` take a checkpoint budget on `leaf-replay`. After
+reserving the circular tape for the final steps, save the rightmost
+cuts of the existing binomial replay tree on the forward pass. Each
+cut stores only the three conservative state planes. During reverse,
+consume the tail first, then walk the cuts backwards, releasing each
+finished slot to earlier intervals. The trajectory fixes geometry,
+boundary kinds and the accepted clock. The old cuts require exactly
+the same complete replacement fields and budget. A new trial, tangent
+or failed action discards them. See the [32-step measurements](platform/results/surface-gtx1050/leaf-forward-checkpoints.json).
