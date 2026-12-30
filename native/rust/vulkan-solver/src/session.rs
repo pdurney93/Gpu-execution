@@ -559,6 +559,24 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 .advance(duration.parse()?, steps.parse()?)
                 .map(Vec::from),
             ["step", cap] => plan.step(cap.parse()?),
+            ["reverse_init"] => plan.begin_reverse().map(empty_field),
+            ["reverse_seed", count] => {
+                let count = count.parse::<usize>()?;
+                if count > 8 * f {
+                    return Err("too many hydraulic seeds".into());
+                }
+                plan.seed(&read_values::<f64>(&mut input, 2 * count)?)
+                    .map(empty_field)
+            }
+            ["reverse", slot, count, first, budget] => {
+                let count = count.parse::<usize>()?;
+                if count > 16_777_216 {
+                    return Err("reverse interval too long".into());
+                }
+                let clock = read_values::<f64>(&mut input, 2 * count)?;
+                plan.reverse_steps(slot.parse()?, &clock, first.parse()?, budget.parse()?)
+            }
+            ["gradient", first, count] => plan.gradient(first.parse()?, count.parse()?),
             ["direction"] => plan
                 .direction(&read_values::<f64>(&mut input, plan.direction_len())?)
                 .map(empty_field),

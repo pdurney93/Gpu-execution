@@ -32,6 +32,7 @@ int tileCell(int tile) {
     return x<NX && y<NY ? y*NX+x : -1;
 }
 #define GEOMETRIC ((OPTIONS & 16)!=0)
+#define LINEARIZED ((OPTIONS & 1024)!=0)
 #define DAMPED ((OPTIONS & 128)!=0)
 double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
 double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
@@ -245,7 +246,8 @@ bool slopeInputs(int k,int axis,dvec3 q,dvec2 u,out dvec4 dl,out dvec4 dr,out bo
     }
     return true;
 }
-dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
+dvec4 slope(int k,int axis,dvec3 q,dvec2 u,out int rule) {
+    rule=0;
     dvec4 dl,dr;
     bool compressed;
     if(!slopeInputs(k,axis,q,u,dl,dr,compressed)) return dvec4(0.0LF);
@@ -254,8 +256,22 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
     if(SLOPE_RULE==1 || (SLOPE_RULE==0 && !compressed)) mag=min(2.0LF*mag,0.5LF*abs(dl+dr));
     dvec4 grad=0.5LF*(sign(dl)+sign(dr))*mag;
     double cap=min(abs(dl.y),abs(dr.y));
-    if(abs(grad.y)>cap) grad.xy*=cap/abs(grad.y);
+    bool capped=abs(grad.y)>cap;
+    if(capped) grad.xy*=cap/abs(grad.y);
     if(abs(grad.x-grad.y)>=2.0LF*q.x) return dvec4(0.0LF);
+    if(LINEARIZED) {
+        // Record the actual limited stencil. Recomputing the sign of a
+        // nearly stationary velocity difference in separate kernels can
+        // select different neighbours after multiply-add contraction.
+        bool mc=SLOPE_RULE==1 || (SLOPE_RULE==0 && !compressed);
+        for(int i=0;i<4;i++) {
+            if(dl[i]*dr[i]<=0.0LF) continue;
+            int code=abs(dl[i])<abs(dr[i])?1:2;
+            if(mc) code=2.0LF*min(abs(dl[i]),abs(dr[i]))<0.5LF*abs(dl[i]+dr[i])?code+2:5;
+            rule|=code<<(3*i);
+        }
+        if(capped) rule|=(abs(dl.y)<abs(dr.y)?1:2)<<12;
+    }
     return grad;
 }
 
@@ -280,9 +296,10 @@ dvec2 predict(int k,double duration) {
     dvec4 xg=dvec4(0.0LF),yg=dvec4(0.0LF);
     dvec3 mid=q;
     if(q.x>DRY) {
-        if(p.src!=0) d[p.scale+k]=1.0LF;
-        xg=slope(k,0,q,u);
-        yg=slope(k,1,q,u);
+        int xRule,yRule;
+        xg=slope(k,0,q,u,xRule);
+        yg=slope(k,1,q,u,yRule);
+        if(LINEARIZED) d[p.scale+k]=double(xRule|(yRule<<14));
         dvec2 jump=dvec2(xg.x-xg.y,yg.x-yg.y);
         double halfDt=0.5LF*duration;
         double dh=-halfDt*(dot(u,jump/dvec2(xSize(k),ySize(k)))+q.x*(xg.z/xSize(k)+yg.w/ySize(k)));
@@ -290,7 +307,7 @@ dvec2 predict(int k,double duration) {
         mid+=dvec3(dh,u*dh+q.x*du);
         if(!finite64(mid.x+mid.y+mid.z)) atomicOr(control[0],1u);
         if(mid.x<=DRY+0.5LF*max(abs(jump.x),abs(jump.y))) {
-            if(p.src!=0) d[p.scale+k]=0.0LF;
+            if(LINEARIZED) d[p.scale+k]=0.0LF;
             mid=q;xg=dvec4(0.0LF);yg=dvec4(0.0LF);
         }
     }
@@ -475,6 +492,7 @@ void advanceCell(int k) {
 }
 
 #include "surface_linear.glsl"
+#include "surface_reverse.glsl"
 
 #ifdef SW_SOURCE
 shared uint occupied;
@@ -498,6 +516,10 @@ void main() {
     }
 #elif SW_BEGIN
     if(id==0) {
+        if(p.delta!=0) {
+            s[3]=double(p.pass);
+            s[16]=p.pass<int(d[8])?d[p.ac+2*p.pass]:s[17];
+        }
         if(TILED) {
             control[4]=0u;control[5]=1u;control[6]=1u;
             control[7]=0u;control[8]=2u;control[9]=1u;
@@ -516,7 +538,7 @@ void main() {
             int x=segment(X_CURVE,p.b,false);
             int row=segment(Y_CURVE,p.x,false);
             if(s[19]<0.0LF && DT!=d[at+1]) {s[0]=5.0LF;s[9]=0.0LF;return;}
-            if(p.src!=0) {
+            if(LINEARIZED) {
                 saveWeights(20,RAIN_CURVE,rain);
                 saveWeights(23,X_CURVE,x);
                 saveWeights(26,Y_CURVE,row);
@@ -527,8 +549,8 @@ void main() {
             s[14]=interpolate(row,p.x,0.5LF);
             bool raining=d[13]!=0.0LF || s[11]!=0.0LF || s[12]!=0.0LF;
             s[18]=raining?1.0LF:0.0LF;
-            control[1]=(raining||TILED||p.src!=0)?0u:uint(p.kids);
-            control[2]=(raining||TILED||p.src!=0)?uint(NY):uint(p.nc);
+            control[1]=(raining||TILED||LINEARIZED)?0u:uint(p.kids);
+            control[2]=(raining||TILED||LINEARIZED)?uint(NY):uint(p.nc);
         }
     }
 #elif SW_SOURCE
@@ -767,7 +789,7 @@ void main() {
     if(last<FX) skip=last/(NX+1)+1<int(control[1]) || first/(NX+1)>=int(control[2])+1;
     if(first>=FX) skip=(last-FX)/NX+1<int(control[1]) || (first-FX)/NX>=int(control[2])+2;
 #endif
-    if(skip && p.src==0 && !(GRAVITY && PROJECT)) {
+    if(skip && !LINEARIZED && !(GRAVITY && PROJECT)) {
         if(lane==0) {
             d[offset+group]=0.0LF;
             if(DIRECTIONAL) d[offset+SIGNALS+group]=0.0LF;
@@ -840,6 +862,35 @@ void main() {
     if(s[10]==0.0LF) return;
     int k=TILED?tileCell(int(d[QUEUE+group])):id;
     if(liveCell(k) && !outsideBand(k/NX,2)) budget(k);
+#elif defined(SW_AD_CLEAR)
+    if(id==0) {s[0]=0.0LF;control[0]=0u;}
+    for(int i=id;i<AFIRST-AQ;i+=256*blocks) d[AQ+i]=0.0LF;
+#elif defined(SW_AD_SEED)
+    if(id<p.offset) d[AQ+int(d[STORE+2*id])]+=d[STORE+2*id+1];
+#elif defined(SW_AD_SNAPSHOT)
+    if(p.pass<int(d[8]) && liveCell(id)) {
+        putState(SNAPSHOT,id,stateAt(WATER,id));
+        d[SNAPSHOT+3*p.n+id]=d[SOIL+id];
+    }
+#elif defined(SW_AD_REWIND)
+    if(p.pass<int(d[8]) && liveCell(id)) {
+        putState(WATER,id,stateAt(SNAPSHOT,id));
+        d[SOIL+id]=d[SNAPSHOT+3*p.n+id];
+    }
+#elif defined(SW_AD_POST)
+    if(s[10]!=0.0LF && liveCell(id)) pullUpdate(id);
+#elif defined(SW_AD_BUDGET)
+    if(s[10]!=0.0LF && liveCell(id)) pullLimit(id);
+#elif defined(SW_AD_CONTACT)
+    if(s[10]!=0.0LF && id<NF) pullFace(id);
+#elif defined(SW_AD_MID)
+    if(s[10]!=0.0LF && liveCell(id)) pullPredict(id);
+#elif defined(SW_AD_SLOPE)
+    if(s[10]!=0.0LF && liveCell(id)) pullSlope(id);
+#elif defined(SW_AD_PRE)
+    if(s[10]!=0.0LF && liveCell(id)) pullStart(id);
+#elif defined(SW_AD_FORCING)
+    if(s[10]!=0.0LF) pullCurves();
 #elif defined(SW_AD_SOURCE)
     if(s[10]!=0.0LF && liveCell(id)) linearStart(id);
 #elif defined(SW_AD_PREDICT)

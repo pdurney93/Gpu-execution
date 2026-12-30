@@ -522,6 +522,56 @@ class Surface(_TransientWorker):
             data[layout[name]] = a.ravel()
         self._write((data,), b"direction\n")
 
+    def begin_reverse(self):
+        """Clear all cotangent planes on the device."""
+        self._derivative_layout()
+        self._call("reverse_init")
+
+    def seed_reverse(self, observations):
+        """Accumulate sparse output cotangents. Coalesce repeated gauges first."""
+        layout, _ = self._derivative_layout()
+        nodes, weights = [], []
+        for name, ids, seed in observations:
+            if name not in ("depth", "hu", "hv", "soil", "flux_x", "flux_y", "volume_x", "volume_y"):
+                raise ValueError(f"Unsupported observation {name!r}")
+            sl = layout[name]
+            i = np.asarray(ids)
+            w = np.asarray(seed)
+            if (i.ndim != 1 or i.dtype.kind not in "iu" or not i.size or i.min() < 0
+                    or i.max() >= sl.stop-sl.start or w.shape != i.shape or w.dtype.kind not in "fiu"
+                    or not np.isfinite(w).all()):
+                raise ValueError("Invalid hydraulic observation seed")
+            nodes.append(i.astype(np.int64)+sl.start)
+            weights.append(w)
+        unique, group = np.unique(np.concatenate(nodes), return_inverse=True)
+        totals = np.bincount(group, weights=np.concatenate(weights))
+        pairs = np.column_stack((unique, totals)).astype("<f8", copy=False)
+        self._write((pairs,), f"reverse_seed {len(pairs)}\n".encode("ascii"))
+
+    def reverse_steps(self, saved, schedule, *, first=0, checkpoints=0):
+        """Reverse accepted steps from first onward, using a bounded checkpoint tree."""
+        if saved.plan is not self or not saved.release.alive:
+            raise ValueError("Inventory checkpoint belongs to another plan")
+        clock = np.ascontiguousarray(schedule, dtype="<f8")
+        first = operator.index(first)
+        budget = operator.index(checkpoints)
+        if (clock.ndim != 2 or clock.shape[1] != 2 or len(clock) > 16_777_216
+                or not 0 <= first < len(clock) or not 0 <= budget <= 32):
+            raise ValueError("Expected a valid reverse segment and checkpoint count")
+        command = f"reverse {saved.slot} {len(clock)} {first} {budget}\n"
+        raw = self._write((clock,), command.encode("ascii"))
+        replayed, block_size, allocated_bytes = np.frombuffer(raw, dtype="<f8")
+        return dict(replayed=int(replayed), block_size=int(block_size), allocated_bytes=int(allocated_bytes))
+
+    def gradient(self, name):
+        """Read just one input cotangent from the resident reverse pass."""
+        layout, _ = self._derivative_layout()
+        if name not in layout or name.startswith("flux_"):
+            raise ValueError(f"Unsupported hydraulic gradient {name!r}")
+        sl = layout[name]
+        values = np.empty(sl.stop-sl.start, dtype="<f8")
+        return self._call(f"gradient {sl.start} {len(values)}", out=values)
+
     def replay_steps(self, schedule, *, tangent=False):
         """Advance on accepted (start, dt) pairs, with the regular physical guards.
 

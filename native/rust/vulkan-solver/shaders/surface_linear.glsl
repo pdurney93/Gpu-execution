@@ -145,9 +145,8 @@ struct SlopeMap {
     dvec2 cap;
 };
 bool slopeMap(int k,int axis,dvec3 q,dvec2 u,out SlopeMap m) {
-    dvec4 a,b;
-    bool compressed;
-    if(!slopeInputs(k,axis,q,u,a,b,compressed)) return false;
+    int rule=(int(d[p.scale+k])>>(14*axis))&16383;
+    if(rule==0) return false;
     int i=neighbor(k,axis,-1),l=neighbor(k,axis,1);
     m.oneSided=i<0 || l<0;
     m.single=false;
@@ -163,29 +162,25 @@ bool slopeMap(int k,int axis,dvec3 q,dvec2 u,out SlopeMap m) {
         m.left=incrementScale(k,k,i,axis);
         m.right=incrementScale(k,k,l,axis);
     }
-    bool mc=SLOPE_RULE==1 || (SLOPE_RULE==0 && !compressed);
     for(int j=0;j<4;j++) {
-        double mag=min(abs(a[j]),abs(b[j]));
-        double left=0.0LF,right=0.0LF;
-        if(a[j]*b[j]>0.0LF) {
-            if(mc && 2.0LF*mag>=0.5LF*abs(a[j]+b[j])) {left=0.5LF;right=0.5LF;}
-            else if(abs(a[j])<abs(b[j])) left=mc?2.0LF:1.0LF;
-            else right=mc?2.0LF:1.0LF;
-        }
-        m.dl[j]=left;m.dr[j]=right;
+        int code=(rule>>(3*j))&7;
+        m.dl[j]=code==1?1.0LF:(code==3?2.0LF:(code==5?0.5LF:0.0LF));
+        m.dr[j]=code==2?1.0LF:(code==4?2.0LF:(code==5?0.5LF:0.0LF));
     }
-    dvec2 h=m.dl.xy*a.xy+m.dr.xy*b.xy;
-    double cap=min(abs(a.y),abs(b.y));
     m.cap=dvec2(0.);
-    if(abs(h.y)>cap) {
+    if((rule>>12)!=0) {
+        dvec4 a,b;
+        bool compressed;
+        if(!slopeInputs(k,axis,q,u,a,b,compressed)) return false;
+        dvec2 h=m.dl.xy*a.xy+m.dr.xy*b.xy;
+        double cap=min(abs(a.y),abs(b.y));
         double ratio=cap/abs(h.y);
         m.cap=-ratio*h.x/h.y*dvec2(m.dl.y,m.dr.y);
         m.dl.x*=ratio;m.dr.x*=ratio;
-        m.dl.y=double(abs(a.y)<abs(b.y));m.dr.y=1.0LF-m.dl.y;
+        m.dl.y=double((rule>>12)==1);m.dr.y=1.0LF-m.dl.y;
         m.cap+=h.x/h.y*dvec2(m.dl.y,m.dr.y);
-        h*=ratio;
     }
-    return abs(h.x-h.y)<2.0LF*q.x;
+    return true;
 }
 dvec4 linearPrimitive(int k) {
     dvec3 q=stateAt(FIRST,k),dq=stateAt(AFIRST,k);

@@ -100,6 +100,10 @@ pub struct Surface {
     linear_batch: Option<Replay>,
     linear_active: bool,
     linear_ready: bool,
+    snapshot_batch: Option<Replay>,
+    reverse_batch: Option<Replay>,
+    recording: bool,
+    reverse_ready: bool,
     tangent: Option<Replay>,
     transpose: Option<Replay>,
     start: Replay,
@@ -179,9 +183,40 @@ unsafe fn record_action(engine: &Engine, mut p: Params, transpose: bool) -> Resu
     cmd.finish(true)
 }
 
+unsafe fn record_reverse(engine: &Engine, mut p: Params, trials: usize) -> Result<Replay> {
+    let mut cmd = engine.record()?;
+    p[23] = 1;
+    for i in (0..trials).rev() {
+        p[28] = i as i32;
+        cmd.launch("sw_ad_rewind", p, p[0]);
+        cmd.launch("sw_begin", p, 1);
+        cmd.launch("sw_source", p, p[0]);
+        cmd.launch("sw_predict", p, p[0]);
+        cmd.launch("sw_flux", p, p[4]);
+        cmd.launch("sw_decide", p, 256);
+        cmd.launch("sw_donor", p, p[0]);
+        cmd.launch("sw_ad_post", p, p[0]);
+        cmd.launch("sw_ad_budget", p, p[0]);
+        cmd.launch("sw_ad_contact", p, p[4]);
+        cmd.launch("sw_ad_mid", p, p[0]);
+        cmd.launch("sw_ad_slope", p, p[0]);
+        cmd.launch("sw_ad_pre", p, p[0]);
+        if p[6] + p[7] + p[8] > 0 {
+            cmd.launch("sw_ad_forcing", p, 256);
+        }
+    }
+    cmd.launch("sw_status", p, 1);
+    cmd.finish(true)
+}
+
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
-    for _ in 0..trials {
+    for i in 0..trials {
+        if p[22] == 2 {
+            let mut save = p;
+            save[28] = i as i32;
+            cmd.launch("sw_ad_snapshot", save, p[0]);
+        }
         cmd.launch("sw_begin", p, 1);
         if p[15] != 0 {
             cmd.launch("sw_source", p, 256 * p[15]);
@@ -219,7 +254,7 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
         }
         cmd.launch("sw_decide", p, 256);
         cmd.launch("sw_donor", p, p[0]);
-        if p[22] != 0 {
+        if p[22] == 1 {
             cmd.launch("sw_ad_source", p, p[0]);
             cmd.launch("sw_ad_predict", p, p[0]);
             cmd.launch("sw_ad_face", p, p[4]);
@@ -457,7 +492,11 @@ impl Surface {
                 p[20] = i32::try_from(end)?;
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();
                 p[21] = i32::try_from(end)?;
-                end += n;
+                // Limit four-plane snapshots to 64 MiB or one step.
+                let steps = (64 * 1024 * 1024 / (32 * n)).clamp(1, TRIALS);
+                p[24] = steps as i32;
+                end += 3 * n + 16 * f + 4 * n * steps;
+                i32::try_from(end)?;
             }
             let engine = Engine::explicit(
                 pci,
@@ -510,6 +549,10 @@ impl Surface {
                 linear_batch: None,
                 linear_active: false,
                 linear_ready: false,
+                snapshot_batch: None,
+                reverse_batch: None,
+                recording: false,
+                reverse_ready: false,
                 tangent: None,
                 transpose: None,
                 start,
@@ -553,6 +596,7 @@ impl Surface {
     pub fn direction(&mut self, values: &[f64]) -> Result<()> {
         self.require_state()?;
         self.linear_ready = false;
+        self.reverse_ready = false;
         if !self.linearize() || values.len() != self.direction_len() || values.iter().any(nonfinite)
         {
             return Err("invalid surface direction".into());
@@ -595,6 +639,166 @@ impl Surface {
             return Err("nonfinite surface derivative".into());
         }
         Ok(values)
+    }
+    /// One tape block stores only the conserved state and infiltration history.
+    /// Face fluxes and slopes are recomputed from these, never checkpointed.
+    fn tape_steps(&self) -> usize {
+        self.params[24] as usize
+    }
+    pub fn begin_reverse(&mut self) -> Result<()> {
+        self.require_state()?;
+        self.linear_ready = false;
+        self.reverse_ready = false;
+        if !self.linearize() {
+            return Err("hydraulic adjoint unavailable".into());
+        }
+        unsafe {
+            if self.reverse_batch.is_none() {
+                let mut save = self.params;
+                save[22] = 2;
+                self.snapshot_batch = Some(record(&self.engine, save, self.tape_steps())?);
+                self.reverse_batch = Some(record_reverse(
+                    &self.engine,
+                    self.params,
+                    self.tape_steps(),
+                )?);
+            }
+            let mut cmd = self.engine.record()?;
+            cmd.launch("sw_ad_clear", self.params, self.params[0]);
+            self.engine.run(&cmd.finish(true)?, &mut [0.; REPORT])?;
+        }
+        self.reverse_ready = true;
+        Ok(())
+    }
+    pub fn seed(&self, values: &[f64]) -> Result<()> {
+        if !self.reverse_ready
+            || values.len() % 2 != 0
+            || values.is_empty()
+            || values.len() > 16 * self.faces
+        {
+            return Err("invalid hydraulic seed length".into());
+        }
+        let mut last = -1.;
+        for pair in values.chunks_exact(2) {
+            if !pair[1].is_finite()
+                || pair[0].fract() != 0.
+                || pair[0] <= last
+                || pair[0] >= self.direction_len() as f64
+            {
+                return Err("expected unique sorted hydraulic seeds".into());
+            }
+            last = pair[0];
+        }
+        unsafe {
+            self.engine
+                .write_fields(self.params[21] as usize + self.n, values)?;
+            let mut p = self.params;
+            p[30] = i32::try_from(values.len() / 2)?;
+            let mut cmd = self.engine.record()?;
+            cmd.launch("sw_ad_seed", p, p[30]);
+            self.engine.run(&cmd.finish(true)?, &mut [0.; REPORT])?;
+        }
+        Ok(())
+    }
+    pub fn gradient(&self, start: usize, count: usize) -> Result<Vec<f64>> {
+        if !self.reverse_ready
+            || count == 0
+            || start >= self.direction_len()
+            || count > self.direction_len() - start
+        {
+            return Err("invalid hydraulic gradient range".into());
+        }
+        let values = unsafe { self.engine.read(self.params[20] as usize + start, count)? };
+        if values.iter().any(nonfinite) {
+            return Err("nonfinite hydraulic adjoint".into());
+        }
+        Ok(values)
+    }
+    fn prefix(&mut self, slot: usize, clock: &[f64], steps: &mut usize) -> Result<()> {
+        self.restore(slot)?;
+        for chunk in clock.chunks(2 * CLOCK_STEPS) {
+            self.replay_steps(chunk)?;
+            *steps += chunk.len() / 2;
+        }
+        Ok(())
+    }
+    fn reverse_range(
+        &mut self,
+        slot: usize,
+        clock: &[f64],
+        budget: usize,
+        steps: &mut usize,
+    ) -> Result<()> {
+        let capacity = 2 * self.tape_steps();
+        if clock.len() > capacity && budget > 0 {
+            let cut = clock.len().div_ceil(capacity) / 2 * capacity;
+            self.prefix(slot, &clock[..cut], steps)?;
+            let middle = self.checkpoint()?;
+            let right = self.reverse_range(middle, &clock[cut..], budget - 1, steps);
+            self.release(middle)?;
+            right?;
+            return self.reverse_range(slot, &clock[..cut], budget, steps);
+        }
+        let mut end = clock.len();
+        while end > 0 {
+            let start = end.saturating_sub(capacity);
+            self.prefix(slot, &clock[..start], steps)?;
+            self.recording = true;
+            let result = self.replay_steps(&clock[start..end]);
+            self.recording = false;
+            result?;
+            *steps += (end - start) / 2;
+            self.valid = false;
+            let replay = self
+                .reverse_batch
+                .as_ref()
+                .ok_or("missing hydraulic reverse commands")?;
+            unsafe {
+                let timing = self.engine.run(replay, &mut [0.; REPORT])?;
+                if !replay.labels.is_empty() {
+                    let times = self.engine.c.times(timing.start, replay.labels.len())?;
+                    let mut kernels = std::collections::BTreeMap::new();
+                    for (&label, ns) in replay.labels.iter().zip(times) {
+                        *kernels.entry(label).or_insert(0.) += ns * 1e-6;
+                    }
+                    eprintln!("surface reverse kernels_ms={kernels:?}");
+                }
+            }
+            end = start;
+        }
+        Ok(())
+    }
+    /// Reverse only the suffix. Earlier steps reconstruct the starting state
+    /// when output intervals share a checkpoint. Every replay enforces CFL.
+    pub fn reverse_steps(
+        &mut self,
+        slot: usize,
+        clock: &[f64],
+        first: usize,
+        budget: usize,
+    ) -> Result<Vec<f64>> {
+        if !self.reverse_ready || first >= clock.len() / 2 || clock.len() % 2 != 0 || budget > 32 {
+            return Err("invalid hydraulic reverse request".into());
+        }
+        self.reverse_ready = false;
+        let mut steps = 0;
+        let result = if first > 0 {
+            self.prefix(slot, &clock[..2 * first], &mut steps)?;
+            let begin = self.checkpoint()?;
+            let result = self.reverse_range(begin, &clock[2 * first..], budget, &mut steps);
+            self.release(begin)?;
+            result
+        } else {
+            self.reverse_range(slot, clock, budget, &mut steps)
+        };
+        self.restore(slot)?;
+        result?;
+        self.reverse_ready = true;
+        Ok(vec![
+            steps as f64,
+            self.tape_steps() as f64,
+            self.allocated_bytes() as f64,
+        ])
     }
     pub fn implicit_gravity(&self) -> bool {
         self.implicit_gravity
@@ -894,7 +1098,11 @@ impl Surface {
                     self.max_dt
                 };
                 let near_wrap = trace.is_some() && out[3] as usize - saved + TRIALS > CLOCK_STEPS;
-                let replay = if self.linear_active {
+                let replay = if self.recording {
+                    self.snapshot_batch
+                        .as_ref()
+                        .ok_or("missing surface snapshot commands")?
+                } else if self.linear_active {
                     self.linear_batch
                         .as_ref()
                         .ok_or("missing derivative commands")?
