@@ -317,14 +317,15 @@ class Surface(_TransientWorker):
     def set_stages(self, *, stage_x, stage_y):
         self._write(self._stages(stage_x, stage_y), b"stages\n")
 
-    def run(self, duration, *, max_steps=10_000_000):
+    def run(self, duration, *, max_steps=10_000_000, statistics=False):
         """Advance by duration. Volumes include prior accepted intervals."""
         duration = float(duration)
         max_steps = operator.index(max_steps)
         if not np.isfinite(duration) or duration <= 0 or not 0 < max_steps <= 0xFFFFFFFF:
             raise ValueError("invalid duration or step limit")
-        values = self._values(f"run {duration} {max_steps}", 20)
-        return dict(
+        command = "run_stats" if statistics else "run"
+        values = self._values(f"{command} {duration} {max_steps}", 86 if statistics else 20)
+        result = dict(
             elapsed=values[1],
             time_s=values[2],
             steps=int(values[3]),
@@ -344,6 +345,14 @@ class Surface(_TransientWorker):
             batches=int(values[18]),
             gpu_s=values[19] if values[19] >= 0 else None,
         )
+
+        if statistics:
+            result.update(
+                next_dt=values[20],
+                dt_rms_s=np.sqrt(values[21] / result["steps"]),
+                dt_histogram=np.asarray(values[22:], dtype=np.int64),
+            )
+        return result
 
     def _fields(self, first, count):
         out = np.empty((count, *self.shape), dtype="<f8")

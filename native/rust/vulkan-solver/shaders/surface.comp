@@ -445,6 +445,7 @@ shared double losses[256];
 #endif
 void main() {
 #ifdef SW_INIT
+    if(id<66) d[p.bc+id]=0.0LF;
     if(id==0) {
         for(int i=0;i<20;i++) s[i]=0.0LF;
         s[4]=1e100LF;s[7]=d[9];control[0]=0u;
@@ -557,6 +558,10 @@ void main() {
             else {
                 s[10]=1.0LF;s[16]+=DT;s[3]+=1.0LF;
                 s[1]=s[16]>=s[17]?d[7]:s[16]-d[11];
+                // IEEE exponent gives floor(log2(dt)) without a rounded float conversion.
+                int bin=clamp(int((unpackDouble2x32(DT).y>>20)&2047u)-1023+32,0,63);
+                d[p.bc+2+bin]+=1.0LF;
+                d[p.bc+1]+=DT*DT;
                 s[4]=min(s[4],DT);s[5]=max(s[5],DT);
             }
         }
@@ -590,6 +595,7 @@ void main() {
         double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];
         if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
             s[0]=2.0LF;
+        d[p.bc]=s[7];
         d[9]=s[7];d[11]=s[16];s[2]=s[16];
         d[12]+=s[3];s[9]=d[12];
         s[7]=totals[0].w;s[8]=losses[0];

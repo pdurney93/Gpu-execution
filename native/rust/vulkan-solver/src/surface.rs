@@ -85,6 +85,7 @@ pub struct Surface {
     n: usize,
     faces: usize,
     max_dt: f64,
+    statistics: usize,
     checkpoints: Checkpoints,
     valid: bool,
 }
@@ -267,10 +268,12 @@ impl Surface {
                 | (u32::from(forcing.directional_cfl) << 3)
                 | (u32::from(forcing.geometric_predictor) << 4);
             p[12] = i32::try_from(offset)?;
+            let statistics = offset + widths.len();
+            p[13] = i32::try_from(statistics)?;
             let engine = Engine::explicit(
                 pci,
                 "sw_",
-                offset + widths.len(),
+                statistics + 66,
                 ids,
                 f,
                 None,
@@ -306,6 +309,7 @@ impl Surface {
                 n,
                 faces: f,
                 max_dt: data[5],
+                statistics,
                 checkpoints: Checkpoints::default(),
                 valid: true,
             })
@@ -381,6 +385,14 @@ impl Surface {
         }
         self.valid = true;
         Ok(())
+    }
+
+    /// Retrieve the next CFL proposal, sum of squared accepted durations
+    /// and 64 duration bins once per public interval.
+    pub fn advance_with_statistics(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
+        let mut result = self.advance(duration, max_steps)?.to_vec();
+        result.extend(unsafe { self.engine.read(self.statistics, 66)? });
+        Ok(result)
     }
 
     /// Download just the scalar progress record between trial batches.

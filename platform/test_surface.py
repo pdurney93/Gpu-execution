@@ -116,7 +116,13 @@ class SurfaceTest(unittest.TestCase):
         wp.synchronize_device("cuda:0")
         with Surface.from_floodwarp(saved) as plan:
             self._compare_snapshot(plan, saved, 0.0)
-            result = plan.run(0.5)
+            result = plan.run(0.5, statistics=True)
+            ref = end["arrays"]
+            np.testing.assert_array_equal(
+                result["dt_histogram"], ref["dt_histogram"] - saved["arrays"]["dt_histogram"]
+            )
+            self.assertAlmostEqual(result["next_dt"], ref["fv2_cfl_predictor"].item(), places=6)
+            self.assertAlmostEqual(result["dt_rms_s"], np.sqrt(end["control"][6] / result["steps"]), places=6)
             self.assertEqual(result["total_steps"], end["steps"])
             self._compare_snapshot(plan, end, 1.0e-7)
 
