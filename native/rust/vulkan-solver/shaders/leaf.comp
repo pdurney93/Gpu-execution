@@ -45,9 +45,13 @@ layout(local_size_x=256) in;
 #define CORE (WET+p.n)
 #define CELLS (CORE+p.n)
 #define EDGES (CELLS+p.n)
-#define PACKED (p.option!=0 && s[13]!=0.0LF)
-#define COUNT (PACKED?int(control[1]):p.n)
-#define LINKS (PACKED?int(control[2]):M)
+#define PACKED (p.option!=0 && s[33]!=0.0LF)
+#define FAST_N p.dis
+#define FAST_M p.colour
+#define OUTER (p.wc==2)
+#define INNER (p.wc==1)
+#define COUNT (INNER?FAST_N:OUTER?p.n-FAST_N:PACKED?int(control[1]):p.n)
+#define LINKS (INNER?FAST_M:OUTER?M-FAST_M:PACKED?int(control[2]):M)
 #include "surface_physics.glsl"
 
 int rowBegin(int k) {return indices[p.n+k];}
@@ -237,7 +241,7 @@ double donor(int k) {
 void acceptFlux(int f) {
     int k=indices[(d[FACES+f]>=0.0LF?LEFT:RIGHT)+f];
     if(k>=0) for(int i=0;i<3;i++) d[FACES+i*M+f]*=d[THETA+k];
-    d[VOLUME+f]+=d[FACES+f]*d[GEOM+f]*DT;
+    if(p.wc==0) d[VOLUME+f]+=d[FACES+f]*d[GEOM+f]*DT;
 }
 double updateCell(int k) {
     dvec3 q=stateAt(FIRST,k);
@@ -290,9 +294,10 @@ bool touches(int base,int k) {
     }
     return false;
 }
-int cellIndex() {return PACKED?int(d[CELLS+id]):id;}
-int faceIndex() {return PACKED?int(d[EDGES+id]):id;}
+int cellIndex() {return p.wc!=0?indices[p.head+(OUTER?FAST_N:0)+id]:PACKED?int(d[CELLS+id]):id;}
+int faceIndex() {return p.wc!=0?indices[p.h0+(OUTER?FAST_M:0)+id]:PACKED?int(d[EDGES+id]):id;}
 #include "leaf_pressure.glsl"
+#include "leaf_subcycle.glsl"
 double faceCap(int f) {
     if(ROWS>0 && PRESSURE_FACE(f)>=0 && projectFace(f,PRESSURE_FACE(f))) return 1e300LF;
     double cap=hydraulicFace(f);
@@ -311,31 +316,59 @@ double faceCap(int f) {
 void main() {
 #ifdef LF_INIT
     if(id==0) {
-        for(int i=0;i<20;i++) s[i]=0.0LF;
+        for(int i=0;i<64;i++) s[i]=0.0LF;
         control[0]=1u;
         s[11]=double(blocks);
     }
     if(id<M) d[VOLUME+id]=0.0LF;
     double cap=minimumCap(id<p.n?cellCap(id,stateAt(WATER,id)):1e300LF);
     if(lane==0 && group<blocks) d[LIMITS+group]=cap;
+#elif defined(LF_AUTO_CLEAR)
+    if(id==0){control[1]=0u;control[2]=0u;}
+#elif defined(LF_AUTO_PICK)
+    if(id==0){
+        // Same hysteresis as local_active.ActiveSchedule at common times.
+        bool full=control[1]>uint(p.n)/(s[38]!=0.0LF?10u:8u);
+        s[38]=full?1.0LF:0.0LF;
+        s[34]=s[3]+(full?32.0LF:128.0LF);
+        s[9]=double(control[1]);s[10]=s[38];s[11]=double(blocks);
+        s[36]=s[3];s[16]+=1.0LF;control[0]=0u;
+    }
+#elif defined(LF_AUTO_CAP)
+    double cap=1e300LF;
+    if(id<p.n) {
+        dvec3 q=stateAt(WATER,id);
+        if(s[38]!=0.0LF) cap=cellCap(id,q);
+        else if(q.x>DRY) {
+            dvec2 rate=(abs(q.yz)/q.x+sqrt(G*q.x))/cellWidth(id);
+            cap=0.45LF*CFL/max(rate.x,rate.y);
+        }
+    }
+    double best=minimumCap(cap);
+    if(lane==0) d[LIMITS+group]=best;
+#elif defined(LF_AUTO_REPORT)
+    if(id==0) {
+        s[9]=(d[10]!=0.0LF && s[3]>=s[34])?-1.0LF:double(COUNT);
+        s[10]=double(LINKS);
+    }
 #elif defined(LF_BEGIN)
     if(s[6]!=0.0LF){if(id==0){s[9]=0.0LF;s[10]=1.0LF;}return;}
     double cap=min(d[4],bound(LIMITS,int(s[11])));
     if(lane==0) {
         s[10]=0.0LF;
-        s[9]=s[0]==0.0LF && s[1]<d[5] && s[3]<d[6] && (d[7]==0.0LF || s[3]==0.0LF)?1.0LF:0.0LF;
+        s[9]=s[0]==0.0LF && s[1]<d[5] && s[3]<d[6] && (d[10]==0.0LF || s[3]<s[34]) && (d[7]==0.0LF || s[3]==0.0LF)?1.0LF:0.0LF;
         if(s[9]!=0.0LF) {
             if(s[7]>0.0LF) cap=min(cap,s[8]);
             DT=min(cap,(d[5]-s[1])+s[4]);
             if(DT<=0.0LF || !finite64(DT)) {s[0]=1.0LF;s[9]=0.0LF;}
         }
         if(p.option!=0) {
-            bool rebuild=s[9]!=0.0LF && (control[0]!=0u || s[3]-s[12]>=128.0LF);
+            bool rebuild=s[9]!=0.0LF && (control[0]!=0u || s[3]-s[36]>=128.0LF);
             dispatchSize(12,rebuild?blocks:0);
             dispatchSize(16,rebuild?FACE_BLOCKS:0);
             if(rebuild) {
                 control[0]=0u;control[1]=0u;control[2]=0u;
-                s[12]=s[3];s[16]+=1.0LF;
+                s[36]=s[3];s[16]+=1.0LF;
             }
         }
     }
@@ -362,12 +395,15 @@ void main() {
     else for(int j=0;j<5;j++) d[FACES+j*M+id]=0.0LF;
 #elif defined(LF_QUEUE)
     if(id!=0) return;
-    s[13]=control[1]*2u<uint(p.n)?1.0LF:0.0LF;
+    s[33]=control[1]*2u<uint(p.n)?1.0LF:0.0LF;
+    if(d[10]!=0.0LF && control[1]>uint(p.n)/8u && s[7]==0.0LF){
+        s[34]=s[3];s[9]=0.0LF;
+    }
     dispatchSize(4,s[9]==0.0LF?0:max(1,(COUNT+255)/256));
     dispatchSize(8,s[9]==0.0LF?0:max(1,(LINKS+255)/256));
 #elif defined(LF_SOURCE)
-    if(s[9]==0.0LF || id>=COUNT) return;
-    int k=cellIndex();
+    if(s[9]==0.0LF || id>=(OUTER?p.n:COUNT)) return;
+    int k=OUTER?id:cellIndex();
     double loss;
     putState(FIRST,k,splitSource(k,stateAt(WATER,k),loss));
     d[LOSS+k]=loss;
@@ -385,6 +421,7 @@ void main() {
     if(s[9]==0.0LF) return;
     double cap=bound(BOUNDS,max(1,(LINKS+255)/256));
     if(lane==0) {
+        if(p.wc!=0){subcycleDecision(cap);return;}
         s[14]+=double(COUNT);s[15]+=double(LINKS);
         if(DT>cap) {
             s[7]+=1.0LF;s[5]+=1.0LF;s[8]=0.95LF*cap;
@@ -402,7 +439,11 @@ void main() {
 #elif defined(LF_DONOR)
     if(s[10]!=0.0LF && id<COUNT) {int k=cellIndex();d[THETA+k]=donor(k);}
 #elif defined(LF_ACCEPT)
-    if(s[10]!=0.0LF && id<LINKS) acceptFlux(faceIndex());
+    if(s[10]!=0.0LF && id<LINKS) {
+        int f=faceIndex();
+        acceptFlux(f);
+        if(INNER) innerVolume(f,id);
+    }
 #elif defined(LF_UPDATE)
     if(s[10]==0.0LF) return;
     double cap=minimumCap(id<COUNT?updateCell(cellIndex()):1e300LF);
@@ -421,6 +462,6 @@ void main() {
         if(PACKED && q.x>0.0LF && d[CORE+k]==0.0LF) atomicOr(control[0],1u);
     }
 #else
-    pressureStep();
+    pressureStep();cycleStep();
 #endif
 }

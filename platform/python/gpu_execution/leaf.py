@@ -21,6 +21,8 @@ def _field(values, shape, dtype="<f8"):
 class _Leaf(_Worker):
     """One prepared graph, with explicit state and forcing rebinds at output times."""
 
+    auto_switch = False
+
     def __init__(self, *, sites, coverage, endpoints, geometry, metric, interior, rule,
                  gravity, dry, cfl, minimum, maximum, **options):
         n, m = len(sites), len(endpoints)
@@ -67,9 +69,11 @@ class _Leaf(_Worker):
             raise ValueError("Bind local hydraulic state and forcing first")
         if not np.isfinite(duration) or duration <= 0 or not 1 <= operator.index(limit) < 2**53:
             raise ValueError("Invalid local interval")
-        command = (f"advance {float(duration)!r} {int(limit)} {int(bool(sparse))} "
+        auto = self.auto_switch and not one
+        mode = 2 if auto else int(bool(sparse))
+        command = (f"advance {float(duration)!r} {int(limit)} {mode} "
                    f"{int(bool(one))} {int(bool(fixed))}")
-        offset = self._report_size
+        offset = self._report_size + 3*int(auto)
         reply = np.empty(offset+(11 if one else 7)*self.n, dtype="<f8")
         try:
             self._call(command, out=reply)
@@ -86,6 +90,15 @@ class _Leaf(_Worker):
                      faces=int(reply[4]), rebuilds=int(reply[5]), list_s=float(reply[6]),
                      loop_seconds=float(reply[7]))
         stats.update(self._details(reply))
+        if auto:
+            count = int(reply[offset-3])
+            events = self._call("schedules", out=np.empty((count, 4), dtype="<f8"))
+            stats.update(active_cells=int(reply[offset-2]), active_faces=int(reply[offset-1]),
+                         packs=stats["rebuilds"], schedules=[
+                dict(mode="implicit" if kind else "compact", step=int(step),
+                     elapsed_s=float(elapsed), list_cells=int(size))
+                for kind, step, elapsed, size in events
+            ])
         exchange = reply[offset+7*self.n:].reshape(self.n, 4) if one else None
         return stats, fields, exchange
 
@@ -121,6 +134,7 @@ class _Leaf(_Worker):
 class LeafSurface(_Leaf):
     """Direct Vulkan signed-face Hancock execution in the finite-volume worker."""
 
+    supports_subcycles = True
     _report_size = 9
     _rollback = True
 
@@ -128,9 +142,15 @@ class LeafSurface(_Leaf):
     def from_floodwarp(cls, solver, **options):
         if solver.implicit_gravity:
             options["hierarchy"] = solver._pressure.mg
-        return super().from_floodwarp(solver, **options)
+        if solver._subcycle is not None:
+            mask = np.zeros(solver.grid.n, dtype="<i4")
+            mask[solver._subcycle.cells.numpy()] = 1
+            options["fast"] = mask
+        plan = super().from_floodwarp(solver, **options)
+        plan.auto_switch = solver.auto_switch
+        return plan
 
-    def _start(self, payload, *, hierarchy=None):
+    def _start(self, payload, *, hierarchy=None, fast=None):
         self.hierarchy = None
         command = "--surface-leaf"
         if hierarchy is not None:
@@ -151,6 +171,14 @@ class LeafSurface(_Leaf):
             maps = np.concatenate(arrays).astype("<i4")
             payload += (np.array([maps.size], dtype="<u4"), maps)
             self._report_size += 3
+        self.fast = 0
+        if fast is not None:
+            if hierarchy is None:
+                payload += (np.zeros(1, dtype="<u4"),)
+            payload += (_field(fast, (self.n,), "<u4"),)
+            command = "--surface-leaf-cycle"
+            self.fast = int(np.count_nonzero(fast))
+            self._report_size += 2
         binary = executable()
         if binary is None:
             raise RuntimeError("Install the GPU Execution direct release worker")
@@ -166,4 +194,7 @@ class LeafSurface(_Leaf):
             result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,
                           pressure_solves=int(reply[9]), pressure_iterations=int(reply[10]),
                           pressure_max_residual_ratio=float(reply[11]))
+        if self.fast:
+            result.update(subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
+                          rejected_substeps=int(reply[self._report_size-1]))
         return result

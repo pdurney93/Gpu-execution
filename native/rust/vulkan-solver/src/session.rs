@@ -654,7 +654,7 @@ fn empty_field(_: ()) -> Vec<f64> {
     Vec::new()
 }
 
-pub fn leaf(pci: &str, projection: bool) -> Result<()> {
+pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     use gpu_execution_fvm::Leaf;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -670,12 +670,17 @@ pub fn leaf(pci: &str, projection: bool) -> Result<()> {
         &read_values::<i32>(&mut input, 3 * m)?,
         &read_values::<f64>(&mut input, 6 * m)?,
         &read_values::<f64>(&mut input, 2 * interior)?,
-        &if projection {
+        &if mode != "--surface-leaf" {
             let len = read_values::<i32>(&mut input, 1)?[0] as usize;
-            if len == 0 || len > 32 * (n + m) + 64 {
+            if (len == 0 && mode == "--surface-leaf-pressure") || len > 32 * (n + m) + 64 {
                 return Err("invalid leaf projection dimensions".into());
             }
             read_values::<i32>(&mut input, len)?
+        } else {
+            Vec::new()
+        },
+        &if mode == "--surface-leaf-cycle" {
+            read_values::<i32>(&mut input, n)?
         } else {
             Vec::new()
         },
@@ -712,10 +717,12 @@ pub fn leaf(pci: &str, projection: bool) -> Result<()> {
             ),
             ["state"] => plan.state(&read_values::<f64>(&mut input, 7 * n)?),
             ["volume"] => plan.volumes(),
+            ["schedules"] => Ok(plan.schedules.clone()),
             ["advance", duration, limit, sparse, one, fixed] => plan.advance(
                 duration.parse()?,
                 limit.parse()?,
                 *sparse == "1",
+                *sparse == "2",
                 *one == "1",
                 *fixed == "1",
             ),

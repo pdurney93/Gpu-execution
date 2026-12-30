@@ -14,6 +14,10 @@ pub struct Leaf {
     single: Vec<Replay>,
     batch: Vec<Replay>,
     projected: bool,
+    cycle: Option<Replay>,
+    choose: Option<Replay>,
+    pub schedules: Vec<f64>,
+    pub rain_all: bool,
     state: bool,
     controls: bool,
     checkpoints: Checkpoints,
@@ -58,6 +62,7 @@ unsafe fn record(
         cmd.launch("lf_update", p, p[0]);
         cmd.launch("lf_commit", p, p[0]);
     }
+    cmd.launch("lf_auto_report", p, 256);
     cmd.finish(true)
 }
 
@@ -86,6 +91,7 @@ impl Leaf {
         geometry: &[f64],
         metric: &[f64],
         maps: &[i32],
+        fast: &[i32],
     ) -> Result<Self> {
         let (n, m, interior) = Self::dimensions(header)?;
         if settings.len() != 5
@@ -179,6 +185,7 @@ impl Leaf {
         p[..4].copy_from_slice(header);
         let projection = Projection::bind(maps, &mut ids, &mut fields, sites, &mut p)?;
         let projected = p[4] != 0;
+        crate::leaf_subcycle::bind(fast, &mut ids, &mut fields, &mut p)?;
         unsafe {
             let engine = Engine::explicit(
                 pci,
@@ -187,7 +194,7 @@ impl Leaf {
                 &ids,
                 n.max(m),
                 None,
-                Some(projected as u32),
+                Some(projected as u32 | (2 * (!fast.is_empty()) as u32)),
             )?;
             if projected {
                 engine.write_fields(9, &[projection.absolute])?;
@@ -212,12 +219,36 @@ impl Leaf {
                 if projected { 4 } else { 16 },
                 &projection,
             )?];
+            sparse[4] = 0;
+            let explicit = Projection::default();
             if !projected {
-                single.push(record(&engine, sparse, 1, &projection)?);
-                batch.push(record(&engine, sparse, 16, &projection)?);
+                single.push(record(&engine, sparse, 1, &explicit)?);
             }
+            batch.push(record(&engine, sparse, 16, &explicit)?);
+            let choose = if projected {
+                let mut cmd = engine.record()?;
+                cmd.launch("lf_auto_clear", p, 256);
+                for name in ["lf_seed", "lf_ring", "lf_pack"] {
+                    cmd.launch(name, p, p[0]);
+                }
+                cmd.launch("lf_edges", p, p[1]);
+                cmd.launch("lf_auto_pick", p, 256);
+                cmd.launch("lf_auto_cap", p, p[0]);
+                Some(cmd.finish(true)?)
+            } else {
+                None
+            };
+            let cycle = if fast.is_empty() {
+                None
+            } else {
+                Some(crate::leaf_subcycle::record(&engine, p, &projection)?)
+            };
             Ok(Self {
                 projected,
+                cycle,
+                choose,
+                schedules: Vec::new(),
+                rain_all: false,
                 engine,
                 n,
                 m,
@@ -275,6 +306,7 @@ impl Leaf {
                 self.engine.write_fields(offset + self.m, values)?;
             }
         }
+        self.rain_all = rates.chunks_exact(2).all(|row| row[0] > 0.);
         self.controls = true;
         Ok(vec![])
     }
@@ -303,10 +335,14 @@ impl Leaf {
         duration: f64,
         limit: usize,
         sparse: bool,
+        auto: bool,
         one: bool,
         fixed: bool,
     ) -> Result<Vec<f64>> {
-        if sparse && self.projected {
+        if auto && !self.projected {
+            return Err("automatic execution requires a pressure graph".into());
+        }
+        if sparse && (self.projected || self.cycle.is_some()) {
             return Err("compact mode requires explicit steps".into());
         }
         if !self.state
@@ -319,7 +355,19 @@ impl Leaf {
         }
         let regions = [(16, 7 * self.n), (16 + 41 * self.n + 11 * self.m, self.m)];
         let slot = self.checkpoints.save(&mut self.engine, &regions)?;
-        let result = self.interval(duration, limit, one, fixed, sparse as usize);
+        let mut schedule = Vec::new();
+        let result = self.interval(
+            duration,
+            limit,
+            one,
+            fixed,
+            sparse as usize,
+            auto && !one,
+            &mut schedule,
+        );
+        if result.is_ok() {
+            self.schedules = schedule;
+        }
         if result.is_err() {
             self.checkpoints.restore(&self.engine, slot, &regions)?;
         }
@@ -332,7 +380,9 @@ impl Leaf {
         limit: usize,
         one: bool,
         fixed: bool,
-        mode: usize,
+        mut mode: usize,
+        auto: bool,
+        schedule: &mut Vec<f64>,
     ) -> Result<Vec<f64>> {
         let mut out = [0.; REPORT];
         let mut syncs = 0;
@@ -341,10 +391,29 @@ impl Leaf {
                 5,
                 &[duration, limit as f64, one as u8 as f64, fixed as u8 as f64],
             )?;
+            let switching = auto && !self.rain_all;
+            self.engine.write_fields(10, &[switching as u8 as f64])?;
+            if auto && self.rain_all {
+                schedule.extend([1., 0., 0., self.n as f64]);
+            }
+            let mut choose = switching;
             let start = Instant::now();
             self.engine.run(&self.initial, &mut out)?;
             loop {
-                let replay = if one || limit == 1 {
+                if choose {
+                    self.engine.run(self.choose.as_ref().unwrap(), &mut out)?;
+                    syncs += 1;
+                    let next = usize::from(out[10] == 0.);
+                    if schedule.is_empty() || next != mode {
+                        schedule.extend([out[10], out[3], out[1], out[9]]);
+                    }
+                    mode = next;
+                }
+                let replay = if mode == 1 && auto {
+                    &self.batch[1]
+                } else if !one && self.cycle.is_some() {
+                    self.cycle.as_ref().unwrap()
+                } else if one || limit == 1 {
                     &self.single[mode]
                 } else {
                     &self.batch[mode]
@@ -359,6 +428,7 @@ impl Leaf {
                     eprintln!("leaf kernels_ms={kernels:?}");
                 }
                 syncs += 1;
+                choose = switching && out[9] < 0.;
                 if out[6] != 0. {
                     continue;
                 }
@@ -383,6 +453,24 @@ impl Leaf {
             ];
             if self.projected {
                 result.extend(&out[17..20]);
+            }
+            if self.cycle.is_some() {
+                result.extend(&out[12..14]);
+            }
+            if auto {
+                let compact = mode == 1;
+                let nc = if compact && out[9] >= 0. {
+                    out[9]
+                } else if compact {
+                    schedule[schedule.len() - 1]
+                } else {
+                    self.n as f64
+                };
+                result.extend([
+                    (schedule.len() / 4) as f64,
+                    nc,
+                    if compact { out[10] } else { self.m as f64 },
+                ]);
             }
             let data = self
                 .engine

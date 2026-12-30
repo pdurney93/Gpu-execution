@@ -15,6 +15,7 @@ mod hydrology;
 pub use hydrology::{ChannelStorage, DrainControls, Reach};
 mod leaf;
 mod leaf_pressure;
+mod leaf_subcycle;
 mod model;
 mod rebind;
 mod schedule;

@@ -221,6 +221,9 @@ impl Engine {
             {
                 continue;
             }
+            if name.starts_with("lf_sc_") && specialization.unwrap_or(0) & 2 == 0 {
+                continue;
+            }
             if name.starts_with("lf_gr_") && specialization.unwrap_or(0) & 1 == 0 {
                 continue;
             }
@@ -783,7 +786,10 @@ impl Commands<'_> {
         );
         let leaf = p[31] == 1 && name.starts_with("lf_");
         let leaf_dispatch = (leaf && matches!(name, "lf_begin" | "lf_queue"))
-            || matches!(name, "lf_gr_init" | "lf_gr_next");
+            || matches!(
+                name,
+                "lf_gr_init" | "lf_gr_next" | "lf_sc_enter" | "lf_sc_clock"
+            );
         if (tiled && name == "sw_begin") || gravity_dispatch || leaf_dispatch {
             c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
         }
@@ -799,7 +805,30 @@ impl Commands<'_> {
             0,
             bytes(&p),
         );
-        if leaf && !matches!(name, "lf_begin" | "lf_queue" | "lf_decide") {
+        let cycle_slot = if p[15] == 2 && name.starts_with("lf_") {
+            match name {
+                "lf_sc_cap" | "lf_predict" | "lf_donor" => Some(40),
+                "lf_sc_wave" => Some(44),
+                "lf_source" => Some(48),
+                "lf_face" | "lf_accept" => Some(52),
+                "lf_sc_clear" => Some(56),
+                "lf_sc_save" => Some(60),
+                "lf_sc_integral" => Some(64),
+                "lf_update" | "lf_commit" => Some(68),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(slot) = cycle_slot {
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], slot * 4);
+        } else if leaf
+            && !matches!(
+                name,
+                "lf_begin" | "lf_queue" | "lf_decide" | "lf_auto_report"
+            )
+        {
             let offset = match name {
                 "lf_face" | "lf_accept" => 8,
                 "lf_seed" | "lf_ring" | "lf_pack" => 12,

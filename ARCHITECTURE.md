@@ -282,3 +282,19 @@ The final squared volume residual must be finite and at most 1.01 times
 the larger of 1e-18 times squared load and 1e-24 times the row count
 times the square of min(1, minimum selected area). Failure aborts the
 interval. Set DW_VK_PROFILE=1 for per-kernel timestamp totals per batch.
+
+For two-rate grids, `leaf_subcycle.rs` records the outer and inner passes.
+Slow neighbours retain their predicted midpoint and a remaining donor
+budget. The fast side integrates the mass flux, both momentum components
+and both bed corrections. A failed outer signal restores fast states and
+totals before retry. Face volumes enter the interval ledger only after
+the last accepted substep. The single-step transport receipt still takes
+one common hydraulic step.
+
+With automatic switching enabled, evaluate the same two-ring footprint
+as FloodWarp at a common time. Enter projected flow above 1/8 coverage
+and stay there until coverage falls to 1/10 or below. Check for recession
+every 32 common steps, bypass polling for domain-wide rain, and reconsider
+compact lists at the moving front or after 128 steps. Only a count and
+the schedule decision cross the device boundary during review. Manual
+pressure, subcycling and sparse explicit modes remain selectable.
