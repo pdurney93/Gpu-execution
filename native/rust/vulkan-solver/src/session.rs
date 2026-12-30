@@ -433,8 +433,11 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     let (nx, ny) = (header[0] as usize, header[1] as usize);
     let (n, f) = Surface::dimensions(nx, ny)?;
     let started = std::time::Instant::now();
-    let mut forcing = SurfaceForcing::default();
-    let (restart, graded) = if mode == "--surface-options" {
+    let mut forcing = SurfaceForcing {
+        tiles: mode == "--surface-tiles",
+        ..SurfaceForcing::default()
+    };
+    let (restart, graded) = if forcing.tiles || mode == "--surface-options" {
         let options = read_values::<i32>(&mut input, 5)?;
         forcing.limiter = match options[0] {
             0 => SurfaceLimiter::Adaptive,

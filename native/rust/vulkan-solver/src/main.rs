@@ -23,6 +23,7 @@ fn main() -> Result<()> {
         args[1].as_str(),
         "--surface"
             | "--surface-options"
+            | "--surface-tiles"
             | "--surface-forcing"
             | "--surface-restart"
             | "--surface-grid"

@@ -25,6 +25,7 @@ pub struct SurfaceForcing {
     pub limiter: SurfaceLimiter,
     pub directional_cfl: bool,
     pub geometric_predictor: bool,
+    pub tiles: bool,
 }
 
 impl SurfaceForcing {
@@ -94,7 +95,12 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
     for _ in 0..trials {
         cmd.launch("sw_begin", p, 1);
-        cmd.launch("sw_source", p, p[0]);
+        if p[15] != 0 {
+            cmd.launch("sw_source", p, 256 * p[15]);
+            cmd.launch("sw_queue", p, p[15]);
+        } else {
+            cmd.launch("sw_source", p, p[0]);
+        }
         cmd.launch("sw_predict", p, p[0]);
         cmd.launch("sw_flux", p, p[4]);
         cmd.launch("sw_decide", p, 256);
@@ -231,7 +237,20 @@ impl Surface {
             data[16 + 7 * n..16 + 12 * n].copy_from_slice(&history[4..4 + 5 * n]);
             data[16 + 12 * n + f..].copy_from_slice(&history[4 + 5 * n..]);
         }
-        let signals = n.div_ceil(256) + f.div_ceil(256);
+        let columns = nx.div_ceil(8);
+        let tiles = if forcing.tiles {
+            columns * ny.div_ceil(32)
+        } else {
+            0
+        };
+        if tiles > 65535 {
+            return Err("surface tile count exceeds portable dispatch limit".into());
+        }
+        let signals = if forcing.tiles {
+            3 * tiles
+        } else {
+            n.div_ceil(256) + f.div_ceil(256)
+        };
         let fields = 16 + 30 * n + 8 * f + signals * if forcing.directional_cfl { 2 } else { 1 };
         let mut p = [0i32; 32];
         p[..6].copy_from_slice(&[
@@ -249,6 +268,7 @@ impl Surface {
         // Stage faces can inundate an otherwise empty row. A Y face
         // touches the rows on both sides, including at a mask edge.
         let fx = (nx + 1) * ny;
+        let mut stages = vec![0.; tiles];
         p[10] = ny as i32;
         for (i, &kind) in ids[n..].iter().enumerate() {
             if kind != 3 {
@@ -256,6 +276,16 @@ impl Surface {
             }
             let row = if i < fx { i / (nx + 1) } else { (i - fx) / nx };
             let first = row.saturating_sub(usize::from(i >= fx));
+            if forcing.tiles {
+                // Mark both adjacent cells, including a stage on a mask edge.
+                let col = if i < fx { i % (nx + 1) } else { (i - fx) % nx };
+                let left = col.saturating_sub(usize::from(i < fx));
+                for y in first..=row.min(ny - 1) {
+                    for x in left..=col.min(nx - 1) {
+                        stages[(y / 32) * columns + x / 8] = 1.;
+                    }
+                }
+            }
             p[10] = p[10].min(first as i32);
             p[11] = p[11].max((row + 1).min(ny) as i32);
         }
@@ -266,19 +296,25 @@ impl Surface {
             let options = u32::from(graded)
                 | ((forcing.limiter as u32) << 1)
                 | (u32::from(forcing.directional_cfl) << 3)
-                | (u32::from(forcing.geometric_predictor) << 4);
+                | (u32::from(forcing.geometric_predictor) << 4)
+                | (u32::from(forcing.tiles) << 5);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;
+            p[14] = i32::try_from(statistics + 66)?;
+            p[15] = tiles as i32;
             let engine = Engine::explicit(
                 pci,
                 "sw_",
-                statistics + 66,
+                statistics + 66 + 5 * tiles,
                 ids,
-                f,
+                f.max(256 * tiles),
                 None,
                 (options != 0).then_some(options),
             )?;
+            if forcing.tiles {
+                engine.write_fields(statistics + 66, &stages)?;
+            }
             if graded {
                 engine.write_fields(offset, widths)?;
             }

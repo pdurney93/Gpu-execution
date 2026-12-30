@@ -18,6 +18,19 @@ layout(constant_id=0) const int OPTIONS=0;
 #define GRADED (OPTIONS & 1)
 #define SLOPE_RULE ((OPTIONS >> 1) & 3)
 #define DIRECTIONAL ((OPTIONS & 8)!=0)
+#define TILED ((OPTIONS & 32)!=0)
+#define TILES p.wc
+#define NCOLS ((NX+7)/8)
+#define STAGE_TILE p.ac
+#define SEED (STAGE_TILE+TILES)
+#define PREVIOUS (SEED+TILES)
+#define CURRENT (PREVIOUS+TILES)
+#define QUEUE (CURRENT+TILES)
+int tileCell(int tile) {
+    int x=(tile%NCOLS)*8+(lane%8);
+    int y=(tile/NCOLS)*32+(lane/8);
+    return x<NX && y<NY ? y*NX+x : -1;
+}
 #define GEOMETRIC ((OPTIONS & 16)!=0)
 double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
 double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
@@ -53,7 +66,7 @@ double incrementScale(int k,int a,int b,int axis) {
 #define RECIP (FACES+5*NF)
 #define MID_RECIP (RECIP+p.n)
 #define SIGNAL (MID_RECIP+p.n)
-#define SIGNALS (blocks+(NF+255)/256)
+#define SIGNALS (TILED?3*TILES:blocks+(NF+255)/256)
 #define TOTAL_SIGNALS (DIRECTIONAL?2*SIGNALS:SIGNALS)
 // Immutable curve tables have contiguous times followed by ordinates.
 // Per-cell multipliers and optional exponential loss coefficients follow.
@@ -454,6 +467,10 @@ void main() {
     }
 #elif SW_BEGIN
     if(id==0) {
+        if(TILED) {
+            control[4]=0u;control[5]=1u;control[6]=1u;
+            control[7]=0u;control[8]=2u;control[9]=1u;
+        }
         if(control[0]!=0u) s[0]=1.0LF;
         s[9]=s[0]==0.0LF && s[16]<s[17] && s[3]<d[8]?1.0LF:0.0LF;
         if(s[9]!=0.0LF) {
@@ -467,15 +484,34 @@ void main() {
             s[14]=interpolate(row,p.x,0.5LF);
             bool raining=d[13]!=0.0LF || s[11]!=0.0LF || s[12]!=0.0LF;
             s[18]=raining?1.0LF:0.0LF;
-            control[1]=raining?0u:uint(p.kids);
-            control[2]=raining?uint(NY):uint(p.nc);
+            control[1]=(raining||TILED)?0u:uint(p.kids);
+            control[2]=(raining||TILED)?uint(NY):uint(p.nc);
         }
         s[10]=0.0LF;
     }
 #elif SW_SOURCE
     if(s[9]==0.0LF) return;
-    bool live=id<p.n && liveCell(id);
-    if(s[18]==0.0LF) {
+    int k=TILED?tileCell(group):id;
+    bool live=liveCell(k);
+    if(TILED) {
+        if(lane==0) occupied=uint(d[STAGE_TILE+group]);
+        barrier();
+        // Even a sub-threshold positive film can transmit a gravity wave.
+        if(live && (d[WATER+k]>0.0LF || rainAt(k,max(s[11],s[12]))>0.0LF)) {
+            uint mask=1u;
+            if(lane%8==0) mask|=2u;
+            if(lane%8==7) mask|=4u;
+            if(lane<8) mask|=8u;
+            if(lane>=248) mask|=16u;
+            atomicOr(occupied,mask);
+        }
+        barrier();
+        if(lane==0) d[SEED+group]=double(occupied);
+        if(occupied==0u) {
+            if(live) {putState(FIRST,k,dvec3(0.0LF));d[RECIP+k]=0.0LF;d[MID+k]=0.0LF;d[TAKEN+k]=0.0LF;}
+            return;
+        }
+    } else if(s[18]==0.0LF) {
         if(lane==0) occupied=0u;
         barrier();
         if(live && (d[WATER+id]>0.0LF || d[RAIN+id]>0.0LF)) atomicOr(occupied,1u);
@@ -493,18 +529,56 @@ void main() {
     }
     if(!live) return;
     double taken;
-    dvec3 q=source(stateAt(WATER,id),id,false,taken);
-    d[RECIP+id]=q.x>DRY?1.0LF/q.x:0.0LF;
-    putState(FIRST,id,drag(q,id));d[TAKEN+id]=taken;
+    dvec3 q=source(stateAt(WATER,k),k,false,taken);
+    d[RECIP+k]=q.x>DRY?1.0LF/q.x:0.0LF;
+    putState(FIRST,k,drag(q,k));d[TAKEN+k]=taken;
+#elif SW_QUEUE
+    if(s[9]==0.0LF || id>=TILES) return;
+    // Enqueue a halo so each wet tile has all incident faces, including
+    // fluxes owned by a dry neighbour. Retire old tiles only after a
+    // successful clearing pass. Retry proposals never publish a ledger.
+    int col=id%NCOLS;
+    // Only four-connected neighbours can exchange mass in this trial.
+    bool needed=d[SEED+id]!=0.0LF ||
+        (col>0 && (uint(d[SEED+id-1])&4u)!=0u) ||
+        (col+1<NCOLS && (uint(d[SEED+id+1])&2u)!=0u) ||
+        (id>=NCOLS && (uint(d[SEED+id-NCOLS])&16u)!=0u) ||
+        (id+NCOLS<TILES && (uint(d[SEED+id+NCOLS])&8u)!=0u);
+    d[CURRENT+id]=needed?1.0LF:0.0LF;
+    if(s[3]==0.0LF || needed || d[PREVIOUS+id]!=0.0LF) {
+        d[PREVIOUS+id]=1.0LF;
+        uint index=atomicAdd(control[4],1u);
+        d[QUEUE+int(index)]=double(id);
+        atomicAdd(control[7],1u);
+    }
 #elif defined(SW_PREDICT) || defined(SW_FLUX)
     if(s[9]==0.0LF) return;
     dvec2 rate=dvec2(0.0LF);
+    int offset;
+    if(TILED) {
+        int k=tileCell(int(d[QUEUE+group]));
 #ifdef SW_PREDICT
-    int offset=SIGNAL;
+        offset=SIGNAL;
+        if(liveCell(k)) rate=predict(k);
+#else
+        int axis=int(gl_WorkGroupID.y);
+        offset=SIGNAL+(axis+1)*TILES;
+        if(k>=0) {
+            // West and south faces have a unique owner, even at holes.
+            int f=axis==0?k+k/NX:FX+k;
+            double speed=face(f);
+            if(axis==0 && k%NX==NX-1) speed=max(speed,face(f+1));
+            if(axis==1 && k>=p.n-NX) speed=max(speed,face(f+NX));
+            rate[axis]=speed;
+        }
+#endif
+    } else {
+#ifdef SW_PREDICT
+    offset=SIGNAL;
     int first=group*256,last=min(first+255,p.n-1);
     bool skip=last/NX<int(control[1]) || first/NX>=int(control[2]);
 #else
-    int offset=SIGNAL+blocks;
+    offset=SIGNAL+blocks;
     int first=group*256,last=min(first+255,NF-1);
     bool skip=false;
     if(last<FX) skip=last/(NX+1)+1<int(control[1]) || first/(NX+1)>=int(control[2])+1;
@@ -522,6 +596,7 @@ void main() {
 #else
     if(id<NF) rate[id<FX?0:1]=face(id);
 #endif
+    }
     double high=maximumSignal(DIRECTIONAL?rate.x:max(rate.x,rate.y));
     if(lane==0) d[offset+group]=high;
     if(DIRECTIONAL) {
@@ -533,6 +608,7 @@ void main() {
     if(s[9]==0.0LF) return;
     dvec2 rate=dvec2(0.0LF);
     for(int k=lane;k<SIGNALS;k+=256) {
+        if(TILED && k%TILES>=int(control[4])) continue;
         rate.x=max(rate.x,d[SIGNAL+k]);
         if(DIRECTIONAL) rate.y=max(rate.y,d[SIGNAL+SIGNALS+k]);
     }
@@ -567,9 +643,15 @@ void main() {
         }
     }
 #elif defined(SW_DONOR)
-    if(s[10]!=0.0LF && id<p.n && !outsideBand(id/NX,2) && liveCell(id)) budget(id);
+    if(s[10]==0.0LF) return;
+    int k=TILED?tileCell(int(d[QUEUE+group])):id;
+    if(liveCell(k) && !outsideBand(k/NX,2)) budget(k);
 #elif defined(SW_COMMIT)
-    if(s[10]!=0.0LF && id<p.n && liveCell(id)) advanceCell(id);
+    if(s[10]==0.0LF) return;
+    int tile=TILED?int(d[QUEUE+group]):0;
+    if(TILED && lane==0) d[PREVIOUS+tile]=d[CURRENT+tile];
+    int k=TILED?tileCell(tile):id;
+    if(liveCell(k)) advanceCell(k);
 #elif defined(SW_STATUS)
     if(id==0 && control[0]!=0u) s[0]=1.0LF;
 #elif defined(SW_REPORT)

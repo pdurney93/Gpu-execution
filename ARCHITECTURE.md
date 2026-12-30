@@ -86,6 +86,25 @@ environment. The complete release test command is
 driver requires external historical data. New application checks use dev's
 own translation and independent reference.
 
+### FloodWarp dispatch
+
+FloodWarp dev calls the direct worker through create_overland_solver,
+create_model and RunConfig with device="vulkan:0". The Python model owns
+input validation and durable checkpoint identity. The direct worker
+owns every hydraulic update. Return timestep bins and the next proposal
+for native restart. Collect cumulative discharge and gross water ledgers
+only on request. Warp transport stage receipts and hydraulic derivatives
+are still separate capabilities.
+
+Use dense row bounds for broad storms and narrow horizontal bands. For
+sparse columns the source pass marks 8 by 32 tiles and the four edges
+where positive depth or rain can reach another tile. Include prescribed
+stages even on initially dry land. sw_queue emits tile IDs and two Vulkan
+indirect dispatch counts. Predict, flux, donor and commit consume them
+without a host decision. The first trial covers all tiles. Retain old
+work until an accepted clearing pass resets stale face discharges.
+Rejected trials never advance volumes or cumulative water ledgers.
+
 ### Transfer accounting
 
 Session.take_transfers() consumes the staged upload and download byte counts

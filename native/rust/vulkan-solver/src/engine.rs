@@ -694,6 +694,12 @@ impl Commands<'_> {
             self.e.pipelines[name],
         );
         let gate = name == "rotate" && self.e.batch > 1;
+        // Tiled surface plans reuse the control buffer for two indirect
+        // dispatch triples. Never overwrite counts still being consumed.
+        let tiled = p[15] != 0 && name.starts_with("sw_");
+        if tiled && name == "sw_begin" {
+            c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
+        }
         if gate {
             p[31] = self.e.sizes.len() as i32;
             // No previous indirect read may race with the rotation disabling a batch.
@@ -706,7 +712,11 @@ impl Commands<'_> {
             0,
             bytes(&p),
         );
-        if self.indirect {
+        if tiled && matches!(name, "sw_predict" | "sw_flux" | "sw_donor" | "sw_commit") {
+            let offset = if name == "sw_flux" { 28 } else { 16 };
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], offset);
+        } else if self.indirect {
             let i = self
                 .e
                 .sizes
@@ -721,7 +731,7 @@ impl Commands<'_> {
         c.barrier(
             self.cmd,
             COMPUTE,
-            if gate {
+            if gate || (tiled && name == "sw_queue") {
                 COMPUTE | Stage::DRAW_INDIRECT
             } else {
                 COMPUTE

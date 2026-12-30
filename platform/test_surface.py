@@ -25,8 +25,52 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_allclose(q[..., 1:], 0, atol=1e-12)
             self.assertAlmostEqual(status["water_m3"], h.sum() * 1.3 * 0.8)
 
+    def test_indirect_tiles_wet_front_and_recession(self):
+        # Partial tiles, a masked opening, a stage on a tile boundary and
+        # two rain pulses with a dry interval longer than one device batch.
+        ny, nx = 39, 139
+        y, x = np.indices((ny, nx))
+        mask = (x != 63) | (y > 26)
+        bx = np.zeros((ny, nx + 1), dtype=int)
+        bx[8, 64] = 3
+        depth = np.where((x == 31) & (y == 15), 0.8, 0.0)
+        depth[-1, -1] = 1.0e-10
+        options = dict(
+            bed_elevation=0.002 * (x + y),
+            active_mask=mask,
+            depth=depth,
+            dx=np.linspace(0.7, 1.5, nx),
+            dy=1.1,
+            boundary_x=bx,
+            stage_series_x=([0.0, 0.8, 2.0, 5.0], [0.144, 0.45, 0.144, 0.144]),
+            rainfall=([0.0, 0.6, 1.0, 1.2, 3.6, 4.0, 5.0], [0.0, 0.0, 0.004, 0.0, 0.0, 0.002, 0.0]),
+            rainfall_multiplier=np.where(mask & (x > 66), 1.0, 0.0),
+            infiltration=np.where((x > 66) & (x < 120), 0.002, 0.0),
+            maximum_dt=0.09,
+            cfl_policy="directional",
+            timestep_predictor="geometric",
+        )
+        with Surface(**options) as dense, Surface(**options, execution_mode="tiles") as sparse:
+            saved = sparse.checkpoint()
+            for duration in (0.6, 1.4, 1.6, 1.4):
+                a, b = dense.run(duration), sparse.run(duration)
+                for key in ("steps", "rejected_cfl_trials"):
+                    self.assertEqual(a[key], b[key])
+                np.testing.assert_allclose(
+                    dense.get_conservative_state(), sparse.get_conservative_state(), atol=1.0e-11
+                )
+                np.testing.assert_allclose(
+                    dense.get_max_water_depth(), sparse.get_max_water_depth(), atol=1.0e-11
+                )
+                for reader in ("get_face_discharge", "get_cumulative_face_volumes", "get_water_ledger"):
+                    left, right = getattr(dense, reader)(), getattr(sparse, reader)()
+                    for key in left:
+                        np.testing.assert_allclose(left[key], right[key], atol=1.0e-11)
+            sparse.restore(saved)
+            np.testing.assert_array_equal(sparse.get_water_depth(), depth)
+
     def test_single_accepted_step_and_ledger(self):
-        with Surface(dx=1., dy=1., bed_elevation=np.zeros((5, 6)), depth=0.5, infiltration=1.e-5) as plan:
+        with Surface(dx=1.0, dy=1.0, bed_elevation=np.zeros((5, 6)), depth=0.5, infiltration=1.0e-5) as plan:
             start = plan.checkpoint()
             report = plan.step(1.0)
             self.assertGreater(report["rejected_cfl_trials"], 0)

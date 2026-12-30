@@ -26,6 +26,56 @@ def compare(first, second):
         print("independent comparison s", now() - start)
 
 
+def north_channels(device, mode, path):
+    """Two narrow channels wet every row of an otherwise dry floodplain."""
+    from floodwarp import create_overland_solver
+
+    ny, nx = 384, 768
+    y, x = np.indices((ny, nx))
+    river = (abs(x - 63.5) < 2) | (abs(x - 615.5) < 2)
+    h = np.where(river, 0.45, 0.0)
+    bed = -0.004 * y + np.where(river, 0.0, 1.0)
+    start = now()
+    solver = create_overland_solver(
+        nx=nx,
+        ny=ny,
+        dx=10.0,
+        dy=10.0,
+        bed_elevation=bed,
+        active_mask=np.ones_like(river),
+        manning_n=0.035,
+        device=device,
+        execution_mode=mode,
+        explicit_maximum_dt=1.0,
+    )
+    solver.set_water_depth(depth=h)
+    solver.set_momentum(hu=0.0, hv=h * 0.45 ** (2.0 / 3.0) * 0.02 / 0.035)
+    b = np.zeros((ny + 1, nx), dtype=int)
+    b[0, river[0]] = 3
+    b[-1, river[-1]] = 2
+    solver.set_boundary_type_qy(boundary_type=b)
+    solver.set_boundary_stage_qy(stage=np.full_like(b, 0.5, dtype=float))
+    print("model s", now() - start)
+    if device == "vulkan:0":
+        print(solver.prepare(), solver.execution_diagnostics())
+    before = solver.capture_device_state()
+    print("warmup", solver.run_device_loop(duration=1.0))
+    solver.restore_device_state(state=before)
+    start = now()
+    report = solver.run_device_loop(duration=90.0)
+    end = now()
+    q = solver.get_conservative_state()
+    peak = solver.get_max_water_depth()
+    vol = solver.get_cumulative_face_volumes()
+    wall = now() - start
+    print(report, "retrieval", wall - (end - start), "wall", wall, solver.cumulative_accounting())
+    np.savez(
+        path, q=q, peak=peak, x=vol["qx"], y=vol["qy"], work=[report["steps"], report["rejected_cfl_trials"]]
+    )
+    if device == "vulkan:0":
+        solver.close()
+
+
 def channel_case(mode, path):
     """Use the seven original channel output times and a warm captured graph."""
     import warp as wp
@@ -206,6 +256,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("cuda", "vulkan", "tiles", "hybrid", "compare"))
     cases = parser.add_mutually_exclusive_group()
+    cases.add_argument("--north", choices=("auto", "dense", "tiles", "hybrid"))
     cases.add_argument("--channel", action="store_true")
     cases.add_argument("--graded", action="store_true")
     parser.add_argument("--directional", action="store_true")
@@ -214,7 +265,7 @@ if __name__ == "__main__":
     parser.add_argument("path")
     parser.add_argument("candidate", nargs="?")
     args = parser.parse_args()
-    if (args.channel or args.mode == "compare") and (
+    if (args.channel or args.north or args.mode == "compare") and (
         args.directional or args.geometric or args.limiter != "adaptive"
     ):
         parser.error("Hancock options require a dam-break run")
@@ -222,6 +273,10 @@ if __name__ == "__main__":
         if not args.candidate:
             parser.error("supply both receipts")
         compare(args.path, args.candidate)
+    elif args.north:
+        if args.mode not in ("cuda", "vulkan"):
+            parser.error("--north requires cuda or vulkan")
+        north_channels(args.mode + ":0", args.north, args.path)
     elif args.channel:
         channel_case(args.mode, args.path)
     elif args.mode in ("tiles", "hybrid"):

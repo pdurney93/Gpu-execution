@@ -67,8 +67,9 @@ the release worker. Compare with FloodWarp's public factory and CUDA
 graphs using platform/check_surface.py. Use --graded for changing cell
 widths and FLOODWARP_CUDA_RESTART=1 for snapshot tests. Specialize the
 pipeline on graded widths, slope limiter, CFL policy and timestep predictor.
-Keep dimensions and forcing values dynamic. Keep the reference checkout
-read-only. The groundwater Krylov solver and generic Warp importer are
+Keep dimensions and forcing values dynamic. Qualify sparse changes with
+the north-channel fixture and the graded wet-front test. The FloodWarp
+public factory lives on Lincoln-Environmental/floodwarp dev. The groundwater Krylov solver and generic Warp importer are
 unrelated to the explicit shallow-water integrator.
 
 For a single steady confined period with linearize=True retain the

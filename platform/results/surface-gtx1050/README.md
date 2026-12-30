@@ -288,3 +288,49 @@ To isolate the change, read the same 512 by 256 lake at rest (depth
 0.1 m, widths 1 and 2 m) after 0.05 s on one worker. Alternate the two
 getters from 4bf96c0 with the combined call. After one warm-up pair the
 median of seven reads was 4.09 ms for the old pair and 3.19 ms combined.
+
+## Installed public API and sparse north-flowing channels
+
+Use the direct wheel at this revision alongside FloodWarp dev with the
+Vulkan factory and automatic tile selection. Invoke each run in a separate
+process from outside both source checkouts. Use a physical FP64 device.
+All times below are seconds on the same GTX 1050 with Python 3.14.11 and
+NVIDIA Warp 1.17. The earlier 702f1b1e comparison above predates this API.
+
+```sh
+python "$GPU_EXECUTION/platform/check_surface.py" --north hybrid cuda cuda.npz
+python "$GPU_EXECUTION/platform/check_surface.py" --north auto vulkan vk.npz
+python "$GPU_EXECUTION/platform/check_surface.py" compare cuda.npz vk.npz
+```
+
+Two independent north-flowing channels cross every row of a 768 by 384
+grid with 10 m cells. The initial depth is 0.45 m in each four-cell
+channel, with free drainage and a fixed 0.5 m upstream stage. Warm up
+for one second and restore the initial state. Advance 90 s and retrieve
+depth, momentum, maximum depth and integrated volumes on both face sets.
+
+| Mode | Model | Worker setup | Numerical | State and volumes | Warm wall | Process | Peak board MiB | Peak RSS KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CUDA hybrid | 0.216 | included in model | 0.1921 | 0.0095 | 0.2029 | 3.63 | 694 | 429228 |
+| Vulkan auto (tiles) | 0.176 | 0.126 | 0.1168 | 0.0228 | 0.1419 | 3.49 | 574 | 365748 |
+
+The model timer includes runtime initialization and input setters.
+The Vulkan worker reports 0.026 s for cached pipelines within setup.
+The numerical timers exclude compilation. Warm wall includes the 0.0011 s
+CUDA graph recapture or 0.00097 s Vulkan inventory check. Output includes
+host transfers. Process time includes imports, warmup, restore and writing
+NPZ. Board use is device-wide at 100 ms intervals including display load.
+Peak temperatures were 78 and 79 °C. Independent comparison took 0.278 s.
+
+Both paths accepted 126 steps and rejected one proposal. Water balance
+residuals were below 5e-10 m³. Maximum differences were 3.52e-9 m in
+depth and peak, 1.33e-8 m²/s in momentum and 7.44e-6 m³ in face volumes.
+
+Separate development profiles with DW_VK_PROFILE=1 measured 0.406 s
+dense, 0.262 s with 32 by 8 tiles, and 0.129 s with the retained 8 by
+32 tiles. Prediction and face work dropped from 270 to 67 ms combined.
+The retained tile and dense outputs were identical in this case. The
+earlier CUDA tile and hybrid trials took 0.330 and 0.185 s respectively.
+Development profiles had other host work active. Use the installed pair
+for comparison. This is a synthetic scaling case, separate from the
+east-flowing storm channel and catchment simulations.

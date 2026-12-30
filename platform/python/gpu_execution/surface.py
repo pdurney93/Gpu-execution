@@ -107,6 +107,7 @@ class Surface(_TransientWorker):
         maximum_dt=1.0,
         minimum_dt=0.0,
         fp32_power=True,
+        execution_mode="dense",
         limiter="adaptive",
         cfl_policy="legacy",
         timestep_predictor="legacy",
@@ -152,8 +153,15 @@ class Surface(_TransientWorker):
             raise ValueError("expected legacy or directional CFL policy")
         if timestep_predictor not in ("legacy", "geometric"):
             raise ValueError("expected legacy or geometric timestep predictor")
+        if execution_mode not in ("dense", "tiles"):
+            raise ValueError("expected dense or tiles execution")
         controls_header = ()
-        if limiter != "adaptive" or cfl_policy != "legacy" or timestep_predictor != "legacy":
+        if (
+            execution_mode == "tiles"
+            or limiter != "adaptive"
+            or cfl_policy != "legacy"
+            or timestep_predictor != "legacy"
+        ):
             controls_header = (
                 np.array(
                     [
@@ -212,7 +220,7 @@ class Surface(_TransientWorker):
             command = "--surface-grid-restart" if _history is not None else "--surface-grid"
         if controls_header:
             # Older workers must reject these choices rather than run defaults.
-            command = "--surface-options"
+            command = "--surface-tiles" if execution_mode == "tiles" else "--surface-options"
         self._open([binary, command, "-"])
         try:
             self.settings = json.loads(self._write(planes))
@@ -221,7 +229,7 @@ class Surface(_TransientWorker):
             raise
 
     @classmethod
-    def from_floodwarp(cls, state):
+    def from_floodwarp(cls, state, *, execution_mode="dense"):
         """Start or resume a FloodWarp HancockSolver.capture_state() snapshot.
 
         No Warp runtime is needed for import. Use device checkpoints once
@@ -292,7 +300,12 @@ class Surface(_TransientWorker):
             options["stage_" + axis] = fields["stages_" + axis].reshape(shape)
             options["stage_series_" + axis] = config["stage_forcing"][axis]
         return cls(
-            **options, depth=q[..., 0], hu=q[..., 1], hv=q[..., 2], fp32_power=precision == "fp32_power"
+            **options,
+            execution_mode=execution_mode,
+            depth=q[..., 0],
+            hu=q[..., 1],
+            hv=q[..., 2],
+            fp32_power=precision == "fp32_power",
         )
 
     def _rates(self, rain, infiltration):
