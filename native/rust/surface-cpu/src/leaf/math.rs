@@ -256,8 +256,12 @@ fn normal(factor: f64, sign: f64, inside: Q, g: f64) -> (Q, f64) {
             let critical = invariant / 3.;
             let mut c = invariant / 2.;
             for _ in 0..5 {
-                let speed = factor * (c * c / g).powf(2. / 3.);
-                c = critical.max(c - (speed + 2. * c - invariant) / (2. + (4. / 3.) * speed / c));
+                // local_fv1 computes these two literal quotients in
+                // float32 and then widens them for its FP64 Newton solve.
+                let exponent = f64::from(2.0_f32 / 3.0);
+                let gradient = f64::from(4.0_f32 / 3.0);
+                let speed = factor * (c * c / g).powf(exponent);
+                c = critical.max(c - (speed + 2. * c - invariant) / (2. + gradient * speed / c));
             }
             h = c * c / g;
             u = (invariant - 2. * c).max(0.);

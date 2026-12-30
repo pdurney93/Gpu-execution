@@ -42,6 +42,10 @@ class CpuSurface(Surface):
         if execution_mode not in ("dense", "tiles", "compact", "sparse", "auto"):
             raise ValueError("expected dense, compact or auto execution")
         self.mode = "compact" if execution_mode in ("tiles", "sparse") else execution_mode
+        if options.get("linearize"):
+            if self.mode == "compact":
+                raise ValueError("Use dense or auto for explicit hydraulic derivatives")
+            self.mode = "dense"
         super().__init__(execution_mode="dense", **options)
 
     def _binary(self):

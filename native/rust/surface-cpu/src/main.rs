@@ -6,6 +6,7 @@ mod execute;
 mod gravity;
 mod hancock;
 mod leaf;
+mod linear;
 mod model;
 mod pressure;
 
@@ -319,6 +320,7 @@ fn arg<T: std::str::FromStr>(parts: &mut std::str::SplitWhitespace) -> Result<T>
 
 struct Session {
     engine: Engine,
+    actions: Option<linear::Actions>,
     slots: HashMap<usize, State>,
     next: usize,
 }
@@ -334,19 +336,56 @@ impl Session {
             "run" | "run_stats" | "clock" | "step" => {
                 let dt = arg(&mut words)?;
                 let count = if op == "step" { 1 } else { arg(&mut words)? };
-                let mut report = e.run(dt, count, op == "step", op == "clock", &[])?;
+                let mut report = e.run(dt, count, op == "step", op == "clock", &[],None)?;
                 if op == "run" {
                     report.truncate(20);
                 }
                 return Ok(encode(&report));
             }
-            "replay" => {
+            "direction"|"reverse_init"|"reverse_seed"|"gradient"|"linear_gauges"|"reverse"=>{
+                let actions=self.actions.as_mut().ok_or("prepare linearize=True first")?;
+                match op {
+                    "direction"=> {
+                        let data=values(r,actions.len())?;
+                        actions.direction(&data);
+                    }
+                    "reverse_init"=>actions.clear(true),
+                    "reverse_seed"=> {
+                        let count:usize=arg(&mut words)?;
+                        if count>actions.len() {return Err("invalid reverse seed".into());}
+                        actions.seed(&values(r,2*count)?)?;
+                    }
+                    "gradient"=>return Ok(encode(actions.field(arg(&mut words)?,arg(&mut words)?)?)),
+                    "linear_gauges"=> {
+                        let mut data=Vec::new();
+                        while words.clone().next().is_some() {
+                            data.push(actions.field(arg(&mut words)?,1)?[0]);
+                        }
+                        return Ok(encode(&data));
+                    }
+                    _=> {
+                        let id:usize=arg(&mut words)?;
+                        let count:usize=arg(&mut words)?;
+                        let first=arg(&mut words)?;
+                        let budget=arg(&mut words)?;
+                        if !(1..=16_777_216).contains(&count) {return Err("invalid reverse length".into());}
+                        let clock=values(r,2*count)?;
+                        let root=self.slots.get(&id).ok_or("missing reverse checkpoint")?;
+                        return Ok(encode(&actions.pullback(e,root,&clock,first,budget)?));
+                    }
+                }
+                return Ok(Vec::new());
+            }
+            "replay"|"linear_replay" => {
                 let count: usize = arg(&mut words)?;
                 if !(1..=4096).contains(&count) {
                     return Err("invalid replay count".into());
                 }
                 let fixed = values(r, 2 * count)?;
-                return Ok(encode(&e.run(0., count, false, false, &fixed)?));
+                let actions=if op=="linear_replay" {
+                    Some(self.actions.as_mut().ok_or("prepare linearize=True first")?)
+                } else {None};
+                return Ok(encode(&e.run(0., count, false, false, &fixed,actions)?));
             }
             "pressure_system" | "pressure_jvp" | "pressure_vjp" => {
                 let planes = match op {
@@ -509,6 +548,7 @@ fn main() -> io::Result<()> {
         Err(error) => return reply(&mut output, Err(error)),
     };
     let method = args.next().unwrap_or_default();
+    let linearize=method=="--surface-linear";
     let local = method == "--surface-local";
     let implicit = local || method == "--surface-gravity";
     if implicit {
@@ -532,18 +572,23 @@ fn main() -> io::Result<()> {
             _ => return reply(&mut output, Err("invalid pressure solver".into())),
         };
         engine.gravity = Some(gravity::Gravity::new(g, layout, local, polynomial));
-    } else if method != "--surface-options" && !method.is_empty() {
+    } else if !linearize && method != "--surface-options" && !method.is_empty() {
         return reply(&mut output, Err("unsupported CPU surface method".into()));
     }
+    let actions=if linearize {
+        if engine.grid.mode!=Mode::Dense {return reply(&mut output,Err("linearization needs dense execution".into()));}
+        Some(linear::Actions::new(&engine))
+    } else {None};
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
-        "surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
+        "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
-        engine.allocated()
+        engine.allocated()+actions.as_ref().map_or(0,linear::Actions::bytes)
     );
     reply(&mut output, Ok(settings.into_bytes()))?;
     let mut session = Session {
         engine,
+        actions,
         slots: HashMap::new(),
         next: 0,
     };

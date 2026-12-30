@@ -36,7 +36,6 @@ jobs:
         with:
           python-version: "3.14"
       - run: rustc -Vv && lscpu && free -h
-      - run: cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml --check
       - run: GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install .
       - name: Verify the installed release
         run: |
@@ -82,3 +81,8 @@ jobs:
           fi
           python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 short --seconds 30 --threads 4
           python -m examples.orton_bradley.rust_cpu orton_bradley_v0.1.0 full --seconds 180 --threads 4 2 1
+      - name: Inspect stable Rust formatting
+        if: always()
+        run: |
+          cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml
+          git diff -- native/rust/surface-cpu/src

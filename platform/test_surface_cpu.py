@@ -72,6 +72,33 @@ class CpuTests(unittest.TestCase):
                 np.testing.assert_array_equal(plan.get_conservative_state(), expected[0])
                 np.testing.assert_array_equal(plan.gauges([("depth", [0, 1])]), expected[0][0, :2, 0])
 
+    def test_fixed_clock_actions(self):
+        y, x = np.indices((9, 23))
+        rng = np.random.default_rng(357)
+        options = dict(bed_elevation=.003*(x+y), dx=1.5, dy=1.5, depth=.3+.001*rng.normal(size=x.shape),
+                       hu=.02+.01*rng.normal(size=x.shape), hv=.003*rng.normal(size=x.shape), fp32_power=False,
+                       manning_n=.03, maximum_dt=.07, rainfall=([0., .3, 1.], [0., .001, .0001]),
+                       exponential_infiltration=(.0002, .003, .00001), linearize=True)
+        vector = dict(depth=rng.normal(size=x.size)*.01, manning=rng.normal(size=x.size)*.003,
+                      rain_rates=np.array([0., .0002, 0.]), f0=rng.normal(size=x.size)*1.e-5)
+        ids = np.array([4, 19, 42, 107])
+        rows = [("depth", ids), ("hu", ids), ("volume_y", ids), ("soil", ids)]
+        weights = rng.normal(size=(len(rows), len(ids)))
+        with CpuSurface(**options, threads=4) as plan:
+            root = plan.checkpoint()
+            schedule = plan.run(.7, record_clock=True)["schedule"]
+            plan.restore(root)
+            plan.set_direction(vector)
+            plan.replay_steps(schedule, tangent=True)
+            tangent = plan.gauges(rows, tangent=True)
+            plan.begin_reverse()
+            plan.seed_reverse([(key, index, seed) for (key, index), seed in zip(rows, weights, strict=True)])
+            report = plan.reverse_steps(root, schedule, checkpoints=2)
+            self.assertGreater(report["replayed"], len(schedule))
+            projected = sum(np.dot(plan.gradient(k), value) for k, value in vector.items())
+            np.testing.assert_allclose(tangent @ weights.ravel(), projected, rtol=1.e-10, atol=1.e-12)
+            self.assertGreater(np.linalg.norm(tangent), 1.e-5)
+
     def test_lake_and_dry_reactivation(self):
         y, x = np.indices((34, 192))
         z = .001*x + .002*y

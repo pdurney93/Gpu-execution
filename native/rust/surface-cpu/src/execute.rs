@@ -76,11 +76,11 @@ pub struct Engine {
     pub metrics: Metrics,
     pub gravity: Option<Gravity>,
     blocks: Vec<Block>,
-    first: Vec<First>,
-    mid: Vec<Trace>,
-    faces: Vec<[Face; 2]>,
-    donor: Vec<f64>,
-    pending: Vec<Water>,
+    pub(crate) first: Vec<First>,
+    pub(crate) mid: Vec<Trace>,
+    pub(crate) faces: Vec<[Face; 2]>,
+    pub(crate) donor: Vec<f64>,
+    pub(crate) pending: Vec<Water>,
     dense: bool,
     parallel: bool,
     pub failed: bool,
@@ -204,7 +204,7 @@ impl Engine {
         self.metrics.lists += start.elapsed().as_secs_f64();
     }
 
-    fn attempt(&mut self, trial: Trial) -> Result<f64> {
+    pub(crate) fn attempt(&mut self, trial: Trial) -> Result<f64> {
         self.select(trial);
         let grid = &self.grid;
         let blocks = &mut self.blocks;
@@ -496,6 +496,7 @@ impl Engine {
         single: bool,
         clock: bool,
         fixed: &[f64],
+        mut linear: Option<&mut crate::linear::Actions>,
     ) -> Result<Vec<f64>> {
         if self.failed {
             return Err("restore a checkpoint after a failed interval".into());
@@ -552,6 +553,9 @@ impl Engine {
                 }
                 v[6] += 1.;
                 continue;
+            }
+            if let Some(actions)=linear.as_deref_mut() {
+                actions.tangent(self,time,trial)?;
             }
             self.state.time += dt;
             self.state.steps += 1;

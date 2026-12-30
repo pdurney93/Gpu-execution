@@ -166,7 +166,7 @@ impl Grid {
     }
 
     #[inline]
-    fn shock(&self, first: &[First], a: usize, b: usize, axis: usize) -> bool {
+    pub(crate) fn shock(&self, first: &[First], a: usize, b: usize, axis: usize) -> bool {
         let (l, r) = (first[a].q[0], first[b].q[0]);
         if l <= self.dry || r <= self.dry || (l - r).abs() <= 0.04 * l.min(r) {
             return false;
