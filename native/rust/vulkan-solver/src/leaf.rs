@@ -294,18 +294,37 @@ impl Leaf {
     }
 
     pub fn controls(&mut self, rates: &[f64], kinds: &[i32], values: &[f64]) -> Result<Vec<f64>> {
-        let ext = self.m - self.interior;
-        if rates.len() != 2 * self.n
+        if rates.len() != 2 * self.n {
+            return Err("invalid leaf control dimensions".into());
+        }
+        self.control_planes(7, &planes(rates, self.n, 2), kinds, values)
+    }
+
+    // Bits select the complete rain, sink and exterior boundary planes.
+    // A partial rebind is legal only after a full successful binding.
+    pub fn control_planes(
+        &mut self,
+        mask: u8,
+        rates: &[f64],
+        kinds: &[i32],
+        values: &[f64],
+    ) -> Result<Vec<f64>> {
+        let ext = if mask & 4 != 0 {
+            self.m - self.interior
+        } else {
+            0
+        };
+        if !(1..=7).contains(&mask)
+            || (!self.controls && mask != 7)
+            || rates.len() != (mask & 3).count_ones() as usize * self.n
             || kinds.len() != ext
             || values.len() != ext
             || values.iter().any(invalid)
         {
-            return Err("invalid leaf control dimensions".into());
+            return Err("invalid leaf control planes".into());
         }
-        for &rate in rates {
-            if !rate.is_finite() || rate < 0. {
-                return Err("invalid leaf rate".into());
-            }
+        if rates.iter().any(|&rate| !rate.is_finite() || rate < 0.) {
+            return Err("invalid leaf rate".into());
         }
         let mut types = Vec::with_capacity(ext);
         for (&kind, &val) in kinds.iter().zip(values) {
@@ -316,15 +335,19 @@ impl Leaf {
         }
         self.controls = false;
         unsafe {
-            self.engine
-                .write_fields(16 + 20 * self.n, &planes(rates, self.n, 2))?;
+            if !rates.is_empty() {
+                let first = if mask & 1 != 0 { 20 } else { 21 };
+                self.engine.write_fields(16 + first * self.n, rates)?;
+            }
             if ext != 0 {
                 let offset = 16 + 41 * self.n + 12 * self.m + self.interior;
                 self.engine.write_fields(offset, &types)?;
                 self.engine.write_fields(offset + self.m, values)?;
             }
         }
-        self.rain_all = rates.chunks_exact(2).all(|row| row[0] > 0.);
+        if mask & 1 != 0 {
+            self.rain_all = rates[..self.n].iter().all(|&rate| rate > 0.);
+        }
         self.controls = true;
         Ok(vec![])
     }

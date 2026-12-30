@@ -110,7 +110,13 @@ def check_pressure_trajectory(*, smooth, local=False):
         print("Hydraulic transpose", stats["pressure_steps"], tangent @ seeds.ravel(), dot, flush=True)
         np.testing.assert_allclose(tangent @ seeds.ravel(), dot, rtol=1.e-7, atol=1.e-10)
     check = []
-    eps = 3.e-7 if local else 1.e-6
+    # The x slope immediately upstream of gauge 3034 crosses zero at
+    # -1.21e-7. Stay on the executed limiter branch on both sides.
+    eps = 1.e-7 if local else 1.e-6
+    if local:
+        eta = initial["depth"] + initial["bed"]
+        deta = direction["depth"] + direction["bed"]
+        assert eta[30, 93] - eta[30, 92] > eps * abs(deta[30, 93] - deta[30, 92])
     for amount in (0., eps, -eps):
         with CpuSurface.from_floodwarp(state(amount)) as plan:
             plan.replay_steps(clock)

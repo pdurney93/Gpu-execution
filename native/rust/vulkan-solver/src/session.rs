@@ -699,7 +699,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -724,6 +724,16 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
                 &read_values::<i32>(&mut input, m - interior)?,
                 &read_values::<f64>(&mut input, m - interior)?,
             ),
+            ["planes", mask] => {
+                let mask = mask.parse::<u8>()?;
+                let ext = if mask & 4 != 0 { m - interior } else { 0 };
+                plan.control_planes(
+                    mask,
+                    &read_values::<f64>(&mut input, (mask & 3).count_ones() as usize * n)?,
+                    &read_values::<i32>(&mut input, ext)?,
+                    &read_values::<f64>(&mut input, ext)?,
+                )
+            }
             ["state"] => plan.state(&read_values::<f64>(&mut input, 7 * n)?),
             ["volume"] => plan.volumes(),
             ["schedules"] => Ok(plan.schedules.clone()),

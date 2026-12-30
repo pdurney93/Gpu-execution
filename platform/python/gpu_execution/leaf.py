@@ -25,6 +25,7 @@ class _Leaf(_Worker):
     """One prepared graph, with explicit state and forcing rebinds at output times."""
 
     auto_switch = False
+    _plane_updates = False
 
     def __init__(self, *, sites, coverage, endpoints, geometry, metric, interior, rule,
                  gravity, dry, cfl, minimum, maximum, **options):
@@ -33,6 +34,7 @@ class _Leaf(_Worker):
             raise ValueError("Invalid leaf graph size")
         self.n, self.m, self.interior = n, m, interior
         self.has_state = self.has_controls = False
+        self._bound = None
         payload = (_field([n, m, interior, rule], (4,), "<u4"),
                    _field([gravity, dry, cfl, minimum, maximum], (5,)),
                    _field(sites, (n, 9)), _field(coverage, (n,), "<u4"),
@@ -59,6 +61,7 @@ class _Leaf(_Worker):
             raise ValueError("Invalid local sources or boundary types")
         self._send(b"controls\n", arrays)
         self.has_controls = True
+        self._bound = None
 
     def set_state(self, q, totals):
         array = np.column_stack((_field(q, (self.n, 3)), _field(totals, (self.n, 4))))
@@ -130,8 +133,33 @@ class _Leaf(_Worker):
 
     def bind_forcing(self, solver):
         c, f = solver.cells, solver.faces
-        self.set_controls(np.column_stack((c.rain.numpy(), c.infil.numpy())),
-                          f.kind.numpy()[self.interior:], f.boundary_value.numpy())
+        # Public CPU-backed fields can be edited in place. Compare values
+        # against owned copies, including the boundary type and its level.
+        fields = (c.rain.numpy(), c.infil.numpy(), f.kind.numpy()[self.interior:],
+                  f.boundary_value.numpy())
+        old = self._bound
+        changed = tuple(old is None or not np.array_equal(field, old[i])
+                        for i, field in enumerate(fields))
+        if not any(changed):
+            return
+        if self._plane_updates:
+            mask = int(changed[0]) + 2*int(changed[1]) + 4*int(any(changed[2:]))
+            arrays = []
+            for i in (0, 1):
+                if changed[i]:
+                    rate = _field(fields[i], (self.n,))
+                    if np.any(rate < 0.):
+                        raise ValueError("Negative local source rate")
+                    arrays.append(rate)
+            if mask & 4:
+                size = (self.m-self.interior,)
+                arrays.extend((_field(fields[2], size, "<u4"), _field(fields[3], size)))
+            self._send(f"planes {mask}\n".encode(), arrays)
+            self.has_controls = True
+        else:
+            self.set_controls(np.column_stack(fields[:2]), fields[2], fields[3])
+        self._bound = tuple(field.copy() if changed[i] else old[i]
+                            for i, field in enumerate(fields))
 
 
 class LeafSurface(_Leaf):
@@ -203,6 +231,7 @@ class LeafSurface(_Leaf):
         if self.settings.get("leaf_version") != 1:
             self.close()
             raise RuntimeError("Unsupported signed leaf worker")
+        self._plane_updates = self.settings.get("control_planes", False)
         if policy == "measured":
             self._send(b"measure-methods\n", ())
         if predictor == "face":

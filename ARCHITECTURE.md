@@ -343,3 +343,10 @@ Each call starts a new survey. Timings influence the executed trajectory.
 Use fixed hydraulic methods when a reproducible schedule is required.
 Inspect `method_samples` for the accepted durations and measured costs.
 The interval ledger and checkpoint transaction span all candidates.
+
+Leaf plans keep owned copies of the last source and boundary inputs.
+Value checks cover in-place writes as well as the public setters. New
+direct workers advertise `control_planes` and accept independent FP64
+rain, sink and exterior boundary updates. Steady input needs no rebind
+or worker synchronisation. A manual full replacement invalidates the
+comparison cache. Older workers continue to accept complete bindings.

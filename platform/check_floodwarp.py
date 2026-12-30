@@ -215,6 +215,29 @@ def local_channel():
         assert stats["pressure_iterations"] and stats["pressure_max_residual_ratio"]**2 <= 1.01
         np.testing.assert_allclose(worker.get_conservative_state(), model.get_conservative_state(), atol=1.e-11)
         assert abs(worker.cumulative_accounting()["residual"]) < 1.e-10
+        # Repeated output windows retain forcing on the device. Exercise
+        # edits in place, including changes to a previously set boundary.
+        plan = worker._plan
+        plan.take_transfers()
+        worker.set_source_rates(rain=.0001, infil=.00001)
+        plan.bind_forcing(worker)
+        assert plan.take_transfers()["bulk_upload_bytes"] == 0
+        worker.cells.rain.numpy()[3] *= 2.
+        plan.bind_forcing(worker)
+        assert plan.take_transfers()["bulk_upload_bytes"] == grid.n * 8
+        worker.cells.infil.numpy()[0] *= 2.
+        plan.bind_forcing(worker)
+        assert plan.take_transfers()["bulk_upload_bytes"] == grid.n * 8
+        for inflow in (.1, .2):
+            worker.set_boundary_inflow(side="west", discharge_m3_s=inflow)
+            plan.bind_forcing(worker)
+            assert plan.take_transfers()["bulk_upload_bytes"] == 16*(plan.m-plan.interior)
+        before = worker.cumulative_accounting()
+        worker.run_device_loop(duration=.25)
+        after = worker.cumulative_accounting()
+        np.testing.assert_allclose(after["boundary_inflow"]-before["boundary_inflow"], .05, atol=1.e-12)
+        expected = .25*.0001*(grid.areas.sum()+grid.areas[3])
+        np.testing.assert_allclose(after["rain"]-before["rain"], expected, atol=1.e-12)
 
 
 if __name__ == "__main__":
