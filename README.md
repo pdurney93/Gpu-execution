@@ -122,3 +122,8 @@ Run `bash platform/export.sh ../gpu-platform` to extract the committed
 solver, compiler, guides and standalone checks into a new directory.
 
 [AGPL-3.0-only](native/LICENSE) · [Third-party notices](native/THIRD_PARTY_NOTICES.md)
+
+For native calibration use DarcyWarp solve or solve_transient_npf
+with npf_vulkan_calibration=True, then NPFLinearization. Reuse jvp and
+vjp on the accepted trajectory. Explicit checkpoint and restore also
+support separate forward steps. See [the device checkpoint contract](native/rust/vulkan-solver/README.md#saved-native-trajectory-actions).

@@ -374,3 +374,22 @@ before applying diversion priorities or normalizing ordinary fractions.
 An inactive reach has zero supply, bed exchange and prescribed depth.
 A hydraulically detached reach retains its active rating law with zero
 bed coefficient. Neither contributes a groundwater residual or slope.
+
+### Saved native trajectory actions
+
+Session.checkpoint_linearized() retains a completed linearization in
+device memory. Pass its result to Session.solve_linearized through
+checkpoint and release it with close(). Plan::checkpoint_linearized,
+solve_checkpoint and release_linearized implement the corresponding
+Rust operations. A saved action temporarily swaps the physical inputs,
+accepted field history, exchanges and channel derivatives. The latest
+forward result remains public. A single step aliases its live head buffer.
+A longer schedule uses a packed archive following the forcing. Do not
+copy the Krylov vectors or reseed a saved step by replaying the primal.
+
+Each live slot holds the saved fields. Applying a saved operator needs
+one extra scratch slot. The worker recycles released slots in the same
+device pool used by transport plans. memory_bytes gives the payload
+size per slot. Use one resident schedule when the complete trajectory is
+available. An incompatible replacement plan must retain its old worker
+until the last reference is released. Session.retire handles that case.

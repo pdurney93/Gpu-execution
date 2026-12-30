@@ -817,6 +817,7 @@ pub struct Plan {
     completed: usize,
     ready: bool,
     channels_bound: bool,
+    checkpoints: engine::Checkpoints,
     transfer_failed: bool,
     settings: Vec<u8>,
 }
@@ -920,6 +921,7 @@ impl Plan {
                 completed: 0,
                 ready: false,
                 channels_bound: false,
+                checkpoints: engine::Checkpoints::default(),
                 transfer_failed: false,
                 settings: log,
             })

@@ -35,7 +35,7 @@ pub struct Transport {
     fixed: bool,
     linear: Option<KrylovGraph>,
     assembly: Option<Replay>,
-    backups: Vec<(ash::vk::Buffer, bool)>,
+    backups: crate::engine::Checkpoints,
     pending: bool,
     initialized: bool,
     commands: [Option<Replay>; 3],
@@ -241,7 +241,7 @@ impl Transport {
             fixed: false,
             linear: None,
             assembly: None,
-            backups: Vec::new(),
+            backups: crate::engine::Checkpoints::default(),
             pending: false,
             initialized: false,
             commands: [None, None, None],
@@ -382,42 +382,21 @@ impl Transport {
         if !self.initialized || self.mass == 0 {
             return Err("no transient inventory".into());
         }
-        let mut slot = self.backups.len();
-        for (i, (_, used)) in self.backups.iter().enumerate() {
-            if !used {
-                slot = i;
-                break;
-            }
-        }
-        if slot == self.backups.len() {
-            let buffer = unsafe { self.engine.c.allocate((16 * self.n) as u64, false)? };
-            self.backups.push((buffer, false));
-        }
-        self.copy_state(slot, false)?;
-        self.backups[slot].1 = true;
-        Ok(slot)
+        let fields = self.inventory_fields();
+        self.backups.save(&mut self.engine, &fields)
     }
 
-    fn copy_state(&self, slot: usize, restore: bool) -> Result<()> {
+    fn inventory_fields(&self) -> [(usize, usize); 2] {
         let offset = self.n * self.current;
-        unsafe {
-            self.engine.checkpoint_pair(
-                self.backups[slot].0,
-                [self.base + offset, self.mass + offset],
-                self.n,
-                restore,
-            )
-        }
+        [(self.base + offset, self.n), (self.mass + offset, self.n)]
     }
 
     pub fn restore(&mut self, slot: usize, release: bool) -> Result<()> {
-        if !matches!(self.backups.get(slot), Some((_, true))) {
-            return Err("invalid inventory checkpoint".into());
-        }
         if release {
-            self.backups[slot].1 = false;
+            self.backups.release(slot)?;
         } else {
-            self.copy_state(slot, true)?;
+            self.backups
+                .restore(&self.engine, slot, &self.inventory_fields())?;
             self.pending = false;
             self.staged = false;
         }

@@ -239,6 +239,76 @@ impl Plan {
 }
 
 impl Plan {
+    // Save the physical inputs, schedule and its accepted history, and
+    // routed partials. Neither the Krylov work arrays nor the previous
+    // right hand side participate in a later linearization.
+    fn linear_fields(&self) -> Result<[(usize, usize); 3]> {
+        let m = &self.model;
+        let data = m.sensitivity.as_ref().ok_or("linearized plan required")?;
+        if !data.linearized {
+            return Err("linearized plan required".into());
+        }
+        let schedule = m.schedule.as_ref().ok_or("schedule required")?;
+        if self.transfer_failed || !self.ready || (schedule.reaches != 0 && !self.channels_bound) {
+            return Err("expected a completed linearization".into());
+        }
+        let channels = data.history + data.output_len;
+        // With one period, history aliases the live head plane before
+        // the scratch vectors. Longer histories follow the forcing.
+        let inputs = if self.steps() == 1 {
+            schedule.history + m.rows
+        } else {
+            m.input.len()
+        };
+        Ok([
+            (0, inputs),
+            (schedule.upload, data.base - schedule.upload),
+            (channels, m.doubles - channels),
+        ])
+    }
+
+    /// Retain the current accepted trajectory across compatible rebinds.
+    pub fn checkpoint_linearized(&mut self) -> Result<(usize, usize)> {
+        let fields = self.linear_fields()?;
+        let slot = self.checkpoints.save(&mut self.engine, &fields)?;
+        let mut bytes = 0;
+        for (_, n) in fields {
+            bytes += 8 * n;
+        }
+        Ok((slot, bytes))
+    }
+
+    pub fn release_linearized(&mut self, slot: usize) -> Result<()> {
+        self.checkpoints.release(slot)
+    }
+
+    /// Evaluate a saved Jacobian without replacing the public forward result.
+    pub fn solve_checkpoint(
+        &mut self,
+        slot: usize,
+        rhs: &[f64],
+        transpose: bool,
+        log: &mut impl std::io::Write,
+    ) -> Result<Vec<f64>> {
+        self.checkpoints.require(slot)?;
+        let fields = self.linear_fields()?;
+        let current = self.checkpoints.save(&mut self.engine, &fields)?;
+        self.transfer_failed = true;
+        self.ready = false;
+        self.checkpoints.restore(&self.engine, slot, &fields)?;
+        self.transfer_failed = false;
+        self.ready = true;
+        let result = self.solve_linearized(rhs, transpose, log);
+        let failed = self.transfer_failed;
+        self.transfer_failed = true;
+        self.ready = false;
+        self.checkpoints.restore(&self.engine, current, &fields)?;
+        self.checkpoints.release(current)?;
+        self.transfer_failed = failed;
+        self.ready = !failed;
+        result
+    }
+
     /// Apply the inverse physical Jacobian or its transpose to chronological
     /// free-row forcing. Only the chosen sweep runs. The primal history is
     /// unchanged, including at steady-to-transient transitions.

@@ -493,45 +493,6 @@ impl Engine {
         }
         Ok(())
     }
-    // Copy the accepted concentration and inventory together at a fenced
-    // transaction boundary. The context owns the two-plane backup buffer.
-    pub(super) unsafe fn checkpoint_pair(
-        &self,
-        backup: vk::Buffer,
-        fields: [usize; 2],
-        n: usize,
-        restore: bool,
-    ) -> Result<()> {
-        let c = &self.c;
-        let mut copies = [vk::BufferCopy::default(); 2];
-        for (i, field) in fields.iter().copied().enumerate() {
-            if field + n > self.buffer_bytes[0] / 8 {
-                return Err("checkpoint exceeds field range".into());
-            }
-            let (src, dst) = if restore {
-                (i * n, field)
-            } else {
-                (field, i * n)
-            };
-            copies[i] = vk::BufferCopy::default()
-                .src_offset((8 * src) as u64)
-                .dst_offset((8 * dst) as u64)
-                .size((8 * n) as u64);
-        }
-        let (src, dst) = if restore {
-            (backup, self.buffers[0])
-        } else {
-            (self.buffers[0], backup)
-        };
-        c.begin(c.transfer)?;
-        c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
-        c.device.cmd_copy_buffer(c.transfer, src, dst, &copies);
-        c.barrier(c.transfer, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
-        c.end(c.transfer)?;
-        c.submit(c.transfer)?;
-        Ok(())
-    }
-
     pub unsafe fn read(&self, offset: usize, count: usize) -> Result<Vec<f64>> {
         self.read_plane(0, offset, count)
     }
@@ -764,6 +725,121 @@ impl Commands<'_> {
             labels: self.labels,
             download,
         })
+    }
+}
+
+// All slots in a pool use the same packed length. A context owns and
+// recycles the allocations until the plan is dropped. Only fenced copies
+// touch these buffers, never a mapped host pointer.
+#[derive(Default)]
+pub(crate) struct Checkpoints {
+    buffers: Vec<(vk::Buffer, bool)>,
+    size: u64,
+}
+
+impl Checkpoints {
+    pub fn save(&mut self, engine: &mut Engine, regions: &[(usize, usize)]) -> Result<usize> {
+        let size = self.validate(engine, regions)?;
+        let mut available = None;
+        for (i, (_, used)) in self.buffers.iter().enumerate() {
+            if !used {
+                available = Some(i);
+                break;
+            }
+        }
+        let slot = match available {
+            Some(slot) => slot,
+            None => {
+                // SAFETY: size is bounded by validated device field ranges.
+                let buffer = unsafe { engine.c.allocate(size, false)? };
+                self.size = size;
+                self.buffers.push((buffer, false));
+                self.buffers.len() - 1
+            }
+        };
+        self.copy(engine, slot, regions, false)?;
+        self.buffers[slot].1 = true;
+        Ok(slot)
+    }
+
+    pub fn release(&mut self, slot: usize) -> Result<()> {
+        self.require(slot)?;
+        self.buffers[slot].1 = false;
+        Ok(())
+    }
+
+    pub fn require(&self, slot: usize) -> Result<()> {
+        if !matches!(self.buffers.get(slot), Some((_, true))) {
+            return Err("invalid device checkpoint".into());
+        }
+        Ok(())
+    }
+
+    pub fn restore(&self, engine: &Engine, slot: usize, regions: &[(usize, usize)]) -> Result<()> {
+        self.require(slot)?;
+        self.validate(engine, regions)?;
+        self.copy(engine, slot, regions, true)
+    }
+
+    fn validate(&self, engine: &Engine, regions: &[(usize, usize)]) -> Result<u64> {
+        let mut total = 0usize;
+        for &(field, n) in regions {
+            if field > engine.buffer_bytes[0] / 8 || n > engine.buffer_bytes[0] / 8 - field {
+                return Err("checkpoint exceeds field range".into());
+            }
+            total = total.checked_add(n).ok_or("checkpoint size overflow")?;
+        }
+        let size = total.checked_mul(8).ok_or("checkpoint size overflow")? as u64;
+        if size == 0 || (self.size != 0 && self.size != size) {
+            return Err("invalid device checkpoint size".into());
+        }
+        Ok(size)
+    }
+
+    fn copy(
+        &self,
+        engine: &Engine,
+        slot: usize,
+        regions: &[(usize, usize)],
+        restore: bool,
+    ) -> Result<()> {
+        let c = &engine.c;
+        let backup = self.buffers[slot].0;
+        let mut copies = Vec::with_capacity(regions.len());
+        let mut cursor = 0;
+        for &(field, n) in regions {
+            if n == 0 {
+                continue;
+            }
+            let (src, dst) = if restore {
+                (cursor, field)
+            } else {
+                (field, cursor)
+            };
+            copies.push(
+                vk::BufferCopy::default()
+                    .src_offset((8 * src) as u64)
+                    .dst_offset((8 * dst) as u64)
+                    .size((8 * n) as u64),
+            );
+            cursor += n;
+        }
+        let (src, dst) = if restore {
+            (backup, engine.buffers[0])
+        } else {
+            (engine.buffers[0], backup)
+        };
+        // SAFETY: the owner supplies disjoint planes of the same plan.
+        // The ranges and packed length were checked before recording.
+        unsafe {
+            c.begin(c.transfer)?;
+            c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+            c.device.cmd_copy_buffer(c.transfer, src, dst, &copies);
+            c.barrier(c.transfer, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
+            c.end(c.transfer)?;
+            c.submit(c.transfer)?;
+        }
+        Ok(())
     }
 }
 

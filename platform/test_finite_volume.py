@@ -202,6 +202,37 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_device_linearization_checkpoint(self):
+        import numpy as np
+
+        state = np.array([[[1, 2]]])
+        fields = dict(state=state, initial=[10.,10.], faces=(2.*(state == 1), state*0, state*0),
+                      periods=[dict(source=[4], prescribed=[10]),
+                               dict(source=[0], prescribed=[8], storage=[2], transient=True)])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4, linearize=True) as plan:
+            plan.run()
+            old = plan.checkpoint_linearized()
+            self.assertGreater(old.memory_bytes, 0)
+            fields["periods"][1]["storage"] = [6.]
+            plan.rebind(fields)
+            plan.run()
+            heads = plan.trajectory()["heads"].copy()
+            for transpose, rhs, expected, changed in (
+                    (False, [[2], [0]], [1., .5], [1., .75]),
+                    (True, [[0], [4]], [1., 1.], [1.5, .5])):
+                saved, _ = plan.solve_linearized(rhs, transpose=transpose, checkpoint=old)
+                current, _ = plan.solve_linearized(rhs, transpose=transpose)
+                np.testing.assert_allclose(saved[:, 0], expected)
+                np.testing.assert_allclose(current[:, 0], changed)
+                np.testing.assert_array_equal(plan.trajectory()["heads"], heads)
+            slot = old.slot
+            old.close()
+            newer = plan.checkpoint_linearized()
+            self.assertEqual(newer.slot, slot)
+            with self.assertRaisesRegex(ValueError, "checkpoint"):
+                plan.solve_linearized(rhs, checkpoint=old)
+            newer.close()
+
     def test_previous_field_distinct_from_initial_guess(self):
         import numpy as np
 

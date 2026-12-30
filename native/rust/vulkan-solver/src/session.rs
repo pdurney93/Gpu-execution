@@ -23,6 +23,14 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
             plan.rebind_file(path)?;
             return Ok(response);
         }
+        ("save_linear", "") => {
+            let (slot, bytes) = plan.checkpoint_linearized()?;
+            return Ok(format!("{slot} {bytes}").into_bytes());
+        }
+        ("free_linear", slot) => {
+            plan.release_linearized(slot.parse()?)?;
+            return Ok(response);
+        }
         ("trajectory", "") => {
             plan.write_results(&mut response)?;
             return Ok(response);
@@ -96,10 +104,18 @@ fn serve(mut plan: Plan) -> Result<()> {
             }
             plan.bind_channels(&read_values::<f64>(&mut input, count)?)
                 .map(|_| Vec::new())
-        } else if matches!(command, "tangent" | "transpose") {
+        } else if matches!(command, "tangent" | "transpose")
+            || command.starts_with("tangent ")
+            || command.starts_with("transpose ")
+        {
             let rhs = read_values::<f64>(&mut input, plan.rows() * plan.steps())?;
             let mut response = Vec::new();
-            match plan.solve_linearized(&rhs, command == "transpose", &mut response) {
+            let result = if let Some((action, slot)) = command.split_once(' ') {
+                plan.solve_checkpoint(slot.parse()?, &rhs, action == "transpose", &mut response)
+            } else {
+                plan.solve_linearized(&rhs, command == "transpose", &mut response)
+            };
+            match result {
                 Ok(values) => {
                     for value in values {
                         response.extend(value.to_le_bytes());

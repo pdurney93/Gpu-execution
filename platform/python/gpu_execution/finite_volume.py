@@ -80,6 +80,35 @@ class _Worker:
         self.close()
 
 
+class LinearCheckpoint:
+    """Reference to device-local inputs and accepted endpoints."""
+
+    def __init__(self, session):
+        self.session = session
+        self.slot = None
+        slot, size = session._call("save_linear").split()
+        self.memory_bytes = int(size)
+        self.slot = int(slot)
+        session._retained += 1
+
+    def close(self):
+        if self.slot is None:
+            return
+        session = self.session
+        slot, self.slot = self.slot, None
+        session._retained -= 1
+        if session._retired and not session._retained:
+            session.close()
+        elif not session._child.stdin.closed:
+            session._call(f"free_linear {slot}")
+
+    def __del__(self):
+        try:
+            self.close()
+        except (OSError, RuntimeError, ValueError):
+            pass
+
+
 class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
@@ -108,6 +137,8 @@ class Session(_Worker):
             if parts:
                 self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
+            self._retained = 0
+            self._retired = False
         except BaseException:
             self.close()
             raise
@@ -229,7 +260,17 @@ class Session(_Worker):
         self._child.stdin.flush()
         self._receive()
 
-    def solve_linearized(self, forcing, *, transpose=False):
+    def checkpoint_linearized(self):
+        """Save a reusable trajectory without reading the fields back."""
+        return LinearCheckpoint(self)
+
+    def retire(self):
+        """Close a replaced plan once its last saved trajectory is released."""
+        self._retired = True
+        if not self._retained:
+            self.close()
+
+    def solve_linearized(self, forcing, *, transpose=False, checkpoint=None):
         """Solve for one tangent or adjoint history without replaying the primal.
 
         Both input and result have shape (steps, free rows), in time order.
@@ -243,7 +284,12 @@ class Session(_Worker):
         data = np.ascontiguousarray(forcing, dtype="<f8")
         if data.shape != shape:
             raise ValueError("expected one forcing vector per endpoint")
-        self._child.stdin.write(b"transpose\n" if transpose else b"tangent\n")
+        command = "transpose" if transpose else "tangent"
+        if checkpoint is not None:
+            if checkpoint.session is not self or checkpoint.slot is None:
+                raise ValueError("Invalid linearization checkpoint")
+            command += f" {checkpoint.slot}"
+        self._child.stdin.write((command+"\n").encode())
         self._child.stdin.write(memoryview(data).cast("B"))
         self._child.stdin.flush()
         result = self._receive()

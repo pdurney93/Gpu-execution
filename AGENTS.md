@@ -51,3 +51,11 @@ DarcyWarp device="vulkan:0" tests and the matching Warp CUDA case.
 For implicit heat advection use limiter.glsl for the directional or
 strongest-inflow correction. Retain separate increments in face jumps.
 Check a reversing history, a nonuniform mask and failed Newton recovery.
+
+For native DarcyWarp checkpoints keep the ordinary multi-period action
+on the original schedule. Only an explicit checkpoint needs a saved
+device slot. Exercise test_device_linearization_checkpoint and the
+DarcyWarp test_restore_step_without_overwriting_latest_trajectory.
+The one-step head buffer and the multi-step archive have different
+addresses. Include heat and solute rollback checks when changing
+src/engine.rs Checkpoints.
