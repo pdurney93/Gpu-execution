@@ -46,6 +46,11 @@ layout(local_size_x=256) in;
 #define CELLS (CORE+p.n)
 #define EDGES (CELLS+p.n)
 #define PACKED (p.option!=0 && s[33]!=0.0LF)
+// Both rings count towards switching, even when the guarded trial
+// skips dry stencil cells. The fourth uint in each dispatch slot is free.
+#define FOOTPRINT (control[1]+control[3])
+#define ESCAPE control[7]
+#define GUARDED (s[41]!=0.0LF)
 #define FAST_N p.dis
 #define FAST_M p.colour
 #define OUTER (p.wc==2)
@@ -294,6 +299,27 @@ bool touches(int base,int k) {
     }
     return false;
 }
+// Match FloodWarp local_active._grow. A rising bank can still receive
+// water through reconstruction or a source. Check the actual face flux
+// before touching any state, accepted volume or time counter.
+double coreClass(int k) {
+    if(d[WET+k]!=0.0LF) return 2.0LF;
+    double activeClass=0.0LF;
+    for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
+        int edge=edgeAt(e),f=abs(edge)-1;
+        if(f>=INTERIOR) continue;
+        int j=indices[(edge>0?RIGHT:LEFT)+f];
+        if(d[WET+j]==0.0LF) continue;
+        if(!GUARDED || d[BED+k]-d[BED+j]<=1.1LF*d[WATER+j]) return 2.0LF;
+        activeClass=1.0LF;
+    }
+    return activeClass;
+}
+bool included(int k) {return k>=0 && (GUARDED?d[CORE+k]==2.0LF:d[CORE+k]!=0.0LF);}
+void clearList(bool narrow) {
+    control[0]=0u;control[1]=0u;control[2]=0u;control[3]=0u;ESCAPE=0u;
+    s[41]=narrow?1.0LF:0.0LF;
+}
 int cellIndex() {return p.wc!=0?indices[p.head+(OUTER?FAST_N:0)+id]:PACKED?int(d[CELLS+id]):id;}
 int faceIndex() {return p.wc!=0?indices[p.h0+(OUTER?FAST_M:0)+id]:PACKED?int(d[EDGES+id]):id;}
 #include "leaf_pressure.glsl"
@@ -324,16 +350,16 @@ void main() {
     double cap=minimumCap(id<p.n?cellCap(id,stateAt(WATER,id)):1e300LF);
     if(lane==0 && group<blocks) d[LIMITS+group]=cap;
 #elif defined(LF_AUTO_CLEAR)
-    if(id==0){control[1]=0u;control[2]=0u;}
+    if(id==0) clearList(true);
 #elif defined(LF_AUTO_PICK)
     if(id==0){
         // Same hysteresis as local_active.ActiveSchedule at common times.
-        bool full=control[1]>uint(p.n)/(s[38]!=0.0LF?10u:8u);
+        bool full=FOOTPRINT>uint(p.n)/(s[38]!=0.0LF?10u:8u);
         s[38]=full?1.0LF:0.0LF;
         // A survey samples two accepted common steps per candidate.
         // During the hold, use the ordinary hydraulic review frequency.
         s[34]=s[3]+(full?(d[10]==2.0LF?2.0LF:32.0LF):128.0LF);
-        s[9]=double(control[1]);s[10]=s[38];s[11]=double(blocks);
+        s[9]=double(FOOTPRINT);s[10]=s[38];s[11]=double(blocks);
         s[36]=s[3];s[16]+=1.0LF;control[0]=0u;
     }
 #elif defined(LF_AUTO_CAP)
@@ -369,7 +395,9 @@ void main() {
             dispatchSize(12,rebuild?blocks:0);
             dispatchSize(16,rebuild?FACE_BLOCKS:0);
             if(rebuild) {
-                control[0]=0u;control[1]=0u;control[2]=0u;
+                // Stay wide while the front advances. Retry the narrow
+                // list only at the scheduled review or next interval.
+                clearList(control[0]!=2u && (s[3]==0.0LF || control[0]==0u));
                 s[36]=s[3];s[16]+=1.0LF;
             }
         }
@@ -383,22 +411,31 @@ void main() {
     }
     d[WET+id]=live?1.0LF:0.0LF;
 #elif defined(LF_RING)
-    if(id<p.n) d[CORE+id]=touches(WET,id)?1.0LF:0.0LF;
+    if(id<p.n) d[CORE+id]=coreClass(id);
 #elif defined(LF_PACK)
     // A second ring supplies both traces at the edge of the update region.
     if(id>=p.n) return;
-    if(touches(CORE,id)) d[CELLS+int(atomicAdd(control[1],1u))]=double(id);
-    else putState(FIRST,id,dvec3(0.));
+    if(touches(CORE,id)) {
+        if(!GUARDED || included(id)) {
+            d[CELLS+int(atomicAdd(control[1],1u))]=double(id);
+            return;
+        }
+        atomicAdd(control[3],1u);
+        putState(MID,id,dvec3(0.));
+        putField(SX,id,dvec4(0.));putField(SY,id,dvec4(0.));
+        d[THETA+id]=1.0LF;
+    }
+    putState(FIRST,id,dvec3(0.));
 #elif defined(LF_EDGES)
     if(id>=M) return;
     int a=indices[LEFT+id],b=indices[RIGHT+id];
-    if((a>=0 && d[CORE+a]!=0.0LF) || (b>=0 && d[CORE+b]!=0.0LF))
+    if(included(a) || included(b))
         d[EDGES+int(atomicAdd(control[2],1u))]=double(id);
     else for(int j=0;j<5;j++) d[FACES+j*M+id]=0.0LF;
 #elif defined(LF_QUEUE)
     if(id!=0) return;
-    s[33]=control[1]*2u<uint(p.n)?1.0LF:0.0LF;
-    if(d[10]!=0.0LF && s[38]==0.0LF && control[1]>uint(p.n)/8u && s[7]==0.0LF){
+    s[33]=FOOTPRINT*2u<uint(p.n)?1.0LF:0.0LF;
+    if(d[10]!=0.0LF && s[38]==0.0LF && FOOTPRINT>uint(p.n)/8u && s[7]==0.0LF){
         s[34]=s[3];s[9]=0.0LF;
     }
     dispatchSize(4,s[9]==0.0LF?0:max(1,(COUNT+255)/256));
@@ -417,7 +454,16 @@ void main() {
     putField(SX,k,x);putField(SY,k,y);
 #elif defined(LF_FACE)
     if(s[9]==0.0LF) return;
-    double cap=minimumCap(id<LINKS?faceCap(faceIndex()):1e300LF);
+    double limit=1e300LF;
+    if(id<LINKS) {
+        int f=faceIndex();
+        limit=faceCap(f);
+        if(PACKED && GUARDED && d[FACES+f]!=0.0LF) {
+            int a=indices[LEFT+f],b=indices[RIGHT+f];
+            if((a>=0 && !included(a)) || (b>=0 && !included(b))) atomicOr(ESCAPE,1u);
+        }
+    }
+    double cap=minimumCap(limit);
     if(lane==0) d[BOUNDS+group]=cap;
 #elif defined(LF_DECIDE)
     if(s[9]==0.0LF) return;
@@ -425,6 +471,10 @@ void main() {
     if(lane==0) {
         if(p.wc!=0){subcycleDecision(cap);return;}
         s[14]+=double(COUNT);s[15]+=double(LINKS);
+        if(PACKED && GUARDED && ESCAPE!=0u) {
+            control[0]=2u;
+            return;
+        }
         if(DT>cap) {
             s[7]+=1.0LF;s[5]+=1.0LF;s[8]=0.95LF*cap;
             if(s[7]>=12.0LF || d[8]!=0.0LF || cap<=0.0LF) s[0]=2.0LF;

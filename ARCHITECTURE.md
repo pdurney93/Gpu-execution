@@ -277,8 +277,14 @@ drag and contact flux arithmetic in `surface_physics.glsl` with the raster
 solver. No mesh resampling is involved.
 
 Compact execution seeds every positive film, moving cell, rainfall source,
-stage and prescribed inflow. Two rings supply the stencils. Water reaching
-the outer ring invalidates the lists before the next proposal. Lists are
+stage and prescribed inflow. Count both stencil rings for scheduling.
+The guarded trial updates seeds and first-ring cells whose bed rise
+from a seed is at most 1.1 times its depth. Other stencil cells have
+zero state, zero source, zero slopes and unit donor factors. If any
+reconstructed face sends mass across the cut, cancel the trial on the
+device before modifying the clock or ledger. Retry with both rings.
+Water reaching the outer ring then invalidates the lists before the
+next proposal. Lists are
 also refreshed on forcing changes and after 128 steps. Dense dispatch is
 used above half coverage. Only accepted trials modify accumulated volumes.
 A failed interval restores the incoming state and previous volume ledger.

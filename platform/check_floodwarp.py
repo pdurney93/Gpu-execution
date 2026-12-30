@@ -240,6 +240,37 @@ def local_channel():
         np.testing.assert_allclose(after["rain"]-before["rain"], expected, atol=1.e-12)
 
 
+def bank_overtopping():
+    """Skip the dry bank until an actual face flux crosses the guarded cut."""
+    from floodwarp import RectilinearGrid, as_local_grid, create_local_solver
+
+    grid = as_local_grid(RectilinearGrid.uniform(nx=120, ny=6, dx=1.))
+    x, y = grid.centres.T
+    opts = dict(bed_elevation=np.where(x < 5., 0., .64), maximum_dt=.05,
+                boundaries={"west": 1.4}, device="vulkan:0")
+    with create_local_solver(grid, **opts) as dense, create_local_solver(
+        grid, implicit_gravity=True, auto_switch=True, subcycle_mask=x < 12., **opts,
+    ) as compact:
+        for solver in (dense, compact):
+            solver.set_water_depth(np.where(x < 5., .5 + .02*np.sin(y), 0.))
+        for duration in (.25, 1.):
+            reference = dense.run_device_loop(duration=duration)
+            stats = compact.run_device_loop(duration=duration)
+            assert stats["backend"] == "direct_vulkan"
+            assert stats["steps"] == reference["steps"]
+            assert [row["mode"] for row in stats["schedules"]] == ["compact"]
+            if duration == .25:
+                assert stats["schedules"][0]["list_cells"] == 42
+                assert stats["active_cells"] == 30
+            else:
+                assert stats["rebuilds"] > 1
+                assert compact.get_water_depth()[x > 5.].max() > 0.
+            np.testing.assert_array_equal(compact.get_conservative_state(), dense.get_conservative_state())
+            np.testing.assert_array_equal(compact.cells.totals.numpy(), dense.cells.totals.numpy())
+            np.testing.assert_array_equal(compact.get_interval_face_volumes(), dense.get_interval_face_volumes())
+            assert abs(compact.cumulative_accounting()["residual"]) < 1.e-10
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
@@ -247,4 +278,5 @@ if __name__ == "__main__":
     gravity_wave()
     packed_channel()
     local_channel()
+    bank_overtopping()
     print("Installed direct Vulkan hydraulic checks passed")
