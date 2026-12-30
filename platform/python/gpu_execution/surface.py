@@ -318,6 +318,14 @@ class Surface(_TransientWorker):
             raise RuntimeError("Update the Vulkan worker for resident surface controls")
         self._write(planes, command)
 
+    def set_initial_state(self, *, depth, hu=0., hv=0.):
+        """Update depth, momentum, initial peak and storage at time zero."""
+        if not self.settings.get("surface_initial_state"):
+            raise RuntimeError("Update the Vulkan worker for initial-state trials")
+        planes = (_plane(depth, self.shape, "depth", positive=True),
+                  _plane(hu, self.shape, "hu"), _plane(hv, self.shape, "hv"))
+        self._control(planes, b"initial_state\n")
+
     def set_manning(self, *, manning_n):
         """Replace roughness while retaining the current depth and momentum."""
         self._control((_plane(manning_n, self.shape, "Manning roughness", positive=True),), b"manning\n")

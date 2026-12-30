@@ -163,3 +163,10 @@ either axis. The worker advertises surface_stage_controls. Device slots
 include the mutable elevations and exclude immutable time grids. With a
 different grid the caller must prepare a new plan. Static face stages and
 time series are distinct controls. The series takes precedence on its axis.
+
+Surface.set_initial_state updates depth and both momentum components at
+time zero. It uses the same compensated storage integral as preparation,
+including graded cell areas, and resets the peak to the new depth. Restore
+an initial slot before each trial. The worker checks the accepted device
+clock and rejects attempts to change an evolved state. The ordinary
+forward path incurs no extra device transfers.

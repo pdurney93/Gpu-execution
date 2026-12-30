@@ -97,6 +97,11 @@ pub struct Surface {
     report: Replay,
     n: usize,
     faces: usize,
+    nx: usize,
+    widths: Vec<f64>,
+    cell_size: [f64; 2],
+    dry_depth: f64,
+    inactive: Vec<bool>,
     max_dt: f64,
     statistics: usize,
     ordinates: [(usize, usize); 3],
@@ -104,6 +109,34 @@ pub struct Surface {
     soil: (usize, usize),
     checkpoints: Checkpoints,
     valid: bool,
+}
+
+fn is_inactive(code: &i32) -> bool {
+    *code == 0
+}
+
+// Initial storage is the reference for every subsequent physical balance check.
+fn inventory(depth: &[f64], nx: usize, cell_size: [f64; 2], widths: &[f64]) -> Result<f64> {
+    let mut total = 0.;
+    let mut error = 0.;
+    for (k, h) in depth.iter().enumerate() {
+        let volume = if widths.is_empty() {
+            *h
+        } else {
+            h * (widths[k % nx] * widths[nx + k / nx])
+        };
+        let increment = volume - error;
+        let next = total + increment;
+        error = (next - total) - increment;
+        total = next;
+    }
+    if widths.is_empty() {
+        total = total * cell_size[0] * cell_size[1];
+    }
+    if !total.is_finite() {
+        return Err("invalid surface inventory".into());
+    }
+    Ok(total)
 }
 
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
@@ -186,8 +219,6 @@ impl Surface {
         data[13] = widespread_rain(&values[7 + 2 * n..7 + 3 * n]);
         data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
         data[16 + 12 * n..16 + 12 * n + f].copy_from_slice(&values[7 + 7 * n..count]);
-        let mut depth = 0.;
-        let mut error = 0.;
         for k in 0..n {
             let dry = ids[k] == 0 || data[16 + 4 * n + k] == 0.;
             if resumed
@@ -209,24 +240,13 @@ impl Surface {
                 data[16 + 6 * n + k] = 0.;
             }
             data[16 + 7 * n + k] = h;
-            let volume = if graded {
-                h * (widths[k % nx] * widths[nx + k / nx])
-            } else {
-                h
-            };
-            let increment = volume - error;
-            let next = depth + increment;
-            error = (next - depth) - increment;
-            depth = next;
         }
-        data[10] = if graded {
-            depth
-        } else {
-            depth * data[0] * data[1]
-        };
-        if !data[10].is_finite() {
-            return Err("invalid surface inventory".into());
-        }
+        data[10] = inventory(
+            &data[16 + 4 * n..16 + 5 * n],
+            nx,
+            [data[0], data[1]],
+            widths,
+        )?;
         if resumed {
             let history = &values[count..];
             if history[..4 + 5 * n].iter().any(negative)
@@ -384,6 +404,15 @@ impl Surface {
                 report,
                 n,
                 faces: f,
+                nx,
+                widths: forcing.widths,
+                cell_size: [data[0], data[1]],
+                dry_depth: data[3],
+                inactive: if ids[..n].contains(&0) {
+                    ids[..n].iter().map(is_inactive).collect()
+                } else {
+                    Vec::new()
+                },
                 max_dt: data[5],
                 statistics,
                 ordinates,
@@ -491,6 +520,39 @@ impl Surface {
         // SAFETY: range and length come from the validated prepared layout.
         unsafe {
             self.engine.write_fields(offset, values)?;
+        }
+        self.valid = true;
+        Ok(())
+    }
+
+    /// Replace all three conservative planes before the first accepted step.
+    /// Device restore owns the clock, so check it even after checkpoint replay.
+    pub fn set_initial_state(&mut self, values: &[f64]) -> Result<()> {
+        self.require_state()?;
+        let n = self.n;
+        if values.len() != 3 * n || values.iter().any(nonfinite) || values[..n].iter().any(negative)
+        {
+            return Err("invalid initial depth or momentum".into());
+        }
+        let depth = &values[..n];
+        for (k, h) in depth.iter().enumerate() {
+            if (!self.inactive.is_empty() && self.inactive[k] && *h != 0.)
+                || (*h <= self.dry_depth && (values[n + k] != 0. || values[2 * n + k] != 0.))
+            {
+                return Err("invalid dry or inactive initial cell".into());
+            }
+        }
+        let volume = inventory(depth, self.nx, self.cell_size, &self.widths)?;
+        // SAFETY: time and step count are always initialized. The state
+        // and peak occupy four consecutive prepared planes.
+        unsafe {
+            if self.engine.read(11, 2)? != [0., 0.] {
+                return Err("restore an initial checkpoint before changing initial state".into());
+            }
+            self.valid = false;
+            self.engine.write_fields(16 + 4 * n, values)?;
+            self.engine.write_fields(16 + 7 * n, depth)?;
+            self.engine.write_fields(10, &[volume])?;
         }
         self.valid = true;
         Ok(())

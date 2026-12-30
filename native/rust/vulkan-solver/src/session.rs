@@ -410,7 +410,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -557,6 +557,9 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 plan.bind_control(name, &read_values::<f64>(&mut input, count)?)
                     .map(empty_field)
             }
+            ["initial_state"] => plan
+                .set_initial_state(&read_values::<f64>(&mut input, 3 * n)?)
+                .map(empty_field),
             ["sources"] => plan
                 .forcing(false, &read_values::<f64>(&mut input, 2 * n)?)
                 .map(empty_field),

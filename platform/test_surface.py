@@ -11,6 +11,35 @@ from python.gpu_execution.surface import Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_initial_state_trials_rebase_storage_and_peak(self):
+        dx, dy = np.linspace(.5, 2., 12), np.linspace(.8, 1.5, 5)
+        mask = np.ones((5, 12), dtype=int)
+        mask[3, 1] = 0
+        depth = np.broadcast_to(np.linspace(.01, .2, 12), mask.shape) * mask
+        hu, hv = .04 * depth, -.03 * depth
+        options = dict(bed_elevation=np.zeros_like(depth), active_mask=mask,
+                       dx=dx, dy=dy, execution_mode="tiles")
+        with Surface(**options, depth=depth, hu=hu, hv=hv) as fresh:
+            fresh.run(.1)
+            expected = fresh.get_conservative_state()
+        with Surface(**options, depth=.5) as plan:
+            before = plan.checkpoint()
+            for invalid in (dict(depth=.1), dict(depth=0., hu=.01)):
+                with self.assertRaisesRegex(RuntimeError, "dry or inactive"):
+                    plan.set_initial_state(**invalid)
+            plan.set_initial_state(depth=depth, hu=hu, hv=hv)
+            np.testing.assert_array_equal(plan.get_max_water_depth(), depth)
+            report = plan.run(.1)
+            self.assertAlmostEqual(report["water_m3"], (depth * dx * dy[:, None]).sum())
+            np.testing.assert_array_equal(plan.get_conservative_state(), expected)
+            with self.assertRaisesRegex(RuntimeError, "initial checkpoint"):
+                plan.set_initial_state(depth=0.)
+            np.testing.assert_array_equal(plan.get_conservative_state(), expected)
+            plan.restore(before)
+            np.testing.assert_array_equal(plan.get_max_water_depth(), .5 * mask)
+            plan.set_initial_state(depth=0.)
+            self.assertEqual(plan.run(.1)["water_m3"], 0.)
+
     def test_stage_control_offsets_restore_and_negative_datum(self):
         west = np.zeros((5, 14), dtype=int)
         south = np.zeros((6, 13), dtype=int)
