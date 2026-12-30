@@ -32,6 +32,7 @@ int tileCell(int tile) {
     return x<NX && y<NY ? y*NX+x : -1;
 }
 #define GEOMETRIC ((OPTIONS & 16)!=0)
+#define DAMPED ((OPTIONS & 128)!=0)
 double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
 double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
 double sizeAlong(int k,int axis) {return axis==0?xSize(k):ySize(k);}
@@ -635,10 +636,10 @@ void main() {
         } else {
             s[7]=0.95LF*bound;
             // Only the proposal is damped. Always enforce the midpoint limit.
-            if(GEOMETRIC && (DT>bound || bound>1.2LF*DT)) {
+            if(DAMPED || (GEOMETRIC && (DT>bound || bound>1.2LF*DT))) {
                 double span=DT*bound;
                 if(span>0.0LF && finite64(span))
-                    s[7]=(DT>bound?0.90LF:0.95LF)*sqrt(span);
+                    s[7]=(DAMPED || DT>bound?0.90LF:0.95LF)*sqrt(span);
             }
             if(DT>bound && s[19]<0.0LF) s[0]=6.0LF;
             else if(DT>bound) s[6]+=1.0LF;

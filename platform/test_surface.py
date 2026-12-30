@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from python.gpu_execution.surface import Surface
+from python.gpu_execution.surface import ReplayCFLViolation, Surface
 
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
@@ -159,6 +159,7 @@ class SurfaceTest(unittest.TestCase):
     def test_clock_replay_guards_and_rollback(self):
         y,x = np.indices((4,11))
         with Surface(bed_elevation=.01*y, depth=1., dx=1., dy=1., execution_mode="tiles",
+                     timestep_predictor="damped",
                      rainfall=([0., .01, 1.], [0., .01, .02])) as plan:
             before = plan.checkpoint()
             for bad in ([], [[0.,0.]], [[0.,.01],[.011,.02]], [[0.,np.inf]]):
@@ -166,7 +167,8 @@ class SurfaceTest(unittest.TestCase):
                     plan.replay_steps(bad)
             for invalid, reason in (([[.01, .005]], "device clock"), ([[0., .011]], "forcing knot"),
                                     ([[0., .01], [.01, .5]], "CFL limit")):
-                with self.assertRaisesRegex(RuntimeError, reason):
+                error = ReplayCFLViolation if reason == "CFL limit" else RuntimeError
+                with self.assertRaisesRegex(error, reason):
                     plan.replay_steps(invalid)
                 plan.restore(before)
                 np.testing.assert_array_equal(plan.get_water_depth(),1.)

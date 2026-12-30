@@ -25,6 +25,7 @@ pub struct SurfaceForcing {
     pub limiter: SurfaceLimiter,
     pub directional_cfl: bool,
     pub geometric_predictor: bool,
+    pub damped_predictor: bool,
     pub tiles: bool,
 }
 
@@ -205,6 +206,9 @@ impl Surface {
             return Err("invalid surface fields or controls".into());
         }
         forcing.validate(n)?;
+        if forcing.geometric_predictor && forcing.damped_predictor {
+            return Err("conflicting surface timestep predictors".into());
+        }
         let widths = &forcing.widths;
         let graded = !widths.is_empty();
         if graded
@@ -342,7 +346,8 @@ impl Surface {
                 | ((forcing.limiter as u32) << 1)
                 | (u32::from(forcing.directional_cfl) << 3)
                 | (u32::from(forcing.geometric_predictor) << 4)
-                | (u32::from(forcing.tiles) << 5);
+                | (u32::from(forcing.tiles) << 5)
+                | (u32::from(forcing.damped_predictor) << 7);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;
@@ -672,6 +677,10 @@ impl Surface {
         let mut gpu = Some(0.);
         let mut batches = 0;
         let mut kernels = std::collections::BTreeMap::new();
+        // Diagnostic only. Separate trial timestamps require a fence after
+        // each proposal. Never use this mode for production loop timings.
+        let profile_trials =
+            self.engine.c.profile && std::env::var("DW_VK_PROFILE_TRIALS").as_deref() == Ok("1");
         let start = Instant::now();
         unsafe {
             self.engine.write_fields(7, &[duration, max_steps as f64])?;
@@ -706,12 +715,16 @@ impl Surface {
                     self.max_dt
                 };
                 let near_wrap = trace.is_some() && out[3] as usize - saved + TRIALS > CLOCK_STEPS;
-                let replay =
-                    if single_step || near_wrap || (!fixed && duration - out[1] <= 2. * next) {
-                        &self.single
-                    } else {
-                        &self.batch
-                    };
+                let replay = if profile_trials
+                    || single_step
+                    || near_wrap
+                    || (!fixed && duration - out[1] <= 2. * next)
+                {
+                    &self.single
+                } else {
+                    &self.batch
+                };
+                let accepted_before = out[3];
                 let t = match self.engine.run(replay, &mut out) {
                     Ok(timing) => timing,
                     Err(error) => {
@@ -734,6 +747,10 @@ impl Surface {
                 };
                 if !replay.labels.is_empty() {
                     let times = self.engine.c.times(t.start, replay.labels.len())?;
+                    if profile_trials {
+                        eprintln!("surface trial accepted={} dt={} bound={} next={} submit_ns={} wall_ns={} gpu_ns={} kernels_ns={times:?}",
+                            out[3]>accepted_before,out[2],out[8],out[7],t.submit,t.wall,t.gpu.unwrap_or(-1.));
+                    }
                     for (&label, ns) in replay.labels.iter().zip(times) {
                         *kernels.entry(label).or_insert(0.) += ns * 1e-6;
                     }

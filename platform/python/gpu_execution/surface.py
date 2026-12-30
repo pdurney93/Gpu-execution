@@ -10,6 +10,10 @@ import numpy as np
 from .finite_volume import _TransientWorker, executable
 
 
+class ReplayCFLViolation(RuntimeError):
+    """The prescribed trial exceeded the accepted midpoint wave limit."""
+
+
 def _plane(value, shape, name, *, code=None, positive=False):
     raw = np.asarray(value)
     if raw.shape and raw.shape != shape:
@@ -74,7 +78,9 @@ class Surface(_TransientWorker):
 
     limiter selects adaptive, mc or minmod reconstruction. With
     cfl_policy="directional", sum the two directional maximum wave rates.
-    timestep_predictor="geometric" damps rapid proposal changes. Both
+    timestep_predictor="geometric" damps rapid proposal changes. "damped"
+    applies 0.90 * sqrt(dt * bound) even near equilibrium. Both keep
+    the midpoint acceptance test unchanged. The predictor and CFL
     options default to the legacy FloodWarp timestep policy.
 
     rainfall and stage_series_x/y are optional (times_s, values) pairs.
@@ -155,8 +161,9 @@ class Surface(_TransientWorker):
             raise ValueError("expected adaptive, mc or minmod limiter")
         if cfl_policy not in ("legacy", "directional"):
             raise ValueError("expected legacy or directional CFL policy")
-        if timestep_predictor not in ("legacy", "geometric"):
-            raise ValueError("expected legacy or geometric timestep predictor")
+        predictors = ("legacy", "geometric", "damped")
+        if timestep_predictor not in predictors:
+            raise ValueError("expected legacy, geometric or damped timestep predictor")
         if execution_mode not in ("dense", "tiles"):
             raise ValueError("expected dense or tiles execution")
         controls_header = ()
@@ -171,7 +178,7 @@ class Surface(_TransientWorker):
                     [
                         limiters.index(limiter),
                         cfl_policy == "directional",
-                        timestep_predictor == "geometric",
+                        predictors.index(timestep_predictor),
                         _history is not None,
                         bool(widths),
                     ],
@@ -423,7 +430,12 @@ class Surface(_TransientWorker):
         totals = None
         for offset in range(0, len(clock), limit):
             block = clock[offset:offset+limit]
-            raw = self._write((block,), f"replay {len(block)}\n".encode("ascii"))
+            try:
+                raw = self._write((block,), f"replay {len(block)}\n".encode("ascii"))
+            except RuntimeError as error:
+                if str(error) == "surface replay exceeds midpoint CFL limit":
+                    raise ReplayCFLViolation(str(error)) from error
+                raise
             values = np.frombuffer(raw, dtype="<f8")
             if (len(values) != 86 or values[3] != len(block) or values[6] != 0.
                     or values[2] != ends[offset+len(block)-1]):

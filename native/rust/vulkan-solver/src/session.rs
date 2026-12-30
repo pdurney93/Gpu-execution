@@ -477,11 +477,15 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             2 => SurfaceLimiter::Minmod,
             _ => return Err("invalid slope limiter".into()),
         };
-        if options[1..].iter().any(|&v| v != 0 && v != 1) {
+        if !matches!(options[1], 0 | 1)
+            || !matches!(options[2], 0..=2)
+            || options[3..].iter().any(|&v| v != 0 && v != 1)
+        {
             return Err("invalid surface options".into());
         }
         forcing.directional_cfl = options[1] != 0;
-        forcing.geometric_predictor = options[2] != 0;
+        forcing.geometric_predictor = options[2] == 1;
+        forcing.damped_predictor = options[2] == 2;
         (options[3] != 0, options[4] != 0)
     } else {
         (

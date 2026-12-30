@@ -162,5 +162,20 @@ proposal. To match an explicit FloodWarp run, pass `limiter="mc"` or
 `timestep_predictor="geometric"` as needed. Snapshot imports apply these
 choices automatically.
 
+For steep wet fronts with frequent rejections, try
+`timestep_predictor="damped"`. This proposes 0.90 times the geometric
+mean of the last trial duration and its midpoint CFL bound. Every trial
+still has to satisfy the original midpoint test. Compare hydrographs
+and peak depths before switching an established model to a new clock.
+A fixed replay that exceeds the bound raises
+`gpu_execution.surface.ReplayCFLViolation`. Restore the initial checkpoint
+before retrying with an adaptive clock. Keep derivatives on the original
+accepted trajectory.
+
+For diagnosis only, set both `DW_VK_PROFILE=1` and
+`DW_VK_PROFILE_TRIALS=1`. This prints per-trial Vulkan timestamps in
+nanoseconds and forces a fence after each trial. Unset both variables
+before benchmarking normal execution.
+
 See [shallow-water qualification](platform/results/surface-gtx1050/README.md)
 for the supported inputs, limitations and physical CUDA comparison.
