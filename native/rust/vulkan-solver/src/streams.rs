@@ -198,9 +198,12 @@ pub fn bind(
     let fixed_profile = std::env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1");
     let mut anchored = vec![true; n];
     for (step, record) in schedule.steps.iter().enumerate() {
-        let ghb = record.ghb as usize - schedule.upload;
-        for (r, anchor) in anchored.iter_mut().enumerate() {
-            *anchor &= schedule.forcing[ghb + r] > 0.;
+        // A shared address is a bit-identical plane in this schedule.
+        if step == 0 || record.ghb != schedule.steps[step - 1].ghb {
+            let ghb = record.ghb as usize - schedule.upload;
+            for (r, anchor) in anchored.iter_mut().enumerate() {
+                *anchor &= schedule.forcing[ghb + r] > 0.;
+            }
         }
         let streams = record.prescribed as usize + schedule.fixed - schedule.upload;
         let mut group = 0;
@@ -293,13 +296,21 @@ pub fn bind(
     // lower bound on the mean restraint from GHB, storage and packages.
     // The application independently checks the full instantaneous mean.
     if fixed_profile && components == 1 && schedule.fixed == 0 {
+        let mut previous = None;
         for step in &mut schedule.steps {
+            if let Some((address, bits)) = previous {
+                if step.ghb == address {
+                    step.shared_ghb_bits = bits;
+                    continue;
+                }
+            }
             let start = step.ghb as usize - schedule.upload;
             let mean = schedule.forcing[start..start + n].iter().sum::<f64>() / n as f64;
             if !mean.is_finite() {
                 return Err("nonfinite GHB restraint".into());
             }
             step.shared_ghb_bits = mean.to_bits();
+            previous = Some((step.ghb, step.shared_ghb_bits));
         }
     }
     Ok(())

@@ -47,6 +47,22 @@ checks and budgets from 1.752 to 0.172 s. Full saved Vulkan heads were
 unchanged. All four Vulkan runs used 5,226 Newton and 47,870 Krylov
 iterations. CUDA used 4,700 and 45,202. Neither used sparse recovery.
 
+A subsequent setup-only check replayed the first 43-step input four
+times on one warm release worker. The shared frame was 30,163,994 bytes.
+Median elapsed time from sending the prepared parts to receiving the
+acknowledgment, less pipe writes and measured bulk upload, fell from
+74.22 ms at ec51051 to 54.15 ms with schedule scratch reuse and shared
+stress validation. This residual includes client overhead. Repeated
+stress addresses must match bit for bit within the new frame. Storage,
+specific yield, prescribed heads and channel controls remain live.
+
+The first 19 periods exercised the changed schedule decoder on the
+GTX 1050. All 127 steps were accepted and saved heads matched the
+corresponding prefix of the full run. Setup took 1.246 s, solve 3.726 s,
+retrieval 0.223 s, independent verification 0 s and wall 8.306 s with
+380 Newton and 3,689 Krylov iterations. The full-run table above predates
+this change.
+
 A separate transfer instrumentation check used only the first seven
 periods, one 43-step batch. Every saved head matched the complete run.
 The worker received 85,950,662 input bytes in 91.71 ms of pipe writes.

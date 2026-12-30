@@ -70,6 +70,11 @@ fn bytes<T>(data: &[T]) -> &[u8] {
     // Only used with plain integer and IEEE arrays, never struct padding.
     unsafe { std::slice::from_raw_parts(data.as_ptr().cast(), std::mem::size_of_val(data)) }
 }
+
+pub(super) fn field_bytes(values: &[f64]) -> &[u8] {
+    bytes(values)
+}
+
 unsafe fn bindings(
     c: &mut Context,
     buffers: &[vk::Buffer],

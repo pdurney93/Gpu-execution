@@ -14,7 +14,7 @@ pub(crate) fn append_f64(
     read_field(file, &mut values[start..])
 }
 
-fn read_field(file: &mut impl crate::Source, tail: &mut [f64]) -> Result<()> {
+pub(super) fn read_field(file: &mut impl crate::Source, tail: &mut [f64]) -> Result<()> {
     // SAFETY: a mutable f64 slice is initialized, contiguous with no
     // padding, and all possible byte sequences are valid f64 values.
     let bytes = unsafe {

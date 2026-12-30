@@ -11,7 +11,7 @@
 //! DWVK000F and G add scheduled split and diversion controls to D and E.
 //! Keep every step in DIS free-row order. The GPU performs the permutation
 //! when it installs a new period, without downloading the previous state.
-use crate::{model::Params, streams, Result};
+use crate::{engine::field_bytes, model::Params, streams, Result};
 use std::{
     collections::HashMap,
     hash::{DefaultHasher, Hasher},
@@ -88,19 +88,14 @@ struct Fields(HashMap<(usize, u64), Vec<usize>>);
 impl Fields {
     fn retain(&mut self, buffer: &mut [f64], region: Range<usize>, cursor: &mut usize) -> usize {
         let mut fingerprint = DefaultHasher::new();
-        for value in &buffer[region.clone()] {
-            fingerprint.write_u64(value.to_bits());
-        }
+        let data = field_bytes(&buffer[region.clone()]);
+        fingerprint.write(data);
         let candidates = self
             .0
             .entry((region.len(), fingerprint.finish()))
             .or_default();
         for &position in candidates.iter() {
-            if buffer[position..position + region.len()]
-                .iter()
-                .zip(&buffer[region.clone()])
-                .all(|(a, b)| a.to_bits() == b.to_bits())
-            {
+            if field_bytes(&buffer[position..position + region.len()]) == data {
                 return position;
             }
         }
@@ -133,10 +128,8 @@ fn retain_bound(
         if position + region.len() > *cursor {
             return Err("invalid prior schedule offset".into());
         }
-        for i in 0..region.len() {
-            if buffer[position + i].to_bits() != buffer[region.start + i].to_bits() {
-                return Err("input layout changed, shared fields diverged".into());
-            }
+        if field_bytes(&buffer[position..position + region.len()]) != field_bytes(&buffer[region]) {
+            return Err("input layout changed, shared fields diverged".into());
         }
     }
     Ok(position)
@@ -300,7 +293,13 @@ impl Schedule {
             }
         }
         p[19] = base as i32;
-        let mut forcing = principal.to_vec();
+        let capacity = match layout {
+            Some(old) if steps > 1 => old.forcing.len() + minimum / 8,
+            Some(old) => old.forcing.len(),
+            None => principal.len(),
+        };
+        let mut forcing = Vec::with_capacity(capacity);
+        forcing.extend_from_slice(principal);
         if convertible {
             if remaining < steps * minimum + geometry * 8 {
                 return Err("truncated convertible geometry".into());
@@ -332,9 +331,12 @@ impl Schedule {
         // validated count. Padding is never traversed by a shader.
         let reserve = routed && steps > 1 && n >= 1024;
         let mut padding = 0;
-        let mut records = Vec::new();
+        let mut records: Vec<Step> = Vec::new();
         let mut fields = Fields::default();
         let mut unshared = forcing.len();
+        // The initialized tail is scratch. Retain it between periods
+        // so reading repeated planes never has to clear it first.
+        let mut packed = forcing.len();
         for _ in 0..steps {
             let kind = if periods { count(file)? } else { 0 };
             if kind > 2 || (kind == 2 && !records.is_empty()) {
@@ -352,7 +354,8 @@ impl Schedule {
                 if upload + unshared + n > history {
                     return Err("truncated storage head".into());
                 }
-                let offset = forcing.len();
+                // Only the first period may carry a separate datum.
+                let offset = packed;
                 crate::model::append_f64(file, &mut forcing, n)?;
                 if forcing[offset..]
                     .iter()
@@ -360,24 +363,46 @@ impl Schedule {
                 {
                     return Err("invalid previous head".into());
                 }
+                packed += n;
                 unshared += n;
                 (upload + offset) as i32
             } else {
                 0
             };
-            let begin = forcing.len();
+            let begin = packed;
             if upload + unshared + len + routing > history + padding {
                 return Err("truncated schedule".into());
             }
-            crate::model::append_f64(file, &mut forcing, len + routing)?;
-            let step = &forcing[begin..];
+            let limit = begin + len + routing;
+            if limit > forcing.len() {
+                forcing.resize(limit, 0.);
+            }
+            crate::model::read_field(file, &mut forcing[begin..limit])?;
+            let step = &forcing[begin..limit];
             let offsets = &step[5 * n..=6 * n];
             let exchange_end = len - fixed - yield_count;
+            // On rebind, an address shared with the preceding step
+            // in this frame must still be bit-identical. retain_bound
+            // enforces that before packing succeeds. Reuse *only* the
+            // validation of that step's source, GHB and exchange planes.
+            // Storage, yield, prescribed heads and routing remain live.
+            let repeated_stress = if let (Some(old), Some(last)) = (layout, records.last()) {
+                let bound = &old.steps[records.len()];
+                bound.source == last.source
+                    && bound.gross == last.gross
+                    && bound.ghb == last.ghb
+                    && bound.ghb_head == last.ghb_head
+                    && bound.offsets == last.offsets
+            } else {
+                false
+            };
             if convertible {
                 let bottom = &forcing[n..2 * n + fixed];
                 let height = &forcing[2 * n + fixed..3 * n + 2 * fixed];
-                if (0..n)
-                    .any(|i| height[i] > 0. && step[3 * n + i] > 0. && step[4 * n + i] < bottom[i])
+                if (!repeated_stress
+                    && (0..n).any(|i| {
+                        height[i] > 0. && step[3 * n + i] > 0. && step[4 * n + i] < bottom[i]
+                    }))
                     || (0..fixed)
                         .any(|i| height[n + i] > 0. && step[len - fixed + i] < bottom[n + i])
                 {
@@ -387,27 +412,36 @@ impl Schedule {
             let yield_rates = &step[exchange_end..len - fixed];
             if yield_rates.iter().enumerate().any(|(i, &rate)| {
                 rate < 0. || (rate != 0. && (!transient || forcing[2 * n + fixed + i] < 0.))
-            }) || step.iter().any(|v| !v.is_finite())
-                || (periods && !transient && step[2 * n..3 * n].iter().any(|&rate| rate != 0.))
-                || (0..n).any(|i| {
-                    step[n + i] < step[i].abs() || step[2 * n + i] < 0. || step[3 * n + i] < 0.
-                })
-                || offsets[0] != 0.
+            }) || step[exchange_end..].iter().any(|v| !v.is_finite())
+                || step[2 * n..3 * n]
+                    .iter()
+                    .any(|&v| !v.is_finite() || v < 0. || (periods && !transient && v != 0.))
                 || offsets[n] != entries as f64
-                || offsets
-                    .windows(2)
-                    .any(|pair| pair[0] > pair[1] || pair[0].fract() != 0.)
                 || step[len - fixed..len].iter().any(|v| v.abs() >= 1e20)
             {
                 return Err("invalid scheduled row or CSR offset".into());
             }
-            if entries > 0 {
-                validate_exchanges(
-                    &step[6 * n + 1..exchange_end],
-                    offsets,
-                    convertible,
-                    directed,
-                )?;
+            if !repeated_stress {
+                if step[..2 * n]
+                    .iter()
+                    .chain(&step[3 * n..exchange_end])
+                    .any(|v| !v.is_finite())
+                    || (0..n).any(|i| step[n + i] < step[i].abs() || step[3 * n + i] < 0.)
+                    || offsets[0] != 0.
+                    || offsets
+                        .windows(2)
+                        .any(|pair| pair[0] > pair[1] || pair[0].fract() != 0.)
+                {
+                    return Err("invalid scheduled row or CSR offset".into());
+                }
+                if entries > 0 {
+                    validate_exchanges(
+                        &step[6 * n + 1..exchange_end],
+                        offsets,
+                        convertible,
+                        directed,
+                    )?;
+                }
             }
             if routed {
                 let split = len + streams::WIDTH * reaches;
@@ -456,8 +490,9 @@ impl Schedule {
                     return Err("schedule offset overflow".into());
                 }
                 let tail = begin + exchange_end;
-                let limit = forcing.len();
-                forcing.resize(limit + extra, 0.);
+                if limit + extra > forcing.len() {
+                    forcing.resize(limit + extra, 0.);
+                }
                 forcing.copy_within(tail..limit, tail + extra);
                 forcing[tail..tail + extra].fill(0.);
             }
@@ -509,7 +544,7 @@ impl Schedule {
                 };
                 addresses[slot] = (upload + pos) as i32;
             }
-            forcing.truncate(cursor);
+            packed = cursor;
             let [source, gross, storage, ghb, ghb_head, offsets, tail] = addresses;
             records.push(Step {
                 previous,
@@ -527,7 +562,8 @@ impl Schedule {
         if file.remaining()? != 0 {
             return Err("unexpected schedule data".into());
         }
-        let saved = unshared - forcing.len();
+        forcing.truncate(packed);
+        let saved = unshared - packed;
         let history = history + padding - saved;
         let exchanges = exchanges + padding - saved;
         *doubles = end + padding - saved;

@@ -560,6 +560,38 @@ class ClientTest(unittest.TestCase):
                 plan.rebind(fields)
             np.testing.assert_allclose(plan.field(1), 7., atol=1.e-8)
 
+    def test_shared_stresses_recheck_new_frames_and_live_storage(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        first = dict(source=[0., 0.], prescribed=[], transfer=[2., 2.], ambient=[8., 8.],
+                     storage=[0.5, 0.5], transient=True, exchanges=[(1, 1., 12., 0., 0.)])
+        second = dict(first, storage=[1., 1.])
+        fields = dict(state=state, initial=[8., 8.], faces=(np.array([[[1., 0.]]]), state*0, state*0),
+                      periods=[first, second])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4) as plan:
+            plan.run()
+            np.testing.assert_allclose(plan.field(1), 8.)
+            # Identical slots are shared only within the current frame.
+            for bad, error in ((dict(transfer=[-1., 2.]), "scheduled row"),
+                               (dict(source=[np.nan, 0.]), "scheduled row"),
+                               (dict(exchanges=[(1, -1., 12., 0., 0.)]), "negative exchange")):
+                with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, error):
+                    plan.rebind(dict(fields, periods=[dict(first, **bad), dict(second, **bad)]))
+            for change, error in ((dict(storage=[-1., 1.]), "scheduled row"),
+                                  (dict(ambient=[8., np.nan]), "shared fields diverged"),
+                                  (dict(source=[0., -0.]), "shared fields diverged"),
+                                  (dict(exchanges=[(0, 1., 12., 0., 0.)]), "shared fields diverged"),
+                                  (dict(exchanges=[(1, -1., 12., 0., 0.)]), "shared fields diverged")):
+                with self.subTest(change=change), self.assertRaisesRegex(RuntimeError, error):
+                    plan.rebind(dict(fields, periods=[first, dict(second, **change)]))
+            np.testing.assert_allclose(plan.field(1), 8.)
+            plan.rebind(dict(fields, periods=[dict(first, ambient=[9., 9.]),
+                                              dict(second, ambient=[9., 9.], storage=[3., 3.])]))
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), 8.8)
+            np.testing.assert_allclose(plan.field(1), 8.88)
+
     def test_streamed_plan_and_failed_rebind(self):
         import numpy as np
         state = np.array([[[1, 2]]])
