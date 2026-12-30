@@ -559,8 +559,8 @@ impl Session {
                     Some(p) => (p.stats.prepare_s, p.stats.solve_s),
                     None => (0., 0.),
                 };
-                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"fused_budgets":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"checkpoints":{checkpoints},"checkpoint_bytes":{checkpoint_bytes},"phase_s":{:?}}}"#,
-                    m.cells,m.faces,m.lists,m.dense,m.compact,m.unit_donor_cells,m.fused_budgets,m.phases).into_bytes());
+                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"fused_budgets":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"checkpoints":{checkpoints},"checkpoint_bytes":{checkpoint_bytes},"sweep_s":{},"phase_s":{:?}}}"#,
+                    m.cells,m.faces,m.lists,m.dense,m.compact,m.unit_donor_cells,m.fused_budgets,m.sweep_s,m.phases).into_bytes());
             }
             "fields" | "volume" | "discharge" => {
                 let (start, len) = if op == "fields" {

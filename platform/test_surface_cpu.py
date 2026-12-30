@@ -30,6 +30,27 @@ def storm():
 
 
 class CpuTests(unittest.TestCase):
+    def test_sweep_crosses_row_boundaries(self):
+        # Includes a one-row tail, internal holes and a moving dry front.
+        # The separate compact passes provide an independent schedule.
+        y, x = np.indices((159, 139))
+        live = (x < 83) | (y % 32 != 31)
+        options = dict(dx=.9, dy=1.2, maximum_dt=.5, active_mask=live,
+                       bed_elevation=.0008*(x+y), manning_n=.03,
+                       depth=np.where((x < 64) & live, .21+.02*np.cos(.3*y), 0.),
+                       rainfall=([0., .3, .6], [0., .002, 0.]), timestep_predictor="damped")
+        with CpuSurface(**options, threads=1, execution_mode="compact") as plan:
+            direct = plan.run(.6, record_clock=True)
+            expected = observe(plan)
+            self.assertEqual(plan.metrics()["sweep_s"], 0.)
+        with CpuSurface(**options, threads=4, execution_mode="dense") as plan:
+            result = plan.run(.6, record_clock=True)
+            self.assertGreater(plan.metrics()["sweep_s"], 0.)
+            self.assertGreater(result["rejected_cfl_trials"], 0)
+            np.testing.assert_array_equal(result["schedule"], direct["schedule"])
+            for a, b in zip(observe(plan), expected, strict=True):
+                np.testing.assert_array_equal(a, b)
+
     def test_ordered_reverse_reduction(self):
         # A non-aligned grid crossing a batch boundary, with coupled stencils
         # and shared storm and stage ordinates. Exercise both sparse and

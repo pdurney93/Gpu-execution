@@ -459,13 +459,14 @@ impl Grid {
     }
 
     pub fn face(&self, mid: &[Trace], b: usize, axis: usize, stage: f64, speed: &mut f64) -> Face {
-        self.riemann::<false>(mid, b, axis, stage, speed)
+        self.riemann::<false>(mid, 0, b, axis, stage, speed)
     }
 
     #[inline(always)]
     pub fn riemann<const INTERIOR: bool>(
         &self,
         mid: &[Trace],
+        origin: usize,
         b: usize,
         axis: usize,
         stage: f64,
@@ -474,24 +475,24 @@ impl Grid {
         let a = b - self.width(axis);
         let (l, r) = (&self.geo[a], &self.geo[b]);
         let kind = r.kind[axis];
-        if mid[a].mid[0] == 0. && mid[b].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live)
+        if mid[a - origin].mid[0] == 0. && mid[b - origin].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live)
         {
             return Face::default();
         }
         let (left, right);
         if INTERIOR || l.live && r.live {
-            let rise = (r.bed - l.bed) - 0.5 * (mid[a].slopes[axis][1] + mid[b].slopes[axis][1]);
-            left = self.trace(&mid[a], axis, 0.5, rise);
-            right = self.trace(&mid[b], axis, -0.5, -rise);
+            let rise = (r.bed - l.bed) - 0.5 * (mid[a - origin].slopes[axis][1] + mid[b - origin].slopes[axis][1]);
+            left = self.trace(&mid[a - origin], axis, 0.5, rise);
+            right = self.trace(&mid[b - origin], axis, -0.5, -rise);
         } else {
             let (k, side) = if l.live { (a, 0.5) } else { (b, -0.5) };
-            let inside = self.trace(&mid[k], axis, side, 0.);
+            let inside = self.trace(&mid[k - origin], axis, side, 0.);
             let mut ghost = inside;
             if kind <= 1 {
                 ghost[1] = -ghost[1];
             }
             if kind == 3 {
-                let depth = ((stage - self.geo[k].bed) - side * mid[k].slopes[axis][1]).max(0.);
+                let depth = ((stage - self.geo[k].bed) - side * mid[k - origin].slopes[axis][1]).max(0.);
                 let Some(state) = self.stage_state(inside, depth, 2. * side) else {
                     *speed = f64::INFINITY;
                     return Face::default();

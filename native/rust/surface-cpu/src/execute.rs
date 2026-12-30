@@ -6,6 +6,7 @@ use crate::hancock::*;
 use crate::model::*;
 use rayon::prelude::*;
 use std::time::Instant;
+mod sweep;
 
 #[derive(Default, Clone)]
 pub(crate) struct Block {
@@ -73,6 +74,7 @@ pub struct Metrics {
     pub fused_budgets: u64,
     pub dense: u64,
     pub phases: [f64; 5],
+    pub sweep_s: f64,
 }
 
 pub struct Engine {
@@ -327,24 +329,28 @@ impl Engine {
                 shocks,
             );
         }
-        pass(
-            &(grid, self.first.as_slice(), trial, self.shock.as_slice()),
-            &mut self.mid,
-            blocks,
-            parallel,
-            predict,
-        );
+        let pipeline = projection.is_none() && self.dense && grid.ny >= 128
+            && grid.nx >= 128 && blocks.iter().all(unlimited);
+        let predictor = (grid, self.first.as_slice(), trial, self.shock.as_slice());
+        if !pipeline {
+            pass(&predictor, &mut self.mid, blocks, parallel, predict);
+        }
         self.metrics.phases[1] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
-        if projection.is_none() {
+        if pipeline {
+            sweep::run(predictor, &self.state, &self.donor, &mut self.mid,
+                &mut self.faces, &mut self.pending, blocks);
+            self.metrics.sweep_s += phase.elapsed().as_secs_f64();
+        } else if projection.is_none() {
             pass(
-                &(grid, &self.state, self.mid.as_slice(), trial),
+                &(grid, &self.state, self.mid.as_slice(), trial, 0),
                 &mut self.faces,
                 blocks,
                 parallel,
                 flux,
             );
         }
+        let phase = if pipeline { Instant::now() } else { phase };
         let mut rate = [0.0_f64; 2];
         for b in blocks.iter() {
             rate[0] = rate[0].max(b.speed[0]);
@@ -380,12 +386,17 @@ impl Engine {
         }
         self.metrics.phases[2] += phase.elapsed().as_secs_f64();
         if trial.dt > bound {
+            if pipeline {
+                for block in blocks {
+                    block.limited = false;
+                }
+            }
             return Ok(bound);
         }
-        self.finish_trial(trial, bound)
+        self.finish_trial(trial, bound, pipeline)
     }
 
-    fn finish_trial(&mut self, trial: Trial, bound: f64) -> Result<f64> {
+    fn finish_trial(&mut self, trial: Trial, bound: f64, proposed: bool) -> Result<f64> {
         let grid = &self.grid;
         let blocks = &mut self.blocks;
         let parallel = self.parallel;
@@ -394,8 +405,10 @@ impl Engine {
         // Any draining donor discards the entire proposal. Re-evaluate
         // every affected face with both neighbours' true donor factors.
         let phase = Instant::now();
-        if blocks.iter().all(unlimited) {
+        if proposed || blocks.iter().all(unlimited) {
+            if !proposed {
             let update = Update {
+            origin: 0,
                 grid,
                 state: &self.state,
                 first: &self.first,
@@ -406,6 +419,7 @@ impl Engine {
             };
             pass(&update, &mut self.pending, blocks, parallel, propose);
             self.metrics.phases[4] += phase.elapsed().as_secs_f64();
+            }
             if blocks.iter().all(unlimited) {
                 self.metrics.fused_budgets += 1;
                 for block in blocks.iter() {
@@ -446,6 +460,7 @@ impl Engine {
         self.metrics.phases[3] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
         let update = Update {
+            origin: 0,
             grid,
             state: &self.state,
             first: &self.first,
@@ -677,7 +692,7 @@ mod contact;
 mod reconstruct;
 
 fn flux(
-    &(g, s, mid, t): &(&Grid, &State, &[Trace], Trial),
+    &(g, s, mid, t, origin): &(&Grid, &State, &[Trace], Trial, usize),
     start: usize,
     out: &mut [[Face; 2]],
     b: &mut Block,
@@ -688,13 +703,13 @@ fn flux(
         if !g.graded && !g.low_froude && out.len() >= 4 && std::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 and OS YMM support checked. Each helper
             // operates on four-element arrays in this interior strip.
-            unsafe { contact::block(g, mid, start, out, &mut b.speed) }
+            unsafe { contact::block(g, mid, origin, start, out, &mut b.speed) }
             return;
         }
         for (j, v) in out.iter_mut().enumerate() {
             let k = start + j;
-            v[0] = g.riemann::<true>(mid, k, 0, 0., &mut b.speed[0]);
-            v[1] = g.riemann::<true>(mid, k, 1, 0., &mut b.speed[1]);
+            v[0] = g.riemann::<true>(mid, origin, k, 0, 0., &mut b.speed[0]);
+            v[1] = g.riemann::<true>(mid, origin, k, 1, 0., &mut b.speed[1]);
         }
         return;
     }
@@ -706,7 +721,7 @@ fn flux(
                 continue;
             }
             let stage = t.stage[axis].unwrap_or(s.controls[k].stage[axis]);
-            v[axis] = g.face(mid, k, axis, stage, &mut b.speed[axis]);
+            v[axis] = g.riemann::<false>(mid, origin, k, axis, stage, &mut b.speed[axis]);
             b.faces += 1;
         }
     }
@@ -717,8 +732,9 @@ fn unlimited(block: &Block) -> bool {
 }
 
 #[inline(always)]
-fn outgoing(g: &Grid, faces: &[[Face; 2]], k: usize, dt: f64) -> f64 {
+fn outgoing(g: &Grid, faces: &[[Face; 2]], k: usize, dt: f64, origin: usize) -> f64 {
     let [dx, dy] = g.geo[k].size;
+    let k = k - origin;
     let x = faces[k + 1][0].flux[0].max(0.) - faces[k][0].flux[0].min(0.);
     let y = faces[k + g.stride][1].flux[0].max(0.) - faces[k][1].flux[0].min(0.);
     dt * (x / dx + y / dy)
@@ -738,7 +754,7 @@ fn budget(
         if h == 0. {
             continue;
         }
-        let loss = outgoing(g, faces, k, t.dt);
+        let loss = outgoing(g, faces, k, t.dt, 0);
         if loss >= h {
             block.limited = true;
             *factor = (1. - 2e-15) * h / loss;
@@ -747,6 +763,7 @@ fn budget(
 }
 
 struct Update<'a> {
+    origin: usize,
     grid: &'a Grid,
     state: &'a State,
     first: &'a [First],
@@ -759,7 +776,7 @@ struct Update<'a> {
 impl Update<'_> {
     #[inline]
     fn limited<const SCALE: bool>(&self, k: usize, axis: usize) -> Q {
-        let q = self.faces[k][axis].flux;
+        let q = self.faces[k - self.origin][axis].flux;
         if !SCALE {
             return q;
         }
@@ -804,7 +821,7 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
         let geom = &g.geo[k];
         *w = ctx.state.water[k];
         let mut q = ctx.first[k].q;
-        if CHECK && q[0] != 0. && outgoing(g, ctx.faces, k, t.dt) >= q[0] {
+        if CHECK && q[0] != 0. && outgoing(g, ctx.faces, k, t.dt, ctx.origin) >= q[0] {
             b.limited = true;
             return;
         }
@@ -826,8 +843,8 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
                 w.incoming -= span * hi[0].min(0.);
                 w.outgoing += span * hi[0].max(0.);
             }
-            lo[axis + 1] -= ctx.faces[k][axis].pressure[1];
-            hi[axis + 1] -= ctx.faces[k + d][axis].pressure[0];
+            lo[axis + 1] -= ctx.faces[k - ctx.origin][axis].pressure[1];
+            hi[axis + 1] -= ctx.faces[k + d - ctx.origin][axis].pressure[0];
             let dt_dx = t.dt / geom.size[axis];
             for m in 0..3 {
                 q[m] += dt_dx * (lo[m] - hi[m]);
@@ -836,7 +853,7 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
         if !INTERIOR && !geom.live {
             continue;
         }
-        let trace = &ctx.mid[k];
+        let trace = &ctx.mid[k - ctx.origin];
         for axis in 0..2 {
             q[axis + 1] -=
                 t.dt / geom.size[axis] * g.gravity * trace.mid[0] * trace.slopes[axis][0];
@@ -1058,7 +1075,7 @@ mod tests {
         e.select(t);
         e.first[k].q[0] = 1.;
         e.faces[k + 1][0].flux[0] = 4.;
-        e.finish_trial(t, 0.5).unwrap();
+        e.finish_trial(t, 0.5, false).unwrap();
         let moved = 1. - 2e-15;
         assert_eq!(e.state.water[k].q[0], 1. - moved);
         assert_eq!(e.state.water[k + 1].q[0], moved);
@@ -1071,7 +1088,7 @@ mod tests {
             for i in [k, k + 1] {
                 e.first[i].q = e.state.water[i].q;
             }
-            e.finish_trial(t, 0.5).unwrap();
+            e.finish_trial(t, 0.5, false).unwrap();
             assert_eq!(e.donor[k], 1.);
             e.check().unwrap();
         }

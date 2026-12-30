@@ -206,3 +206,13 @@ positivity screen. The 180 s loop took 20.736 s before and 20.696 s
 after on EPYC 9V45. The correction itself rose from 7.75 to 7.84 s.
 The eight output fields agreed exactly. The worker retained the
 simpler scalar correction.
+
+[River stencil reuse](river.json) reuses the sorted compact indices when
+all wet, boundary and forced cells are unchanged. On the Xeon 6973P-C
+this reduced list work from 248 to 36 ms for 45 gauge windows. End-to-end
+time fell from 2.697 to 2.463 s. The full fields, volumes, samples and work
+counts stayed identical to the previous worker. The same benchmark now
+checks the reverse of 12,400 measurements on eight accepted explicit
+steps. Skipping zero cotangents and passive ledger updates during prefix
+replay reduced reverse time from 1.277 s to 0.827 s. Both builds had a
+4.45e-16 or smaller transpose error.

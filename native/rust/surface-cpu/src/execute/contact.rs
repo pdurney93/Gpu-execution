@@ -163,6 +163,7 @@ unsafe fn interfaces<const AXIS: usize>(g: &Grid, a: &[Trace], b: &[Trace], dz: 
 unsafe fn four<const AXIS: usize>(
     g: &Grid,
     mid: &[Trace],
+    origin: usize,
     k: usize,
     dst: &mut [[Face; 2]],
     speed: &mut V,
@@ -174,8 +175,8 @@ unsafe fn four<const AXIS: usize>(
     let right = _mm256_setr_pd(b[0].bed, b[1].bed, b[2].bed, b[3].bed);
     let (f, wave) = interfaces::<AXIS>(
         g,
-        &mid[j..j + 4],
-        &mid[k..k + 4],
+        &mid[j - origin..j - origin + 4],
+        &mid[k - origin..k - origin + 4],
         _mm256_sub_pd(right, left),
     );
     let mut finite = _mm256_cmp_pd::<_CMP_LE_OQ>(wave, _mm256_set1_pd(f64::MAX));
@@ -207,6 +208,7 @@ unsafe fn four<const AXIS: usize>(
 pub(super) unsafe fn block(
     g: &Grid,
     mid: &[Trace],
+    origin: usize,
     start: usize,
     dst: &mut [[Face; 2]],
     speed: &mut [f64; 2],
@@ -216,8 +218,8 @@ pub(super) unsafe fn block(
     let mut groups = dst.chunks_exact_mut(4);
     for (i, out) in groups.by_ref().enumerate() {
         let k = start + 4 * i;
-        four::<0>(g, mid, k, out, &mut maxima[0]);
-        four::<1>(g, mid, k, out, &mut maxima[1]);
+        four::<0>(g, mid, origin, k, out, &mut maxima[0]);
+        four::<1>(g, mid, origin, k, out, &mut maxima[1]);
     }
     for axis in 0..2 {
         let mut lanes = [0.; 4];
@@ -229,7 +231,7 @@ pub(super) unsafe fn block(
     let first = start + length - tail.len();
     for (j, out) in tail.iter_mut().enumerate() {
         for axis in 0..2 {
-            out[axis] = g.riemann::<true>(mid, first + j, axis, 0., &mut speed[axis]);
+            out[axis] = g.riemann::<true>(mid, origin, first + j, axis, 0., &mut speed[axis]);
         }
     }
 }
@@ -300,11 +302,11 @@ fn cut_faces_match_scalar_across_wet_fronts() {
     let mut out = vec![[Face::default(); 2]; stride - 3];
     let mut speed = [0., 0.];
     // SAFETY: feature detection above covers OS support.
-    unsafe { block(&grid, &mid, start, &mut out, &mut speed) };
+    unsafe { block(&grid, &mid, 0, start, &mut out, &mut speed) };
     let mut maximum = [0., 0.];
     for (p, row) in out.iter().enumerate() {
         for axis in 0..2 {
-            let f = grid.riemann::<true>(&mid, start + p, axis, 0., &mut maximum[axis]);
+            let f = grid.riemann::<true>(&mid, 0, start + p, axis, 0., &mut maximum[axis]);
             assert_eq!(row[axis].flux, f.flux, "face {p} axis {axis}");
             assert_eq!(row[axis].pressure, f.pressure);
         }
