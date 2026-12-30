@@ -35,7 +35,9 @@ layout(local_size_x=256) in;
 #define SY (SX+4*p.n)
 #define LIMITER (SY+4*p.n)
 #define FACES (LIMITER+p.n)
-#define SIGNAL (FACES+5*NF)
+#define RECIP (FACES+5*NF)
+#define MID_RECIP (RECIP+p.n)
+#define SIGNAL (MID_RECIP+p.n)
 #define SIGNALS (blocks+(NF+255)/256)
 
 dvec3 stateAt(int offset,int k) {return dvec3(d[offset+k],d[offset+p.n+k],d[offset+2*p.n+k]);}
@@ -54,7 +56,7 @@ int neighbor(int k,int axis,int side) {
     int j=k+side*(axis==0?1:NX);
     return liveCell(j)?j:-1;
 }
-dvec2 velocity(dvec3 q) {return q.x>DRY?q.yz/q.x:dvec2(0.0LF);}
+dvec2 velocity(dvec3 q,int k) {return q.yz*d[RECIP+k];}
 
 // Only the Manning exponent uses the native optional single-precision
 // shortcut. Retain range-safe FP64 arithmetic elsewhere.
@@ -87,6 +89,11 @@ double logRatio(double value) {
     return 2.0LF*sum+double(e)*0.6931471805599453094LF;
 }
 double attenuation(double amount) {
+    // FloodWarp's fifth-order short-interval expansion has error
+    // below 5e-18 here. Avoid a general exponential on most wet cells.
+    if(amount<0.00390625LF)
+        return 1.0LF-amount*(1.0LF-amount*(0.5LF-amount*((1.0LF/6.0LF)
+            -amount*((1.0LF/24.0LF)-amount*(1.0LF/120.0LF)))));
     if(amount>745.0LF) return 0.0LF;
     int e=int(round(amount*1.4426950408889634LF));
     double a=double(e)*0.6931471805599453094LF-amount;
@@ -100,12 +107,19 @@ dvec3 source(dvec3 q,int k,out double taken) {
     double h=(q.x+added)-taken;
     if(h<=DRY || q.x==0.0LF) return dvec3(h,0.0LF,0.0LF);
     if(taken==0.0LF) return dvec3(h,q.yz);
-    double scale=h/q.x;
+    double scale;
     if(added>0.0LF) {
         double diff=added-taken;
-        double inv=abs(diff)>1.e-5LF*q.x?logRatio(h/q.x)/diff:2.0LF/(q.x+h);
+        double inv=2.0LF/(q.x+h);
+        if(abs(diff)>1.e-5LF*q.x) {
+            double r=0.5LF*diff*inv;
+            if(abs(r)<0.01LF) {
+                double rr=r*r;
+                inv*=1.0LF+rr*(1.0LF/3.0LF+rr*(0.2LF+rr/7.0LF));
+            } else inv=logRatio(h/q.x)/diff;
+        }
         scale=attenuation(taken*inv);
-    }
+    } else scale=h/q.x;
     return dvec3(h,q.yz*scale);
 }
 
@@ -148,8 +162,8 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
         if(d[FIRST+a]<=DRY || d[FIRST+b]<=DRY) return dvec4(0.0LF);
         dvec3 l=stateAt(FIRST,a),r=stateAt(FIRST,b);
         double back=d[BED+k]-d[BED+a],front=d[BED+b]-d[BED+k];
-        dl=dvec4((q.x-l.x)+back,back,u-velocity(l));
-        dr=dvec4((r.x-q.x)+front,front,velocity(r)-u);
+        dl=dvec4((q.x-l.x)+back,back,u-velocity(l,a));
+        dr=dvec4((r.x-q.x)+front,front,velocity(r,b)-u);
         compressed=shock(a,b,axis) || shock(neighbor(a,axis,-1),k,axis)
                     || shock(k,neighbor(b,axis,1),axis);
     }
@@ -173,7 +187,7 @@ double maximumSignal(double val) {
 }
 double predict(int k) {
     dvec3 q=stateAt(FIRST,k);
-    dvec2 u=velocity(q);
+    dvec2 u=velocity(q,k);
     dvec4 xg=dvec4(0.0LF),yg=dvec4(0.0LF);
     dvec3 mid=q;
     if(q.x>DRY) {
@@ -189,6 +203,7 @@ double predict(int k) {
             mid=q;xg=dvec4(0.0LF);yg=dvec4(0.0LF);
         }
     }
+    d[MID_RECIP+k]=mid.x>DRY?1.0LF/mid.x:0.0LF;
     putState(MID,k,mid);putSlopes(SX,k,xg);putSlopes(SY,k,yg);
     double c=sqrt(G*q.x);
     return q.x>DRY?max((abs(u.x)+c)/DX,(abs(u.y)+c)/DY):0.0LF;
@@ -200,7 +215,7 @@ dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
     double original=q.x+delta;
     double h=max(0.0LF,original-max(0.0LF,rise));
     dvec2 u=dvec2(0.0LF);
-    if(original>DRY && q.x>DRY) u=(q.yz+side*(q.x-delta)*grad.zw)/q.x;
+    if(original>DRY && q.x>DRY) u=(q.yz+side*(q.x-delta)*grad.zw)*d[MID_RECIP+k];
     return dvec3(h,alongY?u.yx:u);
 }
 
@@ -327,6 +342,7 @@ void main() {
     if(s[9]==0.0LF || id>=p.n || !liveCell(id)) return;
     double taken;
     dvec3 q=source(stateAt(WATER,id),id,taken);
+    d[RECIP+id]=q.x>DRY?1.0LF/q.x:0.0LF;
     putState(FIRST,id,drag(q,id));d[TAKEN+id]=taken;
 #elif defined(SW_PREDICT) || defined(SW_FLUX)
     if(s[9]==0.0LF) return;

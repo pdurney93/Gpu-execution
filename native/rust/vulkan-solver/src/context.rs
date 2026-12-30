@@ -324,14 +324,29 @@ impl Context {
         } else {
             vk::MemoryPropertyFlags::DEVICE_LOCAL
         };
-        let idx = (0..self.memory.memory_type_count)
-            .find(|i| {
-                req.memory_type_bits & (1 << i) != 0
-                    && self.memory.memory_types[*i as usize]
-                        .property_flags
-                        .contains(flags)
-            })
-            .ok_or("no compatible memory type")?;
+        // Prefer cacheable coherent staging for bulk CPU readback. Some
+        // discrete GPUs enumerate write-combined upload memory first.
+        let mut compatible = None;
+        for i in 0..self.memory.memory_type_count {
+            let properties = self.memory.memory_types[i as usize].property_flags;
+            if req.memory_type_bits & (1 << i) == 0 || !properties.contains(flags) {
+                continue;
+            }
+            compatible.get_or_insert(i);
+            if !host || properties.contains(vk::MemoryPropertyFlags::HOST_CACHED) {
+                compatible = Some(i);
+                break;
+            }
+        }
+        let idx = compatible.ok_or("no compatible memory type")?;
+        if host && self.profile {
+            eprintln!(
+                "staging memory {idx} flags {:#x}",
+                self.memory.memory_types[idx as usize]
+                    .property_flags
+                    .as_raw()
+            );
+        }
         if let Some((column, restart, minimum)) = sparse {
             self.basis.get_mut().register(
                 b,

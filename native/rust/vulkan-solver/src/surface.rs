@@ -88,7 +88,7 @@ impl Surface {
         if !data[10].is_finite() {
             return Err("invalid surface inventory".into());
         }
-        let fields = 16 + 27 * n + 6 * f + n.div_ceil(256) + f.div_ceil(256);
+        let fields = 16 + 29 * n + 6 * f + n.div_ceil(256) + f.div_ceil(256);
         let mut p = [0i32; 32];
         p[..6].copy_from_slice(&[
             n as i32,
@@ -191,6 +191,7 @@ impl Surface {
         self.valid = false;
         let mut gpu = Some(0.);
         let mut batches = 0;
+        let mut kernels = std::collections::BTreeMap::new();
         let start = Instant::now();
         unsafe {
             self.engine.write_fields(7, &[duration, max_steps as f64])?;
@@ -214,6 +215,12 @@ impl Surface {
                     &self.batch
                 };
                 let t = self.engine.run(replay, &mut out)?;
+                if !replay.labels.is_empty() {
+                    let times = self.engine.c.times(t.start, replay.labels.len())?;
+                    for (&label, ns) in replay.labels.iter().zip(times) {
+                        *kernels.entry(label).or_insert(0.) += ns * 1e-6;
+                    }
+                }
                 if let (Some(total), Some(ns)) = (gpu, t.gpu) {
                     gpu = Some(total + ns);
                 } else {
@@ -221,12 +228,14 @@ impl Surface {
                 }
                 batches += 1;
             }
-            out[16] = start.elapsed().as_secs_f64();
-            let solve = out[16];
+            let solve = start.elapsed().as_secs_f64();
             let check = Instant::now();
             self.engine.run(&self.report, &mut out)?;
             out[16] = solve;
             out[17] = check.elapsed().as_secs_f64();
+        }
+        if !kernels.is_empty() {
+            eprintln!("surface dispatch ms {kernels:?}");
         }
         out[18] = batches as f64;
         out[19] = gpu.unwrap_or(-1.) * 1e-9;

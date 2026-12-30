@@ -34,6 +34,16 @@ class _Worker:
 
     def _open(self, args, env=None):
         self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # Bulk FP64 fields cross only at explicit output or rebind calls.
+        # Linux may cap pipe growth when the user's page budget is full.
+        if sys.platform == "linux":
+            import fcntl
+
+            for stream in (self._child.stdin, self._child.stdout):
+                try:
+                    fcntl.fcntl(stream, fcntl.F_SETPIPE_SZ, 1 << 20)
+                except (AttributeError, OSError):
+                    pass
 
     def _receive(self):
         header = self._child.stdout.readline()

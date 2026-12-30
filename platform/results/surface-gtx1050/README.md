@@ -54,3 +54,25 @@ finite-supply loss rates between calls. No automatic conversion of
 FloodWarp projects, graded grids, sparse tiles, structures, stage series
 or implicit gravity is implied by this result. Only signed net boundary
 depth is available per cell. The full face-volume ledger remains pending.
+
+## Profile and targeted optimization
+
+The initial implementation at 69e6a16 spent 78 ms predicting traces,
+70 ms on faces and 95 ms on the two source and commit passes in a
+timestamped warm replay. Set DW_VK_PROFILE=1 for stage totals on stderr.
+The updated kernels share reciprocal depths and use FloodWarp's short
+interval expansion for the momentum integral. The common transfer
+buffer now prefers host-cached coherent memory. On Linux the worker
+also requests 1 MiB pipes when permitted.
+
+On the same card and input the unprofiled release replay took 0.20335 s
+numerical (0.20288 s GPU), 0.00048 s volume check, 0.00875 s for both
+outputs and 0.21271 s warm wall. Device checkpoint restore took 0.00070 s.
+The new shader cache was cold. Model preparation took 0.01847 s. The
+initial setup with the revised shaders took 1.0523 s
+including 0.9309 s pipeline creation and the initial checkpoint. Committed
+bytes before checkpointing were 53,009,760. Reusing the CUDA control
+above, 42 steps, one rejection and the maximum field errors were unchanged
+at the reported precision. Net volume error was -1.46e-11 m³. Loading
+and independently checking the two saved results took 0.126 s outside
+the warm timers. These are single measurements on one workload.
