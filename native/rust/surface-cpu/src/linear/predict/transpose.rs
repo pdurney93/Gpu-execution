@@ -9,7 +9,7 @@ use crate::hancock::{difference, First, Limiter, Portable, Slope};
 // The bed cap couples free-surface and bed components, so undo that
 // operation before distributing any seeds to the two neighbours.
 #[inline]
-fn limited(a: Slope, b: Slope, mc: bool, mut seed: Slope) -> [Slope; 2] {
+pub(crate) fn limited(a: Slope, b: Slope, mc: bool, mut seed: Slope) -> [Slope; 2] {
     let mut left = [0.; 4];
     let mut right = [0.; 4];
     let mut bound_seed = 0.;

@@ -668,6 +668,7 @@ if __name__ == "__main__":
         regimes(args.orton)
     elif args.signed is not None:
         river_actions(args.signed, contraction=True)
+        projected_river(args.signed, both_sparse=True)
         pressure_fit(args.signed)
     elif args.channel is not None:
         channel(args.channel)

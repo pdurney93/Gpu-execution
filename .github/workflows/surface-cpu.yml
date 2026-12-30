@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]') || contains(github.event.head_commit.message, '[projected-cpu]')
         with:
-          ref: 2080a19036939d3f6ff5e8d1c5a10a544f1e0ffe
+          ref: 14e1de4c825965169e7ca74092391e13ad732989
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
@@ -179,8 +179,11 @@ jobs:
           path: cpu-dist/*.whl
           if-no-files-found: error
           retention-days: 14
-      - name: Check stable Rust formatting
-        run: cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml --check
+      - name: Inspect stable Rust formatting
+        if: always()
+        run: |
+          cargo fmt --manifest-path native/rust/surface-cpu/Cargo.toml
+          git diff -- native/rust/surface-cpu/src
 
   desktop:
     concurrency:

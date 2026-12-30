@@ -15,6 +15,7 @@ use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};
 use algebra::{Jet, Local};
 pub(crate) use face::{contact, contract as pull_contact};
+pub(crate) use predict::limited as limit_transpose;
 pub(crate) use replay::split;
 pub(crate) use source::drag_law;
 

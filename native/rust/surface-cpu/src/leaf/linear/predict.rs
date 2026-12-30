@@ -109,6 +109,10 @@ pub(super) fn apply<const N: usize, const R: bool>(
             d[k][t] += link.metric * diff[t];
         }
     }
+    if R && (complete != 3 || site.skew == [0.; 4]) {
+        pull(e, l, i, dt, v, d, mc, complete);
+        return;
+    }
     v[l.end..l.end + 16].fill(0.);
     if !R {
         spread::<false>(e, l, i, v);
@@ -187,4 +191,74 @@ pub(super) fn apply<const N: usize, const R: bool>(
     if R {
         spread::<true>(e, l, i, v);
     }
+}
+
+// Regular cells and incomplete directions have no cross-axis skew
+// correction. Transpose the midpoint directly, then reuse the structured
+// limited free-surface and bed pullback. The full local Jacobian above
+// remains the reference for skewed split faces.
+fn pull(
+    e: &Engine,
+    l: Layout,
+    i: usize,
+    dt: f64,
+    v: &mut [f64],
+    mut d: [[f64; 4]; 4],
+    mc: bool,
+    complete: usize,
+) {
+    let id = e.active.cell[i];
+    let [x, y] = e.mid[id].slopes;
+    let [h, m, n] = e.base[id].q;
+    let u = m / h;
+    let w = n / h;
+    let [dx, dy] = e.mesh.sites[i].width;
+    let tx = -0.5 * dt / dx;
+    let ty = -0.5 * dt / dy;
+    let g = e.mesh.physics.gravity;
+    let hx = x[0] - x[1];
+    let hy = y[0] - y[1];
+    let dh = tx * (u * hx + h * x[2]) + ty * (w * hy + h * y[3]);
+    let du = tx * (u * x[2] + g * x[0]) + ty * w * y[2];
+    let dw = tx * u * x[3] + ty * (w * y[3] + g * y[0]);
+
+    let from = l.cell(i);
+    let mut seed = Local::<19>::new(v).consume::<11>(from + 4);
+    let [h0, dm, dn] = [seed[0], seed[1], seed[2]];
+    let a = h0 + dm * u + dn * w;
+    let b = h * dm;
+    let c = h * dn;
+    let horizontal = dm * dh + tx * (a * hx + b * x[2] + c * x[3]);
+    let vertical = dn * dh + ty * (a * hy + b * y[2] + c * y[3]);
+    v[from] += h0 + dm * du + dn * dw + a * (tx * x[2] + ty * y[3])
+        - (horizontal * u + vertical * w) / h;
+    v[from + 1] += dm + horizontal / h;
+    v[from + 2] += dn + vertical / h;
+
+    seed[3] += tx * (a * u + b * g);
+    seed[4] -= tx * a * u;
+    seed[5] += tx * (a * h + b * u);
+    seed[6] += tx * c * u;
+    seed[7] += ty * (a * w + c * g);
+    seed[8] -= ty * a * w;
+    seed[9] += ty * b * w;
+    seed[10] += ty * (a * h + c * w);
+    v[l.end..l.end + 16].fill(0.);
+    for axis in 0..2 {
+        if complete & (1 << axis) == 0 {
+            continue;
+        }
+        let j = 2 * axis;
+        let k = 3 + 4 * axis;
+        d[j][0] += d[j][1];
+        d[j + 1][0] += d[j + 1][1];
+        let weights = [seed[k], seed[k + 1], seed[k + 2], seed[k + 3]];
+        let sensitivities = crate::linear::limit_transpose(d[j], d[j + 1], mc, weights);
+        for (side, mut row) in sensitivities.into_iter().enumerate() {
+            row[1] += row[0];
+            let at = l.end + 4 * (j + side);
+            v[at..at + 4].copy_from_slice(&row);
+        }
+    }
+    spread::<true>(e, l, i, v);
 }
