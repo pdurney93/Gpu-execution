@@ -12,10 +12,11 @@ pub struct Gravity {
     pub stats: Stats,
     pub ready: bool,
     pub layout: Layout,
-    system: System,
+    pub(crate) system: System,
     sites: Vec<usize>,
-    links: Vec<[f64; 2]>,
-    delta: Vec<f64>,
+    pub(crate) links: Vec<[f64; 2]>,
+    pub(crate) delta: Vec<f64>,
+    pub(crate) velocity: Vec<[f64; 2]>,
     band: Band,
     packed: bool,
 }
@@ -55,7 +56,7 @@ fn exposure(g: &Grid, f: &[First], k: usize, axis: usize) -> f64 {
 }
 
 impl Gravity {
-    pub fn new(g: &Grid, layout: Layout, local: bool, polynomial: bool) -> Self {
+    pub fn new(g: &Grid, layout: Layout, local: bool, polynomial: bool, linearize: bool) -> Self {
         let n = g.geo.len();
         Self {
             ready: false,
@@ -65,6 +66,7 @@ impl Gravity {
             sites: Vec::with_capacity(n),
             links: vec![[0.; 2]; n],
             delta: vec![0.; n],
+            velocity: vec![[0.; 2]; if linearize { n } else { 0 }],
             band: Band::new(g, local),
             packed: false,
         }
@@ -83,7 +85,7 @@ impl Gravity {
 
     pub fn bytes(&self) -> usize {
         self.system.bytes()
-            + self.delta.len() * 24
+            + self.delta.len() * 24 + self.velocity.len() * 16
             + self.sites.capacity() * std::mem::size_of::<usize>()
             + self.band.bytes()
     }
@@ -264,8 +266,14 @@ impl Gravity {
             if h < 0. || !(h + speed).is_finite() {
                 bound = bound.min(t.dt * 0.5);
             }
-            mid[k].mid[1] = v[0];
-            mid[k].mid[2] = v[1];
+            // The linearized path also needs the provisional momenta on
+            // explicit links. Preserve them only if an action was requested.
+            if self.velocity.is_empty() {
+                mid[k].mid[1] = v[0];
+                mid[k].mid[2] = v[1];
+            } else {
+                self.velocity[k] = v;
+            }
         }
         if t.dt > bound {
             return bound;
@@ -294,7 +302,12 @@ impl Gravity {
                 let (donor, side) = if water >= 0. { (a, 0.5) } else { (b, -0.5) };
                 let mut flux = [water, 0., 0.];
                 for i in 1..3 {
-                    flux[i] = water * (mid[donor].mid[i] + side * mid[donor].slopes[axis][i + 1]);
+                    let speed = if self.velocity.is_empty() {
+                        mid[donor].mid[i]
+                    } else {
+                        self.velocity[donor][i-1]
+                    };
+                    flux[i] = water * (speed + side * mid[donor].slopes[axis][i + 1]);
                 }
                 let right = f[b].q[0] + 0.5 * self.delta[b];
                 let p = 0.25 * g.gravity * (left * left + right * right);

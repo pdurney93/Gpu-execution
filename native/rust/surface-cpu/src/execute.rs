@@ -166,8 +166,12 @@ impl Engine {
             block.interior = block.begin < block.end;
             for offset in block.begin..block.end {
                 let k = index * BLOCK + offset;
-                if !geo[k].live || !geo[k-1].live || !geo[k+1].live
-                    || !geo[k-stride].live || !geo[k+stride].live {
+                if !geo[k].live
+                    || !geo[k - 1].live
+                    || !geo[k + 1].live
+                    || !geo[k - stride].live
+                    || !geo[k + stride].live
+                {
                     block.interior = false;
                     break;
                 }

@@ -606,9 +606,10 @@ fn main() -> io::Result<()> {
         Err(error) => return reply(&mut output, Err(error)),
     };
     let method = args.next().unwrap_or_default();
-    let linearize = method == "--surface-linear";
+    let projected_actions = method == "--surface-linear-gravity";
+    let linearize = projected_actions || method == "--surface-linear";
     let local = method == "--surface-local";
-    let implicit = local || method == "--surface-gravity";
+    let implicit = projected_actions || local || method == "--surface-gravity";
     if implicit {
         let g = &engine.grid;
         let [dx, dy] = g.geo[g.at(0, 0)].size;
@@ -629,7 +630,7 @@ fn main() -> io::Result<()> {
             Some("pcg") => false,
             _ => return reply(&mut output, Err("invalid pressure solver".into())),
         };
-        engine.gravity = Some(gravity::Gravity::new(g, layout, local, polynomial));
+        engine.gravity = Some(gravity::Gravity::new(g, layout, local, polynomial, linearize));
     } else if !linearize && method != "--surface-options" && !method.is_empty() {
         return reply(&mut output, Err("unsupported CPU surface method".into()));
     }

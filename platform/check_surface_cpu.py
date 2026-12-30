@@ -52,6 +52,59 @@ def run(nx, ny, duration):
                                                atol=1.e-6, rtol=1.e-6)
 
 
+def check_pressure_trajectory():
+    """Probe the composite pressure map on a frozen clock, including wall corrections."""
+    from floodwarp import create_overland_solver
+
+    shape = (9, 17)
+    rng = np.random.default_rng(7107)
+    n = int(np.prod(shape))
+    initial = dict(depth=1.+.0002*rng.normal(size=shape), bed=.0001*rng.normal(size=shape),
+                   hu=.012+.003*rng.normal(size=shape), hv=.022+.003*rng.normal(size=shape),
+                   manning=np.full(shape,.025))
+    direction = {key: .003*rng.normal(size=shape) for key in initial}
+    ids = np.arange(n)
+    requests = [(key, ids) for key in ("depth","hu","hv","flux_x","volume_y")]
+
+    def state(epsilon):
+        fields = {key: values+epsilon*direction[key] for key, values in initial.items()}
+        model = create_overland_solver(
+            nx=shape[1], ny=shape[0], dx=1., dy=1., device="cpu", active_mask=np.ones(shape,bool),
+            manning_n=fields["manning"], manning_precision="fp64", bed_elevation=fields["bed"],
+            implicit_gravity=True, local_switching=False)
+        model.set_water_depth(depth=fields["depth"])
+        model.set_momentum(hu=fields["hu"], hv=fields["hv"])
+        return model.capture_state()
+
+    with CpuSurface.from_floodwarp(state(0.), linearize=True, pressure_layout="packed") as plan:
+        origin = plan.checkpoint()
+        stats = plan.run(.41, record_clock=True)
+        assert stats["pressure_steps"] > 0
+        clock = stats["schedule"]
+        truth = plan.gauges(requests)
+        plan.restore(origin)
+        plan.set_direction(direction)
+        plan.replay_steps(clock,tangent=True)
+        np.testing.assert_array_equal(plan.gauges(requests), truth)
+        tangent = plan.gauges(requests, tangent=True)
+        seeds = rng.normal(size=(len(requests),n))
+        plan.begin_reverse()
+        plan.seed_reverse([(name, cells, seeds[i]) for i, (name,cells) in enumerate(requests)])
+        plan.reverse_steps(origin, clock, checkpoints=1)
+        dot = sum(plan.gradient(key) @ values.ravel() for key,values in direction.items())
+        print("Projected transpose", tangent @ seeds.ravel(), dot, flush=True)
+        np.testing.assert_allclose(tangent @ seeds.ravel(), dot, rtol=1.e-7, atol=1.e-10)
+    check = []
+    for amount in (0., 1.e-6, -1.e-6):
+        with CpuSurface.from_floodwarp(state(amount)) as plan:
+            plan.replay_steps(clock)
+            check.append(plan.gauges(requests))
+    np.testing.assert_array_equal(check[0],truth)
+    numeric = (check[1]-check[2])/2.e-6
+    print("Projected derivative", len(clock), np.max(abs(tangent-numeric)), flush=True)
+    np.testing.assert_allclose(tangent,numeric,rtol=1.e-5,atol=5.e-8)
+
+
 def check_gravity():
     from check_floodwarp import compare_pressure_actions
     from check_gravity import corridor
@@ -254,6 +307,7 @@ if __name__ == "__main__":
     parser.add_argument("--duration", type=float, default=30.)
     run(**vars(parser.parse_args()))
     check_gravity()
+    check_pressure_trajectory()
     check_leaf()
     check_leaf_pressure()
     check_two_rate()

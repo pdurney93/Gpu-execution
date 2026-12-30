@@ -4,6 +4,8 @@
 mod algebra;
 mod face;
 mod predict;
+mod projected;
+use crate::gravity::Gravity;
 mod reverse;
 mod source;
 use crate::execute::Engine;
@@ -156,24 +158,33 @@ impl<'a> Step<'a> {
         }
     }
 
-    fn apply(&self, v: &mut [f64], reverse: bool) {
+    fn apply(&self, v: &mut [f64], reverse: bool, pressure: Option<&mut Gravity>, work: &mut projected::Workspace) -> Result<()> {
         // The only overlap between stencils is read-only in forward mode.
         // Reverse accumulation uses a deterministic signed gather order.
         if reverse {
             self.cell_pass(v, reverse::finish);
             self.faces(v, reverse::accept);
             self.cell_pass(v, reverse::drain);
-            self.faces(v, reverse::interface);
+            if let Some(p) = pressure {
+                work.apply(self, v, p, true)?;
+            } else {
+                self.faces(v, reverse::interface);
+            }
             self.cell_pass(v, reverse::trace);
             self.cell_pass(v, reverse::start);
         } else {
             self.cell_pass(v, source::start::<1>);
             self.cell_pass(v, reconstruct::<1>);
-            self.faces(v, face::evaluate::<1>);
+            if let Some(p) = pressure {
+                work.apply(self, v, p, false)?;
+            } else {
+                self.faces(v, face::evaluate::<1>);
+            }
             self.cell_pass(v, drain::<1>);
             self.faces(v, face::accept::<1>);
             self.cell_pass(v, source::finish::<1>);
         }
+        Ok(())
     }
 }
 
@@ -187,6 +198,7 @@ fn reconstruct<const N: usize>(s: &Step, v: &mut [f64], _: usize, k: usize) {
 pub struct Actions {
     layout: Layout,
     data: Vec<f64>,
+    work: projected::Workspace,
     replayed: usize,
     peak_slots: usize,
     reverse: bool,
@@ -198,6 +210,7 @@ impl Actions {
         Self {
             layout,
             data: vec![0.; layout.end + SCRATCH * e.grid.geo.len()],
+            work: projected::Workspace::new(e),
             replayed: 0,
             peak_slots: 0,
             reverse: false,
@@ -205,7 +218,7 @@ impl Actions {
     }
 
     pub fn bytes(&self) -> usize {
-        self.data.len() * 8
+        self.data.len() * 8 + self.work.bytes()
     }
     pub fn len(&self) -> usize {
         self.layout.end
@@ -236,12 +249,27 @@ impl Actions {
         }
         Ok(&self.data[first..first + count])
     }
-    pub fn tangent(&mut self, e: &Engine, t: f64, trial: Trial) -> Result<()> {
+    pub fn tangent(&mut self, e: &mut Engine, t: f64, trial: Trial) -> Result<()> {
         if self.reverse {
             return Err("set direction before replaying tangent".into());
         }
-        Step::new(e, self.layout, trial, t)?.apply(&mut self.data, false);
-        Ok(())
+        self.apply(e, trial, t, false)
+    }
+
+    fn apply(&mut self, e: &mut Engine, trial: Trial, t: f64, reverse: bool) -> Result<()> {
+        // The linear system needs a mutable solve workspace while primal
+        // fields stay read-only. Restore ownership on every return path.
+        let mut gravity = e.gravity.take();
+        let projection = match gravity.as_mut() {
+            Some(p) if p.ready => Some(p),
+            _ => None,
+        };
+        let result = match Step::new(e, self.layout, trial, t) {
+            Ok(step) => step.apply(&mut self.data, reverse, projection, &mut self.work),
+            Err(err) => Err(err),
+        };
+        e.gravity = gravity;
+        result
     }
 }
 
@@ -260,7 +288,7 @@ impl Actions {
                 return Err("surface replay exceeds midpoint CFL limit".into());
             }
             if pull_last && j + 1 == clock.len() / 2 {
-                Step::new(e, self.layout, trial, pair[0])?.apply(&mut self.data, true);
+                self.apply(e, trial, pair[0], true)?;
             }
             self.replayed += 1;
             e.state.time += trial.dt;

@@ -4,8 +4,8 @@
 //! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 mod cycle;
 mod math;
-mod projection;
 mod policy;
+mod projection;
 use policy::{Method, Survey};
 mod subcycle;
 use projection::Projection;
@@ -439,7 +439,8 @@ impl Engine {
                     let threshold = self.state.len() / if wide { 10 } else { 8 };
                     wide = count > threshold;
                     let method = if measured {
-                        let compact = a.compact && a.ids.len() * 5 < mesh.sites.len() * 4
+                        let compact = a.compact
+                            && a.ids.len() * 5 < mesh.sites.len() * 4
                             && a.faces.len() * 5 < mesh.edges.len() * 4;
                         survey.prepare(wide, self.two.is_some(), compact);
                         survey.method
@@ -503,7 +504,11 @@ impl Engine {
                     donor: &mut self.donor,
                     pending: &mut self.pending,
                     volume: &mut self.volume,
-                    pressure: if project { self.pressure.as_mut() } else { None },
+                    pressure: if project {
+                        self.pressure.as_mut()
+                    } else {
+                        None
+                    },
                     feedback: self.feedback,
                     cells: &mut cells,
                     count: &mut faces,

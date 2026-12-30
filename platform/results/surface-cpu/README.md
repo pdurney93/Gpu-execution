@@ -54,3 +54,19 @@ with runtime dispatch on the same EPYC 7763. The 30 s loop fell from
 the entire loop from 55.23 s to 50.55 s. Both paths agreed exactly on
 the compared outputs, with 745 accepts and one rejection. The worker
 keeps scalar execution on systems without x86-64 AVX2.
+
+[Interior specialization](interior.json) on EPYC 7763 reduced face time
+from 12.26 s to 9.40 s. Only row segments fully surrounded by live cells
+can omit boundary tests. HLL computes the transverse star flux on demand.
+The 180 s loop fell from 50.27 to 47.28 s, with 745 accepts, one rejection
+and exact equality on compared outputs.
+
+[Standing basins](basins.json) compare eight simulated seconds in the
+same job. On 524,288 cells the PCG solve fell from 0.708 s to 0.369 s
+with fixed 2,048-row reductions and unchanged 139 iterations. Total
+time fell from 1.482 s to 1.141 s, including the interior specialisation.
+Four threads with Chebyshev took 1.006 s. Parallel PCG retained identical
+fields and integrated face volumes to one thread. The comparison against
+the earlier serial reduction uses absolute and relative tolerance 1e-9.
+Chebyshev uses 1e-8. Both solve the same operator with a true residual
+test. The timings include the complete gravity screen and correction.

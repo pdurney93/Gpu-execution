@@ -353,11 +353,19 @@ impl Grid {
     }
 
     #[inline(always)]
-    pub fn riemann<const INTERIOR: bool>(&self, mid: &[Trace], b: usize, axis: usize, stage: f64, speed: &mut f64) -> Face {
+    pub fn riemann<const INTERIOR: bool>(
+        &self,
+        mid: &[Trace],
+        b: usize,
+        axis: usize,
+        stage: f64,
+        speed: &mut f64,
+    ) -> Face {
         let a = b - self.width(axis);
         let (l, r) = (&self.geo[a], &self.geo[b]);
         let kind = r.kind[axis];
-        if mid[a].mid[0] == 0. && mid[b].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live) {
+        if mid[a].mid[0] == 0. && mid[b].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live)
+        {
             return Face::default();
         }
         let (left, right);

@@ -16,7 +16,10 @@ pub enum Method {
 
 impl Method {
     pub fn pressure(self) -> bool {
-        matches!(self, Self::Implicit | Self::SinglePacked | Self::TwoRatePacked)
+        matches!(
+            self,
+            Self::Implicit | Self::SinglePacked | Self::TwoRatePacked
+        )
     }
 
     pub fn two_rate(self) -> bool {
@@ -47,10 +50,18 @@ impl Survey {
             *self = Self::default();
             return;
         }
-        let explicit = if compact { Method::Compact } else { Method::Dense };
+        let explicit = if compact {
+            Method::Compact
+        } else {
+            Method::Dense
+        };
         if self.minimum == 0. || self.explicit != explicit {
             *self = Self {
-                method: if two { Method::TwoRatePacked } else { Method::SinglePacked },
+                method: if two {
+                    Method::TwoRatePacked
+                } else {
+                    Method::SinglePacked
+                },
                 two,
                 minimum: f64::INFINITY,
                 explicit,
@@ -81,7 +92,11 @@ impl Survey {
             }
             self.hold = 0;
             self.minimum = f64::INFINITY;
-            self.method = if self.two { Method::TwoRatePacked } else { Method::SinglePacked };
+            self.method = if self.two {
+                Method::TwoRatePacked
+            } else {
+                Method::SinglePacked
+            };
             return;
         }
         if self.samples < 2 {

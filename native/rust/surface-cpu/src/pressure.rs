@@ -270,11 +270,21 @@ impl System {
         inputs: &[f64],
         transpose: bool,
     ) -> crate::model::Result<Vec<f64>> {
+        let mut out = Vec::new();
+        self.action_into(grid, delta, inputs, transpose, &mut out, &mut Vec::new(), &mut Vec::new())?;
+        Ok(out)
+    }
+
+    pub(crate) fn action_into(
+        &mut self, grid: &crate::model::Grid, delta: &[f64], inputs: &[f64], transpose: bool,
+        out: &mut Vec<f64>, scratch: &mut Vec<f64>, saved: &mut Vec<f64>
+    ) -> crate::model::Result<()> {
         let n = grid.nx * grid.ny;
-        let mut out = vec![0.; if transpose { 3 * n } else { n }];
+        out.clear();
+        out.resize(if transpose { 3 * n } else { n }, 0.);
         out[..n].copy_from_slice(&inputs[..n]);
-        let mut scratch = vec![0.; grid.geo.len()];
-        let mut saved = Vec::with_capacity(self.rows.len());
+        scratch.resize(grid.geo.len(), 0.);
+        saved.clear();
         let norm = self.norm;
         self.norm = 0.;
         for (&k, row) in self.nodes.iter().zip(&mut self.rows) {
@@ -297,9 +307,9 @@ impl System {
             row.rhs = rhs;
             self.norm += rhs * rhs;
         }
-        let ratio = self.solve(n, &mut scratch, &mut Stats::default());
+        let ratio = self.solve(n, scratch, &mut Stats::default());
         self.norm = norm;
-        for (row, rhs) in self.rows.iter_mut().zip(saved) {
+        for (row, &rhs) in self.rows.iter_mut().zip(saved.iter()) {
             row.rhs = rhs;
         }
         if !ratio.is_finite() || ratio > 1.01 {
@@ -322,7 +332,7 @@ impl System {
             return Err("nonfinite pressure derivative".into());
         }
         out.push(ratio.sqrt());
-        Ok(out)
+        Ok(())
     }
 }
 
