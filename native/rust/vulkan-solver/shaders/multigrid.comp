@@ -126,6 +126,7 @@ void main() {
         s[31]=double(p.ac);     // CSR offsets and DRN/RIV entries
         s[20]=double(p.col);
 #if STREAMS
+        s[26]=0.0LF; // No routed linear action during the primal.
         s[24]=packDouble2x32(uvec2(p.x,p.wc));
 #endif
 #if DIRECTED

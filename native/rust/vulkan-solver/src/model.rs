@@ -668,14 +668,17 @@ impl Model {
             }
         }
         let sensitivity = if std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1") {
-            if routed || directed || derivatives || !scheduled {
-                return Err("linearization requires a plain diffusion schedule".into());
+            if directed || derivatives || !scheduled {
+                return Err("linearization requires an undirected physical schedule".into());
             }
-            Some(Sensitivity::linearized(
-                &mut doubles,
-                n,
-                schedule.as_ref().unwrap().steps.len(),
-            )?)
+            let history = schedule.as_ref().unwrap();
+            let sensitivity = Sensitivity::linearized(&mut doubles, n, history.steps.len())?;
+            // Four local partials and one matrix action per reach.
+            doubles = doubles
+                .checked_add(5 * history.reaches * history.steps.len())
+                .ok_or("channel derivative overflow")?;
+            i32::try_from(doubles)?;
+            Some(sensitivity)
         } else {
             sensitivity
         };

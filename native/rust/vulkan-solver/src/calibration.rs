@@ -46,6 +46,38 @@ impl Grid<'_> {
 }
 
 impl Plan {
+    /// Bind (exchange_h, exchange_upstream, outlet_h, outlet_upstream)
+    /// in chronological, routed order for the most recent primal run.
+    pub fn bind_channels(&mut self, partials: &[f64]) -> Result<()> {
+        self.channels_bound = false;
+        let data = self
+            .model
+            .sensitivity
+            .as_ref()
+            .filter(|s| s.linearized)
+            .ok_or("prepare with DW_VK_LINEARIZE=1")?;
+        let reaches = self.model.schedule.as_ref().ok_or("no schedule")?.reaches;
+        if !self.ready
+            || reaches == 0
+            || partials.len() != 4 * reaches * self.steps()
+            || partials.iter().any(|x| !x.is_finite())
+        {
+            return Err("expected finite channel partials for every accepted reach".into());
+        }
+        let mut frame = Vec::with_capacity(5 * reaches * self.steps());
+        for row in partials.as_chunks::<4>().0 {
+            frame.extend_from_slice(row);
+            frame.push(0.);
+        }
+        // SAFETY: Model reserves five doubles per routed reach and step.
+        unsafe {
+            self.engine
+                .write_fields(data.history + data.output_len, &frame)?;
+        }
+        self.channels_bound = true;
+        Ok(())
+    }
+
     /// Gradient of the sum of half squared weighted errors across all
     /// endpoints. Time accumulation is performed on the device.
     pub fn log_gradient(&mut self) -> Result<Vec<f64>> {
@@ -196,6 +228,9 @@ impl Plan {
             .as_ref()
             .filter(|s| s.linearized)
             .ok_or("prepare with DW_VK_LINEARIZE=1")?;
+        if !self.channels_bound && self.model.schedule.as_ref().is_some_and(|s| s.reaches > 0) {
+            return Err("bind channel partials after every forward solve".into());
+        }
         if !self.ready || rhs.len() != data.output_len || !rhs.iter().copied().all(f64::is_finite) {
             return Err("expected finite forcing for each accepted endpoint".into());
         }

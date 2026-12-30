@@ -187,6 +187,28 @@ impl KrylovGraph {
         })
     }
 
+    // The forward solve retains its ordinary local stream approximation.
+    // During sensitivities route the nonlocal part before both A*z and
+    // the true residual. Neither path changes the groundwater V-cycle.
+    unsafe fn route_action(
+        cmd: &mut Commands<'_>,
+        m: &Model,
+        mut p: Params,
+        verify: bool,
+    ) -> Params {
+        if m.sensitivity.is_some() {
+            if let Some(s) = &m.schedule {
+                if s.reaches != 0 {
+                    p[27] = (m.indices.len() - m.rows) as i32;
+                    p[28] = s.reaches as i32;
+                    p[31] = i32::from(verify);
+                    cmd.launch("channel_action", p, p[28]);
+                }
+            }
+        }
+        p
+    }
+
     unsafe fn arnoldi(
         mut cmd: Commands<'_>,
         equation: Equation,
@@ -206,7 +228,8 @@ impl KrylovGraph {
             match equation {
                 Equation::Groundwater(m) => {
                     cycle(&mut cmd, &m.levels, j, 0);
-                    cmd.launch("jacobian", p, p[0]);
+                    let action = Self::route_action(&mut cmd, m, p, false);
+                    cmd.launch("jacobian", action, p[0]);
                 }
                 Equation::Scalar(_) => {
                     cmd.launch("fv_precondition", p, p[0]);
@@ -245,8 +268,9 @@ impl KrylovGraph {
         cmd.launch("backsolve", f, 1);
         cmd.launch("correction", f, f[0]);
         match equation {
-            Equation::Groundwater(_) => {
-                cmd.launch("verify", f, f[0]);
+            Equation::Groundwater(m) => {
+                let verify = Self::route_action(cmd, m, f, true);
+                cmd.launch("verify", verify, f[0]);
                 cmd.launch("combine", f, 256);
                 cmd.launch("trial", f, 256);
             }
@@ -761,6 +785,7 @@ pub struct Plan {
     model: Model,
     completed: usize,
     ready: bool,
+    channels_bound: bool,
     transfer_failed: bool,
     settings: Vec<u8>,
 }
@@ -862,6 +887,7 @@ impl Plan {
                 model,
                 completed: 0,
                 ready: false,
+                channels_bound: false,
                 transfer_failed: false,
                 settings: log,
             })
@@ -887,6 +913,7 @@ impl Plan {
             return Err("rebuild plan after failed transfer".into());
         }
         self.ready = false;
+        self.channels_bound = false;
         let mut results = Vec::with_capacity(self.steps());
         // SAFETY: this exclusive handle serializes all access to the fenced queue.
         unsafe {

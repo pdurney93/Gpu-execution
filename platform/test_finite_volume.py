@@ -174,6 +174,28 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_resident_chain_linearization(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 3), dtype=np.uint8)
+        zeros = 0.*state
+        step = dict(source=[0.]*3, transfer=[2.]*3, ambient=[8.]*3, prescribed=[],
+                    channels=[(i, int(i == 0), 7., 1., 0., 1., 1., 0., 0., 0.) for i in (0, 1, 2)])
+        fields = dict(state=state, initial=[8.]*3, faces=(np.array([[[1., 1., 0.]]]), zeros, zeros),
+                      mobility=([0.]*3, [-1.]*3), periods=[step])
+        forcing = np.array([[1., 2., -1.]])
+        matrix = np.array([[3.4, -1., 0.], [-1.08, 4.5, -1.], [-.032, -1.05, 3.6]])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8, linearize=True) as plan:
+            plan.run()
+            plan.bind_channel_partials([[[.4, -.3, .4, .7], [.5, -.2, .5, .8], [.6, -.1, .6, .9]]])
+            for transpose in (False, True):
+                actual, _ = plan.solve_linearized(forcing, transpose=transpose)
+                expected = np.linalg.solve(matrix.T if transpose else matrix, forcing[0])
+                np.testing.assert_allclose(actual[0], expected, rtol=1.e-10, atol=1.e-12)
+            plan.run()
+            with self.assertRaisesRegex(RuntimeError, "bind channel"):
+                plan.solve_linearized(forcing)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

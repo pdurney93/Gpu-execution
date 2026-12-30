@@ -255,6 +255,12 @@ impl Engine {
                 }
             }
         }
+        if let Some(schedule) = &model.schedule {
+            let count = schedule.reaches.div_ceil(256) as u32;
+            if count != 0 && !groups.contains(&count) {
+                groups.push(count);
+            }
+        }
         let mut table = Vec::new();
         for width in groups {
             table.extend([width, 1, 1]);
@@ -349,6 +355,10 @@ impl Engine {
                     continue
                 }
                 "column" if !column => continue,
+                "channel_action" | "channel_bind" if !streams || model.sensitivity.is_none() => {
+                    continue
+                }
+                "jacobian" | "verify" if streams && model.sensitivity.is_some() => 3,
                 "route" | "slope" if !streams => continue,
                 "physical" | "stage" | "metrics" if streams => 3,
                 "physical" | "trial" if head_pair => 4,

@@ -466,3 +466,15 @@ instrumented kernel times on stderr. The first step spent 13.55 of
 19.12 GPU ms in ordered projection and combine. A per-workgroup fold
 of the previous partials reduced dispatches from 929 to 529 and cost
 20.87 GPU ms. Retain the existing two-pass ordered implementation.
+
+### Native routed derivatives
+
+The GTX 1050 release worker matched analytical forward and transpose
+solves of a three-row channel matrix and rejected stale partials after
+primal replay. DarcyWarp tests/test_shared_channel_adjoint.py covers a
+three-reach permuted chain with two active stages and one fixed stage,
+evaporation, roughness and bed controls. Central difference relative
+errors were 7.90e-11 steady and 4.89e-11 over two storage steps.
+Transpose defects were at most 1.06e-15. The largest steady tangent
+difference from native Warp CUDA was 9.47e-12. These small cases
+qualify numerical integration only. No compilation time is compared.

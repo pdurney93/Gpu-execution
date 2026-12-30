@@ -199,6 +199,23 @@ class Session(_Worker):
         n = len(values)//2
         return values[:n], values[n:]
 
+    def bind_channel_partials(self, partials):
+        """Bind the local exchange and discharge Jacobian per reach in routed order.
+
+        Each row is exchange_h, exchange_upstream, outlet_h, outlet_upstream.
+        A new primal invalidates the binding.
+        """
+        import numpy as np
+
+        shape = self.settings["steps"], self.settings["reaches"], 4
+        fields = np.ascontiguousarray(partials, dtype="<f8")
+        if not self.settings["linearized"] or not shape[1] or fields.shape != shape or not np.isfinite(fields).all():
+            raise ValueError("Expected a finite routed channel Jacobian per endpoint")
+        self._child.stdin.write(f"channels_linear {fields.size}\n".encode())
+        self._child.stdin.write(memoryview(fields).cast("B"))
+        self._child.stdin.flush()
+        self._receive()
+
     def solve_linearized(self, forcing, *, transpose=False):
         """Solve for one tangent or adjoint history without replaying the primal.
 

@@ -87,6 +87,13 @@ fn serve(mut plan: Plan) -> Result<()> {
                 .map(|_| Vec::new())
         } else if let Some(length) = command.strip_prefix("replace_shared ") {
             replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
+        } else if let Some(size) = command.strip_prefix("channels_linear ") {
+            let count = size.parse::<usize>()?;
+            if count > 4 * plan.rows() * plan.steps() {
+                return Err("too many reach partials".into());
+            }
+            plan.bind_channels(&read_values::<f64>(&mut input, count)?)
+                .map(|_| Vec::new())
         } else if matches!(command, "tangent" | "transpose") {
             let rhs = read_values::<f64>(&mut input, plan.rows() * plan.steps())?;
             let mut response = Vec::new();

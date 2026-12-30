@@ -123,6 +123,12 @@ double action(int t) {
         if (j>=0) val=fma(-c,element(j),val);
     }
     if (p.h0!=0) val=fma(d[p.h0+p.n+t],h,val);
+#if STREAMS && (defined(JACOBIAN) || defined(VERIFY))
+    if(s[26]!=0.0LF) {
+        int reach=indices[p.row+indices[p.colour+t]];
+        if(reach>=0) val+=d[int(s[26])+5*reach+4];
+    }
+#endif
     return val/d[p.scale+t];
 }
 void main() {

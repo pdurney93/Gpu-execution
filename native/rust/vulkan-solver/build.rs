@@ -14,7 +14,7 @@ fn main() {
         ("vector", "fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
-        ("stream", "route slope"),
+        ("stream", "route slope channel_bind channel_action"),
         ("transport", "tr_assemble tr_flux tr_limit tr_update tr_report tr_sample ht_bulk ht_faces ht_assemble ht_budget ht_report"),
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
@@ -32,7 +32,7 @@ fn main() {
                 // heads in the dead Z allocation.
                 let widths: &[u32] = match name {
                     "initialize" | "relax" | "coarse" | "residual" | "restrict_grid"
-                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" => &[32, 64],
+                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" | "channel_action" => &[32, 64],
                     _ => &[0],
                 };
                 for &width in widths {
@@ -42,7 +42,7 @@ fn main() {
                         "stage" | "metrics" => &[0, 1, 2, 3][..],
                         "physical" => &[0, 1, 2, 3, 4][..],
                         "trial" => &[0, 2, 4][..],
-                        "jacobian" | "verify" => &[0, 1, 2][..],
+                        "jacobian" | "verify" => &[0, 1, 2, 3][..],
                         "prolong" | "correction" | "relax" | "residual" | "restrict_grid" | "gather" => &[0, 2][..],
                         _ => &[0][..],
                     };

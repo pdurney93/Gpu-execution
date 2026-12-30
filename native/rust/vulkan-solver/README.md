@@ -172,7 +172,7 @@ Use the bed conductance and the full Manning discharge coefficient.
 Changing the number of reaches or moving a reach to a new row requires
 a new plan. The solver checks permanent restraint independently of
 storage and stream exchange even if all variable horizontal faces dry.
-Channel storage, branching networks and stream adjoints are outside
+Channel storage and branching networks are outside
 this path. Plan::channel_state retrieves per-reach values for one step.
 Session.channel_state returns the same data as a flat reach-major array.
 
@@ -240,7 +240,7 @@ DarcyWarp independently checks the separate package budgets.
 
 ### Linearized solves on demand
 
-For a plain schedule, Session(..., linearize=True) records the existing
+For ordinary or routed schedules, Session(..., linearize=True) records the existing
 tangent and adjoint commands with one in-place FP64 vector per step.
 Run and verify the primal once. Session.solve_linearized(forcing,
 transpose=True) applies the inverse transpose to a chronological
@@ -251,6 +251,18 @@ The Rust equivalent is DW_VK_LINEARIZE=1 and Plan::solve_linearized.
 No target reconstruction or extra forward solve is needed. The original
 harmonic log-K calibration route still performs its fused parameter
 gradient and can retain only one rolling reverse vector.
+
+For routed models call Session.bind_channel_partials after each accepted
+forward run. Supply (steps, reaches, 4) FP64 partials in routed order.
+The four columns are stream gain with respect to head and inlet, then
+downstream discharge with respect to head and inlet. DarcyWarp computes
+these physical derivatives once from accepted depths and hydraulic data.
+The derivative stage replaces the local forward approximation with this
+analytical diagonal. channel_action in shaders/physics/stream.comp walks
+each chain in the chosen direction for every matrix action and true
+residual. The transpose propagates downstream loads upstream. The
+forward routing, accepted exchanges and archive are unchanged. The
+Rust API is Plan::bind_channels. New forward runs invalidate the binding.
 
 ### Prescribed-stage chains
 

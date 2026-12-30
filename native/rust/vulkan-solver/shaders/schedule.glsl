@@ -91,6 +91,11 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
         }
     }
 #if STREAMS
+#ifdef STAGE
+    // The derivative pass binds the analytical exchange diagonal after
+    // restoring the archived head. The forward slope is local only.
+    if(p.xc!=0) return value;
+#endif
     int slot=indices[p.row+row];
     if(slot>=0) {
         int state=int(s[23])+5*slot;

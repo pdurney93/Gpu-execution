@@ -182,7 +182,34 @@ dvec3 evaluate(int j,double upstream,double perturbation) {
 
 void main() {
     if(id>=p.pass) return;
-#if defined(SLOPE)
+#if defined(CHANNEL_BIND)
+    if(id==0) {
+        s[22]=double(p.col);
+        s[26]=double(p.offset);
+        s[27]=double(p.option);
+    }
+    int t=indices[int(d[p.col+10*id])];
+    double diagonal=d[p.offset+5*id];
+    d[p.h0+p.n+t]+=diagonal;
+    d[p.scale+t]+=diagonal;
+#elif defined(CHANNEL_ACTION)
+    if(s[26]==0.0LF) return;
+    int start=int(s[22]);
+    bool reverse=s[27]!=0.0LF;
+    int step=reverse?-1:1;
+    // Chain endpoints own a complete sweep. Free cells are unique.
+    double carry=0.0LF;
+    for(int k=id;k>=0 && k<p.pass;k+=step) {
+        bool first=reverse ? (k+1==p.pass || d[start+10*(k+1)+1]!=0.0LF)
+                           : d[start+10*k+1]!=0.0LF;
+        if((k==id)!=first) break;
+        int t=indices[int(d[start+10*k])];
+        int j=int(s[26])+5*k;
+        double x=p.option==0 ? double(z[p.x+t]) : d[p.delta+t];
+        d[j+4]=d[j+(reverse?2:1)]*carry;
+        carry=d[j+(reverse?1:2)]*x+d[j+3]*carry;
+    }
+#elif defined(SLOPE)
     // A reach's local perturbation holds upstream discharge fixed.
     // All shifted solves can therefore run concurrently after routing.
     int state=int(s[23])+5*id;
