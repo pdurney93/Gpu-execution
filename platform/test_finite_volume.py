@@ -320,6 +320,56 @@ class ClientTest(unittest.TestCase):
                     expected, _ = reference.solve_linearized(rhs, transpose=transpose)
                     np.testing.assert_allclose(result, expected)
 
+    def test_directed_plane_inverse_and_checkpoint(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 4), dtype=np.uint8)
+        ones = np.ones(4)
+        base = np.array([.75, 0., 0., 0.])
+        step = dict(source=base, transfer=[0., 0., 0., 1.], ambient=5.*ones,
+                    prescribed=[], exchanges=[(0, 1., 5., 0., 0.)])
+        fields = dict(state=state, initial=5.*ones, faces=(np.array([[[1., 2., 1., 0.]]]), state*0, state*0),
+                      mobility=(0.*ones, 10.*ones), drain=(.08, 1., 50.), periods=[step])
+        x = np.array([[.3, -.5, .8, .4]])
+        y = np.array([[-.2, .55, .142, .037]])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8, linearize=True, head_pair=True) as plan:
+            plan.run()
+            self.assertTrue(plan.settings["directed"])
+            self.assertFalse(plan.settings["face_rebind"])
+            saved = plan.checkpoint_linearized()
+            try:
+                tangent, _ = plan.solve_linearized(x)
+                adjoint, _ = plan.solve_linearized(y, transpose=True)
+                self.assertAlmostEqual(np.vdot(tangent, y), np.vdot(x, adjoint), places=9)
+                values = []
+                for delta in (1.e-4, -1.e-4):
+                    plan.rebind(dict(fields, periods=[dict(step, source=base + delta*x[0])]))
+                    plan.run()
+                    values.append(np.array(plan.field(0)))
+                np.testing.assert_allclose(tangent[0], (values[0]-values[1])/2.e-4, atol=1.e-7)
+                low = np.array(plan.low_field())
+                restored, _ = plan.solve_linearized(x, checkpoint=saved)
+                np.testing.assert_allclose(restored, tangent, atol=1.e-10)
+                np.testing.assert_array_equal(plan.field(0), values[1])
+                np.testing.assert_array_equal(plan.low_field(), low)
+            finally:
+                saved.close()
+
+    def test_exact_directed_drain_switch_rejects_linearization(self):
+        import numpy as np
+
+        # The second cell is restrained but sits at its own drain switch.
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        step = dict(source=[.75, 0.], transfer=[1., 1.], ambient=[5., 5.], prescribed=[],
+                    exchanges=[(0, 1., 5., 0., 0.), (1, 1., 5., 0., 0.)])
+        fields = dict(state=state, initial=[5., 5.], faces=(state*0,)*3,
+                      mobility=([0., 0.], [10., 10.]), drain=(.08, 1., 50.), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8, linearize=True) as plan:
+            plan.run()
+            self.assertEqual(plan.field(0)[1], 5.)
+            with self.assertRaises(RuntimeError):
+                plan.solve_linearized([[0., 1.]])
+
     def test_device_linearization_checkpoint(self):
         import numpy as np
 

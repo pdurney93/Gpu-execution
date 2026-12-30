@@ -650,3 +650,39 @@ counts only stage inputs across the worker pipe. GPU transfer time is
 included in staging. No additional device buffers are required. Peak
 board usage was not sampled for this change. Cross terms, dry cells,
 a changed stencil or nonuniform ratios require the full binding.
+
+### Native steady drain derivatives on the GTX 1050
+
+The direct release worker uses the accepted directed plane, including
+any low head, with zero continuation shift. The following integration
+check used a 64 by 128 layer with unit spacing, bottom 0, top 10 and
+all cells convertible. Start every head and every unit drain at 5 m.
+Use unit GHB conductance at the right edge with ambient head 5 m.
+With zero-based row i and column j, set all three K components to
+`0.1 + 0.03*cos(0.163*i + 0.25*j)` and the source to
+`0.75 + 0.22*sin(0.91*i + 0.32*j)`. Use the native layered constructor,
+FP64, device checks and a final relative target of 1e-10. Draw two
+standard normal arrays from NumPy default_rng(1947) in sequence.
+Use the first as a source perturbation and the second as a head seed.
+Set CUDA NPFLinearization rtol to 1e-12 to match the prepared worker.
+
+Each result is the second construction in its own process, after
+warming the kernels. The Vulkan session is new and worker startup is
+included. Wall time ends after returning the reverse source gradient.
+The independent audit was off. Runs were sequential. Times are in ms.
+
+| Path | Model | Setup | Forward solve | Bind | JVP | VJP | Wall | Newton / Krylov | JVP / VJP iterations | Python peak KiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA dense | 3.13 | 149.78 | 2635.25 | 2.08 | 1174.25 | 1307.69 | 5276.04 | 6 / 154 | 188 / 188 | 601756 |
+| Warp CUDA packed | 3.76 | 17.80 | 125.28 | 2.07 | 108.82 | 107.01 | 368.28 | 6 / 20 | 12 / 12 | 512800 |
+| Vulkan directed | 3.66 | 101.94 | 15.25 | 1.10 | 6.37 | 8.19 | 137.74 | 4 / 12 | 6 / 6 | 168532 |
+
+Vulkan reported 14,350,640 allocated device bytes and staged forward
+upload and download times of 1.30 and 0.16 ms within the totals. CUDA
+transfer times, worker RSS and peak board memory were not isolated.
+No sparse recovery occurred. Maximum differences versus packed CUDA
+were 1.17e-12 m for heads, 1.50e-12 for JVP and 5.95e-12 for VJP.
+The Vulkan transpose identity differed by 9.24e-13. Centered source
+differences with a 1e-4 increment agreed within 3.55e-7. This small
+model checks the newly exposed operation. Regional timings remain
+separate.

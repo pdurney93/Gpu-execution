@@ -27,7 +27,11 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
         double bottom=d[entry+2];
 #ifdef STAGE
         // At an exact switch the implicit derivative is undefined.
-        if(p.xc!=0 && d[entry+3]<2.0LF && c>0.0LF && h==(d[entry+3]==0.0LF?level:bottom))
+        if(p.xc!=0 && d[entry+3]<2.0LF && c>0.0LF && h==(d[entry+3]==0.0LF?level:bottom)
+#if DIRECTED
+           && d[p.h0+indices[p.dis+row]]==0.0LF
+#endif
+        )
             atomicOr(control[0],64u);
 #endif
         if (d[entry+3]==0.0LF) {

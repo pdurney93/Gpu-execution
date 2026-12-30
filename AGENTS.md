@@ -74,3 +74,10 @@ For a single steady confined period with linearize=True retain the
 physical schedule in the initial input and every rebind. The shorter
 DWVK0001 layout is for forward solves. Test single_steady_linearization_rebind
 and the DarcyWarp native optimizer conductivity fit when changing encoding.
+
+Directed drain sensitivities use Session.solve_linearized on DWVK0006.
+Keep the unshifted endpoint slopes, transpose before scaling and retain
+the low head in checkpoints. The compressed face layout is incompatible
+with try_rebind_faces. Check platform/test_finite_volume.py with
+`-k directed`, the Rust plane tests and DarcyWarp's native directed
+tests. MF6 remains a forward reference.

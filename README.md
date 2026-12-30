@@ -38,7 +38,10 @@ The current model CLI belongs to DarcyWarp.
 Use a raw MF6 directory in place of model.dw if desired. Select a physical
 adapter with DW_VK_PCI. Normal NPF model construction, solve and
 solve_transient_npf use the same direct client on Vulkan. Unsupported
-equations raise an error. See [the original qualification](platform/results/finite-volume-gtx1050/README.md)
+equations raise an error. For native calibration pass
+`npf_vulkan_calibration=True` and construct `NPFLinearization` after
+acceptance. This also supports steady directed drain planes and their
+compensated head checkpoints. See [the original qualification](platform/results/finite-volume-gtx1050/README.md)
 for solver controls and cold versus warm definitions.
 
 DarcyWarp TransportSolver and TransientTransportSolver select the

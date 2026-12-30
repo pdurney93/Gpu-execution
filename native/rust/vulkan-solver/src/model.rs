@@ -294,7 +294,7 @@ impl Model {
         let mut unrestrained = Vec::new();
         let mut levels: Vec<Params> = Vec::new();
         let linearized = std::env::var("DW_VK_LINEARIZE").as_deref() == Ok("1");
-        let mut face_owners = if linearized && !routed && cells <= 2_000_000 {
+        let mut face_owners = if linearized && !routed && !directed && cells <= 2_000_000 {
             vec![[u32::MAX; 4]; n]
         } else {
             Vec::new()
@@ -692,8 +692,8 @@ impl Model {
             }
         }
         let sensitivity = if linearized {
-            if directed || derivatives || !scheduled {
-                return Err("linearization requires an undirected physical schedule".into());
+            if derivatives || !scheduled {
+                return Err("linearization requires a physical schedule".into());
             }
             let history = schedule.as_ref().unwrap();
             let sensitivity = Sensitivity::linearized(&mut doubles, n, history.steps.len())?;

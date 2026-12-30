@@ -260,10 +260,17 @@ impl Plan {
         } else {
             m.input.len()
         };
+        // On a steady directed plane h0 carries the compensated remainder.
+        // Its derivative replay needs both parts of the accepted heads.
+        let extra = if self.engine.head_pair {
+            (m.levels[0][19] as usize, m.rows)
+        } else {
+            (channels, m.doubles - channels)
+        };
         Ok([
             (0, inputs),
             (schedule.upload, data.base - schedule.upload),
-            (channels, m.doubles - channels),
+            extra,
         ])
     }
 

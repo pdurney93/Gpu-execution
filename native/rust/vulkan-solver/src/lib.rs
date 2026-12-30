@@ -313,8 +313,7 @@ impl Graph {
     }
     // The correction uses the directed operator on the accepted state only.
     // Interpolation solves A w = anchor with 40 ordered red/black pairs.
-    unsafe fn directed_factors(e: &Engine, m: &Model) -> Result<Replay> {
-        let mut cmd = e.record()?;
+    unsafe fn plane_hierarchy(cmd: &mut Commands<'_>, m: &Model) {
         let f = m.levels[0];
         cmd.launch("install_plane", f, f[0]);
         for (depth, &level) in m.levels.iter().enumerate() {
@@ -324,7 +323,7 @@ impl Graph {
             if p[11] == 0 {
                 break;
             }
-            if local_plane(&cmd, p) {
+            if local_plane(cmd, p) {
                 cmd.launch("local_interpolate", p, 256);
             } else {
                 for _ in 0..40 {
@@ -337,6 +336,11 @@ impl Graph {
             }
             cmd.launch("assemble_plane", p, p[11]);
         }
+    }
+    unsafe fn directed_factors(e: &Engine, m: &Model) -> Result<Replay> {
+        let mut cmd = e.record()?;
+        let f = m.levels[0];
+        Self::plane_hierarchy(&mut cmd, m);
         cmd.launch("scaled_rhs", f, f[0]);
         cmd.launch("scaled_norm", f, 256);
         cmd.finish(true)

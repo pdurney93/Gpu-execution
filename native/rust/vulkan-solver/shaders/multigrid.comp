@@ -130,6 +130,12 @@ void main() {
         s[24]=packDouble2x32(uvec2(p.x,p.wc));
 #endif
 #if DIRECTED
+        // Neither the continuation shift nor the initial opening rule
+        // is part of the Jacobian of an accepted steady endpoint.
+        if(p.xc!=0) {
+            s[18]=0.0LF;
+            s[27]=0.0LF;
+        }
         s[22]=d[start-3]; // initial correction shift
         s[23]=d[start-2]; // median saturated principal
         s[24]=d[start-1]; // maximum displacement
@@ -147,7 +153,7 @@ void main() {
         // Directed planes are steady. Reuse the old storage head for
         // the optional low part of the iterate and reset it on replay.
         double datum=p.pass==0?previous:d[p.pass+r];
-        d[p.h0+i]=DIRECTED==1 ? 0.0LF : datum;
+        if(DIRECTED==0 || p.xc==0) d[p.h0+i]=DIRECTED==1 ? 0.0LF : datum;
         d[p.src+i]=d[start+r];
         double storage=d[p.kids+r];
 #if CONVERTIBLE

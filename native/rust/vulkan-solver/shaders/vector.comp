@@ -115,8 +115,12 @@ double action(int t) {
         int j=link(t,dir);
 #if DIRECTED
         if(j>=0) {
-            val=fma(weight(j,dir<3?dir+3:dir-3),h,val);
-            val=fma(-weight(t,dir),element(j),val);
+            // Directed planes are steady. Stage sets s[20] only for the
+            // transposed physical action. The forward V-cycle is a right
+            // preconditioner for either action, with true residual checks.
+            double diagonal=weight(j,dir<3?dir+3:dir-3);
+            val=fma(diagonal,h,val);
+            val=fma(-(s[20]!=0.0LF?diagonal:weight(t,dir)),element(j),val);
         }
         continue;
 #elif CONVERTIBLE
@@ -396,6 +400,13 @@ void main() {
             diff+=d[p.h0+i]-(j>=0?d[p.h0+j]:0.0LF);
 #endif
 #if CONVERTIBLE
+#if DIRECTED
+            // Derivative replay uses option 3, after the three primal modes.
+            // Distinct donor saturations at a tie are nondifferentiable.
+            if(p.option==3 && j!=-1 && c>0.0LF && diff==0.0LF
+                && saturation(geometryRow(i),h,0.0LF).x!=saturation(geometryRow(j),other,0.0LF).x)
+                atomicOr(control[0],64u);
+#endif
             if(dir%3!=2) c=linearizeFace(i,j,dir,h,other,diff,c,fixedSlope);
 #if !DIRECTED
             if (live) {

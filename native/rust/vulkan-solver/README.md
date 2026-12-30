@@ -254,7 +254,7 @@ DarcyWarp independently checks the separate package budgets.
 
 ### Linearized solves on demand
 
-For ordinary or routed schedules, Session(..., linearize=True) records the existing
+For ordinary, routed or steady directed schedules, Session(..., linearize=True) records the existing
 tangent and adjoint commands with one in-place FP64 vector per step.
 Run and verify the primal once. Session.solve_linearized(forcing,
 transpose=True) applies the inverse transpose to a chronological
@@ -265,6 +265,17 @@ The Rust equivalent is DW_VK_LINEARIZE=1 and Plan::solve_linearized.
 No target reconstruction or extra forward solve is needed. The original
 harmonic log-K calibration route still performs its fused parameter
 gradient and can retain only one rolling reverse vector.
+
+For DWVK0006 the accepted steady head is resident. Reevaluate the physical
+face slopes there, preserving any low part of the head. Clear the Newton
+continuation shift and initial drain opening rule. For a column, sum its
+outgoing slopes and external restraint on the diagonal. The transpose
+exchanges each off-diagonal with the opposite face contribution before
+row scaling. Both actions reuse the directed hierarchy as a right
+preconditioner for FGMRES with true residual checks. An exact drain
+switch or a tied donor with unequal saturations rejects differentiation.
+The rolling log-K input format does not apply to this plane. Use
+Session.solve_linearized for native parameter and observation maps.
 
 For routed models call Session.bind_channel_partials after each accepted
 forward run. Supply (steps, reaches, 4) FP64 partials in routed order

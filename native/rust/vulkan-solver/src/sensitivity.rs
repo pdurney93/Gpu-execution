@@ -176,8 +176,20 @@ impl Pair {
                     let record = &schedule.steps[step];
                     let mut stage = m.levels[0];
                     record.bind(&mut stage, (schedule.history + step * n) as i32);
+                    if schedule.directed {
+                        // Steady planes have no time coupling. Use the transient
+                        // flag for the transpose and preserve the low head.
+                        stage[26] = reverse as i32;
+                    }
                     cmd.launch("stage", stage, p[0] + schedule.fixed as i32);
-                    if schedule.convertible {
+                    if schedule.directed {
+                        // Recreate the unshifted slopes at the accepted endpoint,
+                        // including the fixed neighbour and active drain terms.
+                        let mut physical = m.levels[0];
+                        physical[31] = 3;
+                        cmd.launch("physical", physical, p[0]);
+                        Graph::plane_hierarchy(&mut cmd, m);
+                    } else if schedule.convertible {
                         // Archived heads and instantaneous prescribed values
                         // become visible together after the stage barrier.
                         cmd.launch("differentiate", p, p[0]);
@@ -214,7 +226,9 @@ impl Pair {
                             carry = Some(bind);
                         }
                     }
-                    Graph::factors(&mut cmd, m);
+                    if !schedule.directed {
+                        Graph::factors(&mut cmd, m);
+                    }
                     let future = reverse == 1;
                     let adjacent = step + usize::from(future);
                     if (1..steps).contains(&adjacent) && schedule.steps[adjacent].transient {
