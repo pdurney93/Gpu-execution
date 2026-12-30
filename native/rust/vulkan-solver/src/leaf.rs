@@ -203,6 +203,7 @@ impl Leaf {
                 }
             }
             engine.write_fields(0, settings)?;
+            engine.write_fields(11, &[0.])?;
             engine.write_fields(16 + 11 * n, &planes(sites, n, 9))?;
             engine.write_fields(geom, &planes(geometry, m, 6))?;
             engine.write_fields(geom + 11 * m, &vec![0.; 3 * m])?;
@@ -324,6 +325,15 @@ impl Leaf {
             self.engine.write_fields(16, &planes(data, self.n, 7))?;
         }
         self.state = true;
+        Ok(vec![])
+    }
+    pub fn predict_substeps(&self) -> Result<Vec<f64>> {
+        if self.cycle.is_none() {
+            return Err("face prediction requires local subcycling".into());
+        }
+        unsafe {
+            self.engine.write_fields(11, &[1.])?;
+        }
         Ok(vec![])
     }
     pub fn volumes(&self) -> Result<Vec<f64>> {

@@ -718,6 +718,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
             ["state"] => plan.state(&read_values::<f64>(&mut input, 7 * n)?),
             ["volume"] => plan.volumes(),
             ["schedules"] => Ok(plan.schedules.clone()),
+            ["predict-substeps"] => plan.predict_substeps(),
             ["advance", duration, limit, sparse, one, fixed] => plan.advance(
                 duration.parse()?,
                 limit.parse()?,

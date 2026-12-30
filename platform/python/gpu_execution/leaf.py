@@ -135,6 +135,7 @@ class LeafSurface(_Leaf):
     """Direct Vulkan signed-face Hancock execution in the finite-volume worker."""
 
     supports_subcycles = True
+    supports_face_prediction = True
     _report_size = 9
     _rollback = True
 
@@ -146,11 +147,15 @@ class LeafSurface(_Leaf):
             mask = np.zeros(solver.grid.n, dtype="<i4")
             mask[solver._subcycle.cells.numpy()] = 1
             options["fast"] = mask
+            options["predictor"] = getattr(solver, "subcycle_predictor", "cell")
         plan = super().from_floodwarp(solver, **options)
         plan.auto_switch = solver.auto_switch
         return plan
 
-    def _start(self, payload, *, hierarchy=None, fast=None):
+    def _start(self, payload, *, hierarchy=None, fast=None, predictor="cell"):
+        if predictor not in ("cell", "face") or (predictor == "face" and fast is None):
+            raise ValueError("Invalid local subcycle predictor")
+        self.predictor = predictor
         self.hierarchy = None
         command = "--surface-leaf"
         if hierarchy is not None:
@@ -187,6 +192,8 @@ class LeafSurface(_Leaf):
         if self.settings.get("leaf_version") != 1:
             self.close()
             raise RuntimeError("Unsupported signed leaf worker")
+        if predictor == "face":
+            self._send(b"predict-substeps\n", ())
 
     def _details(self, reply):
         result = dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
@@ -195,6 +202,6 @@ class LeafSurface(_Leaf):
                           pressure_solves=int(reply[9]), pressure_iterations=int(reply[10]),
                           pressure_max_residual_ratio=float(reply[11]))
         if self.fast:
-            result.update(subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
+            result.update(subcycle_predictor=self.predictor, subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
                           rejected_substeps=int(reply[self._report_size-1]))
         return result

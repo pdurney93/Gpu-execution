@@ -17,6 +17,8 @@
 #define INNER_CAP s[31]
 #define RESTORE s[32]
 #define CROSS_N p.src
+#define FACE_CAP s[39]
+#define SAVED_CAP s[40]
 
 double interfaceCap(int i) {
     int f=indices[p.h0+i],a=indices[LEFT+f],b=indices[RIGHT+f];
@@ -44,8 +46,14 @@ void subcycleDecision(double cap) {
     }
     s[10]=1.0LF;s[11]=double((COUNT+255)/256);
     if(OUTER) {
+        SAVED_CAP=FACE_CAP;
         IN_FLIGHT=1.0LF;OUTER_DT=DT;INNER_TIME=0.0LF;INNER_COMP=0.0LF;
         INNER_STEPS=0.0LF;INNER_RETRY=0.0LF;
+    } else if(d[11]!=0.0LF) {
+        // The face signal may be more restrictive than the pressure-row
+        // cell estimate. Carry the *unclipped* bound across short remainders.
+        // Every proposal still reconstructs and tests all fast faces.
+        FACE_CAP=cap;
     }
 }
 void innerVolume(int f,int slot) {
@@ -94,6 +102,7 @@ void cycleStep(){
             DT=min(cap,(d[5]-s[1])+s[4]);
         } else {
             if(INNER_RETRY!=0.0LF) cap=min(cap,INNER_CAP);
+            else if(FACE_CAP>0.0LF && cap>FACE_CAP) cap=0.95LF*FACE_CAP;
             DT=min(cap,(OUTER_DT-INNER_TIME)+INNER_COMP);
         }
         if(DT<=0.0LF || !finite64(DT)){s[0]=1.0LF;s[9]=0.0LF;}
@@ -134,6 +143,7 @@ void cycleStep(){
     if(lane!=0) return;
     s[10]=0.0LF;
     if(OUTER_DT>cap){
+        FACE_CAP=SAVED_CAP;
         RESTORE=1.0LF;IN_FLIGHT=0.0LF;
         rejectOuter(cap);
         return;

@@ -303,3 +303,11 @@ every 32 common steps, bypass polling for domain-wide rain, and reconsider
 compact lists at the moving front or after 128 steps. Only a count and
 the schedule decision cross the device boundary during review. Manual
 pressure, subcycling and sparse explicit modes remain selectable.
+
+For refined grids the default inner proposal comes from the cell rates.
+The optional `subcycle_predictor="face"` uses 95% of the previous accepted
+reconstructed face bound when that bound is stricter. A clipped endpoint
+does not become the predictor. The bound lives in device scratch for one
+interval, is restored on outer rollback and is discarded at output. Both
+modes check every trial against all reconstructed signals and the coarse
+interface limit. The predictor can change temporal error.
