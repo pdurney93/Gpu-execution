@@ -2,6 +2,7 @@
 """Profile explicit hydraulics and dry-region scheduling on CPU only."""
 import argparse
 import json
+import os
 from pathlib import Path
 from time import perf_counter
 
@@ -47,6 +48,24 @@ def channels():
             del control
 
 
+def compare(directory, control):
+    """Use identical inputs, runner and Python stack for both release workers."""
+    from examples.orton_bradley.rust_cpu import run
+    output = Path("compare")
+    output.mkdir()
+    for seconds in (30, 180):
+        os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            run(directory, seconds, 4, "dense", output)
+        finally:
+            del os.environ["SURFACE_CPU_BIN"]
+        run(directory, seconds, 4, "dense", output)
+        rows = (output/"timings.jsonl").read_text().splitlines()
+        baseline, candidate = [json.loads(line) for line in rows[-2:]]
+        assert baseline["matched_work"] and candidate["matched_work"]
+        assert max(candidate["max_error"].values()) == 0.
+
+
 def orton(directory):
     from examples.orton_bradley.run_model import build_model
     model = build_model(directory=directory, method="hancock", device="rust:cpu", maximum_dt=1.,
@@ -63,8 +82,11 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--compare", type=Path, help="path to the release control worker")
     args = parser.parse_args()
-    if args.orton is not None:
+    if args.compare is not None:
+        compare(args.orton, args.compare)
+    elif args.orton is not None:
         orton(args.orton)
     else:
         channels()

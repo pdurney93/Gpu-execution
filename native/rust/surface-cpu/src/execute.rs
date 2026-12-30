@@ -76,6 +76,7 @@ pub struct Engine {
     pub metrics: Metrics,
     pub gravity: Option<Gravity>,
     blocks: Vec<Block>,
+    shock: Vec<u8>,
     pub(crate) first: Vec<First>,
     pub(crate) mid: Vec<Trace>,
     pub(crate) faces: Vec<[Face; 2]>,
@@ -90,10 +91,11 @@ impl Engine {
     pub fn new(grid: Grid, state: State) -> Self {
         let n = grid.geo.len();
         let mut engine = Self {
-            grid,
             state,
             gravity: None,
             metrics: Metrics::default(),
+            shock: vec![0; if grid.limiter == 0 { n } else { 0 }],
+            grid,
             blocks: vec![Block::default(); n / BLOCK],
             first: vec![First::default(); n],
             mid: vec![Trace::default(); n],
@@ -116,6 +118,7 @@ impl Engine {
             + bytes(self.state.controls.as_slice())
             + 2 * bytes(self.state.water.as_slice())
             + bytes(self.blocks.as_slice())
+            + self.shock.len()
             + bytes(self.first.as_slice())
             + bytes(self.mid.as_slice())
             + bytes(self.faces.as_slice())
@@ -223,8 +226,13 @@ impl Engine {
             Some(pressure) => pressure.screen(grid, &self.first, blocks),
             None => None,
         };
+        // Three adjacent MC reconstructions share each two-cell
+        // compression test. The irregular local substep uses direct tests.
+        if !self.shock.is_empty() {
+            pass(&(grid, self.first.as_slice()), &mut self.shock, blocks, parallel, shocks);
+        }
         pass(
-            &(grid, self.first.as_slice(), trial),
+            &(grid, self.first.as_slice(), trial, self.shock.as_slice()),
             &mut self.mid,
             blocks,
             parallel,
@@ -341,11 +349,23 @@ fn sources(&(g, s, t): &(&Grid, &State, Trial), start: usize, out: &mut [First],
     }
 }
 
-fn predict(&(g, f, t): &(&Grid, &[First], Trial), start: usize, out: &mut [Trace], b: &mut Block) {
+fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _: &mut Block) {
+    for (j, bits) in out.iter_mut().enumerate() {
+        let k = start + j;
+        *bits = 0;
+        if f[k].q[0] > g.dry {
+            let x = g.shock(f, k-1, k+1, 0);
+            let y = g.shock(f, k-g.stride, k+g.stride, 1);
+            *bits = u8::from(x) | (u8::from(y) << 1);
+        }
+    }
+}
+
+fn predict(&(g, f, t, mask): &(&Grid, &[First], Trial, &[u8]), start: usize, out: &mut [Trace], b: &mut Block) {
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
         if f[k].q[0] > 0. {
-            *v = g.predict(f, k, 0.5 * t.dt, &mut b.speed);
+            *v = g.predict(f, k, 0.5 * t.dt, &mut b.speed, mask);
         } else if v.mid[0] != 0. {
             *v = Trace::default();
         }
@@ -554,8 +574,8 @@ impl Engine {
                 v[6] += 1.;
                 continue;
             }
-            if let Some(actions)=linear.as_deref_mut() {
-                actions.tangent(self,time,trial)?;
+            if let Some(actions) = linear.as_deref_mut() {
+                actions.tangent(self, time, trial)?;
             }
             self.state.time += dt;
             self.state.steps += 1;

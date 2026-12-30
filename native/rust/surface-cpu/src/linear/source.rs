@@ -3,116 +3,147 @@
 //! Adapted from FloodWarp and surface_linear.glsl by Patrick Durney.
 use super::*;
 
-fn drag<const N:usize>(g:&Grid,mut q:Vector<N>,n:Jet<N>,half:f64)->Vector<N> {
-    let [h,x,y]=q;
-    if h.x<=g.dry {return [h,Jet::constant(0.),Jet::constant(0.)];}
-    if n.x==0. || (x.x==0. && y.x==0.) {return q;}
-    let power=if g.mixed && (8.881784197001252e-16..=1.125899906842624e15).contains(&h.x) {
-        (h.x as f32).powf(7./3.) as f64
-    } else {h.x.powf(7./3.)};
+fn drag<const N: usize>(g: &Grid, mut q: Vector<N>, n: Jet<N>, half: f64) -> Vector<N> {
+    let [h, x, y] = q;
+    if h.x <= g.dry {
+        return [h, Jet::constant(0.), Jet::constant(0.)];
+    }
+    if n.x == 0. || (x.x == 0. && y.x == 0.) {
+        return q;
+    }
+    let power = if g.mixed && (8.881784197001252e-16..=1.125899906842624e15).contains(&h.x) {
+        (h.x as f32).powf(7. / 3.) as f64
+    } else {
+        h.x.powf(7. / 3.)
+    };
     // Mixed precision keeps the production power in the primal. Its
     // sensitivity uses the same smooth power law as the Warp reference.
-    let p=h.unary(power,(7./3.)*power/h.x);
-    let scale=Jet::constant(1.)+half*g.gravity*n*n*(x*x+y*y).sqrt()/p;
-    q[1]=x/scale;
-    q[2]=y/scale;
+    let p = h.unary(power, (7. / 3.) * power / h.x);
+    let scale = Jet::constant(1.) + half * g.gravity * n * n * (x * x + y * y).sqrt() / p;
+    q[1] = x / scale;
+    q[2] = y / scale;
     q
 }
 
-fn exchange<const N:usize>(a:&mut Local<N>,s:&Step,i:usize,k:usize,q:Vector<N>,
-                            history:Jet<N>,second:bool)->(Vector<N>,Jet<N>) {
-    let c=&s.engine.state.controls[k];
-    let l=s.layout;
-    let r=usize::from(second);
-    let rain=a.input(l.field(6,i),c.rain);
-    let multiplier=a.input(l.field(8,i),c.mult);
-    let rate=s.rain[r].sample(a,s.trial.rain[r]);
-    let half=s.trial.dt*0.5;
-    let added=half*(rain+multiplier*rate);
-    let available=q[0]+added;
-    let sink=a.input(l.field(7,i),c.sink);
-    let cond=a.input(l.field(11,i),c.cond);
-    let mut loss=sink+cond;
-    if c.f0!=c.cond && available.x>0. {
-        let f0=a.input(l.field(9,i),c.f0);
-        let fd=a.input(l.field(10,i),c.fd);
-        let initial=(f0-cond)*(-history/fd).exp();
-        let mid=0.5*available.min(half*(loss+initial));
-        loss=loss+initial*(-mid/fd).exp();
+fn exchange<const N: usize>(
+    a: &mut Local<N>,
+    s: &Step,
+    i: usize,
+    k: usize,
+    q: Vector<N>,
+    history: Jet<N>,
+    second: bool,
+) -> (Vector<N>, Jet<N>) {
+    let c = &s.engine.state.controls[k];
+    let l = s.layout;
+    let r = usize::from(second);
+    let rain = a.input(l.field(6, i), c.rain);
+    let multiplier = a.input(l.field(8, i), c.mult);
+    let rate = s.rain[r].sample(a, s.trial.rain[r]);
+    let half = s.trial.dt * 0.5;
+    let added = half * (rain + multiplier * rate);
+    let available = q[0] + added;
+    let sink = a.input(l.field(7, i), c.sink);
+    let cond = a.input(l.field(11, i), c.cond);
+    let mut loss = sink + cond;
+    if c.f0 != c.cond && available.x > 0. {
+        let f0 = a.input(l.field(9, i), c.f0);
+        let fd = a.input(l.field(10, i), c.fd);
+        let initial = (f0 - cond) * (-history / fd).exp();
+        let mid = 0.5 * available.min(half * (loss + initial));
+        loss = loss + initial * (-mid / fd).exp();
     }
-    let taken=available.min(half*loss);
-    let h=available-taken;
-    let zero=Jet::constant(0.);
-    if h.x<=s.engine.grid.dry || q[0].x==0. {return ([h,zero,zero],taken);}
-    if taken.x==0. {return ([h,q[1],q[2]],taken);}
-    let scale=if added.x<=0. {h/q[0]} else {
-        let delta=added-taken;
-        let mut inv=Jet::constant(2.)/(q[0]+h);
-        if delta.x.abs()>1e-5*q[0].x {
-            let r=delta/(q[0]+h);
-            if r.x.abs()<0.01 {
-                let rr=r*r;
-                inv=inv*(Jet::constant(1.)+rr*(Jet::constant(1./3.)+rr*(Jet::constant(0.2)+rr/7.)));
+    let taken = available.min(half * loss);
+    let h = available - taken;
+    let zero = Jet::constant(0.);
+    if h.x <= s.engine.grid.dry || q[0].x == 0. {
+        return ([h, zero, zero], taken);
+    }
+    if taken.x == 0. {
+        return ([h, q[1], q[2]], taken);
+    }
+    let scale = if added.x <= 0. {
+        h / q[0]
+    } else {
+        let delta = added - taken;
+        let mut inv = Jet::constant(2.) / (q[0] + h);
+        if delta.x.abs() > 1e-5 * q[0].x {
+            let r = delta / (q[0] + h);
+            if r.x.abs() < 0.01 {
+                let rr = r * r;
+                inv = inv
+                    * (Jet::constant(1.)
+                        + rr * (Jet::constant(1. / 3.) + rr * (Jet::constant(0.2) + rr / 7.)));
             } else {
-                let ratio=h/q[0];
-                inv=ratio.unary(ratio.x.ln(),1./ratio.x)/delta;
+                let ratio = h / q[0];
+                inv = ratio.unary(ratio.x.ln(), 1. / ratio.x) / delta;
             }
         }
-        (-taken*inv).exp()
+        (-taken * inv).exp()
     };
-    ([h,q[1]*scale,q[2]*scale],taken)
+    ([h, q[1] * scale, q[2] * scale], taken)
 }
 
-pub fn start<const N:usize>(s:&Step,v:&mut[f64],i:usize,k:usize) {
-    let mut a=Local::<N>::new(v);
-    let l=s.layout;
-    let e=s.engine;
-    let w=e.pending[k];
-    let mut q=[Jet::constant(0.);3];
-    for m in 0..3 {q[m]=a.input(l.field(m,i),w.q[m]);}
-    let soil=a.input(l.field(3,i),w.soil);
-    let rough=a.input(l.field(5,i),e.state.controls[k].n);
-    let (wet,lost)=exchange(&mut a,s,i,k,q,soil,false);
-    let [h,x,y]=drag(&e.grid,wet,rough,0.5*s.trial.dt);
-    let b=l.work(k);
-    a.output([b,b+1,b+2,b+3],[h,x,y,lost]);
+pub fn start<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
+    let mut a = Local::<N>::new(v);
+    let l = s.layout;
+    let e = s.engine;
+    let w = e.pending[k];
+    let mut q = [Jet::constant(0.); 3];
+    for m in 0..3 {
+        q[m] = a.input(l.field(m, i), w.q[m]);
+    }
+    let soil = a.input(l.field(3, i), w.soil);
+    let rough = a.input(l.field(5, i), e.state.controls[k].n);
+    let (wet, lost) = exchange(&mut a, s, i, k, q, soil, false);
+    let [h, x, y] = drag(&e.grid, wet, rough, 0.5 * s.trial.dt);
+    let b = l.work(k);
+    a.output([b, b + 1, b + 2, b + 3], [h, x, y, lost]);
 }
 
-pub fn finish<const N:usize>(s:&Step,v:&mut[f64],i:usize,k:usize) {
-    let e=s.engine;
-    let l=s.layout;
-    let mut a=Local::<N>::new(v);
-    let b=l.work(k);
-    let g=&e.grid;
-    let mut q=[Jet::constant(0.);3];
-    for j in 0..3 {q[j]=a.input(b+j,e.first[k].q[j]);}
+pub fn finish<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
+    let e = s.engine;
+    let l = s.layout;
+    let mut a = Local::<N>::new(v);
+    let b = l.work(k);
+    let g = &e.grid;
+    let mut q = [Jet::constant(0.); 3];
+    for j in 0..3 {
+        q[j] = a.input(b + j, e.first[k].q[j]);
+    }
     // Gather each accepted face exactly once per endpoint, with the
     // two different hydrostatic corrections left outside donor scaling.
     for axis in 0..2 {
-        let d=g.width(axis);
-        let mut sides=[[Jet::constant(0.);3];2];
-        for (side,face) in [k,k+d].into_iter().enumerate() {
-            let origin=l.work(face);
-            let f=e.faces[face][axis];
-            let from=if f.flux[0]>0. {face-d} else {face};
+        let d = g.width(axis);
+        let mut sides = [[Jet::constant(0.); 3]; 2];
+        for (side, face) in [k, k + d].into_iter().enumerate() {
+            let origin = l.work(face);
+            let f = e.faces[face][axis];
+            let from = if f.flux[0] > 0. { face - d } else { face };
             for j in 0..3 {
-                sides[side][j]=a.input(origin+LIMITED+axis*3+j,f.flux[j]*e.donor[from]);
+                sides[side][j] =
+                    a.input(origin + LIMITED + axis * 3 + j, f.flux[j] * e.donor[from]);
             }
-            let pressure=a.input(origin+FACE+axis*5+4-side,f.pressure[1-side]);
-            sides[side][axis+1]=sides[side][axis+1]-pressure;
+            let pressure = a.input(origin + FACE + axis * 5 + 4 - side, f.pressure[1 - side]);
+            sides[side][axis + 1] = sides[side][axis + 1] - pressure;
         }
-        let dt=s.trial.dt/g.geo[k].size[axis];
-        for j in 0..3 {q[j]=q[j]+dt*(sides[0][j]-sides[1][j]);}
+        let dt = s.trial.dt / g.geo[k].size[axis];
+        for j in 0..3 {
+            q[j] = q[j] + dt * (sides[0][j] - sides[1][j]);
+        }
     }
-    let mid=a.input(b+MID,e.mid[k].mid[0]);
+    let mid = a.input(b + MID, e.mid[k].mid[0]);
     for axis in 0..2 {
-        let slope=a.input(b+SX+axis*4,e.mid[k].slopes[axis][0]);
-        q[axis+1]=q[axis+1]-(s.trial.dt/g.geo[k].size[axis])*g.gravity*mid*slope;
+        let slope = a.input(b + SX + axis * 4, e.mid[k].slopes[axis][0]);
+        q[axis + 1] = q[axis + 1] - (s.trial.dt / g.geo[k].size[axis]) * g.gravity * mid * slope;
     }
-    let first=a.input(b+3,e.first[k].taken);
-    let soil=a.input(l.field(3,i),e.pending[k].soil);
-    let rough=a.input(l.field(5,i),e.state.controls[k].n);
-    let wet=drag(&e.grid,q,rough,0.5*s.trial.dt);
-    let ([h,x,y],lost)=exchange(&mut a,s,i,k,wet,soil+first,true);
-    a.output([i,l.field(1,i),l.field(2,i),l.field(3,i)],[h,x,y,soil+(first+lost)]);
+    let first = a.input(b + 3, e.first[k].taken);
+    let soil = a.input(l.field(3, i), e.pending[k].soil);
+    let rough = a.input(l.field(5, i), e.state.controls[k].n);
+    let wet = drag(&e.grid, q, rough, 0.5 * s.trial.dt);
+    let ([h, x, y], lost) = exchange(&mut a, s, i, k, wet, soil + first, true);
+    a.output(
+        [i, l.field(1, i), l.field(2, i), l.field(3, i)],
+        [h, x, y, soil + (first + lost)],
+    );
 }

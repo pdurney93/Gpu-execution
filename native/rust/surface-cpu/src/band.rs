@@ -122,7 +122,7 @@ impl Band {
             let mut rate = [0.; 2];
             for entry in &self.cells {
                 let k = entry.k;
-                mid[k] = g.predict(first, k, 0.5 * dt, &mut rate);
+                mid[k] = g.predict(first, k, 0.5 * dt, &mut rate, &[]);
             }
             for entry in &mut self.cells {
                 let k = entry.k;

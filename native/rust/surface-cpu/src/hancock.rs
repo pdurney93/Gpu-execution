@@ -80,7 +80,7 @@ impl Physics {
         if h <= self.dry || q[0] == 0. {
             return ([h, 0., 0.], taken);
         }
-        if taken == 0. {
+        if taken == 0. || (q[1] == 0. && q[2] == 0.) {
             return ([h, q[1], q[2]], taken);
         }
         let delta = add - taken;
@@ -181,7 +181,8 @@ impl Grid {
             || (l > r && w < 0. && w * w > 0.64 * fr && (u >= 0. || u * u < 1.5625 * fl))
     }
 
-    fn slope(&self, first: &[First], k: usize, axis: usize) -> Slope {
+    #[inline(always)]
+    fn slope(&self, first: &[First], k: usize, axis: usize, mask: &[u8]) -> Slope {
         let stride = self.width(axis);
         let (a, b) = (k - stride, k + stride);
         let geo = &self.geo;
@@ -198,10 +199,13 @@ impl Grid {
                 scale(&mut dl, geo, k, a, k, axis);
                 scale(&mut dr, geo, k, k, b, axis);
             }
-            compress = self.limiter == 0
-                && (self.shock(first, a, b, axis)
+            compress = self.limiter == 0 && if mask.is_empty() {
+                self.shock(first, a, b, axis)
                     || self.shock(first, a - stride, k, axis)
-                    || self.shock(first, k, b + stride, axis));
+                    || self.shock(first, k, b + stride, axis)
+            } else {
+                ((mask[a] | mask[k] | mask[b]) & (1 << axis)) != 0
+            };
         } else {
             let near = if left { a } else { b };
             let face = if left { b } else { k };
@@ -235,15 +239,11 @@ impl Grid {
         let mut grad = [0.; 4];
         for i in 0..4 {
             let (l, r) = (dl[i], dr[i]);
-            if (l > 0.) == (r > 0.) {
-                let mag = l.abs().min(r.abs());
-                grad[i] = if mc {
-                    (2. * mag).min(0.5 * (l + r).abs())
-                } else {
-                    mag
-                }
-                .copysign(l);
-            }
+            let mag = if l.abs() < r.abs() { l.abs() } else { r.abs() };
+            let centered = 0.5 * (l + r).abs();
+            let limited = if 2. * mag < centered { 2. * mag } else { centered };
+            let increment = if mc { limited } else { mag };
+            grad[i] = if (l > 0.) == (r > 0.) { increment.copysign(l) } else { 0. };
         }
         let bound = dl[1].abs().min(dr[1].abs());
         if grad[1].abs() > bound {
@@ -258,7 +258,7 @@ impl Grid {
         }
     }
 
-    pub fn predict(&self, first: &[First], k: usize, half: f64, speed: &mut [f64; 2]) -> Trace {
+    pub fn predict(&self, first: &[First], k: usize, half: f64, speed: &mut [f64; 2], mask: &[u8]) -> Trace {
         let First { q, inverse, .. } = first[k];
         let h = q[0];
         if h <= self.dry {
@@ -272,8 +272,8 @@ impl Grid {
         let c = (self.gravity * h).sqrt();
         speed[0] = speed[0].max((u.abs() + c) / dx);
         speed[1] = speed[1].max((v.abs() + c) / dy);
-        let x = self.slope(first, k, 0);
-        let y = self.slope(first, k, 1);
+        let x = self.slope(first, k, 0, mask);
+        let y = self.slope(first, k, 1, mask);
         let (hx, hy) = (x[0] - x[1], y[0] - y[1]);
         let dh = -half * (u * (hx / dx) + v * (hy / dy) + h * (x[2] / dx + y[3] / dy));
         let du = -half * (u * x[2] / dx + v * y[2] / dy + self.gravity * x[0] / dx);
