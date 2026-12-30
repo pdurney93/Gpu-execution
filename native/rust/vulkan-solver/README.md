@@ -368,3 +368,9 @@ Ordinary fractions (0) share the final remainder and must sum to one
 when present. Any unallocated remainder leaves the network. The same
 shader evaluates slopes on the accepted outlet for tangent and
 transpose actions. Fixed networks retain compact FP64 weights.
+
+The allocation value -1 disables a receiver edge for one period. Skip it
+before applying diversion priorities or normalizing ordinary fractions.
+An inactive reach has zero supply, bed exchange and prescribed depth.
+A hydraulically detached reach retains its active rating law with zero
+bed coefficient. Neither contributes a groundwater residual or slope.

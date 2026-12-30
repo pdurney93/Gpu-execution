@@ -233,12 +233,14 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
 // priorities. Ordinary downstream fractions apply to the final remainder.
 // Return the rate and its slope against total downstream discharge.
 dvec2 allocation(int start,int parent,int control,double supply) {
+    if(d[start+control]<0.0LF) return dvec2(0.0LF);
     int graph=indices[p.parent-1]+parent;
     dvec2 remaining=dvec2(supply,1.0LF);
     for(int j=indices[graph];j<indices[graph+1];j+=3) {
         int priority=-1-indices[j+2];
         if(priority==0) continue;
         double requested=d[start+indices[j+1]];
+        if(requested<0.0LF) continue;
         dvec2 take=dvec2(0.0LF);
         if(priority==1) {
             if(remaining.x>requested) take=dvec2(remaining.x-requested,remaining.y);

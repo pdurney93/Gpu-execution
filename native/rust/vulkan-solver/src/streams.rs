@@ -131,6 +131,11 @@ pub fn check_allocations(
         for edge in (indices[row] as usize..indices[row + 1] as usize).step_by(3) {
             let kind = -1 - indices[edge + 2];
             let value = table[indices[edge + 1] as usize];
+            // Disabled destinations receive no allocation and do not
+            // contribute to the normalization of active split fractions.
+            if value == -1. {
+                continue;
+            }
             if value < 0. || ((kind == 0 || kind == 2) && value > 1.) {
                 return Err("invalid channel allocation setting".into());
             }
