@@ -684,3 +684,23 @@ The worker spends 16 bytes per cell to look up the four neighbours on
 aligned interiors. It still checks dry neighbours and compression each
 step. Other cells use the signed incidence list including all split
 faces. Only exactly zero tangential offsets skip the second slope read.
+
+### Signed fixed-clock observation table
+
+[Matched 32-step experiment](leaf-observation-table.json), same
+hydraulic and checkpoint settings as the signed river test above.
+The original adaptive record still gathers by output time. On fixed
+trials the host uploads the requested addresses once and reads 393,216
+bytes of results in one block. Checkpoint saves can still divide a batch.
+
+| Method | Forward ms before / after | Download ms | Hydraulic submissions | Reverse ms |
+|---|---:|---:|---:|---:|
+| Explicit | 207.9 / 188.5 | 25.35 / 0.42 | 32 / 11 | 531.4 / 541.8 |
+| Single-rate diagonal pressure | 247.9 / 232.2 | 25.14 / 0.84 | 64 / 64 | 666.1 / 670.0 |
+
+Two public calls per configuration, with waiting for cooling excluded.
+Every prediction and every Manning gradient entry matched exactly.
+Each transpose needed 23 more steps. Pressure required 522 iterations
+during reverse in both versions. The pressure submissions still include
+the convergence check between projection and hydraulic correction.
+The slight increases in reverse wall time are included above.

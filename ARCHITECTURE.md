@@ -577,9 +577,15 @@ successful fixed trial or tangent sweep fills the ring. Reuse on the
 next transpose requires an exact match of all bound control planes.
 A failed action or partial overwrite invalidates the remembered tail.
 Only the missing prefix is replayed. Binomial checkpoint splits use
-units of complete history blocks. A single sorted table holds all
-observation seeds and reverse commands handle up to eight steps per
-submission. The budget of optional checkpoint slots is independent
+units of complete history blocks. A sorted table maps accepted step
+numbers to sparse observations. On fixed forward and tangent sweeps
+the device stores the requested entries after each commit. The host
+reads the contiguous results once. On reverse sweeps the same space
+holds the combined seeds for each unique address. Recomputing a
+missing prefix never overwrites those seeds. Explicit commands
+handle up to eight steps per submission across observation times.
+Projected commands preserve their pressure checks at each solve.
+The budget of optional checkpoint slots is independent
 of the ring size. The hydraulic batch counter excludes resets, sparse
 readback and control transfers.
 

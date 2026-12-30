@@ -45,7 +45,8 @@ pub(super) fn workspace(
     p[27] = *fields as i32;
     p[28] = steps;
     p[29] = samples;
-    // Three header words per observation time, two words per unique address.
+    // Three header words per time. The two words per sample store
+    // (offset, result) on forward passes or (address, seed) on reverse.
     *fields += steps as usize + 5 * samples as usize;
     p[24] = crate::surface::retained_steps(24 * n, steps as usize)? as i32;
     p[25] = i32::try_from(*fields)?;
@@ -163,6 +164,9 @@ unsafe fn sweep(leaf: &Leaf, mut p: Params, pass: Pass, count: usize) -> Result<
             Pass::Primal => {}
         }
         cmd.launch("lf_commit", p, n);
+        if pass != Pass::Reverse {
+            cmd.launch("lf_ad_seed", p, p[29]);
+        }
     }
     commands.push(cmd.finish(true)?);
     Ok(commands)
@@ -302,6 +306,9 @@ impl Leaf {
             let mut clear = e.record()?;
             clear.launch("lf_ad_clear", p, p[0]);
             let mut sweep = p;
+            // Actions never use the subcycling layout. Reuse p.src for
+            // the distance from the sample indices to the output plane.
+            sweep[20] = codes.len() as i32;
             sweep[29] = *sizes.iter().max().unwrap();
             let mut continuations = Vec::new();
             if self.projected {
@@ -329,8 +336,8 @@ impl Leaf {
                 },
                 clear: clear.finish(false)?,
                 retained: Some(Vec::new()),
-                primal: fixed(self, p, Pass::Primal)?,
-                tangent: fixed(self, p, Pass::Tangent)?,
+                primal: fixed(self, sweep, Pass::Primal)?,
+                tangent: fixed(self, sweep, Pass::Tangent)?,
                 reverse: fixed(self, sweep, Pass::Reverse)?,
                 continuations,
                 pressure: [0.; 3],
@@ -466,6 +473,34 @@ impl Trajectory {
         }
         Ok(())
     }
+    // Share the sparse reverse table with fixed-clock sampling. One
+    // upload and one contiguous read, including duplicate observations.
+    fn stage_samples(&self, l: &Leaf, tangent: bool) -> Result<usize> {
+        let start = (l.params[27] + l.params[28]) as usize;
+        let mut table = Vec::with_capacity(3 * self.windows.len() + self.samples);
+        table.resize(3 * self.windows.len(), 0.);
+        for (i, window) in self.windows.iter().enumerate() {
+            table[3 * i] = window.stop as f64;
+            table[3 * i + 1] = table.len() as f64;
+            table[3 * i + 2] = window.codes.len() as f64;
+            for &code in &window.codes {
+                let address = if tangent {
+                    l.params[26] as usize + code
+                } else {
+                    l.sample_offset(code)
+                };
+                table.push(address as f64);
+            }
+        }
+        unsafe {
+            // Negative counts request gathering. During reverse replay
+            // the count is positive and the primal must leave seeds alone.
+            l.engine.write_fields(13, &[-(self.windows.len() as f64)])?;
+            l.engine.write_fields(start, &table)?;
+        }
+        Ok(start + table.len())
+    }
+
     // Send the complete sparse seed schedule once. Resolve duplicate
     // observations before scatter, avoiding atomics and per-step uploads.
     fn upload_seeds(&self, l: &Leaf, weights: &[f64]) -> Result<()> {
@@ -647,36 +682,23 @@ impl Trajectory {
             } else {
                 Pass::Primal
             };
+            let output = self.stage_samples(l, tangent)?;
             self.reset(l, 0)?;
-            let mut at = 0;
+            let stop = self.windows.last().unwrap().stop;
             let capacity = l.params[24] as usize;
-            let prefix = self.windows.last().unwrap().stop.saturating_sub(capacity);
+            let prefix = stop.saturating_sub(capacity);
             self.cut_budget = if tangent { 0 } else { budget };
-            let mut next = Self::split(0, prefix, capacity, self.cut_budget);
-            for i in 0..self.windows.len() {
-                let stop = self.windows[i].stop;
-                while let Some(cut) = next {
-                    if cut > stop {
-                        break;
-                    }
-                    self.run(l, cut - at, pass)?;
-                    at = cut;
-                    let slot = self.history.save(&mut l.engine, &[(16, 3 * l.n)])?;
-                    self.cuts.push((cut, slot));
-                    next = Self::split(cut, prefix, capacity, self.cut_budget - self.cuts.len());
-                }
-                self.run(l, stop - at, pass)?;
-                let mut offsets = Vec::new();
-                for &id in &self.windows[i].codes {
-                    offsets.push(if tangent {
-                        base + id
-                    } else {
-                        l.sample_offset(id)
-                    });
-                }
-                reply.extend(l.engine.gather(&offsets)?);
-                at = stop;
+            let mut at = 0;
+            while let Some(cut) =
+                Self::split(at, prefix, capacity, self.cut_budget - self.cuts.len())
+            {
+                self.run(l, cut - at, pass)?;
+                at = cut;
+                let slot = self.history.save(&mut l.engine, &[(16, 3 * l.n)])?;
+                self.cuts.push((cut, slot));
             }
+            self.run(l, stop - at, pass)?;
+            reply.extend(unsafe { l.engine.read(output, self.samples)? });
         }
         reply[0] = self.steps as f64;
         reply[1] = start.elapsed().as_secs_f64();

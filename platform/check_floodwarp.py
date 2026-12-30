@@ -402,7 +402,11 @@ def signed_budget():
         assert track["steps"] == 10
         np.testing.assert_allclose(track["predictions"][9], .003, atol=1.e-14)
         direction = dict(boundary=[.07, -.023, 0., 0., 0., 0.], rain=[.003, .004], infil=[.002, .001])
-        _, v = plan.fixed_action(direction=direction)
+        forward, v = plan.fixed_action(direction=direction)
+        # The duplicated volume at step one lies inside the first
+        # eight-step command. Sampling must not break the batch.
+        assert forward["hydraulic_batches"] == 3
+        assert v[0] == v[1]
         np.testing.assert_allclose(v[9], .007, atol=1.e-14)
         np.testing.assert_allclose(v[2:4]*[2., 1.]-v[4:6]+v[6:8]+[v[8]-v[9], v[10]-v[8]], 0., atol=1.e-13)
         np.testing.assert_allclose(v[11:], v[9:11], atol=1.e-13)
