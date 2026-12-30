@@ -320,6 +320,11 @@ impl Engine {
                 continue;
             }
             let select = match name {
+                "budget" | "budget_sum"
+                    if directed || !model.schedule.as_ref().is_some_and(|s| s.steps.len() > 1) =>
+                {
+                    continue
+                }
                 "column" if !column => continue,
                 "route" | "slope" if !streams => continue,
                 "physical" | "stage" | "metrics" if streams => 3,
@@ -338,8 +343,8 @@ impl Engine {
                     2
                 }
                 "differentiate" if !convertible || model.sensitivity.is_none() => continue,
-                "differentiate" | "stage" | "physical" | "jacobian" | "verify" | "seed"
-                | "gradient"
+                "differentiate" | "stage" | "physical" | "budget" | "jacobian" | "verify"
+                | "seed" | "gradient"
                     if convertible =>
                 {
                     1

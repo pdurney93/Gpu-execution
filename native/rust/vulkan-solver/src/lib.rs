@@ -274,9 +274,13 @@ impl Graph {
                 cmd.launch("stage", p, p[0] + schedule.fixed as i32);
 
                 if count > 1 {
-                    let archive = e.record()?;
+                    let mut archive = e.record()?;
                     archive.save_heads(f, schedule.history + step * m.rows);
-                    save.push(archive.finish(false)?);
+                    if !m.directed() {
+                        archive.launch("budget", f, f[0]);
+                        archive.launch("budget_sum", f, 256);
+                    }
+                    save.push(archive.finish(!m.directed())?);
                 }
             }
             if !refresh && !m.directed() {
@@ -536,14 +540,25 @@ unsafe fn solve(
     }
     let encode_ns = stats.encode_ns;
     let elapsed = start.elapsed().as_secs_f64();
+    let r = stats.report;
+    let mut budget = String::new();
     let archive = if let Some(cmd) = g.save.get(step) {
         let now = Instant::now();
-        e.run(cmd, &mut stats.report)?;
+        stats.run(e, cmd)?;
+        if cmd.download {
+            let totals = &stats.report[1..5];
+            if !stats.report[5].is_finite() || !totals.iter().all(|v| v.is_finite() && *v >= 0.) {
+                return Err("invalid archived flow budget".into());
+            }
+            budget = format!(
+                r#""storage_inflow":{},"storage_outflow":{},"ghb_inflow":{},"ghb_outflow":{},"storage_accumulation":{},"#,
+                totals[0], totals[1], totals[2], totals[3], stats.report[5]
+            );
+        }
         now.elapsed().as_secs_f64()
     } else {
         0.
     };
-    let r = stats.report;
     let kernels = stats
         .kernels
         .iter()
@@ -552,7 +567,7 @@ unsafe fn solve(
         .join(",");
     writeln!(
         log,
-        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
+        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},{budget}"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
         stats.gpu_ns,
         stats.submit_ns,
         stats.wait_ns,

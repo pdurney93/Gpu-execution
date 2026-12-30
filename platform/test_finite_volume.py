@@ -120,8 +120,10 @@ class ClientTest(unittest.TestCase):
             for count in (1, 3, 0):
                 step["exchanges"] = [drain]*count
                 plan.rebind(fields)
-                plan.run()
+                _, accepted = plan.run()
                 heads = np.asarray(plan.field(1))
+                self.assertAlmostEqual(accepted["ghb_inflow"] - accepted["ghb_outflow"],
+                                       float((8.-heads).sum()), places=8)
                 self.assertAlmostEqual(float((8.-heads).sum()), count*(heads[1]-7.), places=7)
             step["exchanges"] = [drain]*33
             with self.assertRaisesRegex(RuntimeError, "exchange count"):
@@ -135,7 +137,10 @@ class ClientTest(unittest.TestCase):
                       periods=[dict(source=[4], prescribed=[10]),
                                dict(source=[0], prescribed=[8], storage=[2], transient=True)])
         with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4) as plan:
-            plan.run()
+            steady, transient = plan.run()
+            self.assertEqual(steady["storage_inflow"], 0.)
+            self.assertAlmostEqual(transient["storage_inflow"], 4.)
+            self.assertEqual(transient["storage_outflow"], 0.)
             self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.]])
             with self.assertRaises(RuntimeError):
                 plan.rebind(dict(fields, initial=[np.nan, 10.]))

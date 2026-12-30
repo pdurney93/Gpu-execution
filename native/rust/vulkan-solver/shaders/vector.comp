@@ -67,7 +67,7 @@ double tile(double value) {
 #endif
 }
 void partialSum(int channel,double value) {
-#if defined(MODE_LANES) && !defined(PHYSICAL) && !defined(SEED)
+#if defined(MODE_LANES) && !defined(PHYSICAL) && !defined(SEED) && !defined(BUDGET)
     precise double x=value;
     for(int step=16;step>0;step/=2)
         x+=packDouble2x32(subgroupShuffleDown(unpackDouble2x32(x),step));
@@ -141,6 +141,34 @@ void main() {
         d[p.w+i]=value;
     }
     partialSum(0,term);
+#elif defined(BUDGET)
+    // Once per accepted endpoint. Use the same packed previous head and
+    // coefficients as PHYSICAL, before the next STAGE replaces them.
+    double rate=0.0LF, ghb=0.0LF;
+    if(i<p.n) {
+        int dis=indices[p.colour+i];
+        double h=d[p.head+i];
+        double storage=d[int(s[29])+dis];
+#if CONVERTIBLE
+        rate=storagePair(dis,h,d[p.h0+i],storage,d[int(s[21])+dis]).x;
+#else
+        rate=storage*(h-d[p.h0+i]);
+#endif
+        ghb=d[int(s[19])+dis]*(h-d[int(s[30])+dis]);
+        if(!finite64(rate) || !finite64(ghb)) atomicOr(control[0],1u);
+    }
+    partialSum(0,max(-rate,0.0LF));
+    partialSum(1,max(rate,0.0LF));
+    partialSum(2,max(-ghb,0.0LF));
+    partialSum(3,max(ghb,0.0LF));
+    partialSum(4,rate);
+#elif defined(BUDGET_SUM)
+    if(lane==0 && control[0]!=0u) s[0]=1.0LF;
+    // Arnoldi scalars 1..5 are dead until the next physical evaluation.
+    for(int k=0;k<5;++k) {
+        double amount=finalSum(k);
+        if(lane==0) s[1+k]=amount;
+    }
 #elif defined(SCALED_RHS)
     double term=0.0LF;
     if(i<p.n) {
