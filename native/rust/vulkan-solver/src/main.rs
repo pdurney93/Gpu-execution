@@ -22,6 +22,7 @@ fn main() -> Result<()> {
     if matches!(
         args[1].as_str(),
         "--surface"
+            | "--surface-linear"
             | "--surface-local"
             | "--surface-local-tiles"
             | "--surface-gravity-tiles"

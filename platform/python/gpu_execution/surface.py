@@ -127,6 +127,7 @@ class Surface(_TransientWorker):
         cfl_policy="legacy",
         timestep_predictor="legacy",
         implicit_gravity=False,
+        linearize=False,
         local_switching=False,
         rainfall=None,
         rainfall_multiplier=1.0,
@@ -181,10 +182,13 @@ class Surface(_TransientWorker):
         if implicit_gravity and (widths or dx != dy
                                  or limiter != "adaptive" or cfl_policy != "legacy"):
             raise ValueError("gravity requires uniform square cells, adaptive slopes and legacy CFL")
+        if not isinstance(linearize, bool) or linearize and (execution_mode != "dense" or implicit_gravity):
+            raise ValueError("hydraulic derivatives require dense explicit execution")
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
             self._full_header
+            or linearize
             or implicit_gravity
             or execution_mode == "tiles"
             or limiter != "adaptive"
@@ -244,6 +248,8 @@ class Surface(_TransientWorker):
         if controls_header:
             # Older workers must reject these choices rather than run defaults.
             command = "--surface-tiles" if execution_mode == "tiles" else "--surface-options"
+        if linearize:
+            command = "--surface-linear"
         if implicit_gravity:
             command = "--surface-local" if local_switching else "--surface-gravity"
             if execution_mode == "tiles":
@@ -251,6 +257,8 @@ class Surface(_TransientWorker):
         self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))
+            if linearize and not self.settings.get("surface_hydraulic_actions"):
+                raise RuntimeError("Worker did not prepare hydraulic derivatives")
             if implicit_gravity and (not self.settings.get("surface_implicit_gravity")
                                      or self.settings.get("surface_local_switching") != local_switching):
                 raise RuntimeError("Worker did not prepare the requested gravity projection")
@@ -475,12 +483,54 @@ class Surface(_TransientWorker):
         values = self._values(f"{command} {duration} {max_steps}", self._statistics_size if statistics else 20)
         return self._report(values, statistics)
 
-    def replay_steps(self, schedule):
+    def _derivative_layout(self):
+        if not self.settings.get("surface_hydraulic_actions"):
+            raise RuntimeError("Prepare a dense explicit plan with linearize=True")
+        ny, nx = self.shape
+        n = nx * ny
+        fx, fy = (nx + 1) * ny, nx * (ny + 1)
+        cells = ("depth", "hu", "hv", "soil", "bed", "manning", "rain", "infil",
+                 "multiplier", "f0", "fd", "conductivity")
+        layout = {name: slice(i*n, (i+1)*n) for i, name in enumerate(cells)}
+        at = 12*n
+        for name, size in (("stages_x", fx), ("stages_y", fy), ("rain_rates", self.rain_count),
+                           ("levels_x", self.stage_counts["x"]), ("levels_y", self.stage_counts["y"]),
+                           ("flux_x", fx), ("flux_y", fy), ("volume_x", fx), ("volume_y", fy)):
+            if size:
+                layout[name] = slice(at, at+size)
+            at += size
+        if not self.exponential:
+            for name in ("f0", "fd", "conductivity"):
+                del layout[name]
+        if not self.rain_count:
+            del layout["multiplier"]
+        for axis, count in self.stage_counts.items():
+            if count:
+                del layout["stages_" + axis]
+        return layout, at
+
+    def set_direction(self, direction):
+        """Reset the resident tangent and upload active input directions."""
+        layout, size = self._derivative_layout()
+        data = np.zeros(size, dtype="<f8")
+        for name, values in direction.items():
+            if name not in layout or name.startswith("flux_"):
+                raise ValueError(f"Unsupported hydraulic direction {name!r}")
+            a = np.asarray(values)
+            if a.dtype.kind not in "fiu" or a.size != data[layout[name]].size or not np.isfinite(a).all():
+                raise ValueError(f"Invalid direction for {name}")
+            data[layout[name]] = a.ravel()
+        self._write((data,), b"direction\n")
+
+    def replay_steps(self, schedule, *, tangent=False):
         """Advance on accepted (start, dt) pairs, with the regular physical guards.
 
         The caller must restore a device checkpoint after a failed interval.
         A successful replay leaves the plan ready for adaptive stepping.
         """
+        if tangent:
+            self._derivative_layout()
+        command = "linear_replay" if tangent else "replay"
         limit = self.settings.get("surface_replay_steps", 0)
         if not limit:
             raise RuntimeError("Update the Vulkan worker for accepted-step replay")
@@ -499,7 +549,7 @@ class Surface(_TransientWorker):
         for offset in range(0, len(clock), limit):
             block = clock[offset:offset+limit]
             try:
-                raw = self._write((block,), f"replay {len(block)}\n".encode("ascii"))
+                raw = self._write((block,), f"{command} {len(block)}\n".encode("ascii"))
             except RuntimeError as error:
                 if str(error) == "surface replay exceeds midpoint CFL limit":
                     raise ReplayCFLViolation(str(error)) from error
@@ -579,7 +629,7 @@ class Surface(_TransientWorker):
         out = np.empty((count, *self.shape), dtype="<f8")
         return self._call(f"fields {first} {count}", out=out)
 
-    def gauges(self, requests):
+    def gauges(self, requests, *, tangent=False):
         """Gather accepted cell and face values in request order.
 
         Pass (name, flat indices) pairs. Cell fields are depth, hu, hv,
@@ -594,6 +644,9 @@ class Surface(_TransientWorker):
         for base, prefix in ((8 * n, "flux"), (8 * n + fx + fy, "volume")):
             layout[prefix + "_x"] = base, fx
             layout[prefix + "_y"] = base + fx, fy
+        if tangent:
+            fields, _ = self._derivative_layout()
+            layout = {name: (sl.start, sl.stop-sl.start) for name, sl in fields.items() if name in layout}
         addresses = []
         for field, nodes in requests:
             if field not in layout:
@@ -607,7 +660,8 @@ class Surface(_TransientWorker):
         if not addresses:
             raise ValueError("expected at least one gauge")
         out = np.empty(len(addresses), dtype="<f8")
-        return self._call("gauges " + " ".join(map(str, addresses)), out=out)
+        cmd = "linear_gauges " if tangent else "gauges "
+        return self._call(cmd + " ".join(map(str, addresses)), out=out)
 
     def get_state_and_peak(self):
         """Fetch state and peak depth in one transfer.

@@ -27,6 +27,7 @@ pub struct SurfaceForcing {
     pub geometric_predictor: bool,
     pub damped_predictor: bool,
     pub tiles: bool,
+    pub linearize: bool,
     pub implicit_gravity: bool,
     pub local_switching: bool,
 }
@@ -75,6 +76,9 @@ impl SurfaceForcing {
     }
 }
 
+fn add_count(total: usize, range: &(usize, usize)) -> usize {
+    total + range.1
+}
 fn validate_soil(soil: &[f64], n: usize) -> Result<()> {
     for k in 0..n {
         if soil[n + k] <= 0. || soil[k] < soil[2 * n + k] {
@@ -93,6 +97,9 @@ pub struct Surface {
     engine: Engine,
     params: Params,
     pressure_ready: bool,
+    linear_batch: Option<Replay>,
+    linear_active: bool,
+    linear_ready: bool,
     tangent: Option<Replay>,
     transpose: Option<Replay>,
     start: Replay,
@@ -212,6 +219,13 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
         }
         cmd.launch("sw_decide", p, 256);
         cmd.launch("sw_donor", p, p[0]);
+        if p[22] != 0 {
+            cmd.launch("sw_ad_source", p, p[0]);
+            cmd.launch("sw_ad_predict", p, p[0]);
+            cmd.launch("sw_ad_face", p, p[4]);
+            cmd.launch("sw_ad_limit", p, p[0]);
+            cmd.launch("sw_ad_update", p, p[0]);
+        }
         cmd.launch("sw_commit", p, p[0]);
     }
     cmd.launch("sw_status", p, 1);
@@ -420,7 +434,8 @@ impl Surface {
                 | (u32::from(forcing.tiles) << 5)
                 | (u32::from(forcing.damped_predictor) << 7)
                 | (u32::from(forcing.implicit_gravity) << 8)
-                | (u32::from(forcing.local_switching) << 9);
+                | (u32::from(forcing.local_switching) << 9)
+                | (u32::from(forcing.linearize) << 10);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;
@@ -434,6 +449,15 @@ impl Surface {
                 p[18] = ids[..n].iter().sum::<i32>() / 4;
                 p[19] = i32::from(forcing.local_switching);
                 end += 9 * n + 4 * n.div_ceil(256).max(tiles);
+            }
+            if forcing.linearize {
+                if forcing.tiles || forcing.implicit_gravity {
+                    return Err("hydraulic derivatives require dense explicit execution".into());
+                }
+                p[20] = i32::try_from(end)?;
+                end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();
+                p[21] = i32::try_from(end)?;
+                end += n;
             }
             let engine = Engine::explicit(
                 pci,
@@ -483,6 +507,9 @@ impl Surface {
                 engine,
                 params: p,
                 pressure_ready: false,
+                linear_batch: None,
+                linear_active: false,
+                linear_ready: false,
                 tangent: None,
                 transpose: None,
                 start,
@@ -517,6 +544,58 @@ impl Surface {
         }
     }
 
+    pub fn linearize(&self) -> bool {
+        self.params[20] != 0
+    }
+    pub fn direction_len(&self) -> usize {
+        12 * self.n + 3 * self.faces + self.ordinates.iter().fold(0, add_count)
+    }
+    pub fn direction(&mut self, values: &[f64]) -> Result<()> {
+        self.require_state()?;
+        self.linear_ready = false;
+        if !self.linearize() || values.len() != self.direction_len() || values.iter().any(nonfinite)
+        {
+            return Err("invalid surface direction".into());
+        }
+        unsafe {
+            self.engine.write_fields(self.params[20] as usize, values)?;
+            if self.linear_batch.is_none() {
+                let mut linear = self.params;
+                linear[22] = 1;
+                self.linear_batch = Some(record(&self.engine, linear, TRIALS)?);
+            }
+        }
+        self.linear_ready = true;
+        Ok(())
+    }
+    pub fn linear_steps(&mut self, clock: &[f64]) -> Result<Vec<f64>> {
+        if !self.linear_ready {
+            return Err("initialize surface direction first".into());
+        }
+        self.linear_active = true;
+        let result = self.replay_steps(clock);
+        self.linear_active = false;
+        self.linear_ready = result.is_ok();
+        result
+    }
+    pub fn linear_gauges(&self, indices: &[usize]) -> Result<Vec<f64>> {
+        self.require_state()?;
+        if !self.linear_ready {
+            return Err("initialize surface direction first".into());
+        }
+        let mut offsets = Vec::with_capacity(indices.len());
+        for &i in indices {
+            if i >= self.direction_len() {
+                return Err("invalid derivative offset".into());
+            }
+            offsets.push(self.params[20] as usize + i);
+        }
+        let values = self.engine.gather(&offsets)?;
+        if values.iter().any(nonfinite) {
+            return Err("nonfinite surface derivative".into());
+        }
+        Ok(values)
+    }
     pub fn implicit_gravity(&self) -> bool {
         self.implicit_gravity
     }
@@ -815,7 +894,11 @@ impl Surface {
                     self.max_dt
                 };
                 let near_wrap = trace.is_some() && out[3] as usize - saved + TRIALS > CLOCK_STEPS;
-                let replay = if profile_trials
+                let replay = if self.linear_active {
+                    self.linear_batch
+                        .as_ref()
+                        .ok_or("missing derivative commands")?
+                } else if profile_trials
                     || single_step
                     || near_wrap
                     || (!fixed && duration - out[1] <= 2. * next)

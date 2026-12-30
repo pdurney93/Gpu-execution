@@ -195,7 +195,7 @@ impl Engine {
         let gravity = prefix == "sw_" && specialization.unwrap_or(0) & 256 != 0;
         let state = if linear.is_some() {
             4608
-        } else if gravity {
+        } else if gravity || (prefix == "sw_" && specialization.unwrap_or(0) & 1024 != 0) {
             96
         } else {
             REPORT
@@ -216,6 +216,9 @@ impl Engine {
                         "sw_gr_mark" | "sw_gr_pack" | "sw_gr_enable" | "sw_gr_next"
                     ))
             {
+                continue;
+            }
+            if name.starts_with("sw_ad_") && specialization.unwrap_or(0) & 1024 == 0 {
                 continue;
             }
             if name.starts_with("sw_gr_") && !gravity {

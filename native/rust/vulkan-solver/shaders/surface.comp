@@ -209,17 +209,16 @@ bool shock(int a,int b,int axis) {
     return (r>l && u>0.0LF && u*u>0.64LF*fl && (w<=0.0LF || w*w<1.5625LF*fr))
         || (l>r && w<0.0LF && w*w>0.64LF*fr && (u>=0.0LF || u*u<1.5625LF*fl));
 }
-dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
+bool slopeInputs(int k,int axis,dvec3 q,dvec2 u,out dvec4 dl,out dvec4 dr,out bool compressed) {
     int a=neighbor(k,axis,-1),b=neighbor(k,axis,1);
-    dvec4 dl,dr;
-    bool compressed;
+
     if(a<0 || b<0) {
         // Only an explicitly free boundary uses a one-sided geometric
         // slope. The normal velocity has zero extrapolated slope.
-        if(a==b) return dvec4(0.0LF);
+        if(a==b) return false;
         int f=axis==0?k+k/NX+int(a>=0):FX+k+(a>=0?NX:0);
         int nearCell=a>=0?a:b;
-        if(indices[p.n+f]!=2 || d[FIRST+nearCell]<=DRY) return dvec4(0.0LF);
+        if(indices[p.n+f]!=2 || d[FIRST+nearCell]<=DRY) return false;
         int side=a>=0?1:-1;
         double dz=double(side)*(d[BED+k]-d[BED+nearCell]);
         double dh=double(side)*(q.x-d[FIRST+nearCell]);
@@ -234,7 +233,7 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
             compressed=side>0?shock(farCell,k,axis):shock(k,farCell,axis);
         }
     } else {
-        if(d[FIRST+a]<=DRY || d[FIRST+b]<=DRY) return dvec4(0.0LF);
+        if(d[FIRST+a]<=DRY || d[FIRST+b]<=DRY) return false;
         dvec3 l=stateAt(FIRST,a),r=stateAt(FIRST,b);
         double back=d[BED+k]-d[BED+a],front=d[BED+b]-d[BED+k];
         dl=dvec4((q.x-l.x)+back,back,u-velocity(l,a));
@@ -244,6 +243,12 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
         compressed=shock(a,b,axis) || shock(neighbor(a,axis,-1),k,axis)
                     || shock(k,neighbor(b,axis,1),axis);
     }
+    return true;
+}
+dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
+    dvec4 dl,dr;
+    bool compressed;
+    if(!slopeInputs(k,axis,q,u,dl,dr,compressed)) return dvec4(0.0LF);
     dvec4 mag=min(abs(dl),abs(dr));
     // Adaptive, fixed MC and fixed minmod share the geometry cap.
     if(SLOPE_RULE==1 || (SLOPE_RULE==0 && !compressed)) mag=min(2.0LF*mag,0.5LF*abs(dl+dr));
@@ -275,6 +280,7 @@ dvec2 predict(int k,double duration) {
     dvec4 xg=dvec4(0.0LF),yg=dvec4(0.0LF);
     dvec3 mid=q;
     if(q.x>DRY) {
+        if(p.src!=0) d[p.scale+k]=1.0LF;
         xg=slope(k,0,q,u);
         yg=slope(k,1,q,u);
         dvec2 jump=dvec2(xg.x-xg.y,yg.x-yg.y);
@@ -284,6 +290,7 @@ dvec2 predict(int k,double duration) {
         mid+=dvec3(dh,u*dh+q.x*du);
         if(!finite64(mid.x+mid.y+mid.z)) atomicOr(control[0],1u);
         if(mid.x<=DRY+0.5LF*max(abs(jump.x),abs(jump.y))) {
+            if(p.src!=0) d[p.scale+k]=0.0LF;
             mid=q;xg=dvec4(0.0LF);yg=dvec4(0.0LF);
         }
     }
@@ -325,15 +332,20 @@ dvec3 contactFlux(dvec3 l,dvec3 r,dvec2 pressure,out double speed) {
 
 // Each physical face has one flux. Keep the two hydrostatic pressure
 // corrections separate from the donor-limited conservative transport.
-double face(int f) {
+void faceCells(int f,out int a,out int b) {
     bool alongY=f>=FX;
-    int b=f-FX,a=b-NX;
+    b=f-FX;a=b-NX;
     if(!alongY) {
         int col=f%(NX+1);
         b=f-f/(NX+1);
         a=col==0?-1:b-1;
         if(col==NX) b=-1;
     }
+}
+double face(int f) {
+    bool alongY=f>=FX;
+    int a,b;
+    faceCells(f,a,b);
     bool left=liveCell(a),right=liveCell(b);
     int base=alongY?SY:SX;
     int kind=indices[p.n+f];
@@ -415,6 +427,18 @@ void postFace(int f,double value,double width) {
 bool outsideBand(int row,int halo) {
     return row+halo<int(control[1]) || row>=int(control[2])+halo;
 }
+dvec3 transported(int k,dvec3 fw,dvec3 fe,dvec3 fs,dvec3 fn) {
+    int w=k+k/NX,b=FX+k;
+    fw.y-=d[FACES+4*NF+w];fe.y-=d[FACES+3*NF+w+1];
+    fs.z-=d[FACES+4*NF+b];fn.z-=d[FACES+3*NF+b+NX];
+    double x=DT/xSize(k),yScale=DT/ySize(k);
+    dvec3 q=stateAt(FIRST,k)+x*(fw-fe)+yScale*(fs-fn);
+    if(d[MID+k]>0.0LF) {
+        q.y-=x*G*d[MID+k]*d[SX+k];
+        q.z-=yScale*G*d[MID+k]*d[SY+k];
+    }
+    return q;
+}
 void advanceCell(int k) {
     int w=k+k/NX,b=FX+k;
     if(outsideBand(k/NX,1) || (d[FIRST+k]==0.0LF && d[WATER+k]==0.0LF && rainAt(k,s[12])==0.0LF &&
@@ -429,14 +453,7 @@ void advanceCell(int k) {
     int south=neighbor(k,1,-1),north=neighbor(k,1,1);
     dvec3 fw=limitedFlux(w,west,k),fe=limitedFlux(w+1,k,east);
     dvec3 fs=limitedFlux(b,south,k),fn=limitedFlux(b+NX,k,north);
-    fw.y-=d[FACES+4*NF+w];fe.y-=d[FACES+3*NF+w+1];
-    fs.z-=d[FACES+4*NF+b];fn.z-=d[FACES+3*NF+b+NX];
-    double x=DT/xSize(k),yScale=DT/ySize(k);
-    dvec3 q=stateAt(FIRST,k)+x*(fw-fe)+yScale*(fs-fn);
-    if(d[MID+k]>0.0LF) {
-        q.y-=x*G*d[MID+k]*d[SX+k];
-        q.z-=yScale*G*d[MID+k]*d[SY+k];
-    }
+    dvec3 q=transported(k,fw,fe,fs,fn);
     if(q.x<0.0LF || !finite64(q.x+q.y+q.z)) {atomicOr(control[0],1u);return;}
     double taken;
     q=source(drag(q,k),k,true,taken);
@@ -456,6 +473,8 @@ void advanceCell(int k) {
         d[OUTLET+k]+=dot(max(-incoming,0.0LF),areaTime);
     }
 }
+
+#include "surface_linear.glsl"
 
 #ifdef SW_SOURCE
 shared uint occupied;
@@ -497,14 +516,19 @@ void main() {
             int x=segment(X_CURVE,p.b,false);
             int row=segment(Y_CURVE,p.x,false);
             if(s[19]<0.0LF && DT!=d[at+1]) {s[0]=5.0LF;s[9]=0.0LF;return;}
+            if(p.src!=0) {
+                saveWeights(20,RAIN_CURVE,rain);
+                saveWeights(23,X_CURVE,x);
+                saveWeights(26,Y_CURVE,row);
+            }
             s[11]=interpolate(rain,p.anchor,0.25LF);
             s[12]=interpolate(rain,p.anchor,0.75LF);
             s[13]=interpolate(x,p.b,0.5LF);
             s[14]=interpolate(row,p.x,0.5LF);
             bool raining=d[13]!=0.0LF || s[11]!=0.0LF || s[12]!=0.0LF;
             s[18]=raining?1.0LF:0.0LF;
-            control[1]=(raining||TILED)?0u:uint(p.kids);
-            control[2]=(raining||TILED)?uint(NY):uint(p.nc);
+            control[1]=(raining||TILED||p.src!=0)?0u:uint(p.kids);
+            control[2]=(raining||TILED||p.src!=0)?uint(NY):uint(p.nc);
         }
     }
 #elif SW_SOURCE
@@ -743,7 +767,7 @@ void main() {
     if(last<FX) skip=last/(NX+1)+1<int(control[1]) || first/(NX+1)>=int(control[2])+1;
     if(first>=FX) skip=(last-FX)/NX+1<int(control[1]) || (first-FX)/NX>=int(control[2])+2;
 #endif
-    if(skip && !(GRAVITY && PROJECT)) {
+    if(skip && p.src==0 && !(GRAVITY && PROJECT)) {
         if(lane==0) {
             d[offset+group]=0.0LF;
             if(DIRECTIONAL) d[offset+SIGNALS+group]=0.0LF;
@@ -816,6 +840,16 @@ void main() {
     if(s[10]==0.0LF) return;
     int k=TILED?tileCell(int(d[QUEUE+group])):id;
     if(liveCell(k) && !outsideBand(k/NX,2)) budget(k);
+#elif defined(SW_AD_SOURCE)
+    if(s[10]!=0.0LF && liveCell(id)) linearStart(id);
+#elif defined(SW_AD_PREDICT)
+    if(s[10]!=0.0LF && liveCell(id)) linearPredict(id);
+#elif defined(SW_AD_FACE)
+    if(s[10]!=0.0LF && id<NF) linearFace(id);
+#elif defined(SW_AD_LIMIT)
+    if(s[10]!=0.0LF && liveCell(id)) linearLimit(id);
+#elif defined(SW_AD_UPDATE)
+    if(s[10]!=0.0LF && liveCell(id)) linearUpdate(id);
 #elif defined(SW_COMMIT)
     if(s[10]==0.0LF) return;
     int tile=TILED?int(d[QUEUE+group]):0;
