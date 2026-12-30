@@ -74,7 +74,7 @@ pub fn drain(s: &Step, v: &mut [f64], _: usize, k: usize) {
 
 pub fn interface(s: &Step, v: &mut [f64], k: usize, axis: usize) {
     if !empty::<5>(v, s.layout.work(k) + FACE + 5 * axis) {
-        face::evaluate::<16>(s, v, k, axis);
+        face::pull(s, Local::new(v), k, axis);
     }
 }
 
@@ -133,7 +133,7 @@ fn strip(((index, changes), job): ((usize, &mut Changes), &Job)) {
                 if (g.geo[k].live || g.geo[k - g.width(axis)].live)
                     && !empty::<5>(v, l.work(k) + FACE + 5 * axis)
                 {
-                    face::evaluate_local(s, Local::<16>::ordered(v, changes), k, axis);
+                    face::pull(s, Local::ordered(v, changes), k, axis);
                 }
             } else if g.geo[k].live {
                 match job.pass {

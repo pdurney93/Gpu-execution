@@ -30,8 +30,17 @@ impl Trajectory {
             return Err("fixed replay exceeds the cell CFL limit".into());
         }
         pass(&(mesh, a, e.state.as_slice(), dt), &mut e.base[..n], start);
-        pass(&(mesh, a, e.base.as_slice(), dt), &mut e.mid[..n], reconstruct);
-        let face_cap = limited_pass(&(mesh, a, e.mid.as_slice()), &mut e.faces[..m], 0, interface);
+        pass(
+            &(mesh, a, e.base.as_slice(), dt),
+            &mut e.mid[..n],
+            reconstruct,
+        );
+        let face_cap = limited_pass(
+            &(mesh, a, e.mid.as_slice()),
+            &mut e.faces[..m],
+            0,
+            interface,
+        );
         if dt > face_cap {
             return Err("fixed replay exceeds the face CFL limit".into());
         }
@@ -96,7 +105,15 @@ impl Trajectory {
         // a ledger belonging to a different checkpoint.
         if pass_type == Pass::Primal {
             if a.compact {
-                commit::sparse(mesh, a, dt, &e.pending, &e.faces, &mut e.state, &mut e.volume);
+                commit::sparse(
+                    mesh,
+                    a,
+                    dt,
+                    &e.pending,
+                    &e.faces,
+                    &mut e.state,
+                    &mut e.volume,
+                );
             } else {
                 commit_dense(mesh, dt, &e.pending, &e.faces, &mut e.state, &mut e.volume);
             }

@@ -36,7 +36,7 @@ Vulkan interval. See [analytical checks](analytical.json) for the same build.
 
 The [row sweep experiment](sweep.json) used only one output at 30 seconds.
 Pipelining the five passes in bands improved donor locality but did not
-improve the whole advance. The release retains whole passes.
+improve the whole advance. That release retained whole passes. See the later three-stage sweep below.
 
 [Reconstruction comparison](limiter.json) uses two release builds in one
 job. Caching each directional shock decision for three adjacent limiters
@@ -229,3 +229,14 @@ prediction, contact and provisional correction together in `sweep_s`
 and 2.36 s of compression screening. Any CFL failure discards all
 provisional results, and any non-unit donor repeats the full budget
 and correction with actual donor factors.
+
+[Packed signed derivatives](packed-actions.json) compare the dense and
+active implementations of the explicit river trajectory. With 13,822 of
+304,552 leaves deeper than 1 cm initially, the eight-step forward loop
+fell from 166 to 27 ms. Tangent wall time fell from 604 to 143 ms and
+reverse from 790 to 429 ms including the same 18 step evaluations.
+Prediction and both gradient norms and the two directional projections
+matched exactly. The transpose discrepancy was 4.45e-16 or less.
+On a separate 864-leaf split mesh, rebinds activated the whole floodplain
+and restored the advancing wet front. Across samples, tangents and all
+input gradients the largest absolute difference was 4.00e-15.

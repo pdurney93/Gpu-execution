@@ -1,0 +1,105 @@
+{
+  "floodwarp": "7367a890bd8c8a626cac9c18c068b86a1ff8071e",
+  "control": "e102fbf74d518f0e4724c1858961958698380491",
+  "candidate": "4169f8a1091c35c878041d199d7f1b26cbd8b9f7",
+  "run": 52769805619,
+  "cpu": "Intel Xeon 6975P-C, two guest cores, four SMT threads, stable rustc 1.100.1 locked release",
+  "front_max_absolute_error": 3.9968028886505635e-15,
+  "job": 163331389104,
+  "results": [
+    {
+      "control": {
+        "diagnostics": {
+          "steps": 8,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.165809864,
+          "action_bytes": 146460224,
+          "prepare_s": 0.21252418800008854,
+          "record_s": 0.19167745499999,
+          "backend": "rust_cpu",
+          "checkpoints": 4,
+          "threads": 4,
+          "replay": {
+            "replay_steps": 8,
+            "seconds": 0.193305369,
+            "action_bytes": 146460224
+          },
+          "tangent": {
+            "replay_steps": 8,
+            "seconds": 0.588340594,
+            "action_bytes": 146460224
+          },
+          "reverse": {
+            "replay_steps": 18,
+            "seconds": 0.75459491,
+            "action_bytes": 168387968
+          }
+        },
+        "seconds": 4,
+        "gauges": 12400,
+        "active": 304552,
+        "wet_over_1cm": 13822,
+        "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+        "construction_s": 0.36518369000009443,
+        "tangent_s": 0.6041692810001678,
+        "adjoint_s": 0.7897334790000059,
+        "prediction_norm": 44.57578564216404,
+        "forecast": 14.591580121445473,
+        "gradient_norm": {
+          "manning": 377.1640518685412,
+          "boundary": 16392.915927151593
+        },
+        "tangent_norm": 1.4575552078085692,
+        "direct": 1.0022037573448248,
+        "projected": 1.0022037573448244,
+        "dot_error": 4.440892098500626e-16
+      },
+      "candidate": {
+        "diagnostics": {
+          "steps": 8,
+          "rejected_cfl_trials": 0,
+          "loop_seconds": 0.027308656,
+          "action_bytes": 146460224,
+          "prepare_s": 0.2098406499999328,
+          "record_s": 0.050293961000079435,
+          "backend": "rust_cpu",
+          "checkpoints": 4,
+          "threads": 4,
+          "replay": {
+            "replay_steps": 8,
+            "seconds": 0.034382444,
+            "action_bytes": 146460224
+          },
+          "tangent": {
+            "replay_steps": 8,
+            "seconds": 0.126023336,
+            "action_bytes": 146460224
+          },
+          "reverse": {
+            "replay_steps": 18,
+            "seconds": 0.395873421,
+            "action_bytes": 168387968
+          }
+        },
+        "seconds": 4,
+        "gauges": 12400,
+        "active": 304552,
+        "wet_over_1cm": 13822,
+        "identity": "1d7959e1bc263f503602a8b91b812dd5bfb5d4364993a6030b31f066aafdab73",
+        "construction_s": 0.34638402400014456,
+        "tangent_s": 0.142574292000063,
+        "adjoint_s": 0.42932668899993587,
+        "prediction_norm": 44.57578564216404,
+        "forecast": 14.591580121445473,
+        "gradient_norm": {
+          "manning": 377.1640518685412,
+          "boundary": 16392.915927151593
+        },
+        "tangent_norm": 1.4575552078085692,
+        "direct": 1.0022037573448248,
+        "projected": 1.0022037573448244,
+        "dot_error": 4.440892098500626e-16
+      }
+    }
+  ]
+}

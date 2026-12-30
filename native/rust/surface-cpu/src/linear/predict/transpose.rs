@@ -224,7 +224,7 @@ fn transpose_matches_full_local_jacobians() {
         };
         e.first[k].q = [h, h * (3.7 * t).cos(), h * 2.2 * (2.1 * t).sin()];
         e.first[k].inverse = if h > 0. { 1. / h } else { 0. };
-        for m in MID..FACE {
+        for m in MID..DONOR {
             input[l.work(k) + m] = (i as f64 + 0.35 * m as f64).cos();
         }
     }
@@ -247,6 +247,15 @@ fn transpose_matches_full_local_jacobians() {
             let k = e.grid.at(i % nx, i / nx);
             evaluate::<20>(&s, &mut expected, k);
             pull(&s, Local::new(&mut direct), k);
+        }
+        // Reuse these limited wet, dry and transcritical traces to
+        // check both orientations of the face contraction independently.
+        for axis in 0..2 {
+            for i in 0..nx * ny {
+                let k = e.grid.at(i % nx, i / nx);
+                face::evaluate::<16>(&s, &mut expected, k, axis);
+                face::pull(&s, Local::new(&mut direct), k, axis);
+            }
         }
         for (&a, &b) in direct.iter().zip(&expected) {
             assert!(

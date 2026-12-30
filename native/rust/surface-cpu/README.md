@@ -26,6 +26,9 @@ Restore a checkpoint after a failed interval. Confirm the actual backend
 and allocation in plan.settings. The five phase_s values in plan.metrics()
 cover split sources, prediction and screening, faces and gravity, donor
 budgets, and the final hydraulic update. The pressure timers are subsets.
+On large dense explicit trials, `sweep_s` separately times prediction,
+faces and provisional correction where the worker runs them together.
+The original five timers only include work outside that combined pass.
 
 Uniform square adaptive Hancock accepts implicit_gravity=True. The standard
 FloodWarp physical screen still selects full explicit steps at fast or
@@ -54,8 +57,10 @@ PYTHONPATH=../FloodWarp python -P platform/profile_surface_cpu.py --orton orton_
 ```
 
 The single-output profiling interval differs from the three-output Orton
-Bradley timing protocol. The row pipeline tested on b7d3ec7 was slower
-than whole passes on this case. See the archived CPU measurements.
+Bradley timing protocol. The early five-pass pipeline tested on b7d3ec7
+was slower than whole passes. The current three-stage row sweep follows
+the fused donor check and vectorised contact solver. See the
+[paired timings](../../../platform/results/surface-cpu/streaming.json).
 
 ## Refined grids
 
@@ -131,6 +136,18 @@ the observation windows in one request. A single saved state and volume
 array are reused for transaction rollback. The maximum step count covers
 the whole request, including earlier successful windows.
 
+For fixed-clock single-rate explicit derivatives, call `record_observations`
+on an independent LeafSurface. The worker becomes dedicated to this
+trajectory. Use `fixed_action` with optional replacement control planes,
+a tangent direction or reverse weights. Pressure and local subcycling
+are unavailable in this mode. Gauge volumes accumulate from the start
+of recording. The supplied checkpoint count excludes the initial state.
+The replay rebuilds active cells and faces after every control change
+or state restore, and updates support at the wet front between steps.
+Even an isolated dry cell can contribute a rainfall or infiltration
+derivative. Such ledgers use the same fixed supply and demand branches
+as the full stencil.
+
 ## Structures
 
 FloodWarp supplies validated opening and pump rows on initial binding.
@@ -152,6 +169,7 @@ The signed-grid API accepts `separate_fields()` when the worker advertises
 Interleaved output remains the default for direct LeafSurface users.
 FloodWarp uses separate fields with a compatible worker. The worker also
 accepts changed rainfall, infiltration and boundary planes independently.
-A new output interval always reconsiders the entire graph for changed
-forcing. Within that interval a wet receiving fringe causes an immediate
-rebuild from the previous active set.
+Changing forcing, uploading state or rolling back a gauge window forces a
+full support check. Otherwise the worker checks for changes in the
+previous active set, including the receiving fringe. Identical membership
+allows reuse of the sorted indices across output windows.

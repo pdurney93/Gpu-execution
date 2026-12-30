@@ -8,7 +8,16 @@ use std::collections::BTreeMap;
 
 const OMEGA: f64 = 2. / 3.;
 
+// A regular leaf row fits in four contiguous coefficients. Preserve
+// incidence order and a general CSR row for split sides and aggregates.
+// A zero coefficient only pads short rows and always reads x[i].
+struct Stencil {
+    other: [u32; 4],
+    weight: [f64; 4],
+}
+
 struct Matrix {
+    rows: Vec<Stencil>,
     area: Vec<f64>,
     offsets: Vec<usize>,
     links: Vec<(usize, usize)>,
@@ -37,7 +46,23 @@ impl Matrix {
                 next[i] += 1;
             }
         }
+        let mut rows = Vec::with_capacity(n);
+        // The wire format limits the finest graph to four million
+        // cells. Every coarser graph has at most that many rows.
+        for i in 0..n {
+            let mut other = [i as u32; 4];
+            let row = &links[offsets[i]..offsets[i + 1]];
+            if row.len() <= other.len() {
+                for (slot, &(j, _)) in other.iter_mut().zip(row) {
+                    *slot = j as u32;
+                }
+            } else {
+                other[0] = u32::MAX;
+            }
+            rows.push(Stencil { other, weight: [0.; 4] });
+        }
         Self {
+            rows,
             area,
             offsets,
             links,
@@ -46,7 +71,23 @@ impl Matrix {
         }
     }
 
+    #[inline]
     fn action(&self, x: &[f64], i: usize) -> f64 {
+        let row = &self.rows[i];
+        if row.other[0] == u32::MAX {
+            return self.direct(x, i);
+        }
+        let xi = x[i];
+        let mut value = self.area[i] * xi;
+        for k in 0..4 {
+            value += row.weight[k] * (xi - x[row.other[k] as usize]);
+        }
+        value
+    }
+
+    // Verify warm starts and convergence against the original incidences,
+    // independently of the working representation used for PCG.
+    fn direct(&self, x: &[f64], i: usize) -> f64 {
         let xi = x[i];
         let mut value = self.area[i] * xi;
         for &(j, k) in &self.links[self.offsets[i]..self.offsets[i + 1]] {
@@ -58,8 +99,16 @@ impl Matrix {
     fn refresh(&mut self) {
         for (i, v) in self.inverse.iter_mut().enumerate() {
             let mut d = self.area[i];
-            for &(_, k) in &self.links[self.offsets[i]..self.offsets[i + 1]] {
-                d += self.weight[k];
+            let links = &self.links[self.offsets[i]..self.offsets[i + 1]];
+            if links.len() <= 4 {
+                for (weight, &(_, k)) in self.rows[i].weight.iter_mut().zip(links) {
+                    *weight = self.weight[k];
+                    d += *weight;
+                }
+            } else {
+                for &(_, k) in links {
+                    d += self.weight[k];
+                }
             }
             *v = 1. / d;
         }
@@ -215,7 +264,7 @@ impl Cycle {
             }
             let mut trial = 0.;
             for i in 0..n {
-                let r = self.b[i] - l.matrix.action(&self.delta, i);
+                let r = self.b[i] - l.matrix.direct(&self.delta, i);
                 l.rhs[i] = r;
                 trial += r * r;
             }
@@ -272,7 +321,7 @@ impl Cycle {
         // Always verify the true residual in volume units.
         norm = 0.;
         for i in 0..n {
-            let r = self.b[i] - l.matrix.action(&self.delta, i);
+            let r = self.b[i] - l.matrix.direct(&self.delta, i);
             norm += r * r;
         }
         let fraction = norm / tolerance;
@@ -286,6 +335,22 @@ impl Cycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_preserves_short_and_split_incidence_order() {
+        let mut m = Matrix::new(vec![0.25; 7], &[[2,0], [1,0], [3,0], [0,4], [0,5],
+                [1,2], [1,3], [5,1], [2,4]]);
+        let x = [0.21, -0.4, 1.7, -1.1, 0.3, 0.05, 0.16];
+        for scale in [0.07, 0., 5.2] {
+            for (k, w) in m.weight.iter_mut().enumerate() {
+                *w = scale * (k+1) as f64;
+            }
+            m.refresh();
+            for i in 0..x.len() {
+                assert_eq!(m.action(&x, i), m.direct(&x, i));
+            }
+        }
+    }
 
     #[test]
     fn warm_guess_rechecks_the_current_operator() {

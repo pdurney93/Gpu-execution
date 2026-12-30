@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -261,8 +262,23 @@ def refined(control):
                     del os.environ["SURFACE_CPU_BIN"]
 
 
-def pressure_start():
-    """Measure full outer intervals with cold and warm packed pressure solves."""
+@contextmanager
+def select_worker(control):
+    """Use the supplied executable only for the duration of a control run."""
+    previous = os.environ.get("SURFACE_CPU_BIN")
+    if control:
+        os.environ["SURFACE_CPU_BIN"] = str(control)
+    try:
+        yield
+    finally:
+        if previous is None:
+            os.environ.pop("SURFACE_CPU_BIN", None)
+        else:
+            os.environ["SURFACE_CPU_BIN"] = previous
+
+
+def pressure_start(control=None):
+    """Compare packed solves on both builds or test warm initialisation."""
     from benchmarks import floodplain_six_weeks as flood
     from benchmarks.floodplain_crest import CASE, _forcing, _set_state
     from benchmarks.floodplain_switching import hydrograph
@@ -275,8 +291,10 @@ def pressure_start():
         initial = spin.get_conservative_state().copy()
     for method in ("packed", "diagonal"):
         reference = {}
-        for warm in (False, True):
-            with case.solver("rust:cpu", integration=method) as solver:
+        for label in ("control", "candidate"):
+            warm = control is None and label == "candidate"
+            worker = control if label == "control" else None
+            with select_worker(worker), case.solver("rust:cpu", integration=method) as solver:
                 _set_state(solver, initial)
                 solver.prepare()
                 solver._plan.set_warm_pressure(warm)
@@ -289,10 +307,18 @@ def pressure_start():
                     assert stats["pressure_max_residual_ratio"]**2 <= 1.01
                     q = solver.get_conservative_state().copy()
                     volume = solver.get_interval_face_volumes().copy()
-                    if not warm:
-                        reference[name] = (q, volume)
-                    old, faces = reference[name]
-                    print("initial guess", json.dumps(dict(method=method, phase=name, warm=warm,
+                    totals = solver.cells.totals.numpy().copy()
+                    work = {key: stats[key] for key in ("steps", "substeps", "rejected_substeps",
+                            "pressure_iterations", "pressure_solves", "pressure_max_residual_ratio")}
+                    if label == "control":
+                        reference[name] = (q, volume, totals, work)
+                    old, faces, ledger, counts = reference[name]
+                    if control is not None and label == "candidate":
+                        np.testing.assert_array_equal(q, old)
+                        np.testing.assert_array_equal(volume, faces)
+                        np.testing.assert_array_equal(totals, ledger)
+                        assert counts == work
+                    print("initial guess", json.dumps(dict(method=method, phase=name, warm=warm, label=label,
                           stats=stats, budget=budget, maximum=np.max(abs(q-old), axis=0).tolist(),
                           rms=np.sqrt(np.mean((q-old)**2,axis=0)).tolist(),
                           face_max_m3=float(np.max(abs(faces-volume))))), flush=True)
@@ -517,6 +543,7 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--matrix", type=Path, help="compare packed CPU pressure builds")
     parser.add_argument("--warm", action="store_true", help="profile pressure initialisation")
     parser.add_argument("--contraction", type=Path, help="compare two transpose factorizations")
     parser.add_argument("--series", type=Path, help="control worker for repeated samples")
@@ -528,7 +555,9 @@ if __name__ == "__main__":
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.warm:
+    if args.matrix is not None:
+        pressure_start(args.matrix)
+    elif args.warm:
         pressure_start()
     elif args.contraction is not None:
         series(args.orton, args.contraction, contraction=True)
