@@ -34,6 +34,8 @@ class _Worker:
     """Framed local worker shared by prepared finite-volume sessions."""
 
     def _open(self, args, env=None):
+        self._timed = False
+        self._transfer_stats = (0, 0, 0, 0)
         self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         # Bulk FP64 fields cross only at explicit output or rebind calls.
         # Linux may cap pipe growth when the user's page budget is full.
@@ -50,6 +52,20 @@ class _Worker:
     def closed(self):
         """Whether this worker can still receive requests."""
         return self._child.stdin.closed or self._child.poll() is not None
+
+    def take_transfers(self):
+        """Return bulk transfer totals since the last call and reset them.
+
+        Counts cover staged host/device copies including fence time, outside
+        the inline scalar reports. Older workers return an empty dictionary.
+        No worker command or device synchronization is required.
+        """
+        if not self._timed:
+            return {}
+        upload, upload_ns, download, download_ns = self._transfer_stats
+        self._transfer_stats = (0, 0, 0, 0)
+        return dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
+                    bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
 
     def _receive(self, out=None):
         header = self._child.stdout.readline()
@@ -170,8 +186,6 @@ class Session(_Worker):
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
                  tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
         env = os.environ.copy()
-        self._timed = False
-        self._transfer_stats = (0, 0, 0, 0)
         env['DW_VK_REPLY_TIMINGS'] = '1'
         env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
         env['DW_VK_LINEARIZE'] = str(int(linearize))
@@ -201,20 +215,6 @@ class Session(_Worker):
         except BaseException:
             self.close()
             raise
-
-    def take_transfers(self):
-        """Return bulk transfer totals since the last call and reset them.
-
-        Counts cover staged host/device copies including fence time, outside
-        the inline scalar reports. Older workers return an empty dictionary.
-        No worker command or device synchronization is required.
-        """
-        if not self._timed:
-            return {}
-        upload, upload_ns, download, download_ns = self._transfer_stats
-        self._transfer_stats = (0, 0, 0, 0)
-        return dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
-                    bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
 
     def _field(self, command, planes=1):
         return self._values(command, self.settings['levels'][0]*planes)

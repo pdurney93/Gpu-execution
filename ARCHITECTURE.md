@@ -170,3 +170,11 @@ including graded cell areas, and resets the peak to the new depth. Restore
 an initial slot before each trial. The worker checks the accepted device
 clock and rejects attempts to change an evolved state. The ordinary
 forward path incurs no extra device transfers.
+
+For a direct surface plan, call `take_transfers()` after preparation,
+each control trial and each requested output. It reads and resets host
+counters from the normal replies. Staged copies include forcing, clocks,
+statistics and gauge samples. Bytes exclude inline progress and device
+checkpoints. Transfer times include fences and overlap the enclosing
+call times. An older worker returns an empty mapping. A current worker
+with no intervening transfers returns zero counters.

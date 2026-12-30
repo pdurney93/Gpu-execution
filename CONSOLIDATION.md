@@ -73,6 +73,8 @@ Reuse the earlier receipts when a change leaves the relevant path untouched.
 7. **FloodWarp.** The [matched Hancock cases](platform/results/surface-gtx1050/README.md)
    cover uniform and graded grids, wet fronts, storm forcing, conservation,
    restart and timestep options. Reuse the resident surface solver and
-   combined state readback. Project import, structures and implicit gravity
+   combined state readback. FloodWarp dev supports raster project loading,
+   accepted-clock replay, sparse gauges and resident control changes.
+   Analytic hydraulic derivatives, structures and implicit gravity
    remain outside this implementation. Use the corresponding validated
    CUDA equations and fixtures for each extension.

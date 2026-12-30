@@ -81,12 +81,16 @@ pub fn start(path: &str, restart: usize, lines: bool, pci: &str) -> Result<()> {
     }
 }
 
-fn session_reply(writer: &mut impl Write, bytes: &[u8], plan: &Plan, timed: bool) -> Result<()> {
-    let t = plan.take_transfers();
-    if timed {
+fn session_reply(
+    writer: &mut impl Write,
+    status: &str,
+    bytes: &[u8],
+    stats: Option<gpu_execution_fvm::TransferStats>,
+) -> Result<()> {
+    if let Some(t) = stats {
         writeln!(
             writer,
-            "ok {} {} {} {} {}",
+            "{status} {} {} {} {} {}",
             bytes.len(),
             t.uploaded,
             t.upload_ns,
@@ -97,7 +101,7 @@ fn session_reply(writer: &mut impl Write, bytes: &[u8], plan: &Plan, timed: bool
         writer.flush()?;
         Ok(())
     } else {
-        frame(writer, "ok", bytes)
+        frame(writer, status, bytes)
     }
 }
 
@@ -106,7 +110,12 @@ fn serve(mut plan: Plan) -> Result<()> {
     // Older clients expect exactly two header fields. New clients opt
     // into counters on the same replies without any new synchronization.
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
-    session_reply(&mut output, plan.settings(), &plan, timed)?;
+    session_reply(
+        &mut output,
+        "ok",
+        plan.settings(),
+        timed.then_some(plan.take_transfers()),
+    )?;
     let mut input = io::stdin().lock();
     let mut line = String::new();
     loop {
@@ -169,7 +178,12 @@ fn serve(mut plan: Plan) -> Result<()> {
             request(&mut plan, command)
         };
         match result {
-            Ok(data) => session_reply(&mut output, &data, &plan, timed)?,
+            Ok(data) => session_reply(
+                &mut output,
+                "ok",
+                &data,
+                timed.then_some(plan.take_transfers()),
+            )?,
             Err(error) => frame(&mut output, "error", error.to_string().as_bytes())?,
         }
     }
@@ -310,7 +324,7 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
         started,
         plan.pipeline_seconds(),
         transient && n >= 2,
-        false,
+        None,
     )?;
     let mut line = String::new();
     loop {
@@ -387,7 +401,7 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
             }
             _ => Err("unknown transport command".into()),
         };
-        field_response(&mut output, result)?;
+        field_response(&mut output, result, None)?;
     }
     Ok(())
 }
@@ -399,14 +413,20 @@ fn prepared(
     started: std::time::Instant,
     pipelines: f64,
     proportional: bool,
-    surface_controls: bool,
+    surface: Option<&gpu_execution_fvm::Surface>,
 ) -> Result<()> {
+    let surface_controls = surface.is_some();
+    let stats = if std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1") {
+        surface.map(gpu_execution_fvm::Surface::take_transfers)
+    } else {
+        None
+    };
     let replay = if surface_controls {
         gpu_execution_fvm::Surface::REPLAY_CAPACITY
     } else {
         0
     };
-    frame(
+    session_reply(
         &mut output,
         "ok",
         format!(
@@ -417,17 +437,22 @@ fn prepared(
             pipelines
         )
         .as_bytes(),
+        stats,
     )
 }
 
-fn field_response(output: &mut impl Write, result: Result<Vec<f64>>) -> Result<()> {
+fn field_response(
+    output: &mut impl Write,
+    result: Result<Vec<f64>>,
+    stats: Option<gpu_execution_fvm::TransferStats>,
+) -> Result<()> {
     match result {
         Ok(values) => {
             let bytes =
                 unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 8) };
-            frame(output, "ok", bytes)?;
+            session_reply(output, "ok", bytes, stats)?;
         }
-        Err(err) => frame(output, "error", err.to_string().as_bytes())?,
+        Err(err) => session_reply(output, "error", err.to_string().as_bytes(), stats)?,
     }
     Ok(())
 }
@@ -502,8 +527,9 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         started,
         plan.pipeline_seconds(),
         false,
-        true,
+        Some(&plan),
     )?;
+    let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let mut line = String::new();
     loop {
         line.clear();
@@ -568,7 +594,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 .map(empty_field),
             _ => Err("unknown surface command".into()),
         };
-        field_response(&mut output, result)?;
+        field_response(&mut output, result, timed.then_some(plan.take_transfers()))?;
     }
     Ok(())
 }

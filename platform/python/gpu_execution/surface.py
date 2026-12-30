@@ -3,6 +3,7 @@
 
 import json
 import operator
+import os
 
 import numpy as np
 
@@ -218,7 +219,7 @@ class Surface(_TransientWorker):
         if controls_header:
             # Older workers must reject these choices rather than run defaults.
             command = "--surface-tiles" if execution_mode == "tiles" else "--surface-options"
-        self._open([binary, command, "-"])
+        self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))
         except BaseException:

@@ -11,6 +11,24 @@ from python.gpu_execution.surface import Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_replay_bulk_transfer_accounting(self):
+        with Surface(bed_elevation=np.zeros((5, 7)), depth=.2, dx=1., dy=2.) as plan:
+            self.assertGreater(plan.take_transfers()["bulk_upload_bytes"], 0)
+            initial = plan.checkpoint()
+            self.assertFalse(any(plan.take_transfers().values()))
+            run = plan.run(.2, record_clock=True)
+            forward = plan.take_transfers()
+            self.assertEqual(forward["bulk_download_bytes"], (66 + 2 * run["steps"]) * 8)
+            plan.restore(initial)
+            plan.set_manning(manning_n=.03)
+            plan.replay_steps(run["schedule"])
+            plan.gauges([("depth", [0, 1]), ("volume_x", [10])])
+            replay = plan.take_transfers()
+            self.assertEqual(replay["bulk_upload_bytes"], (35 + 2 * run["steps"] + 2) * 8)
+            self.assertEqual(replay["bulk_download_bytes"], (66 + 3) * 8)
+            self.assertGreater(replay["bulk_download_seconds"], 0.)
+            self.assertFalse(any(plan.take_transfers().values()))
+
     def test_initial_state_trials_rebase_storage_and_peak(self):
         dx, dy = np.linspace(.5, 2., 12), np.linspace(.8, 1.5, 5)
         mask = np.ones((5, 12), dtype=int)

@@ -434,6 +434,11 @@ impl Surface {
         self.engine.c.committed()
     }
 
+    /// Staged copies only. Inline progress and on-device checkpoints are excluded.
+    pub fn take_transfers(&self) -> crate::TransferStats {
+        self.engine.transfers.take()
+    }
+
     fn require_state(&self) -> Result<()> {
         if !self.valid {
             return Err("restore a surface checkpoint after a failed interval".into());
