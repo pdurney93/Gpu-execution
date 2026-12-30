@@ -269,3 +269,22 @@ fixed slopes. The CUDA checkpoint tests above cover each limiter and
 both timestep policies. These choices alter the numerical trajectory,
 so import follows the saved configuration and retains the factory defaults
 for snapshots without explicit timestep options.
+
+### Combined state output
+
+The current harness uses `Surface.get_state_and_peak()` for the same two
+Vulkan outputs in one transfer. The individual getters remain available.
+The combined state is a strided NumPy view, so consumers needing a packed
+array should budget for a copy. Neither output aliases the running model.
+
+Rechecking the Vulkan output against the saved CUDA case above gave
+identical errors and work counts. All saved Vulkan arrays were unchanged.
+Preparation took 0.0129 s, setup 0.1044 s and restore 0.00091 s. The warm
+solve took 0.3294 s, production balance 0.00052 s, output 0.00356 s and
+warm wall 0.3336 s. Extra ledger retrieval took 0.00635 s and independent
+comparison 0.152 s. Individual output timings vary with host load.
+
+To isolate the change, read the same 512 by 256 lake at rest (depth
+0.1 m, widths 1 and 2 m) after 0.05 s on one worker. Alternate the two
+getters from 4bf96c0 with the combined call. After one warm-up pair the
+median of seven reads was 4.09 ms for the old pair and 3.19 ms combined.

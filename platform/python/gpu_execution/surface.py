@@ -346,14 +346,23 @@ class Surface(_TransientWorker):
         )
 
     def _fields(self, first, count):
-        data = np.frombuffer(self._call(f"fields {first} {count}"), dtype="<f8")
-        return data.reshape(count, *self.shape)
+        out = np.empty((count, *self.shape), dtype="<f8")
+        return self._call(f"fields {first} {count}", out=out)
+
+    def get_state_and_peak(self):
+        """Fetch state and peak depth in one transfer.
+
+        Returns writable snapshots in (ny, nx, 3) and (ny, nx) order.
+        The state is a strided view of the worker's planar output.
+        """
+        data = self._fields(0, 4)
+        return data[:3].transpose(1, 2, 0), data[3]
 
     def get_conservative_state(self):
         return self._fields(0, 3).transpose(1, 2, 0).copy()
 
     def get_max_water_depth(self):
-        return self._fields(3, 1)[0].copy()
+        return self._fields(3, 1)[0]
 
     def get_cumulative_depths(self):
         """Return the infiltration, rain and signed net boundary depths."""
@@ -362,14 +371,13 @@ class Surface(_TransientWorker):
 
     def get_boundary_volumes(self):
         """Per-cell cumulative gross inflow and outflow in cubic metres."""
-        return self._fields(6, 2).copy()
+        return self._fields(6, 2)
 
     def _faces(self, command):
-        values = np.frombuffer(self._call(command), dtype="<f8")
         cut = self.x_faces[0] * self.x_faces[1]
-        return dict(
-            qx=values[:cut].reshape(self.x_faces).copy(), qy=values[cut:].reshape(self.y_faces).copy()
-        )
+        values = np.empty(cut + self.y_faces[0] * self.y_faces[1], dtype="<f8")
+        self._call(command, out=values)
+        return dict(qx=values[:cut].reshape(self.x_faces), qy=values[cut:].reshape(self.y_faces))
 
     def get_face_discharge(self):
         """Last accepted signed unit-width discharges in m²/s."""

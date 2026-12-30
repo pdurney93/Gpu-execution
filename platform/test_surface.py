@@ -184,8 +184,11 @@ class SurfaceTest(unittest.TestCase):
             plan.run(0.8)
             midpoint = plan.checkpoint()
             status = plan.run(0.7)
-            q = plan.get_conservative_state()
-            peak = plan.get_max_water_depth()
+            q, peak = plan.get_state_and_peak()
+            with self.assertRaisesRegex(RuntimeError, "wrong Vulkan output length"):
+                plan._call("fields 0 1", out=np.empty(1))
+            np.testing.assert_array_equal(q, plan.get_conservative_state())
+            np.testing.assert_array_equal(peak, plan.get_max_water_depth())
             self.assertGreater(q[3, 8, 0], 0)
             self.assertTrue(np.all(q[..., 0] >= 0))
             self.assertAlmostEqual(status["water_m3"], h.sum())

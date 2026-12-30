@@ -56,7 +56,7 @@ class _ScalarPlan(_TransientWorker):
         return self._receive()
 
     def field(self):
-        return np.frombuffer(self._call("field"), dtype="<f8").copy()
+        return self._call("field", out=np.empty(self.n, dtype="<f8"))
 
     def accept(self):
         # Queue a logical slot swap with the next request. No GPU copy or wait.
@@ -125,7 +125,7 @@ class Transport(_ScalarPlan):
         self._send_fields(b"normal\n" if reference is not None else b"rescale\n", fields)
 
     def inventory(self):
-        return np.frombuffer(self._call("inventory"), dtype="<f8").copy()
+        return self._call("inventory", out=np.empty(self.n, dtype="<f8"))
 
     def sample(self, cells):
         if len(cells) == 0:

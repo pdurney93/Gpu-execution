@@ -51,7 +51,7 @@ class _Worker:
         """Whether this worker can still receive requests."""
         return self._child.stdin.closed or self._child.poll() is not None
 
-    def _receive(self):
+    def _receive(self, out=None):
         header = self._child.stdout.readline()
         if not header:
             raise RuntimeError('Vulkan worker exited before returning a result')
@@ -64,19 +64,28 @@ class _Worker:
             )
             self._timed = True
         size = int(count)
+        # Read requested bulk fields directly into their final storage.
+        # Drain error and unexpected frames before raising so a checkpoint
+        # restore can still be sent on the same connection.
+        if out is not None and status == b'ok' and size == out.nbytes:
+            if self._child.stdout.readinto(out) != size:
+                raise RuntimeError('incomplete Vulkan result')
+            return out
         data = self._child.stdout.read(size)
         if len(data) != size:
             raise RuntimeError('incomplete Vulkan result')
         if status != b'ok':
             raise RuntimeError(data.decode())
+        if out is not None:
+            raise RuntimeError('wrong Vulkan output length')
         return data
 
-    def _call(self, command):
+    def _call(self, command, *, out=None):
         if '\n' in command or '\r' in command:
             raise ValueError('invalid request')
         self._child.stdin.write((command+'\n').encode())
         self._child.stdin.flush()
-        return self._receive()
+        return self._receive(out)
 
     def _values(self, command, length):
         data = self._call(command)

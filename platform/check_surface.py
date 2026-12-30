@@ -168,8 +168,11 @@ def run(device, path, graded=False, directional=False, geometric=False, limiter=
         else:
             report = solver.run(duration)
         end = now()
-        q = solver.get_conservative_state()
-        peak = solver.get_max_water_depth()
+        if device == "cuda":
+            q = solver.get_conservative_state()
+            peak = solver.get_max_water_depth()
+        else:
+            q, peak = solver.get_state_and_peak()
         print("restore", start - t, "loop", end - start, "output", now() - end, report)
         if device == "cuda":
             print(solver.cumulative_accounting())
