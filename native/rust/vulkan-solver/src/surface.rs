@@ -390,13 +390,35 @@ impl Surface {
     /// Retrieve the next CFL proposal, sum of squared accepted durations
     /// and 64 duration bins once per public interval.
     pub fn advance_with_statistics(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
-        let mut result = self.advance(duration, max_steps)?.to_vec();
+        self.interval_statistics(duration, max_steps, false)
+    }
+
+    pub fn step(&mut self, cap: f64) -> Result<Vec<f64>> {
+        self.interval_statistics(cap, 1, true)
+    }
+
+    fn interval_statistics(
+        &mut self,
+        duration: f64,
+        max_steps: u32,
+        single_step: bool,
+    ) -> Result<Vec<f64>> {
+        let mut result = self.interval(duration, max_steps, single_step)?.to_vec();
         result.extend(unsafe { self.engine.read(self.statistics, 66)? });
         Ok(result)
     }
 
     /// Download just the scalar progress record between trial batches.
     pub fn advance(&mut self, duration: f64, max_steps: u32) -> Result<[f64; REPORT]> {
+        self.interval(duration, max_steps, false)
+    }
+
+    fn interval(
+        &mut self,
+        duration: f64,
+        max_steps: u32,
+        single_step: bool,
+    ) -> Result<[f64; REPORT]> {
         self.require_state()?;
         if !duration.is_finite() || duration <= 0. || max_steps == 0 {
             return Err("invalid surface interval".into());
@@ -410,7 +432,7 @@ impl Surface {
         unsafe {
             self.engine.write_fields(7, &[duration, max_steps as f64])?;
             self.engine.run(&self.start, &mut out)?;
-            while out[1] < duration {
+            while out[1] < duration && (!single_step || out[3] == 0.) {
                 if out[3] >= max_steps as f64 || out[6] > 100. + 4. * out[3] {
                     return Err(format!(
                         "surface step limit at {} s after {} accepted and {} rejected trials",
@@ -423,7 +445,7 @@ impl Surface {
                 } else {
                     self.max_dt
                 };
-                let replay = if duration - out[1] <= 2. * next {
+                let replay = if single_step || duration - out[1] <= 2. * next {
                     &self.single
                 } else {
                     &self.batch

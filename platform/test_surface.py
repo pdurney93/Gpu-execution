@@ -25,6 +25,20 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_allclose(q[..., 1:], 0, atol=1e-12)
             self.assertAlmostEqual(status["water_m3"], h.sum() * 1.3 * 0.8)
 
+    def test_single_accepted_step_and_ledger(self):
+        with Surface(dx=1., dy=1., bed_elevation=np.zeros((5, 6)), depth=0.5, infiltration=1.e-5) as plan:
+            start = plan.checkpoint()
+            report = plan.step(1.0)
+            self.assertGreater(report["rejected_cfl_trials"], 0)
+            self.assertEqual(report["steps"], 1)
+            self.assertEqual(sum(report["dt_histogram"]), 1)
+            self.assertAlmostEqual(report["dt_rms_s"], report["elapsed"])
+            ledger = plan.get_water_ledger()
+            np.testing.assert_allclose(plan.get_infiltration_depth(), ledger["soil"])
+            np.testing.assert_allclose(plan.get_water_depth() + ledger["soil"], 0.5)
+            plan.restore(start)
+            self.assertEqual(plan.step(0.001)["elapsed"], 0.001)
+
     def test_directional_cfl_rectangular_lake(self):
         # At rest c=2 m/s. The directional bound is 0.4/(2/1+2/4).
         with Surface(

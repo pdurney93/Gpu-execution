@@ -503,6 +503,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             ["run", duration, steps] => plan
                 .advance(duration.parse()?, steps.parse()?)
                 .map(Vec::from),
+            ["step", cap] => plan.step(cap.parse()?),
             ["run_stats", duration, steps] => {
                 plan.advance_with_statistics(duration.parse()?, steps.parse()?)
             }

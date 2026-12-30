@@ -325,6 +325,17 @@ class Surface(_TransientWorker):
             raise ValueError("invalid duration or step limit")
         command = "run_stats" if statistics else "run"
         values = self._values(f"{command} {duration} {max_steps}", 86 if statistics else 20)
+        return self._report(values, statistics)
+
+    def step(self, cap):
+        """Advance exactly one accepted step, retrying any failed CFL proposals."""
+        cap = float(cap)
+        if not np.isfinite(cap) or cap <= 0:
+            raise ValueError("expected a finite positive step limit")
+        return self._report(self._values(f"step {cap}", 86), True)
+
+    @staticmethod
+    def _report(values, statistics):
         result = dict(
             elapsed=values[1],
             time_s=values[2],
@@ -366,6 +377,17 @@ class Surface(_TransientWorker):
         """
         data = self._fields(0, 4)
         return data[:3].transpose(1, 2, 0), data[3]
+
+    def get_water_depth(self):
+        return self._fields(0, 1)[0]
+
+    def get_infiltration_depth(self):
+        return self._fields(4, 1)[0]
+
+    def get_water_ledger(self):
+        """Return the four per-cell restart ledgers in one readback."""
+        soil, rain, incoming, outgoing = self._fields(4, 4)
+        return dict(soil=soil, rain_sum=rain, inflow=incoming, outflow=outgoing)
 
     def get_conservative_state(self):
         return self._fields(0, 3).transpose(1, 2, 0).copy()
