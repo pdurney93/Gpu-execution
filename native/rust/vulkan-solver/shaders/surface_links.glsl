@@ -14,13 +14,17 @@
 #define SIDE(i) int(d[SIDES+(i)])
 #define RECORDS (SIDES+2*LINK_COUNT)
 #define LOG_VALUE(j,i) d[RECORDS+7*(j)+(i)]
-#define REQUEST (RECORDS+7*LINK_COUNT)
+#define ACTUAL (RECORDS+7*LINK_COUNT)
+#define REQUEST (ACTUAL+LINK_COUNT)
 #define ROOM (REQUEST+LINK_COUNT)
-#define ACTUAL (ROOM+LINK_COUNT)
-#define OLD_PEAK (ACTUAL+LINK_COUNT)
+#define OLD_PEAK (ROOM+LINK_COUNT)
 #define DONATE (OLD_PEAK+END_COUNT)
 #define RECEIVE (DONATE+END_COUNT)
 
+#define POST_LINK_INPUT (RECEIVE+END_COUNT)
+double beforeLink(int slot){
+    return p.delta!=0?d[POST_LINK_INPUT+slot]:d[WATER+NODE(slot)];
+}
 double cellArea(int k){return xSize(k)*ySize(k);}
 
 // acos has no FP64 overload in GLSL. Halve the angle twice to evaluate
@@ -38,11 +42,23 @@ double pipeAngle(double x){
     return x<0.0LF?3.14159265358979323846LF-angle:angle;
 }
 
-double linkDischarge(int j,double a,double b){
+// Opening derivatives are evaluated only for the action dispatch.
+// Keep the geometric and energy-loss branches common with the primal.
+struct Law {
+    dvec2 head;
+    double control[12];
+};
+double linkDischarge(int j,double a,double b,out Law slope){
+#ifdef SW_AD_LINK_REQUEST
+    slope.head=dvec2(0.);
+    for(int f=0;f<12;f++) slope.control[f]=0.0LF;
+#endif
     double diff=a-b;
     if(diff==0.0LF || (LINK(j,14)==1.0LF && diff<0.0LF)) return 0.0LF;
     double up=max(a,b),down=min(a,b),rate;
     int kind=int(LINK(j,2));
+    double signQ=sign(diff);
+    int high=diff>0.0LF?0:1,low=1-high;
     if(kind==2 || kind==3){
         double crest=LINK(j,11);
         double head=up-crest;
@@ -52,21 +68,40 @@ double linkDischarge(int j,double a,double b){
         if(ratio<=0.0LF) return 0.0LF;
         double correction=attenuation(-0.385LF*logRatio(ratio));
         rate=LINK(j,13)*LINK(j,12)*head*sqrt(head)*correction;
+#ifdef SW_AD_LINK_REQUEST
+        double partialLow=-0.385LF*1.5LF*sqrt(sub)*rate/(ratio*head);
+        slope.head[high]=signQ*(1.5LF*rate/head-sub*partialLow);
+        slope.head[low]=signQ*partialLow;
+        slope.control[4]=-slope.head.x-slope.head.y;
+        double factor=signQ*head*sqrt(head)*correction;
+        slope.control[9]=factor*LINK(j,12);
+        slope.control[10]=factor*LINK(j,13);
+#endif
     }else{
         double w=LINK(j,3),h=LINK(j,4);
         double depth=min(h,up-LINK(j,diff>0.0LF?5:6));
         if(depth<=0.0LF) return 0.0LF;
         double area=w*depth,perimeter=w+2.0LF*depth;
+        dvec2 areaSlope=dvec2(depth,w), perimeterSlope=dvec2(1.,2.);
         if(kind==0){
             double radius=w*0.5LF;
             if(depth>=h){
                 area=0.78539816339744830962LF*w*w;
                 perimeter=3.14159265358979323846LF*w;
+                areaSlope=dvec2(0.5LF*perimeter,0.);
+                perimeterSlope=dvec2(3.14159265358979323846LF,0.);
             }else{
                 double x=clamp((radius-depth)/radius,-1.0LF,1.0LF);
                 double angle=pipeAngle(x);
-                area=radius*radius*angle-(radius-depth)*sqrt(max(0.0LF,(w-depth)*depth));
+                double halfChord=sqrt(max(0.0LF,(w-depth)*depth));
+                area=radius*radius*angle-(radius-depth)*halfChord;
                 perimeter=w*angle;
+#ifdef SW_AD_LINK_REQUEST
+                // Differentiate the circular segment at fixed diameter
+                // and recover the other partial by homogeneity.
+                areaSlope=dvec2(radius*angle-halfChord,2.0LF*halfChord);
+                perimeterSlope=dvec2(angle-depth/halfChord,w/halfChord);
+#endif
             }
         }
         if(area<=1.e-12LF || perimeter<=1.e-12LF) return 0.0LF;
@@ -77,10 +112,84 @@ double linkDischarge(int j,double a,double b){
         // glslang folds a nested FP32 division at double precision.
         const double shift=1.33333337306976318359375LF-4.0LF/3.0LF;
         double power=radius*positiveRoot(radius)*attenuation(-shift*logRatio(radius));
-        loss+=2.0LF*G*n*n*LINK(j,7)/power;
+        double friction=2.0LF*G*n*n*LINK(j,7)/power;
+        loss+=friction;
         rate=area*sqrt(2.0LF*G*abs(diff)/max(1.0LF,loss));
+#ifdef SW_AD_LINK_REQUEST
+        double lossSlope=-0.5LF*signQ*rate/loss;
+        double exponent=1.33333337306976318359375LF;
+        dvec2 geom=(signQ*rate/area)*areaSlope
+                   -lossSlope*friction*exponent*(areaSlope/area-perimeterSlope/perimeter);
+        slope.control[0]=geom.x;
+        slope.head=dvec2(1.,-1.)*(0.5LF*rate/abs(diff));
+        if(h<up-LINK(j,5+high)) slope.control[1]=geom.y;
+        else {
+            slope.head[high]+=geom.y;
+            slope.control[2+high]=-geom.y;
+        }
+        slope.control[5]=lossSlope*4.0LF*G*n*LINK(j,7)/power;
+        slope.control[6]=lossSlope*2.0LF*G*n*n/power;
+        slope.control[7]=lossSlope;
+        slope.control[8]=lossSlope;
+#endif
     }
-    return sign(diff)*min(rate,LINK(j,15));
+#ifdef SW_AD_LINK_REQUEST
+    if(rate>=LINK(j,15)){
+        slope.head=dvec2(0.);
+        for(int f=0;f<11;f++) slope.control[f]=0.0LF;
+        slope.control[11]=signQ;
+    }
+#endif
+    return signQ*min(rate,LINK(j,15));
+}
+
+// Record which constraint bound the forward minimum. Unused fields are
+// eliminated in forward-only pipelines. Ties prefer the last candidate.
+struct LinkBudget {
+    int prefix,sendRoom,receiveRoom;
+    double prefixTotal,inflow,give,receive;
+};
+LinkBudget limitsAt(int slot){
+    LinkBudget b=LinkBudget(-1,-1,-1,0.0LF,0.0LF,1.0LF,1.0LF);
+    int outgoingRoom=-1,incomingRoom=-1;
+    int k=NODE(slot);
+    double depth=beforeLink(slot),outflow=0.0LF,inflow=0.0LF;
+    double donor=1.0LF,sendLimit=1.e100LF,receiveLimit=1.e100LF;
+    // FloodWarp orders the signed incidences by decreasing sill height.
+    for(int i=ROW(slot);i<ROW(slot+1);i++){
+        int side=SIDE(i),j=abs(side)-1;
+        double v0=double(sign(side))*d[REQUEST+j];
+        if(v0>0.0LF){
+            outflow+=v0;
+            if(d[ROOM+j]<=sendLimit){sendLimit=d[ROOM+j];outgoingRoom=i;}
+            double sill=LINK(j,side>0?5:6);
+            double available=clamp(d[BED+k]+depth-sill,0.0LF,depth)*cellArea(k);
+            if(outflow>=available){
+                double candidate=(1.0LF-2.e-15LF)*available/outflow;
+                if(candidate<=donor){
+                    donor=candidate;
+                    b.prefix=i;
+                    b.prefixTotal=outflow;
+                }
+            }
+        }else if(v0<0.0LF){
+            inflow-=v0;
+            if(d[ROOM+j]<=receiveLimit){receiveLimit=d[ROOM+j];incomingRoom=i;}
+        }
+    }
+    b.give=donor;
+    if(outflow>sendLimit && sendLimit/outflow<=donor){
+        b.give=sendLimit/outflow;
+        b.sendRoom=outgoingRoom;
+        b.prefix=ROW(slot+1)-1;
+        b.prefixTotal=outflow;
+    }
+    if(inflow>receiveLimit){
+        b.receive=receiveLimit/inflow;
+        b.receiveRoom=incomingRoom;
+        b.inflow=inflow;
+    }
+    return b;
 }
 
 void linkStep(){
@@ -90,44 +199,30 @@ void linkStep(){
 #elif defined(SW_LINK_REQUEST)
     if(id>=LINK_COUNT) return;
     int a=NODE(int(LINK(id,0))),b=NODE(int(LINK(id,1)));
-    double ea=max(d[BED+a]+d[WATER+a],LINK(id,5));
-    double eb=max(d[BED+b]+d[WATER+b],LINK(id,6));
-    double volume=DT*linkDischarge(id,ea,eb);
+    double ea=max(d[BED+a]+beforeLink(int(LINK(id,0))),LINK(id,5));
+    double eb=max(d[BED+b]+beforeLink(int(LINK(id,1))),LINK(id,6));
+    Law unused;
+    double volume=DT*linkDischarge(id,ea,eb,unused);
     double aa=cellArea(a),ab=cellArea(b),dh=abs(ea-eb);
     double room=aa==ab?dh*0.5LF*aa:dh/(1.0LF/aa+1.0LF/ab);
     if(!finite64(volume) || !finite64(room)) atomicOr(control[0],1u);
     d[ROOM+id]=room;
     d[REQUEST+id]=sign(volume)*min(abs(volume),room);
+    if(p.delta!=0) return;
     LOG_VALUE(id,4)=max(LOG_VALUE(id,4),dh);
     LOG_VALUE(id,6)=volume;
 #elif defined(SW_LINK_BUDGET)
     if(id>=END_COUNT) return;
-    int k=NODE(id);
-    double depth=d[WATER+k],outflow=0.0LF,inflow=0.0LF;
-    double donor=1.0LF,sendLimit=1.e100LF,receiveLimit=1.e100LF;
-    // FloodWarp orders the signed incidences by decreasing sill height.
-    for(int i=ROW(id);i<ROW(id+1);i++){
-        int side=SIDE(i),j=abs(side)-1;
-        double v0=double(sign(side))*d[REQUEST+j];
-        if(v0>0.0LF){
-            outflow+=v0;
-            sendLimit=min(sendLimit,d[ROOM+j]);
-            double sill=LINK(j,side>0?5:6);
-            double available=clamp(d[BED+k]+depth-sill,0.0LF,depth)*cellArea(k);
-            if(outflow>=available) donor=min(donor,(1.0LF-2.e-15LF)*available/outflow);
-        }else if(v0<0.0LF){
-            inflow-=v0;
-            receiveLimit=min(receiveLimit,d[ROOM+j]);
-        }
-    }
-    d[DONATE+id]=outflow>sendLimit?min(donor,sendLimit/outflow):donor;
-    d[RECEIVE+id]=inflow>receiveLimit?receiveLimit/inflow:1.0LF;
+    LinkBudget b=limitsAt(id);
+    d[DONATE+id]=b.give;
+    d[RECEIVE+id]=b.receive;
 #elif defined(SW_LINK_ACCEPT)
     if(id>=LINK_COUNT) return;
     double v0=d[REQUEST+id];
     int from=int(LINK(id,v0>=0.0LF?0:1)),to=int(LINK(id,v0>=0.0LF?1:0));
     v0*=min(d[DONATE+from],d[RECEIVE+to]);
     d[ACTUAL+id]=v0;
+    if(p.delta!=0) return;
     LOG_VALUE(id,0)=v0/DT;
     LOG_VALUE(id,1)+=max(v0,0.0LF);
     LOG_VALUE(id,2)-=min(v0,0.0LF);

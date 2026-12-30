@@ -34,7 +34,7 @@ void packBand(int k) {
     if(slot>=CAPACITY) return;
     if(LINEARIZED){
         d[p.col+k]=double(slot+1);
-        d[p.row+slot]=double(k);
+        d[(p.col+p.n)+slot]=double(k);
     }
     d[BAND_CELLS+slot]=double(k);
     int record=WORK+6*slot;
@@ -117,8 +117,8 @@ void averageBand(int slot,int k) {
 
 // Compact local tape for one accepted macro step. Pressure assembly
 // overwrites the primal packing scratch before the derivative action.
-#define LOCAL_STEP(step) (p.row+(1+4*(step))*CAPACITY)
-#define RUNNING (p.row+41*CAPACITY)
+#define LOCAL_STEP(step) ((p.col+p.n)+(1+4*(step))*CAPACITY)
+#define RUNNING ((p.col+p.n)+41*CAPACITY)
 #define AUX (RUNNING+3*CAPACITY)
 int bandSlot(int k){return int(d[p.col+k])-1;}
 dvec3 bandState(int base,int i){

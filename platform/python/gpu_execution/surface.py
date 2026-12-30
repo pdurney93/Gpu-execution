@@ -95,6 +95,11 @@ class Surface(_TransientWorker):
     _keep_dry_sentinel = False
     supports_face_options = True
     supports_structures = True
+    structure_controls = (
+        "structure_width", "structure_height", "structure_invert_a", "structure_invert_b",
+        "structure_crest", "structure_manning", "structure_length", "structure_entrance",
+        "structure_exit_loss", "structure_weir_factor", "structure_crest_length", "structure_capacity",
+    )
     supports_routed_contact = True
 
     def _binary(self):
@@ -202,7 +207,7 @@ class Surface(_TransientWorker):
             raise ValueError("Gravity requires one-sided contact HLL")
         if not isinstance(routed_contact_infiltration, bool):
             raise ValueError("routed_contact_infiltration must be boolean")
-        if _network is not None and linearize:
+        if _network is not None and linearize and (self._full_header or _network[0][1]):
             raise NotImplementedError("Hydraulic structures require forward execution")
         self.link_count = self.pump_count = 0
         if _network is not None:
@@ -296,6 +301,8 @@ class Surface(_TransientWorker):
                     self.settings.get("surface_links") != self.link_count or
                     self.settings.get("surface_pumps") != self.pump_count):
                 raise RuntimeError("Worker did not bind the hydraulic structures")
+            if linearize and self.link_count and not self.settings.get("surface_opening_actions"):
+                raise RuntimeError("Update GPU Execution for opening derivatives")
             if routed_contact_infiltration:
                 self.settings["routed_contact_infiltration"] = True
             if linearize and not self.settings.get("surface_hydraulic_actions"):
@@ -587,6 +594,10 @@ class Surface(_TransientWorker):
         for axis, count in self.stage_counts.items():
             if count:
                 del layout["stages_" + axis]
+        if self.link_count:
+            for name in (*self.structure_controls, "structure_volume", "structure_discharge"):
+                layout[name] = slice(at, at+self.link_count)
+                at += self.link_count
         return layout, at
 
     def set_direction(self, direction):
@@ -594,7 +605,8 @@ class Surface(_TransientWorker):
         layout, size = self._derivative_layout()
         planes = {}
         for name, values in direction.items():
-            if name not in layout or name.startswith("flux_"):
+            if (name not in layout or name.startswith("flux_")
+                    or name in ("structure_volume", "structure_discharge")):
                 raise ValueError(f"Unsupported hydraulic direction {name!r}")
             a = np.asarray(values)
             if a.dtype.kind not in "fiu" or a.size != layout[name].stop-layout[name].start or not np.isfinite(a).all():
@@ -629,7 +641,10 @@ class Surface(_TransientWorker):
         layout, _ = self._derivative_layout()
         nodes, weights = [], []
         for name, ids, seed in observations:
-            if name not in ("depth", "hu", "hv", "soil", "flux_x", "flux_y", "volume_x", "volume_y"):
+            if name not in layout or name not in (
+                "depth", "hu", "hv", "soil", "flux_x", "flux_y", "volume_x", "volume_y",
+                "structure_volume", "structure_discharge",
+            ):
                 raise ValueError(f"Unsupported observation {name!r}")
             sl = layout[name]
             i = np.asarray(ids)
@@ -685,7 +700,8 @@ class Surface(_TransientWorker):
     def gradient(self, name):
         """Read just one input cotangent from the resident reverse pass."""
         layout, _ = self._derivative_layout()
-        if name not in layout or name.startswith("flux_"):
+        if (name not in layout or name.startswith("flux_")
+                    or name in ("structure_volume", "structure_discharge")):
             raise ValueError(f"Unsupported hydraulic gradient {name!r}")
         sl = layout[name]
         values = np.empty(sl.stop-sl.start, dtype="<f8")
@@ -813,6 +829,10 @@ class Surface(_TransientWorker):
         for base, prefix in ((8 * n, "flux"), (8 * n + fx + fy, "volume")):
             layout[prefix + "_x"] = base, fx
             layout[prefix + "_y"] = base + fx, fy
+        if self.link_count:
+            first = 8*n + 2*(fx+fy)
+            layout["structure_volume"] = first, self.link_count
+            layout["structure_discharge"] = first+self.link_count, self.link_count
         if tangent:
             fields, _ = self._derivative_layout()
             layout = {name: (sl.start, sl.stop-sl.start) for name, sl in fields.items() if name in layout}
@@ -839,6 +859,19 @@ class Surface(_TransientWorker):
         end = 7*count+8*pumps
         return (raw[:7*count].reshape(count, 7), raw[7*count:end].reshape(pumps, 8),
                 raw[end:].astype(np.int32))
+
+    def set_structure_controls(self, controls):
+        """Replace the twelve continuous opening fields on a dense derivative plan.
+
+        Endpoints, type and check valves remain fixed. Supply each absolute
+        value in input order, including unused fields of mixed networks.
+        """
+        if not self.link_count or not self.settings.get("surface_opening_actions"):
+            raise RuntimeError("Prepare a linearized plan with passive links")
+        if set(controls) != set(self.structure_controls):
+            raise ValueError("Expected all opening control fields")
+        columns = [_plane(controls[name], (self.link_count,), name) for name in self.structure_controls]
+        self._control((np.column_stack(columns),), b"opening_controls\n")
 
     def set_pump_enabled(self, flags):
         values = np.asarray(flags)

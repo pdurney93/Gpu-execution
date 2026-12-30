@@ -231,7 +231,9 @@ impl Engine {
             if name.starts_with("sw_pump_") && specialization.unwrap_or(0) & 131072 == 0 {
                 continue;
             }
-            if name.starts_with("sw_link_") && specialization.unwrap_or(0) & 65536 == 0 {
+            if (name.starts_with("sw_link_") || name.starts_with("sw_ad_link_"))
+                && specialization.unwrap_or(0) & 65536 == 0
+            {
                 continue;
             }
             if name.starts_with("sw_ad_gr_") && !gravity {

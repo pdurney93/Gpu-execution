@@ -441,7 +441,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_links":{links},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_links":{links},"surface_opening_actions":{linear},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -678,6 +678,12 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 }
             }
             ["structure_records"] => plan.structure_records(),
+            ["opening_controls"] => plan
+                .bind_structures(&read_values::<f64>(
+                    &mut input,
+                    12 * plan.structure_count(),
+                )?)
+                .map(empty_field),
             ["pump_enabled"] => plan
                 .pump_enabled(&read_values::<f64>(&mut input, plan.pump_count())?)
                 .map(empty_field),
@@ -762,7 +768,7 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
@@ -803,6 +809,10 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
             ["samples"] => Ok(plan.samples.clone()),
             ["predict-substeps"] => plan.predict_substeps(),
             ["measure-methods"] => plan.measure_methods(),
+            ["separate-fields"] => {
+                plan.separate_fields = true;
+                Ok(Vec::new())
+            }
             ["gauges", rows, cols, limit, mode] => {
                 let rows = rows.parse::<usize>()?;
                 let cols = cols.parse::<usize>()?;

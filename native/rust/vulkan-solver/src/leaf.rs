@@ -33,6 +33,8 @@ pub struct Leaf {
     pub schedules: Vec<f64>,
     pub samples: Vec<f64>,
     pub rain_all: bool,
+    /// Return separate contiguous conservative and accounting arrays.
+    pub separate_fields: bool,
     state: bool,
     controls: bool,
     checkpoints: Checkpoints,
@@ -284,6 +286,7 @@ impl Leaf {
                 continuation,
                 single,
                 batch,
+                separate_fields: false,
                 state: false,
                 controls: false,
                 checkpoints: Checkpoints::default(),
@@ -523,9 +526,26 @@ impl Leaf {
                 .read(16, if one { 11 * self.n } else { 7 * self.n })?
         };
         result.reserve(data.len() + offsets.len());
-        for k in 0..self.n {
-            for j in 0..7 {
-                result.push(data[j * self.n + k]);
+        if self.separate_fields {
+            // Match the two host arrays. Preserve the original interleaved
+            // format for existing clients and the one-step exchange suffix.
+            let n = self.n;
+            for i in 0..n {
+                result.extend_from_slice(&[data[i], data[n + i], data[2 * n + i]]);
+            }
+            for i in 0..n {
+                result.extend_from_slice(&[
+                    data[3 * n + i],
+                    data[4 * n + i],
+                    data[5 * n + i],
+                    data[6 * n + i],
+                ]);
+            }
+        } else {
+            for k in 0..self.n {
+                for j in 0..7 {
+                    result.push(data[j * self.n + k]);
+                }
             }
         }
         if one {

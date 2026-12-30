@@ -39,6 +39,81 @@ fn invalid_history(row: &[f64]) -> bool {
     row[1..6].iter().any(negative) || row[5].fract() != 0.
 }
 
+fn check_opening(row: &[f64]) -> Result<()> {
+    let kind = index(row[2], 5)?;
+    index(row[14], 2)?;
+    if row[0] == row[1]
+        || row[15] <= 0.
+        || row[7..11].iter().any(negative)
+        || (matches!(kind, 2 | 3) && (row[12] <= 0. || row[13] <= 0.))
+        || (!matches!(kind, 2 | 3)
+            && (row[3] <= 0. || row[4] <= 0. || (kind == 0 && row[3] != row[4])))
+    {
+        return Err("invalid opening properties".into());
+    }
+
+    Ok(())
+}
+
+/// Rewrite continuous controls, preserving all categorical inputs and endpoints.
+/// The incidence order can change when two sills cross in a forward trial.
+pub(crate) fn replacement(
+    prepared: &[f64],
+    cells: usize,
+    count: usize,
+    values: &[f64],
+) -> Result<Vec<f64>> {
+    if count == 0 || values.len() != 12 * count || values.iter().any(nonfinite) {
+        return Err("invalid hydraulic opening control table".into());
+    }
+    let mut next = prepared.to_vec();
+    let (openings, graph) = next.split_at_mut(16 * count);
+    let mut resort = false;
+    for (row, control) in openings.chunks_exact_mut(16).zip(values.chunks_exact(12)) {
+        let kind = row[2] as u8;
+        let old = [row[5], row[6]];
+        row[3..7].copy_from_slice(&control[..4]);
+        row[7] = control[6];
+        row[8] = control[5];
+        row[9..11].copy_from_slice(&control[7..9]);
+        row[11] = control[4];
+        row[12] = control[10];
+        row[13] = control[9];
+        row[15] = control[11];
+        match kind {
+            0 => row[4] = row[3],
+            2 | 3 => {
+                row[5] = row[11];
+                row[6] = row[11];
+            }
+            4 => row[6] = row[5],
+            _ => {}
+        }
+        check_opening(row)?;
+        resort |= old != [row[5], row[6]];
+    }
+    if resort {
+        let (offsets, sides) = graph[cells..].split_at_mut(cells + 1);
+        let mut order_by_sill = Vec::new();
+        for pair in offsets.windows(2) {
+            let incident = &mut sides[pair[0] as usize..pair[1] as usize];
+            if incident.len() < 2 {
+                continue;
+            }
+            order_by_sill.clear();
+            for &side in incident.iter() {
+                let index = 16 * (side.abs() as usize - 1) + 5 + usize::from(side < 0.);
+                order_by_sill.push((openings[index], side as i32));
+            }
+            order_by_sill.sort_unstable_by(order);
+            for (dst, (_, side)) in incident.iter_mut().zip(&order_by_sill) {
+                *dst = f64::from(*side);
+            }
+        }
+    }
+    Ok(next)
+}
+
 impl SurfaceLinks {
     pub fn length(count: usize, pumps: usize, points: usize, cells: usize) -> Result<usize> {
         if count > 1_000_000 || pumps > cells || points > 4_000_000 || count + pumps == 0 {
@@ -69,17 +144,7 @@ impl SurfaceLinks {
         let mut packed = openings.to_vec();
         let mut cells: BTreeMap<usize, Vec<(f64, i32)>> = BTreeMap::new();
         for (j, row) in openings.chunks_exact(16).enumerate() {
-            let kind = index(row[2], 5)?;
-            index(row[14], 2)?;
-            if row[0] == row[1]
-                || row[15] <= 0.
-                || row[7..11].iter().any(negative)
-                || (matches!(kind, 2 | 3) && (row[12] <= 0. || row[13] <= 0.))
-                || (!matches!(kind, 2 | 3)
-                    && (row[3] <= 0. || row[4] <= 0. || (kind == 0 && row[3] != row[4])))
-            {
-                return Err("invalid opening properties".into());
-            }
+            check_opening(row)?;
             let side = j as i32 + 1;
             cells
                 .entry(endpoint(row[0], mask)?)

@@ -124,6 +124,7 @@ pub struct Surface {
     params: Params,
     pressure_ready: bool,
     link_records: (usize, usize),
+    opening_inputs: Vec<f64>,
     pump_records: (usize, usize),
     linear_batch: Option<Replay>,
     linear_active: bool,
@@ -159,6 +160,10 @@ pub struct Surface {
     soil: (usize, usize),
     checkpoints: Checkpoints,
     valid: bool,
+}
+
+fn opening_count(links: &crate::SurfaceLinks) -> usize {
+    links.count
 }
 
 fn is_inactive(code: &i32) -> bool {
@@ -311,6 +316,17 @@ unsafe fn record_reverse(
         if p[17] != 0 {
             cmd.launch("sw_ad_gr_stage", p, p[0]);
         }
+        if p[29] != 0 {
+            // Reconstruct post-source states without altering the hydraulic
+            // tape, accepted fields, forcing history or transfer ledgers.
+            cmd.launch("sw_ad_link_state", p, p[27]);
+            link_requests(&mut cmd, p);
+            cmd.launch("sw_ad_link_update", p, p[27]);
+            cmd.launch("sw_ad_link_accept", p, p[30]);
+            cmd.launch("sw_ad_link_budget", p, p[27]);
+            cmd.launch("sw_ad_link_request", p, p[30]);
+            cmd.launch("sw_ad_link_gather", p, p[27]);
+        }
         cmd.launch("sw_ad_post", p, p[0]);
         cmd.launch("sw_ad_budget", p, p[0]);
         if p[17] != 0 {
@@ -327,6 +343,12 @@ unsafe fn record_reverse(
     }
     cmd.launch("sw_status", p, 1);
     cmd.finish(true)
+}
+
+unsafe fn link_requests(cmd: &mut crate::engine::Commands, p: Params) {
+    cmd.launch("sw_link_request", p, p[30]);
+    cmd.launch("sw_link_budget", p, p[27]);
+    cmd.launch("sw_link_accept", p, p[30]);
 }
 
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
@@ -357,9 +379,13 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
         }
         cmd.launch("sw_commit", p, p[0]);
         if p[29] != 0 {
-            cmd.launch("sw_link_request", p, p[30]);
-            cmd.launch("sw_link_budget", p, p[27]);
-            cmd.launch("sw_link_accept", p, p[30]);
+            link_requests(&mut cmd, p);
+            if p[22] == 1 {
+                cmd.launch("sw_ad_link_request", p, p[30]);
+                cmd.launch("sw_ad_link_budget", p, p[27]);
+                cmd.launch("sw_ad_link_accept", p, p[30]);
+                cmd.launch("sw_ad_link_update", p, p[27]);
+            }
             cmd.launch("sw_link_apply", p, p[27]);
         }
         if pumps {
@@ -613,11 +639,11 @@ impl Surface {
                     // and 32 slope contributions shared with JVP sums.
                     p[26] = i32::try_from(end)?;
                     end += n;
-                    p[27] = i32::try_from(end)?;
                     end += 76 * p[18] as usize;
                 }
                 p[20] = i32::try_from(end)?;
-                end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();
+                let openings = forcing.links.as_ref().map_or(0, opening_count);
+                end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>() + 14 * openings;
                 p[21] = i32::try_from(end)?;
                 // A forward tape entry stores h, hu, hv and soil. Reserve
                 // at least one even on a grid larger than this budget.
@@ -639,11 +665,17 @@ impl Surface {
             let mut network = Vec::new();
             let network_start = end;
             if let Some(links) = &forcing.links {
-                if forcing.linearize {
-                    return Err("hydraulic derivatives with structures are unavailable".into());
+                if forcing.linearize && links.pumps > 0 {
+                    return Err("hydraulic derivatives with pumps are unavailable".into());
                 }
                 network = links.bind(&ids[..n], widths, &values[..2], &mut p, &mut end)?;
                 if links.count > 0 {
+                    if forcing.linearize {
+                        // Post-hydraulic endpoint state and incoming/outgoing seeds.
+                        // Each incidence writes its own request, room and sill pullback.
+                        end += 5 * p[27] as usize + 8 * links.count;
+                        i32::try_from(end)?;
+                    }
                     link_records = (
                         network_start + 18 * links.count + 2 * p[27] as usize + 1,
                         7 * links.count,
@@ -705,6 +737,12 @@ impl Surface {
                 params: p,
                 pressure_ready: false,
                 link_records,
+                opening_inputs: if forcing.linearize && link_records.1 > 0 {
+                    network.truncate(link_records.0 - network_start);
+                    network
+                } else {
+                    Vec::new()
+                },
                 pump_records,
                 linear_batch: None,
                 linear_active: false,
@@ -754,7 +792,10 @@ impl Surface {
         self.params[20] != 0
     }
     pub fn direction_len(&self) -> usize {
-        12 * self.n + 3 * self.faces + self.ordinates.iter().fold(0, add_count)
+        12 * self.n
+            + 3 * self.faces
+            + self.ordinates.iter().fold(0, add_count)
+            + 14 * self.structure_count()
     }
     fn clear_actions(&self) -> Result<()> {
         unsafe {
@@ -1154,6 +1195,31 @@ impl Surface {
     pub fn pump_count(&self) -> usize {
         self.pump_records.1 / 9
     }
+    pub fn bind_structures(&mut self, controls: &[f64]) -> Result<()> {
+        self.require_state()?;
+        if self.opening_inputs.is_empty() {
+            return Err("prepare a linearized opening plan first".into());
+        }
+        let data = crate::surface_links::replacement(
+            &self.opening_inputs,
+            self.params[27] as usize,
+            self.structure_count(),
+            controls,
+        )?;
+        self.origin = None;
+        self.retained = None;
+        self.pressure_ready = false;
+        self.linear_ready = false;
+        self.reverse_ready = false;
+        self.valid = false;
+        // SAFETY: replacement has exactly the prepared size, directly before the ledger.
+        unsafe {
+            self.engine.write_fields(self.params[29] as usize, &data)?;
+        }
+        self.valid = true;
+        Ok(())
+    }
+
     pub fn pump_enabled(&mut self, values: &[f64]) -> Result<()> {
         self.require_state()?;
         if values.is_empty() || values.len() != self.pump_count() || values.iter().any(invalid_flag)
@@ -1190,7 +1256,11 @@ impl Surface {
             self.ordinates[0],
             self.ordinates[1],
             self.ordinates[2],
-            self.link_records,
+            // Signed last-step volumes follow the seven ledger fields.
+            (
+                self.link_records.0 - self.opening_inputs.len(),
+                self.opening_inputs.len() + self.link_records.1 + self.structure_count(),
+            ),
             self.pump_records,
             (self.multiplier.0, self.multiplier.1 + self.soil.1),
         ]
@@ -1239,8 +1309,19 @@ impl Surface {
         self.require_state()?;
         let mut offsets = Vec::with_capacity(indices.len());
         for &index in indices {
-            if index >= 8 * self.n + 2 * self.faces {
-                return Err("unknown surface gauge".into());
+            let fields = 8 * self.n + 2 * self.faces;
+            if index >= fields {
+                let link = index - fields;
+                let count = self.structure_count();
+                let (base, len) = self.link_records;
+                offsets.push(if link < count {
+                    base + len + link
+                } else if link < 2 * count {
+                    base + 7 * (link - count)
+                } else {
+                    return Err("unknown surface gauge".into());
+                });
+                continue;
             }
             let skip_stage = if index < 8 * self.n { 0 } else { self.faces };
             offsets.push(16 + 4 * self.n + skip_stage + index);

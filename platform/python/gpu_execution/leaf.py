@@ -74,6 +74,29 @@ class _Leaf(_Worker):
         self._send(b"state\n", (_field(array, (self.n, 7)),))
         self.has_state = True
 
+    _separate_fields = False
+
+    def separate_fields(self):
+        """Request (conservative, totals) views for a solver with two host arrays."""
+        if not self.settings.get("leaf_separate_fields"):
+            raise RuntimeError("This worker requires interleaved state replies")
+        self._call("separate-fields")
+        self._separate_fields = True
+
+    def _accepted_fields(self, reply, start):
+        values = reply[start:start+7*self.n]
+        if self._separate_fields:
+            water = values[:3*self.n].reshape(self.n, 3)
+            fields = water, values[3*self.n:].reshape(self.n, 4)
+            depth = water[:, 0]
+        else:
+            fields = values.reshape(self.n, 7)
+            depth = fields[:, 0]
+        if not np.isfinite(reply).all() or depth.min() < 0.:
+            self.close()
+            raise ArithmeticError("Invalid accepted leaf state")
+        return fields
+
     def advance(self, duration, limit, *, sparse, one=False, fixed=False):
         if not self.has_state or not self.has_controls:
             raise ValueError("Bind local hydraulic state and forcing first")
@@ -91,10 +114,7 @@ class _Leaf(_Worker):
             if not self._rollback:
                 self.close()
             raise
-        fields = reply[offset:offset+7*self.n].reshape(self.n, 7)
-        if not np.isfinite(reply).all() or fields[:, 0].min() < 0.:
-            self.close()
-            raise ArithmeticError("Invalid accepted leaf state")
+        fields = self._accepted_fields(reply, offset)
         stats = self._report(reply[:offset], auto)
         exchange = reply[offset+7*self.n:].reshape(self.n, 4) if one else None
         return stats, fields, exchange
@@ -126,10 +146,7 @@ class _Leaf(_Worker):
         size = self._report_size + 3*int(self.auto_switch)
         reply = np.empty(rows*(size+width)+7*self.n, dtype="<f8")
         self._send(command.encode(), (times, np.concatenate(offsets)), out=reply)
-        fields = reply[-7*self.n-width:-width].reshape(self.n, 7)
-        if not np.isfinite(reply).all() or fields[:, 0].min() < 0.:
-            self.close()
-            raise ArithmeticError("Invalid accepted leaf state")
+        fields = self._accepted_fields(reply, reply.size-7*self.n-width)
         # The final sample follows the full checkpoint mirror.
         prior = reply[:(rows-1)*(size+width)].reshape(rows-1, size+width)
         last = reply[(rows-1)*(size+width):rows*(size+width)-width]

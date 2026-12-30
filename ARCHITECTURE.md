@@ -445,9 +445,23 @@ and applies fixed, head-dependent and screw pump controls after the passive
 transfers. External pump export enters the water balance independently.
 Rejected trials skip all transfers. Checkpoints retain both ledgers and
 pump controls. These pipelines are absent for models without structures.
-Structure derivatives are unsupported.
+Pump derivatives are unsupported.
 
 Within the single-workgroup pressure PCG kernel, neighbour direction reads
 require coherent buffer access as well as a buffer memory barrier and
 workgroup rendezvous. Leaving out the qualifier produced stale directions
 and spurious 200-iteration failures on Pascal despite passing on Lavapipe.
+
+Linearized dense plans add twelve continuous opening controls and signed
+last-step volume and discharge observations. `surface_link_actions.glsl`
+uses the same energy losses, submergence, capacity and binding donor
+prefix as the primal. Each incidence stores its own contribution. Endpoint
+gathers avoid floating atomics. Reverse steps recompute the post-source
+state at endpoints only, then apply the transfer transpose before the
+ordinary hydraulic and pressure pullbacks. Additional device storage
+scales with links and endpoints, independently of the number of steps.
+The bounded tape remains unchanged. Checkpoints include geometry, order,
+last accepted volumes and logs. `opening_controls` replaces continuous
+fields, including any required ordering change. Types, cells and check
+valves stay fixed. The action conditions on the current signed ordering
+and all executed branches. It excludes the derivative of switching.

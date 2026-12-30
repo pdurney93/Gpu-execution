@@ -485,6 +485,7 @@ void advanceCell(int k) {
 #include "surface_pumps.glsl"
 #include "surface_linear.glsl"
 #include "surface_reverse.glsl"
+#include "surface_link_actions.glsl"
 #include "surface_projected.glsl"
 #include "surface_band_actions.glsl"
 
@@ -886,7 +887,7 @@ void main() {
     }
 #elif defined(SW_AD_LO_REWIND) || defined(SW_AD_LO_MID) || defined(SW_AD_LO_FLUX) || defined(SW_AD_LO_UPDATE) || defined(SW_AD_LO_AVERAGE) || defined(SW_AD_LO_CONTACT) || defined(SW_AD_LO_PREDICT) || defined(SW_AD_LO_SLOPE) || defined(SW_AD_LO_GATHER)
     if(s[10]==0.0LF || id>=BAND_SIZE) return;
-    int cell=int(d[p.row+id]);
+    int cell=int(d[(p.col+p.n)+id]);
 #ifdef SW_AD_LO_REWIND
     rewindBand(id,cell);
 #elif defined(SW_AD_LO_MID)
@@ -909,6 +910,8 @@ void main() {
     putBandState(RUNNING,id,pullPrimitive(cell,true));
     if(p.pass==0) d[p.scale+cell]=0.0LF;
 #endif
+#elif defined(SW_AD_LINK_STATE) || defined(SW_AD_LINK_REQUEST) || defined(SW_AD_LINK_BUDGET) || defined(SW_AD_LINK_ACCEPT) || defined(SW_AD_LINK_UPDATE) || defined(SW_AD_LINK_GATHER)
+    if(s[10]!=0.0LF) linkAction();
 #elif defined(SW_AD_POST)
     if(s[10]!=0.0LF && liveCell(id)) pullUpdate(id);
 #elif defined(SW_AD_BUDGET)
