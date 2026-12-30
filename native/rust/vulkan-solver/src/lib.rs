@@ -338,7 +338,13 @@ impl Graph {
             // line smoother slots. Never pass them to the V-cycle.
             physical_params[27] = (m.indices.len() - m.rows) as i32;
             physical_params[28] = reaches;
-            physical_params[9] = m.schedule.as_ref().unwrap().network;
+            let schedule = m.schedule.as_ref().unwrap();
+            physical_params[9] = schedule.network;
+            physical_params[10] = if schedule.surface {
+                streams::WIDTH as i32 * reaches
+            } else {
+                0
+            };
         }
         let refresh = m.schedule.is_some() && f[27] != 0;
         let mut save = Vec::new();

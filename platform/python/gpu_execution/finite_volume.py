@@ -344,6 +344,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     n = int(free.sum())
     fixed = int((state == 2).sum())
     routed = periods[0].get("channels") is not None
+    surface = any(step.get("channel_evaporation") is not None for step in periods)
+    if surface and not routed:
+        raise ValueError("Channel evaporation requires routed reaches")
     connections = periods[0].get("connections")
     if connections is not None and not routed:
         raise ValueError("Connections require channel records")
@@ -355,7 +358,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if calibration is not None:
         kind = b"B" if mobility is not None else b"9"
     elif routed:
-        kind = b"C" if connections is not None else b"7"
+        kind = b"D" if surface else b"C" if connections is not None else b"7"
     elif drain is not None:
         kind = b"6"
     elif len(periods) == 1 and mobility is None and periods[0].keys() <= {"source", "prescribed"}:
@@ -415,6 +418,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if routed:
         reaches = len(periods[0]["channels"])
         write(struct.pack("<I", reaches))
+        if surface and connections is None:
+            write(struct.pack("<I", 0))
         if connections is not None:
             edges = np.asarray(connections, dtype=float)
             if edges.ndim != 2 or edges.shape[1] != 3 or not len(edges):
@@ -461,5 +466,10 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             raise ValueError("Channel topology and fractions must be fixed across the schedule")
         if routed:
             plane(step["channels"], 10 * reaches)
+            if surface:
+                controls = step.get("channel_evaporation")
+                if controls is None:
+                    controls = np.broadcast_to((0., 1.), (reaches, 2))
+                plane(controls, 2 * reaches)
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")

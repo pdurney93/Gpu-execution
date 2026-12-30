@@ -17,6 +17,7 @@ impl Model {
                     && a.directed == b.directed
                     && a.reaches == b.reaches
                     && a.network == b.network
+                    && a.surface == b.surface
                     && a.exchanges == b.exchanges
                     && a.shared_bytes == b.shared_bytes
             }

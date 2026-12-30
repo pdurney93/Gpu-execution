@@ -20,6 +20,13 @@ pub enum Analysis<'a> {
         connections: &'a [(u32, u32, f64)],
     },
     #[cfg(feature = "hydrology")]
+    Surface {
+        series: &'a [&'a [crate::Reach]],
+        connections: &'a [(u32, u32, f64)],
+        /// Maximum volumetric evaporation and Picard limit per reach per step.
+        evaporation: &'a [&'a [(f64, u32)]],
+    },
+    #[cfg(feature = "hydrology")]
     Drain(crate::DrainControls),
 }
 
@@ -163,7 +170,9 @@ impl Grid<'_> {
         match analysis {
             Analysis::Forward | Analysis::Calibration(_) => {}
             #[cfg(feature = "hydrology")]
-            Analysis::Routed(series) | Analysis::Network { series, .. } => {
+            Analysis::Routed(series)
+            | Analysis::Network { series, .. }
+            | Analysis::Surface { series, .. } => {
                 if self.mobility.is_none() || series.len() != periods.len() || series[0].is_empty()
                 {
                     return Err("expected mobility and one nonempty reach series per period".into());
@@ -254,11 +263,20 @@ impl Grid<'_> {
         }
         bytes.extend(u32::try_from(periods.len())?.to_le_bytes());
         #[cfg(feature = "hydrology")]
-        if let Analysis::Routed(series) | Analysis::Network { series, .. } = analysis {
+        if let Analysis::Routed(series)
+        | Analysis::Network { series, .. }
+        | Analysis::Surface { series, .. } = analysis
+        {
             bytes[7] = b'7';
             bytes.extend(u32::try_from(series[0].len())?.to_le_bytes());
-            if let Analysis::Network { connections, .. } = analysis {
-                bytes[7] = b'C';
+            if let Analysis::Network { connections, .. } | Analysis::Surface { connections, .. } =
+                analysis
+            {
+                bytes[7] = if matches!(analysis, Analysis::Surface { .. }) {
+                    b'D'
+                } else {
+                    b'C'
+                };
                 bytes.extend(u32::try_from(connections.len())?.to_le_bytes());
                 for &(from, to, fraction) in connections {
                     bytes.extend(from.to_le_bytes());
@@ -373,12 +391,25 @@ impl Grid<'_> {
             }
             plane(&mut bytes, p.prescribed, fixed)?;
             #[cfg(feature = "hydrology")]
-            if let Analysis::Routed(series) | Analysis::Network { series, .. } = analysis {
+            if let Analysis::Routed(series)
+            | Analysis::Network { series, .. }
+            | Analysis::Surface { series, .. } = analysis
+            {
                 if series[_step].len() != series[0].len() {
                     return Err("reach count changed".into());
                 }
                 for reach in series[_step] {
                     plane(&mut bytes, &reach.record(free)?, crate::streams::WIDTH)?;
+                }
+                if let Analysis::Surface { evaporation, .. } = analysis {
+                    if evaporation.len() != series.len()
+                        || evaporation[_step].len() != series[0].len()
+                    {
+                        return Err("expected evaporation for every reach and step".into());
+                    }
+                    for &(potential, limit) in evaporation[_step] {
+                        plane(&mut bytes, &[potential, limit as f64], 2)?;
+                    }
                 }
             }
         }

@@ -6,6 +6,7 @@
 //! DWVK0009 combines time contributions to one static log-K field.
 //! DWVK000A and DWVK000B add convertible geometry and specific yield to 8 and 9.
 //! DWVK000C adds fixed routing edges to DWVK0007 reach records.
+//! DWVK000D adds active-stage evaporation and per-reach Picard limits.
 //! Keep every step in DIS free-row order. The GPU performs the permutation
 //! when it installs a new period, without downloading the previous state.
 use crate::{model::Params, streams, Result};
@@ -26,6 +27,7 @@ pub struct Schedule {
     pub directed: bool,
     pub reaches: usize,
     pub network: i32,
+    pub surface: bool,
     pub exchanges: usize,
 }
 
@@ -208,7 +210,8 @@ impl Schedule {
     ) -> Result<Self> {
         let (p, indices) = grid;
         let directed = version == b'6';
-        let routed = matches!(version, b'7' | b'C');
+        let surface = version == b'D';
+        let routed = surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
         let n = principal.len();
@@ -217,13 +220,17 @@ impl Schedule {
         if routed && !(1..=i32::MAX as usize / 10).contains(&reaches) {
             return Err("invalid reach count".into());
         }
-        let network = if version == b'C' {
-            let links = count(file)?;
+        let links = if version == b'C' || surface {
+            count(file)?
+        } else {
+            0
+        };
+        let network = if links != 0 || version == b'C' {
             streams::network(file, links, reaches, indices)?
         } else {
             0
         };
-        let routing = streams::WIDTH * reaches;
+        let routing = (streams::WIDTH + if surface { 2 } else { 0 }) * reaches;
         let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
@@ -358,7 +365,21 @@ impl Schedule {
                 )?;
             }
             if routed {
-                streams::validate(&step[len..], n)?;
+                let split = len + streams::WIDTH * reaches;
+                streams::validate(&step[len..split], n)?;
+                if surface
+                    && step[split..]
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .any(|&[potential, limit]| {
+                            potential < 0.
+                                || !(1.0..=i32::MAX as f64).contains(&limit)
+                                || limit.fract() != 0.
+                        })
+                {
+                    return Err("invalid channel evaporation controls".into());
+                }
             }
             let extra = 4 * (exchange_capacity(entries, reserve) - entries);
             if extra != 0 {
@@ -451,6 +472,7 @@ impl Schedule {
             directed,
             reaches,
             network,
+            surface,
             exchanges,
         })
     }

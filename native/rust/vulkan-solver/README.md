@@ -176,6 +176,13 @@ the reach count. Mark the first reach of each independent component as
 root. The device walks that component in one invocation and owns all
 its discharge writes. The reverse sweep uses the transposed adjacency.
 Simple chains keep their DWVK0007 encoding and direct carry.
+For active-stage evaporation use Analysis::Surface or channel_evaporation.
+The DWVK000D frame has the same edge table (zero edges for a chain).
+After each period's reach block, append pairs of FP64 values in reach order
+giving maximum volumetric loss and the Picard iteration limit. Zero loss
+retains the ordinary depth solve. The worker couples the wetted width to
+Manning depth, caps evaporation at supply and rejects an unconverged root.
+Prescribed reaches retain the existing fixed loss in their reach record.
 Use the bed conductance and the full Manning discharge coefficient.
 Changing the number of reaches or moving a reach to a new row requires
 a new plan. The solver checks permanent restraint independently of
