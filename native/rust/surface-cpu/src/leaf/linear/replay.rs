@@ -259,6 +259,7 @@ impl Trajectory {
         command: &str,
         budget: usize,
         weights: &[f64],
+        mask: u8,
     ) -> Result<Vec<f64>> {
         let start = Instant::now();
         self.bind(e, command == "leaf-vjp")?;
@@ -266,9 +267,17 @@ impl Trajectory {
         let mut report = vec![0.; 3];
         if command == "leaf-vjp" {
             self.reverse(e, 0, self.clock.len(), 0, budget, weights)?;
-            report.reserve(l.count());
-            for j in 0..l.count() {
-                report.push(self.data[l.address(j)]);
+            // Keep validating the complete derivative below, even for an
+            // optimisation that only requests a single control plane.
+            let cells = (mask & 127).count_ones() as usize * l.n;
+            let exterior = if mask & 128 != 0 { l.m - l.interior } else { 0 };
+            report.reserve(cells + exterior);
+            for plane in 0..8 {
+                if mask & (1 << plane) != 0 {
+                    let begin = l.address(plane * l.n);
+                    let count = if plane == 7 { exterior } else { l.n };
+                    report.extend_from_slice(&self.data[begin..begin + count]);
+                }
             }
         } else {
             let tangent = command == "leaf-jvp";

@@ -506,6 +506,11 @@ def check_local_actions():
             np.testing.assert_array_equal(expected, samples)
             _, tangent = plan.fixed_action(direction=direction)
             stats, gradient = plan.fixed_action(seed=seed, checkpoints=2)
+            assert plan.settings["leaf_selected_gradients"]
+            _, selected = plan.fixed_action(seed=seed, checkpoints=2, gradients=["boundary", "hu", "rain"])
+            assert set(selected) == {"boundary", "hu", "rain"}
+            for key in selected:
+                np.testing.assert_array_equal(selected[key], gradient[key])
             lhs = tangent @ seed
             rhs = sum(gradient[key] @ value for key, value in direction.items())
             np.testing.assert_allclose(lhs, rhs, rtol=2.e-11, atol=1.e-12)

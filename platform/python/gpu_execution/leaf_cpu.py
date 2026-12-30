@@ -30,7 +30,8 @@ class LeafSurface(_Leaf):
         self._sparse_pressure = b"leaf_sparse_pressure" in flags
         self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
-        self.settings = dict(leaf_gauges=b"leaf_gauges" in flags,
+        self.settings = dict(leaf_selected_gradients=b"leaf_selected_gradients" in flags,
+                             leaf_gauges=b"leaf_gauges" in flags,
                              leaf_separate_fields=b"leaf_separate_fields" in flags,
                              leaf_actions=b"leaf_actions" in flags)
 
@@ -55,9 +56,9 @@ class LeafSurface(_Leaf):
             result.update(self._summary())
         return result
 
-    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0):
+    def fixed_action(self, *, controls=None, direction=None, seed=None, checkpoints=0, gradients=None):
         report, values = super().fixed_action(controls=controls, direction=direction, seed=seed,
-                                              checkpoints=checkpoints)
+                                              checkpoints=checkpoints, gradients=gradients)
         if self.pressure:
             report.update(self._summary())
         return report, values

@@ -282,3 +282,12 @@ The loop fell from 10.06 to 2.87 s, including 1.27 s for PCG. The
 separate eight-step pressure derivative case had identical samples
 and tangents, and gradients agreed within 1e-12 absolute and relative
 tolerance. The reverse dropped from 700 to 341 ms at four checkpoints.
+
+[Parallel pressure products](parallel-river.json) tested four threads on
+26,516 pressure rows on an EPYC 9V74. Parallel matrix products and Jacobi
+smoothing preserved all fields, volumes and iterations. For the 900 s
+baseflow, pressure time increased from 1.71 to 2.13 s and the loop from
+3.61 to 4.09 s. At the crest, V-cycle PCG took 1.02 versus 0.79 s and
+diagonal PCG 0.51 versus 0.33 s. Recession showed the same trend. We
+restored the serial matrix kernel for this mesh. The hydrodynamic passes
+still use the worker pool.

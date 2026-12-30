@@ -263,6 +263,17 @@ pub(super) fn request(
     if budget > 32 {
         return Err("too many local checkpoints".into());
     }
+    let mask = match words.next() {
+        None => u8::MAX,
+        Some(token) if command == "leaf-vjp" => match token.parse::<u8>() {
+            Ok(value) => value,
+            Err(_) => return Err("invalid gradient mask".into()),
+        },
+        Some(_) => return Err("gradient selection requires a reverse action".into()),
+    };
+    if mask == 0 || words.next().is_some() {
+        return Err("invalid gradient mask".into());
+    }
     t.trial.copy_from_slice(&t.controls);
     if command != "leaf-replay" {
         t.data.fill(0.);
@@ -274,7 +285,7 @@ pub(super) fn request(
     } else if command == "leaf-vjp" {
         weights = values(r, t.codes.len())?;
     }
-    let result = t.action(e, command, budget, &weights);
+    let result = t.action(e, command, budget, &weights, mask);
     e.trajectory = Some(t);
     match result {
         Ok(result) => Ok(encode(&result)),

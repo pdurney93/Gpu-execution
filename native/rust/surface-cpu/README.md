@@ -146,7 +146,9 @@ the whole request, including earlier successful windows.
 For fixed-clock single-rate explicit or pressure derivatives, call `record_observations`
 on an independent LeafSurface. The worker becomes dedicated to this
 trajectory. Use `fixed_action` with optional replacement control planes,
-a tangent direction or reverse weights. The method must remain fixed.
+a tangent direction or reverse weights. Pass `gradients=["manning"]` on a reverse
+request to read only the requested planes. All planes are still validated.
+The method must remain fixed.
 Local subcycling and automatic switching are unavailable in this mode. Gauge volumes accumulate from the start
 of recording. The supplied checkpoint count excludes the initial state.
 The replay rebuilds active cells and faces after every control change

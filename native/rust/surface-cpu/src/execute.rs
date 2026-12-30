@@ -304,17 +304,26 @@ impl Engine {
         let blocks = &mut self.blocks;
         let parallel = self.parallel;
         let phase = Instant::now();
-        pass(
-            &(grid, &self.state, trial),
-            &mut self.first,
-            blocks,
-            parallel,
-            if self.gravity.is_some() {
-                sources::<true>
-            } else {
-                sources::<false>
-            },
-        );
+        let stream = self.gravity.is_none()
+            && self.dense
+            && grid.ny >= 128
+            && grid.nx >= 128
+            && !self.shock.is_empty();
+        if stream {
+            sweep::screen((grid, &self.state, trial), &mut self.first, &mut self.shock, blocks);
+        } else {
+            pass(
+                &(grid, &self.state, trial),
+                &mut self.first,
+                blocks,
+                parallel,
+                if self.gravity.is_some() {
+                    sources::<true>
+                } else {
+                    sources::<false>
+                },
+            );
+        }
         self.metrics.phases[0] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
         let projection = match &mut self.gravity {
@@ -323,7 +332,7 @@ impl Engine {
         };
         // Three adjacent MC reconstructions share each two-cell
         // compression test. The irregular local substep uses direct tests.
-        if !self.shock.is_empty() {
+        if !stream && !self.shock.is_empty() {
             pass(
                 &(grid, self.first.as_slice()),
                 &mut self.shock,
