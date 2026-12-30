@@ -138,6 +138,34 @@ class ClientTest(unittest.TestCase):
                 self.assertAlmostEqual(plan.field()[0], -1.)
                 plan.restore(saved)
 
+    def test_thermal_limited_face_power(self):
+        from python.gpu_execution.transport import Heat
+
+        # A linear temperature ramp has face temperatures 1, 1, 2.5, 3.
+        # Conductive power is -1 on both interior faces.
+        left = [-1, 0, 1, 2] + [-1, 0, -1, 1, -1, 2]*2
+        right = [0, 1, 2, -1] + [0, -1, 1, -1, 2, -1]*2
+        faces = [[i, i+1, 4+i*2, 5+i*2, 10+i*2, 11+i*2] for i in range(3)]
+        for scheme in ("tvd", "mf6_tvd"):
+            with self.subTest(scheme=scheme), Heat(
+                active=[1]*3, solid=[.5]*3, dry=[1.]*3, slope=[0.]*3, widths=[1]*9,
+                volumes=[1]*3, porosity=[.5]*3, areas=[1]*16, cell_faces=faces,
+                neighbours=[[-1, 1]+[-1]*4, [0, 2]+[-1]*4, [1, -1]+[-1]*4],
+                left=left, right=right, axis=[0]*4+[1]*6+[2]*6, indptr=[0, 1, 3, 5, *range(6, 19)],
+                indices=[0, 0, 1, 1, 2, 2]+[0, 0, 1, 1, 2, 2]*2, restart=3, advection=scheme,
+            ) as plan:
+                plan.reset([0.]*3)
+                rates, _, _ = plan.trial(
+                    capacity=1., inverse_dt=1., water_atol=1.e-12, water_rtol=1.e-10,
+                    flow=[1.]*4+[0.]*12, incoming=[1.]*16, prescribed=[float("nan")]*16, flux=[0.]*16,
+                    start=[.5]*3, theta=[.5]*3, injection=[0.]*3, extraction=[0.]*3,
+                    injected_temperature=[0.]*3, power=[0., 3.5, 4.5], end=[.5]*3, maximum_iterations=15)
+                self.assertGreater(plan.nonlinear_iterations, 0)
+                self.assertAlmostEqual(rates[0], 6.)
+                plan.accept()
+                for i, temperature in enumerate(plan.field()):
+                    self.assertAlmostEqual(temperature, i+1.)
+
     def test_damped_single_row(self):
         import numpy as np
 

@@ -195,7 +195,10 @@ impl Engine {
                 && (reduction.is_empty() || reduction == mode)
                 && variant == 0
                 && width != 32;
-            if name.starts_with(prefix) || krylov {
+            let limited = prefix == "tvd_"
+                && (name.starts_with("ht_")
+                    || (name.starts_with("tvd_") && (reduction.is_empty() || reduction == mode)));
+            if (prefix != "tvd_" && name.starts_with(prefix)) || limited || krylov {
                 pipelines.insert(name, make_pipeline(&mut c, layout, blob, false, 256)?);
             }
         }
@@ -342,6 +345,7 @@ impl Engine {
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         for &(name, reduction, width, variant, blob) in SHADERS {
             if name.starts_with("ht_")
+                || name.starts_with("tvd_")
                 || name.starts_with("tr_")
                 || name.starts_with("sw_")
                 || name.starts_with("fv_")

@@ -91,11 +91,20 @@ double finalSum(int channel) {
     return tile(sum);
 }
 
+#if defined(TVD_DEFECT) || defined(TVD_RESIDUAL)
+#define FV_RESIDUAL
+#elif defined(TVD_ACTION) || defined(TVD_SWEEP)
+#define FV_ACTION
+#endif
 double element(int i) {
+#ifdef TVD_SWEEP
+    return v[p.x+i]/d[p.scale+i];
+#else
 #if defined(VERIFY) || defined(FV_RESIDUAL)
     return d[p.delta+i];
 #else
     return z[p.x+i];
+#endif
 #endif
 }
 double action(int t) {
@@ -138,6 +147,12 @@ void main() {
     double q=d[p.w+i]/(p.col==0?beta:norm);
     v[p.x+i]=q;
     if(p.col==0 && i==0) {g(0)=beta;stopped=0.0LF;columns=0.0LF;}
+    // Keep the last accepted Newton increment until a damped trial passes.
+    if(p.pass!=0 && p.col==0 && iterations==0.0LF) {
+        int mid=max(p.anchor,p.b)+p.n;
+        d[mid+p.n+i]=d[p.adj+mid+i];
+        d[p.delta+i]=0.0LF;
+    }
     double diag=d[p.scale+i];
     z[p.x+i]=abs(diag)>1.e-300LF ? q/diag : q;
 #elif defined(FV_ACTION) || defined(FV_RESIDUAL)
@@ -156,12 +171,31 @@ void main() {
                 double flux=donor<0 ? 0.0LF : q*element(donor);
                 for(int j=indices[p.colour+f];j<indices[p.colour+f+1];j++)
                     flux+=d[p.kids+p.red+j]*element(indices[p.colour+p.red+1+j]);
+#ifdef TVD_DEFECT
+                flux+=d[max(p.anchor,p.b)+3*p.n+f];
+#elif defined(TVD_ACTION) || defined(TVD_RESIDUAL)
+                int j=p.pass+3*f;
+                int upstream=int(d[j]);
+                if(upstream>=0) {
+                    int receiver=indices[p.head+3*f+(q>=0.0LF?1:0)];
+                    flux+=d[j+1]*(element(donor)-element(upstream))+d[j+2]*(element(receiver)-element(donor));
+                }
+#endif
                 div+=(side&1)==0 ? -flux:flux;
             }
             value=d[p.h0+i]*x+d[p.src]*div;
         }
+#ifdef TVD_SWEEP
+        z[p.x+i]=x+(v[p.x+i]-value)/d[p.scale+i];
+    }
+#else
 #ifdef FV_RESIDUAL
+#ifdef TVD_DEFECT
+        value=d[max(p.anchor,p.b)+p.n+i]-value;
+        d[p.rhs+i]=value;
+#else
         value=d[p.rhs+i]-value;
+#endif
         term=value*value;
 #else
         term=value*v[i];
@@ -169,15 +203,22 @@ void main() {
         d[p.w+i]=value;
     }
     partialSum(0,term);
+#endif
 #elif defined(FV_NORM)
     double r=sqrt(finalSum(0));
     if(lane==0) {
         if(p.option!=0) {
             s[0]=0.0LF;
             iterations=0.0LF;
-            s[18]=double(p.parent);
-            s[19]=p.option==2 ? double(control[0]) : 0.0LF;
+            // Replayed line searches inherit this step's Krylov budget.
+            if(p.option!=4) s[18]=double(p.parent);
+            s[19]=p.option>=2 ? double(control[0]) : 0.0LF;
             target=max(packDouble2x32(uvec2(p.ac,p.wc)),packDouble2x32(uvec2(p.xc,p.bc))*r);
+            if(p.option>=3) {
+                if(p.option==3) s[20]=r;
+                double goal=1.e-11LF*max(s[20],1.0LF);
+                target=max(0.25LF*goal, min(0.03LF,0.1LF*sqrt(r/max(s[20],tiny)))*r);
+            }
             estimate=target;
         } else if(stopped==1.0LF && r>target) estimate*=0.5LF;
         beta=r;
@@ -378,7 +419,13 @@ void main() {
         d[p.weight+5*p.n+i]=anchor;
 #endif
         flow=q-div;
-        double diag=d[p.scale+i];
+        // Keep the last accepted Newton increment until a damped trial passes.
+    if(p.pass!=0 && p.col==0 && iterations==0.0LF) {
+        int mid=max(p.anchor,p.b)+p.n;
+        d[mid+p.n+i]=d[p.adj+mid+i];
+        d[p.delta+i]=0.0LF;
+    }
+    double diag=d[p.scale+i];
         int dis=indices[p.colour+i];
         bool forced=q!=0.0LF;
         if (p.h0!=0) {

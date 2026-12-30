@@ -23,7 +23,7 @@ double conduction(int f,bool updated) {
     for(int j=indices[pointers+f];j<indices[pointers+f+1];j++) {
         int i=indices[pointers+faces+1+j];
         double t=d[accepted+i];
-        if(updated) t+=d[p.delta+i];
+        if(updated) t+=d[(p.pass==0?p.delta:p.adj+intermediate)+i];
         rate+=d[endOffset+faces+j]*t;
     }
     return rate;
@@ -78,6 +78,10 @@ void main() {
     d[p.rhs+i]=0.0LF;
     d[p.scale+i]=1.0LF;
     d[p.h0+i]=-1.0LF;
+    if(p.pass!=0) {
+        d[intermediate+i]=0.0LF;
+        d[p.adj+intermediate+i]=0.0LF;
+    }
     if(!activeRow(i)) return;
     double start=d[beginWater+i], end=d[endVolume+i];
     double supply=d[injected+i], sink=d[extracted+i];
@@ -109,10 +113,11 @@ void main() {
     d[p.h0+i]=base;
     d[p.scale+i]=diag;
     d[p.rhs+i]=b;
+    if(p.pass!=0) d[intermediate+i]=b;
 #elif defined(HT_BUDGET)
     double storage=0.0LF, income=0.0LF, expense=0.0LF, boundary=0.0LF, applied=0.0LF;
     if(i<p.n) {
-        double old=d[accepted+i], delta=d[p.delta+i], t=old+delta;
+        double old=d[accepted+i], delta=d[(p.pass==0?p.delta:p.adj+intermediate)+i], t=old+delta;
         d[candidate+i]=t;
         d[p.adj+candidate+i]=d[endVolume+i];
         if(activeRow(i)) {

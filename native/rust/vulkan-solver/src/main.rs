@@ -21,9 +21,14 @@ fn main() -> Result<()> {
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
     if matches!(
         args[1].as_str(),
-        "--transport" | "--transport-transient" | "--heat"
+        "--transport" | "--transport-transient" | "--heat" | "--heat-tvd" | "--heat-strongest"
     ) {
-        return session::transport(&pci, &args[1], if args.len() > 3 { restart } else { 0 });
+        return session::transport(
+            &pci,
+            &args[1],
+            if args.len() > 3 { restart } else { 0 },
+            repeats,
+        );
     }
     if args[1] == "--session" {
         if args.len() > 4 {

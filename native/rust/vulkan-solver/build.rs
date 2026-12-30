@@ -11,11 +11,11 @@ fn main() {
             "multigrid",
             "stage differentiate diagonal aggregate initialize relax restrict_grid prolong residual gather coarse factor_lines solve_lines solve_triplet short_triplets restrict_lines",
         ),
-        ("vector", "fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
+        ("vector", "tvd_sweep tvd_action tvd_residual tvd_defect fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
         ("stream", "route slope channel_bind channel_action"),
-        ("transport", "tr_assemble tr_flux tr_limit tr_update tr_report tr_sample ht_bulk ht_faces ht_assemble ht_budget ht_report"),
+        ("transport", "tr_assemble tr_flux tr_limit tr_update tr_report tr_sample tvd_trial tvd_limit ht_bulk ht_faces ht_assemble ht_budget ht_report"),
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
     ] {

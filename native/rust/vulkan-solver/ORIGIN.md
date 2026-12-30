@@ -13,3 +13,6 @@ and file decoder, structured results, explicit replay and endpoint access,
 and makes the additional saturation, routing and directed plane kernels
 optional. The source repository's Python scripts prepare and independently
 audit compatible files. They are neither linked nor needed for Rust use.
+
+The thermal reconstruction and linearization follow DarcyWarp dev
+[_heat_tvd.py at 286b8a4](https://github.com/pdurney93/DarcyWarp/blob/286b8a474571ae62b1e7600250b68f6da203c538/DARCY_WARP_PACKAGE/_heat_tvd.py).

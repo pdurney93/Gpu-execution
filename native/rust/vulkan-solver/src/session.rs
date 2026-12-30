@@ -217,9 +217,9 @@ fn read_values<T: Plain>(input: &mut impl io::Read, len: usize) -> Result<Vec<T>
     Ok(data)
 }
 
-pub fn transport(pci: &str, mode: &str, restart: usize) -> Result<()> {
+pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Result<()> {
     let transient = mode == "--transport-transient";
-    let heat = mode == "--heat";
+    let heat = mode.starts_with("--heat");
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let header = read_values::<i32>(&mut input, 3)?;
@@ -234,7 +234,14 @@ pub fn transport(pci: &str, mode: &str, restart: usize) -> Result<()> {
             &mut input,
             if heat { 9 * n + f } else { 10 * n + 3 * f + k },
         )?;
-        if heat {
+        if heat && mode != "--heat" {
+            let controls = gpu_execution_fvm::HeatLimiter {
+                restart,
+                updates,
+                strongest: mode == "--heat-strongest",
+            };
+            gpu_execution_fvm::Transport::prepare_tvd(n, f, k, &ids, &data, pci, controls)?
+        } else if heat {
             gpu_execution_fvm::Transport::prepare_heat(n, f, k, &ids, &data, pci, restart)?
         } else if transient {
             gpu_execution_fvm::Transport::prepare_transient(n, f, k, &ids, &data, pci, restart)?

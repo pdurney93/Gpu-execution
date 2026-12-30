@@ -21,7 +21,7 @@ mod transport;
 use engine::{Commands, Engine, Replay, REPORT};
 use model::{Model, Params};
 use std::{env, io::Write, time::Instant};
-pub use transport::Transport;
+pub use transport::{HeatLimiter, Transport};
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 unsafe fn relax(cmd: &mut Commands<'_>, mut p: Params, red: bool, start: bool) {
@@ -234,7 +234,12 @@ impl KrylovGraph {
                 }
                 Equation::Scalar(_) => {
                     cmd.launch("fv_precondition", p, p[0]);
-                    cmd.launch("fv_action", p, p[0]);
+                    if p[28] != 0 {
+                        cmd.launch("tvd_sweep", p, p[0]);
+                        cmd.launch("tvd_action", p, p[0]);
+                    } else {
+                        cmd.launch("fv_action", p, p[0]);
+                    }
                 }
             }
             if cmd.column() {
@@ -276,7 +281,15 @@ impl KrylovGraph {
                 cmd.launch("trial", f, 256);
             }
             Equation::Scalar(_) => {
-                cmd.launch("fv_residual", f, f[0]);
+                cmd.launch(
+                    if f[28] != 0 {
+                        "tvd_residual"
+                    } else {
+                        "fv_residual"
+                    },
+                    f,
+                    f[0],
+                );
                 cmd.launch("fv_norm", f, 256);
             }
         }

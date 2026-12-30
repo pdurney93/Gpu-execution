@@ -478,3 +478,23 @@ errors were 7.90e-11 steady and 4.89e-11 over two storage steps.
 Transpose defects were at most 1.06e-15. The largest steady tangent
 difference from native Warp CUDA was 9.47e-12. These small cases
 qualify numerical integration only. No compilation time is compared.
+
+### Implicit TVD heat
+
+The [GTX 1050 release results](tvd-heat.json) use the four-step upwind
+case above with --heat-advection tvd on both commands. Each solver made
+20 Newton updates and 71 Krylov iterations with no failed steps. Maximum
+temperature difference over all four fields was 3.55e-15 °C.
+
+| Warm profile | Prep ms | Setup ms | Advance ms | Outputs ms | Wall ms | Independent checks ms | Restore and replay ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct Vulkan | 0.56 | 112.3 | 86.3 | 8.0 | 207.0 | 0.87 | 107.3 |
+| Warp CUDA graphs | 0.59 | 16.7 | 101.8 | 0.55 | 119.1 | 0.23 | 91.0 |
+
+Wall starts after preparation and includes checkpointing. Cold walls
+were 209 and 346 ms. Advances include binding, input transfers and
+budget checks. Vulkan spent 82.3 ms inside the worker solve and sent
+1,024 forcing bytes. CUDA transfers within advance were not isolated.
+Of the Vulkan setup, 98.7 ms was worker preparation including 23.4 ms
+for pipelines. GPU peaks are device-wide 100 ms samples. Host peak
+covers Python only. Reuse the prepared plan for repeated evaluations.

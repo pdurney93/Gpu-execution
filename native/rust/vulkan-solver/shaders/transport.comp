@@ -82,7 +82,9 @@ void reduceAccount(int channel,double v0) {
     barrier();
 }
 #endif
-#if defined(HT_BULK) || defined(HT_FACES) || defined(HT_ASSEMBLE) || defined(HT_BUDGET)
+#if defined(TVD_LIMIT) || defined(TVD_TRIAL)
+#include "limiter.glsl"
+#elif defined(HT_BULK) || defined(HT_FACES) || defined(HT_ASSEMBLE) || defined(HT_BUDGET)
 #include "heat.glsl"
 #else
 void main() {

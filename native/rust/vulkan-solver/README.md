@@ -295,3 +295,17 @@ through vertical and confined faces and binds that lower bound per step.
 A changing layout or restraint invalidates recorded addresses and values.
 The application independently checks each actual wet component, fluxes
 and storage at its accepted heads.
+
+### Implicit thermal advection
+
+Transport::prepare_heat uses upwind advection. Transport::prepare_tvd
+takes HeatLimiter with a Krylov restart length, a positive Newton update
+budget and a strongest-inflow flag. The Python Heat binding takes
+advection="tvd" for directional reconstruction or "mf6_tvd" for strongest
+inflow. The worker retains the temperature increment separately from the
+old state. It evaluates one limited correction per face, applies its
+analytic Jacobian in the recorded FGMRES graph and preconditions with two
+upwind Jacobi sweeps. Backtracking halves the update at most eleven times.
+The nonlinear residual must reach 1e-11 times the larger of one watt and
+the initial norm. Read report[18] for accepted Newton updates. Check the
+energy budget before calling accept. A failed trial preserves both fields.

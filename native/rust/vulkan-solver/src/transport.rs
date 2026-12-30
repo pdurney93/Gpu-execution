@@ -3,14 +3,25 @@
 //! and accepted/trial buffers persist for the whole water interval.
 use crate::{Engine, Equation, KrylovGraph, Replay, Result, Stats, REPORT};
 
+/// Fully implicit heat reconstruction and its Newton and Krylov budgets.
+#[derive(Copy, Clone)]
+pub struct HeatLimiter {
+    pub restart: usize,
+    pub updates: usize,
+    pub strongest: bool,
+}
+
 enum Physics {
     Stationary,
     Transient(usize),
     Heat(usize),
+    Limited(HeatLimiter),
 }
 
 pub struct Transport {
     heat: bool,
+    limiter: Option<HeatLimiter>,
+    trials: [Vec<Replay>; 2],
     uniform: bool,
     engine: Engine,
     n: usize,
@@ -67,6 +78,21 @@ impl Transport {
         Self::build(n, faces, terms, ids, data, pci, Physics::Heat(restart))
     }
 
+    pub fn prepare_tvd(
+        n: usize,
+        faces: usize,
+        terms: usize,
+        ids: &[i32],
+        data: &[f64],
+        pci: &str,
+        controls: HeatLimiter,
+    ) -> Result<Self> {
+        if controls.updates == 0 {
+            return Err("positive Newton budget required".into());
+        }
+        Self::build(n, faces, terms, ids, data, pci, Physics::Limited(controls))
+    }
+
     fn build(
         n: usize,
         faces: usize,
@@ -76,10 +102,15 @@ impl Transport {
         pci: &str,
         settings: Physics,
     ) -> Result<Self> {
-        let heat = matches!(settings, Physics::Heat(_));
+        let limiter = match settings {
+            Physics::Limited(options) => Some(options),
+            _ => None,
+        };
+        let heat = limiter.is_some() || matches!(settings, Physics::Heat(_));
         let transient = !matches!(settings, Physics::Stationary);
         let restart = match settings {
             Physics::Stationary => 0,
+            Physics::Limited(options) => options.restart,
             Physics::Transient(r) | Physics::Heat(r) => r,
         };
         if !(1..=16_000_000).contains(&n)
@@ -169,7 +200,7 @@ impl Transport {
             None
         };
         let size = if restart > 0 {
-            size + 1 + 5 * n + 9 * n.div_ceil(256)
+            size + 1 + 5 * n + 9 * n.div_ceil(256) + if limiter.is_some() { 3 * faces } else { 0 }
         } else {
             size
         };
@@ -178,7 +209,13 @@ impl Transport {
         let engine = unsafe {
             let engine = Engine::explicit(
                 pci,
-                if heat { "ht_" } else { "tr_" },
+                if limiter.is_some() {
+                    "tvd_"
+                } else if heat {
+                    "ht_"
+                } else {
+                    "tr_"
+                },
                 size,
                 ids,
                 faces,
@@ -189,6 +226,8 @@ impl Transport {
         };
         let mut plan = Self {
             heat,
+            limiter,
+            trials: [Vec::new(), Vec::new()],
             uniform: false,
             engine,
             n,
@@ -410,6 +449,9 @@ impl Transport {
                 p[25] = p[24] + p[0];
             }
         }
+        if self.limiter.is_some() {
+            p[28] = p[25] + 9 * self.n.div_ceil(256) as i32;
+        }
         p[6] = (self.base + self.n * self.current) as i32;
         p[7] = (self.base + self.n * (1 - self.current)) as i32;
         p
@@ -481,6 +523,8 @@ impl Transport {
         p[31] = if self.heat { 2 } else { 1 };
         let mut stats = Stats::default();
         let start = std::time::Instant::now();
+        let mut updates = 0;
+        let mut iterations = 0.;
         // SAFETY: assembly and the matrix action use the same checked DIS
         // and CSR arrays. No trial writes an accepted inventory slot.
         unsafe {
@@ -495,15 +539,72 @@ impl Transport {
             } else {
                 cmd.launch("tr_assemble", p, p[0]);
             }
-            cmd.launch("fv_residual", p, p[0]);
+            if let Some(options) = self.limiter {
+                p[27] = i32::from(options.strongest);
+                p[31] = 3;
+                cmd.launch("tvd_limit", p, p[1]);
+                cmd.launch("tvd_defect", Self::trial_params(p), p[0]);
+            } else {
+                cmd.launch("fv_residual", p, p[0]);
+            }
             cmd.launch("fv_norm", p, 256);
             self.assembly = Some(cmd.finish(true)?);
             stats.run(&self.engine, self.assembly.as_ref().unwrap())?;
             if self.heat && stats.report[19] != 0. {
                 return Ok(stats.report);
             }
-            if stats.report[1] > stats.report[2] {
+            if let Some(options) = self.limiter {
+                let goal = 1.0e-11_f64 * stats.report[1].max(1.);
+                while stats.report[1] > goal {
+                    let norm = stats.report[1];
+                    if updates >= options.updates {
+                        return Err(format!(
+                            "TVD heat solve failed after {updates} updates, residual {norm} W"
+                        )
+                        .into());
+                    }
+                    stats.solve_recorded(&self.engine, linear, None, budget)?;
+                    iterations += stats.report[7];
+                    if stats.report[1] > stats.report[2] {
+                        return Err(format!(
+                            "TVD heat linear solve failed, residual {} W",
+                            stats.report[1]
+                        )
+                        .into());
+                    }
+                    let mut factor = 1.0_f64;
+                    let trials = &mut self.trials[self.current];
+                    for backtrack in 0..12 {
+                        if trials.len() == backtrack {
+                            let mut trial = self.engine.record()?;
+                            p[4] = factor.to_bits() as i32;
+                            p[5] = (factor.to_bits() >> 32) as i32;
+                            p[31] = 4;
+                            trial.launch("tvd_trial", p, p[0]);
+                            trial.launch("tvd_limit", p, p[1]);
+                            trial.launch("tvd_defect", Self::trial_params(p), p[0]);
+                            trial.launch("fv_norm", p, 256);
+                            trials.push(trial.finish(true)?);
+                        }
+                        stats.run(&self.engine, &trials[backtrack])?;
+                        if stats.report[1] <= goal
+                            || stats.report[1] < norm * (1. - 1.0e-4_f64 * factor)
+                        {
+                            break;
+                        }
+                        if backtrack == 11 {
+                            return Err(
+                                format!("TVD heat line search failed, residual {norm} W").into()
+                            );
+                        }
+                        factor *= 0.5;
+                    }
+                    updates += 1;
+                }
+                stats.report[2] = goal;
+            } else if stats.report[1] > stats.report[2] {
                 stats.solve_recorded(&self.engine, linear, None, budget)?;
+                iterations = stats.report[7];
             }
         }
         let mut report = self.evaluate(dt, false, true)?;
@@ -515,11 +616,19 @@ impl Transport {
         }
         report[11] = start.elapsed().as_secs_f64();
         report[12] += stats.gpu_ns * 1e-9;
-        report[15] = stats.report[7];
+        report[15] = iterations;
+        report[18] = updates as f64;
         report[16] = stats.report[1];
         report[17] = stats.report[2];
         self.pending &= report[16] <= report[17];
         Ok(report)
+    }
+
+    // The trial increment lives in the third inventory slot. The Newton
+    // direction is preserved across all backtracking evaluations.
+    fn trial_params(mut p: crate::model::Params) -> crate::model::Params {
+        p[23] = p[2] + p[6].max(p[7]) + p[0];
+        p
     }
 
     fn evaluate(&mut self, dt: f64, muscl: bool, implicit: bool) -> Result<[f64; REPORT]> {

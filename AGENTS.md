@@ -47,3 +47,7 @@ operator. Use heat.glsl for signed heat increments and tr_assemble for
 solute inventory. Avoid sending dense arrays for uniform thermal steps.
 Keep the energy and mass gates distinct. Qualify changes with native
 DarcyWarp device="vulkan:0" tests and the matching Warp CUDA case.
+
+For implicit heat advection use limiter.glsl for the directional or
+strongest-inflow correction. Retain separate increments in face jumps.
+Check a reversing history, a nonuniform mask and failed Newton recovery.

@@ -22,7 +22,7 @@ class _InventoryCheckpoint:
 
 class _ScalarPlan(_Worker):
     def _prepare(self, mode, restart, n, f, k, cell_faces, neighbours, left, right, axis,
-                 indptr, indices, fields):
+                 indptr, indices, fields, updates=None):
         self.n, self.faces, self.terms = n, f, k
         binary = executable()
         if binary is None:
@@ -33,6 +33,8 @@ class _ScalarPlan(_Worker):
         command = [binary, mode, "-"]
         if restart:
             command.append(str(int(restart)))
+        if updates is not None:
+            command.append(str(int(updates)))
         self._open(command)
         try:
             for group, dtype in ((topology, "<i4"), (fields, "<f8")):
@@ -164,14 +166,22 @@ class Heat(_ScalarPlan):
     """Signed temperature increments on a fixed orthogonal face stencil."""
 
     def __init__(self, *, active, solid, dry, slope, widths, volumes, porosity, areas,
-                 cell_faces, neighbours, left, right, axis, indptr, indices, restart):
+                 cell_faces, neighbours, left, right, axis, indptr, indices, restart,
+                 advection="upwind", maximum_nonlinear_iterations=30):
         if not 1 <= restart <= 64:
             raise ValueError("Heat needs restart in [1, 64]")
         n, f = np.size(active), np.size(areas)
         fields = ((active, n), (solid, n), (dry, n), (slope, n), (widths, 3*n),
                   (volumes, n), (porosity, n), (areas, f))
-        self._prepare("--heat", restart, n, f, np.size(indices), cell_faces, neighbours, left,
-                      right, axis, indptr, indices, fields)
+        modes = {"upwind": "--heat", "tvd": "--heat-tvd", "mf6_tvd": "--heat-strongest"}
+        if advection not in modes:
+            raise ValueError("Unknown heat advection scheme")
+        updates = None if advection == "upwind" else int(maximum_nonlinear_iterations)
+        if updates is not None and updates < 1:
+            raise ValueError("maximum_nonlinear_iterations must be positive")
+        self.advection = advection
+        self._prepare(modes[advection], restart, n, f, np.size(indices), cell_faces, neighbours, left,
+                      right, axis, indptr, indices, fields, updates)
 
     def reset(self, temperature):
         self._send_fields(b"reset\n", ((temperature, self.n),))
@@ -206,4 +216,5 @@ class Heat(_ScalarPlan):
             raise RuntimeError(f"Heat solve failed at {int(report[15])} iterations, residual {report[16]} W")
         self.seconds = float(report[11])
         self.gpu_seconds = float(report[12])
+        self.nonlinear_iterations = int(report[18])
         return report[1:7].copy(), int(report[15]), float(report[16])
