@@ -137,6 +137,7 @@ impl Surface {
         forcing.validate(n)?;
         let mut data = vec![0.; 16 + 12 * n + 3 * f];
         data[..7].copy_from_slice(&values[..7]);
+        data[13] = widespread_rain(&values[7 + 2 * n..7 + 3 * n]);
         data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
         data[16 + 12 * n..16 + 12 * n + f].copy_from_slice(&values[7 + 7 * n..count]);
         let mut depth = 0.;
@@ -212,6 +213,19 @@ impl Surface {
             p[6 + i] = count as i32;
         }
         p[9] = i32::from(forcing.exponential);
+        // Stage faces can inundate an otherwise empty row. A Y face
+        // touches the rows on both sides, including at a mask edge.
+        let fx = (nx + 1) * ny;
+        p[10] = ny as i32;
+        for (i, &kind) in ids[n..].iter().enumerate() {
+            if kind != 3 {
+                continue;
+            }
+            let row = if i < fx { i / (nx + 1) } else { (i - fx) / nx };
+            let first = row.saturating_sub(usize::from(i >= fx));
+            p[10] = p[10].min(first as i32);
+            p[11] = p[11].max((row + 1).min(ny) as i32);
+        }
         unsafe {
             let engine = Engine::explicit(pci, "sw_", fields + forcing.data.len(), ids, f, None)?;
             if !forcing.data.is_empty() {
@@ -265,7 +279,7 @@ impl Surface {
     }
 
     fn regions(&self) -> [(usize, usize); 2] {
-        [(9, 4), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
+        [(9, 5), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
     }
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;
@@ -306,7 +320,16 @@ impl Surface {
         {
             return Err("invalid surface forcing".into());
         }
-        unsafe { self.engine.write_fields(16 + offset * self.n, values) }
+        self.valid = false;
+        unsafe {
+            if !stages {
+                self.engine
+                    .write_fields(13, &[widespread_rain(&values[..self.n])])?;
+            }
+            self.engine.write_fields(16 + offset * self.n, values)?;
+        }
+        self.valid = true;
+        Ok(())
     }
 
     /// Download just the scalar progress record between trial batches.
@@ -372,6 +395,19 @@ impl Surface {
     }
 }
 
+// If steady rain already spans the outer eighths of the lattice, the
+// bounds scan saves little work. Recompute only on a host forcing update.
+fn widespread_rain(rain: &[f64]) -> f64 {
+    let count = rain.len().div_ceil(8);
+    if rain[..count].iter().any(positive) && rain[rain.len() - count..].iter().any(positive) {
+        1.
+    } else {
+        0.
+    }
+}
+fn positive(v: &f64) -> bool {
+    *v > 0.
+}
 fn nonfinite(v: &f64) -> bool {
     !v.is_finite()
 }

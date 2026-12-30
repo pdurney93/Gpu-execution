@@ -368,11 +368,16 @@ void postFace(int f,double value,double width) {
     d[DISCHARGE+f]=value;
     if(value!=0.0LF) d[VOLUME+f]+=DT*width*value;
 }
+// A wet cell can only send water to its immediate neighbours in one
+// explicit trial. Plus one extra row supplies both faces of the halo.
+bool outsideBand(int row,int halo) {
+    return row+halo<int(control[1]) || row>=int(control[2])+halo;
+}
 void advanceCell(int k) {
     int w=k+k/NX,b=FX+k;
-    if(d[FIRST+k]==0.0LF && d[WATER+k]==0.0LF && rainAt(k,s[12])==0.0LF &&
+    if(outsideBand(k/NX,1) || (d[FIRST+k]==0.0LF && d[WATER+k]==0.0LF && rainAt(k,s[12])==0.0LF &&
        d[TAKEN+k]==0.0LF && d[FACES+w]==0.0LF && d[FACES+w+1]==0.0LF &&
-       d[FACES+b]==0.0LF && d[FACES+b+NX]==0.0LF) {
+       d[FACES+b]==0.0LF && d[FACES+b+NX]==0.0LF)) {
         d[DISCHARGE+w]=0.0LF;d[DISCHARGE+b]=0.0LF;
         if(neighbor(k,0,1)<0) d[DISCHARGE+w+1]=0.0LF;
         if(neighbor(k,1,1)<0) d[DISCHARGE+b+NX]=0.0LF;
@@ -410,6 +415,9 @@ void advanceCell(int k) {
     }
 }
 
+#ifdef SW_SOURCE
+shared uint occupied;
+#endif
 #ifdef SW_REPORT
 shared dvec4 totals[256];
 shared double losses[256];
@@ -435,11 +443,33 @@ void main() {
             s[12]=interpolate(rain,p.anchor,0.75LF);
             s[13]=interpolate(x,p.b,0.5LF);
             s[14]=interpolate(row,p.x,0.5LF);
+            bool raining=d[13]!=0.0LF || s[11]!=0.0LF || s[12]!=0.0LF;
+            s[18]=raining?1.0LF:0.0LF;
+            control[1]=raining?0u:uint(p.kids);
+            control[2]=raining?uint(NY):uint(p.nc);
         }
         s[10]=0.0LF;
     }
 #elif SW_SOURCE
-    if(s[9]==0.0LF || id>=p.n || !liveCell(id)) return;
+    if(s[9]==0.0LF) return;
+    bool live=id<p.n && liveCell(id);
+    if(s[18]==0.0LF) {
+        if(lane==0) occupied=0u;
+        barrier();
+        if(live && (d[WATER+id]>0.0LF || d[RAIN+id]>0.0LF)) atomicOr(occupied,1u);
+        barrier();
+        if(occupied==0u) {
+            if(live) {
+                putState(FIRST,id,dvec3(0.0LF));d[TAKEN+id]=0.0LF;d[MID+id]=0.0LF;
+            }
+            return;
+        }
+        if(lane==0) {
+            atomicMin(control[1],uint(id/NX));
+            atomicMax(control[2],uint((min(id+256,p.n)-1)/NX+1));
+        }
+    }
+    if(!live) return;
     double taken;
     dvec3 q=source(stateAt(WATER,id),id,false,taken);
     d[RECIP+id]=q.x>DRY?1.0LF/q.x:0.0LF;
@@ -448,11 +478,24 @@ void main() {
     if(s[9]==0.0LF) return;
     double rate=0.0LF;
 #ifdef SW_PREDICT
-    if(id<p.n && liveCell(id)) rate=predict(id);
     int offset=SIGNAL;
+    int first=group*256,last=min(first+255,p.n-1);
+    bool skip=last/NX<int(control[1]) || first/NX>=int(control[2]);
+#else
+    int offset=SIGNAL+blocks;
+    int first=group*256,last=min(first+255,NF-1);
+    bool skip=false;
+    if(last<FX) skip=last/(NX+1)+1<int(control[1]) || first/(NX+1)>=int(control[2])+1;
+    if(first>=FX) skip=(last-FX)/NX+1<int(control[1]) || (first-FX)/NX>=int(control[2])+2;
+#endif
+    if(skip) {
+        if(lane==0) d[offset+group]=0.0LF;
+        return;
+    }
+#ifdef SW_PREDICT
+    if(id<p.n && liveCell(id)) rate=predict(id);
 #else
     if(id<NF) rate=face(id);
-    int offset=SIGNAL+blocks;
 #endif
     double high=maximumSignal(rate);
     if(lane==0) d[offset+group]=high;
@@ -477,7 +520,7 @@ void main() {
         }
     }
 #elif defined(SW_DONOR)
-    if(s[10]!=0.0LF && id<p.n && liveCell(id)) budget(id);
+    if(s[10]!=0.0LF && id<p.n && !outsideBand(id/NX,2) && liveCell(id)) budget(id);
 #elif defined(SW_COMMIT)
     if(s[10]!=0.0LF && id<p.n && liveCell(id)) advanceCell(id);
 #elif defined(SW_STATUS)

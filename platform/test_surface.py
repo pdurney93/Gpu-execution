@@ -25,6 +25,56 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_allclose(q[..., 1:], 0, atol=1e-12)
             self.assertAlmostEqual(status["water_m3"], h.sum() * 1.3 * 0.8)
 
+    def test_sparse_rows_follow_sources_and_masked_stages(self):
+        # An unused positive rain curve asks the worker to visit all rows.
+        # The zero multiplier keeps the two physical models identical.
+        shape = (81, 117)
+        bed = np.zeros(shape)
+        active = np.ones(shape, dtype=bool)
+        active[39, 18:46] = False
+        by = np.zeros((82, 117), dtype=int)
+        by[40, 30] = 3
+        bx = np.zeros((81, 118), dtype=int)
+        bx[42, 0] = 3
+        fields = dict(
+            bed_elevation=bed,
+            active_mask=active,
+            dx=1.0,
+            dy=1.0,
+            boundary_y=by,
+            stage_y=0.4,
+            boundary_x=bx,
+            stage_x=0.2,
+        )
+        for dense in (True, False):
+            options = {}
+            if dense:
+                options.update(rainfall=([0.0, 10.0], [1.0, 1.0]), rainfall_multiplier=0.0)
+            results = []
+            with Surface(**fields, **options) as plan:
+                for row in (None, 4, 75, None):
+                    rain = np.zeros(shape)
+                    if row is not None:
+                        rain[row, 50] = 0.01
+                    plan.set_source_rates(rain=rain, infiltration=0.002)
+                    report = plan.run(0.45)
+                    results.extend(
+                        (
+                            plan.get_conservative_state(),
+                            plan.get_max_water_depth(),
+                            plan.get_cumulative_depths(),
+                            plan.get_boundary_volumes(),
+                            *plan.get_face_discharge().values(),
+                            *plan.get_cumulative_face_volumes().values(),
+                            [report["steps"], report["rejected_cfl_trials"]],
+                        )
+                    )
+            if dense:
+                reference = results
+            else:
+                for actual, expected in zip(results, reference, strict=True):
+                    np.testing.assert_allclose(actual, expected, atol=1.0e-12, rtol=1.0e-12)
+
     def test_failed_interval_and_device_restore(self):
         z = np.zeros((6, 25))
         h = np.zeros_like(z)

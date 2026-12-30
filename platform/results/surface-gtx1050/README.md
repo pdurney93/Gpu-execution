@@ -170,3 +170,30 @@ on-device restoration, invalid clocks, understated peaks and incorrect
 initial volume. This is a restart check. There is no speed claim for
 this small case. Only accepted physical histories transfer. Internal
 CUDA graph and diagnostic histogram state stay with FloodWarp.
+
+## Dry rows between storms
+
+The shared solver bounds the rows with stored water or rain for each
+trial. Include prescribed stage faces even if the domain is dry. Visit
+one additional row for incoming water and both faces of that row. Donor
+values also cover the adjacent row. Reset the CFL contribution for any
+skipped group. Time-dependent rainfall triggers full coverage. Steady
+rain in both outer eighths bypasses row detection as well. Source changes
+and device restores carry that decision with the rates.
+
+On the same GTX 1050, the channel with face ledgers took 0.3158 s
+numerically, 0.0015 s for the gate and 0.0087 s for seven outputs.
+Warm wall was 0.3269 s versus 0.3087 s for the fastest CUDA hybrid
+control. The independent comparison took 0.1721 s. Same 662 steps,
+one rejection and maximum h error of 4.61e-9 m. A wider reduction tree
+with an early exit in the source kernel took 0.3402 s and was discarded.
+
+The extra scan first raised the masked dam-break solve to 0.2232 s.
+Bypassing it for widespread steady rain reduced that to 0.2071 s,
+versus 0.1935 s before the change and 0.2371 s for dense CUDA. Restore
+took 0.0011 s, the balance gate 0.0005 s and state retrieval 0.0097 s.
+Warm wall was 0.2174 s. The extra ledger read and independent comparison
+outside the warm timer took 0.0108 and 0.1982 s. Same 42 steps and one
+rejection. Maximum integrated face volume difference stayed at 1.60e-7 m³.
+The channel result preceded the static rain bypass, which that case never
+activates. No memory or kernel compilation costs were remeasured.
