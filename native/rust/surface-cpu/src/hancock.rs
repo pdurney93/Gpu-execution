@@ -531,7 +531,7 @@ impl Grid {
 }
 
 #[inline(always)]
-fn difference(f: &[First], g: &[Geometry], a: usize, b: usize) -> Slope {
+pub(crate) fn difference(f: &[First], g: &[Geometry], a: usize, b: usize) -> Slope {
     let (l, r) = (f[a], f[b]);
     let dz = g[b].bed - g[a].bed;
     [

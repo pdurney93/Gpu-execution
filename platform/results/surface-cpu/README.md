@@ -167,3 +167,42 @@ after all cell budgets have been evaluated. This saves 40 bytes per face
 and a pass whenever all factors equal one. The paired series took 12.39 s
 automatic, 18.49 s subcycled and 37.61 s explicit, down from 12.88, 19.74
 and 40.14 s. Both comparisons reproduced the previous outputs exactly.
+
+[Face fluxes](contact.json) covers the runtime AVX2 interior contact
+solver. The Xeon 6975P-C spent 4.01 s in that pass, down from 7.16 s.
+End-to-end loop time fell from 27.69 to 24.41 s at 180 simulated seconds.
+[Four-cell prediction](prediction.json) compares the next change on an
+EPYC 7763. Evaluating all four spatial slopes and the midpoint together
+cut prediction from 9.70 to 6.67 s and the loop from 33.05 to 29.96 s.
+Both trials preserved the full compared outputs. The [matched CPU scaling
+run](https://github.com/Lincoln-Environmental/FloodWarp/blob/dev/examples/orton_bradley/rust_simd.json)
+on EPYC 9V45 took 55.74, 28.98 and 21.42 s on one, two and four threads.
+The best previously screened Warp CPU mode took 137.85 s on the same
+host. All runs used 745 accepted steps and one rejection. Performance
+varies widely across CPUs with the same number of hardware threads.
+
+[Warm starts and source derivatives](inner.json) compares pressure
+initialisation and reverse contraction at the second source. The
+refined crest and recession took 9.53 s cold versus 9.17 s warm with
+the multigrid preconditioner, and 8.04 versus 8.23 s with diagonal
+preconditioning. The 24-step Orton reverse at eight checkpoints fell
+from 20.79 to 15.55 s on this Xeon 6973P-C. The largest relative
+difference across five parameter and initial-state gradients was
+6.01e-16.
+
+[Compact baseflow](channel.json) uses the six-week river mesh and the
+first 900 s of forcing. Dividing the sorted active cell and face updates
+between workers cut the 1,437-step loop from 2.884 s to 2.500 s.
+Forty-five outputs at 20 s impose a different 1,442-step clock.
+With separate output arrays and direct encoding, full-window wall time
+fell from 4.742 to 3.727 s. Sampling depth and momentum at 64 gauges
+took 2.768 s with one final readback. The tests compared every cell,
+ledger entry, signed interval volume and gauge across releases within
+each schedule. The largest absolute residual was 1.23e-9 m³.
+
+[Interior correction experiment](corrector.json) measured an AVX2
+four-cell gather for water, momentum, hydrostatic terms and the
+positivity screen. The 180 s loop took 20.736 s before and 20.696 s
+after on EPYC 9V45. The correction itself rose from 7.75 to 7.84 s.
+The eight output fields agreed exactly. The worker retained the
+simpler scalar correction.

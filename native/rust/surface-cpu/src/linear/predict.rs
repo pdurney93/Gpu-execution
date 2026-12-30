@@ -2,6 +2,8 @@
 //! Differentiate the selected reconstruction stencil, including the
 //! ratio coupling the bed and surface increments at the bed-slope cap.
 use super::*;
+mod transpose;
+pub(crate) use transpose::pull;
 
 type Four<const N: usize> = [Jet<N>; 4];
 

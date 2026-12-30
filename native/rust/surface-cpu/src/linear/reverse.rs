@@ -80,7 +80,7 @@ pub fn interface(s: &Step, v: &mut [f64], k: usize, axis: usize) {
 
 pub fn trace(s: &Step, v: &mut [f64], _: usize, k: usize) {
     if !empty::<11>(v, s.layout.work(k) + MID) {
-        predict::evaluate::<20>(s, v, k);
+        predict::pull(s, Local::new(v), k);
     }
 }
 
@@ -148,7 +148,7 @@ fn strip(((index, changes), job): ((usize, &mut Changes), &Job)) {
                         }
                     }
                     Pass::Trace if !empty::<11>(v, l.work(k) + MID) => {
-                        predict::evaluate_local(s, Local::<20>::ordered(v, changes), k);
+                        predict::pull(s, Local::ordered(v, changes), k);
                     }
                     Pass::Start if !empty::<4>(v, l.work(k)) => {
                         source::start_local(s, Local::<13>::ordered(v, changes), pos, k);

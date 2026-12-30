@@ -145,3 +145,13 @@ gauges and transactional updates to the twelve continuous opening fields.
 Only the binding head or prefix limit is differentiated at each endpoint.
 The absolute geometry is shared by reference between unchanged checkpoints.
 Models with pumps support forward execution only.
+
+The signed-grid API accepts `separate_fields()` when the worker advertises
+`leaf_separate_fields`. Both advance and gauge calls then return contiguous
+(n, 3) hydraulic and (n, 4) accounting arrays backed by the same reply.
+Interleaved output remains the default for direct LeafSurface users.
+FloodWarp uses separate fields with a compatible worker. The worker also
+accepts changed rainfall, infiltration and boundary planes independently.
+A new output interval always reconsiders the entire graph for changed
+forcing. Within that interval a wet receiving fringe causes an immediate
+rebuild from the previous active set.

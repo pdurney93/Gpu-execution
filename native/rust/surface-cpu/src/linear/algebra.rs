@@ -202,6 +202,23 @@ impl<'a, const N: usize> Local<'a, N> {
         ]
     }
 
+    pub fn consume<const M:usize>(&mut self,first:usize)->[f64;M] {
+        let mut result=[0.;M];
+        match &mut self.store {
+            Storage::Direct(v) => {
+                result.copy_from_slice(&v[first..first+M]);
+                v[first..first+M].fill(0.);
+            }
+            Storage::Ordered(v,changes) => {
+                result.copy_from_slice(&v[first..first+M]);
+                for (i,&value) in result.iter().enumerate() {
+                    if value!=0. { changes.clear.push(first+i); }
+                }
+            }
+        }
+        result
+    }
+
     pub fn accumulate(&mut self, index: usize, x: f64) {
         if x != 0. {
             match &mut self.store {
