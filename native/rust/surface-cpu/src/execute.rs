@@ -664,6 +664,9 @@ fn predict_block<L: Limiter>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+mod contact;
+
 fn flux(
     &(g, s, mid, t): &(&Grid, &State, &[Trace], Trial),
     start: usize,
@@ -672,6 +675,13 @@ fn flux(
 ) {
     if b.interior {
         b.faces += 2 * out.len();
+        #[cfg(target_arch = "x86_64")]
+        if !g.graded && !g.low_froude && out.len() >= 4 && std::is_x86_feature_detected!("avx2") {
+            // SAFETY: AVX2 and OS YMM support checked. Each helper
+            // operates on four-element arrays in this interior strip.
+            unsafe { contact::block(g,mid,start,out,&mut b.speed) }
+            return;
+        }
         for (j, v) in out.iter_mut().enumerate() {
             let k = start + j;
             v[0] = g.riemann::<true>(mid, k, 0, 0., &mut b.speed[0]);
