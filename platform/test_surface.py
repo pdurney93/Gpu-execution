@@ -55,6 +55,37 @@ class SurfaceTest(unittest.TestCase):
             plan.replay_steps(clock, tangent=True)
             np.testing.assert_array_equal(plan.gauges(gauges, tangent=True), 0.)
 
+    def test_accepted_tape_only_matches_its_control_checkpoint(self):
+        shape = (5, 9)
+        with Surface(dx=1., dy=1., bed_elevation=np.zeros(shape), depth=.5, hu=.07,
+                     maximum_dt=.02, manning_n=.024, fp32_power=False, linearize=True) as plan:
+            initial = plan.checkpoint()
+            clock = plan.run(.08, record_clock=True)["schedule"]
+            seed = [("hu", [5, 20], [1., -.2])]
+
+            def gradient(saved, times):
+                plan.begin_reverse()
+                plan.seed_reverse(seed)
+                stats = plan.reverse_steps(saved, times)
+                return stats["replayed"], plan.gradient("manning")
+
+            count, first = gradient(initial, clock)
+            self.assertEqual(count, 0)
+            plan.set_manning(manning_n=.031)
+            changed = plan.checkpoint()
+            fixed = plan.run(.08, record_clock=True)["schedule"]
+            np.testing.assert_array_equal(clock, fixed)
+            count, other = gradient(changed, fixed)
+            self.assertEqual(count, 0)
+            self.assertGreater(abs(first-other).max(), 1.e-5)
+            count, restored = gradient(initial, clock)
+            self.assertEqual(count, len(clock))
+            np.testing.assert_allclose(first, restored, rtol=1.e-11, atol=1.e-13)
+            plan.restore(initial)
+            plan.run(.08, record_clock=True)
+            count, _ = gradient(initial, clock[:-1])
+            self.assertEqual(count, len(clock)-1)
+
     def test_initial_state_trials_rebase_storage_and_peak(self):
         dx, dy = np.linspace(.5, 2., 12), np.linspace(.8, 1.5, 5)
         mask = np.ones((5, 12), dtype=int)

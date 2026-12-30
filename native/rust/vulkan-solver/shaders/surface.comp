@@ -870,15 +870,12 @@ void main() {
         for(int i=begin+id;i<end;i+=256)
             d[AQ+int(d[pairs+2*i])]+=d[pairs+2*i+1];
     } else if(id<p.offset) d[AQ+int(d[STORE+2*id])]+=d[STORE+2*id+1];
-#elif defined(SW_AD_SNAPSHOT)
-    if(p.pass<int(d[8]) && liveCell(id)) {
-        putState(SNAPSHOT,id,stateAt(WATER,id));
-        d[SNAPSHOT+3*p.n+id]=d[SOIL+id];
-    }
 #elif defined(SW_AD_REWIND)
     if(p.pass<int(d[8]) && liveCell(id)) {
-        putState(WATER,id,stateAt(SNAPSHOT,id));
-        d[SOIL+id]=d[SNAPSHOT+3*p.n+id];
+        int slot=(p.pass+int(d[14]))%p.w;
+        int base=TAPE+4*slot*p.n;
+        putState(WATER,id,stateAt(base,id));
+        d[SOIL+id]=d[base+3*p.n+id];
     }
 #elif defined(SW_AD_LO_REWIND) || defined(SW_AD_LO_MID) || defined(SW_AD_LO_FLUX) || defined(SW_AD_LO_UPDATE) || defined(SW_AD_LO_AVERAGE) || defined(SW_AD_LO_CONTACT) || defined(SW_AD_LO_PREDICT) || defined(SW_AD_LO_SLOPE) || defined(SW_AD_LO_GATHER)
     if(s[10]==0.0LF || id>=BAND_SIZE) return;
@@ -954,7 +951,17 @@ void main() {
     int tile=TILED?int(d[QUEUE+group]):0;
     if(TILED && lane==0) d[PREVIOUS+tile]=d[CURRENT+tile];
     int k=TILED?tileCell(tile):id;
-    if(liveCell(k)) advanceCell(k);
+    if(liveCell(k)) {
+        // Only accepted commits advance the circular tape. Store the
+        // unmodified input even for dry cells with a soil history.
+        if(LINEARIZED && (p.rhs==2 || (s[19]>0.0LF && d[14]>=0.0LF))) {
+            int slot=(int(s[3])-1+int(d[14]))%p.w;
+            int base=TAPE+4*slot*p.n;
+            putState(base,k,stateAt(WATER,k));
+            d[base+3*p.n+k]=d[SOIL+k];
+        }
+        advanceCell(k);
+    }
 #elif defined(SW_STATUS)
     if(id==0 && control[0]!=0u) s[0]=1.0LF;
 #elif defined(SW_REPORT)

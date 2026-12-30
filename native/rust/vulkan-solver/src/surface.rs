@@ -98,7 +98,20 @@ fn validate_soil(soil: &[f64], n: usize) -> Result<()> {
 const CLOCK_STEPS: usize = 4096;
 const TRIALS: usize = 16;
 
+#[path = "../../surface-cpu/src/linear/binomial.rs"]
+mod binomial;
+
+// The most recent contiguous recorded clock from one live checkpoint.
+// The device stores only its final tape_steps() input states.
+struct AcceptedTape {
+    root: usize,
+    clock: Vec<f64>,
+    at_end: bool,
+}
+
 pub struct Surface {
+    origin: Option<usize>,
+    retained: Option<AcceptedTape>,
     engine: Engine,
     params: Params,
     pressure_ready: bool,
@@ -308,12 +321,7 @@ unsafe fn record_reverse(
 
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
-    for i in 0..trials {
-        if p[22] == 2 {
-            let mut save = p;
-            save[28] = i as i32;
-            cmd.launch("sw_ad_snapshot", save, p[0]);
-        }
+    for _ in 0..trials {
         hydraulic_trial(&mut cmd, p);
         if p[22] == 1 {
             if p[17] != 0 {
@@ -582,8 +590,17 @@ impl Surface {
                 p[20] = i32::try_from(end)?;
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();
                 p[21] = i32::try_from(end)?;
-                // Limit four-plane snapshots to 64 MiB or one step.
-                let steps = (64 * 1024 * 1024 / (32 * n)).clamp(1, TRIALS);
+                // A forward tape entry stores h, hu, hv and soil. Reserve
+                // at least one even on a grid larger than this budget.
+                let mib = match std::env::var("DW_VK_SURFACE_TAPE_MIB") {
+                    Ok(text) => text.parse::<usize>()?,
+                    Err(std::env::VarError::NotPresent) => 64,
+                    Err(error) => return Err(error.into()),
+                };
+                if !(1..=4096).contains(&mib) {
+                    return Err("DW_VK_SURFACE_TAPE_MIB must be between 1 and 4096".into());
+                }
+                let steps = (mib * 1024 * 1024 / (32 * n)).clamp(1, TRIALS);
                 p[24] = steps as i32;
                 end += 3 * n + 16 * f + 4 * n * steps;
                 i32::try_from(end)?;
@@ -639,6 +656,8 @@ impl Surface {
                 linear_batch: None,
                 linear_active: false,
                 linear_ready: false,
+                origin: None,
+                retained: None,
                 snapshot_batch: None,
                 reverse_batch: None,
                 observed_batch: None,
@@ -865,18 +884,46 @@ impl Surface {
         }
         Ok(())
     }
+    fn pull_block(&mut self, observations: &[f64], offset: usize, count: usize) -> Result<()> {
+        self.valid = false;
+        let selected = if observations.is_empty() {
+            &self.reverse_batch
+        } else {
+            self.stage_seeds(observations, offset, count)?;
+            &self.observed_batch
+        };
+        let replay = selected
+            .as_ref()
+            .ok_or("missing hydraulic reverse commands")?;
+        unsafe {
+            let timing = self.engine.run(replay, &mut [0.; REPORT])?;
+            if !replay.labels.is_empty() {
+                let times = self.engine.c.times(timing.start, replay.labels.len())?;
+                let mut kernels = std::collections::BTreeMap::new();
+                for (&label, ns) in replay.labels.iter().zip(times) {
+                    *kernels.entry(label).or_insert(0.) += ns * 1e-6;
+                }
+                eprintln!("surface reverse kernels_ms={kernels:?}");
+            }
+        }
+        Ok(())
+    }
+
     fn reverse_range(
         &mut self,
         slot: usize,
-        clock: &[f64],
+        mut clock: &[f64],
         budget: usize,
         steps: &mut usize,
         observations: &[f64],
         offset: usize,
     ) -> Result<()> {
         let capacity = 2 * self.tape_steps();
-        if clock.len() > capacity && budget > 0 {
-            let cut = clock.len().div_ceil(capacity) / 2 * capacity;
+        // Split in tape blocks. Keep a short first block on the left.
+        // Only the suffix recurses, bounding stack depth by the slot budget.
+        while clock.len() > capacity && budget > 0 {
+            let count = clock.len().div_ceil(capacity);
+            let cut = clock.len() - (count - binomial::split(count, budget)) * capacity;
             self.prefix(slot, &clock[..cut], steps)?;
             let middle = self.checkpoint()?;
             let right = self.reverse_range(
@@ -889,7 +936,7 @@ impl Surface {
             );
             self.release(middle)?;
             right?;
-            return self.reverse_range(slot, &clock[..cut], budget, steps, observations, offset);
+            clock = &clock[..cut];
         }
         let mut end = clock.len();
         while end > 0 {
@@ -900,30 +947,67 @@ impl Surface {
             self.recording = false;
             result?;
             *steps += (end - start) / 2;
-            self.valid = false;
-            let selected = if observations.is_empty() {
-                &self.reverse_batch
-            } else {
-                self.stage_seeds(observations, offset + start / 2, (end - start) / 2)?;
-                &self.observed_batch
-            };
-            let replay = selected
-                .as_ref()
-                .ok_or("missing hydraulic reverse commands")?;
-            unsafe {
-                let timing = self.engine.run(replay, &mut [0.; REPORT])?;
-                if !replay.labels.is_empty() {
-                    let times = self.engine.c.times(timing.start, replay.labels.len())?;
-                    let mut kernels = std::collections::BTreeMap::new();
-                    for (&label, ns) in replay.labels.iter().zip(times) {
-                        *kernels.entry(label).or_insert(0.) += ns * 1e-6;
-                    }
-                    eprintln!("surface reverse kernels_ms={kernels:?}");
-                }
-            }
+            self.pull_block(observations, offset + start / 2, (end - start) / 2)?;
             end = start;
         }
         Ok(())
+    }
+
+    fn reverse_history(
+        &mut self,
+        slot: usize,
+        mut clock: &[f64],
+        first: usize,
+        budget: usize,
+        steps: &mut usize,
+        observations: &[f64],
+    ) -> Result<()> {
+        if matches!(&self.retained, Some(tape) if tape.root == slot && tape.clock == clock) {
+            let end = clock.len() / 2;
+            let start = first.max(end.saturating_sub(self.tape_steps()));
+            let tail = &clock[2 * start..];
+            // Rewind reads h, hu, hv and soil from the accepted forward pass.
+            // Recompute the full hydraulic trial and all stability checks.
+            self.restore(slot)?;
+            self.valid = false;
+            unsafe {
+                self.engine.write_fields(self.clock, tail)?;
+                self.engine.write_fields(
+                    7,
+                    &[
+                        tail[tail.len() - 2] + tail[tail.len() - 1] - tail[0],
+                        (end - start) as f64,
+                    ],
+                )?;
+                self.engine
+                    .write_fields(14, &[(start % self.tape_steps()) as f64])?;
+                self.engine.run(&self.fixed_start, &mut [0.; REPORT])?;
+            }
+            self.pull_block(observations, start, end - start)?;
+            clock = &clock[..2 * start];
+            if start == first {
+                return Ok(());
+            }
+        }
+        // Prefix replays write their first snapshot to slot zero.
+        unsafe {
+            self.engine.write_fields(14, &[0.])?;
+        }
+        if first == 0 {
+            return self.reverse_range(slot, clock, budget, steps, observations, 0);
+        }
+        self.prefix(slot, &clock[..2 * first], steps)?;
+        let begin = self.checkpoint()?;
+        let result = self.reverse_range(
+            begin,
+            &clock[2 * first..],
+            budget,
+            steps,
+            observations,
+            first,
+        );
+        self.release(begin)?;
+        result
     }
     /// Reverse only the suffix. Earlier steps reconstruct the starting state
     /// when output intervals share a checkpoint. Every replay enforces CFL.
@@ -973,22 +1057,7 @@ impl Surface {
         }
         self.reverse_ready = false;
         let mut steps = 0;
-        let result = if first > 0 {
-            self.prefix(slot, &clock[..2 * first], &mut steps)?;
-            let begin = self.checkpoint()?;
-            let result = self.reverse_range(
-                begin,
-                &clock[2 * first..],
-                budget,
-                &mut steps,
-                observations,
-                first,
-            );
-            self.release(begin)?;
-            result
-        } else {
-            self.reverse_range(slot, clock, budget, &mut steps, observations, 0)
-        };
+        let result = self.reverse_history(slot, clock, first, budget, &mut steps, observations);
         self.restore(slot)?;
         result?;
         self.reverse_ready = true;
@@ -1044,15 +1113,31 @@ impl Surface {
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;
         let regions = self.regions();
-        self.checkpoints.save(&mut self.engine, &regions)
+        let slot = self.checkpoints.save(&mut self.engine, &regions)?;
+        self.origin = Some(slot);
+        Ok(slot)
     }
     pub fn release(&mut self, slot: usize) -> Result<()> {
-        self.checkpoints.release(slot)
+        self.checkpoints.release(slot)?;
+        if self.origin == Some(slot) {
+            self.origin = None;
+        }
+        if matches!(&self.retained, Some(record) if record.root == slot) {
+            self.retained = None;
+        }
+        Ok(())
     }
     pub fn restore(&mut self, slot: usize) -> Result<()> {
         self.pressure_ready = false;
         self.checkpoints
             .restore(&self.engine, slot, &self.regions())?;
+        self.origin = Some(slot);
+        // Existing inputs still serve the original VJP. Restoring a
+        // different endpoint breaks continuity for future recording,
+        // even if that checkpoint is immediately released.
+        if let Some(record) = self.retained.as_mut() {
+            record.at_end = false;
+        }
         self.valid = true;
         Ok(())
     }
@@ -1085,6 +1170,8 @@ impl Surface {
     /// Update an existing control without changing knots, topology or the
     /// accepted hydraulic history. Checkpoints restore the matching controls.
     pub fn bind_control(&mut self, name: &str, values: &[f64]) -> Result<()> {
+        self.origin = None;
+        self.retained = None;
         self.require_state()?;
         let (offset, count) = match name {
             "bed" if self.linearize() => (16, self.n),
@@ -1119,6 +1206,8 @@ impl Surface {
     /// Replace all three conservative planes before the first accepted step.
     /// Device restore owns the clock, so check it even after checkpoint replay.
     pub fn set_initial_state(&mut self, values: &[f64]) -> Result<()> {
+        self.origin = None;
+        self.retained = None;
         self.require_state()?;
         let n = self.n;
         if values.len() != 3 * n || values.iter().any(nonfinite) || values[..n].iter().any(negative)
@@ -1151,6 +1240,8 @@ impl Surface {
     }
 
     pub fn forcing(&mut self, stages: bool, values: &[f64]) -> Result<()> {
+        self.origin = None;
+        self.retained = None;
         self.require_state()?;
         let (offset, count) = if stages {
             (12, self.faces)
@@ -1186,7 +1277,35 @@ impl Surface {
     /// pairs. Rejected attempts do not consume a record or a checkpoint.
     pub fn advance_with_clock(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
         let mut result = vec![0.; REPORT + self.statistics_len];
+        let mut tape = if let Some(root) = self.origin {
+            Some(AcceptedTape {
+                root,
+                clock: Vec::new(),
+                at_end: true,
+            })
+        } else {
+            match self.retained.take() {
+                Some(saved) if saved.at_end => Some(saved),
+                _ => None,
+            }
+        };
+        if self.linearize() {
+            let cursor = match &tape {
+                Some(saved) => (saved.clock.len() / 2 % self.tape_steps()) as f64,
+                None => -1.,
+            };
+            unsafe {
+                self.engine.write_fields(14, &[cursor])?;
+            }
+        }
         let report = self.interval(duration, max_steps, false, Some(&mut result), false)?;
+        if let Some(record) = tape.as_mut() {
+            let clock = &result[REPORT + self.statistics_len..];
+            if self.linearize() && record.clock.len() + clock.len() <= 2 * CLOCK_STEPS {
+                record.clock.extend_from_slice(clock);
+                self.retained = tape;
+            }
+        }
         result[..REPORT].copy_from_slice(&report);
         result[REPORT..REPORT + self.statistics_len]
             .copy_from_slice(&unsafe { self.engine.read(self.statistics, self.statistics_len)? });
@@ -1261,6 +1380,8 @@ impl Surface {
         if !duration.is_finite() || duration <= 0. || max_steps == 0 {
             return Err("invalid surface interval".into());
         }
+        self.origin = None;
+        self.retained = None;
         let mut out = [0.; REPORT];
         self.pressure_ready = false;
         self.valid = false;

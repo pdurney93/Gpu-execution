@@ -286,21 +286,25 @@ def pressure_series():
         clock = steps["schedule"]
         tape = plan.settings["surface_tape_steps"]
         assert len(clock) > 2*tape
+        nodes = np.array([1, 5, 5, 33])
+        observations = [(stop, [("depth", nodes, rng.normal(size=nodes.size))])
+                        for stop in (1, tape, tape+1, len(clock))]
+        plan.begin_reverse()
+        retained = plan.reverse_steps(initial, clock, checkpoints=2, observations=observations)
+        first = plan.gradient("bed").copy()
         plan.restore(initial)
         plan.take_transfers()
         plan.set_direction({"bed": dz})
         assert plan.take_transfers()["bulk_upload_bytes"] == dz.nbytes
         start, lhs = 0, 0.
-        observations = []
-        for stop in (1, tape, tape+1, len(clock)):
+        for stop, group in observations:
             plan.replay_steps(clock[start:stop], tangent=True)
-            nodes = np.array([1, 5, 5, 33])
-            seed = rng.normal(size=nodes.size)
-            lhs += plan.gauges([("depth", nodes)], tangent=True) @ seed
-            observations.append((stop, [("depth", nodes, seed)]))
+            lhs += plan.gauges([("depth", nodes)], tangent=True) @ group[0][2]
             start = stop
         plan.begin_reverse()
-        plan.reverse_steps(initial, clock, checkpoints=2, observations=observations)
+        replay = plan.reverse_steps(initial, clock, checkpoints=2, observations=observations)
+        assert retained["replayed"] < replay["replayed"]
+        np.testing.assert_allclose(first, plan.gradient("bed"), rtol=1.e-9, atol=1.e-11)
         rhs = plan.gradient("bed") @ dz.ravel()
         assert abs(lhs) > 1.e-7
         np.testing.assert_allclose(lhs, rhs, rtol=1.e-7, atol=1.e-10)

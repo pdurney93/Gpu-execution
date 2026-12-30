@@ -175,6 +175,25 @@ and uses the single-time path for large individual outputs. Both paths
 enforce CFL and clock checks during reconstruction. Only public replay
 downloads timestep histograms.
 
+The raster worker fuses tape writes into accepted commits. Its last
+contiguous series from a live checkpoint (up to 4,096 clock pairs) can
+supply the last reverse block without replaying the forward prefix.
+The key includes the checkpoint slot and exact sequence of start times
+and accepted durations. A release, control rebind or intervening replay
+invalidates reuse. Restore breaks recording continuity. Derivatives still
+recompute each hydraulic trial with its original clock and convergence
+checks. A failed step never writes the tape.
+
+The default capacity is 64 MiB, at least one and at most 16 complete
+states of depth, momenta and cumulative infiltration. Set
+`DW_VK_SURFACE_TAPE_MIB` before creating a worker to choose a different
+budget. The allocation per stored step is 32 bytes per raster cell,
+including masked cells. Read the actual count in `surface_tape_steps`.
+For longer trajectories both native workers use the binomial checkpoint
+split in `native/rust/surface-cpu/src/linear/binomial.rs`. Vulkan splits
+at tape block boundaries and iterates the prefix so recursion is bounded
+by the number of scratch checkpoints.
+
 ### Differentiating an accepted pressure solve
 
 `Surface.pressure_jvp(rhs=..., east=..., north=...)` and

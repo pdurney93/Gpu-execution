@@ -5,7 +5,6 @@
 #define STORE (p.scale+p.n)
 #define DRIVER (STORE+16*NF)
 #define TAPE (DRIVER+2*p.n)
-#define SNAPSHOT (TAPE+4*p.pass*p.n)
 
 dvec3 pullSource(int k,dvec3 q,dvec3 seed,bool second) {
     SourceMap m=sourceMap(k,q,second);
