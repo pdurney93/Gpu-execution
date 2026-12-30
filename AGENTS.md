@@ -67,3 +67,8 @@ the release worker. Compare with FloodWarp's public factory and CUDA
 graphs using platform/check_surface.py. Keep the reference checkout
 read-only. The groundwater Krylov solver and generic Warp importer are
 unrelated to the explicit shallow-water integrator.
+
+For a single steady confined period with linearize=True retain the
+physical schedule in the initial input and every rebind. The shorter
+DWVK0001 layout is for forward solves. Test single_steady_linearization_rebind
+and the DarcyWarp native optimizer conductivity fit when changing encoding.

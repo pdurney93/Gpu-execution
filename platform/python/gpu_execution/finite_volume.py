@@ -45,6 +45,11 @@ class _Worker:
                 except (AttributeError, OSError):
                     pass
 
+    @property
+    def closed(self):
+        """Whether this worker can still receive requests."""
+        return self._child.stdin.closed or self._child.poll() is not None
+
     def _receive(self):
         header = self._child.stdout.readline()
         if not header:
@@ -99,7 +104,7 @@ class _InventoryCheckpoint:
 
     @staticmethod
     def _release(plan, slot):
-        if not plan._child.stdin.closed and plan._child.poll() is None:
+        if not plan.closed:
             plan._call(f"release {slot}")
 
 
@@ -132,7 +137,7 @@ class LinearCheckpoint:
         session._retained -= 1
         if session._retired and not session._retained:
             session.close()
-        elif not session._child.stdin.closed:
+        elif not session.closed:
             session._call(f"free_linear {slot}")
 
     def __del__(self):
@@ -160,7 +165,7 @@ class Session(_Worker):
             env['DW_VK_TIGHT_DERIVATIVES'] = str(int(tight_derivatives))
         if plane_limit is not None:
             env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
-        parts = _parts(inputs)
+        parts = _parts(inputs, linearize=linearize)
         location = "-" if parts else Path(inputs).resolve(strict=True)
         self._open(
             [Path(binary).resolve(strict=True), '--session',
@@ -242,7 +247,7 @@ class Session(_Worker):
 
     def rebind(self, inputs):
         """Revalidate compatible new inputs while retaining the device plan."""
-        parts = _parts(inputs)
+        parts = _parts(inputs, linearize=self.settings["linearized"])
         if parts:
             self._send(parts, initial=False)
             self._receive()
@@ -399,17 +404,17 @@ def _shared_planes(parts, length):
     return [struct.pack("<I", len(ranges)), ranges, *direct]
 
 
-def _parts(inputs):
+def _parts(inputs, *, linearize=False):
     if not isinstance(inputs, dict):
         return None
     # Validate the whole plan before starting a frame. Keep borrowed views
     # of contiguous fields instead of assembling a second archive in RAM.
     parts = []
-    _encode(parts.append, **inputs)
+    _encode(parts.append, linearize=linearize, **inputs)
     return parts
 
 
-def write_input(path, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):
+def write_input(path, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None, linearize=False):
     """Write x-fastest lattice fields and packed schedules for Plan::load.
 
     The lattice has shape (z, y, x). Supply full positive x, y, z faces.
@@ -419,14 +424,16 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
     to free-row vectors. Prescribed values use increasing fixed-site order.
     Exchanges are rows of (free index, coefficient, level, floor, kind).
     Mobility contains bottom and signed thickness in free then fixed order.
+    Set linearize=True for a single steady period that will be used for
+    physical derivatives. The compact static frame has no schedule.
     The native decoder remains responsible for physical validation.
     """
     with Path(path).open("wb") as stream:
         _encode(stream.write, state=state, initial=initial, faces=faces, periods=periods,
-                mobility=mobility, drain=drain, calibration=calibration)
+                mobility=mobility, drain=drain, calibration=calibration, linearize=linearize)
 
 
-def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):
+def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None, linearize=False):
     import numpy as np
 
     state = np.asarray(state)
@@ -468,7 +475,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             kind = b"E" if wave else b"D"
     elif drain is not None:
         kind = b"6"
-    elif len(periods) == 1 and mobility is None and periods[0].keys() <= {"source", "prescribed"}:
+    elif (not linearize and len(periods) == 1 and mobility is None
+          and periods[0].keys() <= {"source", "prescribed"}):
         kind = b"1"
     gaps = state == 3
     if gaps.any() and kind == b"1":

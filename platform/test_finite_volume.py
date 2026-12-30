@@ -202,6 +202,22 @@ class ClientTest(unittest.TestCase):
                 self.assertEqual([r["step"] for r in reports], [2, 1, 0])
                 self.assertEqual(plan.trajectory()["heads"].tolist(), [[12.], [10.], [12.]])
 
+    def test_single_steady_linearization_rebind(self):
+        import numpy as np
+
+        state = np.array([[[1, 2]]])
+        fields = dict(state=state, initial=[10., 10.], faces=(2.*(state == 1), state*0, state*0),
+                      periods=[dict(source=[4.], prescribed=[10.])])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4, linearize=True) as plan:
+            for source in (4., 8.):
+                fields["periods"][0]["source"] = [source]
+                plan.rebind(fields)
+                plan.run()
+                self.assertAlmostEqual(plan.field(0)[0], 10. + source/2)
+                for transpose in (False, True):
+                    derivative, _ = plan.solve_linearized([[1.]], transpose=transpose)
+                    self.assertAlmostEqual(derivative[0, 0], .5)
+
     def test_device_linearization_checkpoint(self):
         import numpy as np
 
@@ -212,6 +228,7 @@ class ClientTest(unittest.TestCase):
         with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4, linearize=True) as plan:
             plan.run()
             old = plan.checkpoint_linearized()
+            self.assertFalse(plan.closed)
             self.assertGreater(old.memory_bytes, 0)
             fields["periods"][1]["storage"] = [6.]
             plan.rebind(fields)
@@ -232,6 +249,7 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checkpoint"):
                 plan.solve_linearized(rhs, checkpoint=old)
             newer.close()
+        self.assertTrue(plan.closed)
 
     def test_previous_field_distinct_from_initial_guess(self):
         import numpy as np
