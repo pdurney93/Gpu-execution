@@ -343,6 +343,7 @@ impl Engine {
         let convertible = model.schedule.as_ref().is_some_and(|s| s.convertible);
         let directed = model.directed();
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
+        let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
         for &(name, reduction, width, variant, blob) in SHADERS {
             if name.starts_with("ht_")
                 || name.starts_with("tvd_")
@@ -363,7 +364,8 @@ impl Engine {
                     continue
                 }
                 "jacobian" | "verify" if streams && model.sensitivity.is_some() => 3,
-                "route" | "slope" if !streams => continue,
+                "route" | "slope" if !streams || wave => continue,
+                "wave_route" | "wave_slope" if !wave => continue,
                 "physical" | "stage" | "metrics" if streams => 3,
                 "physical" | "trial" if head_pair => 4,
                 "roots" | "join" | "labels" | "grounded" | "local_plane" | "confirm_plane"

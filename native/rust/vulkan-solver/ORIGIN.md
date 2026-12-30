@@ -16,3 +16,7 @@ audit compatible files. They are neither linked nor needed for Rust use.
 
 The thermal reconstruction and linearization follow DarcyWarp dev
 [_heat_tvd.py at 286b8a4](https://github.com/pdurney93/DarcyWarp/blob/286b8a474571ae62b1e7600250b68f6da203c538/DARCY_WARP_PACKAGE/_heat_tvd.py).
+
+The kinematic equations follow DarcyWarp dev
+[physics/sfr_kernels.py at 0feeecf](https://github.com/pdurney93/DarcyWarp/blob/0feeecff2977d2da7acd000efb38ecc398291d6b/DARCY_WARP_PACKAGE/physics/sfr_kernels.py),
+including its adaptation of the MODFLOW 6 kinematic wave equations.

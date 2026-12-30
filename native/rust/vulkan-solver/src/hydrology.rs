@@ -19,6 +19,18 @@ pub struct Reach {
     pub max_iterations: u32,
 }
 
+/// Rectangular kinematic storage. Only the first period consumes the
+/// checkpoint flows. A zero timestep selects steady channel routing.
+#[derive(Clone, Copy)]
+pub struct ChannelStorage {
+    pub length: f64,
+    pub width: f64,
+    pub timestep: f64,
+    pub weight: f64,
+    pub previous_inlet: f64,
+    pub previous_outlet: f64,
+}
+
 impl Reach {
     /// Prescribed stages require no Manning solve. The two unused hydraulic
     /// fields store nonnegative depth and potential volumetric evaporation.
@@ -73,8 +85,25 @@ impl Plan {
         }
         let width = s.reaches * crate::streams::OUTPUTS;
         // SAFETY: schedule validation reserves this width at every step.
-        let data = unsafe { self.engine.read(s.exchanges + step * width, width)? };
+        let data = unsafe {
+            self.engine.read(
+                s.exchanges + step * s.reaches * crate::streams::output_width(s.wave),
+                width,
+            )?
+        };
         Ok(data.as_chunks::<5>().0.to_vec())
+    }
+
+    /// Checkpoint inlet, signed release and Courant number in routed order.
+    pub fn channel_storage(&mut self, step: usize) -> Result<Vec<[f64; 3]>> {
+        let s = self.model.schedule.as_ref().ok_or("missing schedule")?;
+        if !self.ready || !s.wave || step >= self.steps() {
+            return Err("no completed channel storage".into());
+        }
+        let start = s.exchanges
+            + (step * crate::streams::output_width(true) + crate::streams::OUTPUTS) * s.reaches;
+        let data = unsafe { self.engine.read(start, 3 * s.reaches)? };
+        Ok(data.as_chunks::<3>().0.to_vec())
     }
 
     /// Return the low part of a compensated plane, in free-row order.

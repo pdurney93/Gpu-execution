@@ -7,6 +7,7 @@
 //! DWVK000A and DWVK000B add convertible geometry and specific yield to 8 and 9.
 //! DWVK000C adds fixed routing edges to DWVK0007 reach records.
 //! DWVK000D adds active-stage evaporation and per-reach Picard limits.
+//! DWVK000E adds kinematic storage and carries accepted endpoint flows.
 //! Keep every step in DIS free-row order. The GPU performs the permutation
 //! when it installs a new period, without downloading the previous state.
 use crate::{model::Params, streams, Result};
@@ -28,6 +29,7 @@ pub struct Schedule {
     pub reaches: usize,
     pub network: i32,
     pub surface: bool,
+    pub wave: bool,
     pub exchanges: usize,
 }
 
@@ -212,7 +214,8 @@ impl Schedule {
     ) -> Result<Self> {
         let (p, indices) = grid;
         let directed = version == b'6';
-        let surface = version == b'D';
+        let wave = version == b'E';
+        let surface = wave || version == b'D';
         let routed = surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
@@ -232,7 +235,15 @@ impl Schedule {
         } else {
             0
         };
-        let routing = (streams::WIDTH + if surface { 2 } else { 0 }) * reaches;
+        let routing = (streams::WIDTH
+            + if wave {
+                8
+            } else if surface {
+                2
+            } else {
+                0
+            })
+            * reaches;
         let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
@@ -256,7 +267,7 @@ impl Schedule {
         } else {
             history + n * steps
         };
-        let end = exchanges + streams::OUTPUTS * reaches * steps;
+        let end = exchanges + streams::output_width(wave) * reaches * steps;
         if end > i32::MAX as usize {
             return Err("schedule offset overflow".into());
         }
@@ -385,7 +396,7 @@ impl Schedule {
                 let split = len + streams::WIDTH * reaches;
                 streams::validate(&step[len..split], n)?;
                 if surface
-                    && step[split..]
+                    && step[split..split + 2 * reaches]
                         .as_chunks::<2>()
                         .0
                         .iter()
@@ -396,6 +407,21 @@ impl Schedule {
                         })
                 {
                     return Err("invalid channel evaporation controls".into());
+                }
+                if wave
+                    && step[split + 2 * reaches..].as_chunks::<6>().0.iter().any(
+                        |&[length, width, dt, weight, up, down]| {
+                            length <= 0.
+                                || width <= 0.
+                                || dt < 0.
+                                || (dt > 0. && !transient)
+                                || !(0.0..=1.).contains(&weight)
+                                || up < 0.
+                                || down < 0.
+                        },
+                    )
+                {
+                    return Err("invalid channel storage controls".into());
                 }
             }
             let extra = 4 * (exchange_capacity(entries, reserve) - entries);
@@ -492,6 +518,7 @@ impl Schedule {
             reaches,
             network,
             surface,
+            wave,
             exchanges,
         })
     }

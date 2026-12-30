@@ -187,7 +187,7 @@ Use the bed conductance and the full Manning discharge coefficient.
 Changing the number of reaches or moving a reach to a new row requires
 a new plan. The solver checks permanent restraint independently of
 storage and stream exchange even if all variable horizontal faces dry.
-Channel storage and diversions remain outside this path. Plan::channel_state retrieves per-reach values for one step.
+Diversions remain outside this path. Plan::channel_state retrieves per-reach values for one step.
 Session.channel_state returns the same data as a flat reach-major array.
 
 Analysis::Drain accepts the initial shift, typical saturated principal
@@ -319,3 +319,23 @@ set to true and previous in free DIS order. Stress period kind 2 adds
 this FP64 plane immediately after the exchange count. It is valid only
 for the first period. Subsequent periods use the accepted resident head.
 Derivative replay stages continue to restore the archived endpoint.
+
+### Resident channel storage
+
+Use Analysis::Kinematic or set channel_storage on every period. DWVK000E
+extends the evaporation frame with six FP64 values per ordered reach.
+These are length, width, time step, temporal weight, previous inlet and
+previous outlet. A zero time step selects steady routing. The first step
+uses the supplied checkpoint. Further steps read the previous accepted
+inlet and outlet directly from the resident endpoint table. Steady and
+fixed-stage reaches preserve the old inlet and advance the outlet.
+
+The wave_route and wave_slope pipelines use physics/wave.glsl. Ordinary
+stream schedules omit both. For Courant above one, only the upstream
+area contributes to storage. At or below one, both endpoint areas and
+the weighted flow differences enter the continuity equation. The
+exchange iteration must also converge. Positive release adds water to
+the stream. Each step appends three values per reach after the existing
+five-column table. Session.channel_storage and Plan::channel_storage
+expose checkpoint inlet, release and Courant. Session.trajectory bundles
+both tables with the heads. See test_kinematic_storage_replay.

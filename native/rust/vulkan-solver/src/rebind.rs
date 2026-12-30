@@ -18,6 +18,7 @@ impl Model {
                     && a.reaches == b.reaches
                     && a.network == b.network
                     && a.surface == b.surface
+                    && a.wave == b.wave
                     && a.exchanges == b.exchanges
                     && a.shared_bytes == b.shared_bytes
             }

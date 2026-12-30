@@ -243,6 +243,29 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "bind channel"):
                 plan.solve_linearized(forcing)
 
+    def test_kinematic_storage_replay(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        periods = []
+        for dt, inflow in ((0., 1.), (.1, 1.), (10., 2.)):
+            step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], transient=dt > 0.,
+                        channels=[(0, 1, 7., 1., 0., 1., inflow, 0., 1.e-9, 100)],
+                        channel_storage=[(1., 1., dt, .8, 1., 1.)])
+            periods.append(step)
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]), periods=periods)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            for _ in range(2):
+                plan.run()
+                output = plan.trajectory()
+                saved = output["channel_storage"][:, 0]
+                self.assertTrue(0. < saved[1, 2] < 1. < saved[2, 2])
+                release = (1.-2.**.6)/10.
+                np.testing.assert_allclose(saved[:, 1], [0., 0., release], atol=1.e-12)
+                np.testing.assert_allclose(output["channels"][:, 0, 3], [1., 1., 2.+release])
+                np.testing.assert_allclose(plan.channel_storage(2), saved[2])
+                np.testing.assert_allclose(plan.channel_state(1), output["channels"][1, 0])
+
     def test_active_channel_evaporation(self):
         import numpy as np
 

@@ -1,6 +1,6 @@
 #version 450
 // SPDX-License-Identifier: AGPL-3.0-only
-// Rectangular steady channel equations from physics/sfr_kernels.py.
+// Rectangular channel equations from physics/sfr_kernels.py.
 // Groundwater may be transient. Each invocation owns one chain or topologically ordered network.
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
@@ -170,7 +170,21 @@ double surfaceWetting(double depth) {
     return 1.0LF-distance*distance*(2.0LF-distance/interval)/interval;
 }
 
-dvec3 evaluate(int start,int k,double upstream,double perturbation) {
+#if defined(WAVE_SLOPE) || defined(WAVE_ROUTE)
+#define WAVE
+#include "physics/wave.glsl"
+#endif
+dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,out dvec3 storage) {
+    storage=dvec3(0.0LF);
+#ifdef WAVE
+    int config=start+12*p.pass+6*k;
+    int prior=history-8*p.pass;
+    dvec2 old;
+    if(history==p.bc) old=dvec2(d[config+4],d[config+5]);
+    else old=dvec2(d[prior+5*p.pass+3*k],d[prior+5*k+3]);
+    double dt=d[config+2];
+    storage.x=old.x;
+#endif
     int j=start+10*k;
     int cell=indices[int(d[j])];
     Reach r=Reach(d[j+2],d[j+3],d[j+4],d[j+5],d[j+8],int(d[j+9]));
@@ -187,13 +201,22 @@ dvec3 evaluate(int start,int k,double upstream,double perturbation) {
         a=gain < -available ? dvec3(0.0LF,0.0LF,-supply)
                             : dvec3(depth,available+gain,gain);
     } else {
+#ifdef WAVE
+        if(dt>0.0LF) storage.x=upstream;
+#endif
         int extra=start+p.kids+2*k;
         double potential=p.kids==0?0.0LF:d[extra];
         int limit=(potential==0.0LF || supply==0.0LF)?1:int(d[extra+1]);
         double loss=0.0LF, lower=0.0LF, upper=supply;
         a=dvec3(-1.0LF);
         for(int it=0;it<limit;it++) {
-            dvec3 trial=solveReach(r,h,supply-loss,upstream+0.5LF*(lateral-loss));
+            dvec3 trial;
+#ifdef WAVE
+            if(dt>0.0LF) trial=kinematic(r,h,upstream,lateral-loss,old,d[config],d[config+1],
+                                        dt,d[config+3],int(d[extra+1]),storage.y,storage.z);
+            else
+#endif
+            trial=solveReach(r,h,supply-loss,upstream+0.5LF*(lateral-loss));
             if(trial.x<0.0LF) break;
             double demand=min(supply,potential*surfaceWetting(trial.x));
             if(abs(demand-loss)<=1.e-12LF*max(1.0LF,supply)) {a=trial;break;}
@@ -254,12 +277,13 @@ void main() {
         carry=d[j+(reverse?1:2)]*x+d[j+3]*carry;
         if(p.parent!=0) d[j+5]=carry;
     }
-#elif defined(SLOPE)
+#elif defined(SLOPE) || defined(WAVE_SLOPE)
     // A reach's local perturbation holds upstream discharge fixed.
     // All shifted solves can therefore run concurrently after routing.
     int state=int(s[23])+5*id;
     const double probe=1.e-4LF;
-    dvec3 b=evaluate(int(s[22]),id,d[state],probe);
+    dvec3 unused;
+    dvec3 b=evaluate(int(s[22]),int(s[23]),id,d[state],probe,unused);
     double slope=(b.z-d[state+2])/probe;
     if(!finite64(slope)) atomicOr(control[0],512u);
     d[state+4]=slope;
@@ -284,7 +308,14 @@ void main() {
         int state=history+5*k;
         if(p.parent!=0) upstream=routedFlow(p.parent,k,history+3,5);
         upstream+=d[j+6];
-        dvec3 a=evaluate(start,k,upstream,0.0LF);
+        dvec3 storage;
+        dvec3 a=evaluate(start,history,k,upstream,0.0LF,storage);
+#ifdef WAVE
+        int outbase=history+5*p.pass+3*k;
+        d[outbase]=storage.x;
+        d[outbase+1]=storage.y;
+        d[outbase+2]=storage.z;
+#endif
         d[state]=upstream;
         d[state+1]=a.x;
         d[state+2]=a.z;

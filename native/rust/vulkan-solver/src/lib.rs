@@ -11,7 +11,7 @@ mod engine;
 #[cfg(feature = "hydrology")]
 mod hydrology;
 #[cfg(feature = "hydrology")]
-pub use hydrology::{DrainControls, Reach};
+pub use hydrology::{ChannelStorage, DrainControls, Reach};
 mod model;
 mod rebind;
 mod schedule;
@@ -345,6 +345,12 @@ impl Graph {
         let restore = cmd.finish(false)?;
         let mut assembly = Vec::new();
         let reaches = m.schedule.as_ref().map_or(0, |s| s.reaches) as i32;
+        let wave = m.schedule.as_ref().is_some_and(|s| s.wave);
+        let (route, slope) = if wave {
+            ("wave_route", "wave_slope")
+        } else {
+            ("route", "slope")
+        };
         let mut physical_params = f;
         if reaches > 0 {
             // Staging, stream routing and physical rows use the two
@@ -353,6 +359,9 @@ impl Graph {
             physical_params[28] = reaches;
             let schedule = m.schedule.as_ref().unwrap();
             physical_params[9] = schedule.network;
+            if wave {
+                physical_params[13] = schedule.exchanges as i32;
+            }
             physical_params[10] = if schedule.surface {
                 streams::WIDTH as i32 * reaches
             } else {
@@ -372,10 +381,11 @@ impl Graph {
                 let mut p = physical_params;
                 if reaches > 0 {
                     p[30] = record.prescribed + schedule.fixed as i32;
-                    p[26] =
-                        (schedule.exchanges + step * streams::OUTPUTS * schedule.reaches) as i32;
-                    cmd.launch("route", p, p[28]);
-                    cmd.launch("slope", p, p[28]);
+                    p[26] = (schedule.exchanges
+                        + step * streams::output_width(wave) * schedule.reaches)
+                        as i32;
+                    cmd.launch(route, p, p[28]);
+                    cmd.launch(slope, p, p[28]);
                 }
                 record.bind(&mut p, 0);
                 cmd.launch("stage", p, p[0] + schedule.fixed as i32);
@@ -412,8 +422,8 @@ impl Graph {
                     }
                 }
                 if reaches > 0 {
-                    cmd.launch("route", p, p[28]);
-                    cmd.launch("slope", p, p[28]);
+                    cmd.launch(route, p, p[28]);
+                    cmd.launch(slope, p, p[28]);
                 }
             }
             p[26] = i32::from(refresh);
@@ -861,13 +871,14 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 model.sensitivity.as_ref().is_some_and(|s| s.linearized),
                 if e.tight_derivatives { 1e-12 } else { 1e-11 },
                 model.sensitivity.as_ref().is_some_and(|s| s.gradient_only),
                 model.sensitivity.as_ref().is_some_and(|s| s.shared_k),
                 model.schedule.as_ref().map_or(0, |s| s.shared_bytes),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
+                model.schedule.as_ref().is_some_and(|s| s.wave),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {
                     0
                 } else {
@@ -1018,7 +1029,7 @@ impl Plan {
             if let Some(data) = model.schedule.as_ref().filter(|s| s.reaches > 0) {
                 let exchanges = e.read(
                     data.exchanges,
-                    data.steps.len() * data.reaches * streams::OUTPUTS,
+                    data.steps.len() * data.reaches * streams::output_width(data.wave),
                 )?;
                 for v in exchanges {
                     output.write_all(&v.to_le_bytes())?;

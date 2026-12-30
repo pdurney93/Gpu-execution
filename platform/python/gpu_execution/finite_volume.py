@@ -144,7 +144,14 @@ class Session(_Worker):
             if settings["head_pair"]:
                 take("low", n)
             if settings["reaches"]:
-                take("channels", steps, settings["reaches"], 5)
+                reaches = settings["reaches"]
+                if settings.get("channel_storage"):
+                    take("channels", steps, reaches*8)
+                    rows = result["channels"]
+                    result["channels"] = rows[:, :5*reaches].reshape(steps, reaches, 5)
+                    result["channel_storage"] = rows[:, 5*reaches:].reshape(steps, reaches, 3)
+                else:
+                    take("channels", steps, reaches, 5)
         if settings["shared_k"]:
             if not settings["gradient_only"]:
                 take("pairs", steps, 2, n)
@@ -156,6 +163,10 @@ class Session(_Worker):
     def low_field(self):
         """Low-order terms for a compensated solve, in the same order as field."""
         return self._field('low')
+
+    def channel_storage(self, step):
+        """Checkpoint inlet, signed release and Courant number for each reach."""
+        return self._values(f'channel_storage {int(step)}', self.settings['reaches']*3)
 
     def channel_state(self, step):
         """Reach-major upstream flow, depth, exchange, outflow and derivative."""
@@ -344,7 +355,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     n = int(free.sum())
     fixed = int((state == 2).sum())
     routed = periods[0].get("channels") is not None
-    surface = any(step.get("channel_evaporation") is not None for step in periods)
+    wave = any(step.get("channel_storage") is not None for step in periods)
+    surface = wave or any(step.get("channel_evaporation") is not None for step in periods)
     if surface and not routed:
         raise ValueError("Channel evaporation requires routed reaches")
     connections = periods[0].get("connections")
@@ -358,7 +370,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if calibration is not None:
         kind = b"B" if mobility is not None else b"9"
     elif routed:
-        kind = b"D" if surface else b"C" if connections is not None else b"7"
+        kind = b"C" if connections is not None else b"7"
+        if surface:
+            kind = b"E" if wave else b"D"
     elif drain is not None:
         kind = b"6"
     elif len(periods) == 1 and mobility is None and periods[0].keys() <= {"source", "prescribed"}:
@@ -479,5 +493,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 if controls is None:
                     controls = np.broadcast_to((0., 1.), (reaches, 2))
                 plane(controls, 2 * reaches)
+            if wave:
+                if step.get("channel_storage") is None:
+                    raise ValueError("Expected channel storage controls in every period")
+                plane(step["channel_storage"], 6 * reaches)
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")

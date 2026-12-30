@@ -6,6 +6,13 @@ use crate::{model::Params, schedule::Schedule, Result};
 
 pub const WIDTH: usize = 10;
 pub const OUTPUTS: usize = 5;
+pub fn output_width(wave: bool) -> usize {
+    if wave {
+        OUTPUTS + 3
+    } else {
+        OUTPUTS
+    }
+}
 
 pub fn validate(records: &[f64], rows: usize) -> Result<()> {
     for (k, &[row, root, _, thickness, bed, manning, inflow, _, tol, limit]) in
