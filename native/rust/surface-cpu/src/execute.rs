@@ -675,6 +675,8 @@ fn predict_block<L: Limiter>(
 mod contact;
 #[cfg(target_arch = "x86_64")]
 mod reconstruct;
+#[cfg(target_arch = "x86_64")]
+mod correction;
 
 fn flux(
     &(g, s, mid, t): &(&Grid, &State, &[Trace], Trial),
@@ -783,6 +785,13 @@ fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
 
 fn propose(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
     if b.interior {
+        #[cfg(target_arch = "x86_64")]
+        if !ctx.grid.graded && out.len()%4==0 && std::is_x86_feature_detected!("avx2") {
+            // SAFETY: runtime detection covers CPU and OS vector state.
+            // Only complete groups of four on uniform interior runs enter.
+            unsafe { correction::propose(ctx,start,out,b); }
+            return;
+        }
         correct::<true, false, true>(ctx, start, out, b);
     } else {
         correct::<false, false, true>(ctx, start, out, b);
@@ -841,9 +850,17 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
             q[axis + 1] -=
                 t.dt / geom.size[axis] * g.gravity * trace.mid[0] * trace.slopes[axis][0];
         }
+        finish(ctx,k,q,w,b,&mut capacity);
+    }
+}
+
+#[inline(always)]
+fn finish(ctx: &Update,k: usize,q: Q,w: &mut Water,b: &mut Block,capacity: &mut Capacity) {
+    let g=ctx.grid;
+    let t=ctx.trial;
         if q[0] < 0. || !finite(q) {
             b.invalid = true;
-            continue;
+            return;
         }
         let c = &ctx.state.controls[k];
         let half = 0.5 * t.dt;
@@ -864,7 +881,7 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
             loss,
             t.rain[1],
             half,
-            &mut capacity,
+            capacity,
         );
         w.q = end;
         w.peak = w.peak.max(end[0]);
@@ -872,7 +889,6 @@ fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
         w.added += t.dt * (c.rain + c.mult * (0.5 * (t.rain[0] + t.rain[1])));
         b.pending_wet |= end[0] > 0.;
         b.invalid |= !finite(end) || end[0] < 0.;
-    }
 }
 
 impl Engine {

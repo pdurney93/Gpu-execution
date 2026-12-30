@@ -151,7 +151,7 @@ fn controls(mesh: &mut Mesh, r: &mut impl BufRead) -> Result<()> {
             return Err("negative local source".into());
         }
     }
-    boundaries(mesh,r)
+    boundaries(mesh, r)
 }
 
 fn boundaries(mesh: &mut Mesh, r: &mut impl BufRead) -> Result<()> {
@@ -195,7 +195,9 @@ pub(super) trait Reply {
     fn put(&mut self, values: &[f64]);
 }
 impl Reply for Vec<f64> {
-    fn put(&mut self, values: &[f64]) { self.extend_from_slice(values); }
+    fn put(&mut self, values: &[f64]) {
+        self.extend_from_slice(values);
+    }
 }
 impl Reply for Vec<u8> {
     fn put(&mut self, values: &[f64]) {
@@ -207,8 +209,12 @@ impl Reply for Vec<u8> {
 impl Engine {
     pub(super) fn accepted(&self, frame: &mut impl Reply) {
         if self.separate_fields {
-            for cell in &self.state { frame.put(&cell.q); }
-            for cell in &self.state { frame.put(&cell.totals); }
+            for cell in &self.state {
+                frame.put(&cell.q);
+            }
+            for cell in &self.state {
+                frame.put(&cell.totals);
+            }
         } else {
             for cell in &self.state {
                 frame.put(&cell.q);
@@ -226,22 +232,28 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             Ok(vec![])
         }
         Some("planes") => {
-            let mask=arg::<usize>(&mut words)?;
-            if !(1..=7).contains(&mask) {return Err("invalid forcing mask".into());}
-            for field in [1,2] {
-                if mask & field == 0 {continue;}
+            let mask = arg::<usize>(&mut words)?;
+            if !(1..=7).contains(&mask) {
+                return Err("invalid forcing mask".into());
+            }
+            for field in [1, 2] {
+                if mask & field == 0 {
+                    continue;
+                }
                 for site in &mut engine.mesh.sites {
-                    let rate=number(r)?;
-                    if rate<0. {return Err("negative local source".into());}
-                    if field==1 {
-                        site.control.rain=rate;
+                    let rate = number(r)?;
+                    if rate < 0. {
+                        return Err("negative local source".into());
+                    }
+                    if field == 1 {
+                        site.control.rain = rate;
                     } else {
-                        site.control.sink=rate;
+                        site.control.sink = rate;
                     }
                 }
             }
             if mask & 4 != 0 {
-                boundaries(&mut engine.mesh,r)?;
+                boundaries(&mut engine.mesh, r)?;
             }
             Ok(vec![])
         }
@@ -360,8 +372,8 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             let one = arg::<usize>(&mut words)? != 0;
             let fixed = arg::<usize>(&mut words)? != 0;
             let header = engine.run(duration, limit, sparse, one, fixed, false)?;
-            let width=if one {11} else {7};
-            let mut frame=Vec::with_capacity(8*(header.len()+width*engine.state.len()));
+            let width = if one { 11 } else { 7 };
+            let mut frame = Vec::with_capacity(8 * (header.len() + width * engine.state.len()));
             frame.put(&header);
             engine.accepted(&mut frame);
             if one {
@@ -378,7 +390,10 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
         Ok(e) => e,
         Err(msg) => return reply(output, Err(msg)),
     };
-    reply(output, Ok(b"leaf_gauges leaf_separate_fields leaf_planes".to_vec()))?;
+    reply(
+        output,
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes".to_vec()),
+    )?;
     let mut line = String::new();
     loop {
         line.clear();

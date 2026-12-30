@@ -831,7 +831,15 @@ impl Engine {
                         &mut self.volume,
                     );
                 } else if !one {
-                    repack |= commit::sparse(mesh,a,dt,&self.pending,&self.faces,&mut self.state,&mut self.volume);
+                    repack |= commit::sparse(
+                        mesh,
+                        a,
+                        dt,
+                        &self.pending,
+                        &self.faces,
+                        &mut self.state,
+                        &mut self.volume,
+                    );
                 } else {
                     for (p, &i) in a.ids.iter().enumerate() {
                         let out = self.pending[p];
