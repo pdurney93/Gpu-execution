@@ -169,6 +169,65 @@ class SurfaceTest(unittest.TestCase):
             for key, values in plan.get_face_discharge().items():
                 np.testing.assert_array_equal(values, flux[key])
 
+    @unittest.skipUnless(os.environ.get("FLOODWARP_CUDA_RESTART") == "1", "requires FloodWarp CUDA")
+    def test_floodwarp_storm_restart(self):
+        import warp as wp
+        from validation.hancock_channel import channel
+
+        wp.init()
+        solver, _ = channel(nx=48, ny=16, mode=None, device="cuda:0")
+        solver.run_device_loop(duration=132.0, use_cuda_graph=True)
+        saved = solver.capture_state()
+        report = solver.run_device_loop(duration=19.0, use_cuda_graph=True)
+        end = solver.capture_state()
+        wp.synchronize_device("cuda:0")
+        with Surface.from_floodwarp(saved) as plan:
+            self._compare_snapshot(plan, saved, 0.0)
+            slot = plan.checkpoint()
+            result = plan.run(19.0)
+            self.assertEqual(result["steps"], report["steps"])
+            self.assertEqual(result["total_steps"], end["steps"])
+            self.assertEqual(result["rejected_cfl_trials"], report["rejected_cfl_trials"])
+            self.assertAlmostEqual(result["time_s"], end["time"])
+            self.assertLess(abs(result["balance_error_m3"]), 1.0e-8)
+            self._compare_snapshot(plan, end, 1.0e-7)
+            plan.restore(slot)
+            self._compare_snapshot(plan, saved, 0.0)
+            self.assertEqual(plan.run(1.0)["total_steps"], saved["steps"] + 2)
+        with self.assertRaisesRegex(ValueError, "clock"):
+            Surface.from_floodwarp(dict(saved, steps=0))
+        with self.assertRaisesRegex(RuntimeError, "solver guard"):
+            Surface.from_floodwarp(dict(saved, initial_volume=0.0))
+        saved["arrays"]["maximum"][:] = 0.0
+        with self.assertRaisesRegex(RuntimeError, "peak"):
+            Surface.from_floodwarp(saved)
+
+    def _compare_snapshot(self, plan, state, tolerance):
+        ref = state["arrays"]
+        soil, rain, _ = plan.get_cumulative_depths()
+        incoming, outgoing = plan.get_boundary_volumes()
+        actual = dict(
+            q=plan.get_conservative_state(),
+            maximum=plan.get_max_water_depth(),
+            soil=soil,
+            rain_sum=rain,
+            inflow=incoming,
+            outflow=outgoing,
+        )
+        for kind, faces in (
+            ("flux", plan.get_face_discharge()),
+            ("volume", plan.get_cumulative_face_volumes()),
+        ):
+            for axis in ("x", "y"):
+                actual[kind + "_" + axis] = faces["q" + axis]
+        for name, values in actual.items():
+            target = ref[name]
+            if name.startswith("flux"):
+                target = target[:, 0]
+            np.testing.assert_allclose(
+                values, target.reshape(values.shape), atol=tolerance, rtol=tolerance, err_msg=name
+            )
+
     def test_guard_and_validation(self):
         z = np.zeros((2, 2))
         for bad in (

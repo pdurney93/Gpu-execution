@@ -42,6 +42,24 @@ def _series(series, *, rain=False):
     return t, v
 
 
+def _flood_history(state, nx, ny):
+    fields = state["arrays"]
+    cfl = np.asarray(fields["fv2_cfl_predictor"]).item()
+    controls = [cfl, state["initial_volume"], state["time"], state["steps"]]
+    planes = [_plane(controls, (4,), "restart controls", positive=True)]
+    for name in ("maximum", "soil", "rain_sum", "inflow", "outflow"):
+        planes.append(_plane(fields[name], (nx * ny,), name, positive=True))
+    for kind in ("flux", "volume"):
+        for axis, count in (("x", (nx + 1) * ny), ("y", nx * (ny + 1))):
+            key = kind + "_" + axis
+            values = fields[key]
+            if kind == "flux":
+                # The zeroth component is the accepted unit-width discharge.
+                values = values.reshape(count, 3)[:, 0]
+            planes.append(_plane(values, (count,), key))
+    return tuple(planes)
+
+
 class Surface(_TransientWorker):
     """Resident shallow-water plan, with physical fields in SI units.
 
@@ -88,6 +106,7 @@ class Surface(_TransientWorker):
         stage_series_x=None,
         stage_series_y=None,
         exponential_infiltration=None,
+        _history=None,
     ):
         binary = executable()
         if binary is None:
@@ -111,7 +130,7 @@ class Surface(_TransientWorker):
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
         extra = []
-        if any(counts) or exponential_infiltration is not None:
+        if _history is not None or any(counts) or exponential_infiltration is not None:
             extra.append(np.array([*counts, int(exponential_infiltration is not None)], dtype="<i4"))
             for pair in series:
                 extra.extend(pair)
@@ -140,7 +159,11 @@ class Surface(_TransientWorker):
             _plane(hv, self.shape, "hv"),
             *self._stages(stage_x, stage_y),
         )
-        self._open([binary, "--surface-forcing" if extra else "--surface", "-"])
+        command = "--surface-forcing" if extra else "--surface"
+        if _history is not None:
+            command = "--surface-restart"
+            planes += _history
+        self._open([binary, command, "-"])
         try:
             self.settings = json.loads(self._write(planes))
         except BaseException:
@@ -149,14 +172,16 @@ class Surface(_TransientWorker):
 
     @classmethod
     def from_floodwarp(cls, state):
-        """Bind an unadvanced FloodWarp HancockSolver.capture_state() snapshot.
+        """Start or resume a FloodWarp HancockSolver.capture_state() snapshot.
 
-        Importing an initial snapshot needs no Warp runtime. For subsequent
-        intervals retain this plan and use its device checkpoints.
+        No Warp runtime is needed for import. Use device checkpoints once
+        the plan is resident. The clock and cumulative budgets continue.
         """
         config = state["configuration"]
-        if state["time"] != 0 or state["steps"] != 0:
-            raise ValueError("expected an unadvanced FloodWarp state")
+        time = float(state["time"])
+        steps = operator.index(state["steps"])
+        if not np.isfinite(time) or time < 0 or not 0 <= steps < 2**53 or (time == 0) != (steps == 0):
+            raise ValueError("invalid FloodWarp checkpoint clock")
         required = {
             "method": "fv1_hancock",
             "limiter": "adaptive",
@@ -185,12 +210,15 @@ class Surface(_TransientWorker):
             raise ValueError("uniform FloodWarp grid required")
         nx, ny = config["nx"], config["ny"]
         fields = state["arrays"]
-        for key in ("soil", "rain_sum", "inflow", "outflow", "volume_x", "volume_y", "fv2_cfl_predictor"):
-            if np.any(fields[key]):
-                raise ValueError(f"nonzero initial FloodWarp history {key}")
         q = fields["q"].reshape(ny, nx, 3)
-        if not np.array_equal(fields["maximum"].reshape(ny, nx), q[..., 0]):
-            raise ValueError("noninitial peak water history")
+        if steps:
+            options["_history"] = _flood_history(state, nx, ny)
+        else:
+            for key in ("soil", "rain_sum", "inflow", "outflow", "volume_x", "volume_y", "fv2_cfl_predictor"):
+                if np.any(fields[key]):
+                    raise ValueError(f"nonzero initial FloodWarp history {key}")
+            if not np.array_equal(fields["maximum"].reshape(ny, nx), q[..., 0]):
+                raise ValueError("noninitial peak water history")
         for key, target in (
             ("bed", "bed_elevation"),
             ("manning", "manning_n"),
@@ -247,6 +275,7 @@ class Surface(_TransientWorker):
             elapsed=values[1],
             time_s=values[2],
             steps=int(values[3]),
+            total_steps=int(values[9]),
             minimum_dt=values[4],
             maximum_dt=values[5],
             rejected_cfl_trials=int(values[6]),

@@ -100,8 +100,15 @@ impl Surface {
         Ok((n, 2 * n + ny + nx))
     }
 
+    /// Accepted CFL prediction, initial volume, time, step count, peak,
+    /// soil, rain, gross inflow/outflow, unit discharges and face volumes.
+    pub fn history_len(n: usize, faces: usize) -> usize {
+        4 + 5 * n + 2 * faces
+    }
+
     /// Inputs are mask, X/Y boundary codes, seven scalar controls, then
     /// row-major bed, Manning n, rain, infiltration, h, hu, hv and X/Y stages.
+    /// A restart appends exactly history_len(n, f) additional values.
     pub fn prepare(
         nx: usize,
         ny: usize,
@@ -112,8 +119,10 @@ impl Surface {
         pci: &str,
     ) -> Result<Self> {
         let (n, f) = Self::dimensions(nx, ny)?;
+        let count = 7 + 7 * n + f;
+        let resumed = values.len() == count + Self::history_len(n, f);
         if ids.len() != n + f
-            || values.len() != 7 + 7 * n + f
+            || (!resumed && values.len() != count)
             || ids[..n].iter().any(invalid_mask)
             || ids[n..].iter().any(invalid_boundary)
             || values.iter().any(nonfinite)
@@ -129,10 +138,19 @@ impl Surface {
         let mut data = vec![0.; 16 + 12 * n + 3 * f];
         data[..7].copy_from_slice(&values[..7]);
         data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
-        data[16 + 12 * n..16 + 12 * n + f].copy_from_slice(&values[7 + 7 * n..]);
+        data[16 + 12 * n..16 + 12 * n + f].copy_from_slice(&values[7 + 7 * n..count]);
         let mut depth = 0.;
         let mut error = 0.;
         for k in 0..n {
+            let dry = ids[k] == 0 || data[16 + 4 * n + k] == 0.;
+            if resumed
+                && dry
+                && (data[16 + 4 * n + k] != 0.
+                    || data[16 + 5 * n + k] != 0.
+                    || data[16 + 6 * n + k] != 0.)
+            {
+                return Err("invalid dry or inactive restart cell".into());
+            }
             if ids[k] == 0 {
                 for j in 4..7 {
                     data[16 + j * n + k] = 0.;
@@ -152,6 +170,33 @@ impl Surface {
         data[10] = depth * data[0] * data[1];
         if !data[10].is_finite() {
             return Err("invalid surface inventory".into());
+        }
+        if resumed {
+            let history = &values[count..];
+            if history[..4 + 5 * n].iter().any(negative)
+                || history[2] <= 0.
+                || history[3] < 1.
+                || history[3].fract() != 0.
+                || history[3] >= (1u64 << 53) as f64
+            {
+                return Err("invalid surface history".into());
+            }
+            for k in 0..n {
+                if history[4 + k] < data[16 + 4 * n + k] {
+                    return Err("peak smaller than accepted depth".into());
+                }
+                if ids[k] == 0 {
+                    for j in 0..5 {
+                        if history[4 + j * n + k] != 0. {
+                            return Err("inactive cell with nonzero surface history".into());
+                        }
+                    }
+                }
+            }
+            data[7] = 1.; // initialize report clock without launching a trial
+            data[9..13].copy_from_slice(&history[..4]);
+            data[16 + 7 * n..16 + 12 * n].copy_from_slice(&history[4..4 + 5 * n]);
+            data[16 + 12 * n + f..].copy_from_slice(&history[4 + 5 * n..]);
         }
         let fields = 16 + 30 * n + 8 * f + n.div_ceil(256) + f.div_ceil(256);
         let mut p = [0i32; 32];
@@ -181,6 +226,12 @@ impl Surface {
             let mut cmd = engine.record()?;
             cmd.launch("sw_report", p, 256);
             let report = cmd.finish(true)?;
+            if resumed {
+                // Apply the same mass gate used at every accepted endpoint.
+                let mut out = [0.; REPORT];
+                engine.run(&start, &mut out)?;
+                engine.run(&report, &mut out)?;
+            }
             Ok(Self {
                 engine,
                 start,
@@ -214,7 +265,7 @@ impl Surface {
     }
 
     fn regions(&self) -> [(usize, usize); 2] {
-        [(9, 3), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
+        [(9, 4), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
     }
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;

@@ -79,8 +79,8 @@ the warm timers. These are single measurements on one workload.
 
 ## Resident channel storm sequence
 
-Use Surface.from_floodwarp(solver.capture_state()) at time zero with the
-native FloodWarp Hancock configuration. It checks the numerical options
+Use Surface.from_floodwarp(solver.capture_state()) with an initial or accepted
+native FloodWarp Hancock snapshot. It checks the numerical options
 before binding. Further intervals and checkpoints use the Vulkan plan.
 The absolute simulation clock, finite-support piecewise-linear rain,
 per-cell multipliers, optional exponential infiltration history and
@@ -148,3 +148,25 @@ Vulkan ledger retrieval took 8.9 ms. The first CUDA ledger call included
 output verification took 0.183 s. Maximum absolute differences were
 1.60e-7 m³ for volume and 3.21e-8 m²/s for unit discharge. Total inflow
 was 293.03939 versus 293.03938 m³ and outflow 713.21819 versus 713.21819 m³.
+
+## Mid-storm CUDA to Vulkan restart
+
+With the same FloodWarp checkout, put its root and src directory on
+PYTHONPATH. Run the following with the release worker on a CUDA host.
+
+```sh
+(cd platform && FLOODWARP_CUDA_RESTART=1 python -m unittest test_surface -k floodwarp)
+```
+
+The native 48 × 16 channel uses dense CUDA graphs to 132 s, 185 accepted
+steps into the first storm. Capture the solver and finish the CUDA
+reference before starting Vulkan. After import, every accepted field,
+maximum, unit discharge, rain, infiltration and volume ledger matched
+the stored values exactly. Both advanced 19 s to 151 s in 27 steps
+without a retry. Maximum errors were 5.97e-9 over h, hu and hv,
+6.03e-9 m²/s for unit discharge and 6.10e-7 m³ for integrated face
+volumes. Vulkan balance error was 1.82e-12 m³. The test also verifies
+on-device restoration, invalid clocks, understated peaks and incorrect
+initial volume. This is a restart check. There is no speed claim for
+this small case. Only accepted physical histories transfer. Internal
+CUDA graph and diagnostic histogram state stay with FloodWarp.

@@ -146,5 +146,10 @@ with Surface(bed_elevation=bed, depth=depth, dx=2, dy=2, manning_n=0.03) as mode
     h, hu, hv = model.get_conservative_state().transpose(2, 0, 1)
 ```
 
+To resume an accepted uniform-grid FloodWarp Hancock snapshot, pass
+`solver.capture_state()` to `Surface.from_floodwarp`. The new plan resumes
+at the saved simulation time. Each call reports both interval steps and
+total_steps. Use device checkpoints for further restores in the same plan.
+
 See [shallow-water qualification](platform/results/surface-gtx1050/README.md)
 for the supported inputs, limitations and physical CUDA comparison.

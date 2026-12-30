@@ -394,7 +394,7 @@ fn field_response(output: &mut impl Write, result: Result<Vec<f64>>) -> Result<(
     Ok(())
 }
 
-pub fn surface(pci: &str, timed: bool) -> Result<()> {
+pub fn surface(pci: &str, timed: bool, restart: bool) -> Result<()> {
     use gpu_execution_fvm::{Surface, SurfaceForcing};
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -413,15 +413,23 @@ pub fn surface(pci: &str, timed: bool) -> Result<()> {
         forcing.exponential = options[3] != 0;
         forcing.data = read_values::<f64>(&mut input, forcing.len_for(n)?)?;
     }
-    let mut plan = Surface::prepare(
+    let extra = if restart {
+        Surface::history_len(n, f)
+    } else {
+        0
+    };
+    let mut plan = match Surface::prepare(
         nx,
         ny,
         header[2] != 0,
         &read_values::<i32>(&mut input, n + f)?,
-        &read_values::<f64>(&mut input, 7 + 7 * n + f)?,
+        &read_values::<f64>(&mut input, 7 + 7 * n + f + extra)?,
         forcing,
         pci,
-    )?;
+    ) {
+        Ok(plan) => plan,
+        Err(error) => return frame(&mut output, "error", error.to_string().as_bytes()),
+    };
     prepared(
         &mut output,
         plan.device(),

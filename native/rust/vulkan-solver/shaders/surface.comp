@@ -504,6 +504,7 @@ void main() {
         if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
             s[0]=2.0LF;
         d[9]=s[7];d[11]=s[16];s[2]=s[16];
+        d[12]+=s[3];s[9]=d[12];
         s[7]=totals[0].w;s[8]=losses[0];
     }
 #endif
