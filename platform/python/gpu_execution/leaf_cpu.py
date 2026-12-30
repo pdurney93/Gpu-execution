@@ -26,15 +26,47 @@ class LeafSurface(_Leaf):
         if isinstance(threads, bool) or not 1 <= self.threads <= 256:
             raise ValueError("Expected 1 to 256 threads")
         self._open([executable(), str(self.threads), "leaf"])
+        self._upload_bytes = self._download_bytes = self._sampling_bytes = 0
         flags = self._send(b"", payload)
         self._sparse_pressure = b"leaf_sparse_pressure" in flags
         self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
-        self.settings = dict(leaf_forward_roots=b"leaf_forward_roots" in flags,
+        self._rollback = b"leaf_undo" in flags
+        self.settings = dict(leaf_undo=self._rollback,
+                             leaf_separate_state=b"leaf_separate_state" in flags,
+                             leaf_forward_roots=b"leaf_forward_roots" in flags,
                              leaf_selected_gradients=b"leaf_selected_gradients" in flags,
                              leaf_gauges=b"leaf_gauges" in flags,
                              leaf_separate_fields=b"leaf_separate_fields" in flags,
                              leaf_actions=b"leaf_actions" in flags)
+
+    def _send(self, command, values, *, out=None):
+        frames = tuple(values)
+        count = sum(v.nbytes for v in frames)
+        if command.startswith((b"gauges ", b"trajectory ")):
+            self._sampling_bytes += count
+        else:
+            self._upload_bytes += count
+        return super()._send(command, frames, out=out)
+
+    def _receive(self, out=None):
+        result = super()._receive(out)
+        if out is not None:
+            self._download_bytes += out.nbytes
+        return result
+
+    def take_transfers(self):
+        """Count array payloads on the CPU worker pipe, with gauge metadata separate."""
+        report = dict(transport="cpu_pipe", bulk_upload_bytes=self._upload_bytes,
+                      bulk_download_bytes=self._download_bytes, sampling_request_bytes=self._sampling_bytes)
+        self._upload_bytes = self._download_bytes = self._sampling_bytes = 0
+        return report
+
+    def undo_interval(self):
+        """Restore the previous accepted signed state, volumes and pressure counters once."""
+        if not self._rollback:
+            raise RuntimeError("Update the CPU worker for local interval undo")
+        self._call("undo")
 
     def _check_support(self, sparse):
         if self.pressure and sparse and not self._sparse_pressure:

@@ -26,25 +26,11 @@ pub(super) fn request(
         }
         codes.push(k);
     }
-    engine.saved.state.clone_from(&engine.state);
-    engine.saved.volume.clone_from(&engine.volume);
-    let schedules = std::mem::take(&mut engine.schedules);
-    let counters = engine.two.as_ref().map(substeps);
-    let stats = engine.pressure.as_ref().map(pressure_stats);
+    engine.save_interval();
     match engine.windows(&times, &codes, limit, sparse) {
         Ok(fields) => Ok(crate::encode(&fields)),
         Err(reason) => {
-            std::mem::swap(&mut engine.saved.state, &mut engine.state);
-            std::mem::swap(&mut engine.saved.volume, &mut engine.volume);
-            engine.schedules = schedules;
-            engine.valid_ids = false;
-            if let (Some(sub), Some((steps, rejected))) = (&mut engine.two, counters) {
-                sub.steps = steps;
-                sub.rejected = rejected;
-            }
-            if let (Some(p), Some(old)) = (&mut engine.pressure, stats) {
-                p.stats = old;
-            }
+            engine.undo_interval()?;
             Err(format!("{ROLLBACK}: {reason}"))
         }
     }
@@ -62,9 +48,47 @@ fn pressure_stats(p: &Projection) -> projection::Statistics {
 pub(super) struct Backup {
     state: Vec<State>,
     volume: Vec<f64>,
+    schedules: Vec<[f64; 4]>,
+    counters: Option<(usize, usize)>,
+    stats: Option<projection::Statistics>,
+    pub(super) ready: bool,
 }
 
 impl Engine {
+    // One native transaction for a single step, interval or complete
+    // gauge history. run() clears the next signed face ledger, so swap
+    // storage here instead of copying a second full array of integrals.
+    pub(super) fn save_interval(&mut self) {
+        let saved = &mut self.saved;
+        saved.state.clone_from(&self.state);
+        saved.volume.resize(self.volume.len(), 0.);
+        std::mem::swap(&mut saved.volume, &mut self.volume);
+        std::mem::swap(&mut saved.schedules, &mut self.schedules);
+        saved.counters = self.two.as_ref().map(substeps);
+        saved.stats = self.pressure.as_ref().map(pressure_stats);
+        saved.ready = true;
+    }
+
+    pub(super) fn undo_interval(&mut self) -> Result<()> {
+        let saved = &mut self.saved;
+        if !std::mem::take(&mut saved.ready) {
+            return Err(format!("{ROLLBACK}: no interval available to undo"));
+        }
+        std::mem::swap(&mut saved.state, &mut self.state);
+        std::mem::swap(&mut saved.volume, &mut self.volume);
+        std::mem::swap(&mut saved.schedules, &mut self.schedules);
+        self.valid_ids = false;
+        if let (Some(sub), Some((steps, rejected))) = (&mut self.two, saved.counters) {
+            sub.steps = steps;
+            sub.rejected = rejected;
+        }
+        if let (Some(p), Some(old)) = (&mut self.pressure, saved.stats) {
+            p.stats = old;
+            p.previous_dt = 0.;
+        }
+        Ok(())
+    }
+
     fn windows(
         &mut self,
         times: &[f64],

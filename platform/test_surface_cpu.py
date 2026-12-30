@@ -99,6 +99,17 @@ class CpuTests(unittest.TestCase):
             np.testing.assert_allclose(fields, [[.006, 0., 0., .01, .004, 0., 0.]], atol=1.e-15)
             np.testing.assert_array_equal(plan.face_volumes(), 0.)
 
+            self.assertTrue(plan.settings["leaf_separate_state"])
+            self.assertTrue(plan.settings["leaf_undo"])
+            plan.take_transfers()
+            plan.undo_interval()
+            self.assertEqual(plan.take_transfers()["bulk_upload_bytes"], 0)
+            with self.assertRaisesRegex(RuntimeError, "no interval available"):
+                plan.undo_interval()
+            with self.assertRaisesRegex(RuntimeError, "local interval rolled back.*step limit"):
+                plan.advance(1., 1, sparse=True)
+            _, again, _ = plan.advance(1., 100, sparse=True)
+            np.testing.assert_array_equal(again, fields)
             gauges = [("rain", [0]), ("depth", [0, 0]), ("volume", [1])]
             with self.assertRaisesRegex(RuntimeError, "local observation rolled back"):
                 plan.advance_gauges([.25, .25], gauges, 1, sparse=True)

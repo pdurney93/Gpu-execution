@@ -227,6 +227,8 @@ def channel(control):
                     split = solver._plan.settings.get("leaf_separate_fields", False)
                     if split and not solver._plan._separate_fields:
                         solver._plan.separate_fields()
+                    worker = solver._plan
+                    setup_traffic = worker.take_transfers()
                     started = perf_counter()
                     if mode == "gauges":
                         row = solver.run_gauges(times=times, gauges=gauges)
@@ -240,6 +242,7 @@ def channel(control):
                             q = solver.cells.q.numpy()
                             samples.append(np.r_[q[nodes, 0], q[nodes, 1]])
                     elapsed = perf_counter()-started
+                    traffic = worker.take_transfers()
                     state = solver.get_conservative_state().copy()
                     totals = solver.cells.totals.numpy().copy()
                     faces = solver.get_interval_face_volumes().copy()
@@ -257,7 +260,23 @@ def channel(control):
                         "cells", "faces", "loop_seconds", "setup_seconds")}
                     residual = solver.cumulative_accounting()["residual"]
                     assert abs(residual) < 1.e-4
+                    undo_s = 0.
+                    if label == "candidate" and mode == "windows" and worker.settings.get("leaf_undo"):
+                        worker.take_transfers()
+                        begin = perf_counter()
+                        worker.undo_interval()
+                        undo_s = perf_counter()-begin
+                        assert worker.take_transfers()["bulk_upload_bytes"] == 0
+                        previous = worker.face_volumes().copy()
+                        with np.testing.assert_raises_regex(RuntimeError, "local interval rolled back"):
+                            worker.advance(20., 1, sparse=False)
+                        np.testing.assert_array_equal(worker.face_volumes(), previous)
+                        _, (q, ledger), _ = worker.advance(20., 1000, sparse=False)
+                        np.testing.assert_array_equal(q, state)
+                        np.testing.assert_array_equal(ledger, totals)
+                        np.testing.assert_array_equal(worker.face_volumes(), faces)
                     print("channel result", json.dumps(dict(label=label, mode=mode, split=split,
+                          setup_traffic=setup_traffic, interval_traffic=traffic, undo_s=undo_s,
                           wall_s=elapsed, residual_m3=residual, **stats)), flush=True)
         finally:
             if label == "control":

@@ -177,14 +177,23 @@ fn boundaries(mesh: &mut Mesh, r: &mut impl BufRead) -> Result<()> {
     Ok(())
 }
 
-fn upload(state: &mut [State], r: &mut impl BufRead) -> Result<()> {
-    for s in state {
+fn upload(state: &mut [State], r: &mut impl BufRead, separate: bool) -> Result<()> {
+    for s in &mut *state {
         s.q = [number(r)?, number(r)?, number(r)?];
         if s.q[0] < 0. {
             return Err("negative starting depth".into());
         }
-        for t in &mut s.totals {
-            *t = number(r)?;
+        if !separate {
+            for t in &mut s.totals {
+                *t = number(r)?;
+            }
+        }
+    }
+    if separate {
+        for s in state {
+            for t in &mut s.totals {
+                *t = number(r)?;
+            }
         }
     }
     Ok(())
@@ -236,8 +245,11 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
     {
         return Err("worker reserved for a fixed trajectory".into());
     }
-    if matches!(operation, Some("planes" | "controls" | "state")) {
+    if matches!(operation, Some("planes" | "controls" | "state" | "state-fields")) {
         engine.valid_ids = false;
+    }
+    if matches!(operation, Some("state" | "state-fields" | "pressure" | "subcycle" | "trajectory")) {
+        engine.saved.ready = false;
     }
     match operation {
         Some("trajectory") => linear::record(engine, r, words),
@@ -278,8 +290,12 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             controls(&mut engine.mesh, r)?;
             Ok(vec![])
         }
-        Some("state") => {
-            upload(&mut engine.state, r)?;
+        Some("undo") => {
+            engine.undo_interval()?;
+            Ok(vec![])
+        }
+        Some("state" | "state-fields") => {
+            upload(&mut engine.state, r, operation == Some("state-fields"))?;
             Ok(vec![])
         }
         Some("pressure") => {
@@ -401,7 +417,14 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             let sparse = arg::<usize>(&mut words)? != 0;
             let one = arg::<usize>(&mut words)? != 0;
             let fixed = arg::<usize>(&mut words)? != 0;
-            let header = engine.run(duration, limit, sparse, one, fixed, false)?;
+            engine.save_interval();
+            let header = match engine.run(duration, limit, sparse, one, fixed, false) {
+                Ok(header) => header,
+                Err(reason) => {
+                    engine.undo_interval()?;
+                    return Err(format!("local interval rolled back: {reason}"));
+                }
+            };
             let width = if one { 11 } else { 7 };
             let mut frame = Vec::with_capacity(8 * (header.len() + width * engine.state.len()));
             frame.put(&header);
@@ -422,7 +445,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
     };
     reply(
         output,
-        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients leaf_forward_roots".to_vec()),
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients leaf_forward_roots leaf_undo leaf_separate_state".to_vec()),
     )?;
     let mut line = String::new();
     loop {
@@ -433,11 +456,11 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
         let result = request(&mut engine, input, &line);
         let failed = match &result {
             Ok(_) => false,
-            Err(msg) => !msg.starts_with(gauges::ROLLBACK),
+            Err(msg) => !msg.starts_with(gauges::ROLLBACK) && !msg.starts_with("local interval rolled back"),
         };
         reply(output, result)?;
-        // A short control/restart frame or failed interval invalidates this
-        // worker. FloodWarp keeps the complete pre-interval host state.
+        // A malformed input frame can desynchronise the pipe. Only
+        // errors following a complete transaction permit another call.
         if failed {
             return Ok(());
         }

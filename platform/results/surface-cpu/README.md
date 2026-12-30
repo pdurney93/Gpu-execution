@@ -313,3 +313,13 @@ to eight with seven. The latter needed 16 pressure solves, down from
 All gradients were identical. The seven-slot action workspace reached
 152.54 MB on the 304,552-cell river. This includes allocated scratch
 retained from previous actions and excludes the forward worker.
+
+[Lateral strips](lateral.json) compares a one-strip halo against extending
+a row only at wet or forced edges. On 524,288 cells and four EPYC 7763
+threads the winding channel fell from 122 to 56 ms, isolated ponds
+from 110 to 46 ms and expanding fronts from 108 to 71 ms. Automatic
+selection took 55, 48 and 72 ms against dense 497, 497 and 728 ms.
+Final states and signed volumes agreed exactly. With coherent wet rows,
+compact took 13.8 versus dense 180.2 ms at 2%, 150.7 versus 225.9 ms
+at 50%, and 294.3 versus 289.9 ms at full coverage. On 2,097,152 cells
+at 2% the corresponding times were 45.7 and 695 ms.
