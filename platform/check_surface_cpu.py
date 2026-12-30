@@ -251,6 +251,35 @@ def check_leaf_pressure():
             np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
 
 
+def check_sparse_projection():
+    """Dry pressure rows and remote sources survive switches of support."""
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 1, 1) for y in range(48) for x in range(112)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 1, "quadtree")
+    x, y = grid.centres.T
+    channel = (y < 5) | ((y > 18) & (y < 21) & (x < 50))
+    model = create_local_solver(grid, bed_elevation=np.where(y < 5, 0., 2.),
+                                manning_n=.027, maximum_dt=.16, device="cpu",
+                                implicit_gravity=True, pressure_mask=channel)
+    model.set_water_depth(np.where(y < 5, 1.+.006*np.sin(x/5.), 0.))
+    with LeafSurface.from_floodwarp(model, threads=1) as full, LeafSurface.from_floodwarp(model, threads=4) as thin:
+        for index, rate in enumerate((0., np.where((x > 80) & (y > 36), .005, 0.), .001, 0.)):
+            model.set_source_rates(rain=rate, infil=np.where(y > 5, .0005, 0.))
+            full.bind_forcing(model)
+            thin.bind_forcing(model)
+            expected, fields, _ = full.advance(.85, 1000, sparse=False)
+            stats, values, _ = thin.advance(.85, 1000, sparse=True)
+            for key in ("steps", "rejected_cfl_trials", "pressure_solves", "pressure_iterations"):
+                assert stats[key] == expected[key]
+            assert stats["pressure_solves"] > 0
+            if index < 2:
+                assert stats["cells"] < expected["cells"]
+            np.testing.assert_array_equal(values, fields)
+            np.testing.assert_array_equal(thin.face_volumes(), full.face_volumes())
+
+
 def check_signed_projection():
     """Both sides of the packed operator, including a partial pressure mask."""
     from floodwarp import LocalGrid, create_local_solver
@@ -514,6 +543,7 @@ if __name__ == "__main__":
     check_local_actions()
     check_leaf_pressure()
     check_signed_projection()
+    check_sparse_projection()
     check_two_rate()
     check_dry_clock()
     check_boundary_actions()

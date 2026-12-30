@@ -122,7 +122,10 @@ pub(super) fn record(
     let rows = arg::<usize>(&mut words)?;
     let count = arg::<usize>(&mut words)?;
     let mut limit = arg::<usize>(&mut words)?;
-    if e.pressure.as_ref().is_some_and(automatic_pressure) || e.two.is_some() || e.trajectory.is_some() {
+    if e.pressure.as_ref().is_some_and(automatic_pressure)
+        || e.two.is_some()
+        || e.trajectory.is_some()
+    {
         return Err("expected a fresh single-rate trajectory with a fixed method".into());
     }
     if !(1..=65536).contains(&rows)
@@ -172,14 +175,13 @@ pub(super) fn record(
         p.candidate.resize(p.faces.len(), Face::default());
         extra_bytes = p.candidate.capacity() * std::mem::size_of::<Face>() + p.loaded.capacity();
     }
-    let sparse = e.pressure.is_none();
     let initial = e.state.clone();
     let mut windows = Vec::with_capacity(rows);
     let mut reply = vec![0.; 4 + rows + count];
     let mut begin = 0;
     e.recording = Some(Vec::new());
     for (row, dt) in durations.into_iter().enumerate() {
-        let summary = e.run(dt, limit, sparse, false, false, row != 0)?;
+        let summary = e.run(dt, limit, true, false, false, row != 0)?;
         limit -= summary[1] as usize;
         let stop = e.recording.as_ref().unwrap().len();
         let end = begin + sizes[row];
@@ -283,7 +285,8 @@ pub(super) fn request(
 impl Trajectory {
     fn bytes(&self) -> usize {
         use std::mem::size_of_val as bytes;
-        let mut size = self.extra_bytes + bytes(self.initial.as_slice())
+        let mut size = self.extra_bytes
+            + bytes(self.initial.as_slice())
             + bytes(self.controls.as_slice())
             + bytes(self.trial.as_slice())
             + bytes(self.clock.as_slice())

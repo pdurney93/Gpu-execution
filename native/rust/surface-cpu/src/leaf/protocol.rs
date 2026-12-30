@@ -56,6 +56,7 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
             skew,
             complete: 0,
             boundary: false,
+            projected: false,
             control: Control {
                 n: rough,
                 ..Control::default()
@@ -228,7 +229,10 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
     let mut words = line.split_whitespace();
     let operation = words.next();
     if engine.trajectory.is_some()
-        && !matches!(operation, Some("leaf-replay" | "leaf-jvp" | "leaf-vjp" | "statistics"))
+        && !matches!(
+            operation,
+            Some("leaf-replay" | "leaf-jvp" | "leaf-vjp" | "statistics")
+        )
     {
         return Err("worker reserved for a fixed trajectory".into());
     }
@@ -308,7 +312,20 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
                 parents.push(p);
                 rows = count;
             }
-            engine.pressure = Some(Projection::new(&engine.mesh, ids, &parents, auto)?);
+            let pressure = Projection::new(&engine.mesh, ids, &parents, auto)?;
+            // A compact pressure interval must own every incident face
+            // of every packed row, even when its initial depth is zero.
+            // Leave the automatic occupancy survey entirely hydraulic.
+            for site in &mut engine.mesh.sites {
+                site.projected = false;
+            }
+            if !auto {
+                for &i in &pressure.ids {
+                    engine.mesh.sites[i].projected = true;
+                }
+            }
+            engine.valid_ids = false;
+            engine.pressure = Some(pressure);
             Ok(vec![])
         }
         Some("subcycle") => {
@@ -405,7 +422,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
     };
     reply(
         output,
-        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected".to_vec()),
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure".to_vec()),
     )?;
     let mut line = String::new();
     loop {

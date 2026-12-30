@@ -13,6 +13,7 @@ class LeafSurface(_Leaf):
 
     supports_face_prediction = True
     supports_pressure_actions = True
+    supports_sparse_pressure = True
     _report_size = 8
     _rollback = False
 
@@ -26,11 +27,24 @@ class LeafSurface(_Leaf):
             raise ValueError("Expected 1 to 256 threads")
         self._open([executable(), str(self.threads), "leaf"])
         flags = self._send(b"", payload)
+        self._sparse_pressure = b"leaf_sparse_pressure" in flags
         self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
         self.settings = dict(leaf_gauges=b"leaf_gauges" in flags,
                              leaf_separate_fields=b"leaf_separate_fields" in flags,
                              leaf_actions=b"leaf_actions" in flags)
+
+    def _check_support(self, sparse):
+        if self.pressure and sparse and not self._sparse_pressure:
+            raise RuntimeError("Update the Rust CPU worker for sparse single-rate pressure")
+
+    def advance(self, duration, limit, *, sparse, one=False, fixed=False):
+        self._check_support(sparse)
+        return super().advance(duration, limit, sparse=sparse, one=one, fixed=fixed)
+
+    def advance_gauges(self, durations, gauges, limit, *, sparse):
+        self._check_support(sparse)
+        return super().advance_gauges(durations, gauges, limit, sparse=sparse)
 
     def record_observations(self, durations, groups, *, limit=1000000):
         """Record a fixed single-rate method and its accepted pressure statistics."""

@@ -30,6 +30,7 @@ struct Site {
     complete: usize,
     control: Control,
     boundary: bool,
+    projected: bool,
 }
 
 struct Edge {
@@ -148,7 +149,7 @@ impl Active {
 
     fn seed(mesh: &Mesh, state: &[State], i: usize) -> bool {
         let site = &mesh.sites[i];
-        state[i].q != [0.; 3] || site.control.rain > 0. || site.boundary
+        state[i].q != [0.; 3] || site.control.rain > 0. || site.boundary || site.projected
     }
 
     // The production switch counts the two-ring stencil. The compact
@@ -615,7 +616,7 @@ impl Engine {
         let automatic = !one && self.pressure.as_ref().is_some_and(automatic_pressure);
         if let Some(sub) = &mut self.two {
             if sparse {
-                return Err("sparse requires single-rate explicit hydraulics".into());
+                return Err("sparse requires single-rate hydraulics".into());
             }
             if !append {
                 sub.steps = 0;
@@ -627,8 +628,8 @@ impl Engine {
             if !append {
                 p.stats = projection::Statistics::default();
             }
-            if sparse {
-                return Err("sparse requires explicit local hydraulics".into());
+            if sparse && (p.auto || one) {
+                return Err("sparse pressure requires a fixed single-rate interval".into());
             }
         }
         self.schedules.clear();
@@ -963,6 +964,7 @@ mod tests {
                 complete: 0,
                 control: Control::default(),
                 boundary: false,
+                projected: false,
             });
         }
         for i in 0..2 {

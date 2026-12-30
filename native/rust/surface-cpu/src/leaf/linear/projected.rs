@@ -56,12 +56,18 @@ fn side<const N: usize>(
     }
     let speed = (momentum + tau * e.mesh.physics.gravity * h * normal / site.width[axis]) / depth
         + (Jet::constant(1.) - (delta[0] - delta[1]) / depth) * delta[2 + axis];
-    Side { depth: h, bed, normal, offset, speed }
+    Side {
+        depth: h,
+        bed,
+        normal,
+        offset,
+        speed,
+    }
 }
 
 fn provisional<const N: usize>(e: &Engine, l: Layout, k: usize, dt: f64, v: &mut [f64]) {
     let at = l.face(k);
-    if N != 1 && v[at..at+5] == [0.; 5] {
+    if N != 1 && v[at..at + 5] == [0.; 5] {
         return;
     }
     let f = &e.mesh.edges[k];
@@ -83,12 +89,18 @@ fn provisional<const N: usize>(e: &Engine, l: Layout, k: usize, dt: f64, v: &mut
     let flow = speed * h - 0.5 * nu.max(abs(speed)) * residual - scale * jump;
     let momentum = -0.5 * (nu - abs(speed)).positive() * h * (b.speed - a.speed);
     let weight = scale * tau * f.span;
-    map.output([at, at+1, at+2, at+3, at+4], [flow, momentum, weight, jump, h]);
+    map.output(
+        [at, at + 1, at + 2, at + 3, at + 4],
+        [flow, momentum, weight, jump, h],
+    );
 }
 
 pub(super) fn predict<const R: bool>(e: &Engine, l: Layout, dt: f64, v: &mut [f64]) {
     for &k in &e.active.faces {
-        if e.pressure.is_some() && k < l.interior && e.faces[e.active.edge[k]].limit == f64::INFINITY {
+        if e.pressure.is_some()
+            && k < l.interior
+            && e.faces[e.active.edge[k]].limit == f64::INFINITY
+        {
             if R {
                 provisional::<20>(e, l, k, dt, v);
             } else {
@@ -112,7 +124,7 @@ fn correct_face<const N: usize>(
 ) {
     let k = p.faces[index];
     let at = l.face(k);
-    if N != 1 && v[at..at+5] == [0.; 5] {
+    if N != 1 && v[at..at + 5] == [0.; 5] {
         return;
     }
     let f = &e.mesh.edges[k];
@@ -120,15 +132,15 @@ fn correct_face<const N: usize>(
     let [i, j] = [p.row[a], p.row[b]];
     let mut map = Local::<N>::new(v);
     let start = l.end + 16;
-    let da = map.input(start+i, p.cycle.delta[i]);
-    let db = map.input(start+j, p.cycle.delta[j]);
+    let da = map.input(start + i, p.cycle.delta[i]);
+    let db = map.input(start + j, p.cycle.delta[j]);
     let raw = p.candidate[index];
     let value = map.input(at, raw.flux[0]);
-    let momentum = map.input(at+1, raw.flux[1]);
-    let weight = map.input(at+2, raw.flux[2]);
-    let jump = map.input(at+3, raw.pressure[0]) + 0.5 * (db-da);
-    let depth = (map.input(at+4, raw.pressure[1]) + 0.25 * (da+db)).positive();
-    let flow = value - weight * (db-da) / (dt*f.span);
+    let momentum = map.input(at + 1, raw.flux[1]);
+    let weight = map.input(at + 2, raw.flux[2]);
+    let jump = map.input(at + 3, raw.pressure[0]) + 0.5 * (db - da);
+    let depth = (map.input(at + 4, raw.pressure[1]) + 0.25 * (da + db)).positive();
+    let flow = value - weight * (db - da) / (dt * f.span);
     let up = usize::from(flow.x < 0.);
     let cell = f.ends[up];
     let face = &e.mid[e.active.cell[cell]];
@@ -136,24 +148,27 @@ fn correct_face<const N: usize>(
     let h = map.input(mid, face.q[0]);
     let mut flux = [flow; 3];
     for t in 1..3 {
-        let q = map.input(mid+t, face.q[t]);
-        let x = map.input(mid+4+t, face.slopes[0][1+t]);
-        let y = map.input(mid+8+t, face.slopes[1][1+t]);
-        let delta = f.offset[2*up]*x + f.offset[2*up+1]*y;
-        flux[t] = flow * (q/h + delta);
+        let q = map.input(mid + t, face.q[t]);
+        let x = map.input(mid + 4 + t, face.slopes[0][1 + t]);
+        let y = map.input(mid + 8 + t, face.slopes[1][1 + t]);
+        let delta = f.offset[2 * up] * x + f.offset[2 * up + 1] * y;
+        flux[t] = flow * (q / h + delta);
     }
     let axis = f.axis;
     let wa = e.mesh.sites[a].width[axis];
     let wb = e.mesh.sites[b].width[axis];
     let force = e.mesh.physics.gravity * depth * jump / (wa + wb);
-    flux[1+axis] = flux[1+axis] + momentum;
-    map.output([at, at+1, at+2, at+3, at+4], [flux[0], flux[1], flux[2], -wa*force, wb*force]);
+    flux[1 + axis] = flux[1 + axis] + momentum;
+    map.output(
+        [at, at + 1, at + 2, at + 3, at + 4],
+        [flux[0], flux[1], flux[2], -wa * force, wb * force],
+    );
 }
 
 pub(super) fn correct<const R: bool>(e: &Engine, l: Layout, dt: f64, v: &mut [f64]) {
     let p = e.pressure.as_ref().unwrap();
     if R {
-        v[l.end+16..].fill(0.);
+        v[l.end + 16..].fill(0.);
     }
     for (index, &k) in p.faces.iter().enumerate() {
         if e.faces[e.active.edge[k]].limit == f64::INFINITY {
@@ -172,6 +187,7 @@ pub(super) fn correct<const R: bool>(e: &Engine, l: Layout, dt: f64, v: &mut [f6
 fn assemble<const R: bool>(
     p: &mut Projection,
     m: &Mesh,
+    set: &Active,
     faces: &[Interface],
     l: Layout,
     dt: f64,
@@ -185,9 +201,13 @@ fn assemble<const R: bool>(
         let mut load = 0.;
         for link in m.row(i) {
             let at = l.face(link.face());
-            let span = if link.side() == 0 { -link.span } else { link.span };
+            let span = if link.side() == 0 {
+                -link.span
+            } else {
+                link.span
+            };
             if R {
-                v[at] += dt * span * v[first+j];
+                v[at] += dt * span * v[first + j];
             } else {
                 load += v[at] * span;
             }
@@ -196,9 +216,8 @@ fn assemble<const R: bool>(
             p.cycle.b[j] = dt * load;
         }
     }
-    // The single-rate pressure path uses the full face order.
     for &k in &p.faces {
-        if faces[k].limit != f64::INFINITY {
+        if faces[set.edge[k]].limit != f64::INFINITY {
             continue;
         }
         let [a, b] = m.edges[k].ends;
@@ -206,7 +225,7 @@ fn assemble<const R: bool>(
         let difference = p.cycle.delta[j] - p.cycle.delta[i];
         let at = l.face(k) + 2;
         if R {
-            v[at] += difference * (v[first+i] - v[first+j]);
+            v[at] += difference * (v[first + i] - v[first + j]);
         } else {
             let term = v[at] * difference;
             p.cycle.b[i] += term;
@@ -218,6 +237,7 @@ fn assemble<const R: bool>(
 pub(super) fn solve<const R: bool>(
     p: &mut Projection,
     m: &Mesh,
+    set: &Active,
     faces: &[Interface],
     l: Layout,
     dt: f64,
@@ -228,7 +248,7 @@ pub(super) fn solve<const R: bool>(
         p.cycle.b.copy_from_slice(&v[first..]);
     } else {
         p.cycle.b.fill(0.);
-        assemble::<false>(p, m, faces, l, dt, v);
+        assemble::<false>(p, m, set, faces, l, dt, v);
     }
     // Restore the converged primal increment after the derivative solve.
     // Reuse the exact original weights, hierarchy and true residual check.
@@ -241,7 +261,7 @@ pub(super) fn solve<const R: bool>(
     p.stats.ratio = p.stats.ratio.max(ratio);
     v[first..].swap_with_slice(&mut p.cycle.delta);
     if R {
-        assemble::<true>(p, m, faces, l, dt, v);
+        assemble::<true>(p, m, set, faces, l, dt, v);
     }
     Ok(())
 }

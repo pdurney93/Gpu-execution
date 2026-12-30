@@ -307,6 +307,69 @@ def select_worker(control):
             os.environ["SURFACE_CPU_BIN"] = previous
 
 
+def projected_river(control):
+    """Compare complete fields and fixed-clock actions using the same prepared mask."""
+    from benchmarks import floodplain_six_weeks as flood
+    from benchmarks.floodplain_crest import CASE, _forcing
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    case, table = flood.read_case(CASE)
+    assert case.grid.n == 304552
+    wet = np.flatnonzero(case.depth > .01)
+    ids = wet[np.linspace(0, len(wet)-1, 512, dtype=int)]
+    print("mesh input", flood.input_id(CASE), flush=True)
+    for label in ("control", "candidate"):
+        worker = control if label == "control" else None
+        with select_worker(worker), case.solver("rust:cpu", integration="single-packed") as model:
+            _forcing(model, case, table[0])
+            outlets = np.flatnonzero(model.faces.kind.numpy() == 5)
+            gauges = [("depth", ids), ("hu", ids), ("volume", outlets)]
+            with LeafSurface.from_floodwarp(model, threads=4) as plan:
+                clock = np.full(45, 20.)
+                started = perf_counter()
+                stats, fields, _ = plan.advance_gauges(clock, gauges, 10000, sparse=worker is None)
+                elapsed = perf_counter()-started
+                volumes = plan.face_volumes()
+                if worker:
+                    expected, water, samples = fields, volumes, stats
+                else:
+                    np.testing.assert_array_equal(fields, expected)
+                    np.testing.assert_array_equal(volumes, water)
+                    np.testing.assert_array_equal(stats["gauges"], samples["gauges"])
+                    for k in ("steps", "rejected_cfl_trials", "pressure_solves", "pressure_iterations"):
+                        assert stats[k] == samples[k]
+                    assert stats["cells"] < .25*samples["cells"]
+                assert stats["pressure_solves"] > 0 and stats["pressure_max_residual_ratio"]**2 <= 1.01
+                report = {key: value for key, value in stats.items() if not isinstance(value, np.ndarray)}
+                print("packed river", json.dumps(dict(label=label, wall_s=elapsed, **report)), flush=True)
+            with LeafSurface.from_floodwarp(model, threads=4) as plan:
+                sample = plan.record_observations([1.]*8, [gauges]*8)
+                assert sample["pressure_solves"] > 0
+                rng = np.random.default_rng(583219)
+                direction = dict(manning=.005*rng.normal(size=case.grid.n))
+                seed = rng.normal(size=sample["predictions"].size)
+                start = perf_counter()
+                replay, values = plan.fixed_action()
+                forward = perf_counter()
+                jvp, tangent = plan.fixed_action(direction=direction)
+                middle = perf_counter()
+                vjp, gradient = plan.fixed_action(seed=seed, checkpoints=3)
+                finish = perf_counter()
+                np.testing.assert_array_equal(values, sample["predictions"])
+                lhs, rhs = seed @ tangent, gradient["manning"] @ direction["manning"]
+                np.testing.assert_allclose(lhs, rhs, rtol=2.e-9, atol=2.e-10)
+                if worker:
+                    target = (values, tangent, gradient)
+                else:
+                    np.testing.assert_array_equal(values, target[0])
+                    np.testing.assert_array_equal(tangent, target[1])
+                    for key in gradient:
+                        np.testing.assert_allclose(gradient[key], target[2][key], rtol=1.e-12, atol=1.e-12)
+                print("packed actions", json.dumps(dict(label=label, n=len(values), dot=[float(lhs), float(rhs)],
+                      record_loop_s=sample["loop_seconds"], replay_s=forward-start, tangent_s=middle-forward,
+                      reverse_s=finish-middle, replay=replay, jvp=jvp, vjp=vjp)), flush=True)
+
+
 def pressure_start(control=None):
     """Compare packed solves on both builds or test warm initialisation."""
     from benchmarks import floodplain_six_weeks as flood
@@ -573,6 +636,7 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--projected", type=Path, help="compare signed pressure work and actions")
     parser.add_argument("--matrix", type=Path, help="compare packed CPU pressure builds")
     parser.add_argument("--warm", action="store_true", help="profile pressure initialisation")
     parser.add_argument("--contraction", type=Path, help="compare two transpose factorizations")
@@ -586,7 +650,9 @@ if __name__ == "__main__":
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.matrix is not None:
+    if args.projected is not None:
+        projected_river(args.projected)
+    elif args.matrix is not None:
         pressure_start(args.matrix)
     elif args.warm:
         pressure_start()
