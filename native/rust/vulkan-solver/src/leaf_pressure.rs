@@ -141,12 +141,15 @@ impl Projection {
         let mut q = p;
         let rows = p[4];
         cmd.launch("lf_gr_system", p, rows);
-        for (j, &(r, e)) in self.levels.iter().enumerate().skip(1) {
-            q[13] = j as i32;
-            if e > 0 {
-                cmd.launch("lf_gr_links", q, e as i32);
+        // A derivative load uses the converged primal operator unchanged.
+        if p[30] < 3 {
+            for (j, &(r, e)) in self.levels.iter().enumerate().skip(1) {
+                q[13] = j as i32;
+                if e > 0 {
+                    cmd.launch("lf_gr_links", q, e as i32);
+                }
+                cmd.launch("lf_gr_refresh", q, r as i32);
             }
-            cmd.launch("lf_gr_refresh", q, r as i32);
         }
         cmd.launch("lf_gr_init", p, 256);
         // Continue an unfinished solve in the next recorded trial slot.
@@ -179,7 +182,7 @@ impl Projection {
         }
         cmd.launch("lf_gr_residual", p, rows);
         cmd.launch("lf_gr_check", p, 256);
-        if p[10] > 0 {
+        if p[30] < 3 && p[10] > 0 {
             cmd.launch("lf_gr_correct", p, p[10]);
         }
     }

@@ -20,6 +20,11 @@
 #define RAW (ATHETA+p.n)
 #define ATRACE (RAW+3*M)
 #define ADELTA (ATRACE+16*M)
+// Each projected face also contributes to the two cell depths and
+// independent normal and tangential slope components.
+#define EXTRAS p.delta
+#define PREVIOUS_DELTA (EXTRAS+6*M)
+#define HAS_LOAD (PREVIOUS_DELTA+ROWS)
 #define LOW_FROUDE false
 #include "surface_partials.glsl"
 
@@ -203,7 +208,7 @@ void tangentPredict(int k) {
 void pullPredict(int k) {
     dvec3 v=dvec3(0.);
     dvec4 dx=dvec4(0.),dy=dvec4(0.);
-    double bed=0.0LF;
+    double bed=0.0LF,firstDepth=0.0LF;
     for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
         int edge=edgeAt(e),f=abs(edge)-1;
         int side=edge>0?0:1;
@@ -213,6 +218,12 @@ void pullPredict(int k) {
         dvec4 grad=dvec4(getFlux(base+4*M,f),d[base+7*M+f]);
         dx+=d[GEOM+(2+2*side)*M+f]*grad;
         dy+=d[GEOM+(3+2*side)*M+f]*grad;
+        if(ROWS>0 && PRESSURE_FACE(f)>=0 && d[WEIGHT(0)+PRESSURE_FACE(f)]>0.0LF) {
+            int at=EXTRAS+3*side*M+f;
+            firstDepth+=d[at];
+            int axis=indices[AXIS+f];
+            dx.x+=d[at+(axis+1)*M];dy.x+=d[at+(2-axis)*M];
+        }
     }
     dvec4 x=fieldAt(SX,k),ys=fieldAt(SY,k),da[4];
     for(int i=0;i<4;i++) da[i]=dvec4(0.);
@@ -241,7 +252,7 @@ void pullPredict(int k) {
     }
     for(int i=0;i<4;i++) putField(ADELTA+4*i*p.n,k,da[i]);
     d[ABED+k]+=bed;
-    v.x+=d[ATHETA+k]*d[AREA+k]/DT;
+    v.x+=d[ATHETA+k]*d[AREA+k]/DT+firstDepth;
     putState(AFIRST,k,stateAt(AFIRST,k)+v);
 }
 void pullFirst(int k) {
@@ -253,7 +264,7 @@ void pullFirst(int k) {
             if(f>=INTERIOR) continue;
             int j=indices[(edge>0?RIGHT:LEFT)+f];
             if(d[FIRST+j]<=DRY) continue;
-            int axis=2*indices[AXIS+f],other=indices[AXIS+M+e];
+            int axis=2*indices[AXIS+f],other=indices[p.rhs+e];
             w-=d[METRIC+e]*fieldAt(ADELTA+4*(axis+int(edge>0))*p.n,k);
             w+=d[METRIC+other]*fieldAt(ADELTA+4*(axis+int(edge<0))*p.n,j);
         }

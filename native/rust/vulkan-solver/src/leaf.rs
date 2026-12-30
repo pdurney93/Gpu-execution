@@ -30,6 +30,7 @@ pub struct Leaf {
     single: Vec<Replay>,
     batch: Vec<Replay>,
     projected: bool,
+    projection: Projection,
     cycle: Option<Replay>,
     choose: Option<Replay>,
     pub schedules: Vec<f64>,
@@ -211,8 +212,8 @@ impl Leaf {
         let projected = p[4] != 0;
         crate::leaf_subcycle::bind(fast, &mut ids, &mut fields, &mut p)?;
         if !actions.is_empty() {
-            if projected || !fast.is_empty() {
-                return Err("local actions require single-rate explicit steps".into());
+            if !fast.is_empty() {
+                return Err("local actions require single-rate steps".into());
             }
             actions::workspace(&mut ids, &mut fields, &mut p, actions)?;
         }
@@ -287,6 +288,7 @@ impl Leaf {
                 params: p,
                 candidates: None,
                 projected,
+                projection,
                 cycle,
                 choose,
                 schedules: Vec::new(),

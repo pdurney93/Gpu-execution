@@ -769,9 +769,12 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
         &read_values::<i32>(&mut input, 3 * m)?,
         &read_values::<f64>(&mut input, 6 * m)?,
         &read_values::<f64>(&mut input, 2 * interior)?,
-        &if matches!(mode, "--surface-leaf-pressure" | "--surface-leaf-cycle") {
+        &if matches!(
+            mode,
+            "--surface-leaf-pressure" | "--surface-leaf-cycle" | "--surface-leaf-pressure-actions"
+        ) {
             let len = read_values::<i32>(&mut input, 1)?[0] as usize;
-            if (len == 0 && mode == "--surface-leaf-pressure") || len > 32 * (n + m) + 64 {
+            if (len == 0 && mode != "--surface-leaf-cycle") || len > 32 * (n + m) + 64 {
                 return Err("invalid leaf projection dimensions".into());
             }
             read_values::<i32>(&mut input, len)?
@@ -783,7 +786,10 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
         } else {
             Vec::new()
         },
-        &if mode == "--surface-leaf-actions" {
+        &if matches!(
+            mode,
+            "--surface-leaf-actions" | "--surface-leaf-pressure-actions"
+        ) {
             read_values::<i32>(&mut input, 2)?
         } else {
             Vec::new()
@@ -794,12 +800,16 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{},"leaf_history":{}}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{},"leaf_pressure_actions":{},"leaf_history":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
         started.elapsed().as_secs_f64(),
-        mode == "--surface-leaf-actions",
+        matches!(
+            mode,
+            "--surface-leaf-actions" | "--surface-leaf-pressure-actions"
+        ),
+        mode == "--surface-leaf-pressure-actions",
         plan.action_history()
     );
     session_reply(

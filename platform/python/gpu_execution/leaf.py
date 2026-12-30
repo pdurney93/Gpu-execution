@@ -252,8 +252,8 @@ class _Leaf(_Worker):
         """Reserve this worker for single-rate fixed-clock trials from the current state."""
         if not self.settings.get("leaf_actions"):
             raise RuntimeError("Prepare a signed-grid action worker before recording observations")
-        if self.pressure or self.subcycle or not self.has_state or not self.has_controls:
-            raise ValueError("Bind an explicit single-rate leaf model")
+        if self.subcycle or not self.has_state or not self.has_controls:
+            raise ValueError("Bind a single-rate leaf model")
         if getattr(self, "_sample_count", 0):
             raise RuntimeError("This plan already holds a recorded trajectory")
         count = len(groups)
@@ -283,13 +283,18 @@ class _Leaf(_Worker):
         line = f"trajectory {count} {samples} {int(limit)}\n"
         raw = self._send(line.encode(), (times, np.array(sizes, dtype="<u4"), np.concatenate(ids)))
         data = np.frombuffer(raw, dtype="<f8")
-        if len(data) < 4 or len(data) != 4+count+samples+int(data[0]) or not np.isfinite(data).all():
+        extra = 3 if self.settings.get("leaf_pressure_actions") else 0
+        if len(data) < 4 or len(data) != 4+extra+count+samples+int(data[0]) or not np.isfinite(data).all():
             self.close()
             raise RuntimeError("Invalid local trajectory")
         self._sample_count = samples
-        return dict(steps=int(data[0]), rejected_cfl_trials=int(data[1]), loop_seconds=float(data[2]),
-                    action_bytes=int(data[3]), stops=data[4:4+count].astype(np.int64),
-                    predictions=data[4+count:4+count+samples], clock=data[4+count+samples:])
+        end = 4+count+samples
+        result = dict(steps=int(data[0]), rejected_cfl_trials=int(data[1]), loop_seconds=float(data[2]),
+                      action_bytes=int(data[3]), stops=data[4:4+count].astype(np.int64),
+                      predictions=data[4+count:end], clock=data[end:len(data)-extra])
+        if extra:
+            self._pressure_stats(result, data[-3:])
+        return result
 
     def _planes(self, fields):
         parts = [np.array([len(fields)], dtype="<u4")]
@@ -320,6 +325,8 @@ class _Leaf(_Worker):
             frames.append(_field(seed, (count,)))
         capacity = self.settings.get("leaf_history", 0)
         header = 5 if capacity else 3
+        if self.settings.get("leaf_pressure_actions"):
+            header += 3
         reply = np.empty(length+header, dtype="<f8")
         self._send(f"leaf-{action} {int(checkpoints)}\n".encode(), frames, out=reply)
         if not np.isfinite(reply).all():
@@ -327,6 +334,8 @@ class _Leaf(_Worker):
         stats = dict(replay_steps=int(reply[0]), seconds=float(reply[1]), action_bytes=int(reply[2]))
         if capacity:
             stats.update(tape_steps=capacity, hydraulic_batches=int(reply[3]), retained_steps=int(reply[4]))
+        if self.settings.get("leaf_pressure_actions"):
+            self._pressure_stats(stats, reply[5:8])
         values = reply[header:]
         if seed is None:
             return stats, values
@@ -340,6 +349,7 @@ class LeafSurface(_Leaf):
     """Direct Vulkan signed-face Hancock execution in the finite-volume worker."""
 
     supports_local_actions = True
+    supports_pressure_actions = True
     supports_subcycles = True
     supports_face_prediction = True
     supports_measured_switching = True
@@ -375,14 +385,6 @@ class LeafSurface(_Leaf):
         command = "--surface-leaf"
         self.pressure = hierarchy is not None
         self.subcycle = fast is not None
-        if action_capacity is not None:
-            steps, samples = action_capacity
-            if (self.pressure or self.subcycle or not 1 <= operator.index(steps) <= 2**24
-                    or not 1 <= operator.index(samples) <= 2**20):
-                raise ValueError("Expected explicit single-rate local action dimensions")
-            self._capacity = steps, samples
-            command = "--surface-leaf-actions"
-            payload += (np.array(self._capacity, dtype="<u4"),)
         if hierarchy is not None:
             command = "--surface-leaf-pressure"
             levels = hierarchy.levels
@@ -401,6 +403,14 @@ class LeafSurface(_Leaf):
             maps = np.concatenate(arrays).astype("<i4")
             payload += (np.array([maps.size], dtype="<u4"), maps)
             self._report_size += 3
+        if action_capacity is not None:
+            steps, samples = action_capacity
+            if (self.subcycle or not 1 <= operator.index(steps) <= 2**24
+                    or not 1 <= operator.index(samples) <= 2**20):
+                raise ValueError("Expected single-rate local action dimensions")
+            self._capacity = steps, samples
+            command = "--surface-leaf-pressure-actions" if self.pressure else "--surface-leaf-actions"
+            payload += (np.array(self._capacity, dtype="<u4"),)
         self.fast = 0
         if fast is not None:
             if hierarchy is None:
@@ -423,6 +433,11 @@ class LeafSurface(_Leaf):
         if predictor == "face":
             self._send(b"predict-substeps\n", ())
 
+    def _pressure_stats(self, result, counters):
+        result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,
+                      pressure_solves=int(counters[0]), pressure_iterations=int(counters[1]),
+                      pressure_max_residual_ratio=float(counters[2]))
+
     def _details(self, reply):
         result = dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
         if self.auto_switch:
@@ -437,9 +452,7 @@ class LeafSurface(_Leaf):
                     for kind, steps, dt, wall, rejected, inner, retries, iterations in timings
                 ]
         if self.hierarchy is not None:
-            result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,
-                          pressure_solves=int(reply[9]), pressure_iterations=int(reply[10]),
-                          pressure_max_residual_ratio=float(reply[11]))
+            self._pressure_stats(result, reply[9:12])
         if self.fast:
             result.update(subcycle_predictor=self.predictor, subcycle_cells=self.fast, substeps=int(reply[self._report_size-2]),
                           rejected_substeps=int(reply[self._report_size-1]))

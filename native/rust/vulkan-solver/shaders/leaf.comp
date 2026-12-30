@@ -350,7 +350,7 @@ double faceCap(int f) {
     }
     return cap;
 }
-#if defined(LF_AD_REWIND) || defined(LF_AD_CLOCK) || defined(LF_AD_CHECK) || defined(LF_AD_RAW) || defined(LF_AD_CLEAR) || defined(LF_AD_SEED) || defined(LF_AD_START) || defined(LF_AD_PREDICT) || defined(LF_AD_FACE) || defined(LF_AD_LIMIT) || defined(LF_AD_ACCEPT) || defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE) || defined(LF_AD_PULL_LIMIT) || defined(LF_AD_PULL_FACE) || defined(LF_AD_PULL_PREDICT) || defined(LF_AD_PULL_FIRST)
+#if defined(LF_AD_REWIND) || defined(LF_AD_CLOCK) || defined(LF_AD_CHECK) || defined(LF_AD_RAW) || defined(LF_AD_CLEAR) || defined(LF_AD_SEED) || defined(LF_AD_START) || defined(LF_AD_PREDICT) || defined(LF_AD_FACE) || defined(LF_AD_LIMIT) || defined(LF_AD_ACCEPT) || defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE) || defined(LF_AD_PULL_LIMIT) || defined(LF_AD_PULL_FACE) || defined(LF_AD_PULL_PREDICT) || defined(LF_AD_PULL_FIRST) || defined(LF_AD_GR_SEED) || defined(LF_AD_GR_ROW) || defined(LF_AD_GR_FINISH)
 #include "leaf_actions.glsl"
 #include "leaf_face_actions.glsl"
 #endif
@@ -429,6 +429,12 @@ void main() {
     if(id<M && s[10]!=0.0LF) faceAction(id,true);
 #elif defined(LF_AD_PULL_PREDICT)
     if(id<p.n && s[10]!=0.0LF) pullPredict(id);
+#elif defined(LF_AD_GR_SEED)
+    if(id<M && s[10]!=0.0LF && isProjected(id)) correctionSeeds(id);
+#elif defined(LF_AD_GR_ROW)
+    if(id<ROWS && s[10]!=0.0LF) projectionLoad(id,p.offset==2);
+#elif defined(LF_AD_GR_FINISH)
+    if(id<M && s[10]!=0.0LF && isProjected(id)) tangentCorrection(id);
 #elif defined(LF_AD_PULL_FIRST)
     if(id<p.n && s[10]!=0.0LF) pullFirst(id);
 #elif defined(LF_INIT)

@@ -28,6 +28,19 @@
 #define PRESSURE_ROW(k) indices[p.anchor+(k)]
 #define PRESSURE_FACE(f) indices[p.x+(f)]
 
+// The pressure correction uses the normal, time-centred speed of
+// each trace. Remove only the predictor's explicit normal acceleration.
+double projectedSpeed(int f,int k,int side,int axis,double width) {
+    int normal=axis==0?SX:SY;
+    dvec3 q=stateAt(MID,k);
+    double u=(q[1+axis]+0.5LF*DT*G*d[FIRST+k]*d[normal+k]/width)/q.x;
+    dvec4 grad=d[GEOM+(2+2*side)*M+f]*fieldAt(SX,k)+d[GEOM+(3+2*side)*M+f]*fieldAt(SY,k);
+    return u+(1.0LF-(grad.x-grad.y)/q.x)*grad[2+axis];
+}
+double projectedJump(int f,int a,int b,int axis,double dz) {
+    int tangent=axis==0?SY:SX;
+    return (d[FIRST+b]-d[FIRST+a])+dz+(d[GEOM+(5-axis)*M+f]*d[tangent+b]-d[GEOM+(3-axis)*M+f]*d[tangent+a]);
+}
 bool projectFace(int f,int e) {
     d[WEIGHT(0)+e]=0.0LF;
     int a=indices[LEFT+f],b=indices[RIGHT+f],axis=indices[AXIS+f];
@@ -35,22 +48,16 @@ bool projectFace(int f,int e) {
     double dz=d[BED+b]-d[BED+a],ha=qa.x,hb=qb.x;
     double cutDepth=min(ha-max(dz,0.0LF),hb+min(dz,0.0LF));
     if(cutDepth<=DRY) return false;
-    int normal=axis==0?SX:SY,tangent=axis==0?SY:SX;
-    double jump=(hb-ha)+dz+(d[GEOM+(5-axis)*M+f]*d[tangent+b]-d[GEOM+(3-axis)*M+f]*d[tangent+a]);
+    int normal=axis==0?SX:SY;
+    double jump=projectedJump(f,a,b,axis,dz);
     if(abs(jump)>0.3LF*cutDepth) return false;
     double va=abs(qa[axis+1])/ha,vb=abs(qb[axis+1])/hb;
     if(va>sqrt(G*ha) || vb>sqrt(G*hb)) return false;
     double wa=d[WIDTH+axis*p.n+a],wb=d[WIDTH+axis*p.n+b];
     if(DT*(sqrt(G*max(ha,hb))+max(va,vb))<0.32LF*min(wa,wb)) return false;
     double depth=0.5LF*(ha+hb-abs(dz)),tau=0.5LF*DT;
-    dvec3 l=stateAt(MID,a),r=stateAt(MID,b);
     double sa=d[normal+a],sb=d[normal+b];
-    double ua=(l[1+axis]+tau*G*ha*sa/wa)/l.x;
-    double ub=(r[1+axis]+tau*G*hb*sb/wb)/r.x;
-    dvec4 dl=d[GEOM+2*M+f]*fieldAt(SX,a)+d[GEOM+3*M+f]*fieldAt(SY,a);
-    dvec4 dr=d[GEOM+4*M+f]*fieldAt(SX,b)+d[GEOM+5*M+f]*fieldAt(SY,b);
-    ua+=(1.0LF-(dl.x-dl.y)/l.x)*dl[2+axis];
-    ub+=(1.0LF-(dr.x-dr.y)/r.x)*dr[2+axis];
+    double ua=projectedSpeed(f,a,0,axis,wa),ub=projectedSpeed(f,b,1,axis,wb);
     double speed=(wb*ua+wa*ub)/(wa+wb);
     double mismatch=jump-0.5LF*(sa+sb);
     double scale=tau*G*depth/(0.5LF*(wa+wb));
@@ -160,9 +167,12 @@ void pressureStep(){
     double b=0.0LF;
     if(id<ROWS){
         int k=indices[p.b+id];
-        double diag0=diagonal(0,id);
-        d[INV(0)+id]=1.0LF/diag0;
-        if(diag0!=d[AREA+k]){
+        // Action loads already contain db - dA*x or an adjoint seed.
+        // The matrix and its preconditioner are unchanged.
+        double diag0=p.offset>=3?0.0LF:diagonal(0,id);
+        if(p.offset>=3) b=d[LOAD+id];
+        else d[INV(0)+id]=1.0LF/diag0;
+        if(p.offset<3 && diag0!=d[AREA+k]){
             for(int e=rowBegin(k);e<rowBegin(k+1);e++){
                 int linkId=edgeAt(e),f=abs(linkId)-1;
                 double rate=d[FACES+f]*d[GEOM+f];
@@ -187,7 +197,7 @@ void pressureStep(){
     if(s[10]==0.0LF) {if(lane==0) enableCycle(false);return;}
     double norm2=residualNorm(true);
     if(lane==0){
-        TOL=max(d[9],1.e-18LF*norm2);
+        TOL=max(p.offset>=3?1.e-288LF:d[9],1.e-18LF*norm2);
         STEPS=0.0LF;
         if(LAST_LEVEL!=0) RHO=0.0LF;
         enableCycle(norm2>TOL);

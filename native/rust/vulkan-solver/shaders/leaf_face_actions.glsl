@@ -169,7 +169,14 @@ dvec3 pullAccept(int f,out dvec2 pressure) {
     }
     return v;
 }
+#include "leaf_projected.glsl"
+
 void faceAction(int f,bool reverse) {
+    if(ROWS>0 && isProjected(f)) {
+        if(reverse) pullProjected(f);
+        else tangentProjected(f);
+        return;
+    }
     int a=indices[LEFT+f],b=indices[RIGHT+f],axis=indices[AXIS+f];
     int i=a<0?b:a,j=b<0?a:b;
     int kind=int(d[KIND+f]);
@@ -226,6 +233,7 @@ void faceAction(int f,bool reverse) {
     }
     dvec2 pressure;
     dvec3 seed=pullAccept(f,pressure);
+    if(ROWS>0) seed.x+=loadSeed(f,a,b);
     if(axis==1) seed.yz=seed.zy;
     if(kind==1) seed.xz=dvec2(0.);
     dvec3 dl=dvec3(0.),dr=dvec3(0.);

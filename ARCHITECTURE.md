@@ -511,7 +511,7 @@ and plane batching in `platform/python/gpu_execution/leaf.py`.
 Preparation is opt-in. Ordinary signed-grid plans allocate no derivative
 workspace and compile no derivative pipelines at runtime.
 
-`src/leaf/actions.rs` records one single-rate explicit trajectory, including
+`src/leaf/actions.rs` records one single-rate trajectory, including
 the accepted dt after all retries. Each observation group ends an adaptive
 window. The root snapshot includes h, hu, hv, cumulative source and
 boundary accounting, terrain, friction, rates and external values.
@@ -532,9 +532,25 @@ partials shared with rectangular Hancock. Each face writes two
 disjoint reverse records. A cell collects all signed incidences,
 including split subfaces, and uses the opposite incidence's weight to
 transpose reconstruction. No floating point atomics or global Jacobian
-are required. Local pressure, multiple rates and adaptive branch
-decisions have no derivative in this signed-mesh interface. The
-structured pressure actions are separate and remain available.
+are required.
+
+For a packed pressure graph the direct worker also prepares
+`shaders/leaf_projected.glsl`. With signed incidence B and positive
+cell areas, the accepted system is A x = b for
+A = diag(area) + Bᵀ diag(weight) B. Projected faces and ordinary
+Riemann faces both contribute to b. The tangent solves
+A dx = db − Bᵀ diag(dweight) B x. The transpose reuses A and returns
+the load and weight contributions to the predictor, including the
+coarse/fine offsets. Both actions preserve the accepted correction
+and reuse the primal inverse diagonal or complete V-cycle. There is
+no derivative through the number of Krylov iterations. The worker
+checks the recomputed residual for every solve and continues PCG
+in nine-iteration blocks without repeating hydraulic updates. Projected
+steps use separate submissions for the primal solve, derivative solve
+and hydraulic finish. Solve counts include primal recomputation.
+Multirate signed meshes and method selection remain forward only.
+A fixed trial may change the projected face set. Each derivative
+holds the trial's branch choices and accepted clock fixed.
 
 Signed-grid plans use the structured worker's history limits
 `DW_VK_SURFACE_TAPE_MIB` (64 by default) and

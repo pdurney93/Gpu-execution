@@ -34,7 +34,12 @@ pub(super) fn workspace(
             }
         }
     }
+    p[22] = i32::try_from(ids.len())?;
     ids.extend(opposite);
+    if p[4] > 0 {
+        p[23] = i32::try_from(*fields)?;
+        *fields += 6 * m + 2 * p[4] as usize;
+    }
     p[26] = *fields as i32;
     *fields += 43 * n + 21 * m - inside;
     p[27] = *fields as i32;
@@ -62,9 +67,12 @@ pub(super) struct Trajectory {
     kinds: Vec<f64>,
     clear: Replay,
     retained: Option<Vec<(usize, Vec<f64>)>>,
-    primal: [Replay; 2],
-    tangent: [Replay; 2],
-    reverse: [Replay; 2],
+    primal: Vec<Vec<Replay>>,
+    tangent: Vec<Vec<Replay>>,
+    reverse: Vec<Vec<Replay>>,
+    continuations: Vec<Replay>,
+    pressure: [f64; 3],
+    last: [f64; 2],
     steps: usize,
     syncs: usize,
 }
@@ -77,7 +85,22 @@ enum Pass {
 }
 const BATCH: usize = 8;
 
-unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Result<Replay> {
+// Explicit runs can batch whole steps. Projected runs pause only at
+// pressure residual checks. A continuation extends the same PCG solve
+// without replaying the forcing, accumulating seeds or mutating the clock.
+unsafe fn fixed(leaf: &Leaf, p: Params, pass: Pass) -> Result<Vec<Vec<Replay>>> {
+    let mut runs = vec![sweep(leaf, p, pass, 1)?];
+    if !leaf.projected {
+        runs.push(sweep(leaf, p, pass, BATCH)?);
+    }
+    Ok(runs)
+}
+
+unsafe fn sweep(leaf: &Leaf, mut p: Params, pass: Pass, count: usize) -> Result<Vec<Replay>> {
+    let engine = &leaf.engine;
+    let mut commands = Vec::new();
+    let mut load = p;
+    load[30] = 3;
     let (n, m) = (p[0], p[1]);
     p[30] = if pass == Pass::Reverse { 2 } else { 1 };
     let mut cmd = engine.record()?;
@@ -92,6 +115,11 @@ unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Res
         cmd.launch("lf_predict", p, n);
         cmd.launch("lf_face", p, m);
         cmd.launch("lf_ad_check", p, 256);
+        if leaf.projected {
+            leaf.projection.record(&mut cmd, p);
+            commands.push(cmd.finish(true)?);
+            cmd = engine.record()?;
+        }
         cmd.launch("lf_donor", p, n);
         if pass != Pass::Primal {
             cmd.launch("lf_ad_raw", p, m);
@@ -103,6 +131,13 @@ unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Res
                 cmd.launch("lf_ad_start", p, n);
                 cmd.launch("lf_ad_predict", p, n);
                 cmd.launch("lf_ad_face", p, m);
+                if leaf.projected {
+                    cmd.launch("lf_ad_gr_row", p, p[4]);
+                    leaf.projection.record(&mut cmd, load);
+                    commands.push(cmd.finish(true)?);
+                    cmd = engine.record()?;
+                    cmd.launch("lf_ad_gr_finish", p, m);
+                }
                 cmd.launch("lf_ad_limit", p, n);
                 cmd.launch("lf_ad_accept", p, m);
                 cmd.launch("lf_ad_update", p, n);
@@ -111,6 +146,13 @@ unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Res
                 cmd.launch("lf_ad_seed", p, p[29]);
                 cmd.launch("lf_ad_pull_update", p, n);
                 cmd.launch("lf_ad_pull_limit", p, n);
+                if leaf.projected {
+                    cmd.launch("lf_ad_gr_seed", p, m);
+                    cmd.launch("lf_ad_gr_row", p, p[4]);
+                    leaf.projection.record(&mut cmd, load);
+                    commands.push(cmd.finish(true)?);
+                    cmd = engine.record()?;
+                }
                 cmd.launch("lf_ad_pull_face", p, m);
                 cmd.launch("lf_ad_pull_predict", p, n);
                 cmd.launch("lf_ad_pull_first", p, n);
@@ -119,7 +161,8 @@ unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Res
         }
         cmd.launch("lf_commit", p, n);
     }
-    cmd.finish(true)
+    commands.push(cmd.finish(true)?);
+    Ok(commands)
 }
 
 impl Leaf {
@@ -191,6 +234,7 @@ impl Leaf {
         }
         let root = self.checkpoints.save(&mut self.engine, &regions)?;
         let mut reply = vec![0.; 4 + dt.len() + codes.len()];
+        let mut pressure = [0.0_f64; 3];
         let mut clock = Vec::new();
         let mut windows = Vec::new();
         let mut first = 0;
@@ -223,6 +267,11 @@ impl Leaf {
             reply[0] += row[1];
             reply[1] += row[2];
             reply[2] += row[7];
+            if self.projected {
+                pressure[0] += row[9];
+                pressure[1] += row[10];
+                pressure[2] = pressure[2].max(row[11]);
+            }
             let next = first + sizes[i] as usize;
             let mut offsets = Vec::new();
             let mut addresses = Vec::new();
@@ -251,6 +300,17 @@ impl Leaf {
             clear.launch("lf_ad_clear", p, p[0]);
             let mut sweep = p;
             sweep[29] = *sizes.iter().max().unwrap();
+            let mut continuations = Vec::new();
+            if self.projected {
+                for mode in [1, 3] {
+                    let mut next = e.record()?;
+                    let mut q = p;
+                    q[30] = mode;
+                    next.launch("lf_begin", q, 256);
+                    self.projection.record(&mut next, q);
+                    continuations.push(next.finish(true)?);
+                }
+            }
             let t = Trajectory {
                 root,
                 regions,
@@ -264,18 +324,12 @@ impl Leaf {
                 },
                 clear: clear.finish(false)?,
                 retained: Some(Vec::new()),
-                primal: [
-                    fixed(e, p, Pass::Primal, 1)?,
-                    fixed(e, p, Pass::Primal, BATCH)?,
-                ],
-                tangent: [
-                    fixed(e, p, Pass::Tangent, 1)?,
-                    fixed(e, p, Pass::Tangent, BATCH)?,
-                ],
-                reverse: [
-                    fixed(e, sweep, Pass::Reverse, 1)?,
-                    fixed(e, sweep, Pass::Reverse, BATCH)?,
-                ],
+                primal: fixed(self, p, Pass::Primal)?,
+                tangent: fixed(self, p, Pass::Tangent)?,
+                reverse: fixed(self, sweep, Pass::Reverse)?,
+                continuations,
+                pressure: [0.; 3],
+                last: [0.; 2],
                 steps: 0,
                 syncs: 0,
             };
@@ -283,6 +337,9 @@ impl Leaf {
         }
         reply[3] = self.allocated_bytes() as f64;
         reply.extend(clock);
+        if self.projected {
+            reply.extend(pressure);
+        }
         Ok(reply)
     }
     pub fn fixed_action(
@@ -341,6 +398,7 @@ impl Trajectory {
     }
     fn reset(&mut self, l: &Leaf, index: usize) -> Result<()> {
         unsafe {
+            self.last = [0.; 2];
             l.engine.write_fields(12, &[index as f64])?;
             l.engine.run(&l.initial, &mut [0.; REPORT])?;
         }
@@ -349,24 +407,43 @@ impl Trajectory {
     fn run(&mut self, l: &Leaf, mut count: usize, pass: Pass) -> Result<()> {
         let mut report = [0.; REPORT];
         while count > 0 {
-            let batch = count >= BATCH;
+            let batch = !l.projected && count >= BATCH;
             let cmd = match pass {
                 Pass::Primal => &self.primal[batch as usize],
                 Pass::Tangent => &self.tangent[batch as usize],
                 Pass::Reverse => &self.reverse[batch as usize],
             };
-            if let Err(e) = unsafe { l.engine.run(cmd, &mut report) } {
-                if report[0] == 6. {
-                    return Err("fixed replay exceeds the cell CFL limit".into());
+            for (i, segment) in cmd.iter().enumerate() {
+                let mut current = segment;
+                loop {
+                    self.syncs += 1;
+                    if let Err(e) = unsafe { l.engine.run(current, &mut report) } {
+                        if report[0] == 6. {
+                            return Err("fixed replay exceeds the cell CFL limit".into());
+                        }
+                        if report[0] == 7. {
+                            return Err("fixed replay exceeds the face CFL limit".into());
+                        }
+                        return Err(e);
+                    }
+                    if report[6] == 0. {
+                        break;
+                    }
+                    current = self
+                        .continuations
+                        .get(i)
+                        .ok_or("unexpected pressure continuation")?;
                 }
-                if report[0] == 7. {
-                    return Err("fixed replay exceeds the face CFL limit".into());
+            }
+            if l.projected {
+                for (j, prev) in self.last.iter_mut().enumerate() {
+                    self.pressure[j] += report[17 + j] - *prev;
+                    *prev = report[17 + j];
                 }
-                return Err(e);
+                self.pressure[2] = self.pressure[2].max(report[19]);
             }
             let done = if batch { BATCH } else { 1 };
             self.steps += done;
-            self.syncs += 1;
             count -= done;
         }
         Ok(())
@@ -459,6 +536,7 @@ impl Trajectory {
             return Err("invalid signed-grid action".into());
         }
         self.syncs = 0;
+        self.pressure = [0.; 3];
         self.steps = 0;
         let matching = self.retained.take().as_ref() == Some(&controls);
         l.checkpoints.restore(&l.engine, self.root, &self.regions)?;
@@ -469,7 +547,7 @@ impl Trajectory {
                 l.engine.run(&self.clear, &mut [0.; REPORT])?;
             }
         }
-        let mut reply = vec![0.; 5];
+        let mut reply = vec![0.; if l.projected { 8 } else { 5 }];
         let mut keep = true;
         if let Some(weights) = seed {
             if weights.len() != self.samples || weights.iter().any(invalid) {
@@ -529,6 +607,9 @@ impl Trajectory {
         reply[1] = start.elapsed().as_secs_f64();
         reply[2] = l.allocated_bytes() as f64;
         reply[3] = self.syncs as f64;
+        if l.projected {
+            reply[5..8].copy_from_slice(&self.pressure);
+        }
         if reply.iter().any(invalid) {
             return Err("non-finite local derivative".into());
         }

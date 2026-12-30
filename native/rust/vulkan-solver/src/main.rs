@@ -24,6 +24,7 @@ fn main() -> Result<()> {
         "--surface-leaf"
             | "--surface-leaf-actions"
             | "--surface-leaf-pressure"
+            | "--surface-leaf-pressure-actions"
             | "--surface-leaf-cycle"
     ) {
         return session::leaf(&pci, &args[1]);

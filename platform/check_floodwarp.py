@@ -240,6 +240,28 @@ def local_channel():
         expected = .25*.0001*(grid.areas.sum()+grid.areas[3])
         np.testing.assert_allclose(after["rain"]-before["rain"], expected, atol=1.e-12)
 
+    # Use a single-rate projected plan to check local storage sensitivity
+    # and conservation through the 2:1 interface. An arbitrary dual
+    # exercises the same metric and pressure weights in reverse.
+    from gpu_execution.leaf import LeafSurface
+
+    model = create_local_solver(grid, device="cpu", implicit_gravity=True, maximum_dt=.28)
+    model.set_water_depth(1.+.002*np.sin(x+y))
+    cells = np.arange(grid.n)
+    with LeafSurface.from_floodwarp(model, action_capacity=(4, grid.n)) as plan:
+        assert plan.settings["leaf_pressure_actions"]
+        track = plan.record_observations([.56], [[("depth", cells)]], limit=4)
+        assert track["pressure_solves"] == track["steps"] == 2
+        dq = .01*np.cos(x-y)
+        forward, dh = plan.fixed_action(direction={"depth": dq})
+        assert forward["pressure_solves"] == 4
+        np.testing.assert_allclose(grid.areas @ dh, grid.areas @ dq, atol=1.e-12)
+        seed = np.sin(y)
+        reverse, gradient = plan.fixed_action(seed=seed)
+        assert reverse["pressure_solves"] == 4
+        assert reverse["pressure_max_residual_ratio"]**2 <= 1.01
+        np.testing.assert_allclose(seed @ dh, gradient["depth"] @ dq, atol=1.e-10)
+
 
 def bank_overtopping():
     """Skip the dry bank until an actual face flux crosses the guarded cut."""
