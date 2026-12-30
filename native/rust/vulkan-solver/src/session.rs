@@ -85,6 +85,8 @@ fn serve(mut plan: Plan) -> Result<()> {
         let result = if let Some(length) = command.strip_prefix("replace ") {
             plan.rebind_reader(&mut input, length.parse()?)
                 .map(|_| Vec::new())
+        } else if let Some(length) = command.strip_prefix("replace_shared ") {
+            replace_shared(&mut plan, &mut input, length.parse()?).map(|_| Vec::new())
         } else if matches!(command, "tangent" | "transpose") {
             let rhs = read_values::<f64>(&mut input, plan.rows() * plan.steps())?;
             let mut response = Vec::new();
@@ -111,6 +113,59 @@ fn serve(mut plan: Plan) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// Iterate borrowed fields without expanding the schedule in memory. Only
+// transport changes. The ordinary decoder checks every row and plan binding.
+struct Planes<'a> {
+    fields: std::vec::IntoIter<&'a [u8]>,
+    current: &'a [u8],
+}
+
+impl Read for Planes<'_> {
+    fn read(&mut self, dst: &mut [u8]) -> io::Result<usize> {
+        if self.current.is_empty() {
+            self.current = self.fields.next().unwrap_or_default();
+        }
+        self.current.read(dst)
+    }
+}
+
+fn replace_shared(plan: &mut Plan, input: &mut impl Read, length: u64) -> Result<()> {
+    const LIMIT: usize = 128 << 20;
+    let mut frame = input.take(length);
+    if length > LIMIT as u64 {
+        io::copy(&mut frame, &mut io::sink())?;
+        return Err("oversized shared frame".into());
+    }
+    let mut bytes = vec![0; length as usize];
+    frame.read_exact(&mut bytes)?;
+    let mut data = bytes.as_slice();
+    let mut word = [0; 4];
+    data.read_exact(&mut word)?;
+    let size = u32::from_le_bytes(word) as usize;
+    if size > data.len() || !size.is_multiple_of(8) || size > 1 << 20 {
+        return Err("invalid plane table".into());
+    }
+    let (table, payload) = data.split_at(size);
+    let mut fields = Vec::new();
+    let mut expanded = 0;
+    for entry in table.as_chunks::<8>().0 {
+        let offset = u32::from_le_bytes(entry[..4].try_into()?) as usize;
+        let count = u32::from_le_bytes(entry[4..].try_into()?) as usize;
+        if count == 0 || count > LIMIT - expanded || count > payload.len().saturating_sub(offset) {
+            return Err("invalid shared plane".into());
+        }
+        fields.push(&payload[offset..offset + count]);
+        expanded += count;
+    }
+    plan.rebind_reader(
+        Planes {
+            fields: fields.into_iter(),
+            current: &[],
+        },
+        expanded as u64,
+    )
 }
 
 // Read one complete sensitivity request. The local client always sends

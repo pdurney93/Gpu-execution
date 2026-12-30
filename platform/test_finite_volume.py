@@ -120,15 +120,21 @@ class ClientTest(unittest.TestCase):
             for count in (1, 3, 0):
                 step["exchanges"] = [drain]*count
                 plan.rebind(fields)
+                self.assertLess(plan.last_input_bytes, plan.last_expanded_bytes)
                 _, accepted = plan.run()
                 heads = np.asarray(plan.field(1))
                 self.assertAlmostEqual(accepted["ghb_inflow"] - accepted["ghb_outflow"],
                                        float((8.-heads).sum()), places=8)
                 self.assertAlmostEqual(float((8.-heads).sum()), count*(heads[1]-7.), places=7)
+            # Changed values in an already sent array must reach the next frame.
+            step["ambient"][:] = 7.
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_allclose(plan.field(1), 7., atol=1.e-8)
             step["exchanges"] = [drain]*33
             with self.assertRaisesRegex(RuntimeError, "exchange count"):
                 plan.rebind(fields)
-            np.testing.assert_allclose(plan.field(1), 8.)
+            np.testing.assert_allclose(plan.field(1), 7., atol=1.e-8)
 
     def test_streamed_plan_and_failed_rebind(self):
         import numpy as np

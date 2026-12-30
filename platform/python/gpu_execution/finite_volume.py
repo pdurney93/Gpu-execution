@@ -9,6 +9,7 @@ from array import array
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -176,6 +177,13 @@ class Session(_Worker):
     def _send(self, parts, *, initial):
         length = sum(map(len, parts))
         header = length.to_bytes(8, 'little') if initial else f"replace {length}\n".encode()
+        if not initial and self.settings.get("shared_frame") and length <= 128 << 20:
+            compact = _shared_planes(parts, length)
+            if compact is not None:
+                parts = compact
+                header = f"replace_shared {sum(map(len, parts))}\n".encode()
+        self.last_input_bytes = sum(map(len, parts))
+        self.last_expanded_bytes = length
         self._child.stdin.write(header)
         self._child.stdin.writelines(parts)
         self._child.stdin.flush()
@@ -255,6 +263,33 @@ class Session(_Worker):
         return [json.loads(row) for row in self._receive().splitlines()]
 
 
+def _shared_planes(parts, length):
+    """Reference identical contiguous views within this one validated request.
+
+    The views keep every buffer alive. Use the exact address and extent,
+    never the identity of a mutable object retained from an earlier run.
+    """
+    direct = []
+    ranges = bytearray()
+    seen = {}
+    position = 0
+    for part in parts:
+        size = len(part)
+        if not size:
+            continue
+        offset = position
+        if size >= 4096 and isinstance(part, memoryview):
+            key = (part.obj.ctypes.data, size)
+            offset = seen.setdefault(key, position)
+        if offset == position:
+            direct.append(part)
+            position += size
+        ranges.extend(struct.pack("<II", offset, size))
+    if len(ranges) > 1 << 20 or position + len(ranges) + 4 >= length:
+        return None
+    return [struct.pack("<I", len(ranges)), ranges, *direct]
+
+
 def _parts(inputs):
     if not isinstance(inputs, dict):
         return None
@@ -283,7 +318,6 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
 
 
 def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None):
-    import struct
     import numpy as np
 
     state = np.asarray(state)
@@ -368,6 +402,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     if drain is not None:
         plane(drain, 3)
     zero = np.zeros(n)
+    last_exchanges = None
     for step in periods:
         records = np.asarray(step.get("exchanges", ()), dtype=float).reshape(-1, 5)
         write(struct.pack("<II", int(step.get("transient", False)), len(records)))
@@ -375,12 +410,16 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         plane(step["gross"] if "gross" in step else np.abs(step["source"]), n)
         for key in ("storage", "transfer", "ambient"):
             plane(step.get(key, zero), n)
-        rows = records[:, 0]
-        if len(rows) and (np.any(rows != np.floor(rows)) or rows[0] < 0 or
-                          rows[-1] >= n or np.any(np.diff(rows) < 0)):
-            raise ValueError("exchanges require ordered free row indices")
-        plane(np.searchsorted(rows, np.arange(n + 1)), n + 1)
-        plane(records[:, 1:], 4 * len(rows))
+        entries = step.get("exchanges")
+        if last_exchanges is None or entries is not last_exchanges[0]:
+            rows = records[:, 0]
+            if len(rows) and (np.any(rows != np.floor(rows)) or rows[0] < 0 or
+                              rows[-1] >= n or np.any(np.diff(rows) < 0)):
+                raise ValueError("exchanges require ordered free row indices")
+            offsets = np.searchsorted(rows, np.arange(n + 1)).astype("<f8")
+            last_exchanges = (entries, offsets, np.ascontiguousarray(records[:, 1:]))
+        plane(last_exchanges[1], n + 1)
+        plane(last_exchanges[2], 4 * len(records))
         if mobility is not None:
             plane(step.get("yield_rates", zero), n)
         elif "yield_rates" in step:
