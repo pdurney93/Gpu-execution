@@ -347,6 +347,20 @@ def pressure_series():
         plan.begin_reverse()
         retained = plan.reverse_steps(initial, clock, checkpoints=2, observations=observations)
         first = plan.gradient("bed").copy()
+        # Save a cut off the tape boundary. The first five inputs have
+        # expired by the end. Dropping that prefix must keep the rotation.
+        cut = 5
+        plan.restore(initial)
+        plan.replay_steps(clock[:cut], retain=True)
+        middle = plan.checkpoint()
+        plan.replay_steps(clock[cut:], retain=True)
+        plan.begin_reverse()
+        later = [(stop-cut, group) for stop, group in observations if stop > cut]
+        tail = plan.reverse_steps(middle, clock[cut:], checkpoints=2, observations=later)
+        assert tail["replayed"] == len(clock)-cut-tape
+        middle.release()
+        plan.reverse_steps(initial, clock[:cut], observations=observations[:1])
+        np.testing.assert_allclose(first, plan.gradient("bed"), rtol=1.e-9, atol=1.e-11)
         plan.restore(initial)
         plan.take_transfers()
         plan.set_direction({"bed": dz})

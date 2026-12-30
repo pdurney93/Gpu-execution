@@ -605,7 +605,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             ["reverse_observed", slot, count, first, budget, seeds] => {
                 let count = count.parse::<usize>()?;
                 let seeds = seeds.parse::<usize>()?;
-                if count > 16_777_216 || seeds > Surface::MAX_OBSERVED_SEEDS {
+                if count > Surface::HISTORY_CAPACITY || seeds > Surface::MAX_OBSERVED_SEEDS {
                     return Err("oversize observed hydraulic replay".into());
                 }
                 let clock = read_values::<f64>(&mut input, 2 * count)?;
@@ -620,7 +620,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             }
             ["reverse", slot, count, first, budget] => {
                 let count = count.parse::<usize>()?;
-                if count > 16_777_216 {
+                if count > Surface::HISTORY_CAPACITY {
                     return Err("reverse interval too long".into());
                 }
                 let clock = read_values::<f64>(&mut input, 2 * count)?;

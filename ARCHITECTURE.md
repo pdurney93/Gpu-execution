@@ -176,8 +176,11 @@ enforce CFL and clock checks during reconstruction. Only public replay
 downloads timestep histograms.
 
 The raster worker fuses tape writes into accepted commits. Its last
-contiguous series from a live checkpoint (up to 4,096 clock pairs) can
-supply the last reverse block without replaying the forward prefix.
+contiguous series from a live checkpoint can supply the last reverse
+block even if the accepted interval crosses several 4,096-step clock
+transfers. The host keeps exact clock pairs from the earliest relevant
+live checkpoint. The maximum length of one reverse request is 2²⁴ steps.
+No past hydraulic fields are needed on the host.
 The key includes the checkpoint slot and exact sequence of start times
 and accepted durations. A release, control rebind or intervening replay
 invalidates reuse. Restore breaks recording continuity. Derivatives still
@@ -185,8 +188,12 @@ recompute each hydraulic trial with its original clock and convergence
 checks. A failed step never writes the tape.
 
 A recorded reverse command handles at most 16 states. The circular
-history has a separate 64 MiB budget. It holds at least one and up to
-4,096 complete states of depth, momenta and cumulative infiltration.
+history has a separate 64 MiB budget. By default it holds at least one
+and up to 4,096 states of depth, momenta and cumulative infiltration.
+For long histories on small meshes, a larger step limit can use the
+remaining budget. Both adaptive and fixed forwards rotate through the
+same device slots. Reconstruction uses the same bounded clock transfers
+and checks the entire accepted prefix before reusing a suffix.
 Saving another checkpoint marks a cut on this clock. It preserves states
 on either side that still fit. Each cut must match the original live
 slot and the exact accepted clock segment. Reverse commands visit

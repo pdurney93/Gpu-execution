@@ -104,6 +104,9 @@ fn validate_soil(soil: &[f64], n: usize) -> Result<()> {
 // A clock fits two FP64 values per accepted step. The device never
 // retains simulation-length arrays. Flush before a batch can wrap.
 const CLOCK_STEPS: usize = 4096;
+// Match the upper bound on a reverse request in the worker protocol.
+// Neither allocation nor command recording scales with this constant.
+const MAX_HISTORY: usize = 1 << 24;
 
 /// Both Hancock meshes store an independently bounded ring of states.
 /// Reserve one slot even when a single state exceeds the budget.
@@ -116,15 +119,15 @@ pub(super) fn retained_steps(bytes: usize, requested: usize) -> Result<usize> {
     if !(1..=4096).contains(&mib) {
         return Err("DW_VK_SURFACE_TAPE_MIB must be between 1 and 4096".into());
     }
-    // Retention is limited by the memory budget and the device
-    // clock. It does not require unrolling more commands.
+    // The device clock is a staging window, independent of tape length.
+    // Keep the small-grid default allocation unchanged.
     let limit = match std::env::var("DW_VK_SURFACE_TAPE_STEPS") {
         Ok(text) => text.parse::<usize>()?,
         Err(std::env::VarError::NotPresent) => CLOCK_STEPS,
         Err(error) => return Err(error.into()),
     };
-    if !(1..=CLOCK_STEPS).contains(&limit) {
-        return Err("DW_VK_SURFACE_TAPE_STEPS must be between 1 and 4096".into());
+    if !(1..=MAX_HISTORY).contains(&limit) {
+        return Err("DW_VK_SURFACE_TAPE_STEPS must be between 1 and 16777216".into());
     }
     Ok((mib * 1024 * 1024 / bytes).clamp(1, limit).min(requested))
 }
@@ -136,12 +139,41 @@ mod binomial;
 // Contiguous accepted controls. Saving an intermediate checkpoint
 // marks a segment boundary without discarding earlier input states.
 struct AcceptedTape {
+    rotation: usize,            // device position of the first clock pair
     roots: Vec<(usize, usize)>, // live slot and first step on this clock
     clock: Vec<f64>,
     at_end: bool,
 }
 
 impl AcceptedTape {
+    // Keep exact clock pairs back to the oldest still useful checkpoint.
+    // Never match just the suffix. A different prefix changes its inputs.
+    fn append(&mut self, clock: &[f64], capacity: usize) -> bool {
+        let total = (self.clock.len() + clock.len()) / 2;
+        let oldest = total.saturating_sub(capacity);
+        let mut keep = 0;
+        if total > 2 * capacity {
+            while keep + 1 < self.roots.len() && self.roots[keep + 1].1 <= oldest {
+                keep += 1;
+            }
+        }
+        if total - self.roots[keep].1 > MAX_HISTORY {
+            return false;
+        }
+        // Amortise prefix removal when an observation saves a cut every step.
+        if keep > 0 {
+            let shift = self.roots[keep].1;
+            self.rotation = (self.rotation + shift) % capacity;
+            self.roots.drain(..keep);
+            for (_, index) in &mut self.roots {
+                *index -= shift;
+            }
+            self.clock.drain(..2 * shift);
+        }
+        self.clock.extend_from_slice(clock);
+        true
+    }
+
     fn contains_root(&self, slot: usize) -> bool {
         for &(root, _) in &self.roots {
             if root == slot {
@@ -158,7 +190,7 @@ impl AcceptedTape {
             if slot == root && self.clock[2 * start..2 * end] == *clock {
                 let oldest = total.saturating_sub(capacity);
                 if oldest < end {
-                    return Some((start, oldest.saturating_sub(start)));
+                    return Some((self.rotation + start, oldest.saturating_sub(start)));
                 }
                 break;
             }
@@ -452,6 +484,7 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
 
 impl Surface {
     pub const REPLAY_CAPACITY: usize = CLOCK_STEPS;
+    pub const HISTORY_CAPACITY: usize = MAX_HISTORY;
 
     pub fn dimensions(nx: usize, ny: usize) -> Result<(usize, usize)> {
         if nx == 0 || ny == 0 || nx > 8_000_000 / ny {
@@ -700,7 +733,7 @@ impl Surface {
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>() + 14 * openings;
                 p[21] = i32::try_from(end)?;
                 // h, hu, hv and infiltration history.
-                let steps = retained_steps(32 * n, CLOCK_STEPS)?;
+                let steps = retained_steps(32 * n, MAX_HISTORY)?;
                 p[24] = steps as i32;
                 end += 3 * n + 16 * f + 4 * n * steps;
                 i32::try_from(end)?;
@@ -1124,14 +1157,18 @@ impl Surface {
         while end > 0 {
             let start = end.saturating_sub(capacity);
             self.prefix(slot, &clock[..start], steps)?;
-            // Snapshot replay always starts at the first tape slot.
-            unsafe {
-                self.engine.write_fields(14, &[0.])?;
+            // Replay long tape blocks through the bounded device clock.
+            // The accepted counter restarts in each window, the tape does not.
+            for (index, window) in clock[start..end].chunks(2 * CLOCK_STEPS).enumerate() {
+                unsafe {
+                    self.engine
+                        .write_fields(14, &[(index * CLOCK_STEPS) as f64])?;
+                }
+                self.recording = true;
+                let result = self.replay_clock(window);
+                self.recording = false;
+                result?;
             }
-            self.recording = true;
-            let result = self.replay_clock(&clock[start..end]);
-            self.recording = false;
-            result?;
             *steps += (end - start) / 2;
             if end - start <= 2 * self.reverse_width() {
                 self.pull_block(observations, offset + start / 2, (end - start) / 2)?;
@@ -1539,11 +1576,12 @@ impl Surface {
 
     fn start_tape(&mut self) -> Result<Option<AcceptedTape>> {
         let mut tape = match self.retained.take() {
-            Some(saved) if saved.at_end && saved.clock.len() < 2 * CLOCK_STEPS => Some(saved),
+            Some(saved) if saved.at_end => Some(saved),
             _ => None,
         };
         if let Some(root) = self.origin {
             let record = tape.get_or_insert(AcceptedTape {
+                rotation: 0,
                 roots: Vec::new(),
                 clock: Vec::new(),
                 at_end: true,
@@ -1552,7 +1590,9 @@ impl Surface {
         }
         if self.linearize() {
             let cursor = match &tape {
-                Some(saved) => (saved.clock.len() / 2 % self.tape_steps()) as f64,
+                Some(saved) => {
+                    ((saved.rotation + saved.clock.len() / 2) % self.tape_steps()) as f64
+                }
                 None => -1.,
             };
             unsafe {
@@ -1564,8 +1604,7 @@ impl Surface {
 
     fn finish_tape(&mut self, mut tape: Option<AcceptedTape>, clock: &[f64]) {
         if let Some(record) = tape.as_mut() {
-            if self.linearize() && record.clock.len() + clock.len() <= 2 * CLOCK_STEPS {
-                record.clock.extend_from_slice(clock);
+            if self.linearize() && record.append(clock, self.tape_steps()) {
                 self.retained = tape;
             }
         }
@@ -1856,4 +1895,42 @@ fn invalid_mask(code: &i32) -> bool {
 }
 fn invalid_boundary(code: &i32) -> bool {
     !(0..=3).contains(code)
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{AcceptedTape, CLOCK_STEPS};
+
+    #[test]
+    fn long_clocks_require_the_original_root_and_prefix() {
+        let mut record = AcceptedTape {
+            rotation: 0,
+            roots: vec![(4, 0)],
+            clock: Vec::new(),
+            at_end: true,
+        };
+        let mut clock = Vec::new();
+        for index in 0..CLOCK_STEPS + 8 {
+            clock.extend_from_slice(&[index as f64, 1.]);
+        }
+        // Supply the same input in two bounded worker requests.
+        let cut = 2 * CLOCK_STEPS;
+        assert!(record.append(&clock[..cut], 11));
+        assert!(record.append(&clock[cut..], 11));
+        assert_eq!(
+            record.matching_tail(4, &clock, 11),
+            Some((0, CLOCK_STEPS - 3))
+        );
+        clock[1] = 0.5;
+        assert_eq!(record.matching_tail(4, &clock, 11), None);
+        // Discard only fully overwritten segments. The retained root
+        // begins at a nonzero device address even after host compaction.
+        let count = clock.len() / 2;
+        record.roots.push((5, count));
+        let next = &clock[2..26];
+        assert!(record.append(next, 11));
+        assert_eq!(record.clock, next);
+        assert_eq!(record.matching_tail(5, next, 11), Some((count % 11, 1)));
+        assert_eq!(record.matching_tail(4, next, 11), None);
+    }
 }
