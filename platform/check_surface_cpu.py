@@ -204,6 +204,25 @@ def check_two_rate():
             np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
 
 
+def check_dry_clock():
+    from floodwarp import create_overland_solver
+
+    model = create_overland_solver(
+        nx=8, ny=3, dx=10., dy=10., active_mask=np.ones((3, 8), bool),
+        bed_elevation=np.zeros((3, 8)), manning_n=.02, device="cpu", explicit_maximum_dt=1.)
+    knots = [0., .25, .5, 1., 2.]
+    model.set_rainfall_hyetograph(times_s=knots, rates_m_s=[0.]*5)
+    with CpuSurface.from_floodwarp(model.capture_state()) as plan:
+        assert model.run_device_loop(duration=1.)["steps"] == plan.run(1.)["steps"] == 3
+        rates = [0., 0., 0., 0., .0001]
+        model.set_rainfall_hyetograph(times_s=knots, rates_m_s=rates)
+        plan.set_rainfall_rates(rates_m_s=rates)
+        model.run_device_loop(duration=1.)
+        plan.run(1.)
+        np.testing.assert_allclose(plan.get_water_depth(), 5.e-5, atol=1.e-15)
+        np.testing.assert_allclose(plan.get_water_depth(), model.get_water_depth(), atol=1.e-15)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
@@ -214,3 +233,4 @@ if __name__ == "__main__":
     check_leaf()
     check_leaf_pressure()
     check_two_rate()
+    check_dry_clock()

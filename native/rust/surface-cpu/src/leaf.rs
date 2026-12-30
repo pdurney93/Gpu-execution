@@ -617,7 +617,6 @@ fn schedule_mode(s: &[f64; 4]) -> f64 {
     s[0]
 }
 
-
 fn raining(s: &Site) -> bool {
     s.control.rain > 0.
 }

@@ -75,6 +75,7 @@ impl Curve {
 #[derive(Clone)]
 pub struct State {
     pub water: Vec<Water>,
+    pub hazard: Vec<[f64; 2]>,
     pub controls: Vec<Control>,
     pub curves: [Curve; 3],
     pub initial: f64,
@@ -102,6 +103,7 @@ pub struct Grid {
     pub min_dt: f64,
     pub mixed: bool,
     pub graded: bool,
+    pub routed: bool,
     pub limiter: u32,
     pub directional: bool,
     pub predictor: u32,

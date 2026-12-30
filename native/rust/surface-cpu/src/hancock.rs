@@ -3,7 +3,37 @@
 // Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 use crate::model::*;
 
-type Slope = [f64; 4];
+pub type Slope = [f64; 4];
+
+pub trait Limiter {
+    fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope;
+}
+
+pub struct Portable;
+
+impl Limiter for Portable {
+    #[inline(always)]
+    fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope {
+        let mut grad = [0.; 4];
+        for i in 0..4 {
+            let (l, r) = (dl[i], dr[i]);
+            let mag = if l.abs() < r.abs() { l.abs() } else { r.abs() };
+            let centered = 0.5 * (l + r).abs();
+            let limited = if 2. * mag < centered {
+                2. * mag
+            } else {
+                centered
+            };
+            let increment = if mc { limited } else { mag };
+            grad[i] = if (l > 0.) == (r > 0.) {
+                increment.copysign(l)
+            } else {
+                0.
+            };
+        }
+        grad
+    }
+}
 
 #[derive(Default, Clone, Copy)]
 pub struct First {
@@ -182,7 +212,7 @@ impl Grid {
     }
 
     #[inline(always)]
-    fn slope(&self, first: &[First], k: usize, axis: usize, mask: &[u8]) -> Slope {
+    fn slope<L: Limiter>(&self, first: &[First], k: usize, axis: usize, mask: &[u8]) -> Slope {
         let stride = self.width(axis);
         let (a, b) = (k - stride, k + stride);
         let geo = &self.geo;
@@ -237,23 +267,7 @@ impl Grid {
             }
         }
         let mc = self.limiter != 2 && !compress;
-        let mut grad = [0.; 4];
-        for i in 0..4 {
-            let (l, r) = (dl[i], dr[i]);
-            let mag = if l.abs() < r.abs() { l.abs() } else { r.abs() };
-            let centered = 0.5 * (l + r).abs();
-            let limited = if 2. * mag < centered {
-                2. * mag
-            } else {
-                centered
-            };
-            let increment = if mc { limited } else { mag };
-            grad[i] = if (l > 0.) == (r > 0.) {
-                increment.copysign(l)
-            } else {
-                0.
-            };
-        }
+        let mut grad = L::limit(dl, dr, mc);
         let bound = dl[1].abs().min(dr[1].abs());
         if grad[1].abs() > bound {
             let factor = bound / grad[1].abs();
@@ -267,7 +281,8 @@ impl Grid {
         }
     }
 
-    pub fn predict(
+    #[inline(always)]
+    pub fn predict<L: Limiter>(
         &self,
         first: &[First],
         k: usize,
@@ -288,8 +303,8 @@ impl Grid {
         let c = (self.gravity * h).sqrt();
         speed[0] = speed[0].max((u.abs() + c) / dx);
         speed[1] = speed[1].max((v.abs() + c) / dy);
-        let x = self.slope(first, k, 0, mask);
-        let y = self.slope(first, k, 1, mask);
+        let x = self.slope::<L>(first, k, 0, mask);
+        let y = self.slope::<L>(first, k, 1, mask);
         let (hx, hy) = (x[0] - x[1], y[0] - y[1]);
         let dh = -half * (u * (hx / dx) + v * (hy / dy) + h * (x[2] / dx + y[3] / dy));
         let du = -half * (u * x[2] / dx + v * y[2] / dy + self.gravity * x[0] / dx);
@@ -389,6 +404,7 @@ impl Grid {
     }
 }
 
+#[inline(always)]
 fn difference(f: &[First], g: &[Geometry], a: usize, b: usize) -> Slope {
     let (l, r) = (f[a], f[b]);
     let dz = g[b].bed - g[a].bed;

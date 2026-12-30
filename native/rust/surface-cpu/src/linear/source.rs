@@ -33,6 +33,7 @@ fn exchange<const N: usize>(
     q: Vector<N>,
     history: Jet<N>,
     second: bool,
+    first: Jet<N>,
 ) -> (Vector<N>, Jet<N>) {
     let c = &s.engine.state.controls[k];
     let l = s.layout;
@@ -43,7 +44,10 @@ fn exchange<const N: usize>(
     let half = s.trial.dt * 0.5;
     let added = half * (rain + multiplier * rate);
     let available = q[0] + added;
-    let sink = a.input(l.field(7, i), c.sink);
+    let mut sink = a.input(l.field(7, i), c.sink);
+    if second && s.engine.grid.routed && c.f0 == 0. && c.cond == 0. {
+        sink = sink + (sink - first / half).positive();
+    }
     let cond = a.input(l.field(11, i), c.cond);
     let mut loss = sink + cond;
     if c.f0 != c.cond && available.x > 0. {
@@ -95,7 +99,7 @@ pub fn start<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
     }
     let soil = a.input(l.field(3, i), w.soil);
     let rough = a.input(l.field(5, i), e.state.controls[k].n);
-    let (wet, lost) = exchange(&mut a, s, i, k, q, soil, false);
+    let (wet, lost) = exchange(&mut a, s, i, k, q, soil, false, Jet::constant(0.));
     let [h, x, y] = drag(&e.grid, wet, rough, 0.5 * s.trial.dt);
     let b = l.work(k);
     a.output([b, b + 1, b + 2, b + 3], [h, x, y, lost]);
@@ -141,7 +145,7 @@ pub fn finish<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
     let soil = a.input(l.field(3, i), e.pending[k].soil);
     let rough = a.input(l.field(5, i), e.state.controls[k].n);
     let wet = drag(&e.grid, q, rough, 0.5 * s.trial.dt);
-    let ([h, x, y], lost) = exchange(&mut a, s, i, k, wet, soil + first, true);
+    let ([h, x, y], lost) = exchange(&mut a, s, i, k, wet, soil + first, true, first);
     a.output(
         [i, l.field(1, i), l.field(2, i), l.field(3, i)],
         [h, x, y, soil + (first + lost)],

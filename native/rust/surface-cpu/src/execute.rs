@@ -117,6 +117,7 @@ impl Engine {
             + bytes(self.grid.geo.as_slice())
             + bytes(self.state.controls.as_slice())
             + 2 * bytes(self.state.water.as_slice())
+            + bytes(self.state.hazard.as_slice())
             + bytes(self.blocks.as_slice())
             + self.shock.len()
             + bytes(self.first.as_slice())
@@ -314,7 +315,27 @@ impl Engine {
         self.accept(bound)
     }
 
+    pub fn initial_hazard(&mut self) -> Result<()> {
+        for (v, w) in self.state.hazard.iter_mut().zip(&self.state.water) {
+            if !endpoint(v, w.q, self.grid.dry) {
+                return Err("invalid initial hazard diagnostic".into());
+            }
+        }
+        Ok(())
+    }
+
     fn accept(&mut self, bound: f64) -> Result<f64> {
+        if !self.state.hazard.is_empty() {
+            // This point is beyond all CFL and projection retry gates.
+            // Failed physical checks invalidate the entire interval.
+            pass(
+                &(self.pending.as_slice(), self.grid.dry),
+                &mut self.state.hazard,
+                &mut self.blocks,
+                self.parallel,
+                record_hazard,
+            );
+        }
         for b in &self.blocks {
             if b.invalid {
                 return Err("non-finite or negative hydraulic trial".into());
@@ -334,6 +355,26 @@ impl Engine {
         }
         std::mem::swap(&mut self.pending, &mut self.state.water);
         Ok(bound)
+    }
+}
+
+fn endpoint(out: &mut [f64; 2], [h, x, y]: Q, dry: f64) -> bool {
+    if h > dry {
+        let unit = x.hypot(y);
+        out[0] = out[0].max(unit / h);
+        out[1] = out[1].max(unit);
+    }
+    out[0].is_finite() && out[1].is_finite()
+}
+
+fn record_hazard(
+    &(water, dry): &(&[Water], f64),
+    start: usize,
+    out: &mut [[f64; 2]],
+    block: &mut Block,
+) {
+    for (v, w) in out.iter_mut().zip(&water[start..]) {
+        block.invalid |= !endpoint(v, w.q, dry);
     }
 }
 
@@ -367,7 +408,71 @@ fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _: &mut Blo
     }
 }
 
-fn predict(
+type Predictor<'a> = (&'a Grid, &'a [First], Trial, &'a [u8]);
+
+fn predict(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: feature detection covers OS support for the YMM state.
+        unsafe { simd::block(ctx, start, out, b) }
+        return;
+    }
+    predict_block::<Portable>(ctx, start, out, b);
+}
+
+#[cfg(target_arch = "x86_64")]
+mod simd {
+    use super::*;
+    use std::arch::x86_64::*;
+
+    // The four lanes are free surface, bed and the two velocities.
+    // Keep the same branch at sign changes, with no reciprocal
+    // approximations, fast-math or fused multiply-add instructions.
+    struct Avx;
+
+    impl Limiter for Avx {
+        #[inline(always)]
+        fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope {
+            // SAFETY: Avx is private to this module and used only by
+            // block below. Each unaligned load/store covers four f64s.
+            unsafe {
+                let left = _mm256_loadu_pd(dl.as_ptr());
+                let right = _mm256_loadu_pd(dr.as_ptr());
+                let sign = _mm256_set1_pd(-0.);
+                let zero = _mm256_setzero_pd();
+                let opposite = _mm256_xor_pd(
+                    _mm256_cmp_pd::<_CMP_GT_OQ>(left, zero),
+                    _mm256_cmp_pd::<_CMP_GT_OQ>(right, zero),
+                );
+                let magnitude = _mm256_min_pd(
+                    _mm256_andnot_pd(sign, left),
+                    _mm256_andnot_pd(sign, right),
+                );
+                let limited = if mc {
+                    let mid = _mm256_andnot_pd(sign, _mm256_add_pd(left, right));
+                    _mm256_min_pd(
+                        _mm256_add_pd(magnitude, magnitude),
+                        _mm256_mul_pd(_mm256_set1_pd(0.5), mid),
+                    )
+                } else {
+                    magnitude
+                };
+                let signed = _mm256_or_pd(limited, _mm256_and_pd(sign, left));
+                let mut result = [0.; 4];
+                _mm256_storeu_pd(result.as_mut_ptr(), _mm256_andnot_pd(opposite, signed));
+                result
+            }
+        }
+    }
+
+    #[target_feature(enable = "avx2")]
+    pub(super) unsafe fn block(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
+        predict_block::<Avx>(ctx, start, out, b);
+    }
+}
+
+#[inline(always)]
+fn predict_block<L: Limiter>(
     &(g, f, t, mask): &(&Grid, &[First], Trial, &[u8]),
     start: usize,
     out: &mut [Trace],
@@ -376,7 +481,7 @@ fn predict(
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
         if f[k].q[0] > 0. {
-            *v = g.predict(f, k, 0.5 * t.dt, &mut b.speed, mask);
+            *v = g.predict::<L>(f, k, 0.5 * t.dt, &mut b.speed, mask);
         } else if v.mid[0] != 0. {
             *v = Trace::default();
         }
@@ -498,7 +603,17 @@ fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
         let c = &ctx.state.controls[k];
         let half = 0.5 * t.dt;
         let first = ctx.first[k].taken;
-        let (end, taken) = g.source(g.drag(q, c.n, half), w.soil + first, c, t.rain[1], half);
+        let mut routed;
+        let loss = if g.routed && c.f0 == 0. && c.cond == 0. {
+            // Carry demand left unsatisfied before the face update, only
+            // for the constant contact sink (fv2_kernels.routed_sink_rate).
+            routed = *c;
+            routed.sink += (c.sink - first / half).max(0.);
+            &routed
+        } else {
+            c
+        };
+        let (end, taken) = g.source(g.drag(q, c.n, half), w.soil + first, loss, t.rain[1], half);
         w.q = end;
         w.peak = w.peak.max(end[0]);
         w.soil += first + taken;

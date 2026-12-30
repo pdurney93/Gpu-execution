@@ -5,7 +5,9 @@ import operator
 import os
 from pathlib import Path
 
-from .surface import Surface
+import numpy as np
+
+from .surface import Surface, _plane
 
 
 def executable():
@@ -27,6 +29,7 @@ class CpuSurface(Surface):
     """Run FP64 hydraulics with one persistent native worker and a fixed CPU pool."""
 
     _full_header = True
+    supports_routed_contact = True
 
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
                  pressure_solver="pcg", **options):
@@ -57,7 +60,50 @@ class CpuSurface(Surface):
 
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="auto", threads=4, **controls):
-        return super().from_floodwarp(state, execution_mode=execution_mode, threads=threads, **controls)
+        # The clock still lands on a dry hyetograph's knots. Keep these
+        # ordinates and the multiplier available for subsequent rebinds.
+        config = dict(state["configuration"])
+        routed = config.pop("routed_contact_infiltration", False)
+        if not isinstance(routed, bool):
+            raise ValueError("routed_contact_infiltration must be boolean")
+        fields = state["arrays"]
+        shape = state["configuration"]["ny"], state["configuration"]["nx"]
+        if not np.any(state["rain_rates"]) and len(state["rain_times"]):
+            controls.update(rainfall=(state["rain_times"], state["rain_rates"]),
+                            rainfall_multiplier=fields["multiplier"].reshape(shape))
+        if not np.any(fields["f0"]) and not np.any(fields["conductivity"]) and np.all(fields["fd"] > 0.):
+            controls["exponential_infiltration"] = tuple(
+                fields[key].reshape(shape) for key in ("f0", "fd", "conductivity")
+            )
+        plan = super().from_floodwarp(dict(state, configuration=config), execution_mode=execution_mode,
+                                      threads=threads, **controls)
+        try:
+            if routed:
+                plan._call("route_contact")
+                plan.settings["routed_contact_infiltration"] = True
+            if "maximum_speed" in fields or "maximum_unit_discharge" in fields:
+                plan.track_hazard(speed=fields["maximum_speed"].reshape(shape),
+                                  unit_discharge=fields["maximum_unit_discharge"].reshape(shape))
+            return plan
+        except BaseException:
+            plan.close()
+            raise
+
+    def track_hazard(self, *, speed=0., unit_discharge=0.):
+        """Enable accepted endpoint maxima in m/s and m²/s, optionally from a restart."""
+        if self.settings.get("hazard"):
+            raise RuntimeError("Hazard diagnostics already enabled")
+        planes = (_plane(speed, self.shape, "maximum speed", positive=True),
+                  _plane(unit_discharge, self.shape, "maximum unit discharge", positive=True))
+        self._control(planes, b"track_hazard\n")
+        self.settings["hazard"] = True
+        self.settings["allocated_bytes"] = int(self._call("allocated"))
+
+    def get_hazard(self):
+        if not self.settings.get("hazard"):
+            raise RuntimeError("Enable hazard diagnostics before running")
+        result = self._call("hazard", out=np.empty((2, *self.shape), dtype="<f8"))
+        return dict(maximum_speed=result[0], maximum_unit_discharge=result[1])
 
     def metrics(self):
         """Return work counts including rejected trials in the most recent interval."""

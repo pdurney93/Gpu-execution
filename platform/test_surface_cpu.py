@@ -99,6 +99,26 @@ class CpuTests(unittest.TestCase):
             np.testing.assert_allclose(tangent @ weights.ravel(), projected, rtol=1.e-10, atol=1.e-12)
             self.assertGreater(np.linalg.norm(tangent), 1.e-5)
 
+    def test_hazard_endpoints(self):
+        with CpuSurface(**storm(), execution_mode="compact") as plan:
+            plan.track_hazard()
+            initial = plan.checkpoint()
+            speed = np.zeros(plan.shape)
+            unit = np.zeros(plan.shape)
+            for _ in range(6):
+                plan.step(.1)
+                q = plan.get_conservative_state()
+                discharge = np.hypot(q[..., 1], q[..., 2])
+                np.maximum(unit, discharge, out=unit)
+                velocity = np.divide(discharge, q[..., 0], out=np.zeros_like(speed), where=q[..., 0]>0.)
+                np.maximum(speed, velocity, out=speed)
+            peaks = plan.get_hazard()
+            np.testing.assert_allclose(peaks["maximum_speed"], speed, rtol=1.e-14)
+            np.testing.assert_allclose(peaks["maximum_unit_discharge"], unit, rtol=1.e-14)
+            self.assertGreater(speed.max(), 0.)
+            plan.restore(initial)
+            np.testing.assert_array_equal(plan.get_hazard()["maximum_speed"], 0.)
+
     def test_lake_and_dry_reactivation(self):
         y, x = np.indices((34, 192))
         z = .001*x + .002*y

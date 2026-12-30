@@ -100,6 +100,7 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     }
     let mut s = State {
         water: vec![Water::default(); n],
+        hazard: Vec::new(),
         controls: vec![Control::default(); n],
         curves: Default::default(),
         initial: 0.,
@@ -129,6 +130,7 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         directional,
         predictor,
         graded,
+        routed: false,
         mode,
         gravity: 0.,
         dry: 0.,
@@ -468,6 +470,44 @@ impl Session {
                 e.failed = false;
                 e.refresh();
             }
+            "route_contact" => {
+                if !self.slots.is_empty() || e.grid.routed {
+                    return Err("configure contact demand during preparation".into());
+                }
+                e.grid.routed = true;
+            }
+            "track_hazard" => {
+                let data = values(r, 2 * n)?;
+                if !self.slots.is_empty() || !e.state.hazard.is_empty() {
+                    return Err("enable hazard diagnostics before taking checkpoints".into());
+                }
+                let mut hazard = vec![[0.; 2]; e.state.water.len()];
+                for i in 0..n {
+                    let k = e.grid.at(i % e.grid.nx, i / e.grid.nx);
+                    let entry = [data[i], data[n + i]];
+                    if entry[0] < 0. || entry[1] < 0. || (!e.grid.geo[k].live && entry != [0.; 2]) {
+                        return Err("invalid hazard history".into());
+                    }
+                    hazard[k] = entry;
+                }
+                e.state.hazard = hazard;
+                e.initial_hazard()?;
+            }
+            "allocated" => {
+                let total = e.allocated() + self.actions.as_ref().map_or(0, linear::Actions::bytes);
+                return Ok(total.to_string().into_bytes());
+            }
+            "hazard" => {
+                if e.state.hazard.is_empty() {
+                    return Err("hazard tracking is disabled".into());
+                }
+                let mut data = vec![0.; 2 * n];
+                for i in 0..n {
+                    let k = e.grid.at(i % e.grid.nx, i / e.grid.nx);
+                    [data[i], data[n + i]] = e.state.hazard[k];
+                }
+                return Ok(encode(&data));
+            }
             "initial_state" => {
                 let q = values(r, 3 * n)?;
                 if e.state.steps != 0 {
@@ -491,6 +531,8 @@ impl Session {
                     };
                 }
                 e.state.initial = e.grid.totals(&e.state.water)[0];
+                e.state.hazard.fill([0.; 2]);
+                e.initial_hazard()?;
                 e.refresh();
             }
             "manning" | "sources" | "stages" | "multiplier" | "soil" => {
