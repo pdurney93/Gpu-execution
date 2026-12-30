@@ -394,6 +394,36 @@ class Surface(_TransientWorker):
         out = np.empty((count, *self.shape), dtype="<f8")
         return self._call(f"fields {first} {count}", out=out)
 
+    def gauges(self, requests):
+        """Gather accepted cell and face values in request order.
+
+        Pass (name, flat indices) pairs. Cell fields are depth, hu, hv,
+        peak, soil, rain_sum, inflow and outflow. Face fields are flux_x,
+        flux_y, volume_x and volume_y. Fluxes are signed per unit width.
+        """
+        ny, nx = self.shape
+        n = ny * nx
+        fx, fy = ny * (nx + 1), nx * (ny + 1)
+        planes = ("depth", "hu", "hv", "peak", "soil", "rain_sum", "inflow", "outflow")
+        layout = {name: (i * n, n) for i, name in enumerate(planes)}
+        for base, prefix in ((8 * n, "flux"), (8 * n + fx + fy, "volume")):
+            layout[prefix + "_x"] = base, fx
+            layout[prefix + "_y"] = base + fx, fy
+        addresses = []
+        for field, nodes in requests:
+            if field not in layout:
+                raise ValueError(f"unknown gauge field {field!r}")
+            start, count = layout[field]
+            indices = np.atleast_1d(nodes)
+            if (indices.ndim != 1 or indices.dtype.kind not in "iu" or not indices.size
+                    or indices.min() < 0 or indices.max() >= count):
+                raise ValueError(f"invalid {field} gauge indices")
+            addresses.extend((indices.astype(np.int64) + start).tolist())
+        if not addresses:
+            raise ValueError("expected at least one gauge")
+        out = np.empty(len(addresses), dtype="<f8")
+        return self._call("gauges " + " ".join(map(str, addresses)), out=out)
+
     def get_state_and_peak(self):
         """Fetch state and peak depth in one transfer.
 

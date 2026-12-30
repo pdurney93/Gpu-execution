@@ -334,3 +334,14 @@ earlier CUDA tile and hybrid trials took 0.330 and 0.185 s respectively.
 Development profiles had other host work active. Use the installed pair
 for comparison. This is a synthetic scaling case, separate from the
 east-flowing storm channel and catchment simulations.
+
+## Sparse observation transfers
+
+Use `plan.gauges([("depth", [0, 5]), ("volume_x", [6])])` on the same
+resident plan after an accepted interval. Indices are zero-based and
+south-first within each field. The example returns three FP64 values
+(24 bytes). Rust coalesces adjacent sources into Vulkan buffer copy
+regions and fences once per 4096 output values. No reconstruction or
+raster download is needed. The release test compares mixed cell, face
+and ledger gauges against whole fields on a partially tiled grid,
+including repeated indices and a 4160-element request.

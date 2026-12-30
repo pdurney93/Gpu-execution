@@ -33,6 +33,32 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_array_equal(plan.get_water_depth(), head)
             self.assertNotIn("schedule", replay)
 
+    def test_gauges_preserve_field_order_and_repeated_nodes(self):
+        y, x = np.indices((4, 11))
+        with Surface(bed_elevation=.01 * y, depth=.1 + .01 * x, dx=1., dy=1.2,
+                     rain=.01, infiltration=.001, execution_mode="tiles") as plan:
+            plan.run(.6)
+            cells = [32, 33, 34, 34, 0]
+            faces = [17, 16, 0]
+            requests = [("depth", cells), ("hu", 16), ("hv", 22), ("peak", cells),
+                        ("soil", cells), ("flux_y", faces), ("flux_x", faces),
+                        ("volume_x", faces), ("volume_y", faces)]
+            state, peak = plan.get_state_and_peak()
+            flux = plan.get_face_discharge()
+            volume = plan.get_cumulative_face_volumes()
+            expected = np.r_[state[..., 0].ravel()[cells], state[..., 1].flat[16],
+                             state[..., 2].flat[22], peak.ravel()[cells],
+                             plan.get_infiltration_depth().ravel()[cells],
+                             flux["qy"].ravel()[faces], flux["qx"].ravel()[faces],
+                             volume["qx"].ravel()[faces], volume["qy"].ravel()[faces]]
+            np.testing.assert_array_equal(plan.gauges(requests), expected)
+            with self.assertRaises(ValueError):
+                plan.gauges([("depth", 44)])
+            with self.assertRaises(RuntimeError):
+                plan._call("gauges 99999999")
+            ids = np.arange(4160) % 44
+            np.testing.assert_array_equal(plan.gauges([("depth", ids)]), state[..., 0].ravel()[ids])
+
     def test_lake_at_rest_over_bed_steps(self):
         y, x = np.indices((13, 37))
         z = 0.35 * np.sin(x / 6) + 0.2 * (y > 5)

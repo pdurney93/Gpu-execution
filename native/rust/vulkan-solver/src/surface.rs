@@ -408,6 +408,20 @@ impl Surface {
         }
         unsafe { self.engine.read(16 + (4 + first) * self.n, count * self.n) }
     }
+    /// Sample eight cell fields followed by discharge and volume (X then Y).
+    /// Never expose forcing, proposals or scratch through the gauge interface.
+    pub fn gauges(&self, indices: &[usize]) -> Result<Vec<f64>> {
+        self.require_state()?;
+        let mut offsets = Vec::with_capacity(indices.len());
+        for &index in indices {
+            if index >= 8 * self.n + 2 * self.faces {
+                return Err("unknown surface gauge".into());
+            }
+            let skip_stage = if index < 8 * self.n { 0 } else { self.faces };
+            offsets.push(16 + 4 * self.n + skip_stage + index);
+        }
+        self.engine.gather(&offsets)
+    }
     pub fn face_fields(&self, volume: bool) -> Result<Vec<f64>> {
         self.require_state()?;
         let start = 16 + 12 * self.n + (1 + usize::from(volume)) * self.faces;

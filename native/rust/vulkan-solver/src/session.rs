@@ -513,6 +513,13 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             ["run_stats", duration, steps] => {
                 plan.advance_with_statistics(duration.parse()?, steps.parse()?)
             }
+            ["gauges", nodes @ ..] if !nodes.is_empty() => {
+                let mut indices = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    indices.push(node.parse()?);
+                }
+                plan.gauges(&indices)
+            }
             ["volume"] => plan.face_fields(true),
             ["discharge"] => plan.face_fields(false),
             ["fields", first, count] => plan.fields(first.parse()?, count.parse()?),

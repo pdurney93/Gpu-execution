@@ -534,31 +534,83 @@ impl Engine {
             return Err("read exceeds buffer length".into());
         }
         let start = Instant::now();
-        let c = &self.c;
         let mut output = vec![0.; count];
         for (i, chunk) in output.chunks_mut(CHUNK / 8).enumerate() {
-            let size = std::mem::size_of_val(chunk);
-            c.begin(c.transfer)?;
-            c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
-            c.device.cmd_copy_buffer(
-                c.transfer,
-                self.buffers[slot],
-                self.staging,
-                &[vk::BufferCopy::default()
-                    .src_offset((offset * 8 + i * CHUNK) as u64)
-                    .size(size as u64)],
-            );
-            c.barrier(c.transfer, Stage::TRANSFER, Stage::HOST);
-            c.end(c.transfer)?;
-            c.submit(c.transfer)?;
-            let ptr = self.mapped;
-            std::ptr::copy_nonoverlapping(ptr, chunk.as_mut_ptr().cast(), size);
+            let region = vk::BufferCopy::default()
+                .src_offset((offset * 8 + i * CHUNK) as u64)
+                .size(std::mem::size_of_val(chunk) as u64);
+            self.read_regions(slot, &[region], chunk)?;
         }
+        self.track_download(start, count);
+        Ok(output)
+    }
+
+    /// Copy only the requested FP64 samples to consecutive host values.
+    /// Duplicate source positions are legal. Output ranges never overlap.
+    pub(super) fn gather(&self, offsets: &[usize]) -> Result<Vec<f64>> {
+        for &offset in offsets {
+            if offset >= self.buffer_bytes[0] / 8 {
+                return Err("sample exceeds field range".into());
+            }
+        }
+        let start = Instant::now();
+        let mut output = vec![0.; offsets.len()];
+        // Cap the command description for very large observation lists.
+        const LIMIT: usize = 4096;
+        let mut regions: Vec<vk::BufferCopy> = Vec::with_capacity(offsets.len().min(LIMIT));
+        for (indices, chunk) in offsets.chunks(LIMIT).zip(output.chunks_mut(LIMIT)) {
+            regions.clear();
+            for (i, &index) in indices.iter().enumerate() {
+                let src = (index * 8) as u64;
+                if let Some(last) = regions.last_mut() {
+                    if last.src_offset + last.size == src {
+                        last.size += 8;
+                        continue;
+                    }
+                }
+                regions.push(
+                    vk::BufferCopy::default()
+                        .src_offset(src)
+                        .dst_offset((8 * i) as u64)
+                        .size(8),
+                );
+            }
+            // SAFETY: checked input offsets and consecutive outputs within staging.
+            unsafe {
+                self.read_regions(0, &regions, chunk)?;
+            }
+        }
+        self.track_download(start, offsets.len());
+        Ok(output)
+    }
+
+    unsafe fn read_regions(
+        &self,
+        slot: usize,
+        regions: &[vk::BufferCopy],
+        output: &mut [f64],
+    ) -> Result<()> {
+        let c = &self.c;
+        c.begin(c.transfer)?;
+        c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+        c.device
+            .cmd_copy_buffer(c.transfer, self.buffers[slot], self.staging, regions);
+        c.barrier(c.transfer, Stage::TRANSFER, Stage::HOST);
+        c.end(c.transfer)?;
+        c.submit(c.transfer)?;
+        std::ptr::copy_nonoverlapping(
+            self.mapped,
+            output.as_mut_ptr().cast(),
+            std::mem::size_of_val(output),
+        );
+        Ok(())
+    }
+
+    fn track_download(&self, start: Instant, count: usize) {
         let mut stats = self.transfers.get();
         stats.downloaded += count * 8;
         stats.download_ns += start.elapsed().as_nanos();
         self.transfers.set(stats);
-        Ok(output)
     }
     pub unsafe fn record(&self) -> Result<Commands<'_>> {
         self.record_into(self.c.command()?)
