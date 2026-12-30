@@ -67,7 +67,7 @@ impl Band {
         self.cells.len()
     }
 
-    pub fn select(&mut self, g: &Grid, f: &[First], hmax: f64, sites:&[usize]) -> bool {
+    pub fn select(&mut self, g: &Grid, f: &[First], hmax: f64, sites: &[usize]) -> bool {
         if self.capacity == 0 {
             return false;
         }
@@ -75,40 +75,40 @@ impl Band {
         // band size and stop as soon as an unsafe member is encountered.
         // Only these sites have exposure values for this trial.
         for &site in sites {
-                if self.exposed[site] * 16. <= hmax {
-                    continue;
-                }
-                let x = site % g.stride - 1;
-                let y = site / g.stride - 1;
-                for row in y.saturating_sub(5)..=(y + 5).min(g.ny - 1) {
-                    for col in x.saturating_sub(5)..=(x + 5).min(g.nx - 1) {
-                        let k = g.at(col, row);
-                        if !g.geo[k].live || self.mask[k] != 0 {
-                            continue;
-                        }
-                        if self.cells.len() >= self.capacity || f[k].q[0] <= 2. * g.dry {
+            if self.exposed[site] * 16. <= hmax {
+                continue;
+            }
+            let x = site % g.stride - 1;
+            let y = site / g.stride - 1;
+            for row in y.saturating_sub(5)..=(y + 5).min(g.ny - 1) {
+                for col in x.saturating_sub(5)..=(x + 5).min(g.nx - 1) {
+                    let k = g.at(col, row);
+                    if !g.geo[k].live || self.mask[k] != 0 {
+                        continue;
+                    }
+                    if self.cells.len() >= self.capacity || f[k].q[0] <= 2. * g.dry {
+                        return false;
+                    }
+                    for axis in 0..2 {
+                        let d = g.width(axis);
+                        if g.geo[k].kind[axis] == 3 || g.geo[k + d].kind[axis] == 3 {
                             return false;
                         }
-                        for axis in 0..2 {
-                            let d = g.width(axis);
-                            if g.geo[k].kind[axis] == 3 || g.geo[k + d].kind[axis] == 3 {
+                        for other in [k - d, k + d] {
+                            if g.geo[other].live && f[other].q[0] <= 2. * g.dry {
                                 return false;
                             }
-                            for other in [k - d, k + d] {
-                                if g.geo[other].live && f[other].q[0] <= 2. * g.dry {
-                                    return false;
-                                }
-                            }
                         }
-                        self.mask[k] = 1;
-                        self.cells.push(Entry {
-                            k,
-                            initial: f[k],
-                            remaining: f[k].q[0],
-                            ..Entry::default()
-                        });
                     }
+                    self.mask[k] = 1;
+                    self.cells.push(Entry {
+                        k,
+                        initial: f[k],
+                        remaining: f[k].q[0],
+                        ..Entry::default()
+                    });
                 }
+            }
         }
         !self.cells.is_empty()
     }

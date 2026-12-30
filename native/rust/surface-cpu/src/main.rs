@@ -87,7 +87,16 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         return Err("invalid raster dimensions".into());
     }
     let mixed = integer(r)? != 0;
-    let limiter = integer(r)? as u32;
+    // Same limiter and face-law word as Surface's direct worker.
+    let flags = integer(r)?;
+    if flags >= 128 { return Err("unknown Hancock face options".into()); }
+    let limiter = (flags & 3) as u32;
+    let stage = match (flags >> 2) & 3 {
+        0 => Stage::Velocity,
+        1 => Stage::Discharge,
+        2 => Stage::Characteristic,
+        _ => return Err("unknown stage boundary momentum".into()),
+    };
     let directional = integer(r)? != 0;
     let predictor = integer(r)? as u32;
     let history = integer(r)? != 0;
@@ -132,10 +141,10 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         directional,
         predictor,
         graded,
-        routed: false,
-        stage: Stage::Velocity,
-        constant_free: false,
-        low_froude: false,
+        routed: flags & 64 != 0,
+        stage,
+        constant_free: flags & 16 != 0,
+        low_froude: flags & 32 != 0,
         mode,
         gravity: 0.,
         dry: 0.,
@@ -356,7 +365,7 @@ impl Session {
                 e.set_bed(std::sync::Arc::new(values(r, n)?));
             }
             "direction" | "direction_ranges" | "reverse_init" | "reverse_seed" | "gradient"
-            | "linear_gauges" | "reverse" => {
+            | "linear_gauges" | "reverse" | "reverse_observed" => {
                 let actions = self
                     .actions
                     .as_mut()
@@ -411,9 +420,12 @@ impl Session {
                         if !(1..=16_777_216).contains(&count) {
                             return Err("invalid reverse length".into());
                         }
+                        let samples:usize = if op=="reverse_observed" { arg(&mut words)? } else {0};
+                        if samples>linear::MAX_SAMPLES {return Err("too many reverse observations".into());}
                         let clock = values(r, 2 * count)?;
+                        let weights=values(r,3*samples)?;
                         let root = self.slots.get(&id).ok_or("missing reverse checkpoint")?;
-                        return Ok(encode(&actions.pullback(e, root, &clock, first, budget)?));
+                        return Ok(encode(&actions.pullback(e, root, &clock, first, budget,&weights)?));
                     }
                 }
                 return Ok(Vec::new());
@@ -498,6 +510,7 @@ impl Session {
                 e.restore(self.slots.get(&id).ok_or("unknown checkpoint")?);
                 e.failed = false;
             }
+            // Earlier CPU clients sent non-default options after binding.
             "scheme" => {
                 if !self.slots.is_empty() || e.metrics.cells != 0 {
                     return Err("select face options during preparation".into());
@@ -669,7 +682,7 @@ fn main() -> io::Result<()> {
     if implicit {
         let g = &engine.grid;
         let [dx, dy] = g.geo[g.at(0, 0)].size;
-        if dx != dy || g.graded || g.limiter != 0 || g.directional {
+        if dx != dy || g.graded || g.limiter != 0 || g.directional || g.constant_free || g.low_froude {
             return reply(
                 &mut output,
                 Err("gravity requires uniform square adaptive Hancock".into()),
@@ -711,9 +724,11 @@ fn main() -> io::Result<()> {
     } else {
         None
     };
+    let samples=if linearize {linear::MAX_SAMPLES} else {0};
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
+        "surface_reverse_seeds":{samples},"surface_tape_steps":1,
         "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},
         "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)

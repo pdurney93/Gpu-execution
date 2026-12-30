@@ -104,3 +104,20 @@ The structured worker also accepts constant free outflow reconstruction,
 discharge and characteristic stage treatments, and the optional low-Froude
 HLL pressure correction. The local mesh retains its own signed boundary
 definitions. Invalid characteristic inflow data fail the interval.
+
+For a history of sparse observations, pass `observations` to
+`reverse_steps` as increasing pairs of accepted step number and rows of
+the same form as `seed_reverse`. A step number is one-based within the
+supplied clock. Up to 1,048,576 coalesced observations fit in a call.
+The worker injects each group once, on reversal of the observed step.
+Temporary checkpoints store depth, momentum, soil history and both
+integrated face volumes. The checkpoint budget determines the binomial
+split. With no scratch slot the worker recomputes prefixes from the root.
+A successful reverse finishes at the root. FloodWarp restores the live
+endpoint around each trajectory evaluation.
+
+To measure logical streaming throughput independently of hydraulics, run
+`cargo run --locked --release --example traffic -- 4` here. Each pass
+reads two 128 MiB planes and writes a third. This is a reference for
+large sequential transfers. It does not count physical memory traffic
+from the hydraulic solver.

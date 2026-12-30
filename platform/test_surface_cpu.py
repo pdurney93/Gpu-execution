@@ -139,6 +139,38 @@ class CpuTests(unittest.TestCase):
                         for check, expected in zip(actual, reference[trial], strict=True):
                             np.testing.assert_allclose(check, expected, atol=1.e-9, rtol=1.e-9)
 
+    def test_grouped_endpoints_on_one_scratch_slot(self):
+        rng = np.random.default_rng(3401)
+        y, x = np.indices((9, 29))
+        ids = np.array([0, 4, 92, 161, 254])
+        stops = (1, 13, 35, 72, 96)
+        observations = []
+        for stop in stops:
+            rows = [(name, ids, rng.normal(size=ids.size)) for name in ("depth", "hu", "volume_y", "flux_x")]
+            observations.append((stop, rows))
+        with CpuSurface(dx=2., dy=2., bed_elevation=.0001*(x+y), manning_n=.025,
+                        depth=.25+.0005*np.sin(.2*x), hu=.004, maximum_dt=1./32.,
+                        execution_mode="dense", threads=1, linearize=True) as plan:
+            root = plan.checkpoint()
+            clock = plan.run(3., record_clock=True)["schedule"]
+            self.assertEqual(len(clock), 96)
+            plan.begin_reverse()
+            report = plan.reverse_steps(root, clock, observations=observations, checkpoints=1)
+            self.assertEqual(report["replayed"], 889)
+            self.assertEqual(report["block_size"], 1)
+            self.assertGreater(plan.settings["surface_reverse_seeds"], 0)
+            fields = ("depth", "hu", "bed", "manning", "rain", "infil")
+            joined = {name: plan.gradient(name) for name in fields}
+            self.assertGreater(np.linalg.norm(joined["depth"]), .1)
+            plan.begin_reverse()
+            for i in range(len(stops)-1, -1, -1):
+                stop, rows = observations[i]
+                plan.seed_reverse(rows)
+                first = stops[i-1] if i else 0
+                plan.reverse_steps(root, clock[:stop], first=first, checkpoints=0)
+            for name in fields:
+                np.testing.assert_array_equal(joined[name], plan.gradient(name))
+
     def test_fixed_clock_actions(self):
         y, x = np.indices((9, 23))
         rng = np.random.default_rng(357)

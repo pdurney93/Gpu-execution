@@ -133,7 +133,7 @@ impl Gravity {
                 wet += usize::from(q[0] > 0.);
             }
         }
-        if g.gravity * hmax < 16. * front && !self.band.select(g, f, hmax,&self.sites) {
+        if g.gravity * hmax < 16. * front && !self.band.select(g, f, hmax, &self.sites) {
             return None;
         }
         self.packed = match self.layout {
@@ -162,7 +162,7 @@ impl Gravity {
         t: Trial,
         mut bound: f64,
         blocks: &mut [Block],
-        parallel:bool,
+        parallel: bool,
     ) -> f64 {
         if t.dt > bound {
             return bound;
@@ -174,8 +174,16 @@ impl Gravity {
         if t.dt > bound {
             return bound;
         }
-        let signal = flux::Provisional { g, state:s, first:f, mid, band:&self.band, trial:t, tau }
-            .evaluate(blocks,parallel,faces,&mut self.links);
+        let signal = flux::Provisional {
+            g,
+            state: s,
+            first: f,
+            mid,
+            band: &self.band,
+            trial: t,
+            tau,
+        }
+        .evaluate(blocks, parallel, faces, &mut self.links);
         if signal > 0. {
             bound = bound.min(0.5 * g.cfl / signal);
         }
@@ -193,9 +201,9 @@ impl Gravity {
                     + (faces[k][1].flux[0] - faces[k + g.stride][1].flux[0]));
             let weights = [
                 self.links[k][0],
-                self.links[k+1][0],
+                self.links[k + 1][0],
                 self.links[k][1],
-                self.links[k+g.stride][1],
+                self.links[k + g.stride][1],
             ];
             self.system.add(k, weights, rhs);
         }
@@ -208,9 +216,19 @@ impl Gravity {
             self.stats.retries += 1;
             return bound.min(0.5 * t.dt);
         }
-        bound=flux::Correction{g,first:f,links:&self.links,delta:&self.delta,band:&self.band,dx,dt:t.dt}
-            .update(blocks,parallel,mid,&mut self.velocity,faces,bound);
-        if t.dt>bound { return bound; }
+        bound = flux::Correction {
+            g,
+            first: f,
+            links: &self.links,
+            delta: &self.delta,
+            band: &self.band,
+            dx,
+            dt: t.dt,
+        }
+        .update(blocks, parallel, mid, &mut self.velocity, faces, bound);
+        if t.dt > bound {
+            return bound;
+        }
         self.ready = true;
         self.stats.steps += 1;
         self.stats.worst = self.stats.worst.max(ratio.sqrt());
@@ -222,5 +240,4 @@ impl Gravity {
         }
         bound
     }
-
 }

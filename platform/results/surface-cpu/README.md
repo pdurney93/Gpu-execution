@@ -98,3 +98,10 @@ the full conservative fields, totals, face volumes and work counts
 exactly. Face limits and next-step cell limits were reduced as their
 output strips were written. The automatic schedule still uses the
 original hydraulic thresholds.
+
+[Compiler comparison](compiler.json) exercised one 30 s output on a Xeon
+6973P-C, using the earlier scalar worker. The ordinary locked release took
+6.477 s and a rebuild with `-C target-cpu=native` took 6.709 s. Both took
+110 steps with a single rejection. One pair shows no advantage to requiring
+a particular build host. The installed release retains runtime dispatch.
+Use the three-output protocol for GPU comparisons.

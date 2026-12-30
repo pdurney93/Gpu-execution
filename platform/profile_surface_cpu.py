@@ -174,6 +174,61 @@ def compare(directory, control):
         assert max(candidate["max_error"].values()) == 0.
 
 
+def observation_history(control):
+    """Compare one-scratch-slot pullbacks across a 96-step gauge history."""
+    rng = np.random.default_rng(2297)
+    y, x = np.indices((128, 512))
+    depth = 1.+.015*np.cos(np.pi*(x+.5)/x.shape[1])
+    opts = dict(bed_elevation=.002*np.sin(.05*y), dx=2., dy=2., depth=depth,
+                hu=.1*depth, hv=.002*np.sin(.087*x), manning_n=.03, maximum_dt=1./32.,
+                execution_mode="dense", linearize=True, fp32_power=False, threads=4)
+    ids = np.unique(rng.integers(x.size, size=512))
+    observations = []
+    for stop in range(8, 97, 8):
+        observations.append((stop, [(name, ids, rng.normal(size=ids.size))
+                                    for name in ("depth", "hu", "volume_x")]))
+    expected = {}
+    for label in ("control", "candidate"):
+        if label == "control":
+            os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            with CpuSurface(**opts) as plan:
+                root = plan.checkpoint()
+                forward = plan.run(3., record_clock=True)
+                clock = forward["schedule"]
+                assert len(clock) == 96
+                start = perf_counter()
+                plan.begin_reverse()
+                if label == "control":
+                    calls = replayed = memory = 0
+                    for i in range(len(observations)-1, -1, -1):
+                        stop, rows = observations[i]
+                        plan.seed_reverse(rows)
+                        first = observations[i-1][0] if i else 0
+                        report = plan.reverse_steps(root, clock[:stop], first=first, checkpoints=1)
+                        calls += 1
+                        replayed += report["replayed"]
+                        memory = max(memory, report["allocated_bytes"])
+                else:
+                    report = plan.reverse_steps(root, clock, observations=observations, checkpoints=1)
+                    calls = 1
+                    replayed = report["replayed"]
+                    memory = report["allocated_bytes"]
+                elapsed = perf_counter()-start
+                print("gauge history", json.dumps(dict(label=label, cells=x.size, steps=len(clock),
+                      gauges=len(ids), groups=len(observations), forward_s=forward["solve_s"],
+                      reverse_s=elapsed, calls=calls, replayed=replayed, bytes=memory)), flush=True)
+                for name in ("depth", "bed", "hu", "hv", "manning", "rain", "infil"):
+                    gradient = plan.gradient(name)
+                    if label == "control":
+                        expected[name] = gradient
+                    else:
+                        np.testing.assert_array_equal(gradient, expected[name])
+        finally:
+            if label == "control":
+                del os.environ["SURFACE_CPU_BIN"]
+
+
 def regimes(directory):
     """Separate layout cost from physical gravity selection on the matched clock."""
     from examples.orton_bradley.run_model import build_model
@@ -234,11 +289,14 @@ if __name__ == "__main__":
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
+    parser.add_argument("--history", type=Path, help="release control worker for reverse histories")
     parser.add_argument("--regimes", action="store_true", help="time the layout and gravity policies")
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.regimes:
+    if args.history is not None:
+        observation_history(args.history)
+    elif args.regimes:
         regimes(args.orton)
     elif args.refined is not None:
         refined(args.refined)

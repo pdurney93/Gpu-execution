@@ -30,23 +30,11 @@ class CpuSurface(Surface):
 
     _full_header = True
     _keep_dry_sentinel = True
-    supports_routed_contact = True
-    supports_face_options = True
     supports_projected_trajectory = True
     supports_band_trajectory = True
 
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
-                 pressure_solver="pcg", stage_boundary_momentum="velocity_extrapolation",
-                 free_boundary_reconstruction="one_sided", flux_scheme="contact_hll", **options):
-        if stage_boundary_momentum not in ("velocity_extrapolation", "discharge_extrapolation", "characteristic"):
-            raise ValueError("Unsupported stage boundary momentum")
-        if free_boundary_reconstruction not in ("one_sided", "constant"):
-            raise ValueError("Unsupported free boundary reconstruction")
-        if flux_scheme not in ("contact_hll", "low_froude_hll"):
-            raise ValueError("Unsupported Hancock flux")
-        if options.get("implicit_gravity") and (flux_scheme != "contact_hll"
-                                                or free_boundary_reconstruction != "one_sided"):
-            raise ValueError("Gravity requires one-sided contact HLL")
+                 pressure_solver="pcg", **options):
         if pressure_layout not in ("dense", "packed", "auto"):
             raise ValueError("expected dense, packed or auto pressure layout")
         if pressure_solver not in ("pcg", "chebyshev"):
@@ -64,15 +52,6 @@ class CpuSurface(Surface):
                 raise ValueError("Use dense or auto for hydraulic derivatives")
             self.mode = "dense"
         super().__init__(execution_mode="dense", **options)
-        scheme = (stage_boundary_momentum, free_boundary_reconstruction, flux_scheme)
-        if scheme != ("velocity_extrapolation", "one_sided", "contact_hll"):
-            try:
-                self._call("scheme " + " ".join(scheme))
-            except BaseException:
-                self.close()
-                raise
-        self.settings.update(stage_boundary_momentum=stage_boundary_momentum,
-                             free_boundary_reconstruction=free_boundary_reconstruction, flux_scheme=flux_scheme)
 
     def _binary(self):
         return executable()
@@ -83,22 +62,15 @@ class CpuSurface(Surface):
 
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="auto", threads=4, **controls):
-        config = dict(state["configuration"])
-        routed = config.pop("routed_contact_infiltration", False)
-        if not isinstance(routed, bool):
-            raise ValueError("routed_contact_infiltration must be boolean")
         fields = state["arrays"]
         shape = state["configuration"]["ny"], state["configuration"]["nx"]
         if not np.any(fields["f0"]) and not np.any(fields["conductivity"]) and np.all(fields["fd"] > 0.):
             controls["exponential_infiltration"] = tuple(
                 fields[key].reshape(shape) for key in ("f0", "fd", "conductivity")
             )
-        plan = super().from_floodwarp(dict(state, configuration=config), execution_mode=execution_mode,
+        plan = super().from_floodwarp(state, execution_mode=execution_mode,
                                       threads=threads, **controls)
         try:
-            if routed:
-                plan._call("route_contact")
-                plan.settings["routed_contact_infiltration"] = True
             if "maximum_speed" in fields or "maximum_unit_discharge" in fields:
                 plan.track_hazard(speed=fields["maximum_speed"].reshape(shape),
                                   unit_discharge=fields["maximum_unit_discharge"].reshape(shape))

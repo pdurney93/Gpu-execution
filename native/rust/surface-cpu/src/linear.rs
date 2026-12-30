@@ -8,6 +8,8 @@ mod predict;
 mod projected;
 use crate::gravity::Gravity;
 mod reverse;
+mod replay;
+pub(crate) use replay::MAX_SAMPLES;
 mod source;
 use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};
@@ -178,7 +180,7 @@ pub struct Actions {
     band: Vec<band::Record>,
     batch: reverse::Batch,
     replayed: usize,
-    peak_slots: usize,
+    saved: Vec<Vec<replay::Saved>>,
     reverse: bool,
 }
 
@@ -192,13 +194,17 @@ impl Actions {
             band: Vec::new(),
             batch: reverse::Batch::default(),
             replayed: 0,
-            peak_slots: 0,
+            saved: Vec::new(),
             reverse: false,
         }
     }
 
     pub fn bytes(&self) -> usize {
-        self.data.len() * 8
+        let mut snapshots=0;
+        for frame in &self.saved {
+            snapshots+=frame.capacity()*std::mem::size_of::<replay::Saved>();
+        }
+        snapshots+self.data.len() * 8
             + self.work.bytes()
             + self.batch.bytes()
             + self.band.capacity() * std::mem::size_of::<band::Record>()
@@ -328,68 +334,6 @@ impl Actions {
         Ok(())
     }
 
-    // Recompute from a bounded binary checkpoint tree. Every leaf
-    // regenerates the same primal branches with the production forward
-    // kernel. No full time-by-cell tape is allocated.
-    fn segment(
-        &mut self,
-        e: &mut Engine,
-        water: &[Water],
-        clock: &[f64],
-        first: usize,
-        budget: usize,
-        used: usize,
-    ) -> Result<()> {
-        self.peak_slots = self.peak_slots.max(used);
-        let count = clock.len() / 2;
-        if budget == 0 || count - first <= 1 {
-            for stop in (first + 1..=count).rev() {
-                e.state.water.copy_from_slice(water);
-                e.state.time = clock[0];
-                self.replay(e, &clock[..2 * stop], true)?;
-            }
-            return Ok(());
-        }
-        let split = first + (count - first) / 2;
-        e.state.water.copy_from_slice(water);
-        e.state.time = clock[0];
-        self.replay(e, &clock[..2 * split], false)?;
-        let snapshot = e.state.water.clone();
-        self.segment(e, &snapshot, &clock[2 * split..], 0, budget - 1, used + 1)?;
-        drop(snapshot);
-        self.segment(e, water, &clock[..2 * split], first, budget, used)
-    }
-
-    pub fn pullback(
-        &mut self,
-        e: &mut Engine,
-        root: &State,
-        clock: &[f64],
-        first: usize,
-        budget: usize,
-    ) -> Result<[f64; 3]> {
-        if !self.reverse
-            || clock.is_empty()
-            || first >= clock.len() / 2
-            || root.time != clock[0]
-            || budget > 32
-        {
-            return Err("invalid reverse segment or seed".into());
-        }
-        self.replayed = 0;
-        self.peak_slots = 0;
-        e.failed = true;
-        e.restore(root);
-        self.segment(e, &root.water, clock, first, budget, 0)?;
-        if !self.data[..self.len()].iter().all(is_finite) {
-            return Err("nonfinite hydraulic gradient".into());
-        }
-        let bytes = self.bytes()
-            + e.allocated()
-            + self.peak_slots * std::mem::size_of_val(root.water.as_slice());
-        e.failed = false;
-        Ok([self.replayed as f64, 1., bytes as f64])
-    }
 }
 
 fn is_finite(v: &f64) -> bool {
