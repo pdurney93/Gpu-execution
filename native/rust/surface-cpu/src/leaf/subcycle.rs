@@ -15,6 +15,7 @@ pub struct Subcycle {
     volume: Vec<f64>,
     pub steps: usize,
     pub rejected: usize,
+    pub suggestion: f64,
 }
 
 pub struct Stage<'a> {
@@ -28,6 +29,7 @@ pub struct Stage<'a> {
     pub pending: &'a mut [Update],
     pub volume: &'a mut [f64],
     pub pressure: Option<&'a mut Projection>,
+    pub feedback: bool,
     pub cells: &'a mut u64,
     pub count: &'a mut u64,
 }
@@ -115,6 +117,7 @@ impl Subcycle {
             volume: vec![0.; owned],
             steps: 0,
             rejected: 0,
+            suggestion: mesh.maximum,
         })
     }
 
@@ -194,6 +197,7 @@ impl Subcycle {
         let mut inner = 0;
         let mut cap = m.maximum;
         let mut pressure = w.pressure;
+        let saved = self.suggestion;
         while elapsed < dt {
             *w.cells += n as u64;
             *w.count += nf as u64;
@@ -205,6 +209,11 @@ impl Subcycle {
                     m.cell_cap(i, q)
                 };
                 cap = cap.min(local);
+            }
+            // Only reduce the proposal. Recompute the actual face limit
+            // and retain the standard rejection and rollback checks.
+            if w.feedback && attempts == 0 && cap > self.suggestion {
+                cap = 0.95 * self.suggestion;
             }
             let step = cap.min((dt - elapsed) + rem);
             if step <= 0. || !step.is_finite() {
@@ -226,6 +235,9 @@ impl Subcycle {
                 }
                 cap = 0.95 * allowed;
                 continue;
+            }
+            if w.feedback {
+                self.suggestion = allowed;
             }
             let flux = Fluxes {
                 mesh: m,
@@ -294,6 +306,7 @@ impl Subcycle {
                 for (p, &i) in set.ids[..n].iter().enumerate() {
                     w.state[i] = self.backup[p];
                 }
+                self.suggestion = saved;
                 return Ok(limit);
             }
         }

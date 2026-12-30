@@ -202,6 +202,30 @@ def check_two_rate():
             if front:
                 assert direct["rejected_cfl_trials"] > 0
             np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
+    check_policy(grid, x, y)
+
+
+def check_policy(grid, x, y):
+    from floodwarp import create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    model = create_local_solver(grid, manning_n=.023, device="cpu", maximum_dt=2.,
+                                subcycle_mask=x>32., implicit_gravity=True, auto_switch=True)
+    model.set_water_depth(.6+.005*np.cos(x/8.)+.003*np.sin(y/4.))
+    model.set_source_rates(rain=2.e-5)
+    with LeafSurface.from_floodwarp(model) as worker:
+        worker.configure_policy("measured", predictor="face")
+        report, fields, _ = worker.advance(8., 10000, sparse=False)
+        print("Measured", report, flush=True)
+        modes = [item["mode"] for item in report["schedules"]]
+        assert modes[:4] == ["packed", "subcycled", "single-packed", "dense"]
+        assert report["pressure_max_residual_ratio"]**2 <= 1.01
+        residual = grid.areas*(fields[:, 0]-model.cells.q.numpy()[:, 0]-8.*2.e-5)
+        volumes = worker.face_volumes()
+        for sign, cells in ((1., model.faces.conn.left), (-1., model.faces.conn.right)):
+            ids = cells.numpy()
+            np.add.at(residual, ids[ids>=0], sign*volumes[ids>=0])
+        np.testing.assert_allclose(residual, 0., atol=1.e-12)
 
 
 def check_dry_clock():

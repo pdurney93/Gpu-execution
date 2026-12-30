@@ -5,6 +5,8 @@
 mod cycle;
 mod math;
 mod projection;
+mod policy;
+use policy::{Method, Survey};
 mod subcycle;
 use projection::Projection;
 mod protocol;
@@ -347,6 +349,8 @@ struct Engine {
     pressure: Option<Projection>,
     two: Option<subcycle::Subcycle>,
     schedules: Vec<[f64; 4]>,
+    measured: bool,
+    feedback: bool,
 }
 
 impl Engine {
@@ -358,6 +362,8 @@ impl Engine {
             pressure: None,
             two: None,
             schedules: Vec::new(),
+            measured: false,
+            feedback: false,
             state: vec![State::default(); n],
             active: Active::new(n, m),
             base: vec![Base::default(); n],
@@ -391,6 +397,7 @@ impl Engine {
                 return Err("sparse requires single-rate explicit hydraulics".into());
             }
             sub.steps = 0;
+            sub.suggestion = mesh.maximum;
             sub.rejected = 0;
         }
         if let Some(p) = &mut self.pressure {
@@ -400,7 +407,12 @@ impl Engine {
             }
         }
         self.schedules.clear();
+        let measured = automatic && self.measured;
+        let mut survey = Survey::default();
+        let mut wide = false;
         let mut project = self.pressure.is_some() && !automatic;
+        let mut two_rate = !one && self.two.is_some() && !automatic;
+        let mut work = Instant::now();
         let mut lists = 0.;
         let mut packs = 0;
         let mut cells = 0u64;
@@ -424,12 +436,28 @@ impl Engine {
                 a.rebuild(mesh, &self.state, sparse || automatic, steps == 0);
                 if automatic {
                     let count = a.footprint(mesh);
-                    let threshold = self.state.len() / if project { 10 } else { 8 };
-                    project = count > threshold;
-                    if project && a.compact {
+                    let threshold = self.state.len() / if wide { 10 } else { 8 };
+                    wide = count > threshold;
+                    let method = if measured {
+                        let compact = a.compact && a.ids.len() * 5 < mesh.sites.len() * 4
+                            && a.faces.len() * 5 < mesh.edges.len() * 4;
+                        survey.prepare(wide, self.two.is_some(), compact);
+                        survey.method
+                    } else if wide {
+                        Method::Implicit
+                    } else {
+                        Method::Compact
+                    };
+                    project = method.pressure();
+                    two_rate = if measured {
+                        method.two_rate()
+                    } else {
+                        project && self.two.is_some()
+                    };
+                    if method != Method::Compact && a.compact {
                         a.rebuild(mesh, &self.state, false, false);
                     }
-                    let mode = if project { 1. } else { 0. };
+                    let mode = method as usize as f64;
                     if self.schedules.last().map(schedule_mode) != Some(mode) {
                         self.schedules
                             .push([mode, steps as f64, elapsed, count as f64]);
@@ -446,7 +474,6 @@ impl Engine {
             }
             let n = a.ids.len();
             let m = a.faces.len();
-            let two_rate = !one && self.two.is_some() && (!automatic || project);
             if retries == 0 && two_rate {
                 cap = self.two.as_ref().unwrap().propose(mesh, &self.state);
             } else if retries == 0 && (steps == 0 || project || automatic) {
@@ -476,7 +503,8 @@ impl Engine {
                     donor: &mut self.donor,
                     pending: &mut self.pending,
                     volume: &mut self.volume,
-                    pressure: self.pressure.as_mut(),
+                    pressure: if project { self.pressure.as_mut() } else { None },
+                    feedback: self.feedback,
                     cells: &mut cells,
                     count: &mut faces,
                 };
@@ -588,6 +616,14 @@ impl Engine {
             steps += 1;
             if one {
                 break;
+            }
+            if measured {
+                let previous = survey.method;
+                survey.sample(work.elapsed().as_secs_f64(), dt);
+                work = Instant::now();
+                if previous != survey.method {
+                    repack = true;
+                }
             }
             if (sparse || automatic) && steps >= review {
                 repack = true;

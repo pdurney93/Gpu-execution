@@ -52,8 +52,9 @@ def gravity_run(state, threads, method, name):
     with CpuSurface.from_floodwarp(state, execution_mode="dense", threads=threads,
                                    pressure_solver=method) as plan:
         stats = plan.run(8., statistics=True)
+        stats["dt_histogram"] = stats["dt_histogram"].tolist()
         assert stats["pressure_steps"] > 0 and stats["pressure_residual_fraction"]**2 <= 1.01
-        row = dict(label=name, cells=state["arrays"]["q"].shape[0], threads=threads,
+        row = dict(label=name, cells=int(np.prod(plan.shape)), threads=threads,
                    solver=method, report=stats, metrics=plan.metrics(), memory=plan.settings["allocated_bytes"])
         print("basin", json.dumps(row), flush=True)
         q = plan.get_conservative_state()

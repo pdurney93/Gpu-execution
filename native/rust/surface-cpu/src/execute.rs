@@ -13,6 +13,7 @@ pub(crate) struct Block {
     end: usize,
     wet: bool,
     pending_wet: bool,
+    interior: bool,
     always: bool,
     rain: bool,
     needed: bool,
@@ -156,6 +157,21 @@ impl Engine {
             }
             b.always |= (g.live && c.rain > 0.) || g.kind.contains(&3);
             b.rain |= g.live && c.mult > 0.;
+        }
+        // Classify by static geometry, never by wetness. Each owned cell
+        // and all four of its neighbours must be inside the live mask.
+        let geo = &self.grid.geo;
+        let stride = self.grid.stride;
+        for (index, block) in self.blocks.iter_mut().enumerate() {
+            block.interior = block.begin < block.end;
+            for offset in block.begin..block.end {
+                let k = index * BLOCK + offset;
+                if !geo[k].live || !geo[k-1].live || !geo[k+1].live
+                    || !geo[k-stride].live || !geo[k+stride].live {
+                    block.interior = false;
+                    break;
+                }
+            }
         }
     }
 
@@ -492,6 +508,15 @@ fn flux(
     out: &mut [[Face; 2]],
     b: &mut Block,
 ) {
+    if b.interior {
+        b.faces += 2 * out.len();
+        for (j, v) in out.iter_mut().enumerate() {
+            let k = start + j;
+            v[0] = g.riemann::<true>(mid, k, 0, 0., &mut b.speed[0]);
+            v[1] = g.riemann::<true>(mid, k, 1, 0., &mut b.speed[1]);
+        }
+        return;
+    }
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
         for axis in 0..2 {
@@ -553,6 +578,14 @@ impl Update<'_> {
 }
 
 fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
+    if b.interior {
+        correct::<true>(ctx, start, out, b);
+    } else {
+        correct::<false>(ctx, start, out, b);
+    }
+}
+
+fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
     let g = ctx.grid;
     let t = ctx.trial;
     b.pending_wet = false;
@@ -567,15 +600,15 @@ fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
             w.flux[axis] = lo[0];
             let span = t.dt * geom.size[1 - axis];
             w.volume[axis] += span * lo[0];
-            if !geom.live {
+            if !INTERIOR && !geom.live {
                 continue;
             }
             let mut hi = ctx.limited(k + d, axis);
-            if !g.geo[k - d].live {
+            if !INTERIOR && !g.geo[k - d].live {
                 w.incoming += span * lo[0].max(0.);
                 w.outgoing -= span * lo[0].min(0.);
             }
-            if !g.geo[k + d].live {
+            if !INTERIOR && !g.geo[k + d].live {
                 w.incoming -= span * hi[0].min(0.);
                 w.outgoing += span * hi[0].max(0.);
             }
@@ -586,7 +619,7 @@ fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
                 q[m] += dt_dx * (lo[m] - hi[m]);
             }
         }
-        if !geom.live {
+        if !INTERIOR && !geom.live {
             continue;
         }
         let trace = &ctx.mid[k];

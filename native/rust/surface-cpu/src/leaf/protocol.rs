@@ -256,6 +256,17 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             )?);
             Ok(vec![])
         }
+        Some("policy") => {
+            let measured = arg::<usize>(&mut words)?;
+            let feedback = arg::<usize>(&mut words)?;
+            if (measured == 1 && !engine.pressure.as_ref().is_some_and(automatic_pressure))
+                || measured > 1 || feedback > 1 || (feedback == 1 && engine.two.is_none()) {
+                return Err("invalid CPU policy or unavailable pressure or subcycle operator".into());
+            }
+            engine.measured = measured == 1;
+            engine.feedback = feedback == 1;
+            Ok(vec![])
+        }
         Some("statistics") => {
             let mut stats = vec![0.; 12];
             if let Some(sub) = &engine.two {

@@ -11,11 +11,14 @@ from .surface_cpu import executable
 class LeafSurface(_Leaf):
     """CPU-only executable using the common signed leaf protocol."""
 
+    supports_face_prediction = True
     _report_size = 8
     _rollback = False
 
     def _start(self, payload, *, threads=4):
         self.pressure = self.subcycle = False
+        self.cpu_policy = "hydraulic"
+        self.predictor = "cell"
         self.threads = operator.index(threads)
         if isinstance(threads, bool) or not 1 <= self.threads <= 256:
             raise ValueError("Expected 1 to 256 threads")
@@ -40,10 +43,26 @@ class LeafSurface(_Leaf):
                 ids = _field(sub.cells.numpy(), (count,), "<u4")
                 plan._send(f"subcycle {count}\n".encode(), (ids,))
                 plan.subcycle = True
+            policy = getattr(solver, "cpu_policy", "hydraulic")
+            predictor = getattr(solver, "subcycle_predictor", "cell")
+            if policy != "hydraulic" or predictor != "cell":
+                plan.configure_policy(policy, predictor=predictor)
             return plan
         except BaseException:
             plan.close()
             raise
+
+    def configure_policy(self, policy, *, predictor="cell"):
+        """Choose an opt-in CPU schedule on a prepared automatic pressure model."""
+        if policy not in ("hydraulic", "measured"):
+            raise ValueError("Unknown local CPU policy")
+        measured = int(policy == "measured")
+        if predictor not in ("cell", "face") or (predictor == "face" and not self.subcycle):
+            raise ValueError("Expected a valid local subcycle predictor")
+        feedback = int(predictor == "face")
+        self._call(f"policy {measured} {feedback}")
+        self.cpu_policy = policy
+        self.predictor = predictor
 
     def bind_pressure(self, model):
         """Reuse FloodWarp's packed row order and static multigrid aggregates."""
@@ -66,12 +85,14 @@ class LeafSurface(_Leaf):
                       pressure_prepare_s=float(values[5]), pressure_s=float(values[6]),
                       correction_s=float(values[7]))
         if self.subcycle:
-            report.update(subcycle_cells=int(values[9]), substeps=int(values[10]),
+            report.update(subcycle_predictor=self.predictor, subcycle_cells=int(values[9]), substeps=int(values[10]),
                           rejected_substeps=int(values[11]))
         count = int(values[8])
         if count:
             modes = self._call("schedules", out=np.empty((count, 4), dtype="<f8"))
-            report["schedules"] = [dict(mode="implicit" if kind else "compact", step=int(step),
+            labels = ("compact", "implicit", "dense", "subcycled", "single-packed", "packed")
+            report["cpu_policy"] = self.cpu_policy
+            report["schedules"] = [dict(mode=labels[int(kind)], step=int(step),
                                         elapsed_s=float(elapsed), list_cells=int(size))
                                    for kind, step, elapsed, size in modes]
         return report

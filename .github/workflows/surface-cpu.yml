@@ -37,6 +37,7 @@ jobs:
           python-version: "3.14"
       - run: rustc -Vv && lscpu && free -h
       - run: GPU_EXECUTION_NATIVE_WHEEL=cpu python -m pip install .
+      - run: cargo test --release --locked --manifest-path native/rust/surface-cpu/Cargo.toml
       - name: Verify the installed release
         run: |
           cd "$RUNNER_TEMP"

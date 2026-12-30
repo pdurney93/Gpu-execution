@@ -162,12 +162,14 @@ impl Physics {
             fr
         } else {
             let mut f = [0.; 3];
-            for j in 0..3 {
+            for j in 0..2 {
                 f[j] = (sr * fl[j] - sl * fr[j] + sl * sr * (r[j] - l[j])) / (sr - sl);
             }
             let (dl, dr) = (hl * (u - sl), hr * (sr - w));
             if dl + dr > 0. {
                 f[2] = f[0] * if sr * dl + sl * dr >= 0. { v } else { z };
+            } else {
+                f[2] = (sr * fl[2] - sl * fr[2] + sl * sr * (r[2] - l[2])) / (sr - sl);
             }
             f
         };
@@ -347,14 +349,19 @@ impl Grid {
     }
 
     pub fn face(&self, mid: &[Trace], b: usize, axis: usize, stage: f64, speed: &mut f64) -> Face {
+        self.riemann::<false>(mid, b, axis, stage, speed)
+    }
+
+    #[inline(always)]
+    pub fn riemann<const INTERIOR: bool>(&self, mid: &[Trace], b: usize, axis: usize, stage: f64, speed: &mut f64) -> Face {
         let a = b - self.width(axis);
         let (l, r) = (&self.geo[a], &self.geo[b]);
         let kind = r.kind[axis];
-        if mid[a].mid[0] == 0. && mid[b].mid[0] == 0. && (kind != 3 || l.live == r.live) {
+        if mid[a].mid[0] == 0. && mid[b].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live) {
             return Face::default();
         }
         let (left, right);
-        if l.live && r.live {
+        if INTERIOR || l.live && r.live {
             let rise = (r.bed - l.bed) - 0.5 * (mid[a].slopes[axis][1] + mid[b].slopes[axis][1]);
             left = self.trace(&mid[a], axis, 0.5, rise);
             right = self.trace(&mid[b], axis, -0.5, -rise);
@@ -380,7 +387,7 @@ impl Grid {
         }
         let (mut face, wave) = self.physics().hll(left, right);
         *speed = speed.max(wave / l.size[axis].min(r.size[axis]));
-        if l.live != r.live {
+        if !INTERIOR && l.live != r.live {
             if kind <= 1 {
                 face.flux[0] = 0.;
                 face.flux[2] = 0.;
