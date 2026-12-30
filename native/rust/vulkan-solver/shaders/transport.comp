@@ -23,7 +23,11 @@ layout(local_size_x=256) in;
 #define moving (p.adj!=0)
 #define endVolume p.nc
 #define endOffset p.kids
+#ifdef HT_REPORT
+#define accounts 6
+#else
 #define accounts (moving?12:10)
+#endif
 #define implicitStep (p.row!=0)
 
 bool activeRow(int i) {return d[i]>0.0LF;}
@@ -50,7 +54,7 @@ double traceValue(int f,double q) {
     return x+(q>=0.0LF?1.0LF:-1.0LF)*sign(left)*min(bound,abs(central));
 }
 
-#if defined(TR_UPDATE) || defined(TR_REPORT)
+#if defined(TR_UPDATE) || defined(TR_REPORT) || defined(HT_BUDGET) || defined(HT_REPORT)
 // Min and max are taken over wet cells. The two stage transfers have
 // equal weight in the accepted state. Trees avoid floating atomics.
 shared double sums[256];
@@ -65,8 +69,11 @@ void reduceAccount(int channel,double v0) {
         barrier();
     }
     if(lane==0) {
-#ifdef TR_UPDATE
+#if defined(TR_UPDATE) || defined(HT_BUDGET)
         int dst=ledger+(stage*accounts+channel)*blocks+group;
+#ifdef HT_BUDGET
+        dst=ledger+(6+channel)*blocks+group;
+#endif
         d[dst]=sums[0];
 #else
         s[channel+1]=sums[0];
@@ -75,6 +82,9 @@ void reduceAccount(int channel,double v0) {
     barrier();
 }
 #endif
+#if defined(HT_BULK) || defined(HT_FACES) || defined(HT_ASSEMBLE) || defined(HT_BUDGET)
+#include "heat.glsl"
+#else
 void main() {
     int i=id;
     double dt=packDouble2x32(uvec2(p.diag,p.inv));
@@ -199,7 +209,7 @@ void main() {
             reduceAccount(11,i<p.n && d[endVolume+i]==0.0LF ? after : 0.0LF);
         }
     }
-#elif defined(TR_REPORT)
+#elif defined(TR_REPORT) || defined(HT_REPORT)
     if(lane==0) s[0]=0.0LF;
     for(int ch=0;ch<accounts;ch++) {
         double x=(ch==8 || ch==10)?1.e300LF:(ch==9?-1.e300LF:0.0LF);
@@ -214,3 +224,4 @@ void main() {
     if(i<p.parent) d[rates+i]=d[accepted+int(d[factors+i])];
 #endif
 }
+#endif

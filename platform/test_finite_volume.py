@@ -114,6 +114,30 @@ class ClientTest(unittest.TestCase):
             self.assertAlmostEqual(plan.inventory()[0], 3.5)
             self.assertEqual(plan.field()[0], 0.)
 
+    def test_signed_heat_and_storage_checkpoint(self):
+        from python.gpu_execution.transport import Heat
+
+        with Heat(active=[1], solid=[2.], dry=[1.], slope=[1.], widths=[1]*3, volumes=[1],
+                  porosity=[.5], areas=[1]*6, cell_faces=range(6), neighbours=[-1]*6,
+                  left=[-1, 0]*3, right=[0, -1]*3, axis=[0, 0, 1, 1, 2, 2],
+                  indptr=range(7), indices=[0]*6, restart=1) as plan:
+            plan.reset([-3.])
+            saved = plan.checkpoint()
+            controls = dict(capacity=4., inverse_dt=.5, water_atol=1.e-12, water_rtol=1.e-10,
+                            incoming=[0]*6, prescribed=[float("nan")]*6, flux=[0]*6,
+                            start=.5, theta=.5, injection=0., extraction=0., injected_temperature=0.,
+                            power=4., end=.5, maximum_iterations=10)
+            for uniform in (True, False):
+                rates, iterations, residual = plan.trial(flow=[0]*(3 if uniform else 6),
+                                                         uniform=uniform, **controls)
+                self.assertEqual(iterations, 1)
+                self.assertAlmostEqual(residual, 0.)
+                self.assertAlmostEqual(rates[0], 4.)
+                self.assertAlmostEqual(plan.field()[0], -3.)
+                plan.accept()
+                self.assertAlmostEqual(plan.field()[0], -1.)
+                plan.restore(saved)
+
     def test_damped_single_row(self):
         import numpy as np
 

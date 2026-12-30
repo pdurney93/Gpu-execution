@@ -1,0 +1,429 @@
+{
+  "cuda": {
+    "prepare_s": 0.0005299449840094894,
+    "cold": {
+      "setup_s": 0.1998191860038787,
+      "checkpoint_s": 2.929882612079382e-07,
+      "wall_s": 0.2815301220107358,
+      "advance_s": 0.08114607198513113,
+      "worker_setup": null,
+      "forcing_bytes": null,
+      "worker_s": null,
+      "read_s": 0.0005153410020284355,
+      "audit_s": 0.0006067100039217621,
+      "iterations": 67,
+      "graph": "captured",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948788,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.2367505531,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3043871149420738e-05,
+          "iterations": 20,
+          "residual_w": 4.031278137820004e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.320000000007,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569306574597572e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446363,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819695563553698e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867697,
+          "advective_in_w": 15075287.039999997,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.725290298461914e-07,
+          "iterations": 17,
+          "residual_w": 6.175274550618414e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "warm": {
+      "setup_s": 0.01513809198513627,
+      "checkpoint_s": 5.1521987188607454e-05,
+      "wall_s": 0.06730381000670604,
+      "advance_s": 0.051564118009991944,
+      "worker_setup": null,
+      "forcing_bytes": null,
+      "worker_s": null,
+      "read_s": 0.0005025780119467527,
+      "audit_s": 0.00020537199452519417,
+      "iterations": 67,
+      "graph": "captured",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948788,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.2367505531,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3043871149420738e-05,
+          "iterations": 20,
+          "residual_w": 4.031278137820004e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.320000000007,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569306574597572e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446363,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819695563553698e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867697,
+          "advective_in_w": 15075287.039999997,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.725290298461914e-07,
+          "iterations": 17,
+          "residual_w": 6.175274550618414e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "restore": {
+      "setup_s": 3.2095995265990496e-05,
+      "checkpoint_s": 1.4202669262886047e-07,
+      "wall_s": 0.04349426398403011,
+      "advance_s": 0.04288893603370525,
+      "worker_setup": null,
+      "forcing_bytes": null,
+      "worker_s": null,
+      "read_s": 0.0005314229929354042,
+      "audit_s": 0.0025947149842977524,
+      "iterations": 67,
+      "graph": "captured",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948788,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.2367505531,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3043871149420738e-05,
+          "iterations": 20,
+          "residual_w": 4.031278137820004e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.320000000007,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569306574597572e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446363,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819695563553698e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867697,
+          "advective_in_w": 15075287.039999997,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.725290298461914e-07,
+          "iterations": 17,
+          "residual_w": 6.175274550618414e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "profile": "auto",
+    "case": "heat",
+    "process_peak_kib": 424120,
+    "device_start_mib": 401,
+    "device_peak_mib": 517
+  },
+  "vulkan": {
+    "prepare_s": 0.0006512109830509871,
+    "cold": {
+      "setup_s": 0.14855495101073757,
+      "checkpoint_s": 6.440095603466034e-07,
+      "wall_s": 0.21414329900289886,
+      "advance_s": 0.05863269299152307,
+      "worker_setup": {
+        "device": "NVIDIA GeForce GTX 1050",
+        "allocated_bytes": 39765280,
+        "setup_s": 0.113825628,
+        "pipeline_s": 0.02681137
+      },
+      "forcing_bytes": 1024,
+      "worker_s": 0.054503023,
+      "read_s": 0.006842125003458932,
+      "audit_s": 0.000730007013771683,
+      "iterations": 67,
+      "graph": "disabled",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948785,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.23675055313,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3044103980064392e-05,
+          "iterations": 20,
+          "residual_w": 4.031276994044136e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.32,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569307243449188e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446364,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819694924443021e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867695,
+          "advective_in_w": 15075287.04,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.762543201446533e-07,
+          "iterations": 17,
+          "residual_w": 6.175273023156205e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "warm": {
+      "setup_s": 0.0935535230091773,
+      "checkpoint_s": 0.0003763639833778143,
+      "wall_s": 0.16070353498798795,
+      "advance_s": 0.060588260006625205,
+      "worker_setup": {
+        "device": "NVIDIA GeForce GTX 1050",
+        "allocated_bytes": 39765280,
+        "setup_s": 0.076363841,
+        "pipeline_s": 0.018526262
+      },
+      "forcing_bytes": 1024,
+      "worker_s": 0.057870086,
+      "read_s": 0.006109576002927497,
+      "audit_s": 0.00030358697404153645,
+      "iterations": 67,
+      "graph": "disabled",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948785,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.23675055313,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3044103980064392e-05,
+          "iterations": 20,
+          "residual_w": 4.031276994044136e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.32,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569307243449188e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446364,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819694924443021e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867695,
+          "advective_in_w": 15075287.04,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.762543201446533e-07,
+          "iterations": 17,
+          "residual_w": 6.175273023156205e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "restore": {
+      "setup_s": 0.00025447801453992724,
+      "checkpoint_s": 3.600143827497959e-07,
+      "wall_s": 0.0813373290002346,
+      "advance_s": 0.0688837509660516,
+      "worker_setup": {
+        "device": "NVIDIA GeForce GTX 1050",
+        "allocated_bytes": 39765280,
+        "setup_s": 0.076363841,
+        "pipeline_s": 0.018526262
+      },
+      "forcing_bytes": 1024,
+      "worker_s": 0.059972555000000004,
+      "read_s": 0.012000674003502354,
+      "audit_s": 0.005127306008944288,
+      "iterations": 67,
+      "graph": "disabled",
+      "budgets": [
+        {
+          "duration_s": 15000.0,
+          "storage_w": 1935862.3503948785,
+          "advective_in_w": 2068821.3333333342,
+          "advective_out_w": 249400.23675055313,
+          "boundary_w": 116441.25382514152,
+          "applied_w": 0.0,
+          "error_w": -1.3044103980064392e-05,
+          "iterations": 20,
+          "residual_w": 4.031276994044136e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 7000.0,
+          "storage_w": -10022839.789052837,
+          "advective_in_w": -4280.32,
+          "advective_out_w": 10097521.127616767,
+          "boundary_w": 78961.65855034805,
+          "applied_w": 0.0,
+          "error_w": 1.3582408428192139e-05,
+          "iterations": 15,
+          "residual_w": 6.569307243449188e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 9000.0,
+          "storage_w": 361903.70292012655,
+          "advective_in_w": 472975.36,
+          "advective_out_w": 177049.02108133433,
+          "boundary_w": 65977.36400446364,
+          "applied_w": 0.0,
+          "error_w": -3.002758603543043e-06,
+          "iterations": 15,
+          "residual_w": 1.1819694924443021e-07,
+          "nonlinear_iterations": 0
+        },
+        {
+          "duration_s": 11000.0,
+          "storage_w": 14758321.501867695,
+          "advective_in_w": 15075287.04,
+          "advective_out_w": 384410.6106407151,
+          "boundary_w": 67445.07250878798,
+          "applied_w": 0.0,
+          "error_w": -3.762543201446533e-07,
+          "iterations": 17,
+          "residual_w": 6.175273023156205e-07,
+          "nonlinear_iterations": 0
+        }
+      ]
+    },
+    "profile": "vulkan",
+    "case": "heat",
+    "process_peak_kib": 156976,
+    "device_start_mib": 401,
+    "device_peak_mib": 441
+  },
+  "max_abs_difference": {
+    "temperature": 6.217248937900877e-15
+  },
+  "instrumented_first_step": {
+    "production": {
+      "gpu_ns": 19121280,
+      "dispatches": 929,
+      "project_ns": 9483264,
+      "combine_ns": 4071456
+    },
+    "discarded_per_group_fold": {
+      "gpu_ns": 20866272,
+      "dispatches": 529,
+      "project_ns": 14686208,
+      "combine_ns": 150528,
+      "fv_dot_ns": 140288
+    }
+  }
+}

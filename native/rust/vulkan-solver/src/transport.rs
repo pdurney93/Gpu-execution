@@ -3,7 +3,15 @@
 //! and accepted/trial buffers persist for the whole water interval.
 use crate::{Engine, Equation, KrylovGraph, Replay, Result, Stats, REPORT};
 
+enum Physics {
+    Stationary,
+    Transient(usize),
+    Heat(usize),
+}
+
 pub struct Transport {
+    heat: bool,
+    uniform: bool,
     engine: Engine,
     n: usize,
     faces: usize,
@@ -32,7 +40,7 @@ impl Transport {
         data: &[f64],
         pci: &str,
     ) -> Result<Self> {
-        Self::build(n, faces, terms, ids, data, pci, None)
+        Self::build(n, faces, terms, ids, data, pci, Physics::Stationary)
     }
 
     pub fn prepare_transient(
@@ -44,7 +52,19 @@ impl Transport {
         pci: &str,
         restart: usize,
     ) -> Result<Self> {
-        Self::build(n, faces, terms, ids, data, pci, Some(restart))
+        Self::build(n, faces, terms, ids, data, pci, Physics::Transient(restart))
+    }
+
+    pub fn prepare_heat(
+        n: usize,
+        faces: usize,
+        terms: usize,
+        ids: &[i32],
+        data: &[f64],
+        pci: &str,
+        restart: usize,
+    ) -> Result<Self> {
+        Self::build(n, faces, terms, ids, data, pci, Physics::Heat(restart))
     }
 
     fn build(
@@ -54,15 +74,25 @@ impl Transport {
         ids: &[i32],
         data: &[f64],
         pci: &str,
-        settings: Option<usize>,
+        settings: Physics,
     ) -> Result<Self> {
-        let transient = settings.is_some();
-        let restart = settings.unwrap_or_default();
+        let heat = matches!(settings, Physics::Heat(_));
+        let transient = !matches!(settings, Physics::Stationary);
+        let restart = match settings {
+            Physics::Stationary => 0,
+            Physics::Transient(r) | Physics::Heat(r) => r,
+        };
         if !(1..=16_000_000).contains(&n)
             || !(n..=6 * n).contains(&faces)
             || terms > i32::MAX as usize
             || ids.len() != 12 * n + 4 * faces + 1 + terms
-            || data.len() != 10 * n + 3 * faces + terms
+            || data.len()
+                != (if heat {
+                    9 * n + faces
+                } else {
+                    10 * n + 3 * faces + terms
+                })
+            || (heat && restart == 0)
             || !data.iter().copied().all(f64::is_finite)
             || data[..2 * n].iter().any(|&x| x < 0.)
             || !data[..n].iter().any(|&x| x > 0.)
@@ -91,10 +121,34 @@ impl Transport {
         {
             return Err("invalid transport connectivity".into());
         }
+        if heat {
+            // Each open thermal face has one coefficient per adjacent cell.
+            // Never allow a malformed stencil to write the next face.
+            for (face, span) in offsets.windows(2).enumerate() {
+                if span[0] == span[1] {
+                    continue;
+                }
+                let cells = &ids[side + 3 * face..side + 3 * face + 2];
+                let columns = &ids[pointers + faces + 1 + span[0] as usize
+                    ..pointers + faces + 1 + span[1] as usize];
+                if !cells
+                    .iter()
+                    .copied()
+                    .filter(|&i| i >= 0)
+                    .eq(columns.iter().copied())
+                {
+                    return Err("invalid heat face connectivity".into());
+                }
+            }
+        }
         // Bind both water and dispersion stages in one contiguous upload.
         // The two endpoint fields replace the stationary dispersion block.
         let stage_width = n + faces + terms;
-        let base = if transient {
+        let base = if heat {
+            // Static material and face data, thermal controls and rates,
+            // then the end water, harmonic offsets and CSR coefficients.
+            16 * n + 6 * faces + terms + 32
+        } else if transient {
             10 * n + 2 * faces + 2 * stage_width
         } else {
             data.len()
@@ -122,11 +176,20 @@ impl Transport {
         // SAFETY: all offsets and indirect reads checked above. No command
         // uses more than the maximum of the face and cell counts.
         let engine = unsafe {
-            let engine = Engine::explicit(pci, "tr_", size, ids, faces, linear)?;
+            let engine = Engine::explicit(
+                pci,
+                if heat { "ht_" } else { "tr_" },
+                size,
+                ids,
+                faces,
+                linear,
+            )?;
             engine.write_fields(0, data)?;
             engine
         };
         let mut plan = Self {
+            heat,
+            uniform: false,
             engine,
             n,
             faces,
@@ -157,12 +220,23 @@ impl Transport {
     pub fn device(&self) -> &str {
         &self.engine.c.name
     }
+    pub fn pipeline_seconds(&self) -> f64 {
+        self.engine.pipeline_s
+    }
     pub fn allocated_bytes(&self) -> u64 {
         self.engine.c.committed()
     }
     pub fn reset(&mut self, values: &[f64]) -> Result<()> {
-        let count = if self.mass == 0 { self.n } else { 2 * self.n };
-        if values.len() != count || values.iter().any(|&v| v < 0. || !v.is_finite()) {
+        let count = if self.mass == 0 || self.heat {
+            self.n
+        } else {
+            2 * self.n
+        };
+        if values.len() != count
+            || values
+                .iter()
+                .any(|&v| (!self.heat && v < 0.) || !v.is_finite())
+        {
             return Err("invalid concentration".into());
         }
         self.initialized = false;
@@ -170,7 +244,9 @@ impl Transport {
         self.current = 0;
         unsafe {
             self.engine.write_fields(self.base, &values[..self.n])?;
-            if self.mass != 0 {
+            if self.heat {
+                self.engine.write_fields(self.mass, &vec![0.; self.n])?;
+            } else if self.mass != 0 {
                 self.engine.write_fields(self.mass, &values[self.n..])?;
             }
             self.staged = false;
@@ -184,7 +260,8 @@ impl Transport {
         let n = self.n;
         let dispersion = 10 * n + 2 * self.faces;
         let width = self.stage_width;
-        if self.mass == 0
+        if self.heat
+            || self.mass == 0
             || !self.initialized
             || data.len() != 2 * width
             || data.iter().any(|v| !v.is_finite())
@@ -218,7 +295,8 @@ impl Transport {
     pub fn endpoint(&mut self, data: &[f64], fixed: bool) -> Result<()> {
         self.pending = false;
         self.staged = false;
-        if self.linear.is_none()
+        if self.heat
+            || self.linear.is_none()
             || !self.initialized
             || data.len() != self.stage_width
             || data.iter().any(|v| !v.is_finite())
@@ -239,7 +317,8 @@ impl Transport {
     pub fn forcing(&mut self, data: &[f64]) -> Result<()> {
         self.pending = false;
         self.staged = false;
-        if self.mass == 0
+        if self.heat
+            || self.mass == 0
             || data.len() != 3 * self.n + 2 * self.faces
             || data.iter().any(|x| !x.is_finite())
             || data[..self.n].iter().any(|&x| x < 0.)
@@ -314,7 +393,11 @@ impl Transport {
             p[2] = (self.mass - self.base) as i32;
             p[11] = (self.base - self.stage_width) as i32;
             p[10] = p[11] + p[0];
-            p[16] = (10 * self.n) as i32;
+            p[16] = if self.heat {
+                (9 * self.n + self.faces + 32) as i32
+            } else {
+                (10 * self.n) as i32
+            };
             p[17] = (12 * self.n + 3 * self.faces) as i32;
             p[18] = (12 * self.n) as i32;
             if self.mass + 3 * self.n < self.engine.buffer_bytes[0] / 8 {
@@ -332,10 +415,39 @@ impl Transport {
         p
     }
     pub fn trial(&mut self, dt: f64, muscl: bool) -> Result<[f64; REPORT]> {
-        if self.implicit_only {
+        if self.heat || self.implicit_only {
             return Err("wet/dry transition requires backward Euler".into());
         }
         self.evaluate(dt, muscl, false)
+    }
+
+    pub fn heat_step(&mut self, fields: &[f64], budget: usize) -> Result<[f64; REPORT]> {
+        self.pending = false;
+        self.staged = false;
+        self.uniform = fields.len() == 32;
+        if !self.heat || !(self.uniform || fields.len() == 4 + 4 * self.faces + 7 * self.n) {
+            return Err("invalid thermal forcing size".into());
+        }
+        let controls = if self.uniform {
+            &fields[28..]
+        } else {
+            &fields[..4]
+        };
+        if controls[0] <= 0.
+            || controls[1..].iter().any(|&x| x < 0.)
+            || controls.iter().any(|x| !x.is_finite())
+        {
+            return Err("invalid heat step".into());
+        }
+        let offset = if self.uniform { 0 } else { 28 };
+        unsafe {
+            self.engine
+                .write_fields(9 * self.n + self.faces + offset, fields)?;
+        }
+        self.staged = true;
+        let result = self.implicit(1., 1.0e-11, 1.0e-11, budget);
+        self.staged = false;
+        result
     }
 
     pub fn implicit(
@@ -364,8 +476,9 @@ impl Transport {
             p[i] = value.to_bits() as i32;
             p[i + 1] = (value.to_bits() >> 32) as i32;
         }
+        p[3] = i32::from(self.uniform);
         p[9] = i32::try_from(budget)?;
-        p[31] = 1;
+        p[31] = if self.heat { 2 } else { 1 };
         let mut stats = Stats::default();
         let start = std::time::Instant::now();
         // SAFETY: assembly and the matrix action use the same checked DIS
@@ -375,16 +488,31 @@ impl Transport {
                 Some(old) => self.engine.rerecord(old)?,
                 None => self.engine.record()?,
             };
-            cmd.launch("tr_assemble", p, p[0]);
+            if self.heat {
+                cmd.launch("ht_bulk", p, p[0]);
+                cmd.launch("ht_faces", p, p[1]);
+                cmd.launch("ht_assemble", p, p[0]);
+            } else {
+                cmd.launch("tr_assemble", p, p[0]);
+            }
             cmd.launch("fv_residual", p, p[0]);
             cmd.launch("fv_norm", p, 256);
             self.assembly = Some(cmd.finish(true)?);
             stats.run(&self.engine, self.assembly.as_ref().unwrap())?;
+            if self.heat && stats.report[19] != 0. {
+                return Ok(stats.report);
+            }
             if stats.report[1] > stats.report[2] {
                 stats.solve_recorded(&self.engine, linear, None, budget)?;
             }
         }
         let mut report = self.evaluate(dt, false, true)?;
+        if self.engine.c.profile {
+            eprintln!(
+                "scalar dispatches={} submissions={} gpu_ns={} kernels_ns={:?}",
+                stats.dispatches, stats.submits, stats.gpu_ns, stats.kernels
+            );
+        }
         report[11] = start.elapsed().as_secs_f64();
         report[12] += stats.gpu_ns * 1e-9;
         report[15] = stats.report[7];
@@ -415,15 +543,20 @@ impl Transport {
                     Some(old) => self.engine.rerecord(old)?,
                     None => self.engine.record()?,
                 };
-                for stage in i32::from(implicit)..2 {
-                    p[3] = stage;
-                    cmd.launch("tr_flux", p, p[1]);
-                    if !implicit {
-                        cmd.launch("tr_limit", p, p[0]);
+                if self.heat {
+                    cmd.launch("ht_budget", p, p[0]);
+                    cmd.launch("ht_report", p, 256);
+                } else {
+                    for stage in i32::from(implicit)..2 {
+                        p[3] = stage;
+                        cmd.launch("tr_flux", p, p[1]);
+                        if !implicit {
+                            cmd.launch("tr_limit", p, p[0]);
+                        }
+                        cmd.launch("tr_update", p, p[0]);
                     }
-                    cmd.launch("tr_update", p, p[0]);
+                    cmd.launch("tr_report", p, 256);
                 }
-                cmd.launch("tr_report", p, 256);
                 let replay = cmd.finish(true)?;
                 self.commands[slot] = Some(replay);
                 self.recorded[slot] = Some((dt, muscl, implicit));
@@ -432,8 +565,12 @@ impl Transport {
                 .as_ref()
                 .ok_or("missing transport replay")?;
             let time = self.engine.run(replay, &mut report)?;
-            report[13] = report[11];
-            report[14] = report[12];
+            if self.heat {
+                report[7..].fill(0.);
+            } else {
+                report[13] = report[11];
+                report[14] = report[12];
+            }
             report[11] = time.wall as f64 * 1e-9;
             report[12] = time.gpu.unwrap_or_default() * 1e-9;
         }
@@ -457,7 +594,8 @@ impl Transport {
         unsafe { self.engine.read(self.base + self.n * self.current, self.n) }
     }
     pub fn sample(&mut self, cells: &[f64]) -> Result<Vec<f64>> {
-        if !self.initialized
+        if self.heat
+            || !self.initialized
             || cells.len() > self.n
             || cells
                 .iter()

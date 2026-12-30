@@ -15,7 +15,7 @@ fn main() {
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
         ("stream", "route slope"),
-        ("transport", "tr_assemble tr_flux tr_limit tr_update tr_report tr_sample"),
+        ("transport", "tr_assemble tr_flux tr_limit tr_update tr_report tr_sample ht_bulk ht_faces ht_assemble ht_budget ht_report"),
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
     ] {

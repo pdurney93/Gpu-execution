@@ -43,8 +43,10 @@ for solver controls and cold versus warm definitions.
 
 DarcyWarp TransportSolver and TransientTransportSolver select the
 shared FP64 worker on vulkan:0 for SSPRK2 and implicit upwind solute transport, including wet/dry event steps.
+HeatSolver and DarcyHeat use the same direct scalar solver for FP64
+steady and transient upwind heat on orthogonal grids.
 [Application timings and scope](platform/results/darcy-consolidation/README.md)
-cover flow, adjoints and solute on the GTX 1050.
+cover flow, adjoints, solute and heat on the GTX 1050.
 
 ## Optional Warp compiler
 

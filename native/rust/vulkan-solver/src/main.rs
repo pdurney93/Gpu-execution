@@ -19,12 +19,11 @@ fn main() -> Result<()> {
     let mode = args.get(5).map(String::as_str).unwrap_or("auto");
     let lines = env::var("DW_VK_LINES").as_deref() == Ok("1");
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
-    if matches!(args[1].as_str(), "--transport" | "--transport-transient") {
-        return session::transport(
-            &pci,
-            args[1] == "--transport-transient",
-            if args.len() > 3 { restart } else { 0 },
-        );
+    if matches!(
+        args[1].as_str(),
+        "--transport" | "--transport-transient" | "--heat"
+    ) {
+        return session::transport(&pci, &args[1], if args.len() > 3 { restart } else { 0 });
     }
     if args[1] == "--session" {
         if args.len() > 4 {

@@ -210,7 +210,9 @@ fn read_values<T: Plain>(input: &mut impl io::Read, len: usize) -> Result<Vec<T>
     Ok(data)
 }
 
-pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
+pub fn transport(pci: &str, mode: &str, restart: usize) -> Result<()> {
+    let transient = mode == "--transport-transient";
+    let heat = mode == "--heat";
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let header = read_values::<i32>(&mut input, 3)?;
@@ -218,10 +220,16 @@ pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
     if !(1..=16_000_000).contains(&n) || !(n..=6 * n).contains(&f) || k > i32::MAX as usize {
         return Err("invalid transport size".into());
     }
+    let started = std::time::Instant::now();
     let mut plan = {
         let ids = read_values::<i32>(&mut input, 12 * n + 4 * f + 1 + k)?;
-        let data = read_values::<f64>(&mut input, 10 * n + 3 * f + k)?;
-        if transient {
+        let data = read_values::<f64>(
+            &mut input,
+            if heat { 9 * n + f } else { 10 * n + 3 * f + k },
+        )?;
+        if heat {
+            gpu_execution_fvm::Transport::prepare_heat(n, f, k, &ids, &data, pci, restart)?
+        } else if transient {
             gpu_execution_fvm::Transport::prepare_transient(n, f, k, &ids, &data, pci, restart)?
         } else {
             gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
@@ -231,9 +239,11 @@ pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{}}}"#,
             plan.device(),
-            plan.allocated_bytes()
+            plan.allocated_bytes(),
+            started.elapsed().as_secs_f64(),
+            plan.pipeline_seconds()
         )
         .as_bytes(),
     )?;
@@ -264,8 +274,10 @@ pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
             ("forcing", "") if transient => plan
                 .forcing(&read_values::<f64>(&mut input, 3 * n + 2 * f)?)
                 .map(|_| Vec::new()),
-            ("checkpoint", "") if transient => plan.checkpoint().map(|slot| vec![slot as f64]),
-            (cmd @ ("restore" | "release"), slot) if transient => plan
+            ("checkpoint", "") if transient || heat => {
+                plan.checkpoint().map(|slot| vec![slot as f64])
+            }
+            (cmd @ ("restore" | "release"), slot) if transient || heat => plan
                 .restore(slot.parse()?, cmd == "release")
                 .map(|_| Vec::new()),
             ("inventory", "") if transient => plan.inventory(),
@@ -277,6 +289,15 @@ pub fn transport(pci: &str, transient: bool, restart: usize) -> Result<()> {
                 }
                 plan.sample(&read_values::<f64>(&mut input, count)?)
             }
+            ("uniform", budget) if heat => plan
+                .heat_step(&read_values::<f64>(&mut input, 32)?, budget.parse()?)
+                .map(Vec::from),
+            ("heat", budget) if heat => plan
+                .heat_step(
+                    &read_values::<f64>(&mut input, 4 + 4 * f + 7 * n)?,
+                    budget.parse()?,
+                )
+                .map(Vec::from),
             ("implicit", controls) if transient => {
                 let fields = controls.split_whitespace().collect::<Vec<_>>();
                 if fields.len() != 4 {

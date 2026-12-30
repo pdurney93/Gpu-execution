@@ -170,6 +170,7 @@ void main() {
             s[0]=0.0LF;
             iterations=0.0LF;
             s[18]=double(p.parent);
+            s[19]=p.option==2 ? double(control[0]) : 0.0LF;
             target=max(packDouble2x32(uvec2(p.ac,p.wc)),packDouble2x32(uvec2(p.xc,p.bc))*r);
             estimate=target;
         } else if(stopped==1.0LF && r>target) estimate*=0.5LF;

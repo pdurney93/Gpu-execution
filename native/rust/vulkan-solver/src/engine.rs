@@ -335,7 +335,11 @@ impl Engine {
         let directed = model.directed();
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         for &(name, reduction, width, variant, blob) in SHADERS {
-            if name.starts_with("tr_") || name.starts_with("sw_") || name.starts_with("fv_") {
+            if name.starts_with("ht_")
+                || name.starts_with("tr_")
+                || name.starts_with("sw_")
+                || name.starts_with("fv_")
+            {
                 continue;
             }
             let select = match name {

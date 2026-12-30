@@ -429,3 +429,40 @@ Staging combines setup and uploads. GPU use is device-wide sampled every
 100 ms above 401 MiB idle. Host peak covers the Python process only.
 Backward Euler uses the native implicit CUDA path. CUDA graph capture
 in this transport implementation covers explicit stages.
+
+### Upwind heat on the GTX 1050
+
+[Release measurements](upwind-heat.json) use 64 × 64 × 8 one-metre cells,
+four snapshots and flow reversals from DarcyWarp's thermal regression.
+Both production defaults accepted all four steps in 67 iterations without
+recovery. Maximum temperature difference was 6.22e-15 °C. The scalar
+solver checks the true residual and the application checks energy
+balance before acceptance.
+
+```sh
+python -m working_tests.benchmark_resident_models heat vulkan /tmp/hv.npz
+python -m working_tests.benchmark_resident_models heat auto /tmp/hc.npz
+```
+
+| Warm reconstruction | Setup s | Advance s | Outputs s | Wall s | Restore and replay s | Peak host KiB | Sampled GPU increase MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Direct Vulkan | .0936 | .0606 | .0061 | .1607 | .0813 | 156976 | 40 |
+| Warp CUDA graphs | .0151 | .0516 | .0005 | .0673 | .0435 | 424120 | 116 |
+
+Setup includes thermal geometry. Preparing the grid and four controls
+cost another .00065 and .00053 s respectively. Independent checks
+cost .00030 and .00021 s. Advance includes input transfers, solves and
+budget checks. Direct worker solve time was .0579 s. CUDA advance
+includes input binding. Snapshot read time is separate. Wall includes
+the checkpoint. Replay restores that checkpoint and reuses all prepared
+state. Cold walls were .214 and .282 s. Host peaks cover the Python
+process. Device-wide 100 ms samples started at 401 MiB.
+
+Before sharing face preparation, fresh warm setups were .118 s on
+Vulkan and .046 s on CUDA. A uniform thermal step now transfers 256
+bytes of forcing. New Vulkan worker setup still accounts for .076 s
+including .019 s to create pipelines. Set DW_VK_PROFILE=1 for separate
+instrumented kernel times on stderr. The first step spent 13.55 of
+19.12 GPU ms in ordered projection and combine. A per-workgroup fold
+of the previous partials reduced dispatches from 929 to 529 and cost
+20.87 GPU ms. Retain the existing two-pass ordered implementation.

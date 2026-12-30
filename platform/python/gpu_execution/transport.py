@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Resident FP64 finite-volume transport on prescribed water flows."""
+"""Resident FP64 finite-volume heat and solute transport on prescribed water flows."""
 import json
 import weakref
 
@@ -20,27 +20,17 @@ class _InventoryCheckpoint:
             plan._call(f"release {slot}")
 
 
-class Transport(_Worker):
-    """Keep a fixed stencil topology across steady or transient water intervals."""
-
-    def __init__(self, *, volume, extraction, injection, loading, widths, centres,
-                 discharge, inflow, offset, cell_faces, neighbours, left, right,
-                 axis, indptr, indices, coefficients, transient=False, restart=0):
-        self.n, f, k = np.size(volume), np.size(discharge), np.size(coefficients)
-        self.transient = transient
-        self.faces, self.terms = f, k
-        n = self.n
+class _ScalarPlan(_Worker):
+    def _prepare(self, mode, restart, n, f, k, cell_faces, neighbours, left, right, axis,
+                 indptr, indices, fields):
+        self.n, self.faces, self.terms = n, f, k
         binary = executable()
         if binary is None:
             raise RuntimeError("Install the GPU Execution direct release worker")
-        fields = ((volume, n), (extraction, n), (injection, n), (loading, n), (widths, 3*n), (centres, 3*n),
-                  (discharge, f), (inflow, f), (offset, f), (coefficients, k))
         topology = (([n, f, k], 3), (cell_faces, 6*n), (neighbours, 6*n),
                     (np.column_stack((left, right, axis)), 3*f), (indptr, f+1), (indices, k))
-        if restart and (not transient or not 1 <= restart <= 64):
-            raise ValueError("Implicit transport needs a transient plan with restart in [1, 64]")
         self.restart = restart
-        command = [binary, "--transport-transient" if transient else "--transport", "-"]
+        command = [binary, mode, "-"]
         if restart:
             command.append(str(int(restart)))
         self._open(command)
@@ -73,7 +63,39 @@ class Transport(_Worker):
         self._child.stdin.write(command)
         self._child.stdin.writelines(arrays)
         self._child.stdin.flush()
-        self._receive()
+        return self._receive()
+
+    def checkpoint(self):
+        return _InventoryCheckpoint(self)
+
+    def restore(self, saved):
+        if saved.plan is not self or not saved.release.alive:
+            raise ValueError("Inventory checkpoint belongs to another plan")
+        self._call(f"restore {saved.slot}")
+
+    def field(self):
+        return np.frombuffer(self._call("field"), dtype="<f8").copy()
+
+    def accept(self):
+        # Queue a logical slot swap with the next request. No GPU copy or wait.
+        self._child.stdin.write(b"accept\n")
+
+
+class Transport(_ScalarPlan):
+    """Keep a fixed stencil topology across steady or transient water intervals."""
+
+    def __init__(self, *, volume, extraction, injection, loading, widths, centres,
+                 discharge, inflow, offset, cell_faces, neighbours, left, right,
+                 axis, indptr, indices, coefficients, transient=False, restart=0):
+        n, f, k = np.size(volume), np.size(discharge), np.size(coefficients)
+        self.transient = transient
+        fields = ((volume, n), (extraction, n), (injection, n), (loading, n), (widths, 3*n), (centres, 3*n),
+                  (discharge, f), (inflow, f), (offset, f), (coefficients, k))
+        if restart and (not transient or not 1 <= restart <= 64):
+            raise ValueError("Implicit transport needs a transient plan with restart in [1, 64]")
+        mode = "--transport-transient" if transient else "--transport"
+        self._prepare(mode, restart, n, f, k, cell_faces, neighbours, left, right, axis,
+                      indptr, indices, fields)
 
     def reset(self, initial, *, mass=None):
         if self.transient != (mass is not None):
@@ -104,19 +126,8 @@ class Transport(_Worker):
             fields.extend(((volume, self.n), (offset, self.faces), (coefficients, self.terms)))
         self._send_fields(b"stage\n", fields)
 
-    def checkpoint(self):
-        return _InventoryCheckpoint(self)
-
-    def restore(self, saved):
-        if saved.plan is not self or not saved.release.alive:
-            raise ValueError("Inventory checkpoint belongs to another plan")
-        self._call(f"restore {saved.slot}")
-
     def inventory(self):
         return np.frombuffer(self._call("inventory"), dtype="<f8").copy()
-
-    def field(self):
-        return np.frombuffer(self._call("field"), dtype="<f8").copy()
 
     def sample(self, cells):
         if len(cells) == 0:
@@ -148,6 +159,51 @@ class Transport(_Worker):
                        linear_residual=float(report[16]) if implicit else 0.)
         return metrics
 
-    def accept(self):
-        # Queue a logical slot swap with the next request. No GPU copy or wait.
-        self._child.stdin.write(b"accept\n")
+
+class Heat(_ScalarPlan):
+    """Signed temperature increments on a fixed orthogonal face stencil."""
+
+    def __init__(self, *, active, solid, dry, slope, widths, volumes, porosity, areas,
+                 cell_faces, neighbours, left, right, axis, indptr, indices, restart):
+        if not 1 <= restart <= 64:
+            raise ValueError("Heat needs restart in [1, 64]")
+        n, f = np.size(active), np.size(areas)
+        fields = ((active, n), (solid, n), (dry, n), (slope, n), (widths, 3*n),
+                  (volumes, n), (porosity, n), (areas, f))
+        self._prepare("--heat", restart, n, f, np.size(indices), cell_faces, neighbours, left,
+                      right, axis, indptr, indices, fields)
+
+    def reset(self, temperature):
+        self._send_fields(b"reset\n", ((temperature, self.n),))
+
+    def trial(self, *, capacity, inverse_dt, water_atol, water_rtol, flow, incoming,
+              prescribed, flux, start, theta, injection, extraction, injected_temperature,
+              power, end, maximum_iterations, uniform=False):
+        if maximum_iterations < 1:
+            raise ValueError("Positive maximum_iterations required")
+        n, f = self.n, self.faces
+        controls = ([capacity, inverse_dt, water_atol, water_rtol], 4)
+        cells = (start, theta, injection, extraction, injected_temperature, power, end)
+        if uniform:
+            # xyz flow, six sides per boundary field, seven cell scalars.
+            fields = ((flow, 3), (incoming, 6), (prescribed, 6), (flux, 6), (cells, 7), controls)
+            command = "uniform"
+        else:
+            fields = (controls, (flow, f), (incoming, f), (prescribed, f), (flux, f),
+                      *((field, n) for field in cells))
+            command = "heat"
+        self.upload_bytes = 8 * sum(count for _, count in fields)
+        raw = self._send_fields(f"{command} {int(maximum_iterations)}\n".encode(), fields)
+        report = np.frombuffer(raw, dtype="<f8")
+        flags = int(report[19])
+        if flags & 2:
+            raise ValueError("Invalid water inventory, saturation or source rate")
+        if flags & 4:
+            raise ValueError("Water transfers do not balance storage")
+        if flags:
+            raise ValueError("Invalid coefficients or missing inflow / injection temperature")
+        if report[16] > report[17]:
+            raise RuntimeError(f"Heat solve failed at {int(report[15])} iterations, residual {report[16]} W")
+        self.seconds = float(report[11])
+        self.gpu_seconds = float(report[12])
+        return report[1:7].copy(), int(report[15]), float(report[16])

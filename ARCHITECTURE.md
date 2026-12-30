@@ -68,7 +68,8 @@ fallback is selected by the direct client.
 | Stationary solute | DarcyWarp TransportSolver selects the direct FP64 SSPRK2 or implicit plan on vulkan:0. Supports MUSCL and upwind, prescribed flows, full sparse dispersion stencils, donor limiting, source accounts, snapshots and point observations. |
 | Transient solute | TransientTransportSolver uses the same FP64 kernels on wet SSPRK2 steps. Bind both stages with Transport.stage, retain accepted mass and concentration, copy both on device for interval rollback. A changed dispersion pattern between intervals starts a new plan. |
 | Implicit solute | Backward Euler with upwind uses Transport.endpoint, tr_assemble and the FP64 scalar matrix action in vector.comp. Right Jacobi shares the flow KrylovGraph, true residual and recorded correction. Upload a fixed stencil once or a single endpoint per trial. Store inventory in isolated dry cells. DarcyWarp selects this step at wet/dry events, including under SSPRK2, and handles timestep rejection. |
-| Missing direct operators | Changes in dispersion topology within a two-stage explicit step and general advective heat need further work. |
+| Heat | Native HeatSolver and DarcyHeat bind an orthogonal face stencil through gpu_execution.transport.Heat. heat.glsl assembles a signed temperature increment, phase storage, thermal dispersion, harmonic conduction, upwind flow, prescribed flux and temperature, and gross supply and withdrawal. The scalar Krylov graph solves the increment. Check the heat budget in watts before accepting. Save and restore temperature and water on device. |
+| Missing direct operators | Changes in dispersion topology within a two-stage explicit step and nonlinear TVD heat need further work. |
 | FloodWarp | Preserve the standalone local-inertia oracle. Qualify surface-specific fluxes against the fastest applicable native CUDA implementation after groundwater integration. |
 
 ## Evidence and reproduction
