@@ -141,3 +141,15 @@ switching, 14.34 s subcycled and 28.27 s explicit, compared with
 9.18, 15.14 and 30.87 s before. All three reproduced their own water
 fields, totals, face volumes and work counts exactly. The automatic
 crest still incurred 266 rejected inner trials for 281 accepted substeps.
+
+[Donor factors](donor.json) measures checking the whole stencil for
+unit scales before multiplying the face fluxes. The EPYC 9V45 run
+spent 7.87 s on the final update versus 8.60 s previously. The full
+180 s interval fell from 27.90 to 27.27 s while the donor check itself
+rose from 1.89 to 1.95 s. All 417,188,825 accepted cell-steps could skip
+the scaling multiplies. The two workers matched exactly on the eight
+compared fields, with a final residual of -7.28e-12 m³. The candidate
+ran at 15.30 million nominal cell-steps/s, 89.8% of the physical GTX
+1050 Vulkan rate and 86.9% of CUDA graph throughput. This experiment
+compared two Rust revisions. See the FloodWarp scaling benchmark for
+paired Warp CPU measurements.

@@ -65,10 +65,14 @@ pub(super) struct Backup {
 
 impl Engine {
     fn windows(
-        &mut self, times: &[f64], codes: &[usize], mut limit: usize, sparse: bool
+        &mut self,
+        times: &[f64],
+        codes: &[usize],
+        mut limit: usize,
+        sparse: bool,
     ) -> Result<Vec<f64>> {
         let n = self.state.len();
-        let mut fields = Vec::with_capacity(7*n + times.len()*(8+codes.len()));
+        let mut fields = Vec::with_capacity(7 * n + times.len() * (8 + codes.len()));
         let mut schedules = Vec::new();
         let mut elapsed = 0.;
         let mut steps = 0.;
@@ -95,8 +99,8 @@ impl Engine {
             for &code in codes {
                 let sample = match code / n {
                     j @ 0..=2 => self.state[code % n].q[j],
-                    j @ 3..=6 => self.state[code % n].totals[j-3],
-                    _ => self.volume[code-7*n],
+                    j @ 3..=6 => self.state[code % n].totals[j - 3],
+                    _ => self.volume[code - 7 * n],
                 };
                 fields.push(sample);
             }

@@ -339,11 +339,10 @@ struct Fluxes<'a> {
     mesh: &'a Mesh,
     set: &'a Active,
     base: &'a [Base],
-    faces: &'a [Interface],
     dt: f64,
 }
 
-fn draining(ctx: &Fluxes, p: usize) -> f64 {
+fn draining(&(ctx, faces): &(&Fluxes, &[Interface]), p: usize) -> f64 {
     let i = ctx.set.ids[p];
     let mut outgoing = 0.;
     for link in ctx.mesh.row(i) {
@@ -351,7 +350,7 @@ fn draining(ctx: &Fluxes, p: usize) -> f64 {
         if j == NONE {
             continue;
         }
-        let q = ctx.faces[j].face.flux[0] * link.span;
+        let q = faces[j].face.flux[0] * link.span;
         outgoing += (if link.side() == 0 { q } else { -q }).max(0.);
     }
     if outgoing > 0. {
@@ -361,20 +360,53 @@ fn draining(ctx: &Fluxes, p: usize) -> f64 {
     }
 }
 
-fn accept(&(ctx, theta): &(&Fluxes, &[f64]), j: usize) -> Face {
-    let f = &ctx.mesh.edges[ctx.set.faces[j]];
-    let mut face = ctx.faces[j].face;
-    let donor = f.ends[usize::from(face.flux[0] < 0.)];
-    if donor != NONE {
-        let scale = theta[ctx.set.cell[donor]];
-        for q in &mut face.flux {
-            *q *= scale;
-        }
+impl Limit for f64 {
+    fn limit(&self) -> f64 {
+        *self
     }
-    face
 }
 
-fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p: usize) -> Update {
+// Each donor budget is known before this pass. No later operation
+// needs the candidate flux. Change only the affected oriented faces
+// and leave both hydrostatic pressure offsets intact.
+struct Scaling<'a> {
+    mesh: &'a Mesh,
+    set: &'a Active,
+    donor: &'a [f64],
+    first: usize,
+}
+
+fn scale_chunk((block, (faces, ctx)): (usize, (&mut [Interface], &Scaling))) {
+    let start = ctx.first + block * GRAIN;
+    for (p, site) in faces.iter_mut().enumerate() {
+        let ends = ctx.mesh.edges[ctx.set.faces[start+p]].ends;
+        let flux = &mut site.face.flux;
+        let source = ends[usize::from(flux[0] < 0.)];
+        if source != NONE {
+            let scale = ctx.donor[ctx.set.cell[source]];
+            if scale != 1. {
+                for q in flux {
+                    *q *= scale;
+                }
+            }
+        }
+    }
+}
+
+fn scale(mesh:&Mesh, set:&Active, donor:&[f64], first:usize, faces:&mut [Interface]) {
+    let ctx = Scaling {mesh, set, donor, first};
+    let n = faces.len();
+    if n >= 4096 && rayon::current_num_threads() > 1 {
+        faces.par_chunks_mut(GRAIN)
+             .zip(rayon::iter::repeat_n(&ctx, n.div_ceil(GRAIN)))
+             .enumerate()
+             .for_each(scale_chunk);
+    } else {
+        scale_chunk((0,(faces,&ctx)));
+    }
+}
+
+fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Interface], Option<&Projection>), p: usize) -> Update {
     let mesh = ctx.mesh;
     let i = ctx.set.ids[p];
     let s = &mesh.sites[i];
@@ -387,7 +419,7 @@ fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p:
         if j == NONE {
             continue;
         }
-        let mut flux = faces[j].flux;
+        let mut flux = faces[j].face.flux;
         let sign = if link.side() == 0 { -1. } else { 1. };
         let change = sign * (flux[0] * link.span * ctx.dt);
         volume += change;
@@ -395,7 +427,7 @@ fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p:
             incoming += change.max(0.);
             outgoing += (-change).max(0.);
         }
-        flux[link.axis() + 1] -= faces[j].pressure[link.side()];
+        flux[link.axis() + 1] -= faces[j].face.pressure[link.side()];
         let factor = sign * ctx.dt * link.span / s.area;
         q[1] += factor * flux[1];
         q[2] += factor * flux[2];
@@ -432,7 +464,6 @@ struct Engine {
     base: Vec<Base>,
     mid: Vec<Prediction>,
     faces: Vec<Interface>,
-    accepted: Vec<Face>,
     donor: Vec<f64>,
     pending: Vec<Update>,
     volume: Vec<f64>,
@@ -461,7 +492,6 @@ impl Engine {
             base: vec![Base::default(); n],
             mid: vec![Prediction::default(); n],
             faces: vec![Interface::default(); m],
-            accepted: vec![Face::default(); m],
             donor: vec![1.; n],
             pending: vec![Update::default(); n],
             volume: vec![0.; m],
@@ -600,7 +630,6 @@ impl Engine {
                     base: &mut self.base,
                     mid: &mut self.mid,
                     faces: &mut self.faces,
-                    accepted: &mut self.accepted,
                     donor: &mut self.donor,
                     pending: &mut self.pending,
                     volume: &mut self.volume,
@@ -675,15 +704,17 @@ impl Engine {
                     mesh,
                     set: a,
                     base: &self.base,
-                    faces: &self.faces,
                     dt,
                 };
-                pass(&fluxes, &mut self.donor[..n], draining);
-                pass(
-                    &(&fluxes, self.donor.as_slice()),
-                    &mut self.accepted[..m],
-                    accept,
+                let factor = limited_pass(
+                    &(&fluxes,self.faces.as_slice()),
+                    &mut self.donor[..n],
+                    0,
+                    draining,
                 );
+                if factor < 1. {
+                    scale(mesh, a, &self.donor, 0, &mut self.faces[..m]);
+                }
                 // Until the active set or method changes, this is exactly
                 // the proposal of the next step, evaluated on accepted q.
                 let projection = if project {
@@ -692,7 +723,7 @@ impl Engine {
                     None
                 };
                 cap = mesh.maximum.min(limited_pass(
-                    &(&fluxes, self.accepted.as_slice(), projection),
+                    &(&fluxes, self.faces.as_slice(), projection),
                     &mut self.pending[..n],
                     0,
                     advance,
@@ -714,7 +745,7 @@ impl Engine {
                     }
                 }
                 for (p, &k) in a.faces.iter().enumerate() {
-                    self.volume[k] += self.accepted[p].flux[0] * mesh.edges[k].span * dt;
+                    self.volume[k] += self.faces[p].face.flux[0] * mesh.edges[k].span * dt;
                 }
             }
             elapsed = end;

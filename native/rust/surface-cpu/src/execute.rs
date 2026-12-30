@@ -70,6 +70,7 @@ pub struct Metrics {
     pub lists: f64,
     pub compact: u64,
     pub unit_donor_cells: u64,
+    pub fused_budgets: u64,
     pub dense: u64,
     pub phases: [f64; 5],
 }
@@ -366,6 +367,41 @@ impl Engine {
         if trial.dt > bound {
             return Ok(bound);
         }
+        self.finish_trial(trial, bound)
+    }
+
+    fn finish_trial(&mut self, trial:Trial, bound:f64) -> Result<f64> {
+        let grid = &self.grid;
+        let blocks = &mut self.blocks;
+        let parallel = self.parallel;
+        // If the stored factors are all exactly one, test that condition
+        // on the new fluxes while gathering them for the pending update.
+        // Any draining donor discards the entire proposal. Re-evaluate
+        // every affected face with both neighbours' true donor factors.
+        let phase = Instant::now();
+        if blocks.iter().all(unlimited) {
+            let update = Update {
+                grid,
+                state: &self.state,
+                first: &self.first,
+                mid: &self.mid,
+                faces: &self.faces,
+                donor: &self.donor,
+                trial,
+            };
+            pass(&update, &mut self.pending, blocks, parallel, propose);
+            self.metrics.phases[4] += phase.elapsed().as_secs_f64();
+            if blocks.iter().all(unlimited) {
+                self.metrics.fused_budgets += 1;
+                for block in blocks.iter() {
+                    self.metrics.unit_donor_cells += block.cells as u64;
+                }
+                return self.accept(bound);
+            }
+            for block in blocks.iter_mut() {
+                block.invalid = false;
+            }
+        }
         let phase = Instant::now();
         pass(
             &(grid, self.first.as_slice(), self.faces.as_slice(), trial),
@@ -376,7 +412,7 @@ impl Engine {
         );
         // Skip four donor lookups and twelve multiplications only if
         // the entire strip and all possible donors have factor one.
-        // The budget pass always runs, including for replay and gauges.
+        // This also resets the previous step's non-unit factors.
         let stride = grid.stride / BLOCK;
         for k in 0..blocks.len() {
             if !blocks[k].run {
@@ -625,6 +661,18 @@ fn flux(
     }
 }
 
+fn unlimited(block: &Block) -> bool {
+    !block.limited
+}
+
+#[inline(always)]
+fn outgoing(g: &Grid, faces: &[[Face; 2]], k: usize, dt: f64) -> f64 {
+    let [dx, dy] = g.geo[k].size;
+    let x = faces[k + 1][0].flux[0].max(0.) - faces[k][0].flux[0].min(0.);
+    let y = faces[k + g.stride][1].flux[0].max(0.) - faces[k][1].flux[0].min(0.);
+    dt * (x / dx + y / dy)
+}
+
 fn budget(
     &(g, first, faces, t): &(&Grid, &[First], &[[Face; 2]], Trial),
     start: usize,
@@ -639,10 +687,7 @@ fn budget(
         if h == 0. {
             continue;
         }
-        let [dx, dy] = g.geo[k].size;
-        let x = faces[k + 1][0].flux[0].max(0.) - faces[k][0].flux[0].min(0.);
-        let y = faces[k + g.stride][1].flux[0].max(0.) - faces[k][1].flux[0].min(0.);
-        let loss = t.dt * (x / dx + y / dy);
+        let loss = outgoing(g, faces, k, t.dt);
         if loss >= h {
             block.limited = true;
             *factor = (1. - 2e-15) * h / loss;
@@ -678,14 +723,27 @@ impl Update<'_> {
 
 fn advance(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
     match (b.interior, b.scale) {
-        (true, false) => correct::<true, false>(ctx, start, out, b),
-        (false, false) => correct::<false, false>(ctx, start, out, b),
-        (true, true) => correct::<true, true>(ctx, start, out, b),
-        (false, true) => correct::<false, true>(ctx, start, out, b),
+        (true, false) => correct::<true, false, false>(ctx, start, out, b),
+        (false, false) => correct::<false, false, false>(ctx, start, out, b),
+        (true, true) => correct::<true, true, false>(ctx, start, out, b),
+        (false, true) => correct::<false, true, false>(ctx, start, out, b),
     }
 }
 
-fn correct<const INTERIOR: bool, const SCALE: bool>(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
+fn propose(ctx: &Update, start: usize, out: &mut [Water], b: &mut Block) {
+    if b.interior {
+        correct::<true, false, true>(ctx, start, out, b);
+    } else {
+        correct::<false, false, true>(ctx, start, out, b);
+    }
+}
+
+fn correct<const INTERIOR: bool, const SCALE: bool, const CHECK: bool>(
+    ctx: &Update,
+    start: usize,
+    out: &mut [Water],
+    b: &mut Block,
+) {
     let g = ctx.grid;
     let t = ctx.trial;
     b.pending_wet = false;
@@ -695,6 +753,10 @@ fn correct<const INTERIOR: bool, const SCALE: bool>(ctx: &Update, start: usize, 
         let geom = &g.geo[k];
         *w = ctx.state.water[k];
         let mut q = ctx.first[k].q;
+        if CHECK && q[0] != 0. && outgoing(g, ctx.faces, k, t.dt) >= q[0] {
+            b.limited = true;
+            return;
+        }
         for axis in 0..2 {
             let d = g.width(axis);
             let mut lo = ctx.limited::<SCALE>(k, axis);
@@ -877,5 +939,58 @@ impl Engine {
         }
         self.failed = false;
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draining_donor_across_strip_boundary() {
+        // Inject a candidate face rate after the CFL test. The receiver
+        // belongs to the next strip and must see the same scaled volume.
+        let stride = 3 * BLOCK;
+        let n = 3 * stride;
+        let mut grid = Grid {
+            nx: 2*BLOCK, ny: 1, stride, geo: vec![Geometry {size:[1.,1.], ..Geometry::default()};n],
+            gravity: 9.81, dry: 1e-8, cfl: 0.4, max_dt: 1., min_dt: 0.,
+            stage:Stage::Velocity, constant_free:false, low_froude:false,
+            mixed:false, graded:false, routed:false, limiter:1,
+            directional:false, predictor:0, mode:Mode::Dense,
+        };
+        let k = stride + BLOCK - 1;
+        grid.geo[k].live = true;
+        grid.geo[k+1].live = true;
+        let mut state = State {
+            water:vec![Water::default();n], hazard:Vec::new(),
+            controls:vec![Control::default();n].into(), bed:Default::default(),
+            curves:Default::default(), initial:1., time:0., steps:0, next:0.5,
+        };
+        state.water[k].q[0] = 1.;
+        let mut e = Engine::new(grid,state);
+        let t = Trial {dt:0.5, ..Trial::default()};
+        e.select(t);
+        e.first[k].q[0] = 1.;
+        e.faces[k+1][0].flux[0] = 4.;
+        e.finish_trial(t, 0.5).unwrap();
+        let moved = 1. - 2e-15;
+        assert_eq!(e.state.water[k].q[0],1.-moved);
+        assert_eq!(e.state.water[k+1].q[0],moved);
+        assert_eq!(e.state.water[k+1].volume[0],moved);
+        assert_eq!(e.donor[k],0.5*moved);
+        e.check().unwrap();
+        e.faces[k+1][0].flux[0] = -0.25;
+        for _ in 0..2 {
+            e.select(t);
+            for i in [k,k+1] {
+                e.first[i].q = e.state.water[i].q;
+            }
+            e.finish_trial(t, 0.5).unwrap();
+            assert_eq!(e.donor[k],1.);
+            e.check().unwrap();
+        }
+        assert_eq!(e.metrics.fused_budgets,1);
+        assert_eq!(e.state.water[k+1].volume[0],moved-0.25);
     }
 }

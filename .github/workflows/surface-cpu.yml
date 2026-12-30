@@ -45,7 +45,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Lincoln-Environmental/floodwarp
-          ref: 64a1ef1b16f920a365fd134da64fa840d75170ce
+          ref: 320b4ea65b4d4d802d96e7f2d03ca903cc366a6b
           path: peer
           persist-credentials: false
       - name: Compare native Warp with the resident CPU release
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]')
         with:
-          ref: 5aecf735c629da3f5b8001a86612d3ea7a05d679
+          ref: ec126a1d7f09d14a2df0c8ee0e0de75930b32a49
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false

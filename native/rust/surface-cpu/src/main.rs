@@ -476,8 +476,8 @@ impl Session {
                     Some(p) => (p.stats.prepare_s, p.stats.solve_s),
                     None => (0., 0.),
                 };
-                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"phase_s":{:?}}}"#,
-                    m.cells,m.faces,m.lists,m.dense,m.compact,m.unit_donor_cells,m.phases).into_bytes());
+                return Ok(format!(r#"{{"cells":{},"faces":{},"list_s":{},"dense_trials":{},"compact_trials":{},"unit_donor_cells":{},"fused_budgets":{},"pressure_prepare_s":{prep},"pressure_s":{solve},"phase_s":{:?}}}"#,
+                    m.cells,m.faces,m.lists,m.dense,m.compact,m.unit_donor_cells,m.fused_budgets,m.phases).into_bytes());
             }
             "fields" | "volume" | "discharge" => {
                 let (start, len) = if op == "fields" {

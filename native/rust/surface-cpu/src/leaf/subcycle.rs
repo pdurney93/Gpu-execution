@@ -24,7 +24,6 @@ pub struct Stage<'a> {
     pub base: &'a mut [Base],
     pub mid: &'a mut [Prediction],
     pub faces: &'a mut [Interface],
-    pub accepted: &'a mut [Face],
     pub donor: &'a mut [f64],
     pub pending: &'a mut [Update],
     pub volume: &'a mut [f64],
@@ -159,11 +158,11 @@ impl Subcycle {
             mesh: m,
             set,
             base: w.base,
-            faces: w.faces,
             dt,
         };
-        pass_at(&slow, w.donor, n, draining);
-        pass_at(&(&slow, &*w.donor), w.accepted, nf, accept);
+        if limited_pass(&(&slow,&*w.faces), &mut w.donor[n..], n, draining) < 1. {
+            scale(m, set, w.donor, nf, &mut w.faces[nf..]);
+        }
         for (slot, remaining) in self.available.iter_mut().enumerate() {
             let p = n + slot;
             let i = set.ids[p];
@@ -171,7 +170,7 @@ impl Subcycle {
             for l in m.row(i) {
                 let j = set.edge[l.face()];
                 if j >= nf {
-                    let rate = w.accepted[j].flux[0] * l.span;
+                    let rate = w.faces[j].face.flux[0] * l.span;
                     value -= dt * (if l.side() == 0 { rate } else { -rate }).max(0.);
                 }
             }
@@ -235,10 +234,9 @@ impl Subcycle {
                 mesh: m,
                 set,
                 base: w.base,
-                faces: w.faces,
-                dt: step,
+                    dt: step,
             };
-            pass(&flux, &mut w.donor[..n], draining);
+            let mut factor = limited_pass(&(&flux,&*w.faces), &mut w.donor[..n], 0, draining);
             for (slot, remaining) in self.available.iter_mut().enumerate() {
                 let p = n + slot;
                 let i = set.ids[p];
@@ -255,17 +253,20 @@ impl Subcycle {
                 } else {
                     1.
                 };
+                factor = factor.min(w.donor[p]);
                 *remaining = (*remaining - demand).max(0.);
             }
-            pass(&(&flux, &*w.donor), &mut w.accepted[..nf], accept);
+            if factor < 1. {
+                scale(m, set, w.donor, 0, &mut w.faces[..nf]);
+            }
             let next = limited_pass(
-                &(&flux, &*w.accepted, pressure.as_deref()),
+                &(&flux, &*w.faces, pressure.as_deref()),
                 &mut w.pending[..n],
                 0,
                 advance,
             );
             for (j, total) in self.integral.iter_mut().enumerate() {
-                let face = w.accepted[j];
+                let face = w.faces[j].face;
                 for a in 0..3 {
                     total.flux[a] += step * face.flux[a];
                 }
@@ -274,7 +275,7 @@ impl Subcycle {
                 }
             }
             for (j, &k) in set.faces[..nf].iter().enumerate() {
-                self.volume[j] += w.accepted[j].flux[0] * m.edges[k].span * step;
+                self.volume[j] += w.faces[j].face.flux[0] * m.edges[k].span * step;
             }
             for (p, &i) in set.ids[..n].iter().enumerate() {
                 commit(&mut w.state[i], w.pending[p])?;
@@ -310,20 +311,19 @@ impl Subcycle {
         self.steps += inner;
         for (j, total) in self.integral.iter().enumerate() {
             for a in 0..3 {
-                w.accepted[j].flux[a] = total.flux[a] / dt;
+                w.faces[j].face.flux[a] = total.flux[a] / dt;
             }
             for a in 0..2 {
-                w.accepted[j].pressure[a] = total.pressure[a] / dt;
+                w.faces[j].face.pressure[a] = total.pressure[a] / dt;
             }
         }
         let slow = Fluxes {
             mesh: m,
             set,
             base: w.base,
-            faces: w.faces,
             dt,
         };
-        pass_at(&(&slow, &*w.accepted, None), w.pending, n, advance);
+        pass_at(&(&slow, &*w.faces, None), w.pending, n, advance);
         for p in n..set.ids.len() {
             commit(&mut w.state[set.ids[p]], w.pending[p])?;
         }
@@ -331,7 +331,7 @@ impl Subcycle {
             w.volume[k] += if j < nf {
                 self.volume[j]
             } else {
-                w.accepted[j].flux[0] * m.edges[k].span * dt
+                w.faces[j].face.flux[0] * m.edges[k].span * dt
             };
         }
         Ok(limit)
