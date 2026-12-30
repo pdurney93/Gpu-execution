@@ -8,6 +8,7 @@
 //! DWVK000C adds fixed routing edges to DWVK0007 reach records.
 //! DWVK000D adds active-stage evaporation and per-reach Picard limits.
 //! DWVK000E adds kinematic storage and carries accepted endpoint flows.
+//! DWVK000F and G add scheduled split and diversion controls to D and E.
 //! Keep every step in DIS free-row order. The GPU performs the permutation
 //! when it installs a new period, without downloading the previous state.
 use crate::{model::Params, streams, Result};
@@ -214,8 +215,9 @@ impl Schedule {
     ) -> Result<Self> {
         let (p, indices) = grid;
         let directed = version == b'6';
-        let wave = version == b'E';
-        let surface = wave || version == b'D';
+        let rules = matches!(version, b'F' | b'G');
+        let wave = matches!(version, b'E' | b'G');
+        let surface = rules || wave || version == b'D';
         let routed = surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
@@ -230,11 +232,6 @@ impl Schedule {
         } else {
             0
         };
-        let network = if links != 0 || version == b'C' {
-            streams::network(file, links, reaches, indices)?
-        } else {
-            0
-        };
         let routing = (streams::WIDTH
             + if wave {
                 8
@@ -244,6 +241,18 @@ impl Schedule {
                 0
             })
             * reaches;
+        let network = if rules || links != 0 || version == b'C' {
+            streams::network(
+                file,
+                links,
+                reaches,
+                indices,
+                if rules { routing } else { 0 },
+            )?
+        } else {
+            0
+        };
+        let routing = routing + if rules { links } else { 0 };
         let remaining = usize::try_from(file.remaining()?)?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
@@ -408,9 +417,15 @@ impl Schedule {
                 {
                     return Err("invalid channel evaporation controls".into());
                 }
+                if rules {
+                    streams::check_allocations(indices, network as usize, reaches, &step[len..])?;
+                }
                 if wave
-                    && step[split + 2 * reaches..].as_chunks::<6>().0.iter().any(
-                        |&[length, width, dt, weight, up, down]| {
+                    && step[split + 2 * reaches..split + 8 * reaches]
+                        .as_chunks::<6>()
+                        .0
+                        .iter()
+                        .any(|&[length, width, dt, weight, up, down]| {
                             length <= 0.
                                 || width <= 0.
                                 || dt < 0.
@@ -418,8 +433,7 @@ impl Schedule {
                                 || !(0.0..=1.).contains(&weight)
                                 || up < 0.
                                 || down < 0.
-                        },
-                    )
+                        })
                 {
                     return Err("invalid channel storage controls".into());
                 }

@@ -350,3 +350,21 @@ the next step. Its transpose walks both time and the network backwards.
 No endpoint discharges cross the process boundary during these solves.
 test_kinematic_channel_transpose checks both actions against a dense
 three-step matrix on the device, including repeated use.
+
+### Scheduled splits and diversions
+
+Analysis::Allocation or a Python period with allocations uses DWVK000F
+for surface routing and DWVK000G with kinematic storage. In these frames
+each connections triple holds the ordered source, target and rule code.
+The period appends one FP64 setting per edge after the reach, evaporation
+and optional storage records. Use the same topology and order each step.
+The rates, thresholds and ordinary split weights can change.
+
+Each source applies diversions in input order to its remaining outlet.
+EXCESS (1) takes flow above a threshold. FRACTION (2) takes a fraction
+of the remainder. THRESHOLD (3) takes the entire requested rate if
+available. UPTO (4) takes the smaller of request and available flow.
+Ordinary fractions (0) share the final remainder and must sum to one
+when present. Any unallocated remainder leaves the network. The same
+shader evaluates slopes on the accepted outlet for tangent and
+transpose actions. Fixed networks retain compact FP64 weights.

@@ -34,6 +34,16 @@ pub enum Analysis<'a> {
         storage: &'a [&'a [crate::ChannelStorage]],
     },
     #[cfg(feature = "hydrology")]
+    Allocation {
+        series: &'a [&'a [crate::Reach]],
+        /// Source, destination and rule (ordinary 0, excess 1, fraction 2,
+        /// threshold 3, up to 4) in diversion priority order.
+        connections: &'a [(u32, u32, f64)],
+        values: &'a [&'a [f64]],
+        evaporation: &'a [&'a [(f64, u32)]],
+        storage: Option<&'a [&'a [crate::ChannelStorage]]>,
+    },
+    #[cfg(feature = "hydrology")]
     Drain(crate::DrainControls),
 }
 
@@ -191,6 +201,7 @@ impl Grid<'_> {
             Analysis::Routed(series)
             | Analysis::Network { series, .. }
             | Analysis::Surface { series, .. }
+            | Analysis::Allocation { series, .. }
             | Analysis::Kinematic { series, .. } => {
                 if self.mobility.is_none() || series.len() != periods.len() || series[0].is_empty()
                 {
@@ -285,15 +296,23 @@ impl Grid<'_> {
         if let Analysis::Routed(series)
         | Analysis::Network { series, .. }
         | Analysis::Surface { series, .. }
+        | Analysis::Allocation { series, .. }
         | Analysis::Kinematic { series, .. } = analysis
         {
             bytes[7] = b'7';
             bytes.extend(u32::try_from(series[0].len())?.to_le_bytes());
             if let Analysis::Network { connections, .. }
             | Analysis::Surface { connections, .. }
+            | Analysis::Allocation { connections, .. }
             | Analysis::Kinematic { connections, .. } = analysis
             {
-                bytes[7] = if matches!(analysis, Analysis::Kinematic { .. }) {
+                bytes[7] = if let Analysis::Allocation { storage, .. } = analysis {
+                    if storage.is_some() {
+                        b'G'
+                    } else {
+                        b'F'
+                    }
+                } else if matches!(analysis, Analysis::Kinematic { .. }) {
                     b'E'
                 } else if matches!(analysis, Analysis::Surface { .. }) {
                     b'D'
@@ -432,6 +451,7 @@ impl Grid<'_> {
             if let Analysis::Routed(series)
             | Analysis::Network { series, .. }
             | Analysis::Surface { series, .. }
+            | Analysis::Allocation { series, .. }
             | Analysis::Kinematic { series, .. } = analysis
             {
                 if series[_step].len() != series[0].len() {
@@ -441,6 +461,7 @@ impl Grid<'_> {
                     plane(&mut bytes, &reach.record(free)?, crate::streams::WIDTH)?;
                 }
                 if let Analysis::Surface { evaporation, .. }
+                | Analysis::Allocation { evaporation, .. }
                 | Analysis::Kinematic { evaporation, .. } = analysis
                 {
                     if evaporation.len() != series.len()
@@ -452,7 +473,12 @@ impl Grid<'_> {
                         plane(&mut bytes, &[potential, limit as f64], 2)?;
                     }
                 }
-                if let Analysis::Kinematic { storage, .. } = analysis {
+                if let Analysis::Kinematic { storage, .. }
+                | Analysis::Allocation {
+                    storage: Some(storage),
+                    ..
+                } = analysis
+                {
                     if storage.len() != series.len() || storage[_step].len() != series[0].len() {
                         return Err("expected storage for every reach and step".into());
                     }
@@ -470,6 +496,19 @@ impl Grid<'_> {
                             6,
                         )?;
                     }
+                }
+                if let Analysis::Allocation {
+                    connections,
+                    values,
+                    ..
+                } = analysis
+                {
+                    if values.len() != series.len() || values[_step].len() != connections.len() {
+                        return Err(
+                            "expected an allocation setting per connection and period".into()
+                        );
+                    }
+                    plane(&mut bytes, values[_step], connections.len())?;
                 }
             }
         }

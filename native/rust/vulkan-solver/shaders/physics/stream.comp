@@ -229,13 +229,51 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
     return a;
 }
 
-// Fractions are stored losslessly alongside the two adjacency maps.
-// One invocation owns the whole group, including all incoming edges.
-double routedFlow(int graph,int reach,int base,int stride) {
+// A diversion takes its allocation from the remainder after earlier
+// priorities. Ordinary downstream fractions apply to the final remainder.
+// Return the rate and its slope against total downstream discharge.
+dvec2 allocation(int start,int parent,int control,double supply) {
+    int graph=indices[p.parent-1]+parent;
+    dvec2 remaining=dvec2(supply,1.0LF);
+    for(int j=indices[graph];j<indices[graph+1];j+=3) {
+        int priority=-1-indices[j+2];
+        if(priority==0) continue;
+        double requested=d[start+indices[j+1]];
+        dvec2 take=dvec2(0.0LF);
+        if(priority==1) {
+            if(remaining.x>requested) take=dvec2(remaining.x-requested,remaining.y);
+        } else if(priority==2) {
+            take=remaining*requested;
+        } else if(remaining.x>=requested) {
+            take.x=requested;
+        } else if(priority==4) {
+            take=remaining;
+        }
+        if(indices[j+1]==control) return take;
+        remaining-=take;
+    }
+    return remaining*d[start+control];
+}
+
+// Each invocation owns a connected group. Reuse both adjacency maps
+// for the physical routing and for the two linearized directions.
+double routedFlow(int start,int history,int reach,int base,int stride,bool reverse) {
+    int graph=reverse?indices[p.parent-1]:p.parent;
     double flow=0.0LF;
     for(int j=indices[graph+reach];j<indices[graph+reach+1];j+=3) {
-        double fraction=packDouble2x32(uvec2(indices[j+1],indices[j+2]));
-        flow+=fraction*d[base+stride*indices[j]];
+        int other=indices[j];
+        if(indices[j+2]>=0) {
+            double fraction=packDouble2x32(uvec2(indices[j+1],indices[j+2]));
+            flow+=fraction*d[base+stride*other];
+        } else {
+            int parent=reverse?reach:other;
+            dvec2 value=allocation(start,parent,indices[j+1],d[history+5*parent+3]);
+#if defined(CHANNEL_ACTION) || defined(CHANNEL_MEMORY)
+            flow+=value.y*d[base+stride*other];
+#else
+            flow+=value.x;
+#endif
+        }
     }
     return flow;
 }
@@ -245,6 +283,7 @@ void main() {
 #if defined(CHANNEL_BIND)
     if(id==0) {
         s[22]=double(p.col);
+        s[23]=double(p.part);
         s[26]=double(p.offset);
         s[27]=double(p.option);
     }
@@ -276,8 +315,7 @@ void main() {
         int t=indices[int(d[start+10*k])];
         int j=int(s[26])+6*k;
         if(p.parent!=0) {
-            int graph=reverse?indices[p.parent-1]:p.parent;
-            carry=routedFlow(graph,k,int(s[26])+5,6);
+            carry=routedFlow(start,int(s[23]),k,int(s[26])+5,6,reverse);
         }
 #ifdef CHANNEL_MEMORY
         // Before the linear solve, isolate the history part of the
@@ -337,7 +375,7 @@ void main() {
         int j=start+10*k;
         if(k!=id && d[j+1]!=0.0LF) break;
         int state=history+5*k;
-        if(p.parent!=0) upstream=routedFlow(p.parent,k,history+3,5);
+        if(p.parent!=0) upstream=routedFlow(start,history,k,history+3,5,false);
         upstream+=d[j+6];
         dvec3 storage;
         dvec3 a=evaluate(start,history,k,upstream,0.0LF,storage);

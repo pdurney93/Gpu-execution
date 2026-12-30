@@ -358,10 +358,13 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     fixed = int((state == 2).sum())
     routed = periods[0].get("channels") is not None
     wave = any(step.get("channel_storage") is not None for step in periods)
-    surface = wave or any(step.get("channel_evaporation") is not None for step in periods)
+    allocations = any(step.get("allocations") is not None for step in periods)
+    surface = allocations or wave or any(step.get("channel_evaporation") is not None for step in periods)
     if surface and not routed:
         raise ValueError("Channel evaporation requires routed reaches")
     connections = periods[0].get("connections")
+    if allocations and connections is None:
+        raise ValueError("Scheduled allocations require channel connections")
     if connections is not None and not routed:
         raise ValueError("Connections require channel records")
     if sum((routed, drain is not None, calibration is not None)) > 1:
@@ -373,7 +376,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         kind = b"B" if mobility is not None else b"9"
     elif routed:
         kind = b"C" if connections is not None else b"7"
-        if surface:
+        if allocations:
+            kind = b"G" if wave else b"F"
+        elif surface:
             kind = b"E" if wave else b"D"
     elif drain is not None:
         kind = b"6"
@@ -439,7 +444,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         if connections is not None:
             edges = np.asarray(connections, dtype=float)
             if edges.ndim != 2 or edges.shape[1] != 3 or not len(edges):
-                raise ValueError("Expected upstream, downstream and fraction per edge")
+                raise ValueError("Expected upstream, downstream and fraction or rule per edge")
             if not np.all(np.isfinite(edges)) or np.any(edges[:, :2] != np.floor(edges[:, :2])):
                 raise ValueError("Invalid reach index or split fraction")
             if np.any(edges[:, 0] < 0) or np.any(edges[:, 1] >= reaches) or np.any(edges[:, 0] >= edges[:, 1]):
@@ -487,7 +492,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             raise ValueError("specific yield requires mobility")
         plane(step["prescribed"], fixed)
         if step.get("connections") is not connections and not np.array_equal(step.get("connections"), connections):
-            raise ValueError("Channel topology and fractions must be fixed across the schedule")
+            raise ValueError("Channel topology and routing rules must be fixed across the schedule")
         if routed:
             plane(step["channels"], 10 * reaches)
             if surface:
@@ -499,5 +504,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 if step.get("channel_storage") is None:
                     raise ValueError("Expected channel storage controls in every period")
                 plane(step["channel_storage"], 6 * reaches)
+            if allocations:
+                if step.get("allocations") is None:
+                    raise ValueError("Missing channel allocation controls")
+                plane(step["allocations"], len(connections))
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")

@@ -166,7 +166,7 @@ impl Model {
         let directed = &header[..8] == b"DWVK0006";
         let routed = matches!(
             &header[..8],
-            b"DWVK0007" | b"DWVK000C" | b"DWVK000D" | b"DWVK000E"
+            b"DWVK0007" | b"DWVK000C" | b"DWVK000D" | b"DWVK000E" | b"DWVK000F" | b"DWVK000G"
         );
         let convertible = wet_series || routed || directed || &header[..8] == b"DWVK0005";
         if convertible && !cfg!(feature = "hydrology") {

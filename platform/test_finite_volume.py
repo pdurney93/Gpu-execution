@@ -323,6 +323,27 @@ class ClientTest(unittest.TestCase):
                 plan.rebind(fields)
             self.assertAlmostEqual(plan.field(0)[0], 46./6.)
 
+    def test_routed_priority_and_scheduled_split(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        channels = [(0, int(i == 0), 7., 1., 0., .5, 10. if i == 0 else 0., 0., 0., 0.) for i in range(7)]
+        # Priority is independent of the downstream ordering. Ordinary splits
+        # consume the remainder, including when the threshold is unmet.
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], channels=channels,
+                    connections=[(0, 2, 1), (0, 3, 2), (0, 6, 3), (0, 4, 4), (0, 1, 0), (0, 5, 0)])
+        steps = [dict(step, allocations=[8., .25, 4., 1., .25, .75]),
+                 dict(step, allocations=[11., .2, 9., 2., .5, .5])]
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]), periods=steps)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            plan.run()
+            for i, expected in enumerate(([.25, 2., 2., 1., .75, 4.], [3., 0., 2., 2., 3., 0.])):
+                streams = np.asarray(plan.channel_state(i)).reshape(-1, 5)
+                np.testing.assert_allclose(streams[1:, 0], expected)
+            steps[0]["allocations"][1] = 1.2
+            with self.assertRaisesRegex(RuntimeError, "allocation"):
+                plan.rebind(fields)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

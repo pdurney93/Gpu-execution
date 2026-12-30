@@ -189,6 +189,9 @@ impl Pair {
                         let stride =
                             crate::streams::derivative_width(schedule.wave) * schedule.reaches;
                         bind[30] = (s.history + s.output_len + step * stride) as i32;
+                        bind[25] = (schedule.exchanges
+                            + step * schedule.reaches * crate::streams::output_width(schedule.wave))
+                            as i32;
                         bind[26] = record.prescribed + schedule.fixed as i32;
                         bind[31] = reverse as i32;
                         cmd.launch("channel_bind", bind, bind[28]);

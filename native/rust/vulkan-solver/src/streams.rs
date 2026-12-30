@@ -47,13 +47,16 @@ pub fn validate(records: &[f64], rows: usize) -> Result<()> {
     Ok(())
 }
 
-/// Store both directions of a fixed split network. Offsets are absolute
-/// i32 indices. Fractions retain their original FP64 bit patterns.
+/// Store both directions of a reach network. Offsets are absolute
+/// i32 indices. Fixed fractions retain their original FP64 bit patterns.
+/// For scheduled allocations a negative high word encodes the rule
+/// and the low word addresses a value relative to the reach table.
 pub fn network(
     file: &mut impl crate::Source,
     count: usize,
     reaches: usize,
     indices: &mut Vec<i32>,
+    controls: usize,
 ) -> Result<i32> {
     if count == 0
         || 16 * count > file.remaining()? as usize
@@ -65,22 +68,38 @@ pub fn network(
     let mut incoming = vec![Vec::new(); reaches];
     let mut outgoing = vec![Vec::new(); reaches];
     let mut totals = vec![0.; reaches];
-    for _ in 0..count {
+    i32::try_from(controls + count)?;
+    for edge in 0..count {
         let mut buf = [0; 16];
         file.read_exact(&mut buf)?;
         let a = u32::from_le_bytes(buf[..4].try_into()?) as usize;
         let b = u32::from_le_bytes(buf[4..8].try_into()?) as usize;
         let f = f64::from_le_bytes(buf[8..].try_into()?);
-        if a >= b || b >= reaches || !(0.0..=1.).contains(&f) {
-            return Err("invalid channel connection or routing order".into());
+        if a >= b || b >= reaches {
+            return Err("invalid channel routing order".into());
         }
-        totals[a] += f;
-        incoming[b].push((a, f));
-        outgoing[a].push((b, f));
+        let pair = if controls == 0 {
+            if !(0.0..=1.).contains(&f) {
+                return Err("invalid channel fraction".into());
+            }
+            totals[a] += f;
+            // Canonicalise -0.0 so the high bit denotes scheduled edges only.
+            let bits = f.abs().to_bits();
+            [bits as i32, (bits >> 32) as i32]
+        } else {
+            if !(0.0..=4.).contains(&f) || f.fract() != 0. {
+                return Err("invalid channel allocation priority".into());
+            }
+            [(controls + edge) as i32, -1 - f as i32]
+        };
+        incoming[b].push((a, pair));
+        outgoing[a].push((b, pair));
     }
-    for (edges, total) in outgoing.iter().zip(totals) {
-        if !edges.is_empty() && (total - 1.).abs() > 1.0e-12 {
-            return Err("channel split fractions must sum to one".into());
+    if controls == 0 {
+        for (edges, total) in outgoing.iter().zip(totals) {
+            if !edges.is_empty() && (total - 1.).abs() > 1.0e-12 {
+                return Err("channel split fractions must sum to one".into());
+            }
         }
     }
     let start = indices.len() + 1;
@@ -90,13 +109,41 @@ pub fn network(
         indices.resize(base + reaches + 1, 0);
         for (i, edges) in graph.into_iter().enumerate() {
             indices[base + i] = indices.len() as i32;
-            for (other, f) in edges {
-                indices.extend([other as i32, f.to_bits() as i32, (f.to_bits() >> 32) as i32]);
+            for (other, [low, high]) in edges {
+                indices.extend([other as i32, low, high]);
             }
         }
         indices[base + reaches] = indices.len() as i32;
     }
     Ok(start as i32)
+}
+
+pub fn check_allocations(
+    indices: &[i32],
+    network: usize,
+    reaches: usize,
+    table: &[f64],
+) -> Result<()> {
+    let graph = indices[network - 1] as usize;
+    for row in graph..graph + reaches {
+        let mut total = 0.;
+        let mut split = false;
+        for edge in (indices[row] as usize..indices[row + 1] as usize).step_by(3) {
+            let kind = -1 - indices[edge + 2];
+            let value = table[indices[edge + 1] as usize];
+            if value < 0. || ((kind == 0 || kind == 2) && value > 1.) {
+                return Err("invalid channel allocation setting".into());
+            }
+            if kind == 0 {
+                total += value;
+                split = true;
+            }
+        }
+        if split && (total - 1.).abs() > 1.0e-12 {
+            return Err("ordinary channel fractions must sum to one".into());
+        }
+    }
+    Ok(())
 }
 
 pub fn bind(
