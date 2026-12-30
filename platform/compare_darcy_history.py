@@ -11,7 +11,11 @@ from pathlib import Path
 import numpy as np
 
 
-def report(folder):
+FLOW_KEYS = ("sfr_inflow", "sfr_outflow", "ghb_inflow", "ghb_outflow", "storage_accumulation_m3_day",
+             "drn_outflow", "riv_inflow", "riv_outflow", "reducing_wel_outflow")
+
+
+def report(folder, device_acceptance):
 
     path = folder / "darcywarp_report.json"
     data = json.loads(path.read_bytes())
@@ -19,11 +23,19 @@ def report(folder):
     if len(rows) != data["accepted_steps"] or not rows or data.get("recovered_step_count"):
         raise ValueError("expected a complete uninterrupted run")
     for row in rows:
-        if not (row["converged"] and row["independent_audit_performed"] and row["physical_acceptance"]["accepted"]):
+        metrics = row["physical_acceptance"]
+        if not (row["converged"] and metrics["accepted"] and metrics["local_balance_valid"]):
+            raise ArithmeticError("missing physical acceptance")
+        if device_acceptance:
+            if (row["acceptance_mode"] != "device" or row["independent_audit_performed"]
+                    or not metrics["production_accepted"]):
+                raise ArithmeticError("expected device acceptance throughout")
+        elif not row["independent_audit_performed"]:
             raise ArithmeticError("missing independent acceptance")
     keys = ("numerical_setup_seconds", "solve_seconds", "solution_retrieval_seconds",
             "independent_acceptance_seconds", "production_acceptance_seconds", "outer_iterations",
             "krylov_iterations", "sparse_recovery_solves", "stalled_linear_solves",
+            "reference_setup_seconds", "state_update_seconds", "solver_setup_seconds",
             "saturated_preconditioner_retries", "diagonal_preconditioner_retries")
     totals = {k: sum(r.get(k) or 0 for r in rows) for k in keys}
     totals.update({k: data.get(k) for k in ("setup_id", "shape", "device", "backend", "precision_profile",
@@ -34,16 +46,15 @@ def report(folder):
     totals["max_plan_bytes"] = max(r.get("peak_device_bytes", 0) for r in rows) or None
     thresholds = [r["physical_acceptance"]["final_acceptance_thresholds"] for r in rows]
     totals["thresholds"] = thresholds[0]
-    flow = np.array([[r["physical_acceptance"].get(k, 0.) for k in
-                     ("sfr_inflow", "sfr_outflow", "ghb_inflow", "ghb_outflow", "storage_accumulation_m3_day",
-                      "drn_outflow", "riv_inflow", "riv_outflow")] for r in rows])
+    flow = {key: [r["physical_acceptance"].get(key) for r in rows] for key in FLOW_KEYS}
+    totals["resident_batches"] = sum(r.get("resident_index") == 0 for r in rows)
     return totals, thresholds, flow
 
 
-def compare(cuda, vulkan):
+def compare(cuda, vulkan, *, device_acceptance=False):
     from DARCY_WARP_PACKAGE.mf6_checkpoint import HeadRecords
-    a, ta, fa = report(cuda)
-    b, tb, fb = report(vulkan)
+    a, ta, fa = report(cuda, device_acceptance)
+    b, tb, fb = report(vulkan, device_acceptance)
     if a["device"] != "cuda:0" or b["backend"] != "direct_vulkan":
         raise ValueError("expected Warp CUDA and direct Vulkan reports")
     for key in ("shape", "setup_id", "accepted_steps", "head_output_interval"):
@@ -68,8 +79,19 @@ def compare(cuda, vulkan):
             peak = max(peak, float(np.max(np.abs(delta))))
             total += float(np.sum(delta**2))
             count += delta.size
+    differences = {}
+    for key in FLOW_KEYS:
+        # Missing diagnostics are never zero flux. Compare only paired values.
+        paired = [abs(x-y) for x, y in zip(fa[key], fb[key], strict=True)
+                  if x is not None and y is not None]
+        if paired:
+            if not np.isfinite(paired).all():
+                raise ArithmeticError(f"invalid {key}")
+            differences[key] = dict(steps=len(paired), maximum=max(paired))
     return dict(cuda=a, vulkan=b, max_head_difference_m=peak, rms_active_m=np.sqrt(total/count),
-                max_package_difference=float(np.max(np.abs(fa-fb))),
+                acceptance="device" if device_acceptance else "independent",
+                flow_differences=differences,
+                max_package_difference=max((v["maximum"] for v in differences.values()), default=None),
                 solve_ratio_cuda_over_vulkan=a["solve_seconds"]/b["solve_seconds"])
 
 
@@ -77,5 +99,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cuda", type=Path)
     parser.add_argument("vulkan", type=Path)
+    parser.add_argument("--device-acceptance", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(compare(args.cuda, args.vulkan), indent=2))
+    print(json.dumps(compare(args.cuda, args.vulkan, device_acceptance=args.device_acceptance), indent=2))

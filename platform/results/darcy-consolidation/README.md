@@ -1,5 +1,70 @@
 # DarcyWarp on the GTX 1050 and i7-8750H
 
+## Hāwea production comparison on the GTX 1050
+
+[Full timings and agreement](hawea-production.json) cover 1,807 accepted
+steps, 419 reaches and 32,436 active cells. Both automatic paths used
+the same prepared input, FP64, starting heads, step durations, output
+every step, checkpoints every four steps and the same physical limits.
+The two application calls ran sequentially with precompiled kernels.
+These are fresh sessions, including startup and report writing in wall time.
+
+| Automatic path | Model prep s | Numerical setup s | Solve s | Retrieval s | Production checks and budgets s | Independent s | Wall s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA | 5.574 | 9.110 | 60.974 | 0.073 | 3.358 | 0 | 115.668 |
+| Shared direct Vulkan | 1.789 | 16.275 | 48.879 | 4.339 | 2.341 | 0 | 97.848 |
+
+Vulkan used 15.4% less wall time and 19.8% less solve time in this pair.
+Warp retained a 7.17 s setup advantage. These measurements include host
+work and overlap. Retrieval includes archive work on Vulkan. The CUDA
+history transfers also occur during output. Neither timer isolates PCIe.
+Board peaks sampled every 200 ms including display use were 689 MiB for
+CUDA and 500 MiB for Vulkan. Python RSS excludes the Rust worker. Peak
+temperatures were 92 and 88 °C respectively. Treat a single pair as an
+application measurement, especially given the different preparation costs.
+
+| Direct Vulkan changes | Setup s | Solve s | Wall s |
+|---|---:|---:|---:|
+| Before schedule alignment | 63.187 | 49.073 | 187.281 |
+| Reusable plans and shared transient state | 25.705 | 49.367 | 138.442 |
+| Shared inputs and device flow totals | 16.275 | 48.879 | 97.848 |
+
+The last run used two workers for 43 successive schedules. Reusing stress
+and storage arrays reduced Python-to-worker input from 3.70 GB expanded
+to 1.37 GB sent. The archive submission now reduces storage and GHB flows
+once per accepted endpoint. A 134-step integration check reduced production
+checks and budgets from 1.752 to 0.172 s. Full saved Vulkan heads were
+unchanged. All three Vulkan runs used 5,226 Newton and 47,870 Krylov
+iterations. CUDA used 4,700 and 45,202. Neither used sparse recovery.
+
+All endpoints passed physical and local acceptance. Across backends the
+active-head RMS difference was 5.53e-6 m and the maximum was 0.008079 m.
+The largest SFR outflow difference was 0.06387 m³/day. CUDA omitted
+storage from the production acceptance record. An offline check applied
+DarcyWarp storage_terms to each saved pair of consecutive heads, using
+the prepared layer geometry, active mask, storage and timestep. This case
+has no fixed cells. Over 1,806 transient steps the accumulation differences
+had RMS 0.05645 and maximum 0.75336 m³/day. That comparison took 37.98 s
+across both histories, outside the two application timings.
+
+Use DarcyWarp c17fc78 for CUDA and 6dec8c7 for Vulkan with GPU Execution
+8959c01. Build the locked release worker with hydrology enabled. Set
+DARCY_FLOAT=float64. Use a new output folder per invocation.
+
+```python
+from DARCY_WARP_PACKAGE.mf6_import import run_mf6_model
+
+for device in ("cuda", "vulkan"):
+    run_mf6_model("hawea.dw", device + "_out", device=device + ":0",
+                  solver_options={}, acceptance_mode="device",
+                  detailed_diagnostics=True, checkpoint_interval=4)
+```
+
+Compare the resulting reports and saved fields with
+`python platform/compare_darcy_history.py --device-acceptance cuda_out vulkan_out`.
+Run each backend in a fresh process for startup and peak memory measurements.
+The earlier independent qualification remains a separate measurement.
+
 ## Release controls on the original diffusion grids
 
 [Current control samples](controls.json) use the same three input hashes as
