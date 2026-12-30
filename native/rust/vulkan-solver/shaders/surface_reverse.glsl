@@ -117,6 +117,10 @@ void pullContact(FaceMap m,dvec3 seed,out dvec3 l,out dvec3 r) {
     }
     l=pullPhysical(m.l,-sl*sr*t,sr*t,du,dl);
     r=pullPhysical(m.r,sl*sr*t,-sl*t,dw,dr);
+    if(LOW_FROUDE && m.l.x>DRY && m.r.x>DRY) {
+        dvec4 dp=seed.y*pressureGradient(m.l.x,u.x,m.r.x,w.x,cl,cr,sl,sr);
+        l.xy+=dp.xy;r.xy+=dp.zw;
+    }
 }
 struct TraceSeed {
     dvec3 q;
@@ -182,11 +186,11 @@ void pullTraces(int f,FaceMap m,dvec3 flow,dvec2 pressure,out TraceSeed left,out
         dvec3 ghost=a>=0?r:l;
         if(m.kind<=1) ghost.y=-ghost.y;
         if(m.kind==3) {
-            if((a>=0?m.r.x:m.l.x)>0.0LF) level=ghost.x;
+            dvec4 grad=m.stageMap*ghost;
+            level=grad.w;
             if((vertical?p.x:p.b)>0) d[ADIS+f]=level;
             else d[ASTAGE+f]+=level;
-            ghost.x=0.0LF;
-            if(m.l.x<=DRY || m.r.x<=DRY) ghost.yz=dvec2(0.);
+            ghost=grad.xyz;
         }
         if(a>=0) l+=ghost;else r+=ghost;
     }

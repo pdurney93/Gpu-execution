@@ -23,6 +23,10 @@ pub struct SurfaceForcing {
     /// Optional graded mesh. Column widths followed by row heights.
     pub widths: Vec<f64>,
     pub limiter: SurfaceLimiter,
+    /// 0 extrapolates velocity, 1 discharge, 2 uses the outgoing invariant.
+    pub stage_law: u32,
+    pub constant_free: bool,
+    pub low_froude: bool,
     pub directional_cfl: bool,
     pub geometric_predictor: bool,
     pub damped_predictor: bool,
@@ -376,6 +380,9 @@ impl Surface {
             return Err("invalid surface fields or controls".into());
         }
         forcing.validate(n)?;
+        if forcing.stage_law > 2 {
+            return Err("invalid surface stage law".into());
+        }
         if forcing.local_switching && !forcing.implicit_gravity {
             return Err("local switching requires gravity projection".into());
         }
@@ -385,6 +392,8 @@ impl Surface {
         if forcing.implicit_gravity
             && (!forcing.widths.is_empty()
                 || values[0] != values[1]
+                || forcing.low_froude
+                || forcing.constant_free
                 || forcing.directional_cfl
                 || !matches!(forcing.limiter, SurfaceLimiter::Adaptive))
         {
@@ -533,7 +542,10 @@ impl Surface {
                 | (u32::from(forcing.damped_predictor) << 7)
                 | (u32::from(forcing.implicit_gravity) << 8)
                 | (u32::from(forcing.local_switching) << 9)
-                | (u32::from(forcing.linearize) << 10);
+                | (u32::from(forcing.linearize) << 10)
+                | (forcing.stage_law << 11)
+                | (u32::from(forcing.constant_free) << 13)
+                | (u32::from(forcing.low_froude) << 14);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;

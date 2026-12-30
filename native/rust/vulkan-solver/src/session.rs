@@ -499,7 +499,15 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         || mode == "--surface-options"
     {
         let options = read_values::<i32>(&mut input, 5)?;
-        forcing.limiter = match options[0] {
+        // Low bits preserve the original limiter codes. A legacy worker
+        // rejects non-default boundary options as an unknown limiter.
+        if !(0..64).contains(&options[0]) {
+            return Err("invalid surface boundary options".into());
+        }
+        forcing.stage_law = ((options[0] >> 2) & 3) as u32;
+        forcing.constant_free = options[0] & 16 != 0;
+        forcing.low_froude = options[0] & 32 != 0;
+        forcing.limiter = match options[0] & 3 {
             0 => SurfaceLimiter::Adaptive,
             1 => SurfaceLimiter::Mc,
             2 => SurfaceLimiter::Minmod,

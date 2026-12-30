@@ -109,6 +109,15 @@ without a host decision. The first trial covers all tiles. Retain old
 work until an accepted clearing pass resets stale face discharges.
 Rejected trials never advance volumes or cumulative water ledgers.
 
+On a uniform grid the direct worker supports velocity or discharge
+extrapolation and characteristic stage faces. The latter takes the outgoing
+invariant from the interior, clips to a sonic outlet and rejects inflow
+that needs additional prescribed momentum. Explicit steps also support
+constant free-face reconstruction and low-Froude HLL. Nondefault laws
+use the high bits of the limiter word so older workers fail closed.
+The tangent and transpose share the boundary Jacobian in `stageTrace`
+and the normal pressure correction gradient in `surface_linear.glsl`.
+
 ### Uniform Hancock gravity projection
 
 FloodWarp owns the selection criteria in `hancock_pressure.py` and

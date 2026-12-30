@@ -83,5 +83,12 @@ dvec3 contactFlux(dvec3 l,dvec3 r,dvec2 pressure,out double speed) {
     dvec3 flux=(sr*fl-sl*fr+sl*sr*(r-l))/(sr-sl);
     double dl=l.x*(u.x-sl),dr=r.x*(sr-w.x);
     if(dl+dr>0.0LF) flux.z=flux.x*((sr*dl+sl*dr>=0.0LF)?u.y:w.y);
+#ifdef LOW_FROUDE
+    if(LOW_FROUDE && l.x>DRY && r.x>DRY) {
+        double theta=min(1.0LF,max(abs(u.x)/cl,abs(w.x)/cr));
+        double penalty=-sl*sr/(sr-sl)*0.5LF*(l.x+r.x);
+        flux.y+=(1.0LF-theta)*penalty*(w.x-u.x);
+    }
+#endif
     return flux;
 }

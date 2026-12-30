@@ -218,6 +218,23 @@ void linearPredict(int k,double duration) {
     putState(AMID,k,dq);putSlopes(ASX,k,dx);putSlopes(ASY,k,dy);
 }
 
+// Directional and reverse actions share this gradient with respect to
+// the two wet traces (hL, uL, hR, uR). The selected fan straddles zero.
+dvec4 pressureGradient(double hl,double u,double hr,double w,
+                       double cl,double cr,double sl,double sr) {
+    double left=abs(u)/cl,right=abs(w)/cr,theta=max(left,right);
+    if(theta>=1.0LF) return dvec4(0.);
+    dvec4 sensor=left>right?dvec4(-0.5LF*left/hl,sign(u)/cl,0.,0.)
+                              :dvec4(0.,0.,-0.5LF*right/hr,sign(w)/cr);
+    dvec4 low=u-cl<w-cr?dvec4(-0.5LF*G/cl,1.,0.,0.):dvec4(0.,0.,-0.5LF*G/cr,1.);
+    dvec4 high=u+cl>w+cr?dvec4(0.5LF*G/cl,1.,0.,0.):dvec4(0.,0.,0.5LF*G/cr,1.);
+    double width=sr-sl, factor=-sl*sr/width, h=0.5LF*(hl+hr);
+    dvec4 df=(sl*sl*high-sr*sr*low)/(width*width);
+    dvec4 dp=h*df+factor*dvec4(.5,0.,.5,0.);
+    return (w-u)*((1.0LF-theta)*dp-h*factor*sensor)
+        +(1.0LF-theta)*h*factor*dvec4(0.,-1.,0.,1.);
+}
+
 // Linearize the HLL contact flux on the accepted wave and upwind branches.
 dvec3 linearContact(dvec3 l,dvec3 r,dvec3 dl,dvec3 dr) {
     dvec2 u=l.x>DRY?l.yz:dvec2(0.),w=r.x>DRY?r.yz:dvec2(0.);
@@ -248,6 +265,8 @@ dvec3 linearContact(dvec3 l,dvec3 r,dvec3 dl,dvec3 dr) {
         (dsl*sr+sl*dsr)*(r-l)+sl*sr*(dr-dl))/(sr-sl);
     double a=l.x*(u.x-sl),b=r.x*(sr-w.x);
     if(a+b>0.0LF) df.z=sr*a+sl*b>=0.0LF?df.x*u.y+f.x*du.y:df.x*w.y+f.x*dw.y;
+    if(LOW_FROUDE && l.x>DRY && r.x>DRY)
+        df.y+=dot(pressureGradient(l.x,u.x,r.x,w.x,cl,cr,sl,sr),dvec4(dl.x,du.x,dr.x,dw.x));
     return df;
 }
 struct FaceMap {
@@ -255,6 +274,7 @@ struct FaceMap {
     double rise;
     dvec3 l,r;
     dvec4 ga,gb;
+    dmat3x4 stageMap;
 };
 bool faceMap(int f,out FaceMap m) {
     faceCells(f,m.a,m.b);
@@ -278,8 +298,8 @@ bool faceMap(int f,out FaceMap m) {
             double level=d[STAGE+f];
             if(vertical && p.x>0) level=s[14];
             if(!vertical && p.b>0) level=s[13];
-            ghost.x=max(0.0LF,level-d[BED+(left?m.a:m.b)]-0.5LF*(m.ga.y-m.gb.y));
-            if(ghost.x<=DRY || inside.x<=DRY) ghost.yz=dvec2(0.);
+            double h=max(0.0LF,level-d[BED+(left?m.a:m.b)]-0.5LF*(m.ga.y-m.gb.y));
+            ghost=stageTrace(inside,h,left?1.0LF:-1.0LF,m.stageMap);
         }
         if(left) m.r=ghost;else m.l=ghost;
     }
@@ -324,8 +344,8 @@ void linearFace(int f) {
             double level=d[ASTAGE+f];
             if(vertical && p.x>0) level=linearCurve(86,ALEVELY,0.5LF);
             if(!vertical && p.b>0) level=linearCurve(83,ALEVELX,0.5LF);
-            ghost.x=(left?m.r.x:m.l.x)>0.0LF?level-d[ABED+(left?m.a:m.b)]-0.5LF*(a.y-b.y):0.0LF;
-            if(m.l.x<=DRY || m.r.x<=DRY) ghost.yz=dvec2(0.);
+            double dh=level-d[ABED+(left?m.a:m.b)]-0.5LF*(a.y-b.y);
+            ghost=dvec4(ghost,dh)*m.stageMap;
         }
         if(left) r=ghost;else l=ghost;
     }

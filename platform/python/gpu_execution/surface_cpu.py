@@ -34,13 +34,6 @@ class CpuSurface(Surface):
     supports_projected_trajectory = True
     supports_band_trajectory = True
 
-    @staticmethod
-    def _face_options(config):
-        # FV2 omits the free face key for constant reconstruction.
-        return dict(stage_boundary_momentum=config["stage_boundary_momentum"],
-                    free_boundary_reconstruction=config.get("free_boundary_reconstruction", "constant"),
-                    flux_scheme=config["flux_scheme"])
-
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
                  pressure_solver="pcg", stage_boundary_momentum="velocity_extrapolation",
                  free_boundary_reconstruction="one_sided", flux_scheme="contact_hll", **options):

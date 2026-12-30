@@ -33,6 +33,9 @@ int tileCell(int tile) {
 }
 #define GEOMETRIC ((OPTIONS & 16)!=0)
 #define LINEARIZED ((OPTIONS & 1024)!=0)
+#define LOW_FROUDE ((OPTIONS & 16384)!=0)
+#define STAGE_LAW ((OPTIONS >> 11) & 3)
+#define CONSTANT_FREE ((OPTIONS & 8192)!=0)
 #define DAMPED ((OPTIONS & 128)!=0)
 double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
 double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
@@ -161,7 +164,7 @@ bool slopeInputs(int k,int axis,dvec3 q,dvec2 u,out dvec4 dl,out dvec4 dr,out bo
     if(a<0 || b<0) {
         // Only an explicitly free boundary uses a one-sided geometric
         // slope. The normal velocity has zero extrapolated slope.
-        if(a==b) return false;
+        if(CONSTANT_FREE || a==b) return false;
         int f=axis==0?k+k/NX+int(a>=0):FX+k+(a>=0?NX:0);
         int nearCell=a>=0?a:b;
         if(indices[p.n+f]!=2 || d[FIRST+nearCell]<=DRY) return false;
@@ -273,6 +276,57 @@ dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
     return dvec3(h,alongY?u.yx:u);
 }
 
+// FloodWarp full_swe_kernels.stage_boundary_state with primitive
+// normal and transverse velocities. The columns hold derivatives of
+// each output with respect to (inside h, u, v, imposed stage depth).
+// Branches and the hydrostatic sill are fixed for one linearization.
+dvec3 stageTrace(dvec3 q,double depth,double outward,out dmat3x4 jac) {
+    const dvec4 dh=dvec4(1,0,0,0), du=dvec4(0,1,0,0), dv=dvec4(0,0,1,0);
+    dvec4 imposed=depth>0.0LF?dvec4(0,0,0,1):dvec4(0.);
+    jac=dmat3x4(0.);
+    if(STAGE_LAW==2) {
+        // A stage alone cannot prescribe supercritical inflow or
+        // inundate dry land under the characteristic boundary law.
+        if(q.x<=DRY) {
+            if(depth>DRY) atomicOr(control[0],1u);
+            return dvec3(0.);
+        }
+        double un=outward*q.y, ci=sqrt(G*q.x);
+        if(un>=ci) {
+            jac=dmat3x4(dh,du,dv);
+            return q;
+        }
+        if(un<=-ci) {
+            atomicOr(control[0],1u);
+            return dvec3(0.);
+        }
+        double outgoing=un+2.0LF*ci, prescribed=sqrt(G*depth);
+        double cb=max(prescribed,outgoing/3.0LF), hb=cb*cb/G;
+        double ub=outgoing-2.0LF*cb;
+        if(ub<=-cb) {
+            atomicOr(control[0],1u);
+            return dvec3(0.);
+        }
+        dvec4 di=outward*du+(G/ci)*dh;
+        dvec4 dc=prescribed>outgoing/3.0LF?(0.5LF*G/cb)*imposed:di/3.0LF;
+        jac[0]=(2.0LF*cb/G)*dc;
+        if(hb<=DRY) return dvec3(hb,0.,0.);
+        jac[1]=outward*(di-2.0LF*dc);
+        if(ub>=0.0LF) jac[2]=dv;
+        return dvec3(hb,outward*ub,ub>=0.0LF?q.z:0.0LF);
+    }
+    jac[0]=imposed;
+    if(depth<=DRY || q.x<=DRY) return dvec3(depth,0.,0.);
+    if(STAGE_LAW==1) {
+        dvec2 u=q.x*q.yz/depth;
+        jac[1]=(q.y*dh+q.x*du-u.x*imposed)/depth;
+        jac[2]=(q.z*dh+q.x*dv-u.y*imposed)/depth;
+        return dvec3(depth,u);
+    }
+    jac[1]=du;jac[2]=dv;
+    return dvec3(depth,q.yz);
+}
+
 // Each physical face has one flux. Keep the two hydrostatic pressure
 // corrections separate from the donor-limited conservative transport.
 void faceCells(int f,out int a,out int b) {
@@ -320,8 +374,9 @@ double face(int f) {
             double level=d[STAGE+f];
             if(alongY && p.x>0) level=s[14];
             if(!alongY && p.b>0) level=s[13];
-            ghost.x=max(0.0LF,(level-d[BED+k])-side*grad.y);
-            if(ghost.x<=DRY || inside.x<=DRY) ghost.yz=dvec2(0.0LF);
+            dmat3x4 ignored;
+            double depth=max(0.0LF,(level-d[BED+k])-side*grad.y);
+            ghost=stageTrace(inside,depth,left?1.0LF:-1.0LF,ignored);
         }
         l=left?inside:ghost;r=right?inside:ghost;
     }

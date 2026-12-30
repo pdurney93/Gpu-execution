@@ -92,6 +92,7 @@ class Surface(_TransientWorker):
     """
 
     _full_header = False
+    supports_face_options = True
 
     def _binary(self):
         binary = executable()
@@ -116,6 +117,9 @@ class Surface(_TransientWorker):
         boundary_y=0,
         stage_x=0.0,
         stage_y=0.0,
+        flux_scheme="contact_hll",
+        stage_boundary_momentum="velocity_extrapolation",
+        free_boundary_reconstruction="one_sided",
         gravity=9.81,
         dry_depth=1e-4,
         cfl=0.4,
@@ -184,10 +188,21 @@ class Surface(_TransientWorker):
             raise ValueError("gravity requires uniform square cells, adaptive slopes and legacy CFL")
         if not isinstance(linearize, bool) or linearize and execution_mode != "dense":
             raise ValueError("hydraulic derivatives require dense execution")
+        laws = ("velocity_extrapolation", "discharge_extrapolation", "characteristic")
+        if stage_boundary_momentum not in laws or free_boundary_reconstruction not in ("one_sided", "constant"):
+            raise ValueError("Unsupported Hancock boundary law")
+        if flux_scheme not in ("contact_hll", "low_froude_hll"):
+            raise ValueError("Unsupported Hancock flux")
+        if implicit_gravity and (free_boundary_reconstruction != "one_sided" or flux_scheme != "contact_hll"):
+            raise ValueError("Gravity requires one-sided contact HLL")
+        face_options = ((laws.index(stage_boundary_momentum) << 2)
+                        | (int(free_boundary_reconstruction == "constant") << 4)
+                        | (int(flux_scheme == "low_froude_hll") << 5))
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
             self._full_header
+            or face_options
             or linearize
             or implicit_gravity
             or execution_mode == "tiles"
@@ -198,7 +213,7 @@ class Surface(_TransientWorker):
             controls_header = (
                 np.array(
                     [
-                        limiters.index(limiter),
+                        limiters.index(limiter) | face_options,
                         cfl_policy == "directional",
                         predictors.index(timestep_predictor),
                         _history is not None,
@@ -259,6 +274,8 @@ class Surface(_TransientWorker):
         self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))
+            self.settings.update(stage_boundary_momentum=stage_boundary_momentum, flux_scheme=flux_scheme,
+                                 free_boundary_reconstruction=free_boundary_reconstruction)
             if linearize and not self.settings.get("surface_hydraulic_actions"):
                 raise RuntimeError("Worker did not prepare hydraulic derivatives")
             if implicit_gravity and (not self.settings.get("surface_implicit_gravity")
@@ -270,12 +287,9 @@ class Surface(_TransientWorker):
 
     @staticmethod
     def _face_options(config):
-        for name, expected in (("stage_boundary_momentum", "velocity_extrapolation"),
-                               ("free_boundary_reconstruction", "one_sided"),
-                               ("flux_scheme", "contact_hll")):
-            if config.get(name) != expected:
-                raise ValueError(f"unsupported FloodWarp {name}")
-        return {}
+        return dict(flux_scheme=config.get("flux_scheme"),
+                    stage_boundary_momentum=config.get("stage_boundary_momentum"),
+                    free_boundary_reconstruction=config.get("free_boundary_reconstruction", "constant"))
 
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="dense", **backend_options):
