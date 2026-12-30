@@ -89,7 +89,10 @@ fn exchange<const N: usize>(
 }
 
 pub fn start<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
-    let mut a = Local::<N>::new(v);
+    start_local(s,Local::<N>::new(v),i, k);
+}
+
+pub fn start_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usize) {
     let l = s.layout;
     let e = s.engine;
     let w = e.pending[k];
@@ -106,9 +109,12 @@ pub fn start<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
 }
 
 pub fn finish<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
+    finish_local(s,Local::<N>::new(v),i, k);
+}
+
+pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usize) {
     let e = s.engine;
     let l = s.layout;
-    let mut a = Local::<N>::new(v);
     let b = l.work(k);
     let g = &e.grid;
     let mut q = [Jet::constant(0.); 3];

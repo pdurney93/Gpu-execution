@@ -30,6 +30,40 @@ def storm():
 
 
 class CpuTests(unittest.TestCase):
+    def test_ordered_reverse_reduction(self):
+        # A non-aligned grid crossing a batch boundary, with coupled stencils
+        # and shared storm and stage ordinates. Exercise both sparse and
+        # heavily seeded observations on the same accepted trajectory.
+        shape = (204, 251)
+        y, x = np.indices(shape)
+        rng = np.random.default_rng(736)
+        edge = np.zeros((shape[0],shape[1]+1), dtype=int)
+        edge[:,0] = 3
+        args = dict(dx=1.,dy=1.,maximum_dt=.05,bed_elevation=.0001*x,
+                    depth=.1+.002*rng.normal(size=shape), manning_n=.025,
+                    hu=.01*rng.normal(size=shape), hv=.01*rng.normal(size=shape),
+                    boundary_x=edge, stage_series_x=([0.,.2],[.12,.105]),
+                    rainfall=([0.,.2],[.0001,.0002]), linearize=True,
+                    exponential_infiltration=(.00008,.002,.00001))
+        n = int(np.prod(shape))
+        rows = [("depth", np.arange(n), rng.normal(size=n)),
+                ("flux_x", np.arange(0,n,17), rng.normal(size=len(range(0,n,17)))),
+                ("volume_y", np.arange(0,n,23), rng.normal(size=len(range(0,n,23))))]
+        for threads in (1,4):
+            with CpuSurface(**args,threads=threads) as plan:
+                before = plan.checkpoint()
+                result = plan.run(.1,record_clock=True)
+                plan.begin_reverse()
+                plan.seed_reverse(rows)
+                plan.reverse_steps(before,result["schedule"],checkpoints=1)
+                keys = ("depth","hu","hv","manning","bed","soil","f0","fd","rain_rates","levels_x")
+                values = np.concatenate([plan.gradient(key) for key in keys])
+                self.assertTrue(np.isfinite(values).all())
+                if threads == 1:
+                    expected = values
+                else:
+                    np.testing.assert_array_equal(values,expected)
+
     def test_single_leaf_balance(self):
         with LeafSurface(threads=1, sites=[[0., .03, 1., 1., 1., 0., 0., 0., 0.]],
                          coverage=[0], endpoints=[[0,1,0], [1,0,0], [0,1,1], [1,0,1]],
@@ -98,6 +132,20 @@ class CpuTests(unittest.TestCase):
             projected = sum(np.dot(plan.gradient(k), value) for k, value in vector.items())
             np.testing.assert_allclose(tangent @ weights.ravel(), projected, rtol=1.e-10, atol=1.e-12)
             self.assertGreater(np.linalg.norm(tangent), 1.e-5)
+            plan.restore(root)
+            plan.replay_steps(schedule)
+            endpoint = plan.get_conservative_state()
+            plan.restore(root)
+            plan.set_manning(manning_n=.035)
+            plan.set_exponential_infiltration(f0=.0001, fd=.002, conductivity=.00002)
+            modified = plan.checkpoint()
+            plan.replay_steps(schedule)
+            other = plan.get_conservative_state()
+            self.assertGreater(np.max(abs(endpoint-other)),1.e-6)
+            for snapshot, value in ((root, endpoint),(modified, other)):
+                plan.restore(snapshot)
+                plan.replay_steps(schedule)
+                np.testing.assert_array_equal(plan.get_conservative_state(), value)
 
     def test_hazard_endpoints(self):
         with CpuSurface(**storm(), execution_mode="compact") as plan:

@@ -126,7 +126,10 @@ fn slope<const N: usize>(
 }
 
 pub fn evaluate<const N: usize>(s: &Step, v: &mut [f64], k: usize) {
-    let mut map = Local::<N>::new(v);
+    evaluate_local(s,Local::<N>::new(v),k);
+}
+
+pub fn evaluate_local<const N: usize>(s: &Step, mut map: Local<N>, k: usize) {
     let g = &s.engine.grid;
     let p = state(&mut map, s, k);
     let (h, m, n) = (p[0], p[1], p[2]);

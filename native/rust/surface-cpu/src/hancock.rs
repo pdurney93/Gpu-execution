@@ -79,22 +79,33 @@ pub struct Capacity {
 impl Capacity {
     #[inline(always)]
     fn rate(&mut self, c: &Control, history: f64, supply: f64, half: f64) -> f64 {
-        let base = c.sink+c.cond;
+        let base = c.sink + c.cond;
         if c.f0 == c.cond {
             return base;
         }
-        let excess = c.f0-c.cond;
+        let excess = c.f0 - c.cond;
         // Non-constant exponential profiles always have positive fd.
-        if self.history == history && self.depth == c.fd && self.excess == excess
-            && self.base == base && supply >= self.demand {
+        if self.history == history
+            && self.depth == c.fd
+            && self.excess == excess
+            && self.base == base
+            && supply >= self.demand
+        {
             return self.rate;
         }
         let initial = excess * (-history / c.fd).exp();
-        let demand = half*(base+initial);
-        let mid = 0.5*supply.min(demand);
-        let rate = base + initial*decay(mid/c.fd);
+        let demand = half * (base + initial);
+        let mid = 0.5 * supply.min(demand);
+        let rate = base + initial * decay(mid / c.fd);
         if supply >= demand {
-            *self = Self {history, depth:c.fd, excess, base, demand, rate};
+            *self = Self {
+                history,
+                depth: c.fd,
+                excess,
+                base,
+                demand,
+                rate,
+            };
         }
         rate
     }
@@ -130,7 +141,15 @@ impl Physics {
     }
 
     #[inline]
-    pub fn source(&self, q: Q, history: f64, c: &Control, rate: f64, half: f64, capacity: &mut Capacity) -> (Q, f64) {
+    pub fn source(
+        &self,
+        q: Q,
+        history: f64,
+        c: &Control,
+        rate: f64,
+        half: f64,
+        capacity: &mut Capacity,
+    ) -> (Q, f64) {
         let add = half * (c.rain + c.mult * rate);
         let supply = q[0] + add;
         if supply == 0. {
@@ -225,7 +244,15 @@ impl Grid {
     }
 
     #[inline]
-    pub fn source(&self, q: Q, history: f64, c: &Control, rate: f64, half: f64, capacity: &mut Capacity) -> (Q, f64) {
+    pub fn source(
+        &self,
+        q: Q,
+        history: f64,
+        c: &Control,
+        rate: f64,
+        half: f64,
+        capacity: &mut Capacity,
+    ) -> (Q, f64) {
         self.physics().source(q, history, c, rate, half, capacity)
     }
 

@@ -115,8 +115,39 @@ impl<const N: usize> Div<f64> for Jet<N> {
     }
 }
 
+/// Pending writes for one strip of a reverse stencil. Within each pass
+/// output addresses are unique and inputs cannot be another site's output.
+#[derive(Default)]
+pub struct Changes {
+    clear: Vec<usize>,
+    add: Vec<(usize,f64)>,
+}
+
+impl Changes {
+    pub fn apply(&mut self, v:&mut [f64]) {
+        for &i in &self.clear {
+            v[i] = 0.;
+        }
+        for &(i,x) in &self.add {
+            v[i] += x;
+        }
+        self.clear.clear();
+        self.add.clear();
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.clear.capacity()*std::mem::size_of::<usize>()
+            + self.add.capacity()*std::mem::size_of::<(usize,f64)>()
+    }
+}
+
+enum Storage<'a> {
+    Direct(&'a mut [f64]),
+    Ordered(&'a [f64], &'a mut Changes),
+}
+
 pub struct Local<'a, const N: usize> {
-    v: &'a mut [f64],
+    store: Storage<'a>,
     slot: [usize; N],
     len: usize,
 }
@@ -124,16 +155,23 @@ pub struct Local<'a, const N: usize> {
 impl<'a, const N: usize> Local<'a, N> {
     pub fn new(v: &'a mut [f64]) -> Self {
         Self {
-            v,
+            store: Storage::Direct(v),
             slot: [0; N],
             len: 0,
         }
     }
 
+    pub fn ordered(v:&'a [f64], changes:&'a mut Changes) -> Self {
+        Self { store:Storage::Ordered(v,changes), slot:[0;N], len:0 }
+    }
+
     pub fn input(&mut self, index: usize, value: f64) -> Jet<N> {
         let mut out = Jet::constant(value);
         if N == 1 {
-            out.d[0] = self.v[index];
+            match &self.store {
+                Storage::Direct(v) => out.d[0] = v[index],
+                Storage::Ordered(..) => unreachable!(),
+            }
         } else {
             self.slot[self.len] = index;
             out.d[self.len] = 1.;
@@ -143,24 +181,45 @@ impl<'a, const N: usize> Local<'a, N> {
     }
 
     pub fn output<const M: usize>(self, addresses: [usize; M], y: [Jet<N>; M]) {
-        if N == 1 {
-            for i in 0..M {
-                self.v[addresses[i]] = y[i].d[0];
-            }
-        } else {
-            // An in-place state output consumes its seed before assigning
-            // its input cotangent. Shared inputs accumulate deterministically.
-            let mut seed = [0.; M];
-            for i in 0..M {
-                seed[i] = std::mem::take(&mut self.v[addresses[i]]);
-            }
-            for j in 0..self.len {
-                let mut v = 0.;
-                for i in 0..M {
-                    v += seed[i] * y[i].d[j];
+        let mut seed = [0.; M];
+        match self.store {
+            Storage::Direct(values) => {
+                if N == 1 {
+                    for i in 0..M {
+                        values[addresses[i]] = y[i].d[0];
+                    }
+                    return;
                 }
-                self.v[self.slot[j]] += v;
+                for i in 0..M {
+                    seed[i] = std::mem::take(&mut values[addresses[i]]);
+                }
+                for j in 0..self.len {
+                    values[self.slot[j]] += product(&seed,&y,j);
+                }
+            }
+            Storage::Ordered(values, changes) => {
+                for i in 0..M {
+                    seed[i] = values[addresses[i]];
+                    if seed[i] != 0. {
+                        changes.clear.push(addresses[i]);
+                    }
+                }
+                for j in 0..self.len {
+                    let x = product(&seed,&y,j);
+                    if x != 0. {
+                        changes.add.push((self.slot[j],x));
+                    }
+                }
             }
         }
     }
+}
+
+#[inline(always)]
+fn product<const N:usize, const M:usize>(seed:&[f64;M], y:&[Jet<N>;M], j:usize) -> f64 {
+    let mut value = 0.;
+    for i in 0..M {
+        value += seed[i] * y[i].d[j];
+    }
+    value
 }

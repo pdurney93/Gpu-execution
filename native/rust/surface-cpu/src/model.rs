@@ -76,7 +76,8 @@ impl Curve {
 pub struct State {
     pub water: Vec<Water>,
     pub hazard: Vec<[f64; 2]>,
-    pub controls: Vec<Control>,
+    // Resident checkpoints share immutable planes until the first rebind.
+    pub controls: std::sync::Arc<Vec<Control>>,
     pub curves: [Curve; 3],
     pub initial: f64,
     pub time: f64,

@@ -84,6 +84,29 @@ def pressure(control):
             np.testing.assert_allclose(parallel, other, atol=1.e-8, rtol=1.e-8)
 
 
+def adjoint(directory, control):
+    """Same control mapping, four accepted steps and 4,096 calibration gauges."""
+    from examples.orton_bradley.rust_calibration import scipy_fit
+    from examples.orton_bradley.spatial_adjoint import recover
+
+    histories = []
+    for label in ("control", "candidate"):
+        if label == "control":
+            os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            report = recover(directory, iterations=2, device="rust:cpu", optimizer=scipy_fit)
+            rows = report["evaluations"]
+            histories.append(report["history"])
+            timing = {key: float(np.mean([item[key] for item in rows]))
+                      for key in ("binding_s","forward_s","reverse_s","projection_s")}
+            print("pullback", json.dumps(dict(label=label, evaluations=len(rows), average=timing,
+                  timing=report)), flush=True)
+        finally:
+            if label == "control":
+                del os.environ["SURFACE_CPU_BIN"]
+    np.testing.assert_array_equal(histories[0], histories[1])
+
+
 def compare(directory, control):
     """Use identical inputs, runner and Python stack for both release workers."""
     from examples.orton_bradley.rust_cpu import run
@@ -118,11 +141,14 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
     if args.pressure is not None:
         pressure(args.pressure)
+    elif args.adjoint is not None:
+        adjoint(args.orton,args.adjoint)
     elif args.compare is not None:
         compare(args.orton, args.compare)
     elif args.orton is not None:

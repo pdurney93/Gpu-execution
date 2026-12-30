@@ -145,15 +145,19 @@ impl<'a> Step<'a> {
     }
 
     fn faces(&self, v: &mut [f64], op: fn(&Step, &mut [f64], usize, usize)) {
-        let g = &self.engine.grid;
         for axis in 0..2 {
-            let d = g.width(axis);
-            for y in 0..g.ny + axis {
-                for x in 0..g.nx + 1 - axis {
-                    let k = g.at(x, y);
-                    if g.geo[k].live || g.geo[k - d].live {
-                        op(self, v, k, axis);
-                    }
+            self.face_pass(v,axis,op);
+        }
+    }
+
+    fn face_pass(&self, v:&mut [f64], axis:usize, op:fn(&Step,&mut [f64],usize,usize)) {
+        let g = &self.engine.grid;
+        let d = g.width(axis);
+        for y in 0..g.ny + axis {
+            for x in 0..g.nx + 1 - axis {
+                let k = g.at(x, y);
+                if g.geo[k].live || g.geo[k - d].live {
+                    op(self, v, k, axis);
                 }
             }
         }
@@ -172,6 +176,7 @@ pub struct Actions {
     data: Vec<f64>,
     work: projected::Workspace,
     band: Vec<band::Record>,
+    batch: reverse::Batch,
     replayed: usize,
     peak_slots: usize,
     reverse: bool,
@@ -185,6 +190,7 @@ impl Actions {
             data: vec![0.; layout.end + SCRATCH * e.grid.geo.len()],
             work: projected::Workspace::new(e),
             band: Vec::new(),
+            batch: reverse::Batch::default(),
             replayed: 0,
             peak_slots: 0,
             reverse: false,
@@ -193,7 +199,7 @@ impl Actions {
 
     pub fn bytes(&self) -> usize {
         self.data.len() * 8
-            + self.work.bytes()
+            + self.work.bytes() + self.batch.bytes()
             + self.band.capacity() * std::mem::size_of::<band::Record>()
     }
     pub fn len(&self) -> usize {
@@ -257,18 +263,19 @@ impl Actions {
         let s = Step::new(e, l, trial, t)?;
         let v = &mut self.data;
         if reverse {
-            s.cell_pass(v, reverse::finish);
+            self.batch.run(&s,v,reverse::Pass::Finish);
             s.faces(v, reverse::accept);
             s.cell_pass(v, reverse::drain);
             if let Some(p) = pressure {
                 self.work.apply(&s, v, p, true)?;
                 self.subcycle(e, &p.band, trial, t, true)?;
             } else {
-                s.faces(v, reverse::interface);
+                self.batch.run(&s,v,reverse::Pass::Interface(0));
+                self.batch.run(&s,v,reverse::Pass::Interface(1));
             }
             let s = Step::new(e, l, trial, t)?;
-            s.cell_pass(&mut self.data, reverse::trace);
-            s.cell_pass(&mut self.data, reverse::start);
+            self.batch.run(&s,&mut self.data,reverse::Pass::Trace);
+            self.batch.run(&s,&mut self.data,reverse::Pass::Start);
         } else {
             s.cell_pass(v, source::start::<1>);
             if let Some(p) = pressure {
@@ -368,8 +375,7 @@ impl Actions {
         self.replayed = 0;
         self.peak_slots = 0;
         e.failed = true;
-        e.state.clone_from(root);
-        e.refresh();
+        e.restore(root);
         self.segment(e, &root.water, clock, first, budget, 0)?;
         if !self.data[..self.len()].iter().all(is_finite) {
             return Err("nonfinite hydraulic gradient".into());

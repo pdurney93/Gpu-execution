@@ -127,6 +127,26 @@ impl Engine {
             + bytes(self.donor.as_slice())
     }
 
+    pub fn restore(&mut self, checkpoint:&State) {
+        let state = &mut self.state;
+        state.water.clone_from(&checkpoint.water);
+        state.hazard.clone_from(&checkpoint.hazard);
+        state.controls.clone_from(&checkpoint.controls);
+        state.curves.clone_from(&checkpoint.curves);
+        state.initial = checkpoint.initial;
+        state.time = checkpoint.time;
+        state.steps = checkpoint.steps;
+        state.next = checkpoint.next;
+        if self.grid.mode == Mode::Dense {
+            // The mask and edge geometry are immutable. Every live cell
+            // and every owned face is overwritten before any read.
+            // Copy inactive history too, for the next ping-pong swap.
+            self.pending.clone_from(&state.water);
+        } else {
+            self.refresh();
+        }
+    }
+
     // Only an input rebind or external restore needs a full scan.
     pub fn refresh(&mut self) {
         self.pending.clone_from(&self.state.water);
@@ -650,7 +670,14 @@ fn correct<const INTERIOR: bool>(ctx: &Update, start: usize, out: &mut [Water], 
         } else {
             c
         };
-        let (end, taken) = g.source(g.drag(q, c.n, half), w.soil + first, loss, t.rain[1], half, &mut capacity);
+        let (end, taken) = g.source(
+            g.drag(q, c.n, half),
+            w.soil + first,
+            loss,
+            t.rain[1],
+            half,
+            &mut capacity,
+        );
         w.q = end;
         w.peak = w.peak.max(end[0]);
         w.soil += first + taken;

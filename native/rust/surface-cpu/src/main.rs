@@ -47,11 +47,12 @@ fn plane(r: &mut impl BufRead, grid: &Grid, s: &mut State, name: &str) -> Result
     let xface = name.ends_with("_x");
     let yface = name.ends_with("_y");
     let axis = usize::from(yface);
+    let controls = std::sync::Arc::make_mut(&mut s.controls);
     for y in 0..grid.ny + usize::from(yface) {
         for x in 0..grid.nx + usize::from(xface) {
             let k = grid.at(x, y);
             let w = &mut s.water[k];
-            let c = &mut s.controls[k];
+            let c = &mut controls[k];
             let v = number(r)?;
             match name {
                 "n" => c.n = v,
@@ -101,7 +102,7 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     let mut s = State {
         water: vec![Water::default(); n],
         hazard: Vec::new(),
-        controls: vec![Control::default(); n],
+        controls: std::sync::Arc::new(vec![Control::default(); n]),
         curves: Default::default(),
         initial: 0.,
         time: 0.,
@@ -465,10 +466,8 @@ impl Session {
             }
             "restore" => {
                 let id: usize = arg(&mut words)?;
-                e.state
-                    .clone_from(self.slots.get(&id).ok_or("unknown checkpoint")?);
+                e.restore(self.slots.get(&id).ok_or("unknown checkpoint")?);
                 e.failed = false;
-                e.refresh();
             }
             "route_contact" => {
                 if !self.slots.is_empty() || e.grid.routed {

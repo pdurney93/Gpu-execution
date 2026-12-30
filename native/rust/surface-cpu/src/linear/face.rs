@@ -95,7 +95,10 @@ impl<const N: usize> Side<N> {
 }
 
 pub fn evaluate<const N: usize>(s: &Step, v: &mut [f64], k: usize, axis: usize) {
-    let mut a = Local::<N>::new(v);
+    evaluate_local(s,Local::<N>::new(v),k, axis);
+}
+
+pub fn evaluate_local<const N: usize>(s: &Step, mut a: Local<N>, k: usize, axis: usize) {
     let e = s.engine;
     let g = &e.grid;
     let j = k - g.width(axis);

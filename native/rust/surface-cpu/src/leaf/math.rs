@@ -88,7 +88,14 @@ impl Mesh {
             return Base { q: out, lost: 0. };
         }
         let before = p.drag(q, c.n, 0.25 * dt);
-        let (wet, lost) = p.source(before, 0., c, 0., 0.5 * dt, &mut crate::hancock::Capacity::default());
+        let (wet, lost) = p.source(
+            before,
+            0.,
+            c,
+            0.,
+            0.5 * dt,
+            &mut crate::hancock::Capacity::default(),
+        );
         Base {
             q: p.drag(wet, c.n, 0.25 * dt),
             lost: lost * cell.area,

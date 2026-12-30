@@ -70,3 +70,14 @@ fields and integrated face volumes to one thread. The comparison against
 the earlier serial reduction uses absolute and relative tolerance 1e-9.
 Chebyshev uses 1e-8. Both solve the same operator with a true residual
 test. The timings include the complete gravity screen and correction.
+
+[Soil capacity](capacity.json) compares exact reuse of the unchanged
+capacity power term in the two source passes. On EPYC 9V45 the 180 s
+loop fell from 34.18 to 28.04 s (37.64 ms per accept, 14.88 million
+nominal cell-steps/s). Source preparation fell from 7.54 to 4.55 s and
+correction from 11.91 to 8.72 s. This uses the portable release with AVX2
+dispatch on four SMT threads across two guest cores. Both 30 s and 180 s
+windows retained exactly the same compared values. At 180 s the release
+sustained 87% of recorded GTX 1050 Vulkan throughput and 85% of CUDA
+graph throughput on the matched 745/1 schedule. The host matters. Use
+paired comparisons for attributing speedups.
