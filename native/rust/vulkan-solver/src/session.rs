@@ -417,6 +417,12 @@ fn prepared(
 ) -> Result<()> {
     let surface_controls = surface.is_some();
     let linear = surface.is_some_and(gpu_execution_fvm::Surface::linearize);
+    let tape = surface.map_or(0, gpu_execution_fvm::Surface::tape_steps);
+    let seed_limit = if linear {
+        gpu_execution_fvm::Surface::MAX_OBSERVED_SEEDS
+    } else {
+        0
+    };
     let gravity = surface.is_some_and(gpu_execution_fvm::Surface::implicit_gravity);
     let local = surface.is_some_and(gpu_execution_fvm::Surface::local_switching);
     let stats = if std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1") {
@@ -433,7 +439,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -576,6 +582,22 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                 }
                 plan.seed(&read_values::<f64>(&mut input, 2 * count)?)
                     .map(empty_field)
+            }
+            ["reverse_observed", slot, count, first, budget, seeds] => {
+                let count = count.parse::<usize>()?;
+                let seeds = seeds.parse::<usize>()?;
+                if count > 16_777_216 || seeds > Surface::MAX_OBSERVED_SEEDS {
+                    return Err("oversize observed hydraulic replay".into());
+                }
+                let clock = read_values::<f64>(&mut input, 2 * count)?;
+                let table = read_values::<f64>(&mut input, 3 * seeds)?;
+                plan.reverse_observed(
+                    slot.parse()?,
+                    &clock,
+                    first.parse()?,
+                    budget.parse()?,
+                    &table,
+                )
             }
             ["reverse", slot, count, first, budget] => {
                 let count = count.parse::<usize>()?;

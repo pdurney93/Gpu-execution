@@ -500,5 +500,6 @@ The device tape contains at most 16 water and infiltration snapshots.
 It targets 64 MiB with a minimum of one step. The 1123 by 843 raster
 fits two steps at once. Recomputing the forward stages, including the
 full checkpoint prefix when short of slots, dominates long histories.
-This trajectory derivative covers dense explicit Hancock. The separate
-pressure actions differentiate a converged assembled system only.
+The Orton Bradley measurement above covers dense explicit Hancock.
+Dense pressure and local-interface trajectories now have native actions
+too. See ARCHITECTURE.md for the projection and band derivative contracts.

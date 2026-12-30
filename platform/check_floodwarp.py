@@ -271,6 +271,42 @@ def bank_overtopping():
             assert abs(compact.cumulative_accounting()["residual"]) < 1.e-10
 
 
+def pressure_series():
+    """Seed multiple accepted times across tape and recursive checkpoint cuts."""
+    rng = np.random.default_rng(129)
+    shape = (7, 11)
+    bed = .00005*rng.normal(size=shape)
+    dz = .001*rng.normal(size=shape)
+    with Surface(dx=1., dy=1., bed_elevation=bed, depth=1.+.00004*rng.normal(size=shape),
+                 manning_n=.023, fp32_power=False, maximum_dt=.39,
+                 implicit_gravity=True, linearize=True) as plan:
+        initial = plan.checkpoint()
+        steps = plan.run(13., record_clock=True)
+        assert steps["pressure_steps"] > 0
+        clock = steps["schedule"]
+        tape = plan.settings["surface_tape_steps"]
+        assert len(clock) > 2*tape
+        plan.restore(initial)
+        plan.take_transfers()
+        plan.set_direction({"bed": dz})
+        assert plan.take_transfers()["bulk_upload_bytes"] == dz.nbytes
+        start, lhs = 0, 0.
+        observations = []
+        for stop in (1, tape, tape+1, len(clock)):
+            plan.replay_steps(clock[start:stop], tangent=True)
+            nodes = np.array([1, 5, 5, 33])
+            seed = rng.normal(size=nodes.size)
+            lhs += plan.gauges([("depth", nodes)], tangent=True) @ seed
+            observations.append((stop, [("depth", nodes, seed)]))
+            start = stop
+        plan.begin_reverse()
+        plan.reverse_steps(initial, clock, checkpoints=2, observations=observations)
+        rhs = plan.gradient("bed") @ dz.ravel()
+        assert abs(lhs) > 1.e-7
+        np.testing.assert_allclose(lhs, rhs, rtol=1.e-7, atol=1.e-10)
+        print("Pressure observations", len(clock), steps["pressure_steps"], lhs, rhs)
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
@@ -279,4 +315,5 @@ if __name__ == "__main__":
     packed_channel()
     local_channel()
     bank_overtopping()
+    pressure_series()
     print("Installed direct Vulkan hydraulic checks passed")

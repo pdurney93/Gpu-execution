@@ -562,8 +562,8 @@ class Surface(_TransientWorker):
         self._derivative_layout()
         self._call("reverse_init")
 
-    def seed_reverse(self, observations):
-        """Accumulate sparse output cotangents. Coalesce repeated gauges first."""
+    def _seeds(self, observations):
+        """Coalesce repeated gauges at the same accepted time."""
         layout, _ = self._derivative_layout()
         nodes, weights = [], []
         for name, ids, seed in observations:
@@ -580,10 +580,14 @@ class Surface(_TransientWorker):
             weights.append(w)
         unique, group = np.unique(np.concatenate(nodes), return_inverse=True)
         totals = np.bincount(group, weights=np.concatenate(weights))
-        pairs = np.column_stack((unique, totals)).astype("<f8", copy=False)
+        return np.column_stack((unique, totals)).astype("<f8", copy=False)
+
+    def seed_reverse(self, observations):
+        """Accumulate sparse output cotangents at one time."""
+        pairs = self._seeds(observations)
         self._write((pairs,), f"reverse_seed {len(pairs)}\n".encode("ascii"))
 
-    def reverse_steps(self, saved, schedule, *, first=0, checkpoints=0):
+    def reverse_steps(self, saved, schedule, *, first=0, checkpoints=0, observations=()):
         """Reverse accepted steps from first onward, using a bounded checkpoint tree."""
         if saved.plan is not self or not saved.release.alive:
             raise ValueError("Inventory checkpoint belongs to another plan")
@@ -593,8 +597,26 @@ class Surface(_TransientWorker):
         if (clock.ndim != 2 or clock.shape[1] != 2 or len(clock) > 16_777_216
                 or not 0 <= first < len(clock) or not 0 <= budget <= 32):
             raise ValueError("Expected a valid reverse segment and checkpoint count")
-        command = f"reverse {saved.slot} {len(clock)} {first} {budget}\n"
-        raw = self._write((clock,), command.encode("ascii"))
+        args = f"{saved.slot} {len(clock)} {first} {budget}"
+        if observations:
+            # Step numbers identify endpoints on the input schedule. Weight
+            # pairs for a given step are unique and sorted by storage offset.
+            previous = first
+            parts = []
+            for stop, rows in observations:
+                stop = operator.index(stop)
+                if not previous < stop <= len(clock):
+                    raise ValueError("Expected increasing observation step numbers")
+                pairs = self._seeds(rows)
+                parts.append(np.column_stack((np.full(len(pairs), stop, dtype="<f8"), pairs)))
+                previous = stop
+            total = sum(len(part) for part in parts)
+            if not 0 < total <= self.settings.get("surface_reverse_seeds", 0):
+                raise ValueError("Too many seeds for the resident hydraulic tape")
+            command = f"reverse_observed {args} {total}\n"
+            raw = self._write((clock, *parts), command.encode("ascii"))
+        else:
+            raw = self._write((clock,), f"reverse {args}\n".encode("ascii"))
         replayed, block_size, allocated_bytes = np.frombuffer(raw, dtype="<f8")
         return dict(replayed=int(replayed), block_size=int(block_size), allocated_bytes=int(allocated_bytes))
 

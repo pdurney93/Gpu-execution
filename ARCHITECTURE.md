@@ -154,6 +154,18 @@ also saves the bed (eight additional bytes per cell). Replacing bed
 elevations leaves depth, momentum, domain and prescribed stage unchanged.
 Ordinary forward plans keep their original checkpoint size.
 
+For several sparse observation times, use `Surface.reverse_steps` with
+`observations` in increasing endpoint order (one through the number of
+accepted steps). Each item pairs a step with the ordinary seed rows.
+The adapter coalesces duplicate gauges at a given time. The worker
+validates sorted offsets and injects each weight immediately before
+reversing that step, including across checkpoint cuts. It reuses the
+clock buffer after the short forward reconstruction. At most 4,063
+coalesced entries fit a request. FloodWarp partitions longer series
+and uses the single-time path for large individual outputs. Both paths
+enforce CFL and clock checks during reconstruction. Only public replay
+downloads timestep histograms.
+
 ### Differentiating an accepted pressure solve
 
 `Surface.pressure_jvp(rhs=..., east=..., north=...)` and
