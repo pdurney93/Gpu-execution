@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Small cross-wheel test on Mesa Lavapipe. Run outside both checkouts."""
+from importlib.metadata import version
+import os
+from pathlib import Path
+
+import numpy as np
+import warp
+
+from floodwarp.hydraulic_adjoint import Observation
+from floodwarp.inputs import terrain_from_array
+from floodwarp.model import advance, create_model, diagnostics
+from gpu_execution import finite_volume
+
+
+def storm(device):
+    y, x = np.indices((4, 13))
+    terrain = terrain_from_array(elevation=.002 * (x + y), dx=1.1, dy=1.5,
+                                 row_order="south_to_north", vertical_datum="local")
+    faces = np.zeros((4, 14), dtype=int)
+    faces[:, 0] = 3
+    faces[:, -1] = 1
+    model = create_model(terrain=terrain, device=device, solver_method="hancock",
+                         execution_mode="dense", manning_n=.028 + .001*x,
+                         initial_depth=np.where(x < 4, .2, 0.),
+                         rainfall_series=([0., .12, .5], [0., .002, 0.]),
+                         stage_datum="local", boundary_qx=faces,
+                         stage_series_qx=([0., .18, .5], [.2, .24, .21]),
+                         explicit_maximum_dt=.025)
+    model.solver.set_exponential_infiltration(f0=.0001, fd=.002, conductivity=.00002)
+    return model
+
+
+def installed_worker():
+    assert os.environ["DW_VK_PCI"] == "lavapipe"
+    assert not os.environ.get("FINITE_VOLUME_BIN")
+    binary = finite_volume.executable()
+    assert binary is not None and binary.is_file()
+    assert binary.parent == Path(finite_volume.__file__).parent / "_native"
+    assert warp.__version__ == version("warp-lang")
+    print("Installed direct worker", binary, version("gpu-execution-warp"))
+    print("FloodWarp", version("floodwarp"), "Warp", warp.__version__)
+
+
+def compare_storm():
+    reference = storm("cpu")
+    direct = storm("vulkan:0")
+    gauges = [Observation(.1, [0, 4, 8]), Observation(.3, [0, 5], "volume_x"),
+              Observation(.3, [0, 4], "soil"), Observation(.3, [1, 4], "flux_x")]
+    with direct.solver as solver:
+        settings = solver.prepare()
+        assert settings["device"].startswith("llvmpipe")
+        assert solver.execution_diagnostics()["backend"] == "direct_vulkan"
+        assert settings["surface_replay_steps"] > 0
+        assert settings["surface_stage_controls"] and settings["surface_initial_state"]
+        print("Vulkan adapter", settings["device"])
+        initial = solver.get_conservative_state().copy()
+        before = solver.capture_device_state()
+        for t in (.1, .3):
+            advance(model=reference, end_time=t)
+        with solver.record_trajectory(gauges, checkpoint_budget=2) as track:
+            assert solver.time == .3 and solver.steps == reference.solver.steps
+            ends = track.schedule.sum(axis=1)
+            for knot in (.1, .12, .18, .3):
+                assert knot in ends
+            state = solver.get_conservative_state()
+            assert state[..., 0].min() >= 0. and state[0, 4, 0] > 0.
+            np.testing.assert_allclose(state, reference.solver.get_conservative_state(), atol=2.e-8)
+            for model in (reference, direct):
+                balance = diagnostics(model=model)
+                assert abs(balance["residual_m3"]) < 1.e-10
+                assert balance["rain"] > 0. and balance["infiltration"] > 0.
+            np.testing.assert_allclose(solver.get_qx(), reference.solver.get_qx(), atol=2.e-8)
+            np.testing.assert_allclose(solver.get_cumulative_face_volumes()["qx"],
+                                       reference.solver.get_cumulative_face_volumes()["qx"], atol=2.e-8)
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            initial[0, 0, 0] += .001
+            controls = dict(q=initial, levels_x=[.203, .241, .21], manning=.04,
+                            rain_rates=[0., .0022, 0.], f0=.00012)
+            changed = track.replay(controls=controls)
+            assert np.max(abs(changed - track.predictions)) > 1.e-6
+            np.testing.assert_array_equal(track.replay(), track.predictions)
+            np.testing.assert_array_equal(track.replay(controls=controls), changed)
+            np.testing.assert_array_equal(solver.get_conservative_state(), state)
+        solver.restore_device_state(state=before)
+        before["checkpoint"].release()
+        assert solver.time == 0. and solver.steps == 0
+        report = advance(model=direct, end_time=.1)
+        assert report["backend"] == "direct_vulkan" and report["setup_seconds"] == 0.
+        np.testing.assert_allclose(solver.get_water_depth().flat[[0, 4, 8]], track.predictions[:3])
+
+
+def dry_down():
+    terrain = terrain_from_array(elevation=np.zeros((2, 3)), dx=1., dy=1.,
+                                 row_order="south_to_north", vertical_datum="local")
+    model = create_model(terrain=terrain, solver_method="hancock", device="vulkan:0",
+                         initial_depth=.001, infiltration=.01, explicit_maximum_dt=.05)
+    with model.solver as solver:
+        advance(model=model, end_time=.2)
+        np.testing.assert_array_equal(solver.get_water_depth(), 0.)
+        np.testing.assert_allclose(solver.cumulative_infiltration_m(), .001)
+        assert abs(diagnostics(model=model)["residual_m3"]) < 1.e-12
+
+
+if __name__ == "__main__":
+    installed_worker()
+    compare_storm()
+    dry_down()
+    print("Installed direct Vulkan hydraulic checks passed")

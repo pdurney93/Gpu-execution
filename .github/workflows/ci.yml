@@ -14,26 +14,101 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
-  direct:
+  # Concurrency cannot see legacy runs submitted before the main group existed.
+  # No checkout or third-party code runs with write access.
+  obsolete-pushes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    permissions:
+      actions: write
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Retire only superseded automatic attempts in this workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/workflows/ci.yml/runs?event=push&branch=main&per_page=100" |
+            jq -r --argjson current "$GITHUB_RUN_NUMBER" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_runs[] |
+              select(.run_number < $current and .run_attempt == 1 and
+                     .event == "push" and .head_branch == "main" and .head_repository.full_name == $repo and
+                     (.status == "queued" or .status == "pending" or .status == "in_progress")) | .id' |
+            while read -r id; do
+              details=$(gh api "$api/runs/$id")
+              if jq -e '.run_attempt == 1 and .status != "completed"' <<< "$details" >/dev/null; then
+                echo "Cancelling superseded main push $id"
+                gh api -X POST "$api/runs/$id/cancel" || gh api "$api/runs/$id" |
+                  jq -e '.status == "completed" or .run_attempt > 1'
+              fi
+            done
+
+  direct:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+      FLOODWARP_REV: a14a15a1735a9959fa20a61758126a7d389fc029
+    steps:
+      - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            platform/requirements-validation.txt
+            docs/requirements.txt
           python-version: "3.12"
-      - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: |
+            native/rust/vulkan-solver -> ${{ env.CARGO_TARGET_DIR }}
+          key: direct
+      - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools mesa-vulkan-drivers libvulkan1
       - run: bash platform/check-finite-volume.sh host
       - run: cargo test --locked --manifest-path native/reference/Cargo.toml
-      - run: GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip install .
+      - run: GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip wheel --no-deps -w dist .
+      - run: python -m pip install dist/*.whl
       - run: python -c "from gpu_execution.finite_volume import executable; assert executable().is_file(); import importlib.util; assert importlib.util.find_spec('warp') is None"
+
+      - uses: actions/checkout@v6
+        with:
+          repository: Lincoln-Environmental/floodwarp
+          ref: ${{ env.FLOODWARP_REV }}
+          path: peer
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: peer/pyproject.toml
+      - name: Exercise the installed direct release wheel with native FloodWarp on Lavapipe
+        run: |
+          test "$(git -C peer rev-parse HEAD)" = "$FLOODWARP_REV"
+          echo "GPU Execution $GITHUB_SHA / FloodWarp $FLOODWARP_REV" >> "$GITHUB_STEP_SUMMARY"
+          python -m pip install dist/*.whl ./peer
+          python -m pip check
+          cd "$RUNNER_TEMP"
+          bash "$GITHUB_WORKSPACE/platform/check-lavapipe.sh"
 
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            platform/requirements-validation.txt
+            docs/requirements.txt
           python-version: "3.13"
       - run: rustup default stable
       - run: python -m pip install build twine -r docs/requirements.txt
@@ -46,7 +121,7 @@ jobs:
           source "$RUNNER_TEMP/wheel/bin/activate"
           python -m pip install dist/*.whl
           python -B platform/test_distribution.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: python-and-manual
           path: |
@@ -55,13 +130,25 @@ jobs:
 
   standalone:
     runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            platform/requirements-validation.txt
+            docs/requirements.txt
           python-version: "3.12"
       - run: rustup default stable
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          key: standalone
       - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libvulkan1
       - run: bash platform/validate-export.sh
 
@@ -80,11 +167,21 @@ jobs:
       GPU_EXECUTION_RUNTIME: portable
       RUST_MIN_STACK: "16777216"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
         with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            platform/requirements-validation.txt
+            docs/requirements.txt
           python-version: "3.12"
       - run: rustup default stable
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          key: native-${{ matrix.os }}
       - run: python -m pip install build twine
       - run: python -m build --wheel
       - run: python -c "import glob, subprocess, sys; wheel, = glob.glob('dist/*.whl'); assert 'cp310-abi3-' in wheel; subprocess.check_call([sys.executable, '-m', 'twine', 'check', '--strict', wheel]); subprocess.check_call([sys.executable, '-m', 'pip', 'install', wheel])"
@@ -122,7 +219,7 @@ jobs:
           gpu-execution qualify --device vulkan-software --max-growth-mib 0 --output software.json
           python -c "import json; assert all(r['execution_path']=='compiled_device_structured' for r in json.load(open('software.json'))['trace'])"
           gpu-execution qualify --device vulkan-software --baseline software.json --max-slowdown 1.0 --output repeat.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: native-${{ matrix.os }}
           path: |

@@ -17,9 +17,11 @@ trap 'rm -rf "$work"' EXIT
 python3 -m venv "$work/venv"
 python="$work/venv/bin/python"
 "$python" -m pip install --disable-pip-version-check --no-deps -r platform/requirements-validation.txt
-PATH="$work/venv/bin:$PATH" DW_TEST_DEVICE=vulkan-software cargo test --locked -p gpu-execution \
+# Each case opens its own Mesa device. Isolate pipeline compilation and
+# give LLVM the same thread stack as check-shaders.sh.
+PATH="$work/venv/bin:$PATH" DW_TEST_DEVICE=vulkan-software RUST_MIN_STACK=33554432 cargo test --locked -p gpu-execution \
     --features vulkan,spatial \
-    --test checked --test grouping --test resident_geometry --test multi_cursor --test cursor_pool -- --ignored --nocapture
+    --test checked --test grouping --test resident_geometry --test multi_cursor --test cursor_pool -- --ignored --nocapture --test-threads=1
 bash platform/check-shaders.sh vulkan-software
 
 cargo build --locked -p warp-import

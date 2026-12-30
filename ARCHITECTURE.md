@@ -178,3 +178,15 @@ statistics and gauge samples. Bytes exclude inline progress and device
 checkpoints. Transfer times include fences and overlap the enclosing
 call times. An older worker returns an empty mapping. A current worker
 with no intervening transfers returns zero counters.
+
+### Installed software Vulkan integration
+
+On Linux with both wheels installed, run `bash platform/check-lavapipe.sh`
+from the source tree. The test selects Mesa explicitly using
+`DW_VK_PCI=lavapipe` and the Lavapipe ICD alone. This selector requires a
+CPU-type Vulkan adapter named llvmpipe. Normal discovery still requires a
+physical GPU. The test verifies the bundled direct executable and compares
+accepted Hancock states and face transfers with native FloodWarp CPU.
+It exercises unsaturated supply, stage knots, changing controls, rollback,
+prescribed clocks and sparse gauges. Use the physical receipts for timing.
+Both workflows record the tested peer SHA and local SHA in their job summary.

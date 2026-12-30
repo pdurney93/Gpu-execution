@@ -67,6 +67,9 @@ impl Context {
             &vk::InstanceCreateInfo::default().application_info(&app),
             None,
         )?;
+        // Only an explicit test selector may request the Mesa software ICD.
+        // Never substitute software when a physical adapter is unavailable.
+        let lavapipe = pci == "lavapipe";
         let mut selection = None;
         for adapter in instance.enumerate_physical_devices()? {
             let extensions = instance.enumerate_device_extension_properties(adapter)?;
@@ -81,7 +84,12 @@ impl Context {
             }
             instance.get_physical_device_properties2(adapter, &mut details);
             let p = details.properties;
-            if !matches!(
+            if lavapipe {
+                let name = CStr::from_ptr(p.device_name.as_ptr()).to_string_lossy();
+                if p.device_type != vk::PhysicalDeviceType::CPU || !name.starts_with("llvmpipe") {
+                    continue;
+                }
+            } else if !matches!(
                 p.device_type,
                 vk::PhysicalDeviceType::DISCRETE_GPU | vk::PhysicalDeviceType::INTEGRATED_GPU
             ) {
@@ -91,7 +99,7 @@ impl Context {
                 "{:04x}:{:02x}:{:02x}.{}",
                 bus.pci_domain, bus.pci_bus, bus.pci_device, bus.pci_function
             );
-            if !pci.is_empty() && (!has_bus || address != pci) {
+            if !lavapipe && !pci.is_empty() && (!has_bus || address != pci) {
                 continue;
             }
             let f = instance.get_physical_device_features(adapter);
@@ -131,6 +139,9 @@ impl Context {
         }
         let Some((adapter, p, family, valid, shuffle32)) = selection else {
             instance.destroy_instance(None);
+            if lavapipe {
+                return Err("no matching Mesa Lavapipe FP64 adapter with Vulkan 1.2".into());
+            }
             if lazy {
                 return Err(
                     "no matching sparse-residency compute queue, use DW_VK_BASIS=full".into(),
