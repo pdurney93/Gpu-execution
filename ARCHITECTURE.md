@@ -86,6 +86,16 @@ environment. The complete release test command is
 driver requires external historical data. New application checks use dev's
 own translation and independent reference.
 
+### Transfer accounting
+
+Session.take_transfers() consumes the staged upload and download byte counts
+and wall times on completed worker replies. It requires no extra submission.
+The counters include host copies and fenced queue waits. The per-step
+download_bytes in the solve report covers the much smaller inline scalar
+reports. Keep those bytes and worker pipe writes separate. DarcyWarp
+records bulk transfers at the requesting step and publishes them for
+individual native adjoint actions. Older workers omit these counters.
+
 ## Retired routes
 
 | Archive tag | Commit | Reason |

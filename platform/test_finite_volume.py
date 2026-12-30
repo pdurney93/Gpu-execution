@@ -364,9 +364,18 @@ class ClientTest(unittest.TestCase):
         with Session(os.environ["FINITE_VOLUME_BIN"], fields, 3) as plan:
             plan.run()
             np.testing.assert_allclose(plan.trajectory()["heads"], [[8., 9., 10.], [10.5, 11., 11.5]])
+            initial = plan.take_transfers()
+            self.assertGreater(initial["bulk_upload_bytes"], 0)
+            self.assertEqual(initial["bulk_download_bytes"], 6 * 8)
+            self.assertGreater(initial["bulk_upload_seconds"], 0.)
+            self.assertGreater(initial["bulk_download_seconds"], 0.)
+            self.assertFalse(any(plan.take_transfers().values()))
             first["previous"] = [8.]*3
             plan.rebind(fields)
             plan.run()
+            rebound = plan.take_transfers()
+            self.assertGreater(rebound["bulk_upload_bytes"], 0)
+            self.assertEqual(rebound["bulk_download_bytes"], 0)
             np.testing.assert_allclose(plan.trajectory()["heads"], [[10.]*3, [12.]*3])
             step["previous"] = [7.]*3
             with self.assertRaisesRegex(ValueError, "first step"):

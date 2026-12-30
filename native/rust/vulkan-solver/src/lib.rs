@@ -8,6 +8,7 @@ mod context;
 mod diffusion;
 pub use diffusion::{Analysis, Exchange, Grid, Mobility, Period};
 mod engine;
+pub use engine::TransferStats;
 #[cfg(feature = "hydrology")]
 mod hydrology;
 #[cfg(feature = "hydrology")]
@@ -949,6 +950,11 @@ impl Plan {
     }
     pub fn allocated_bytes(&self) -> u64 {
         self.engine.c.committed()
+    }
+    /// Return completed bulk transfer accounting since the previous call.
+    /// This only reads host counters and never submits work.
+    pub fn take_transfers(&self) -> TransferStats {
+        self.engine.transfers.take()
     }
     pub fn settings(&self) -> &[u8] {
         &self.settings

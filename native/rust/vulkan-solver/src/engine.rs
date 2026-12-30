@@ -6,14 +6,26 @@ use crate::{
     Result,
 };
 use ash::vk::{self, PipelineStageFlags as Stage};
-use std::{collections::HashMap, io::Cursor, time::Instant};
+use std::{cell::Cell, collections::HashMap, io::Cursor, time::Instant};
 
 include!(concat!(env!("OUT_DIR"), "/shaders.rs"));
 const CHUNK: usize = 8 << 20;
 pub const REPORT: usize = 20;
 const COMPUTE: Stage = Stage::COMPUTE_SHADER;
 
+/// Completed bulk staging calls. Wall times include host copies, command
+/// recording, queue submission and fence waits. Inline solver reductions
+/// are reported separately with each numerical solve.
+#[derive(Default, Clone, Copy)]
+pub struct TransferStats {
+    pub uploaded: usize,
+    pub upload_ns: u128,
+    pub downloaded: usize,
+    pub download_ns: u128,
+}
+
 pub struct Engine {
+    pub transfers: Cell<TransferStats>,
     pub c: Context,
     set: vk::DescriptorSet,
     layout: vk::PipelineLayout,
@@ -207,6 +219,7 @@ impl Engine {
         }
         let e = Self {
             mapped: c.map(staging)?,
+            transfers: Cell::default(),
             c,
             set,
             layout,
@@ -420,6 +433,7 @@ impl Engine {
         let pipeline_s = start.elapsed().as_secs_f64();
         let e = Self {
             mapped: c.map(staging)?,
+            transfers: Cell::default(),
             c,
             set,
             layout,
@@ -476,6 +490,7 @@ impl Engine {
     }
 
     unsafe fn upload_at(&self, slot: usize, offset: usize, data: &[u8]) -> Result<()> {
+        let start = Instant::now();
         let c = &self.c;
         for (i, chunk) in data.chunks(CHUNK).enumerate() {
             let ptr = self.mapped;
@@ -493,6 +508,10 @@ impl Engine {
             c.end(c.transfer)?;
             c.submit(c.transfer)?;
         }
+        let mut stats = self.transfers.get();
+        stats.uploaded += data.len();
+        stats.upload_ns += start.elapsed().as_nanos();
+        self.transfers.set(stats);
         Ok(())
     }
     pub unsafe fn read(&self, offset: usize, count: usize) -> Result<Vec<f64>> {
@@ -509,6 +528,7 @@ impl Engine {
         if offset.checked_add(count).ok_or("invalid read size")? > self.buffer_bytes[slot] / 8 {
             return Err("read exceeds buffer length".into());
         }
+        let start = Instant::now();
         let c = &self.c;
         let mut output = vec![0.; count];
         for (i, chunk) in output.chunks_mut(CHUNK / 8).enumerate() {
@@ -529,6 +549,10 @@ impl Engine {
             let ptr = self.mapped;
             std::ptr::copy_nonoverlapping(ptr, chunk.as_mut_ptr().cast(), size);
         }
+        let mut stats = self.transfers.get();
+        stats.downloaded += count * 8;
+        stats.download_ns += start.elapsed().as_nanos();
+        self.transfers.set(stats);
         Ok(output)
     }
     pub unsafe fn record(&self) -> Result<Commands<'_>> {

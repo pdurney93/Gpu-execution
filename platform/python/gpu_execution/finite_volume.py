@@ -55,7 +55,14 @@ class _Worker:
         header = self._child.stdout.readline()
         if not header:
             raise RuntimeError('Vulkan worker exited before returning a result')
-        status, count = header.split()
+        status, count, *timings = header.split()
+        if timings:
+            upload, upload_ns, download, download_ns = map(int, timings)
+            self._transfer_stats = (
+                self._transfer_stats[0] + upload, self._transfer_stats[1] + upload_ns,
+                self._transfer_stats[2] + download, self._transfer_stats[3] + download_ns,
+            )
+            self._timed = True
         size = int(count)
         data = self._child.stdout.read(size)
         if len(data) != size:
@@ -154,6 +161,9 @@ class Session(_Worker):
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
                  tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
         env = os.environ.copy()
+        self._timed = False
+        self._transfer_stats = (0, 0, 0, 0)
+        env['DW_VK_REPLY_TIMINGS'] = '1'
         env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
         env['DW_VK_LINEARIZE'] = str(int(linearize))
         env['DW_VK_LINES'] = str(int(lines))
@@ -182,6 +192,20 @@ class Session(_Worker):
         except BaseException:
             self.close()
             raise
+
+    def take_transfers(self):
+        """Return bulk transfer totals since the last call and reset them.
+
+        Counts cover staged host/device copies including fence time, outside
+        the inline scalar reports. Older workers return an empty dictionary.
+        No worker command or device synchronization is required.
+        """
+        if not self._timed:
+            return {}
+        upload, upload_ns, download, download_ns = self._transfer_stats
+        self._transfer_stats = (0, 0, 0, 0)
+        return dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
+                    bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
 
     def _field(self, command, planes=1):
         return self._values(command, self.settings['levels'][0]*planes)

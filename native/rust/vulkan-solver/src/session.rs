@@ -81,9 +81,32 @@ pub fn start(path: &str, restart: usize, lines: bool, pci: &str) -> Result<()> {
     }
 }
 
+fn session_reply(writer: &mut impl Write, bytes: &[u8], plan: &Plan, timed: bool) -> Result<()> {
+    let t = plan.take_transfers();
+    if timed {
+        writeln!(
+            writer,
+            "ok {} {} {} {} {}",
+            bytes.len(),
+            t.uploaded,
+            t.upload_ns,
+            t.downloaded,
+            t.download_ns
+        )?;
+        writer.write_all(bytes)?;
+        writer.flush()?;
+        Ok(())
+    } else {
+        frame(writer, "ok", bytes)
+    }
+}
+
 fn serve(mut plan: Plan) -> Result<()> {
     let mut output = io::stdout().lock();
-    frame(&mut output, "ok", plan.settings())?;
+    // Older clients expect exactly two header fields. New clients opt
+    // into counters on the same replies without any new synchronization.
+    let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
+    session_reply(&mut output, plan.settings(), &plan, timed)?;
     let mut input = io::stdin().lock();
     let mut line = String::new();
     loop {
@@ -146,7 +169,7 @@ fn serve(mut plan: Plan) -> Result<()> {
             request(&mut plan, command)
         };
         match result {
-            Ok(data) => frame(&mut output, "ok", &data)?,
+            Ok(data) => session_reply(&mut output, &data, &plan, timed)?,
             Err(error) => frame(&mut output, "error", error.to_string().as_bytes())?,
         }
     }

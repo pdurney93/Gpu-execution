@@ -47,6 +47,16 @@ checks and budgets from 1.752 to 0.172 s. Full saved Vulkan heads were
 unchanged. All four Vulkan runs used 5,226 Newton and 47,870 Krylov
 iterations. CUDA used 4,700 and 45,202. Neither used sparse recovery.
 
+A separate transfer instrumentation check used only the first seven
+periods, one 43-step batch. Every saved head matched the complete run.
+The worker received 85,950,662 input bytes in 91.71 ms of pipe writes.
+The direct plan staged 28,226,660 bytes to the GPU in 6.71 ms and
+11,878,664 bytes back in 24.46 ms. These timings include host copies and
+fence waits. Each bulk total was reported once. Inline convergence reports
+accounted for another 133,760 bytes across the 43 solves. Setup was
+0.515 s, solve 1.721 s and retrieval 0.087 s within 4.237 s application
+wall. Keep this short instrumentation check separate from the full pair.
+
 All endpoints passed physical and local acceptance. Across backends the
 active-head RMS difference was 5.53e-6 m and the maximum was 0.008079 m.
 The largest SFR outflow difference was 0.06387 m³/day. CUDA omitted
