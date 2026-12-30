@@ -654,7 +654,7 @@ fn empty_field(_: ()) -> Vec<f64> {
     Vec::new()
 }
 
-pub fn leaf(pci: &str) -> Result<()> {
+pub fn leaf(pci: &str, projection: bool) -> Result<()> {
     use gpu_execution_fvm::Leaf;
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
@@ -670,6 +670,15 @@ pub fn leaf(pci: &str) -> Result<()> {
         &read_values::<i32>(&mut input, 3 * m)?,
         &read_values::<f64>(&mut input, 6 * m)?,
         &read_values::<f64>(&mut input, 2 * interior)?,
+        &if projection {
+            let len = read_values::<i32>(&mut input, 1)?[0] as usize;
+            if len == 0 || len > 32 * (n + m) + 64 {
+                return Err("invalid leaf projection dimensions".into());
+            }
+            read_values::<i32>(&mut input, len)?
+        } else {
+            Vec::new()
+        },
     ) {
         Ok(plan) => plan,
         Err(e) => return field_response(&mut output, Err(e), None),

@@ -68,6 +68,10 @@ dvec2 cellWidth(int k) {return dvec2(d[WIDTH+k],d[WIDTH+p.n+k]);}
 double cellCap(int k,dvec3 q) {
     if(q.x<=DRY) return 1e300LF;
     dvec2 speed=(abs(q.yz)/q.x+sqrt(G*q.x))/cellWidth(k);
+    if(p.diag>0 && indices[p.anchor+k]>=0) {
+        dvec2 adv=abs(q.yz)/q.x/cellWidth(k);
+        return CFL/max(adv.x+adv.y,max(speed.x,speed.y)/1.43LF);
+    }
     return 0.45LF*CFL/max(speed.x,speed.y);
 }
 dvec3 splitSource(int k,dvec3 q,out double loss) {
@@ -288,6 +292,22 @@ bool touches(int base,int k) {
 }
 int cellIndex() {return PACKED?int(d[CELLS+id]):id;}
 int faceIndex() {return PACKED?int(d[EDGES+id]):id;}
+#include "leaf_pressure.glsl"
+double faceCap(int f) {
+    if(ROWS>0 && PRESSURE_FACE(f)>=0 && projectFace(f,PRESSURE_FACE(f))) return 1e300LF;
+    double cap=hydraulicFace(f);
+    if(ROWS>0 && f>=INTERIOR) {
+        int k=max(indices[LEFT+f],indices[RIGHT+f]);
+        double h=d[FIRST+k];
+        if(PRESSURE_ROW(k)>=0 && h>DRY){
+            double critical=h*sqrt(G*h);
+            if(d[KIND+f]==1.0LF) return 1e300LF;
+            if(d[KIND+f]>=4.0LF && abs(d[FACES+f])<critical &&
+               abs(d[FIRST+(1+indices[AXIS+f])*p.n+k])<critical) cap*=3.0LF;
+        }
+    }
+    return cap;
+}
 void main() {
 #ifdef LF_INIT
     if(id==0) {
@@ -299,6 +319,7 @@ void main() {
     double cap=minimumCap(id<p.n?cellCap(id,stateAt(WATER,id)):1e300LF);
     if(lane==0 && group<blocks) d[LIMITS+group]=cap;
 #elif defined(LF_BEGIN)
+    if(s[6]!=0.0LF){if(id==0){s[9]=0.0LF;s[10]=1.0LF;}return;}
     double cap=min(d[4],bound(LIMITS,int(s[11])));
     if(lane==0) {
         s[10]=0.0LF;
@@ -358,7 +379,7 @@ void main() {
     putField(SX,k,x);putField(SY,k,y);
 #elif defined(LF_FACE)
     if(s[9]==0.0LF) return;
-    double cap=minimumCap(id<LINKS?hydraulicFace(faceIndex()):1e300LF);
+    double cap=minimumCap(id<LINKS?faceCap(faceIndex()):1e300LF);
     if(lane==0) d[BOUNDS+group]=cap;
 #elif defined(LF_DECIDE)
     if(s[9]==0.0LF) return;
@@ -399,5 +420,7 @@ void main() {
         putField(TOTAL,k,fieldAt(TOTAL,k)+fieldAt(CHANGE,k));
         if(PACKED && q.x>0.0LF && d[CORE+k]==0.0LF) atomicOr(control[0],1u);
     }
+#else
+    pressureStep();
 #endif
 }

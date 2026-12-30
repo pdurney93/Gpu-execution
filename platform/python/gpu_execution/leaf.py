@@ -124,15 +124,46 @@ class LeafSurface(_Leaf):
     _report_size = 9
     _rollback = True
 
-    def _start(self, payload):
+    @classmethod
+    def from_floodwarp(cls, solver, **options):
+        if solver.implicit_gravity:
+            options["hierarchy"] = solver._pressure.mg
+        return super().from_floodwarp(solver, **options)
+
+    def _start(self, payload, *, hierarchy=None):
+        self.hierarchy = None
+        command = "--surface-leaf"
+        if hierarchy is not None:
+            command = "--surface-leaf-pressure"
+            levels = hierarchy.levels
+            self.hierarchy = len(levels)
+            self.pressure_rows = hierarchy.ids.size
+            arrays = [[len(levels)]]
+            for level in levels:
+                arrays.append([level.area.size, level.weight.size])
+            arrays.extend((hierarchy.ids.numpy(), hierarchy.faces.numpy()))
+            for j, level in enumerate(levels):
+                arrays.extend((level.offsets.numpy(), level.column.numpy(), level.edge.numpy()))
+                if j < len(hierarchy.transfers):
+                    t = hierarchy.transfers[j]
+                    arrays.extend((t.parent.numpy(), t.start.numpy(), t.children.numpy(),
+                                   [t.contributors.size], t.first.numpy(), t.contributors.numpy()))
+            maps = np.concatenate(arrays).astype("<i4")
+            payload += (np.array([maps.size], dtype="<u4"), maps)
+            self._report_size += 3
         binary = executable()
         if binary is None:
             raise RuntimeError("Install the GPU Execution direct release worker")
-        self._open([binary, "--surface-leaf", "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
+        self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         self.settings = json.loads(self._send(b"", payload))
         if self.settings.get("leaf_version") != 1:
             self.close()
             raise RuntimeError("Unsupported signed leaf worker")
 
     def _details(self, reply):
-        return dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
+        result = dict(backend="direct_vulkan", adapter=self.settings["device"], host_state_syncs=int(reply[8]))
+        if self.hierarchy is not None:
+            result.update(pressure_rows=self.pressure_rows, pressure_levels=self.hierarchy,
+                          pressure_solves=int(reply[9]), pressure_iterations=int(reply[10]),
+                          pressure_max_residual_ratio=float(reply[11]))
+        return result

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Direct execution of FloodWarp's signed coarse/fine face list. The wire
 //! layout is shared with the CPU worker. No hydraulic timesteps run here.
+use crate::leaf_pressure::Projection;
 use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
 use std::time::Instant;
 
@@ -10,8 +11,9 @@ pub struct Leaf {
     m: usize,
     interior: usize,
     initial: Replay,
-    single: [Replay; 2],
-    batch: [Replay; 2],
+    single: Vec<Replay>,
+    batch: Vec<Replay>,
+    projected: bool,
     state: bool,
     controls: bool,
     checkpoints: Checkpoints,
@@ -30,7 +32,12 @@ fn planes(values: &[f64], n: usize, width: usize) -> Vec<f64> {
     result
 }
 
-unsafe fn record(engine: &Engine, p: Params, count: usize) -> Result<Replay> {
+unsafe fn record(
+    engine: &Engine,
+    p: Params,
+    count: usize,
+    projection: &Projection,
+) -> Result<Replay> {
     let mut cmd = engine.record()?;
     for _ in 0..count {
         cmd.launch("lf_begin", p, 256);
@@ -45,6 +52,7 @@ unsafe fn record(engine: &Engine, p: Params, count: usize) -> Result<Replay> {
         cmd.launch("lf_predict", p, p[0]);
         cmd.launch("lf_face", p, p[1]);
         cmd.launch("lf_decide", p, 256);
+        projection.record(&mut cmd, p);
         cmd.launch("lf_donor", p, p[0]);
         cmd.launch("lf_accept", p, p[1]);
         cmd.launch("lf_update", p, p[0]);
@@ -77,6 +85,7 @@ impl Leaf {
         edges: &[i32],
         geometry: &[f64],
         metric: &[f64],
+        maps: &[i32],
     ) -> Result<Self> {
         let (n, m, interior) = Self::dimensions(header)?;
         if settings.len() != 5
@@ -164,11 +173,28 @@ impl Leaf {
             }
         }
         let geom = 16 + 41 * n;
-        let fields = geom + 14 * m + weights.len() + n.div_ceil(256) + m.div_ceil(256) + 3 * n + m;
+        let mut fields =
+            geom + 14 * m + weights.len() + n.div_ceil(256) + m.div_ceil(256) + 3 * n + m;
         let mut p = [0; 32];
         p[..4].copy_from_slice(header);
+        let projection = Projection::bind(maps, &mut ids, &mut fields, sites, &mut p)?;
+        let projected = p[4] != 0;
         unsafe {
-            let engine = Engine::explicit(pci, "lf_", fields, &ids, n.max(m), None, None)?;
+            let engine = Engine::explicit(
+                pci,
+                "lf_",
+                fields,
+                &ids,
+                n.max(m),
+                None,
+                Some(projected as u32),
+            )?;
+            if projected {
+                engine.write_fields(9, &[projection.absolute])?;
+                for (base, area) in &projection.areas {
+                    engine.write_fields(*base, area)?;
+                }
+            }
             engine.write_fields(0, settings)?;
             engine.write_fields(16 + 11 * n, &planes(sites, n, 9))?;
             engine.write_fields(geom, &planes(geometry, m, 6))?;
@@ -179,9 +205,19 @@ impl Leaf {
             let initial = cmd.finish(false)?;
             let mut sparse = p;
             sparse[31] = 1;
-            let single = [record(&engine, p, 1)?, record(&engine, sparse, 1)?];
-            let batch = [record(&engine, p, 16)?, record(&engine, sparse, 16)?];
+            let mut single = vec![record(&engine, p, 1, &projection)?];
+            let mut batch = vec![record(
+                &engine,
+                p,
+                if projected { 4 } else { 16 },
+                &projection,
+            )?];
+            if !projected {
+                single.push(record(&engine, sparse, 1, &projection)?);
+                batch.push(record(&engine, sparse, 16, &projection)?);
+            }
             Ok(Self {
+                projected,
                 engine,
                 n,
                 m,
@@ -270,6 +306,9 @@ impl Leaf {
         one: bool,
         fixed: bool,
     ) -> Result<Vec<f64>> {
+        if sparse && self.projected {
+            return Err("compact mode requires explicit steps".into());
+        }
         if !self.state
             || !self.controls
             || !duration.is_finite()
@@ -310,8 +349,19 @@ impl Leaf {
                 } else {
                     &self.batch[mode]
                 };
-                self.engine.run(replay, &mut out)?;
+                let timing = self.engine.run(replay, &mut out)?;
+                if !replay.labels.is_empty() {
+                    let times = self.engine.c.times(timing.start, replay.labels.len())?;
+                    let mut kernels = std::collections::BTreeMap::new();
+                    for (&label, ns) in replay.labels.iter().zip(times) {
+                        *kernels.entry(label).or_insert(0.) += ns * 1e-6;
+                    }
+                    eprintln!("leaf kernels_ms={kernels:?}");
+                }
                 syncs += 1;
+                if out[6] != 0. {
+                    continue;
+                }
                 if out[1] >= duration || (one && out[3] > 0.) {
                     break;
                 }
@@ -331,6 +381,9 @@ impl Leaf {
                 seconds,
                 syncs as f64,
             ];
+            if self.projected {
+                result.extend(&out[17..20]);
+            }
             let data = self
                 .engine
                 .read(16, if one { 11 * self.n } else { 7 * self.n })?;

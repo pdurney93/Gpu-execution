@@ -195,7 +195,10 @@ impl Engine {
         let gravity = prefix == "sw_" && specialization.unwrap_or(0) & 256 != 0;
         let state = if linear.is_some() {
             4608
-        } else if gravity || (prefix == "sw_" && specialization.unwrap_or(0) & 1024 != 0) {
+        } else if prefix == "lf_"
+            || gravity
+            || (prefix == "sw_" && specialization.unwrap_or(0) & 1024 != 0)
+        {
             96
         } else {
             REPORT
@@ -216,6 +219,9 @@ impl Engine {
                         "sw_gr_mark" | "sw_gr_pack" | "sw_gr_enable" | "sw_gr_next"
                     ))
             {
+                continue;
+            }
+            if name.starts_with("lf_gr_") && specialization.unwrap_or(0) & 1 == 0 {
                 continue;
             }
             if name.starts_with("sw_ad_") && specialization.unwrap_or(0) & 1024 == 0 {
@@ -776,7 +782,8 @@ impl Commands<'_> {
             "sw_gr_select" | "sw_gr_enable" | "sw_gr_choose" | "sw_gr_limit" | "sw_gr_save"
         );
         let leaf = p[31] == 1 && name.starts_with("lf_");
-        let leaf_dispatch = leaf && matches!(name, "lf_begin" | "lf_queue");
+        let leaf_dispatch = (leaf && matches!(name, "lf_begin" | "lf_queue"))
+            || matches!(name, "lf_gr_init" | "lf_gr_next");
         if (tiled && name == "sw_begin") || gravity_dispatch || leaf_dispatch {
             c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
         }
@@ -801,6 +808,22 @@ impl Commands<'_> {
             };
             c.device
                 .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], offset * 4);
+        } else if matches!(
+            name,
+            "lf_gr_restrict"
+                | "lf_gr_smooth"
+                | "lf_gr_prolong"
+                | "lf_gr_post"
+                | "lf_gr_dot"
+                | "lf_gr_direction"
+                | "lf_gr_action"
+                | "lf_gr_update"
+        ) {
+            c.device.cmd_dispatch_indirect(
+                self.cmd,
+                self.e.buffers[5],
+                (24 + 4 * p[13] as u64) * 4,
+            );
         } else if name.starts_with("sw_gr_local_") {
             c.device
                 .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 140 * 4);

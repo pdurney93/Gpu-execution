@@ -268,3 +268,17 @@ used above half coverage. Only accepted trials modify accumulated volumes.
 A failed interval restores the incoming state and previous volume ledger.
 Run the installed FloodWarp split-interface and wet-front tests with
 `FLOODWARP_VULKAN=1` on Lavapipe or physical Vulkan.
+
+Local pressure uses the same signed graph. The model supplies the immutable
+LeafCycle row maps, signed subface IDs, aggregates and transpose transfers.
+`src/leaf_pressure.rs` validates dimensions and packs the maps.
+`shaders/leaf_pressure.glsl` builds the changing link weights and applies
+the symmetric area-plus-weighted-incidence operator. Smooth subcritical
+subfaces use projected water and momentum. Steep jumps and wet fronts
+keep contact HLL. Diagonal or symmetric V-cycle PCG runs in groups of
+nine iterations, with indirect dispatch disabled on convergence. A pending
+solve continues before another hydraulic proposal. The limit remains 200.
+The final squared volume residual must be finite and at most 1.01 times
+the larger of 1e-18 times squared load and 1e-24 times the row count
+times the square of min(1, minimum selected area). Failure aborts the
+interval. Set DW_VK_PROFILE=1 for per-kernel timestamp totals per batch.
