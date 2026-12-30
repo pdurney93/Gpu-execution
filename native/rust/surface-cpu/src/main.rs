@@ -488,9 +488,11 @@ impl Session {
                         let clock = values(r, 2 * count)?;
                         let weights = values(r, 3 * samples)?;
                         let root = self.slots.get(&id).ok_or("missing reverse checkpoint")?;
-                        let mut report = actions.pullback(e, root, &clock, first, budget, &weights)?;
+                        let mut report =
+                            actions.pullback(e, root, &clock, first, budget, &weights)?;
                         report[2] += (checkpoint_bytes(&e.state, &self.slots)
-                            + std::mem::size_of_val(clock.as_slice())) as f64;
+                            + std::mem::size_of_val(clock.as_slice()))
+                            as f64;
                         return Ok(encode(&report));
                     }
                 }
@@ -630,7 +632,9 @@ impl Session {
                 e.initial_hazard()?;
             }
             "allocated" => {
-                let total = e.allocated() + checkpoint_bytes(&e.state, &self.slots) + self.actions.as_ref().map_or(0, linear::Actions::bytes);
+                let total = e.allocated()
+                    + checkpoint_bytes(&e.state, &self.slots)
+                    + self.actions.as_ref().map_or(0, linear::Actions::bytes);
                 return Ok(total.to_string().into_bytes());
             }
             "hazard" => {

@@ -30,18 +30,18 @@ pub fn unscaled(s: &Step, v: &mut [f64]) {
     let mut id = 0;
     for axis in 0..2 {
         let stride = g.width(axis);
-        for y in 0..g.ny+axis {
-            let start = g.at(0,y);
-            for x in 0..g.nx+1-axis {
-                let q = v[l.flux+id];
-                let volume = v[l.volume+id];
+        for y in 0..g.ny + axis {
+            let start = g.at(0, y);
+            for x in 0..g.nx + 1 - axis {
+                let q = v[l.flux + id];
+                let volume = v[l.volume + id];
                 if q != 0. || volume != 0. {
-                    let k = start+x;
-                    if g.geo[k].live || g.geo[k-stride].live {
-                        let slot = l.work(k)+FACE+5*axis;
-                        let factor = s.trial.dt * g.geo[k].size[1-axis];
-                        v[slot] = (v[slot]+q)+volume*factor;
-                        v[l.flux+id] = 0.;
+                    let k = start + x;
+                    if g.geo[k].live || g.geo[k - stride].live {
+                        let slot = l.work(k) + FACE + 5 * axis;
+                        let factor = s.trial.dt * g.geo[k].size[1 - axis];
+                        v[slot] = (v[slot] + q) + volume * factor;
+                        v[l.flux + id] = 0.;
                     }
                 }
                 id += 1;

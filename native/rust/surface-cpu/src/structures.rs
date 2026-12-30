@@ -92,7 +92,8 @@ impl Opening {
             // Warp evaluates the literal division in WP_FLOAT(4.0 / 3.0)
             // in binary32 before widening it to the hydraulic precision.
             let exponent = f64::from(4.0_f32 / 3.0_f32);
-            loss += 2. * gravity * self.manning * self.manning * self.length / radius.powf(exponent);
+            loss +=
+                2. * gravity * self.manning * self.manning * self.length / radius.powf(exponent);
             area * (2. * gravity * delta.abs() / loss.max(1.)).sqrt()
         };
         q.min(self.capacity).copysign(delta)

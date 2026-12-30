@@ -1,0 +1,88 @@
+{
+  "cpu": "Intel Xeon 6975P-C, 2 guest cores x 2 threads, 15 GiB",
+  "compiler": "rustc 1.100.1 release locked",
+  "candidate": "bc4ec0a6b6bc312caeaf6847b31de15dd57fe5c5",
+  "control": "ec31240324d76945b980437f1f09d723adaa66cd",
+  "floodwarp": "da2a4483bf49c6ff92a02a98c3dd5176af1e3931",
+  "run": 52752809522,
+  "job": 163273732782,
+  "command": "platform/profile_surface_cpu.py --orton orton_bradley_v0.1.0 --series <control worker>",
+  "comparison": "Exact sample and cotangent array equality for q, Manning, f0, bed and rain_rates on all three runs. Candidate allocation includes resident checkpoints and clock, control accounting omits them. The explicit initial checkpoint remains resident in addition to trajectory roots.",
+  "series": [
+    {
+      "label": "control",
+      "budget": 2,
+      "forward_s": 1.0293163249999964,
+      "reverse_s": 24.914197777999988,
+      "checkpoint_bytes": null,
+      "samples": 93816,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.887755465,
+        "balance_check_seconds": 0.043675473,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.018460449000002654,
+        "checkpoints": 2,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 156,
+        "tape_steps": 1,
+        "reverse_intervals": 2,
+        "allocated_bytes": 977530520
+      }
+    },
+    {
+      "label": "candidate",
+      "budget": 2,
+      "forward_s": 1.0364631919999852,
+      "reverse_s": 23.607187272999994,
+      "checkpoint_bytes": 290317920,
+      "samples": 93816,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.889104084,
+        "balance_check_seconds": 0.044007089,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.019462462000007008,
+        "checkpoints": 2,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 156,
+        "tape_steps": 1,
+        "reverse_intervals": 2,
+        "allocated_bytes": 1364625912
+      }
+    },
+    {
+      "label": "candidate",
+      "budget": 8,
+      "forward_s": 1.1951916399999902,
+      "reverse_s": 19.63645701600001,
+      "checkpoint_bytes": 677408480,
+      "samples": 93816,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.898113122,
+        "balance_check_seconds": 0.043528881000000005,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.018333492999943246,
+        "checkpoints": 6,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 42,
+        "tape_steps": 1,
+        "reverse_intervals": 6,
+        "allocated_bytes": 1847358552
+      }
+    }
+  ]
+}

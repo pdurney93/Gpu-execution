@@ -240,26 +240,36 @@ impl Active {
 }
 
 const GRAIN: usize = 256;
-type Operation<C, T> = fn(&C, usize) -> T;
 
-fn chunk<C, T>((j, (slice, (ctx, op))): (usize, (&mut [T], (&C, Operation<C, T>)))) {
+// Keep named operations as concrete function items across the Rayon
+// boundary. In particular no indirect call per face or dry cell.
+fn chunk<C, T, F>((j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, F))))
+where F: Fn(&C, usize) -> T,
+{
     for (k, v) in slice.iter_mut().enumerate() {
-        *v = op(ctx, j * GRAIN + k);
+        *v = op(ctx, skip + j * GRAIN + k);
     }
 }
 
-fn pass<C: Sync, T: Send>(ctx: &C, out: &mut [T], op: Operation<C, T>) {
+fn pass_at<C: Sync, T: Send, F>(ctx: &C, out: &mut [T], skip: usize, op: F)
+where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+{
+    let out = &mut out[skip..];
     let n = out.len();
     if n >= 4096 && rayon::current_num_threads() > 1 {
         out.par_chunks_mut(GRAIN)
-            .zip(rayon::iter::repeat_n((ctx, op), n.div_ceil(GRAIN)))
+            .zip(rayon::iter::repeat_n((ctx, skip, op), n.div_ceil(GRAIN)))
             .enumerate()
-            .for_each(chunk::<C, T>);
+            .for_each(chunk::<C, T, F>);
     } else {
-        for (p, v) in out.iter_mut().enumerate() {
-            *v = op(ctx, p);
-        }
+        chunk((0, (out, (ctx, skip, op))));
     }
+}
+
+fn pass<C: Sync, T: Send, F>(ctx: &C, out: &mut [T], op: F)
+where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+{
+    pass_at(ctx, out, 0, op);
 }
 
 // Reduce bounds while writing the block. The previous serial sweep
@@ -285,9 +295,10 @@ fn no_limit() -> f64 {
     1e300
 }
 
-fn limit_chunk<C, T: Limit>(
-    (j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, Operation<C, T>))),
-) -> f64 {
+fn limit_chunk<C, T: Limit, F>(
+    (j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, F))),
+) -> f64 where F: Fn(&C, usize) -> T,
+{
     let mut cap = no_limit();
     for (k, v) in slice.iter_mut().enumerate() {
         *v = op(ctx, skip + j * GRAIN + k);
@@ -296,30 +307,23 @@ fn limit_chunk<C, T: Limit>(
     cap
 }
 
-fn limited_pass<C: Sync, T: Send + Limit>(
+fn limited_pass<C: Sync, T: Send + Limit, F>(
     ctx: &C,
     out: &mut [T],
     skip: usize,
-    op: Operation<C, T>,
-) -> f64 {
+    op: F,
+) -> f64 where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+{
     let n = out.len();
     if n >= 4096 && rayon::current_num_threads() > 1 {
         out.par_chunks_mut(GRAIN)
             .zip(rayon::iter::repeat_n((ctx, skip, op), n.div_ceil(GRAIN)))
             .enumerate()
-            .map(limit_chunk::<C, T>)
+            .map(limit_chunk::<C, T, F>)
             .reduce(no_limit, f64::min)
     } else {
         limit_chunk((0, (out, (ctx, skip, op))))
     }
-}
-
-fn offset<C, T>(&(ctx, skip, op): &(&C, usize, Operation<C, T>), j: usize) -> T {
-    op(ctx, skip + j)
-}
-
-fn pass_at<C: Sync, T: Send>(ctx: &C, out: &mut [T], skip: usize, op: Operation<C, T>) {
-    pass(&(ctx, skip, op), &mut out[skip..], offset::<C, T>);
 }
 
 fn start(&(mesh, active, state, dt): &(&Mesh, &Active, &[State], f64), p: usize) -> Base {
@@ -412,7 +416,7 @@ fn scale(mesh: &Mesh, set: &Active, donor: &[f64], first: usize, faces: &mut [In
     }
 }
 
-fn advance(
+fn update<const CHECK: bool>(
     &(ctx, faces, pressure): &(&Fluxes, &[Interface], Option<&Projection>),
     p: usize,
 ) -> Update {
@@ -421,6 +425,7 @@ fn advance(
     let s = &mesh.sites[i];
     let mut q = ctx.base[p].q;
     let mut volume = q[0] * s.area;
+    let mut demand = 0.;
     let mut incoming = 0.;
     let mut outgoing = 0.;
     for link in mesh.row(i) {
@@ -430,7 +435,11 @@ fn advance(
         }
         let mut flux = faces[j].face.flux;
         let sign = if link.side() == 0 { -1. } else { 1. };
-        let change = sign * (flux[0] * link.span * ctx.dt);
+        let flow = flux[0] * link.span;
+        if CHECK {
+            demand += (-sign * flow).max(0.);
+        }
+        let change = sign * (flow * ctx.dt);
         volume += change;
         if link.face() >= mesh.interior {
             incoming += change.max(0.);
@@ -440,6 +449,11 @@ fn advance(
         let factor = sign * ctx.dt * link.span / s.area;
         q[1] += factor * flux[1];
         q[2] += factor * flux[2];
+    }
+    if CHECK && demand > 0. && ctx.dt * demand > q[0] * s.area {
+        // A negative sentinel wins even over an inadmissible trial.
+        // Re-evaluate *all* budgets and incoming faces before committing.
+        return Update { cap: -1., ..Update::default() };
     }
     if volume < -1e-12 * s.area || !volume.is_finite() || !finite(q) {
         return Update::default();
@@ -462,6 +476,35 @@ fn advance(
             Some(p) => p.cap(mesh, i, out.q),
             None => mesh.cell_cap(i, out.q),
         },
+    }
+}
+
+fn commit_cells((state, pending): (&mut [State], &[Update])) {
+    for (dest, src) in state.iter_mut().zip(pending) {
+        dest.q = src.q;
+        for k in 0..4 {
+            dest.totals[k] += src.exchange[k];
+        }
+    }
+}
+
+fn commit_faces(((volume, faces), (edges, dt)): ((&mut [f64], &[Interface]), (&[Edge], f64))) {
+    for ((total, f), e) in volume.iter_mut().zip(faces).zip(edges) {
+        *total += f.face.flux[0] * e.span * dt;
+    }
+}
+
+fn commit_dense(mesh: &Mesh, dt: f64, pending: &[Update], faces: &[Interface],
+                state: &mut [State], volume: &mut [f64]) {
+    if state.len() >= 16384 && rayon::current_num_threads() > 1 {
+        state.par_chunks_mut(1024).zip(pending.par_chunks(1024)).for_each(commit_cells);
+        volume.par_chunks_mut(1024)
+            .zip(faces.par_chunks(1024))
+            .zip(mesh.edges.par_chunks(1024).zip(rayon::iter::repeat_n(dt, mesh.edges.len().div_ceil(1024))))
+            .for_each(commit_faces);
+    } else {
+        commit_cells((state, pending));
+        commit_faces(((volume, faces), (&mesh.edges, dt)));
     }
 }
 
@@ -559,6 +602,7 @@ impl Engine {
         let mut retries = 0;
         let mut rejected = 0;
         let mut cap = mesh.maximum;
+        let mut unit_donors = true;
         let mut repack = true;
         let mut review = 0;
         let rain_all = automatic && mesh.sites.iter().all(raining);
@@ -715,46 +759,54 @@ impl Engine {
                     base: &self.base,
                     dt,
                 };
-                let factor = limited_pass(
-                    &(&fluxes, self.faces.as_slice()),
-                    &mut self.donor[..n],
-                    0,
-                    draining,
-                );
-                if factor < 1. {
-                    scale(mesh, a, &self.donor, 0, &mut self.faces[..m]);
-                }
-                // Until the active set or method changes, this is exactly
-                // the proposal of the next step, evaluated on accepted q.
-                let projection = if project {
-                    self.pressure.as_ref()
+                // Check donor feasibility in the normal gather. Failure
+                // discards every provisional update, including receivers
+                // in other strips. No face or volume has been changed.
+                let projection = if project { self.pressure.as_ref() } else { None };
+                let mut next = if unit_donors {
+                    limited_pass(
+                        &(&fluxes, self.faces.as_slice(), projection),
+                        &mut self.pending[..n], 0, update::<true>,
+                    )
                 } else {
-                    None
+                    -1.
                 };
-                cap = mesh.maximum.min(limited_pass(
-                    &(&fluxes, self.faces.as_slice(), projection),
-                    &mut self.pending[..n],
-                    0,
-                    advance,
-                ));
+                if next < 0. {
+                    let factor = limited_pass(
+                        &(&fluxes, self.faces.as_slice()), &mut self.donor[..n], 0, draining,
+                    );
+                    unit_donors = factor >= 1.;
+                    if !unit_donors {
+                        scale(mesh, a, &self.donor, 0, &mut self.faces[..m]);
+                    }
+                    next = limited_pass(
+                        &(&fluxes, self.faces.as_slice(), projection),
+                        &mut self.pending[..n], 0, update::<false>,
+                    );
+                }
+                cap = mesh.maximum.min(next);
                 if cap <= 0. {
                     return Err("negative or non-finite local Hancock trial".into());
                 }
-                for (p, &i) in a.ids.iter().enumerate() {
-                    let out = self.pending[p];
-                    self.state[i].q = out.q;
-                    if one {
-                        self.exchange[i] = out.exchange;
+                if !a.compact && !one {
+                    commit_dense(mesh, dt, &self.pending, &self.faces, &mut self.state, &mut self.volume);
+                } else {
+                    for (p, &i) in a.ids.iter().enumerate() {
+                        let out = self.pending[p];
+                        self.state[i].q = out.q;
+                        if one {
+                            self.exchange[i] = out.exchange;
+                        }
+                        for k in 0..4 {
+                            self.state[i].totals[k] += out.exchange[k];
+                        }
+                        if a.compact && out.q[0] > 0. && !a.core[i] {
+                            repack = true;
+                        }
                     }
-                    for k in 0..4 {
-                        self.state[i].totals[k] += out.exchange[k];
+                    for (p, &k) in a.faces.iter().enumerate() {
+                        self.volume[k] += self.faces[p].face.flux[0] * mesh.edges[k].span * dt;
                     }
-                    if a.compact && out.q[0] > 0. && !a.core[i] {
-                        repack = true;
-                    }
-                }
-                for (p, &k) in a.faces.iter().enumerate() {
-                    self.volume[k] += self.faces[p].face.flux[0] * mesh.edges[k].span * dt;
                 }
             }
             elapsed = end;
@@ -800,4 +852,52 @@ fn schedule_mode(s: &[f64; 4]) -> f64 {
 
 fn raining(s: &Site) -> bool {
     s.control.rain > 0.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incoming_water_cannot_fund_simultaneous_outflow() {
+        let mut mesh = Mesh {
+            physics: Physics { gravity: 9.81, dry: 1e-6, mixed: false },
+            cfl: 0.8, minimum: 0., maximum: 5., rule: 0, interior: 2,
+            sites: Vec::new(), edges: Vec::new(), links: Vec::new(),
+            offsets: vec![0, 1, 3, 4],
+        };
+        for _ in 0..3 {
+            mesh.sites.push(Site { bed: 0., width: [1.; 2], area: 1., skew: [0.; 4], complete: 0,
+                                  control: Control::default(), boundary: false });
+        }
+        for i in 0..2 {
+            mesh.edges.push(Edge { ends: [i, i+1], axis: 0, span: 1., width: 1.,
+                                   offset: [0.; 4], kind: 0, value: 0. });
+        }
+        for (j, side) in [(0,0), (1,0), (0,1), (1,1)] {
+            mesh.links.push(Link::new(j, &mesh.edges[j], side));
+        }
+        let mut set = Active::new(3, 2);
+        set.rebuild(&mesh, &[State::default(); 3], false, true);
+        let mut base = [Base::default(); 3];
+        base[0].q[0] = 1.;
+        base[1].q[0] = 0.25;
+        let flux = Fluxes { mesh: &mesh, set: &set, base: &base, dt: 1. };
+        let mut faces = [Interface::default(); 2];
+        for v in &mut faces {
+            v.face.flux[0] = 0.5;
+        }
+        let mut pending = [Update::default(); 3];
+        let cap = limited_pass(&(&flux, &faces[..], None), &mut pending, 0, update::<true>);
+        assert_eq!(cap, -1.);
+        let mut donors = [1.; 3];
+        assert_eq!(limited_pass(&(&flux, &faces[..]), &mut donors, 0, draining), 0.5);
+        scale(&mesh, &set, &donors, 0, &mut faces);
+        assert!(limited_pass(&(&flux, &faces[..], None), &mut pending, 0, update::<false>) > 0.);
+        assert_eq!(pending.map(depth), [0.5, 0.5, 0.25]);
+    }
+
+    fn depth(u: Update) -> f64 {
+        u.q[0]
+    }
 }

@@ -263,7 +263,7 @@ impl Subcycle {
                 &(&flux, &*w.faces, pressure.as_deref()),
                 &mut w.pending[..n],
                 0,
-                advance,
+                update::<false>,
             );
             for (j, total) in self.integral.iter_mut().enumerate() {
                 let face = w.faces[j].face;
@@ -323,7 +323,7 @@ impl Subcycle {
             base: w.base,
             dt,
         };
-        pass_at(&(&slow, &*w.faces, None), w.pending, n, advance);
+        pass_at(&(&slow, &*w.faces, None), w.pending, n, update::<false>);
         for p in n..set.ids.len() {
             commit(&mut w.state[set.ids[p]], w.pending[p])?;
         }
