@@ -1,26 +1,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Resident FP64 finite-volume heat and solute transport on prescribed water flows."""
 import json
-import weakref
 
 import numpy as np
 
-from .finite_volume import _Worker, executable
+from .finite_volume import _TransientWorker, executable
 
 
-class _InventoryCheckpoint:
-    def __init__(self, plan):
-        self.plan = plan
-        self.slot = int(plan._values("checkpoint", 1)[0])
-        self.release = weakref.finalize(self, self._release, plan, self.slot)
-
-    @staticmethod
-    def _release(plan, slot):
-        if not plan._child.stdin.closed and plan._child.poll() is None:
-            plan._call(f"release {slot}")
-
-
-class _ScalarPlan(_Worker):
+class _ScalarPlan(_TransientWorker):
     def _prepare(self, mode, restart, n, f, k, cell_faces, neighbours, left, right, axis,
                  indptr, indices, fields, updates=None):
         self.n, self.faces, self.terms = n, f, k
@@ -66,14 +53,6 @@ class _ScalarPlan(_Worker):
         self._child.stdin.writelines(arrays)
         self._child.stdin.flush()
         return self._receive()
-
-    def checkpoint(self):
-        return _InventoryCheckpoint(self)
-
-    def restore(self, saved):
-        if saved.plan is not self or not saved.release.alive:
-            raise ValueError("Inventory checkpoint belongs to another plan")
-        self._call(f"restore {saved.slot}")
 
     def field(self):
         return np.frombuffer(self._call("field"), dtype="<f8").copy()

@@ -20,3 +20,11 @@ The thermal reconstruction and linearization follow DarcyWarp dev
 The kinematic equations follow DarcyWarp dev
 [physics/sfr_kernels.py at 0feeecf](https://github.com/pdurney93/DarcyWarp/blob/0feeecff2977d2da7acd000efb38ecc398291d6b/DARCY_WARP_PACKAGE/physics/sfr_kernels.py),
 including its adaptation of the MODFLOW 6 kinematic wave equations.
+
+The explicit shallow-water shader adapts the contact-HLL flux, adaptive
+MUSCL–Hancock reconstruction, split sources and CFL logic from
+[FloodWarp 702f1b1](https://github.com/Lincoln-Environmental/floodwarp/tree/702f1b1e577822534adecbacc3862561b2f753ef/src/floodwarp)
+in fv1_plus_kernels.py, fv2_kernels.py and full_swe_kernels.py.
+Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
+Distributed under AGPL-3.0-only. GPU Execution supplies the Vulkan
+recording, data layout, checkpoint pool and application interface.

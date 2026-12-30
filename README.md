@@ -127,3 +127,24 @@ For native calibration use DarcyWarp solve or solve_transient_npf
 with npf_vulkan_calibration=True, then NPFLinearization. Reuse jvp and
 vjp on the accepted trajectory. Explicit checkpoint and restore also
 support separate forward steps. See [the device checkpoint contract](native/rust/vulkan-solver/README.md#saved-native-trajectory-actions).
+
+## Shallow water
+
+The direct wheel also provides an explicit, GPU-resident full shallow-water
+solver using FloodWarp's adaptive MUSCL–Hancock scheme. For example, run a
+dam break on a flat bed with reflecting sides.
+
+```python
+import numpy as np
+from gpu_execution.surface import Surface
+
+bed = np.zeros((32, 160))
+depth = np.zeros_like(bed)
+depth[:, :40] = 0.5
+with Surface(bed_elevation=bed, depth=depth, dx=2, dy=2, manning_n=0.03) as model:
+    report = model.run(10.0)
+    h, hu, hv = model.get_conservative_state().transpose(2, 0, 1)
+```
+
+See [shallow-water qualification](platform/results/surface-gtx1050/README.md)
+for the supported inputs, limitations and physical CUDA comparison.

@@ -12,6 +12,7 @@ from pathlib import Path
 import struct
 import subprocess
 import sys
+import weakref
 
 
 def executable():
@@ -78,6 +79,28 @@ class _Worker:
 
     def __exit__(self, *_):
         self.close()
+
+
+class _InventoryCheckpoint:
+    def __init__(self, plan):
+        self.plan = plan
+        self.slot = int(plan._values("checkpoint", 1)[0])
+        self.release = weakref.finalize(self, self._release, plan, self.slot)
+
+    @staticmethod
+    def _release(plan, slot):
+        if not plan._child.stdin.closed and plan._child.poll() is None:
+            plan._call(f"release {slot}")
+
+
+class _TransientWorker(_Worker):
+    def checkpoint(self):
+        return _InventoryCheckpoint(self)
+
+    def restore(self, saved):
+        if saved.plan is not self or not saved.release.alive:
+            raise ValueError("Inventory checkpoint belongs to another plan")
+        self._call(f"restore {saved.slot}")
 
 
 class LinearCheckpoint:

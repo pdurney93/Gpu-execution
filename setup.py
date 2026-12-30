@@ -84,7 +84,7 @@ class BuildPython(build_py):
     def find_package_modules(self, package, package_dir):
         modules = super().find_package_modules(package, package_dir)
         if os.getenv("GPU_EXECUTION_NATIVE_WHEEL") == "direct":
-            return [m for m in modules if m[1] in ("__init__", "finite_volume", "transport", "toolchain")]
+            return [m for m in modules if m[1] in ("__init__", "finite_volume", "surface", "transport", "toolchain")]
         return modules
 
     def run(self):

@@ -59,3 +59,11 @@ DarcyWarp test_restore_step_without_overwriting_latest_trajectory.
 The one-step head buffer and the multi-step archive have different
 addresses. Include heat and solute rollback checks when changing
 src/engine.rs Checkpoints.
+
+Surface water uses Surface in src/surface.rs and shaders/surface.comp.
+Keep the shallow-water flux shared by adjacent cells and preserve trial
+isolation for rejected CFL proposals. Run platform/test_surface.py with
+the release worker. Compare with FloodWarp's public factory and CUDA
+graphs using platform/check_surface.py. Keep the reference checkout
+read-only. The groundwater Krylov solver and generic Warp importer are
+unrelated to the explicit shallow-water integrator.

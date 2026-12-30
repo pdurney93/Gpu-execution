@@ -16,4 +16,5 @@ if [[ "${1:-host}" == device ]]; then
     target=$(cargo metadata --locked --no-deps --format-version=1 |
         python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
     FINITE_VOLUME_BIN="$target/release/finite-volume" python3 -B ../../../platform/test_finite_volume.py
+    FINITE_VOLUME_BIN="$target/release/finite-volume" python3 -B ../../../platform/test_surface.py
 fi

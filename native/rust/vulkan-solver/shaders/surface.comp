@@ -1,0 +1,388 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// Adapted from FloodWarp fv1_plus_kernels.py and fv2_kernels.py.
+// Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+// Uniform rectangular finite volumes. Positive x and y point toward
+// increasing column and row respectively. All scalar fields are SoA.
+#define NX p.red
+#define NY p.adj
+#define FX p.weight
+#define NF p.diag
+#define DX d[0]
+#define DY d[1]
+#define G d[2]
+#define DRY d[3]
+#define CFL d[4]
+#define DT s[2]
+#define BED 16
+#define ROUGH (BED+p.n)
+#define RAIN (ROUGH+p.n)
+#define SINK (RAIN+p.n)
+#define WATER (SINK+p.n)
+#define PEAK (WATER+3*p.n)
+#define SOIL (PEAK+p.n)
+#define ADDED (SOIL+p.n)
+#define EXTERNAL (ADDED+p.n)
+#define STAGE (EXTERNAL+p.n)
+#define FIRST (STAGE+NF)
+#define TAKEN (FIRST+3*p.n)
+#define MID (TAKEN+p.n)
+#define SX (MID+3*p.n)
+#define SY (SX+4*p.n)
+#define LIMITER (SY+4*p.n)
+#define FACES (LIMITER+p.n)
+#define SIGNAL (FACES+5*NF)
+#define SIGNALS (blocks+(NF+255)/256)
+
+dvec3 stateAt(int offset,int k) {return dvec3(d[offset+k],d[offset+p.n+k],d[offset+2*p.n+k]);}
+void putState(int offset,int k,dvec3 q) {
+    d[offset+k]=q.x;d[offset+p.n+k]=q.y;d[offset+2*p.n+k]=q.z;
+}
+dvec4 slopesAt(int base,int k) {
+    return dvec4(d[base+k],d[base+p.n+k],d[base+2*p.n+k],d[base+3*p.n+k]);
+}
+void putSlopes(int base,int k,dvec4 v4) {
+    d[base+k]=v4.x;d[base+p.n+k]=v4.y;d[base+2*p.n+k]=v4.z;d[base+3*p.n+k]=v4.w;
+}
+bool liveCell(int k) {return k>=0 && k<p.n && indices[k]!=0;}
+int neighbor(int k,int axis,int side) {
+    if(axis==0 && (k%NX+side<0 || k%NX+side>=NX)) return -1;
+    int j=k+side*(axis==0?1:NX);
+    return liveCell(j)?j:-1;
+}
+dvec2 velocity(dvec3 q) {return q.x>DRY?q.yz/q.x:dvec2(0.0LF);}
+
+// Only the Manning exponent uses the native optional single-precision
+// shortcut. Retain range-safe FP64 arithmetic elsewhere.
+double power73(double h) {
+    if(p.inv!=0 && h>=8.881784197001252e-16LF && h<=1.125899906842624e15LF)
+        return double(pow(float(h),7.0/3.0));
+    int e;
+    double m=frexp(h,e);
+    int q=e/3;
+    if(q*3>e) q--;
+    m=ldexp(m,e-3*q);
+    double root=1.0LF;
+    for(int i=0;i<7;i++) root=(2.0LF*root+m/(root*root))/3.0LF;
+    return h*h*ldexp(root,q);
+}
+dvec3 drag(dvec3 q,int k) {
+    if(q.x<=DRY) return dvec3(q.x,0.0LF,0.0LF);
+    double n=d[ROUGH+k];
+    if(n==0.0LF || (q.y==0.0LF && q.z==0.0LF)) return q;
+    return dvec3(q.x,q.yz/(1.0LF+0.5LF*DT*G*n*n*length(q.yz)/power73(q.x)));
+}
+// log and exp have no double overload in Vulkan GLSL. Reduce arguments
+// to a short interval for the exact constant-rate momentum integral.
+double logRatio(double value) {
+    int e;
+    double m=frexp(value,e);
+    if(m<0.7071067811865475LF) {m*=2.0LF;e--;}
+    double u=(m-1.0LF)/(m+1.0LF),u2=u*u,sum=u;
+    for(int i=3;i<=21;i+=2) {u*=u2;sum+=u/double(i);}
+    return 2.0LF*sum+double(e)*0.6931471805599453094LF;
+}
+double attenuation(double amount) {
+    if(amount>745.0LF) return 0.0LF;
+    int e=int(round(amount*1.4426950408889634LF));
+    double a=double(e)*0.6931471805599453094LF-amount;
+    double v0=1.0LF;
+    for(int i=14;i>0;i--) v0=1.0LF+a*v0/double(i);
+    return ldexp(v0,-e);
+}
+dvec3 source(dvec3 q,int k,out double taken) {
+    double added=0.5LF*DT*d[RAIN+k];
+    taken=min(q.x+added,0.5LF*DT*d[SINK+k]);
+    double h=(q.x+added)-taken;
+    if(h<=DRY || q.x==0.0LF) return dvec3(h,0.0LF,0.0LF);
+    if(taken==0.0LF) return dvec3(h,q.yz);
+    double scale=h/q.x;
+    if(added>0.0LF) {
+        double diff=added-taken;
+        double inv=abs(diff)>1.e-5LF*q.x?logRatio(h/q.x)/diff:2.0LF/(q.x+h);
+        scale=attenuation(taken*inv);
+    }
+    return dvec3(h,q.yz*scale);
+}
+
+bool shock(int a,int b,int axis) {
+    if(a<0 || b<0) return false;
+    double l=d[FIRST+a],r=d[FIRST+b];
+    if(l<=DRY || r<=DRY || abs(l-r)<=0.04LF*min(l,r)) return false;
+    int offset=FIRST+(axis+1)*p.n;
+    double u=d[offset+a],w=d[offset+b];
+    if(u*r<=w*l) return false;
+    double fl=G*l*l*l,fr=G*r*r*r;
+    return (r>l && u>0.0LF && u*u>0.64LF*fl && (w<=0.0LF || w*w<1.5625LF*fr))
+        || (l>r && w<0.0LF && w*w>0.64LF*fr && (u>=0.0LF || u*u<1.5625LF*fl));
+}
+dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
+    int a=neighbor(k,axis,-1),b=neighbor(k,axis,1);
+    dvec4 dl,dr;
+    bool compressed;
+    if(a<0 || b<0) {
+        // Only an explicitly free boundary uses a one-sided geometric
+        // slope. The normal velocity has zero extrapolated slope.
+        if(a==b) return dvec4(0.0LF);
+        int f=axis==0?k+k/NX+int(a>=0):FX+k+(a>=0?NX:0);
+        int nearCell=a>=0?a:b;
+        if(indices[p.n+f]!=2 || d[FIRST+nearCell]<=DRY) return dvec4(0.0LF);
+        int side=a>=0?1:-1;
+        double dz=double(side)*(d[BED+k]-d[BED+nearCell]);
+        double dh=double(side)*(q.x-d[FIRST+nearCell]);
+        dl=dvec4(dh+dz,dz,0.0LF,0.0LF);
+        dr=dl;
+        compressed=false;
+        int farCell=neighbor(nearCell,axis,-side);
+        if(farCell>=0 && d[FIRST+farCell]>DRY) {
+            dz=double(side)*(d[BED+nearCell]-d[BED+farCell]);
+            dh=double(side)*(d[FIRST+nearCell]-d[FIRST+farCell]);
+            dr=dvec4(dh+dz,dz,0.0LF,0.0LF);
+            compressed=side>0?shock(farCell,k,axis):shock(k,farCell,axis);
+        }
+    } else {
+        if(d[FIRST+a]<=DRY || d[FIRST+b]<=DRY) return dvec4(0.0LF);
+        dvec3 l=stateAt(FIRST,a),r=stateAt(FIRST,b);
+        double back=d[BED+k]-d[BED+a],front=d[BED+b]-d[BED+k];
+        dl=dvec4((q.x-l.x)+back,back,u-velocity(l));
+        dr=dvec4((r.x-q.x)+front,front,velocity(r)-u);
+        compressed=shock(a,b,axis) || shock(neighbor(a,axis,-1),k,axis)
+                    || shock(k,neighbor(b,axis,1),axis);
+    }
+    dvec4 mag=min(abs(dl),abs(dr));
+    if(!compressed) mag=min(2.0LF*mag,0.5LF*abs(dl+dr));
+    dvec4 grad=0.5LF*(sign(dl)+sign(dr))*mag;
+    double cap=min(abs(dl.y),abs(dr.y));
+    if(abs(grad.y)>cap) grad.xy*=cap/abs(grad.y);
+    if(abs(grad.x-grad.y)>=2.0LF*q.x) return dvec4(0.0LF);
+    return grad;
+}
+
+shared double speeds[256];
+double maximumSignal(double val) {
+    speeds[lane]=val; barrier();
+    for(int j=128;j>0;j/=2) {
+        if(lane<j) speeds[lane]=max(speeds[lane],speeds[lane+j]);
+        barrier();
+    }
+    return speeds[0];
+}
+double predict(int k) {
+    dvec3 q=stateAt(FIRST,k);
+    dvec2 u=velocity(q);
+    dvec4 xg=dvec4(0.0LF),yg=dvec4(0.0LF);
+    dvec3 mid=q;
+    if(q.x>DRY) {
+        xg=slope(k,0,q,u);
+        yg=slope(k,1,q,u);
+        dvec2 jump=dvec2(xg.x-xg.y,yg.x-yg.y);
+        double halfDt=0.5LF*DT;
+        double dh=-halfDt*(dot(u,jump/dvec2(DX,DY))+q.x*(xg.z/DX+yg.w/DY));
+        dvec2 du=-halfDt*(u.x*xg.zw/DX+u.y*yg.zw/DY+G*dvec2(xg.x/DX,yg.x/DY));
+        mid+=dvec3(dh,u*dh+q.x*du);
+        if(!finite64(mid.x+mid.y+mid.z)) atomicOr(control[0],1u);
+        if(mid.x<=DRY+0.5LF*max(abs(jump.x),abs(jump.y))) {
+            mid=q;xg=dvec4(0.0LF);yg=dvec4(0.0LF);
+        }
+    }
+    putState(MID,k,mid);putSlopes(SX,k,xg);putSlopes(SY,k,yg);
+    double c=sqrt(G*q.x);
+    return q.x>DRY?max((abs(u.x)+c)/DX,(abs(u.y)+c)/DY):0.0LF;
+}
+
+dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
+    dvec3 q=stateAt(MID,k);
+    double delta=side*(grad.x-grad.y);
+    double original=q.x+delta;
+    double h=max(0.0LF,original-max(0.0LF,rise));
+    dvec2 u=dvec2(0.0LF);
+    if(original>DRY && q.x>DRY) u=(q.yz+side*(q.x-delta)*grad.zw)/q.x;
+    return dvec3(h,alongY?u.yx:u);
+}
+
+dvec3 contactFlux(dvec3 l,dvec3 r,dvec2 pressure,out double speed) {
+    dvec2 u=l.x>DRY?l.yz:dvec2(0.0LF);
+    dvec2 w=r.x>DRY?r.yz:dvec2(0.0LF);
+    double cl=sqrt(G*l.x),cr=sqrt(G*r.x);
+    double sl=min(u.x-cl,w.x-cr),sr=max(u.x+cl,w.x+cr);
+    if(l.x>DRY && r.x<=DRY) {sl=u.x-cl;sr=u.x+2.0LF*cl;}
+    if(l.x<=DRY && r.x>DRY) {sl=w.x-2.0LF*cr;sr=w.x+cr;}
+    speed=max(abs(sl),abs(sr));
+    l.yz*=l.x;r.yz*=r.x;
+    dvec3 fl=dvec3(l.y,l.y*u.x+pressure.x,l.y*u.y);
+    dvec3 fr=dvec3(r.y,r.y*w.x+pressure.y,r.y*w.y);
+    if(sl>=0.0LF) return fl;
+    if(sr<=0.0LF) return fr;
+    dvec3 flux=(sr*fl-sl*fr+sl*sr*(r-l))/(sr-sl);
+    double dl=l.x*(u.x-sl),dr=r.x*(sr-w.x);
+    if(dl+dr>0.0LF) flux.z=flux.x*((sr*dl+sl*dr>=0.0LF)?u.y:w.y);
+    return flux;
+}
+
+// Each physical face has one flux. Keep the two hydrostatic pressure
+// corrections separate from the donor-limited conservative transport.
+double face(int f) {
+    bool alongY=f>=FX;
+    int b=f-FX,a=b-NX;
+    if(!alongY) {
+        int col=f%(NX+1);
+        b=f-f/(NX+1);
+        a=col==0?-1:b-1;
+        if(col==NX) b=-1;
+    }
+    bool left=liveCell(a),right=liveCell(b);
+    int base=alongY?SY:SX;
+    int kind=indices[p.n+f];
+    dvec3 l=dvec3(0.0LF),r=l;
+    if(left && right) {
+        dvec4 first=slopesAt(base,a),second=slopesAt(base,b);
+        double rise=(d[BED+b]-d[BED+a])-0.5LF*(first.y+second.y);
+        l=traceAt(a,first,0.5LF,rise,alongY);
+        r=traceAt(b,second,-0.5LF,-rise,alongY);
+    } else if(left || right) {
+        int k=left?a:b;
+        double side=left?0.5LF:-0.5LF;
+        dvec4 grad=slopesAt(base,k);
+        dvec3 inside=traceAt(k,grad,side,0.0LF,alongY);
+        dvec3 ghost=inside;
+        if(kind<=1) ghost.y=-inside.y;
+        if(kind==3) {
+            ghost.x=max(0.0LF,(d[STAGE+f]-d[BED+k])-side*grad.y);
+            if(ghost.x<=DRY || inside.x<=DRY) ghost.yz=dvec2(0.0LF);
+        }
+        l=left?inside:ghost;r=right?inside:ghost;
+    }
+    dvec2 pressure=0.5LF*G*dvec2(l.x*l.x,r.x*r.x);
+    double speed;
+    dvec3 flux=contactFlux(l,r,pressure,speed);
+    if(left!=right) {
+        if(kind<=1) flux.xz=dvec2(0.0LF);
+        if(kind==2 && (left?flux.x<0.0LF:flux.x>0.0LF))
+            flux=dvec3(0.0LF,left?pressure.x:pressure.y,0.0LF);
+    }
+    if(!finite64(speed+flux.x+flux.y+flux.z)) atomicOr(control[0],1u);
+    d[FACES+f]=flux.x;
+    d[FACES+NF+f]=alongY?flux.z:flux.y;
+    d[FACES+2*NF+f]=alongY?flux.y:flux.z;
+    d[FACES+3*NF+f]=pressure.x;d[FACES+4*NF+f]=pressure.y;
+    return speed/(alongY?DY:DX);
+}
+void budget(int k) {
+    int w=k+k/NX,b=FX+k;
+    double drain=(max(0.0LF,d[FACES+w+1])-min(0.0LF,d[FACES+w]))/DX
+                +(max(0.0LF,d[FACES+b+NX])-min(0.0LF,d[FACES+b]))/DY;
+    double loss=drain*DT,h=d[FIRST+k];
+    d[LIMITER+k]=loss>0.0LF && loss>=h?(1.0LF-2e-15LF)*h/loss:1.0LF;
+}
+dvec3 limitedFlux(int f,int a,int b) {
+    dvec3 q=dvec3(d[FACES+f],d[FACES+NF+f],d[FACES+2*NF+f]);
+    int donor=q.x>=0.0LF?a:b;
+    return donor<0?q:q*d[LIMITER+donor];
+}
+void advanceCell(int k) {
+    int w=k+k/NX,b=FX+k;
+    int west=neighbor(k,0,-1),east=neighbor(k,0,1);
+    int south=neighbor(k,1,-1),north=neighbor(k,1,1);
+    dvec3 fw=limitedFlux(w,west,k),fe=limitedFlux(w+1,k,east);
+    dvec3 fs=limitedFlux(b,south,k),fn=limitedFlux(b+NX,k,north);
+    fw.y-=d[FACES+4*NF+w];fe.y-=d[FACES+3*NF+w+1];
+    fs.z-=d[FACES+4*NF+b];fn.z-=d[FACES+3*NF+b+NX];
+    double x=DT/DX,yScale=DT/DY;
+    dvec3 q=stateAt(FIRST,k)+x*(fw-fe)+yScale*(fs-fn);
+    q.y-=x*G*d[MID+k]*d[SX+k];
+    q.z-=yScale*G*d[MID+k]*d[SY+k];
+    if(q.x<0.0LF || !finite64(q.x+q.y+q.z)) {atomicOr(control[0],1u);return;}
+    double taken;
+    q=source(drag(q,k),k,taken);
+    if(!finite64(q.x+q.y+q.z)) {atomicOr(control[0],1u);return;}
+    putState(WATER,k,q);
+    d[PEAK+k]=max(d[PEAK+k],q.x);
+    d[SOIL+k]+=d[TAKEN+k]+taken;
+    d[ADDED+k]+=DT*d[RAIN+k];
+    d[EXTERNAL+k]+=x*((west<0?fw.x:0.0LF)-(east<0?fe.x:0.0LF))
+                 +yScale*((south<0?fs.x:0.0LF)-(north<0?fn.x:0.0LF));
+}
+
+#ifdef SW_REPORT
+shared dvec4 totals[256];
+#endif
+void main() {
+#ifdef SW_INIT
+    if(id==0) {
+        for(int i=0;i<20;i++) s[i]=0.0LF;
+        s[4]=1e100LF;s[7]=d[9];control[0]=0u;
+    }
+#elif SW_BEGIN
+    if(id==0) {
+        if(control[0]!=0u) s[0]=1.0LF;
+        s[9]=s[0]==0.0LF && s[1]<d[7] && s[3]<d[8]?1.0LF:0.0LF;
+        DT=min(d[7]-s[1],s[7]>0.0LF?min(d[5],s[7]):d[5]);
+        s[10]=0.0LF;
+    }
+#elif SW_SOURCE
+    if(s[9]==0.0LF || id>=p.n || !liveCell(id)) return;
+    double taken;
+    dvec3 q=source(stateAt(WATER,id),id,taken);
+    putState(FIRST,id,drag(q,id));d[TAKEN+id]=taken;
+#elif defined(SW_PREDICT) || defined(SW_FLUX)
+    if(s[9]==0.0LF) return;
+    double rate=0.0LF;
+#ifdef SW_PREDICT
+    if(id<p.n && liveCell(id)) rate=predict(id);
+    int offset=SIGNAL;
+#else
+    if(id<NF) rate=face(id);
+    int offset=SIGNAL+blocks;
+#endif
+    double high=maximumSignal(rate);
+    if(lane==0) d[offset+group]=high;
+#elif defined(SW_DECIDE)
+    if(s[9]==0.0LF) return;
+    double rate=0.0LF;
+    for(int k=lane;k<SIGNALS;k+=256) rate=max(rate,d[SIGNAL+k]);
+    double high=maximumSignal(rate);
+    if(lane==0) {
+        double bound=high>0.0LF?0.5LF*CFL/high:1e100LF;
+        s[8]=bound;
+        if(control[0]!=0u || !finite64(high) || bound<d[6] || DT<=0.0LF || s[1]+DT==s[1]) {
+            s[0]=1.0LF;
+        } else {
+            s[7]=0.95LF*bound;
+            if(DT>bound) s[6]+=1.0LF;
+            else {
+                s[10]=1.0LF;s[1]+=DT;s[3]+=1.0LF;
+                s[4]=min(s[4],DT);s[5]=max(s[5],DT);
+            }
+        }
+    }
+#elif defined(SW_DONOR)
+    if(s[10]!=0.0LF && id<p.n && liveCell(id)) budget(id);
+#elif defined(SW_COMMIT)
+    if(s[10]!=0.0LF && id<p.n && liveCell(id)) advanceCell(id);
+#elif defined(SW_STATUS)
+    if(id==0 && control[0]!=0u) s[0]=1.0LF;
+#elif defined(SW_REPORT)
+    dvec4 sum=dvec4(0.0LF);
+    for(int k=lane;k<p.n;k+=256) {
+        if(liveCell(k)) sum+=dvec4(d[WATER+k],d[SOIL+k],d[ADDED+k],d[EXTERNAL+k]);
+    }
+    totals[lane]=sum;barrier();
+    for(int j=128;j>0;j/=2) {
+        if(lane<j) totals[lane]+=totals[lane+j];
+        barrier();
+    }
+    if(lane==0) {
+        dvec4 volume=totals[0]*(DX*DY);
+        for(int i=0;i<4;i++) s[11+i]=volume[i];
+        s[15]=volume.x+volume.y-volume.z-volume.w-d[10];
+        double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];
+        if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
+            s[0]=2.0LF;
+        d[9]=s[7];
+    }
+#endif
+}

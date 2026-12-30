@@ -17,6 +17,8 @@ mod rebind;
 mod schedule;
 mod sensitivity;
 mod streams;
+mod surface;
+pub use surface::Surface;
 mod transport;
 use engine::{Commands, Engine, Replay, REPORT};
 use model::{Model, Params};

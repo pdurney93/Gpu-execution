@@ -174,3 +174,10 @@ no CUDA headers or libraries.
 The PCG reference cited upstream is Mark Jarzynski and Marc Olano,
 “Hash Functions for GPU Rendering,” Journal of Computer Graphics
 Techniques, vol. 9, no. 3, 20–38, 2020.
+
+## FloodWarp shallow water
+
+[Surface reconstruction, transport and sources](rust/vulkan-solver/shaders/surface.comp)
+adapt FloodWarp at 702f1b1e under AGPL-3.0-only. Copyright (C) 2026
+Lincoln Agritech Ltd. Developed by Patrick Durney. The
+[origin record](rust/vulkan-solver/ORIGIN.md) identifies the files.

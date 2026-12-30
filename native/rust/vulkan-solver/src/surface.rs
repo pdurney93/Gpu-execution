@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Persistent finite-volume shallow water. All tentative work uses scratch
+//! planes. Only accepted trials change the state and cumulative volumes.
+use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
+use std::time::Instant;
+
+pub struct Surface {
+    engine: Engine,
+    start: Replay,
+    single: Replay,
+    batch: Replay,
+    report: Replay,
+    n: usize,
+    faces: usize,
+    max_dt: f64,
+    checkpoints: Checkpoints,
+    valid: bool,
+}
+
+unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
+    let mut cmd = engine.record()?;
+    for _ in 0..trials {
+        cmd.launch("sw_begin", p, 1);
+        cmd.launch("sw_source", p, p[0]);
+        cmd.launch("sw_predict", p, p[0]);
+        cmd.launch("sw_flux", p, p[4]);
+        cmd.launch("sw_decide", p, 256);
+        cmd.launch("sw_donor", p, p[0]);
+        cmd.launch("sw_commit", p, p[0]);
+    }
+    cmd.launch("sw_status", p, 1);
+    cmd.finish(true)
+}
+
+impl Surface {
+    pub fn dimensions(nx: usize, ny: usize) -> Result<(usize, usize)> {
+        if nx == 0 || ny == 0 || nx > 8_000_000 / ny {
+            return Err("invalid surface dimensions".into());
+        }
+        let n = nx * ny;
+        Ok((n, 2 * n + ny + nx))
+    }
+
+    /// Inputs are mask, X/Y boundary codes, seven scalar controls, then
+    /// row-major bed, Manning n, rain, infiltration, h, hu, hv and X/Y stages.
+    pub fn prepare(
+        nx: usize,
+        ny: usize,
+        mixed_drag: bool,
+        ids: &[i32],
+        values: &[f64],
+        pci: &str,
+    ) -> Result<Self> {
+        let (n, f) = Self::dimensions(nx, ny)?;
+        if ids.len() != n + f
+            || values.len() != 7 + 7 * n + f
+            || ids[..n].iter().any(invalid_mask)
+            || ids[n..].iter().any(invalid_boundary)
+            || values.iter().any(nonfinite)
+            || values[..6].iter().any(nonpositive)
+            || values[4] > 0.45
+            || values[6] < 0.
+            || values[6] > values[5]
+            || values[7 + n..7 + 5 * n].iter().any(negative)
+        {
+            return Err("invalid surface fields or controls".into());
+        }
+        let mut data = vec![0.; 16 + 11 * n + f];
+        data[..7].copy_from_slice(&values[..7]);
+        data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
+        data[16 + 11 * n..].copy_from_slice(&values[7 + 7 * n..]);
+        let mut depth = 0.;
+        let mut error = 0.;
+        for k in 0..n {
+            if ids[k] == 0 {
+                for j in 4..7 {
+                    data[16 + j * n + k] = 0.;
+                }
+            }
+            let h = data[16 + 4 * n + k];
+            data[16 + 7 * n + k] = h;
+            let increment = h - error;
+            let next = depth + increment;
+            error = (next - depth) - increment;
+            depth = next;
+        }
+        data[10] = depth * data[0] * data[1];
+        if !data[10].is_finite() {
+            return Err("invalid surface inventory".into());
+        }
+        let fields = 16 + 27 * n + 6 * f + n.div_ceil(256) + f.div_ceil(256);
+        let mut p = [0i32; 32];
+        p[..6].copy_from_slice(&[
+            n as i32,
+            nx as i32,
+            ny as i32,
+            ((nx + 1) * ny) as i32,
+            f as i32,
+            i32::from(mixed_drag),
+        ]);
+        unsafe {
+            let engine = Engine::explicit(pci, "sw_", fields, ids, f, None)?;
+            engine.write_fields(0, &data)?;
+            let mut cmd = engine.record()?;
+            cmd.launch("sw_init", p, 1);
+            let start = cmd.finish(false)?;
+            let single = record(&engine, p, 1)?;
+            let batch = record(&engine, p, 16)?;
+            let mut cmd = engine.record()?;
+            cmd.launch("sw_report", p, 256);
+            let report = cmd.finish(true)?;
+            Ok(Self {
+                engine,
+                start,
+                single,
+                batch,
+                report,
+                n,
+                faces: f,
+                max_dt: data[5],
+                checkpoints: Checkpoints::default(),
+                valid: true,
+            })
+        }
+    }
+
+    pub fn device(&self) -> &str {
+        &self.engine.c.name
+    }
+    pub fn pipeline_seconds(&self) -> f64 {
+        self.engine.pipeline_s
+    }
+    pub fn allocated_bytes(&self) -> u64 {
+        self.engine.c.committed()
+    }
+
+    fn require_state(&self) -> Result<()> {
+        if !self.valid {
+            return Err("restore a surface checkpoint after a failed interval".into());
+        }
+        Ok(())
+    }
+
+    fn regions(&self) -> [(usize, usize); 2] {
+        [(9, 1), (16 + 2 * self.n, 9 * self.n + self.faces)]
+    }
+    pub fn checkpoint(&mut self) -> Result<usize> {
+        self.require_state()?;
+        let regions = self.regions();
+        self.checkpoints.save(&mut self.engine, &regions)
+    }
+    pub fn release(&mut self, slot: usize) -> Result<()> {
+        self.checkpoints.release(slot)
+    }
+    pub fn restore(&mut self, slot: usize) -> Result<()> {
+        self.checkpoints
+            .restore(&self.engine, slot, &self.regions())?;
+        self.valid = true;
+        Ok(())
+    }
+    pub fn fields(&self, first: usize, count: usize) -> Result<Vec<f64>> {
+        self.require_state()?;
+        if first >= 7 || count == 0 || count > 7 - first {
+            return Err("unknown surface field".into());
+        }
+        unsafe { self.engine.read(16 + (4 + first) * self.n, count * self.n) }
+    }
+    pub fn forcing(&mut self, stages: bool, values: &[f64]) -> Result<()> {
+        self.require_state()?;
+        let (offset, count) = if stages {
+            (11, self.faces)
+        } else {
+            (2, 2 * self.n)
+        };
+        if values.len() != count
+            || values.iter().any(nonfinite)
+            || (!stages && values.iter().any(negative))
+        {
+            return Err("invalid surface forcing".into());
+        }
+        unsafe { self.engine.write_fields(16 + offset * self.n, values) }
+    }
+
+    /// Download just the scalar progress record between trial batches.
+    pub fn advance(&mut self, duration: f64, max_steps: u32) -> Result<[f64; REPORT]> {
+        self.require_state()?;
+        if !duration.is_finite() || duration <= 0. || max_steps == 0 {
+            return Err("invalid surface interval".into());
+        }
+        let mut out = [0.; REPORT];
+        self.valid = false;
+        let mut gpu = Some(0.);
+        let mut batches = 0;
+        let start = Instant::now();
+        unsafe {
+            self.engine.write_fields(7, &[duration, max_steps as f64])?;
+            self.engine.run(&self.start, &mut out)?;
+            while out[1] < duration {
+                if out[3] >= max_steps as f64 || out[6] > 100. + 4. * out[3] {
+                    return Err(format!(
+                        "surface step limit at {} s after {} accepted and {} rejected trials",
+                        out[1], out[3], out[6]
+                    )
+                    .into());
+                }
+                let next = if out[7] > 0. {
+                    self.max_dt.min(out[7])
+                } else {
+                    self.max_dt
+                };
+                let replay = if duration - out[1] <= 2. * next {
+                    &self.single
+                } else {
+                    &self.batch
+                };
+                let t = self.engine.run(replay, &mut out)?;
+                if let (Some(total), Some(ns)) = (gpu, t.gpu) {
+                    gpu = Some(total + ns);
+                } else {
+                    gpu = None;
+                }
+                batches += 1;
+            }
+            out[16] = start.elapsed().as_secs_f64();
+            let solve = out[16];
+            let check = Instant::now();
+            self.engine.run(&self.report, &mut out)?;
+            out[16] = solve;
+            out[17] = check.elapsed().as_secs_f64();
+        }
+        out[18] = batches as f64;
+        out[19] = gpu.unwrap_or(-1.) * 1e-9;
+        self.valid = true;
+        Ok(out)
+    }
+}
+
+fn nonfinite(v: &f64) -> bool {
+    !v.is_finite()
+}
+fn negative(v: &f64) -> bool {
+    *v < 0.
+}
+fn nonpositive(v: &f64) -> bool {
+    *v <= 0.
+}
+fn invalid_mask(code: &i32) -> bool {
+    !(0..=1).contains(code)
+}
+fn invalid_boundary(code: &i32) -> bool {
+    !(0..=3).contains(code)
+}

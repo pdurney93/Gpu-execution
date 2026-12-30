@@ -267,17 +267,12 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
             gpu_execution_fvm::Transport::prepare(n, f, k, &ids, &data, pci)?
         }
     };
-    frame(
+    prepared(
         &mut output,
-        "ok",
-        format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{}}}"#,
-            plan.device(),
-            plan.allocated_bytes(),
-            started.elapsed().as_secs_f64(),
-            plan.pipeline_seconds()
-        )
-        .as_bytes(),
+        plan.device(),
+        plan.allocated_bytes(),
+        started,
+        plan.pipeline_seconds(),
     )?;
     let mut line = String::new();
     loop {
@@ -348,14 +343,97 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
             }
             _ => Err("unknown transport command".into()),
         };
-        match result {
-            Ok(values) => {
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 8) };
-                frame(&mut output, "ok", bytes)?;
-            }
-            Err(err) => frame(&mut output, "error", err.to_string().as_bytes())?,
-        }
+        field_response(&mut output, result)?;
     }
     Ok(())
+}
+
+fn prepared(
+    mut output: &mut impl Write,
+    device: &str,
+    bytes: u64,
+    started: std::time::Instant,
+    pipelines: f64,
+) -> Result<()> {
+    frame(
+        &mut output,
+        "ok",
+        format!(
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{}}}"#,
+            device,
+            bytes,
+            started.elapsed().as_secs_f64(),
+            pipelines
+        )
+        .as_bytes(),
+    )
+}
+
+fn field_response(output: &mut impl Write, result: Result<Vec<f64>>) -> Result<()> {
+    match result {
+        Ok(values) => {
+            let bytes =
+                unsafe { std::slice::from_raw_parts(values.as_ptr().cast(), values.len() * 8) };
+            frame(output, "ok", bytes)?;
+        }
+        Err(err) => frame(output, "error", err.to_string().as_bytes())?,
+    }
+    Ok(())
+}
+
+pub fn surface(pci: &str) -> Result<()> {
+    use gpu_execution_fvm::Surface;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    let header = read_values::<i32>(&mut input, 3)?;
+    let (nx, ny) = (header[0] as usize, header[1] as usize);
+    let (n, f) = Surface::dimensions(nx, ny)?;
+    let started = std::time::Instant::now();
+    let mut plan = Surface::prepare(
+        nx,
+        ny,
+        header[2] != 0,
+        &read_values::<i32>(&mut input, n + f)?,
+        &read_values::<f64>(&mut input, 7 + 7 * n + f)?,
+        pci,
+    )?;
+    prepared(
+        &mut output,
+        plan.device(),
+        plan.allocated_bytes(),
+        started,
+        plan.pipeline_seconds(),
+    )?;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if input.read_line(&mut line)? == 0 {
+            break;
+        }
+        let tokens = line.split_whitespace().collect::<Vec<_>>();
+        let result = match tokens.as_slice() {
+            ["run", duration, steps] => plan
+                .advance(duration.parse()?, steps.parse()?)
+                .map(Vec::from),
+            ["fields", first, count] => plan.fields(first.parse()?, count.parse()?),
+            ["checkpoint"] => match plan.checkpoint() {
+                Ok(slot) => Ok(vec![slot as f64]),
+                Err(e) => Err(e),
+            },
+            ["restore", slot] => plan.restore(slot.parse()?).map(empty_field),
+            ["release", slot] => plan.release(slot.parse()?).map(empty_field),
+            ["sources"] => plan
+                .forcing(false, &read_values::<f64>(&mut input, 2 * n)?)
+                .map(empty_field),
+            ["stages"] => plan
+                .forcing(true, &read_values::<f64>(&mut input, f)?)
+                .map(empty_field),
+            _ => Err("unknown surface command".into()),
+        };
+        field_response(&mut output, result)?;
+    }
+    Ok(())
+}
+fn empty_field(_: ()) -> Vec<f64> {
+    Vec::new()
 }
