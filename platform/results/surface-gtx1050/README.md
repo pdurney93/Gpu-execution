@@ -498,7 +498,8 @@ receipts are in FloodWarp's examples/orton_bradley/spatial_gtx1050.json.
 
 The worker in this measurement held up to 16 water and infiltration snapshots.
 The current worker separates 16-step commands from the 64 MiB history
-budget. It can retain up to 4,096 input states. The 1123 by 843 raster
+budget. The default ceiling of 4,096 input states can be increased with
+`DW_VK_SURFACE_TAPE_STEPS` within that budget. The 1123 by 843 raster
 fits two steps at once. Recomputing the forward stages, including the
 full checkpoint prefix when short of slots, dominates long histories.
 The Orton Bradley measurement above covers dense explicit Hancock.
@@ -658,3 +659,28 @@ from 630 to 522. Pressure action allocations stayed at 582.51 MB and
 explicit at 545.51 MB. Predictions and all 304,552 Manning gradients
 matched exactly. The pressure recording cost increased, but the combined
 cost decreased. Time per call varied with temperature and clock speed.
+
+### Aligned river cells on the GTX 1050
+
+[Paired results](leaf-aligned.json) use FloodWarp's 304,552-cell
+`benchmarks/floodplain_switching.py` with the diagonal pressure solver,
+face predictor and two 4 s windows per phase. The initial states come
+from the CUDA hydrograph. Both Vulkan releases gave identical state
+hashes after every interval. Times in ms exclude model setup and warmup.
+
+| Window | Worker before / after | Interval wall before / after | Warp CUDA wall | Pressure iterations | Substeps / retries |
+|---|---:|---:|---:|---:|---:|
+| Crest | 169 / 179 | 276 / 247 | 235 | 118 | 22 / 5 |
+| Recession | 125 / 119 | 193 / 197 | 207 | 122 | 16 / 2 |
+
+With timestamps enabled on the first 4 s alone, predictor time fell
+from 27.0 to 18.6 ms at crest and 16.7 to 12.6 ms in recession. On the
+40 s initial channel interval with automatic selection it fell from
+24.3 to 11.6 ms. These are individual runs with variable clocks. The
+unprofiled crest loop and the recession wall cost both rose. Treat the
+kernel timings as evidence of reduced reconstruction work only.
+
+The worker spends 16 bytes per cell to look up the four neighbours on
+aligned interiors. It still checks dry neighbours and compression each
+step. Other cells use the signed incidence list including all split
+faces. Only exactly zero tangential offsets skip the second slope read.

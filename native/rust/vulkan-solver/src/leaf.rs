@@ -226,6 +226,34 @@ impl Leaf {
                 cursor += 1;
             }
         }
+        // FloodWarp local_fv2._geometry has a common four-neighbour
+        // stencil. Only use it on complete aligned interiors. Even a
+        // small metric deviation must keep the signed subface sum.
+        let aligned = ids.len();
+        ids.resize(aligned + 4 * n, -1);
+        'cell: for k in 0..n {
+            let row = ids[n + k] as usize..ids[n + k + 1] as usize;
+            if coverage[k] != 3 || row.len() != 4 || sites[9 * k + 5..9 * k + 9] != [0.; 4] {
+                continue;
+            }
+            let mut neighbours = [-1; 4];
+            for e in row {
+                let link = ids[2 * n + 1 + e];
+                let f = link.unsigned_abs() as usize - 1;
+                if f >= interior || weights[e] != link.signum() as f64 {
+                    continue 'cell;
+                }
+                let positive = usize::from(link > 0);
+                let side = 2 * ids[left + 2 * m + f] as usize + positive;
+                if neighbours[side] >= 0 {
+                    continue 'cell;
+                }
+                neighbours[side] = ids[left + positive * m + f];
+            }
+            for side in 0..4 {
+                ids[aligned + side * n + k] = neighbours[side];
+            }
+        }
         let geom = 16 + 41 * n;
         let mut fields =
             geom + 14 * m + weights.len() + n.div_ceil(256) + m.div_ceil(256) + 3 * n + m;

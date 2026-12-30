@@ -34,7 +34,7 @@ double projectedSpeed(int f,int k,int side,int axis,double width) {
     int normal=axis==0?SX:SY;
     dvec3 q=stateAt(MID,k);
     double u=(q[1+axis]+0.5LF*DT*G*d[FIRST+k]*d[normal+k]/width)/q.x;
-    dvec4 grad=d[GEOM+(2+2*side)*M+f]*fieldAt(SX,k)+d[GEOM+(3+2*side)*M+f]*fieldAt(SY,k);
+    dvec4 grad=traceOffset(f,k,2+2*side);
     return u+(1.0LF-(grad.x-grad.y)/q.x)*grad[2+axis];
 }
 double projectedJump(int f,int a,int b,int axis,double dz) {
@@ -75,7 +75,7 @@ void pressureCorrection(int e) {
     double da=d[DELTA+PRESSURE_ROW(a)],db=d[DELTA+PRESSURE_ROW(b)];
     double water=d[FACES+f]-weight*(db-da)/(DT*d[GEOM+f]);
     int i=water>=0.0LF?a:b,j=water>=0.0LF?2:4;
-    dvec4 slope=d[GEOM+j*M+f]*fieldAt(SX,i)+d[GEOM+(j+1)*M+f]*fieldAt(SY,i);
+    dvec4 slope=traceOffset(f,i,j);
     dvec3 q=stateAt(MID,i);
     dvec2 flux=water*(q.yz/q.x+slope.zw);
     flux[axis]+=d[FACES+M+f];

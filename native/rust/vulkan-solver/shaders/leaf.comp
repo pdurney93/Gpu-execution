@@ -122,11 +122,31 @@ void skewCorrection(int k,inout dvec4 delta[4]) {
     delta[0]-=skew.x*gy;delta[1]-=skew.y*gy;
     delta[2]-=skew.z*gx;delta[3]-=skew.w*gx;
 }
+// Exact unit metrics and zero skew. Inspect compression even on
+// the wet side of an axis whose opposite neighbour has dried.
+dvec4 alignedDelta(int j,int axis,bool positive,dvec3 q,dvec2 u,double bed,
+                   inout int complete,inout bool mc) {
+    dvec3 other=stateAt(FIRST,j);
+    if(other.x<=DRY) {complete&=~(1<<axis);return dvec4(0.);}
+    if(RULE==2 && mc && (positive?compression(q,other,axis):compression(other,q,axis))) mc=false;
+    dvec4 change=dvec4(other.x-q.x,d[BED+j]-bed,other.yz/other.x-u);
+    return positive?change:-change;
+}
 int reconstructionInputs(int k,dvec3 q,out dvec4 delta[4],out bool mc) {
     int complete=indices[k];
     dvec2 u=q.yz/q.x;
-    for(int j=0;j<4;j++) delta[j]=dvec4(0.);
     mc=RULE!=0;
+    int first=AXIS+M+k;
+    int west=indices[first];
+    if(west>=0) {
+        double bed=d[BED+k];
+        delta[0]=alignedDelta(west,0,false,q,u,bed,complete,mc);
+        delta[1]=alignedDelta(indices[first+p.n],0,true,q,u,bed,complete,mc);
+        delta[2]=alignedDelta(indices[first+2*p.n],1,false,q,u,bed,complete,mc);
+        delta[3]=alignedDelta(indices[first+3*p.n],1,true,q,u,bed,complete,mc);
+        return complete;
+    }
+    for(int j=0;j<4;j++) delta[j]=dvec4(0.);
     for(int e=rowBegin(k);e<rowBegin(k+1);e++) {
         int linkId=edgeAt(e),f=abs(linkId)-1;
         if(f>=INTERIOR) continue;
@@ -214,6 +234,14 @@ dvec3 normalDepth(double factor,double side,dvec3 inside,out double speed) {
     double flow=side*h*u;
     return dvec3(flow,h*u*u+0.5LF*G*h*h,flow*inside.z);
 }
+// The tangential offset vanishes on aligned faces. Keep both terms
+// at coarse/fine interfaces and at any nonzero geometric skew.
+dvec4 traceOffset(int f,int k,int plane) {
+    double x=d[GEOM+plane*M+f],y=d[GEOM+(plane+1)*M+f];
+    if(y==0.0LF) return x*fieldAt(SX,k);
+    if(x==0.0LF) return y*fieldAt(SY,k);
+    return x*fieldAt(SX,k)+y*fieldAt(SY,k);
+}
 double hydraulicFace(int f) {
     int a=indices[LEFT+f],b=indices[RIGHT+f],axis=indices[AXIS+f];
     int i=a<0?b:a,j=b<0?a:b;
@@ -223,8 +251,8 @@ double hydraulicFace(int f) {
         for(int t=0;t<5;t++) d[FACES+t*M+f]=0.0LF;
         return 1e300LF;
     }
-    dvec4 dl=d[GEOM+2*M+f]*fieldAt(SX,i)+d[GEOM+3*M+f]*fieldAt(SY,i);
-    dvec4 dr=d[GEOM+4*M+f]*fieldAt(SX,j)+d[GEOM+5*M+f]*fieldAt(SY,j);
+    dvec4 dl=traceOffset(f,i,2);
+    dvec4 dr=traceOffset(f,j,4);
     double jump=kind==0?(d[BED+j]-d[BED+i])+(dr.y-dl.y):0.0LF;
     dvec3 left=cut(l,dl,jump,axis),right=cut(r,dr,-jump,axis);
     dvec3 inside=a<0?right:left;
