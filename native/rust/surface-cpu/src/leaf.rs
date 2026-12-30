@@ -39,11 +39,46 @@ struct Edge {
     value: f64,
 }
 
+// Up to 24 million faces and 4 million cells. Keep the two orientation
+// bits beside the face number, so the incidence sweeps can read geometry
+// without fetching a separate Edge for each cell neighbour.
+#[derive(Clone, Copy, Default)]
 struct Link {
-    face: usize,
-    side: usize,
-    other: usize,
+    index: u32,
+    neighbor: u32,
+    span: f64,
     metric: f64,
+}
+
+impl Link {
+    fn new(k: usize, edge: &Edge, side: usize) -> Self {
+        Self {
+            index: ((k << 2) | (edge.axis << 1) | side) as u32,
+            neighbor: edge.ends[1 - side] as u32,
+            span: edge.span,
+            metric: 0.,
+        }
+    }
+
+    fn face(&self) -> usize {
+        (self.index >> 2) as usize
+    }
+
+    fn side(&self) -> usize {
+        (self.index & 1) as usize
+    }
+
+    fn axis(&self) -> usize {
+        ((self.index >> 1) & 1) as usize
+    }
+
+    fn other(&self) -> usize {
+        if self.neighbor == u32::MAX {
+            NONE
+        } else {
+            self.neighbor as usize
+        }
+    }
 }
 
 struct Mesh {
@@ -128,7 +163,7 @@ impl Active {
                 continue;
             }
             for link in mesh.row(i) {
-                let j = link.other;
+                let j = link.other();
                 if j != NONE && self.cell[j] == NONE {
                     self.cell[j] = NONE - 1;
                     self.seeds.push(j);
@@ -184,8 +219,8 @@ impl Active {
             self.add(i);
             self.core[i] = true;
             for link in mesh.row(i) {
-                self.add(link.other);
-                let k = link.face;
+                self.add(link.other());
+                let k = link.face();
                 if self.edge[k] == NONE {
                     self.edge[k] = self.faces.len();
                     self.faces.push(k);
@@ -311,12 +346,12 @@ fn draining(ctx: &Fluxes, p: usize) -> f64 {
     let i = ctx.set.ids[p];
     let mut outgoing = 0.;
     for link in ctx.mesh.row(i) {
-        let j = ctx.set.edge[link.face];
+        let j = ctx.set.edge[link.face()];
         if j == NONE {
             continue;
         }
-        let q = ctx.faces[j].face.flux[0] * ctx.mesh.edges[link.face].span;
-        outgoing += (if link.side == 0 { q } else { -q }).max(0.);
+        let q = ctx.faces[j].face.flux[0] * link.span;
+        outgoing += (if link.side() == 0 { q } else { -q }).max(0.);
     }
     if outgoing > 0. {
         (ctx.base[p].q[0] * ctx.mesh.sites[i].area / (ctx.dt * outgoing)).min(1.)
@@ -347,21 +382,20 @@ fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p:
     let mut incoming = 0.;
     let mut outgoing = 0.;
     for link in mesh.row(i) {
-        let j = ctx.set.edge[link.face];
+        let j = ctx.set.edge[link.face()];
         if j == NONE {
             continue;
         }
-        let f = &mesh.edges[link.face];
         let mut flux = faces[j].flux;
-        let sign = if link.side == 0 { -1. } else { 1. };
-        let change = sign * (flux[0] * f.span * ctx.dt);
+        let sign = if link.side() == 0 { -1. } else { 1. };
+        let change = sign * (flux[0] * link.span * ctx.dt);
         volume += change;
-        if link.face >= mesh.interior {
+        if link.face() >= mesh.interior {
             incoming += change.max(0.);
             outgoing += (-change).max(0.);
         }
-        flux[f.axis + 1] -= faces[j].pressure[link.side];
-        let factor = sign * ctx.dt * f.span / s.area;
+        flux[link.axis() + 1] -= faces[j].pressure[link.side()];
+        let factor = sign * ctx.dt * link.span / s.area;
         q[1] += factor * flux[1];
         q[2] += factor * flux[2];
     }

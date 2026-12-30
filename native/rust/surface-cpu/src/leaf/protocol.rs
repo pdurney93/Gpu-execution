@@ -107,15 +107,7 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
         offsets[i + 1] += offsets[i];
     }
     let mut next = offsets[..n].to_vec();
-    let mut links = Vec::with_capacity(m + interior);
-    for _ in 0..m + interior {
-        links.push(Link {
-            face: 0,
-            side: 0,
-            other: NONE,
-            metric: 0.,
-        });
-    }
+    let mut links = vec![Link::default(); m + interior];
     // Stable positive incidences then stable negative incidences per row.
     for side in 0..2 {
         for (k, edge) in edges.iter().enumerate() {
@@ -123,17 +115,12 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
             if i == NONE {
                 continue;
             }
-            links[next[i]] = Link {
-                face: k,
-                side,
-                other: edge.ends[1 - side],
-                metric: 0.,
-            };
+            links[next[i]] = Link::new(k, edge, side);
             next[i] += 1;
         }
     }
     for link in &mut links {
-        if link.face < interior {
+        if link.face() < interior {
             link.metric = number(r)?;
         }
     }

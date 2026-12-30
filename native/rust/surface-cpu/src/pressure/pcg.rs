@@ -24,7 +24,7 @@ fn action((j, ((out, sum), ctx)): Action) {
 }
 
 struct Correction<'a> {
-    rows: &'a [Row],
+    inverse: &'a [f64],
     direction: &'a [f64],
     product: &'a [f64],
     alpha: f64,
@@ -47,17 +47,17 @@ fn correct((j, (((x, r), sum), ctx)): Update) {
         *v -= ctx.alpha * ctx.product[i];
         let square = *v * *v;
         rr += square;
-        next += square * ctx.rows[i].inverse;
+        next += square * ctx.inverse[i];
     }
     *sum = [rr, next];
 }
 
-type Direction<'a> = (usize, (&'a mut [f64], (&'a [Row], &'a [f64], f64)));
+type Direction<'a> = (usize, (&'a mut [f64], (&'a [f64], &'a [f64], f64)));
 
-fn update((j, (out, (rows, residual, beta))): Direction) {
+fn update((j, (out, (inverse, residual, beta))): Direction) {
     for (p, d) in out.iter_mut().enumerate() {
         let i = j * GRAIN + p;
-        *d = residual[i] * rows[i].inverse + beta * *d;
+        *d = residual[i] * inverse[i] + beta * *d;
     }
 }
 
@@ -71,10 +71,10 @@ impl System {
         self.product.resize(n, 0.);
         let parallel = n >= 32768 && rayon::current_num_threads() > 1;
         let mut rho = 0.;
-        for (i, row) in rows.iter().enumerate() {
-            self.work[i] = row.rhs;
-            self.direction[i] = row.rhs * row.inverse;
-            rho += self.direction[i] * row.rhs;
+        for (i, &rhs) in self.rhs.iter().enumerate() {
+            self.work[i] = rhs;
+            self.direction[i] = rhs * self.inverse[i];
+            rho += self.direction[i] * rhs;
         }
         for _ in 0..200 {
             let ctx = Product {
@@ -106,7 +106,7 @@ impl System {
                 break;
             }
             let correction = Correction {
-                rows,
+                inverse: &self.inverse,
                 direction: &self.direction,
                 product: &self.product,
                 alpha: rho / den,
@@ -135,7 +135,7 @@ impl System {
             if rr <= tolerance || !rr.is_finite() {
                 break;
             }
-            let inputs = (rows.as_slice(), self.work.as_slice(), next / rho);
+            let inputs = (self.inverse.as_slice(), self.work.as_slice(), next / rho);
             if parallel {
                 self.direction
                     .par_chunks_mut(GRAIN)

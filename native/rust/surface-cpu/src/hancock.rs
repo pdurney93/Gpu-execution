@@ -5,22 +5,13 @@ use crate::model::*;
 
 pub type Slope = [f64; 4];
 
-pub trait PredictorMath {
+pub trait Limiter {
     fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope;
-
-    #[inline(always)]
-    fn rates([h,u,v]:Q, x:Slope, y:Slope, [dx,dy]:[f64;2], g:f64, c:f64) -> (Q,[f64;2]) {
-        let (hx,hy)=(x[0]-x[1],y[0]-y[1]);
-        let dh = u * (hx / dx) + v * (hy / dy) + h * (x[2] / dx + y[3] / dy);
-        let du = u * x[2] / dx + v * y[2] / dy + g * x[0] / dx;
-        let dv = u * x[3] / dx + v * y[3] / dy + g * y[0] / dy;
-        ([dh,du,dv],[(u.abs()+c)/dx,(v.abs()+c)/dy])
-    }
 }
 
 pub struct Portable;
 
-impl PredictorMath for Portable {
+impl Limiter for Portable {
     #[inline(always)]
     fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope {
         let mut grad = [0.; 4];
@@ -329,7 +320,7 @@ impl Grid {
     }
 
     #[inline(always)]
-    fn slope<L: PredictorMath>(&self, first: &[First], k: usize, axis: usize, mask: &[u8]) -> Slope {
+    fn slope<L: Limiter>(&self, first: &[First], k: usize, axis: usize, mask: &[u8]) -> Slope {
         let stride = self.width(axis);
         let (a, b) = (k - stride, k + stride);
         let geo = &self.geo;
@@ -403,7 +394,7 @@ impl Grid {
     }
 
     #[inline(always)]
-    pub fn predict<L: PredictorMath>(
+    pub fn predict<L: Limiter>(
         &self,
         first: &[First],
         k: usize,
@@ -422,13 +413,14 @@ impl Grid {
         let [dx, dy] = self.geo[k].size;
         let (u, v) = (q[1] * inverse, q[2] * inverse);
         let c = (self.gravity * h).sqrt();
+        speed[0] = speed[0].max((u.abs() + c) / dx);
+        speed[1] = speed[1].max((v.abs() + c) / dy);
         let x = self.slope::<L>(first, k, 0, mask);
         let y = self.slope::<L>(first, k, 1, mask);
         let (hx, hy) = (x[0] - x[1], y[0] - y[1]);
-        let ([depth, east, north], rate) = L::rates([h,u,v],x,y,[dx,dy],self.gravity,c);
-        speed[0] = speed[0].max(rate[0]);
-        speed[1] = speed[1].max(rate[1]);
-        let (dh,du,dv)=(-half*depth,-half*east,-half*north);
+        let dh = -half * (u * (hx / dx) + v * (hy / dy) + h * (x[2] / dx + y[3] / dy));
+        let du = -half * (u * x[2] / dx + v * y[2] / dy + self.gravity * x[0] / dx);
+        let dv = -half * (u * x[3] / dx + v * y[3] / dy + self.gravity * y[0] / dy);
         let mid = [h + dh, q[1] + (u * dh + h * du), q[2] + (v * dh + h * dv)];
         if !finite(mid) {
             speed[0] = f64::INFINITY;

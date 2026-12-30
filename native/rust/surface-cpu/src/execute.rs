@@ -519,29 +519,7 @@ mod simd {
     // approximations, fast-math or fused multiply-add instructions.
     struct Avx;
 
-    impl PredictorMath for Avx {
-        #[inline(always)]
-        fn rates([h,u,v]:Q,x:Slope,y:Slope,[dx,dy]:[f64;2],g:f64,c:f64) -> (Q,[f64;2]){
-            // The first pair of vectors transports depth and both
-            // velocities. Lane 3 accumulates divergence. Gravity and
-            // the two directional CFL rates fill the last vector.
-            // SAFETY: dispatched only on AVX2. Both stores span four
-            // valid f64s. Keep the scalar operation order in every lane.
-            unsafe {
-                let sx = _mm256_div_pd(_mm256_setr_pd(x[0]-x[1],u*x[2],u*x[3],x[2]),_mm256_set1_pd(dx));
-                let sy = _mm256_div_pd(_mm256_setr_pd(y[0]-y[1],v*y[2],v*y[3],y[3]),_mm256_set1_pd(dy));
-                let last = _mm256_div_pd(_mm256_setr_pd(u.abs()+c,g*x[0],g*y[0],v.abs()+c),
-                                          _mm256_setr_pd(dx,dx,dy,dy));
-                let mut flow=[0.;4];
-                let mut signal=[0.;4];
-                let ax=_mm256_mul_pd(sx,_mm256_setr_pd(u,1.,1.,1.));
-                let ay=_mm256_mul_pd(sy,_mm256_setr_pd(v,1.,1.,1.));
-                _mm256_storeu_pd(flow.as_mut_ptr(), _mm256_add_pd(ax,ay));
-                _mm256_storeu_pd(signal.as_mut_ptr(), last);
-                ([flow[0]+h*flow[3],flow[1]+signal[1],flow[2]+signal[2]],[signal[0],signal[3]])
-            }
-        }
-
+    impl Limiter for Avx {
         #[inline(always)]
         fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope {
             // SAFETY: Avx is private to this module and used only by
@@ -574,21 +552,6 @@ mod simd {
         }
     }
 
-    #[cfg(test)]
-    #[test]
-    fn rates_agree_with_portable_predictor(){
-        if !std::is_x86_feature_detected!("avx2"){return;}
-        let x=[0.000017,-0.012,0.036,-0.091];
-        let y=[-0.07,0.061,-0.023,0.003];
-        for cell in [[1.3,0.9],[5.,5.],[0.2,0.11]]{
-            for i in -128..129 {
-                let water=[0.017,0.0023*f64::from(i),-0.03];
-                let expected=Portable::rates(water,x,y,cell,9.80665,0.47);
-                assert_eq!(Avx::rates(water,x,y,cell,9.80665,0.47),expected);
-            }
-        }
-    }
-
     #[target_feature(enable = "avx2")]
     pub(super) unsafe fn block(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
         predict_block::<Avx>(ctx, start, out, b);
@@ -596,7 +559,7 @@ mod simd {
 }
 
 #[inline(always)]
-fn predict_block<L: PredictorMath>(
+fn predict_block<L: Limiter>(
     &(g, f, t, mask): &(&Grid, &[First], Trial, &[u8]),
     start: usize,
     out: &mut [Trace],

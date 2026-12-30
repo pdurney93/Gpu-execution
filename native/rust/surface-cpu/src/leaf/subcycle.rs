@@ -169,10 +169,10 @@ impl Subcycle {
             let i = set.ids[p];
             let mut value = w.base[p].q[0] * m.sites[i].area;
             for l in m.row(i) {
-                let j = set.edge[l.face];
+                let j = set.edge[l.face()];
                 if j >= nf {
-                    let rate = w.accepted[j].flux[0] * m.edges[l.face].span;
-                    value -= dt * (if l.side == 0 { rate } else { -rate }).max(0.);
+                    let rate = w.accepted[j].flux[0] * l.span;
+                    value -= dt * (if l.side() == 0 { rate } else { -rate }).max(0.);
                 }
             }
             *remaining = value.max(0.);
@@ -244,10 +244,10 @@ impl Subcycle {
                 let i = set.ids[p];
                 let mut demand = 0.;
                 for l in m.row(i) {
-                    let j = set.edge[l.face];
+                    let j = set.edge[l.face()];
                     if j < crossing {
-                        let r = w.faces[j].face.flux[0] * m.edges[l.face].span;
-                        demand += step * (if l.side == 0 { r } else { -r }).max(0.);
+                        let r = w.faces[j].face.flux[0] * l.span;
+                        demand += step * (if l.side() == 0 { r } else { -r }).max(0.);
                     }
                 }
                 w.donor[p] = if demand > *remaining {

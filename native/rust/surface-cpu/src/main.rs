@@ -89,7 +89,9 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
     let mixed = integer(r)? != 0;
     // Same limiter and face-law word as Surface's direct worker.
     let flags = integer(r)?;
-    if flags >= 128 { return Err("unknown Hancock face options".into()); }
+    if flags >= 128 {
+        return Err("unknown Hancock face options".into());
+    }
     let limiter = (flags & 3) as u32;
     let stage = match (flags >> 2) & 3 {
         0 => Stage::Velocity,
@@ -420,12 +422,20 @@ impl Session {
                         if !(1..=16_777_216).contains(&count) {
                             return Err("invalid reverse length".into());
                         }
-                        let samples:usize = if op=="reverse_observed" { arg(&mut words)? } else {0};
-                        if samples>linear::MAX_SAMPLES {return Err("too many reverse observations".into());}
+                        let samples: usize = if op == "reverse_observed" {
+                            arg(&mut words)?
+                        } else {
+                            0
+                        };
+                        if samples > linear::MAX_SAMPLES {
+                            return Err("too many reverse observations".into());
+                        }
                         let clock = values(r, 2 * count)?;
-                        let weights=values(r,3*samples)?;
+                        let weights = values(r, 3 * samples)?;
                         let root = self.slots.get(&id).ok_or("missing reverse checkpoint")?;
-                        return Ok(encode(&actions.pullback(e, root, &clock, first, budget,&weights)?));
+                        return Ok(encode(
+                            &actions.pullback(e, root, &clock, first, budget, &weights)?,
+                        ));
                     }
                 }
                 return Ok(Vec::new());
@@ -682,7 +692,13 @@ fn main() -> io::Result<()> {
     if implicit {
         let g = &engine.grid;
         let [dx, dy] = g.geo[g.at(0, 0)].size;
-        if dx != dy || g.graded || g.limiter != 0 || g.directional || g.constant_free || g.low_froude {
+        if dx != dy
+            || g.graded
+            || g.limiter != 0
+            || g.directional
+            || g.constant_free
+            || g.low_froude
+        {
             return reply(
                 &mut output,
                 Err("gravity requires uniform square adaptive Hancock".into()),
@@ -724,7 +740,7 @@ fn main() -> io::Result<()> {
     } else {
         None
     };
-    let samples=if linearize {linear::MAX_SAMPLES} else {0};
+    let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},

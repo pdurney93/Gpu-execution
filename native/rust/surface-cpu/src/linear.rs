@@ -7,8 +7,8 @@ mod face;
 mod predict;
 mod projected;
 use crate::gravity::Gravity;
-mod reverse;
 mod replay;
+mod reverse;
 pub(crate) use replay::MAX_SAMPLES;
 mod source;
 use crate::execute::Engine;
@@ -200,11 +200,12 @@ impl Actions {
     }
 
     pub fn bytes(&self) -> usize {
-        let mut snapshots=0;
+        let mut snapshots = 0;
         for frame in &self.saved {
-            snapshots+=frame.capacity()*std::mem::size_of::<replay::Saved>();
+            snapshots += frame.capacity() * std::mem::size_of::<replay::Saved>();
         }
-        snapshots+self.data.len() * 8
+        snapshots
+            + self.data.len() * 8
             + self.work.bytes()
             + self.batch.bytes()
             + self.band.capacity() * std::mem::size_of::<band::Record>()
@@ -333,7 +334,6 @@ impl Actions {
         }
         Ok(())
     }
-
 }
 
 fn is_finite(v: &f64) -> bool {

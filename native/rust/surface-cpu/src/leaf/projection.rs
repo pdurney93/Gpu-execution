@@ -111,14 +111,14 @@ impl Projection {
             let mut diagonal = m.sites[i].area;
             let mut rhs = 0.;
             for l in m.row(i) {
-                if l.face < m.interior {
-                    let e = self.edge[l.face];
+                if l.face() < m.interior {
+                    let e = self.edge[l.face()];
                     if e != NONE {
                         diagonal += weights[e];
                     }
                 }
-                let rate = faces[set.edge[l.face]].face.flux[0] * m.edges[l.face].span;
-                rhs += if l.side == 0 { -rate } else { rate };
+                let rate = faces[set.edge[l.face()]].face.flux[0] * l.span;
+                rhs += if l.side() == 0 { -rate } else { rate };
             }
             right[j] = if diagonal == m.sites[i].area {
                 0.

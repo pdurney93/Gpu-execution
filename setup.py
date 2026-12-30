@@ -28,7 +28,10 @@ class Wheel(bdist_wheel):
         super().finalize_options()
         self.native = os.getenv("GPU_EXECUTION_NATIVE_WHEEL")
         if self.native:
-            if self.native not in ("debug", "release", "direct", "cpu") or sys.platform not in ("linux", "win32"):
+            if self.native == "cpu":
+                if sys.platform not in ("linux", "win32", "darwin"):
+                    raise ValueError("select cpu on Linux, Windows or macOS")
+            elif self.native not in ("debug", "release", "direct") or sys.platform not in ("linux", "win32"):
                 raise ValueError("select debug, release, direct or cpu on Linux or Windows")
             self.root_is_pure = False
 

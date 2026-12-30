@@ -80,7 +80,7 @@ def pressure(control):
         polynomial = gravity_run(state, 4, "chebyshev", "candidate")
         for previous, parallel, one, other in zip(baseline, current, serial, polynomial, strict=True):
             np.testing.assert_array_equal(parallel, one)
-            np.testing.assert_allclose(parallel, previous, atol=1.e-9, rtol=1.e-9)
+            np.testing.assert_array_equal(parallel, previous)
             np.testing.assert_allclose(parallel, other, atol=1.e-8, rtol=1.e-8)
 
 

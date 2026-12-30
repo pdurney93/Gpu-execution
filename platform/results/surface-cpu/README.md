@@ -105,3 +105,25 @@ original hydraulic thresholds.
 110 steps with a single rejection. One pair shows no advantage to requiring
 a particular build host. The installed release retains runtime dispatch.
 Use the three-output protocol for GPU comparisons.
+
+[Parallel projection](projection.json) uses the same basins on a Xeon
+6973P-C. Distributing pressure assembly and correction cut preparation
+on 524,288 cells from 203 to 143 ms and the whole PCG run from 1.311 s
+to 1.128 s. The 139 iterations still took 547 ms. At 131,072 cells PCG
+took 240 ms overall and Chebyshev took 248 ms. The polynomial path
+won on the larger case (1.057 s). In a separate test on the same runner
+the Orton Bradley gravity screen kept all 746 trials explicit, including
+one rejection. Forced dense took 32.19 seconds and automatic gravity
+took 32.72 seconds. All compared hydraulic outputs matched.
+
+[Sampled history and predictor trial](history.json) covers 96 steps on
+65,536 cells, observing 512 gauges at twelve endpoints, with one scratch
+slot. Grouped reverse and binomial scheduling cut replay from 2,376 to
+889 steps and elapsed time from 17.46 s to 11.73 s. Seven gradient
+fields were identical. The same candidate packed the predictor divisions
+in AVX2. This increased the 180 s Orton predictor time from 7.33 s to
+7.61 s and total time from 29.10 s to 29.39 s. We kept the previous
+predictor with its AVX2 limiter. Maximum differences were zero for all
+eight output fields. The same runner streamed 15.63, 30.58 and 32.66
+GB/s with one, two and four threads. This indicates little additional
+streaming capacity from SMT. It does not directly measure solver traffic.

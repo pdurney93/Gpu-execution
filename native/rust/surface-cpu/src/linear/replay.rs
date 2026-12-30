@@ -6,14 +6,14 @@ pub(crate) const MAX_SAMPLES: usize = 1_048_576;
 
 // The hydraulic transition reads these fields of the accepted state.
 // Keep the other ledgers and diagnostics on the external checkpoint.
-#[derive(Default,Clone,Copy)]
+#[derive(Default, Clone, Copy)]
 pub(super) struct Saved {
-    q:[f64;3],
-    soil:f64,
-    volume:[f64;2],
+    q: [f64; 3],
+    soil: f64,
+    volume: [f64; 2],
 }
 
-#[derive(Clone,Copy)]
+#[derive(Clone, Copy)]
 enum Origin<'a> {
     Root(&'a [Water]),
     Slot(usize),
@@ -23,66 +23,76 @@ enum Origin<'a> {
 // C(b+1+t,b+1) steps. Split that binomial interval between the left
 // prefix and the suffix which temporarily uses one checkpoint.
 // The input clock is bounded to 2^24 steps, and b to 32.
-fn split(count:usize, slots:usize)->usize {
-    let rank=slots as u64+1;
-    let n=count as u64;
-    let (mut size,mut previous,mut t)=(1_u64,1_u64,0_u64);
-    while size<n {
-        previous=size;
-        t+=1;
-        size=size*(rank+t)/t;
+fn split(count: usize, slots: usize) -> usize {
+    let rank = slots as u64 + 1;
+    let n = count as u64;
+    let (mut size, mut previous, mut t) = (1_u64, 1_u64, 0_u64);
+    while size < n {
+        previous = size;
+        t += 1;
+        size = size * (rank + t) / t;
     }
-    let lower=previous*(t-1)/(rank+t-1);
-    previous.min(n-(previous-lower)).max(1) as usize
+    let lower = previous * (t - 1) / (rank + t - 1);
+    previous.min(n - (previous - lower)).max(1) as usize
 }
 
 struct Samples<'a> {
-    rows:&'a [f64],
+    rows: &'a [f64],
 }
 
 impl<'a> Samples<'a> {
-    fn new(rows:&'a [f64],first:usize,count:usize,width:usize) -> Result<Self> {
-        let mut previous=(first,usize::MAX);
+    fn new(rows: &'a [f64], first: usize, count: usize, width: usize) -> Result<Self> {
+        let mut previous = (first, usize::MAX);
         for triple in rows.chunks_exact(3) {
-            let stop=triple[0] as usize;
-            let index=triple[1] as usize;
-            if stop as f64!=triple[0] || index as f64!=triple[1] || stop>count || index>=width
-                || (stop,index)<=previous {
+            let stop = triple[0] as usize;
+            let index = triple[1] as usize;
+            if stop as f64 != triple[0]
+                || index as f64 != triple[1]
+                || stop > count
+                || index >= width
+                || (stop, index) <= previous
+            {
                 return Err("invalid hydraulic observation endpoint or address".into());
             }
-            previous=(stop,index);
+            previous = (stop, index);
         }
-        Ok(Self{rows})
+        Ok(Self { rows })
     }
 
-    fn inject(&mut self, stop:usize, data:&mut [f64]){
-        while !self.rows.is_empty(){
-            let last=self.rows.len()-3;
-            if self.rows[last] as usize != stop {break;}
-            data[self.rows[last+1] as usize]+=self.rows[last+2];
-            self.rows=&self.rows[..last];
+    fn inject(&mut self, stop: usize, data: &mut [f64]) {
+        while !self.rows.is_empty() {
+            let last = self.rows.len() - 3;
+            if self.rows[last] as usize != stop {
+                break;
+            }
+            data[self.rows[last + 1] as usize] += self.rows[last + 2];
+            self.rows = &self.rows[..last];
         }
     }
 }
 
 impl Actions {
-    fn save(&mut self, used:usize, water:&[Water]){
-        if used==self.saved.len() {
-            self.saved.push(vec![Saved::default();water.len()]);
+    fn save(&mut self, used: usize, water: &[Water]) {
+        if used == self.saved.len() {
+            self.saved.push(vec![Saved::default(); water.len()]);
         }
-        for (v,w) in self.saved[used].iter_mut().zip(water) {
-            *v=Saved{q:w.q,soil:w.soil,volume:w.volume};
+        for (v, w) in self.saved[used].iter_mut().zip(water) {
+            *v = Saved {
+                q: w.q,
+                soil: w.soil,
+                volume: w.volume,
+            };
         }
     }
 
-    fn restore(&self, origin:Origin, water:&mut [Water]){
+    fn restore(&self, origin: Origin, water: &mut [Water]) {
         match origin {
-            Origin::Root(root)=>water.copy_from_slice(root),
-            Origin::Slot(slot)=>{
-                for (v,w) in self.saved[slot].iter().zip(water){
-                    w.q=v.q;
-                    w.soil=v.soil;
-                    w.volume=v.volume;
+            Origin::Root(root) => water.copy_from_slice(root),
+            Origin::Slot(slot) => {
+                for (v, w) in self.saved[slot].iter().zip(water) {
+                    w.q = v.q;
+                    w.soil = v.soil;
+                    w.volume = v.volume;
                 }
             }
         }
@@ -90,50 +100,91 @@ impl Actions {
 
     // Iterate on the prefix so stack depth is at most the slot budget.
     // Only leaves consume observation weights. Prefix replays are primal.
-    fn segment(&mut self, e:&mut Engine, origin:Origin, mut clock:&[f64], first:usize,
-               budget:usize, used:usize, offset:usize, samples:&mut Samples) -> Result<()> {
+    fn segment(
+        &mut self,
+        e: &mut Engine,
+        origin: Origin,
+        mut clock: &[f64],
+        first: usize,
+        budget: usize,
+        used: usize,
+        offset: usize,
+        samples: &mut Samples,
+    ) -> Result<()> {
         loop {
-            let count=clock.len()/2;
-            if budget==0 || count-first==1 {
-                for stop in (first+1..=count).rev() {
-                    self.restore(origin,&mut e.state.water);
-                    e.state.time=clock[0];
-                    samples.inject(offset+stop,&mut self.data);
-                    self.replay(e,&clock[..2*stop],true)?;
+            let count = clock.len() / 2;
+            if budget == 0 || count - first == 1 {
+                for stop in (first + 1..=count).rev() {
+                    self.restore(origin, &mut e.state.water);
+                    e.state.time = clock[0];
+                    samples.inject(offset + stop, &mut self.data);
+                    self.replay(e, &clock[..2 * stop], true)?;
                 }
                 return Ok(());
             }
-            let cut=first+split(count-first,budget);
-            self.restore(origin,&mut e.state.water);
-            e.state.time=clock[0];
-            self.replay(e,&clock[..2*cut],false)?;
-            self.save(used,&e.state.water);
-            self.segment(e,Origin::Slot(used),&clock[2*cut..],0,budget-1,used+1,offset+cut,samples)?;
-            clock=&clock[..2*cut];
+            let cut = first + split(count - first, budget);
+            self.restore(origin, &mut e.state.water);
+            e.state.time = clock[0];
+            self.replay(e, &clock[..2 * cut], false)?;
+            self.save(used, &e.state.water);
+            self.segment(
+                e,
+                Origin::Slot(used),
+                &clock[2 * cut..],
+                0,
+                budget - 1,
+                used + 1,
+                offset + cut,
+                samples,
+            )?;
+            clock = &clock[..2 * cut];
         }
     }
 
-    pub fn pullback(&mut self,e:&mut Engine,root:&State,clock:&[f64],first:usize,
-                    budget:usize,weights:&[f64])->Result<[f64;3]>{
-        if !self.reverse || clock.is_empty() || first>=clock.len()/2 || root.time!=clock[0] || budget>32 {
+    pub fn pullback(
+        &mut self,
+        e: &mut Engine,
+        root: &State,
+        clock: &[f64],
+        first: usize,
+        budget: usize,
+        weights: &[f64],
+    ) -> Result<[f64; 3]> {
+        if !self.reverse
+            || clock.is_empty()
+            || first >= clock.len() / 2
+            || root.time != clock[0]
+            || budget > 32
+        {
             return Err("invalid reverse segment or seed".into());
         }
-        let mut samples=Samples::new(weights,first,clock.len()/2,self.len())?;
-        self.replayed=0;
+        let mut samples = Samples::new(weights, first, clock.len() / 2, self.len())?;
+        self.replayed = 0;
         self.saved.truncate(budget);
-        e.failed=true;
+        e.failed = true;
         e.restore(root);
-        self.segment(e,Origin::Root(&root.water),clock,first,budget,0,0,&mut samples)?;
+        self.segment(
+            e,
+            Origin::Root(&root.water),
+            clock,
+            first,
+            budget,
+            0,
+            0,
+            &mut samples,
+        )?;
         if !samples.rows.is_empty() || !self.data[..self.len()].iter().all(is_finite) {
             return Err("unconsumed observation or nonfinite hydraulic gradient".into());
         }
         // Keep the public state coherent even when the caller uses the
         // worker directly and does not restore an enclosing live slot.
         e.restore(root);
-        if let Some(p)=&mut e.gravity {p.ready=false;}
-        let bytes=self.bytes()+e.allocated()+std::mem::size_of_val(weights);
-        e.failed=false;
-        Ok([self.replayed as f64,1.,bytes as f64])
+        if let Some(p) = &mut e.gravity {
+            p.ready = false;
+        }
+        let bytes = self.bytes() + e.allocated() + std::mem::size_of_val(weights);
+        e.failed = false;
+        Ok([self.replayed as f64, 1., bytes as f64])
     }
 }
 
@@ -142,24 +193,24 @@ mod tests {
     use super::split;
 
     #[test]
-    fn matches_minimum_replays(){
+    fn matches_minimum_replays() {
         // Independent dynamic program, including the no-slot base case.
-        let mut cost=[[0_usize;100];9];
-        for b in 0..cost.len(){
-            for n in 1..cost[b].len(){
-                if b==0 || n==1 {
-                    cost[b][n]=n*(n+1)/2;
+        let mut cost = [[0_usize; 100]; 9];
+        for b in 0..cost.len() {
+            for n in 1..cost[b].len() {
+                if b == 0 || n == 1 {
+                    cost[b][n] = n * (n + 1) / 2;
                     continue;
                 }
-                let mut best=usize::MAX;
+                let mut best = usize::MAX;
                 for k in 1..n {
-                    best=best.min(k+cost[b][k]+cost[b-1][n-k]);
+                    best = best.min(k + cost[b][k] + cost[b - 1][n - k]);
                 }
-                let cut=split(n,b);
-                assert_eq!(cut+cost[b][cut]+cost[b-1][n-cut],best);
-                cost[b][n]=best;
+                let cut = split(n, b);
+                assert_eq!(cut + cost[b][cut] + cost[b - 1][n - cut], best);
+                cost[b][n] = best;
             }
         }
-        assert_eq!(cost[1][96],889);
+        assert_eq!(cost[1][96], 889);
     }
 }

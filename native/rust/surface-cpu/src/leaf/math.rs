@@ -47,7 +47,7 @@ fn slope(a: Slope, b: Slope, mc: bool) -> Slope {
 }
 
 fn compression(q: Q, other: Q, link: &Link, axis: usize, g: f64) -> bool {
-    let (l, r) = if link.side == 0 {
+    let (l, r) = if link.side() == 0 {
         (q, other)
     } else {
         (other, q)
@@ -129,11 +129,11 @@ impl Mesh {
         let mut mc = self.rule != 0;
         let mut d = [[0.; 4]; 4];
         for link in self.row(i) {
-            if link.other == NONE {
+            if link.other() == NONE {
                 continue;
             }
-            let axis = self.edges[link.face].axis;
-            let j = link.other;
+            let axis = link.axis();
+            let j = link.other();
             let other = base[set.cell[j]].q;
             if other[0] <= self.physics.dry {
                 complete &= !(1 << axis);
@@ -142,7 +142,7 @@ impl Mesh {
             if self.rule == 2 && mc && compression(q, other, link, axis, g) {
                 mc = false;
             }
-            let k = 2 * axis + 1 - link.side;
+            let k = 2 * axis + 1 - link.side();
             let jump = [
                 other[0] - h,
                 self.sites[j].bed - s.bed,

@@ -50,8 +50,6 @@ pub enum Layout {
 struct Row {
     neighbor: [u32; 4],
     weights: [f64; 4],
-    inverse: f64,
-    rhs: f64,
 }
 
 impl Row {
@@ -68,18 +66,20 @@ impl Row {
 
 struct Sweep<'a> {
     rows: &'a [Row],
+    inverse: &'a [f64],
+    rhs: &'a [f64],
     x: &'a [f64],
     extrapolate: f64,
 }
 
 impl Sweep<'_> {
     fn range(&self, start: usize, out: &mut [f64]) {
-        for (row, old) in self.rows[start..].iter().zip(out) {
+        for (j, (row, old)) in self.rows[start..].iter().zip(out).enumerate() {
             let mut sum = 0.;
             for side in 0..4 {
                 sum += row.weights[side] * self.x[row.neighbor[side] as usize];
             }
-            let next = row.inverse * (row.rhs + sum);
+            let next = self.inverse[start + j] * (self.rhs[start + j] + sum);
             *old = next + self.extrapolate * (next - *old);
         }
     }
@@ -94,7 +94,11 @@ fn sweep_chunk((i, (out, s)): (usize, (&mut [f64], &Sweep))) {
 pub struct System {
     address: Vec<u32>,
     nodes: Vec<usize>,
+    // PCG reads the Jacobi diagonal twice per iteration outside the
+    // stencil pass. Store those values in a separate contiguous stream.
     rows: Vec<Row>,
+    inverse: Vec<f64>,
+    rhs: Vec<f64>,
     x: Vec<f64>,
     work: Vec<f64>,
     direction: Vec<f64>,
@@ -112,6 +116,8 @@ impl System {
             address: vec![0; n],
             nodes: Vec::with_capacity(n),
             rows: Vec::with_capacity(n),
+            inverse: Vec::with_capacity(n),
+            rhs: Vec::with_capacity(n),
             x: Vec::with_capacity(n),
             work: Vec::with_capacity(n),
             direction: Vec::with_capacity(n),
@@ -128,6 +134,7 @@ impl System {
         self.address.len() * 4
             + self.nodes.capacity() * std::mem::size_of::<usize>()
             + self.rows.capacity() * std::mem::size_of::<Row>()
+            + (self.inverse.capacity() + self.rhs.capacity()) * 8
             + self.x.capacity() * 32
             + self.partial.capacity() * 16
     }
@@ -137,6 +144,8 @@ impl System {
         self.diagonal = 1.;
         self.nodes.clear();
         self.rows.clear();
+        self.inverse.clear();
+        self.rhs.clear();
         self.packed = packed;
     }
 
@@ -152,9 +161,9 @@ impl System {
         self.rows.push(Row {
             neighbor: [0; 4],
             weights,
-            inverse: 1. / diagonal,
-            rhs,
         });
+        self.inverse.push(1. / diagonal);
+        self.rhs.push(rhs);
     }
 
     pub fn connect(&mut self, stride: usize) {
@@ -173,8 +182,8 @@ impl System {
 
     fn chebyshev(&mut self, degree: usize, radius: f64) {
         let n = self.rows.len();
-        for (x, row) in self.x.iter_mut().zip(&self.rows) {
-            *x = row.inverse * row.rhs;
+        for ((x, inverse), rhs) in self.x.iter_mut().zip(&self.inverse).zip(&self.rhs) {
+            *x = inverse * rhs;
         }
         self.work.fill(0.);
         let mut weight = 2.;
@@ -182,6 +191,8 @@ impl System {
             weight = 1. / (1. - 0.25 * radius * radius * weight);
             let sweep = Sweep {
                 rows: &self.rows,
+                inverse: &self.inverse,
+                rhs: &self.rhs,
                 x: &self.x,
                 extrapolate: weight - 1.,
             };
@@ -232,10 +243,10 @@ impl System {
         }
         let mut residual = 0.;
         for (i, row) in self.rows.iter().enumerate() {
-            let r = row.rhs - row.action(&self.x, i);
+            let r = self.rhs[i] - row.action(&self.x, i);
             residual += r * r;
-            delta[self.nodes[i]] = if row.inverse == 1. {
-                row.rhs
+            delta[self.nodes[i]] = if self.inverse[i] == 1. {
+                self.rhs[i]
             } else {
                 self.x[i]
             };
@@ -250,12 +261,12 @@ impl System {
         let n = grid.nx * grid.ny;
         let mut result = vec![0.; 5 * n];
         result[2 * n..3 * n].fill(1.);
-        for (&k, row) in self.nodes.iter().zip(&self.rows) {
+        for (slot, (&k, row)) in self.nodes.iter().zip(&self.rows).enumerate() {
             let i = (k / grid.stride - 1) * grid.nx + k % grid.stride - 1;
             result[i] = row.weights[1];
             result[n + i] = row.weights[3];
-            result[2 * n + i] = row.inverse;
-            result[3 * n + i] = row.rhs;
+            result[2 * n + i] = self.inverse[slot];
+            result[3 * n + i] = self.rhs[slot];
             result[4 * n + i] = delta[k];
         }
         result
@@ -301,7 +312,7 @@ impl System {
         saved.clear();
         let norm = self.norm;
         self.norm = 0.;
-        for (&k, row) in self.nodes.iter().zip(&mut self.rows) {
+        for (&k, row) in self.nodes.iter().zip(&self.rows) {
             let i = (k / grid.stride - 1) * grid.nx + k % grid.stride - 1;
             let mut rhs = inputs[i];
             if !transpose {
@@ -317,15 +328,13 @@ impl System {
                     }
                 }
             }
-            saved.push(row.rhs);
-            row.rhs = rhs;
+            saved.push(rhs);
             self.norm += rhs * rhs;
         }
+        std::mem::swap(&mut self.rhs, saved);
         let ratio = self.solve(n, scratch, &mut Stats::default());
         self.norm = norm;
-        for (row, &rhs) in self.rows.iter_mut().zip(saved.iter()) {
-            row.rhs = rhs;
-        }
+        std::mem::swap(&mut self.rhs, saved);
         if !ratio.is_finite() || ratio > 1.01 {
             return Err("pressure derivative did not converge".into());
         }
