@@ -229,7 +229,13 @@ impl Engine {
         // Three adjacent MC reconstructions share each two-cell
         // compression test. The irregular local substep uses direct tests.
         if !self.shock.is_empty() {
-            pass(&(grid, self.first.as_slice()), &mut self.shock, blocks, parallel, shocks);
+            pass(
+                &(grid, self.first.as_slice()),
+                &mut self.shock,
+                blocks,
+                parallel,
+                shocks,
+            );
         }
         pass(
             &(grid, self.first.as_slice(), trial, self.shock.as_slice()),
@@ -354,14 +360,19 @@ fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _: &mut Blo
         let k = start + j;
         *bits = 0;
         if f[k].q[0] > g.dry {
-            let x = g.shock(f, k-1, k+1, 0);
-            let y = g.shock(f, k-g.stride, k+g.stride, 1);
+            let x = g.shock(f, k - 1, k + 1, 0);
+            let y = g.shock(f, k - g.stride, k + g.stride, 1);
             *bits = u8::from(x) | (u8::from(y) << 1);
         }
     }
 }
 
-fn predict(&(g, f, t, mask): &(&Grid, &[First], Trial, &[u8]), start: usize, out: &mut [Trace], b: &mut Block) {
+fn predict(
+    &(g, f, t, mask): &(&Grid, &[First], Trial, &[u8]),
+    start: usize,
+    out: &mut [Trace],
+    b: &mut Block,
+) {
     for (j, v) in out.iter_mut().enumerate() {
         let k = start + j;
         if f[k].q[0] > 0. {

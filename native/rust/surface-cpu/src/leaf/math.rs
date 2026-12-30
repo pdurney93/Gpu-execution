@@ -191,7 +191,7 @@ impl Mesh {
     }
 }
 
-fn delta(p: &Prediction, a: f64, b: f64) -> Slope {
+pub(super) fn delta(p: &Prediction, a: f64, b: f64) -> Slope {
     let mut d = [0.; 4];
     for j in 0..4 {
         d[j] = a * p.slopes[0][j] + b * p.slopes[1][j];

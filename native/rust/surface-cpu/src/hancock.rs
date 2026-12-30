@@ -199,13 +199,14 @@ impl Grid {
                 scale(&mut dl, geo, k, a, k, axis);
                 scale(&mut dr, geo, k, k, b, axis);
             }
-            compress = self.limiter == 0 && if mask.is_empty() {
-                self.shock(first, a, b, axis)
-                    || self.shock(first, a - stride, k, axis)
-                    || self.shock(first, k, b + stride, axis)
-            } else {
-                ((mask[a] | mask[k] | mask[b]) & (1 << axis)) != 0
-            };
+            compress = self.limiter == 0
+                && if mask.is_empty() {
+                    self.shock(first, a, b, axis)
+                        || self.shock(first, a - stride, k, axis)
+                        || self.shock(first, k, b + stride, axis)
+                } else {
+                    ((mask[a] | mask[k] | mask[b]) & (1 << axis)) != 0
+                };
         } else {
             let near = if left { a } else { b };
             let face = if left { b } else { k };
@@ -241,9 +242,17 @@ impl Grid {
             let (l, r) = (dl[i], dr[i]);
             let mag = if l.abs() < r.abs() { l.abs() } else { r.abs() };
             let centered = 0.5 * (l + r).abs();
-            let limited = if 2. * mag < centered { 2. * mag } else { centered };
+            let limited = if 2. * mag < centered {
+                2. * mag
+            } else {
+                centered
+            };
             let increment = if mc { limited } else { mag };
-            grad[i] = if (l > 0.) == (r > 0.) { increment.copysign(l) } else { 0. };
+            grad[i] = if (l > 0.) == (r > 0.) {
+                increment.copysign(l)
+            } else {
+                0.
+            };
         }
         let bound = dl[1].abs().min(dr[1].abs());
         if grad[1].abs() > bound {
@@ -258,7 +267,14 @@ impl Grid {
         }
     }
 
-    pub fn predict(&self, first: &[First], k: usize, half: f64, speed: &mut [f64; 2], mask: &[u8]) -> Trace {
+    pub fn predict(
+        &self,
+        first: &[First],
+        k: usize,
+        half: f64,
+        speed: &mut [f64; 2],
+        mask: &[u8],
+    ) -> Trace {
         let First { q, inverse, .. } = first[k];
         let h = q[0];
         if h <= self.dry {

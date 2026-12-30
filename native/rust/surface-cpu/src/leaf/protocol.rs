@@ -207,6 +207,57 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             upload(&mut engine.state, r)?;
             Ok(vec![])
         }
+        Some("pressure") => {
+            if engine.two.is_some() {return Err("configure pressure before subcycling".into());}
+            let n=arg::<usize>(&mut words)?;
+            let levels=arg::<usize>(&mut words)?;
+            let auto=arg::<usize>(&mut words)?!=0;
+            if n==0 || n>engine.state.len() || !(1..=3).contains(&levels) {
+                return Err("invalid local pressure dimensions".into());
+            }
+            let mut ids=Vec::with_capacity(n);
+            for _ in 0..n {ids.push(integer(r)?);}
+            let mut rows=n;
+            let mut parents=Vec::new();
+            for _ in 1..levels {
+                let mut p=Vec::with_capacity(rows);
+                let mut count=0;
+                for _ in 0..rows {
+                    let parent=integer(r)?;
+                    if parent>=rows {return Err("invalid aggregate ID".into());}
+                    count=count.max(parent+1);
+                    p.push(parent);
+                }
+                parents.push(p);
+                rows=count;
+            }
+            engine.pressure=Some(Projection::new(&engine.mesh,ids,&parents,auto)?);
+            Ok(vec![])
+        }
+        Some("subcycle") => {
+            let count=arg::<usize>(&mut words)?;
+            if count==0 || count>=engine.state.len() {return Err("invalid subcycle size".into());}
+            let mut ids=Vec::with_capacity(count);
+            for _ in 0..count {ids.push(integer(r)?);}
+            engine.two=Some(subcycle::Subcycle::new(&engine.mesh,ids,engine.pressure.as_ref())?);
+            Ok(vec![])
+        }
+        Some("statistics") => {
+            let mut stats=vec![0.;12];
+            if let Some(sub)=&engine.two {
+                stats[9]=sub.fast as f64;
+                stats[10]=sub.steps as f64;
+                stats[11]=sub.rejected as f64;
+            }
+            if let Some(p)=&engine.pressure {
+                let s=&p.stats;
+                stats[..8].copy_from_slice(&[p.ids.len() as f64,p.levels as f64,s.solves as f64,
+                    s.iterations as f64,s.ratio,s.assembly,s.solve,s.correction]);
+            }
+            stats[8]=engine.schedules.len() as f64;
+            Ok(encode(&stats))
+        }
+        Some("schedules") => Ok(encode(engine.schedules.as_flattened())),
         Some("volume") => Ok(encode(&engine.volume)),
         Some("advance") => {
             let duration = arg(&mut words)?;

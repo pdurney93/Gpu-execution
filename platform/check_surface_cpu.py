@@ -150,6 +150,60 @@ def check_leaf():
             compact.bind_forcing(model)
 
 
+def check_leaf_pressure():
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 2, 2) for y in range(0, 24, 2) for x in range(0, 24, 2)]
+    leaves += [(x, y, 1, 1) for y in range(24) for x in range(24, 72)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    for preconditioner, automatic in (("packed", False), ("diagonal", False), ("packed", True)):
+        bed = .012*np.sin(x/8.) + .005*np.cos(y/5.)
+        model = create_local_solver(grid, bed_elevation=bed, manning_n=.025, device="cpu",
+                                    maximum_dt=1., implicit_gravity=True, auto_switch=automatic,
+                                    pressure_preconditioner=preconditioner)
+        model.set_water_depth(1.-bed+.003*np.cos(x/6.))
+        model.set_source_rates(rain=1.e-5)
+        with LeafSurface.from_floodwarp(model) as worker:
+            warp = model.run_device_loop(duration=4.)
+            direct, fields, _ = worker.advance(4., 10000, sparse=False)
+            expected = np.column_stack((model.cells.q.numpy(), model.cells.totals.numpy()))
+            print("Leaf pressure", warp, direct, np.max(abs(expected-fields), axis=0), flush=True)
+            assert direct["steps"] == warp["steps"]
+            assert direct["pressure_solves"] == warp["pressure_solves"] > 0
+            assert direct["pressure_max_residual_ratio"]**2 <= 1.01
+            np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
+
+
+def check_two_rate():
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 4, 4) for y in range(0, 24, 4) for x in range(0, 32, 4)]
+    leaves += [(x, y, 1, 1) for y in range(24) for x in range(32, 100)]
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 4, "quadtree")
+    x, y = grid.centres.T
+    for implicit, front in ((False, False), (True, False), (False, True)):
+        model = create_local_solver(grid, manning_n=.023, device="cpu", maximum_dt=2.,
+                                    subcycle_mask=x>32., implicit_gravity=implicit)
+        if front:
+            model.set_water_depth(np.where(x>34., .6, 0.))
+        else:
+            model.set_water_depth(.6+.005*np.cos(x/8.)+.003*np.sin(y/4.))
+            model.set_source_rates(rain=2.e-5, infil=1.e-5)
+        with LeafSurface.from_floodwarp(model) as worker:
+            warp = model.run_device_loop(duration=4.)
+            direct, fields, _ = worker.advance(4., 10000, sparse=False)
+            expected = np.column_stack((model.cells.q.numpy(), model.cells.totals.numpy()))
+            print("Two rate", implicit, front, warp, direct, np.max(abs(expected-fields), axis=0), flush=True)
+            assert direct["steps"] == warp["steps"]
+            assert direct["substeps"] == warp["substeps"] > direct["steps"]
+            if front:
+                assert direct["rejected_cfl_trials"] > 0
+            np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
@@ -158,3 +212,5 @@ if __name__ == "__main__":
     run(**vars(parser.parse_args()))
     check_gravity()
     check_leaf()
+    check_leaf_pressure()
+    check_two_rate()

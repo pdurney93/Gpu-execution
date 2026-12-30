@@ -37,3 +37,13 @@ Vulkan interval. See [analytical checks](analytical.json) for the same build.
 The [row sweep experiment](sweep.json) used only one output at 30 seconds.
 Pipelining the five passes in bands improved donor locality but did not
 improve the whole advance. The release retains whole passes.
+
+[Reconstruction comparison](limiter.json) uses two release builds in one
+job. Caching each directional shock decision for three adjacent limiters
+and simplifying the magnitude bounds reduced the predictor from 15.91 s
+to 11.32 s. Total time fell from 46.37 s to 41.80 s for the 180 s window.
+Both releases produced identical sampled outputs, peak maps and integrated
+face volumes. This Xeon run used two cores with SMT. It measured about
+10 million nominal active cell-steps per second. The remaining costs were
+11.93 s for the corrector including sources and accounting, 8.45 s for the
+faces, 7.87 s for the first source pass and 2.15 s for donor budgets.
