@@ -11,6 +11,42 @@ from python.gpu_execution.surface import Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_control_rebind_and_checkpoint(self):
+        y, x = np.indices((4, 11))
+        times = [0., .13, .4]
+        rates = [.02, .03, .01]
+        soil = (.015, .004, .001)
+        multiplier = .5 + x * .1
+        roughness = .01 + y * .01
+        options = dict(bed_elevation=.01 * y, depth=.1 + .01 * x, dx=1., dy=1.2,
+                       stage_series_x=([0., .4], [.18, .23]), execution_mode="tiles")
+        with Surface(**options, manning_n=roughness, rainfall=(times, rates),
+                     rainfall_multiplier=multiplier, exponential_infiltration=soil) as fresh:
+            fresh.run(.3)
+            expected = fresh.get_conservative_state()
+            uptake = fresh.get_infiltration_depth()
+        with Surface(**options, rainfall=(times, [0., .01, 0.]),
+                     exponential_infiltration=(.001, .002, .0001)) as plan:
+            before = plan.checkpoint()
+            plan.run(.3)
+            original = plan.get_conservative_state()
+            plan.restore(before)
+            plan.set_manning(manning_n=roughness)
+            plan.set_rainfall_rates(rates_m_s=rates)
+            plan.set_rainfall_spatial_multiplier(multiplier=multiplier)
+            plan.set_exponential_infiltration(f0=soil[0], fd=soil[1], conductivity=soil[2])
+            with self.assertRaises(ValueError):
+                plan.set_rainfall_rates(rates_m_s=[0., .1])
+            with self.assertRaises(ValueError):
+                plan.set_exponential_infiltration(f0=.1, fd=0., conductivity=.2)
+            plan.run(.3)
+            np.testing.assert_array_equal(plan.get_conservative_state(), expected)
+            np.testing.assert_array_equal(plan.get_infiltration_depth(), uptake)
+            self.assertGreater(np.max(abs(original-expected)), .0001)
+            plan.restore(before)
+            plan.run(.3)
+            np.testing.assert_array_equal(plan.get_conservative_state(), original)
+
     def test_clock_wrap_and_checkpoint_replay(self):
         # One rejected start, then enough accepted steps to wrap the
         # bounded device clock. A rain knot clips a proposal exactly.

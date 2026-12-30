@@ -146,6 +146,8 @@ class Surface(_TransientWorker):
         self._area = rows[:, None] * columns if widths else float(dx) * float(dy)
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
+        self.rain_count = counts[0]
+        self.exponential = exponential_infiltration is not None
         limiters = ("adaptive", "mc", "minmod")
         if limiter not in limiters:
             raise ValueError("expected adaptive, mc or minmod limiter")
@@ -188,13 +190,7 @@ class Surface(_TransientWorker):
             if rainfall is not None:
                 extra.append(_plane(rainfall_multiplier, self.shape, "rainfall multiplier", positive=True))
             if exponential_infiltration is not None:
-                initial, decay, conductivity = exponential_infiltration
-                f0 = _plane(initial, self.shape, "initial capacity", positive=True)
-                fd = _plane(decay, self.shape, "decay depth", positive=True)
-                cond = _plane(conductivity, self.shape, "conductivity", positive=True)
-                if np.any(fd <= 0) or np.any(f0 < cond):
-                    raise ValueError("require fd > 0 and f0 >= conductivity")
-                extra.extend((f0, fd, cond))
+                extra.extend(self._soil(*exponential_infiltration))
         planes = (
             np.array([nx, ny, int(bool(fp32_power))], dtype="<i4"),
             *controls_header,
@@ -307,6 +303,39 @@ class Surface(_TransientWorker):
             hv=q[..., 2],
             fp32_power=precision == "fp32_power",
         )
+
+    def _soil(self, initial, decay, conductivity):
+        f0 = _plane(initial, self.shape, "initial capacity", positive=True)
+        fd = _plane(decay, self.shape, "decay depth", positive=True)
+        cond = _plane(conductivity, self.shape, "conductivity", positive=True)
+        if np.any(fd <= 0) or np.any(f0 < cond):
+            raise ValueError("require fd > 0 and f0 >= conductivity")
+        return f0, fd, cond
+
+    def _control(self, planes, command):
+        if not self.settings.get("surface_controls"):
+            raise RuntimeError("Update the Vulkan worker for resident surface controls")
+        self._write(planes, command)
+
+    def set_manning(self, *, manning_n):
+        """Replace roughness while retaining the current depth and momentum."""
+        self._control((_plane(manning_n, self.shape, "Manning roughness", positive=True),), b"manning\n")
+
+    def set_rainfall_rates(self, *, rates_m_s):
+        """Replace rainfall ordinates at the original knot times."""
+        if not self.rain_count or np.shape(rates_m_s) != (self.rain_count,):
+            raise ValueError("Expected one rate per existing rainfall knot")
+        self._control((_plane(rates_m_s, (self.rain_count,), "rainfall", positive=True),), b"rain_rates\n")
+
+    def set_rainfall_spatial_multiplier(self, *, multiplier):
+        if not self.rain_count:
+            raise ValueError("Prepare a rainfall curve first")
+        self._control((_plane(multiplier, self.shape, "rainfall multiplier", positive=True),), b"multiplier\n")
+
+    def set_exponential_infiltration(self, *, f0, fd, conductivity):
+        if not self.exponential:
+            raise ValueError("Prepare exponential infiltration first")
+        self._control(self._soil(f0, fd, conductivity), b"soil\n")
 
     def _rates(self, rain, infiltration):
         return (

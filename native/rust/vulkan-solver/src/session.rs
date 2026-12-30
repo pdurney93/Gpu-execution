@@ -310,6 +310,7 @@ pub fn transport(pci: &str, mode: &str, restart: usize, updates: usize) -> Resul
         started,
         plan.pipeline_seconds(),
         transient && n >= 2,
+        false,
     )?;
     let mut line = String::new();
     loop {
@@ -398,12 +399,13 @@ fn prepared(
     started: std::time::Instant,
     pipelines: f64,
     proportional: bool,
+    surface_controls: bool,
 ) -> Result<()> {
     frame(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -475,6 +477,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     } else {
         0
     };
+    let rain_count = forcing.counts[0];
     let mut plan = match Surface::prepare(
         nx,
         ny,
@@ -494,6 +497,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         started,
         plan.pipeline_seconds(),
         false,
+        true,
     )?;
     let mut line = String::new();
     loop {
@@ -529,6 +533,15 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
             },
             ["restore", slot] => plan.restore(slot.parse()?).map(empty_field),
             ["release", slot] => plan.release(slot.parse()?).map(empty_field),
+            [name @ ("manning" | "rain_rates" | "multiplier" | "soil")] => {
+                let count = match *name {
+                    "rain_rates" => rain_count,
+                    "soil" => 3 * n,
+                    _ => n,
+                };
+                plan.bind_control(name, &read_values::<f64>(&mut input, count)?)
+                    .map(empty_field)
+            }
             ["sources"] => plan
                 .forcing(false, &read_values::<f64>(&mut input, 2 * n)?)
                 .map(empty_field),

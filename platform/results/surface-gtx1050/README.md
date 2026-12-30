@@ -9,6 +9,20 @@ By default on rejection the solver recomputes the trial at 95% of the CFL limit.
 A failed interval requires an explicit checkpoint restore. Checkpoints
 retain the proposal, forcing, accepted state, maximum and cumulative depths.
 
+## Repeated hydraulic evaluations
+
+Capture the initial state once with `Surface.checkpoint()`. Before each
+trial, restore that slot and rebind just the changed fields with
+`set_manning`, `set_rainfall_rates`, `set_rainfall_spatial_multiplier`
+or `set_exponential_infiltration`. This leaves the mesh, stage curves,
+pipelines and command recordings in place. Rain and exponential soil
+controls need those planes at construction. Changing knot times requires
+a new plan. Alongside the accepted fields each device checkpoint now
+copies one roughness plane, one multiplier plane and rate ordinates when
+rainfall is present, and three planes when exponential losses are present.
+All use FP64. The host retains no copy of evolving hydraulics for these
+controls. See `platform/test_surface.py` for the fresh-plan comparison.
+
 ## Matched masked dam break
 
 Use FloodWarp dev at 702f1b1e on PYTHONPATH, NVIDIA Warp 1.17 and the

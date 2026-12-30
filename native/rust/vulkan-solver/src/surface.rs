@@ -66,15 +66,19 @@ impl SurfaceForcing {
             return Err("negative surface coefficient".into());
         }
         if self.exponential {
-            let soil = &data[data.len() - 3 * n..];
-            for k in 0..n {
-                if soil[n + k] <= 0. || soil[k] < soil[2 * n + k] {
-                    return Err("invalid infiltration parameters".into());
-                }
-            }
+            validate_soil(&data[data.len() - 3 * n..], n)?;
         }
         Ok(())
     }
+}
+
+fn validate_soil(soil: &[f64], n: usize) -> Result<()> {
+    for k in 0..n {
+        if soil[n + k] <= 0. || soil[k] < soil[2 * n + k] {
+            return Err("invalid infiltration parameters".into());
+        }
+    }
+    Ok(())
 }
 
 // A clock fits two FP64 values per accepted step. The device never
@@ -94,6 +98,9 @@ pub struct Surface {
     faces: usize,
     max_dt: f64,
     statistics: usize,
+    rain_rates: (usize, usize),
+    multiplier: (usize, usize),
+    soil: (usize, usize),
     checkpoints: Checkpoints,
     valid: bool,
 }
@@ -298,6 +305,9 @@ impl Surface {
         }
         unsafe {
             let offset = fields + forcing.data.len();
+            let rain = forcing.counts[0];
+            let multiplier = fields + 2 * forcing.counts.iter().sum::<usize>();
+            let soil = multiplier + if rain > 0 { n } else { 0 };
             // Keep the default pipeline stable. Only the mesh type and
             // numerical choices are fixed, never the storm or dimensions.
             let options = u32::from(graded)
@@ -361,6 +371,9 @@ impl Surface {
                 faces: f,
                 max_dt: data[5],
                 statistics,
+                rain_rates: (fields + rain, rain),
+                multiplier: (multiplier, soil - multiplier),
+                soil: (soil, offset - soil),
                 checkpoints: Checkpoints::default(),
                 valid: true,
             })
@@ -384,8 +397,15 @@ impl Surface {
         Ok(())
     }
 
-    fn regions(&self) -> [(usize, usize); 2] {
-        [(9, 5), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
+    fn regions(&self) -> [(usize, usize); 4] {
+        // Include mutable coefficients, excluding knot times, stage series
+        // and widths. Zero-length optional planes do not allocate space.
+        [
+            (9, 5),
+            (16 + self.n, 11 * self.n + 3 * self.faces),
+            self.rain_rates,
+            (self.multiplier.0, self.multiplier.1 + self.soil.1),
+        ]
     }
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;
@@ -427,6 +447,36 @@ impl Surface {
         let start = 16 + 12 * self.n + (1 + usize::from(volume)) * self.faces;
         unsafe { self.engine.read(start, self.faces) }
     }
+    /// Update an existing control without changing knots, topology or the
+    /// accepted hydraulic history. Checkpoints restore the matching controls.
+    pub fn bind_control(&mut self, name: &str, values: &[f64]) -> Result<()> {
+        self.require_state()?;
+        let (offset, count) = match name {
+            "manning" => (16 + self.n, self.n),
+            "rain_rates" => self.rain_rates,
+            "multiplier" => self.multiplier,
+            "soil" => self.soil,
+            _ => return Err("unknown surface control".into()),
+        };
+        if count == 0
+            || values.len() != count
+            || values.iter().any(nonfinite)
+            || values.iter().any(negative)
+        {
+            return Err("invalid or unallocated surface control".into());
+        }
+        if name == "soil" {
+            validate_soil(values, self.n)?;
+        }
+        self.valid = false;
+        // SAFETY: range and length come from the validated prepared layout.
+        unsafe {
+            self.engine.write_fields(offset, values)?;
+        }
+        self.valid = true;
+        Ok(())
+    }
+
     pub fn forcing(&mut self, stages: bool, values: &[f64]) -> Result<()> {
         self.require_state()?;
         let (offset, count) = if stages {
