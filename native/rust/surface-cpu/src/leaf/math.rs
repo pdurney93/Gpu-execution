@@ -96,7 +96,12 @@ impl Mesh {
         let (wet, lost) = p.source(
             before,
             0.,
-            &Control {rain: c.rain, sink: c.sink, n:c.n, ..Control::default()},
+            &Control {
+                rain: c.rain,
+                sink: c.sink,
+                n: c.n,
+                ..Control::default()
+            },
             0.,
             0.5 * dt,
             &mut crate::hancock::Capacity::default(),
@@ -141,23 +146,31 @@ impl Mesh {
             let dry = self.physics.dry;
             if self.rule == 2 {
                 let [west, east, south, north] = neighbours;
-                mc = !((west[0] > dry && compresses(west,q,0,g))
-                    || (east[0] > dry && compresses(q,east,0,g))
-                    || (south[0] > dry && compresses(south,q,1,g))
-                    || (north[0] > dry && compresses(q,north,1,g)));
+                mc = !((west[0] > dry && compresses(west, q, 0, g))
+                    || (east[0] > dry && compresses(q, east, 0, g))
+                    || (south[0] > dry && compresses(south, q, 1, g))
+                    || (north[0] > dry && compresses(q, north, 1, g)));
             }
             for axis in 0..2 {
-                let l = 2*axis;
-                let r = l+1;
-                let (a,b) = (neighbours[l], neighbours[r]);
+                let l = 2 * axis;
+                let r = l + 1;
+                let (a, b) = (neighbours[l], neighbours[r]);
                 if a[0] <= dry || b[0] <= dry {
                     complete &= !(1 << axis);
                     continue;
                 }
-                d[l] = [h-a[0], s.bed-self.sites[s.aligned[l] as usize].bed,
-                        u-a[1]/a[0], v-a[2]/a[0]];
-                d[r] = [b[0]-h, self.sites[s.aligned[r] as usize].bed-s.bed,
-                        b[1]/b[0]-u, b[2]/b[0]-v];
+                d[l] = [
+                    h - a[0],
+                    s.bed - self.sites[s.aligned[l] as usize].bed,
+                    u - a[1] / a[0],
+                    v - a[2] / a[0],
+                ];
+                d[r] = [
+                    b[0] - h,
+                    self.sites[s.aligned[r] as usize].bed - s.bed,
+                    b[1] / b[0] - u,
+                    b[2] / b[0] - v,
+                ];
             }
         } else {
             for link in self.row(i) {

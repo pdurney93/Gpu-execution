@@ -356,6 +356,17 @@ def check_two_rate():
             if front:
                 assert direct["rejected_cfl_trials"] > 0
             np.testing.assert_allclose(fields, expected, rtol=1.e-7, atol=1.e-10)
+            if implicit:
+                worker.undo_interval()
+                worker.set_maximum_substep(.025)
+                limited, updated, _ = worker.advance(4., 10000, sparse=False)
+                assert limited["maximum_substep"] == .025 and limited["substeps"] >= 160
+                assert limited["steps"] < limited["substeps"]
+                volumes = worker.face_volumes().copy()
+                worker.undo_interval()
+                _, repeated, _ = worker.advance(4., 10000, sparse=False)
+                np.testing.assert_array_equal(updated, repeated)
+                np.testing.assert_array_equal(volumes, worker.face_volumes())
     check_policy(grid, x, y)
 
 

@@ -239,3 +239,10 @@ exceeds the retained prefix it uses ordinary checkpoint replay. Release
 unused roots promptly. Gravity trajectories keep their independent
 small cache. Neither option stores branch derivatives for the timestep
 controller or permits a trial to exceed the hydraulic CFL.
+
+For two-rate signed grids, `LeafSurface.set_maximum_substep(seconds)`
+sets an optional accuracy limit on the fast mesh. It can only reduce
+the fast step and leaves the outer clock, CFL gates, positivity limits
+and rejection checks in force. In an automatic schedule the limit only
+applies while subcycling. Select a fixed subcycled method when studying
+the influence of this limit.

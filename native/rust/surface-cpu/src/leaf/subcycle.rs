@@ -16,6 +16,7 @@ pub struct Subcycle {
     pub steps: usize,
     pub rejected: usize,
     pub suggestion: f64,
+    pub maximum: f64,
 }
 
 pub struct Stage<'a> {
@@ -109,6 +110,7 @@ impl Subcycle {
             steps: 0,
             rejected: 0,
             suggestion: mesh.maximum,
+            maximum: mesh.maximum,
         })
     }
 
@@ -212,7 +214,9 @@ impl Subcycle {
             if w.feedback && attempts == 0 && cap > self.suggestion {
                 cap = 0.95 * self.suggestion;
             }
-            let step = cap.min((dt - elapsed) + rem);
+            // An optional accuracy cap only shortens the fast proposal.
+            // The outer trial and all face and interface gates still apply.
+            let step = cap.min(self.maximum).min((dt - elapsed) + rem);
             if step <= 0. || !step.is_finite() {
                 return Err("invalid fast CFL".into());
             }

@@ -20,6 +20,7 @@ class LeafSurface(_Leaf):
     def _start(self, payload, *, threads=4):
         self.pressure = self.subcycle = False
         self.warm_pressure = False
+        self.maximum_substep = None
         self.cpu_policy = "hydraulic"
         self.predictor = "cell"
         self.threads = operator.index(threads)
@@ -32,7 +33,7 @@ class LeafSurface(_Leaf):
         self._pressure_actions = b"leaf_projected" in flags
         self._plane_updates = b"leaf_planes" in flags
         self._rollback = b"leaf_undo" in flags
-        self.settings = dict(leaf_undo=self._rollback,
+        self.settings = dict(leaf_undo=self._rollback, leaf_fast_cap=b"leaf_fast_cap" in flags,
                              leaf_separate_state=b"leaf_separate_state" in flags,
                              leaf_forward_roots=b"leaf_forward_roots" in flags,
                              leaf_selected_gradients=b"leaf_selected_gradients" in flags,
@@ -127,6 +128,16 @@ class LeafSurface(_Leaf):
         self.cpu_policy = policy
         self.predictor = predictor
 
+    def set_maximum_substep(self, seconds):
+        """Cap only the fast mesh clock without changing the outer synchronisation."""
+        if not self.settings.get("leaf_fast_cap"):
+            raise RuntimeError("Update the CPU worker for fast-step control")
+        if (not self.subcycle or isinstance(seconds, (bool, np.bool_))
+                or not np.isfinite(seconds) or seconds <= 0.):
+            raise ValueError("A positive finite maximum substep and a subcycle mask are required")
+        self._call(f"fast-cap {float(seconds)!r}")
+        self.maximum_substep = float(seconds)
+
     def set_warm_pressure(self, enabled):
         """Reuse the last accepted inner pressure increment within each outer trial."""
         if not (self.pressure and self.subcycle and isinstance(enabled, bool)):
@@ -155,7 +166,8 @@ class LeafSurface(_Leaf):
                       pressure_prepare_s=float(values[5]), pressure_s=float(values[6]),
                       correction_s=float(values[7]))
         if self.subcycle:
-            report.update(subcycle_predictor=self.predictor, subcycle_cells=int(values[9]), substeps=int(values[10]),
+            report.update(subcycle_predictor=self.predictor, maximum_substep=self.maximum_substep,
+                          subcycle_cells=int(values[9]), substeps=int(values[10]),
                           rejected_substeps=int(values[11]))
         count = int(values[8])
         if count:

@@ -129,15 +129,15 @@ fn load(r: &mut impl BufRead) -> Result<Engine> {
     // As in local_fv2.py, only exact unit moments can bypass the
     // general stencil. Partial, skew, graded and split sides retain it.
     for (i, site) in sites.iter_mut().enumerate() {
-        let row = &links[offsets[i]..offsets[i+1]];
+        let row = &links[offsets[i]..offsets[i + 1]];
         if site.complete != 3 || row.len() != 4 || site.skew != [0.; 4] {
             continue;
         }
         let mut ids = [u32::MAX; 4];
         for link in row {
-            let unit = if link.side() == 0 {1.} else {-1.};
+            let unit = if link.side() == 0 { 1. } else { -1. };
             if link.metric == unit {
-                ids[2*link.axis()+1-link.side()] = link.neighbor;
+                ids[2 * link.axis() + 1 - link.side()] = link.neighbor;
             }
         }
         if !ids.contains(&u32::MAX) {
@@ -385,6 +385,15 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             )?);
             Ok(vec![])
         }
+        Some("fast-cap") => {
+            let maximum = arg::<f64>(&mut words)?;
+            if !maximum.is_finite() || maximum <= 0. || maximum < engine.mesh.minimum {
+                return Err("invalid maximum fast timestep".into());
+            }
+            let sub = engine.two.as_mut().ok_or("fast cap requires subcycling")?;
+            sub.maximum = maximum.min(engine.mesh.maximum);
+            Ok(vec![])
+        }
         Some("warm") => {
             let enabled = arg::<usize>(&mut words)?;
             if enabled > 1 || engine.two.is_none() {
@@ -470,7 +479,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
     };
     reply(
         output,
-        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients leaf_forward_roots leaf_undo leaf_separate_state".to_vec()),
+        Ok(b"leaf_gauges leaf_separate_fields leaf_planes leaf_actions leaf_projected leaf_sparse_pressure leaf_selected_gradients leaf_forward_roots leaf_undo leaf_separate_state leaf_fast_cap".to_vec()),
     )?;
     let mut line = String::new();
     loop {

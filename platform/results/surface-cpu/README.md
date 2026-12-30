@@ -377,3 +377,11 @@ pressure preparation from 696 to 562 ms and total time from 4.12 to
 PCG stayed at 7.47 s and recession varied by up to 4%. The additional
 storage is 24 bytes per equation and 16 per incidence on this host.
 All compared states, integrals, samples and hydraulic counts agreed.
+
+[Aligned river neighbours](aligned.json) uses four cached indices only
+for interior rows with exact signed unit moments and zero skew. The
+shared full-grid controls were replaced by the three local fields.
+On EPYC 9V45 the 900 s base, 120 s crest and 60 s recession took
+7.63 versus 8.09 s automatic, 12.71 versus 13.04 s subcycled and
+22.19 versus 23.81 s explicit. The comparison required identical
+work counts, water states, all ledgers and all signed face volumes.
