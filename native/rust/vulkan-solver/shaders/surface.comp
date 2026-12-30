@@ -39,6 +39,37 @@ layout(local_size_x=256) in;
 #define MID_RECIP (RECIP+p.n)
 #define SIGNAL (MID_RECIP+p.n)
 #define SIGNALS (blocks+(NF+255)/256)
+// Immutable curve tables have contiguous times followed by ordinates.
+// Per-cell multipliers and optional exponential loss coefficients follow.
+#define RAIN_CURVE (SIGNAL+SIGNALS)
+#define X_CURVE (RAIN_CURVE+2*p.anchor)
+#define Y_CURVE (X_CURVE+2*p.b)
+#define MULTIPLIER (Y_CURVE+2*p.x)
+#define SOIL_PARAMS (MULTIPLIER+(p.anchor>0?p.n:0))
+
+// Find all knot limits before sampling either boundary or split source.
+int segment(int base,int count,bool rainfall) {
+    if(count==0) return -1;
+    double t=s[16];
+    if(t>=d[base+count-1] && rainfall) return -1;
+    if(t<d[base] || t>=d[base+count-1]) {s[0]=3.0LF;s[9]=0.0LF;return -1;}
+    int lo=0,hi=count-1;
+    while(hi>lo+1) {
+        int mid=(lo+hi)/2;
+        if(t<d[base+mid]) hi=mid; else lo=mid;
+    }
+    DT=min(DT,d[base+hi]-t);
+    return base+lo;
+}
+double interpolate(int i,int count,double fraction) {
+    if(i<0) return 0.0LF;
+    double start=d[i+count];
+    double weight=((s[16]-d[i])+fraction*DT)/(d[i+1]-d[i]);
+    return start+weight*(d[i+count+1]-start);
+}
+double rainAt(int k,double rate) {
+    return p.anchor>0?d[RAIN+k]+d[MULTIPLIER+k]*rate:d[RAIN+k];
+}
 
 dvec3 stateAt(int offset,int k) {return dvec3(d[offset+k],d[offset+p.n+k],d[offset+2*p.n+k]);}
 void putState(int offset,int k,dvec3 q) {
@@ -101,9 +132,21 @@ double attenuation(double amount) {
     for(int i=14;i>0;i--) v0=1.0LF+a*v0/double(i);
     return ldexp(v0,-e);
 }
-dvec3 source(dvec3 q,int k,out double taken) {
-    double added=0.5LF*DT*d[RAIN+k];
-    taken=min(q.x+added,0.5LF*DT*d[SINK+k]);
+dvec3 source(dvec3 q,int k,bool second,out double taken) {
+    double halfDt=0.5LF*DT;
+    double added=halfDt*rainAt(k,second?s[12]:s[11]);
+    double loss=d[SINK+k];
+    if(p.parent!=0) {
+        double f0=d[SOIL_PARAMS+k],fd=d[SOIL_PARAMS+p.n+k],cond=d[SOIL_PARAMS+2*p.n+k];
+        loss+=cond;
+        if(f0!=cond && q.x+added>0.0LF) {
+            double history=d[SOIL+k]+(second?d[TAKEN+k]:0.0LF);
+            double initial=(f0-cond)*attenuation(history/fd);
+            double mid=0.5LF*min(q.x+added,halfDt*(loss+initial));
+            loss+=initial*attenuation(mid/fd);
+        }
+    }
+    taken=min(q.x+added,halfDt*loss);
     double h=(q.x+added)-taken;
     if(h<=DRY || q.x==0.0LF) return dvec3(h,0.0LF,0.0LF);
     if(taken==0.0LF) return dvec3(h,q.yz);
@@ -186,6 +229,11 @@ double maximumSignal(double val) {
     return speeds[0];
 }
 double predict(int k) {
+    if(d[FIRST+k]==0.0LF) {
+        d[MID+k]=0.0LF;
+        // Other trace components are dead until the cell holds water.
+        return 0.0LF;
+    }
     dvec3 q=stateAt(FIRST,k);
     dvec2 u=velocity(q,k);
     dvec4 xg=dvec4(0.0LF),yg=dvec4(0.0LF);
@@ -210,6 +258,7 @@ double predict(int k) {
 }
 
 dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
+    if(d[MID+k]==0.0LF) return dvec3(0.0LF);
     dvec3 q=stateAt(MID,k);
     double delta=side*(grad.x-grad.y);
     double original=q.x+delta;
@@ -252,21 +301,32 @@ double face(int f) {
     bool left=liveCell(a),right=liveCell(b);
     int base=alongY?SY:SX;
     int kind=indices[p.n+f];
+    // Exactly dry neighbours cannot transport water or pressure.
+    // Positive films still have a gravity wave. A stage can wet dry land.
+    bool wetA=left && d[MID+a]>0.0LF,wetB=right && d[MID+b]>0.0LF;
+    if(!wetA && !wetB && (kind!=3 || left==right)) {
+        for(int i=0;i<5;i++) d[FACES+i*NF+f]=0.0LF;
+        return 0.0LF;
+    }
     dvec3 l=dvec3(0.0LF),r=l;
     if(left && right) {
-        dvec4 first=slopesAt(base,a),second=slopesAt(base,b);
+        dvec4 first=wetA?slopesAt(base,a):dvec4(0.0LF);
+        dvec4 second=wetB?slopesAt(base,b):dvec4(0.0LF);
         double rise=(d[BED+b]-d[BED+a])-0.5LF*(first.y+second.y);
         l=traceAt(a,first,0.5LF,rise,alongY);
         r=traceAt(b,second,-0.5LF,-rise,alongY);
     } else if(left || right) {
         int k=left?a:b;
         double side=left?0.5LF:-0.5LF;
-        dvec4 grad=slopesAt(base,k);
+        dvec4 grad=wetA || wetB?slopesAt(base,k):dvec4(0.0LF);
         dvec3 inside=traceAt(k,grad,side,0.0LF,alongY);
         dvec3 ghost=inside;
         if(kind<=1) ghost.y=-inside.y;
         if(kind==3) {
-            ghost.x=max(0.0LF,(d[STAGE+f]-d[BED+k])-side*grad.y);
+            double level=d[STAGE+f];
+            if(alongY && p.x>0) level=s[14];
+            if(!alongY && p.b>0) level=s[13];
+            ghost.x=max(0.0LF,(level-d[BED+k])-side*grad.y);
             if(ghost.x<=DRY || inside.x<=DRY) ghost.yz=dvec2(0.0LF);
         }
         l=left?inside:ghost;r=right?inside:ghost;
@@ -287,6 +347,7 @@ double face(int f) {
     return speed/(alongY?DY:DX);
 }
 void budget(int k) {
+    if(d[FIRST+k]==0.0LF) {d[LIMITER+k]=1.0LF;return;}
     int w=k+k/NX,b=FX+k;
     double drain=(max(0.0LF,d[FACES+w+1])-min(0.0LF,d[FACES+w]))/DX
                 +(max(0.0LF,d[FACES+b+NX])-min(0.0LF,d[FACES+b]))/DY;
@@ -300,6 +361,9 @@ dvec3 limitedFlux(int f,int a,int b) {
 }
 void advanceCell(int k) {
     int w=k+k/NX,b=FX+k;
+    if(d[FIRST+k]==0.0LF && d[WATER+k]==0.0LF && rainAt(k,s[12])==0.0LF &&
+       d[TAKEN+k]==0.0LF && d[FACES+w]==0.0LF && d[FACES+w+1]==0.0LF &&
+       d[FACES+b]==0.0LF && d[FACES+b+NX]==0.0LF) return;
     int west=neighbor(k,0,-1),east=neighbor(k,0,1);
     int south=neighbor(k,1,-1),north=neighbor(k,1,1);
     dvec3 fw=limitedFlux(w,west,k),fe=limitedFlux(w+1,k,east);
@@ -308,16 +372,18 @@ void advanceCell(int k) {
     fs.z-=d[FACES+4*NF+b];fn.z-=d[FACES+3*NF+b+NX];
     double x=DT/DX,yScale=DT/DY;
     dvec3 q=stateAt(FIRST,k)+x*(fw-fe)+yScale*(fs-fn);
-    q.y-=x*G*d[MID+k]*d[SX+k];
-    q.z-=yScale*G*d[MID+k]*d[SY+k];
+    if(d[MID+k]>0.0LF) {
+        q.y-=x*G*d[MID+k]*d[SX+k];
+        q.z-=yScale*G*d[MID+k]*d[SY+k];
+    }
     if(q.x<0.0LF || !finite64(q.x+q.y+q.z)) {atomicOr(control[0],1u);return;}
     double taken;
-    q=source(drag(q,k),k,taken);
+    q=source(drag(q,k),k,true,taken);
     if(!finite64(q.x+q.y+q.z)) {atomicOr(control[0],1u);return;}
     putState(WATER,k,q);
     d[PEAK+k]=max(d[PEAK+k],q.x);
     d[SOIL+k]+=d[TAKEN+k]+taken;
-    d[ADDED+k]+=DT*d[RAIN+k];
+    d[ADDED+k]+=DT*rainAt(k,0.5LF*(s[11]+s[12]));
     d[EXTERNAL+k]+=x*((west<0?fw.x:0.0LF)-(east<0?fe.x:0.0LF))
                  +yScale*((south<0?fs.x:0.0LF)-(north<0?fn.x:0.0LF));
 }
@@ -330,18 +396,29 @@ void main() {
     if(id==0) {
         for(int i=0;i<20;i++) s[i]=0.0LF;
         s[4]=1e100LF;s[7]=d[9];control[0]=0u;
+        s[16]=d[11];s[17]=d[11]+d[7];
+        if(!finite64(s[17]) || s[17]<=s[16]) s[0]=3.0LF;
     }
 #elif SW_BEGIN
     if(id==0) {
         if(control[0]!=0u) s[0]=1.0LF;
-        s[9]=s[0]==0.0LF && s[1]<d[7] && s[3]<d[8]?1.0LF:0.0LF;
-        DT=min(d[7]-s[1],s[7]>0.0LF?min(d[5],s[7]):d[5]);
+        s[9]=s[0]==0.0LF && s[16]<s[17] && s[3]<d[8]?1.0LF:0.0LF;
+        if(s[9]!=0.0LF) {
+            DT=min(s[17]-s[16],s[7]>0.0LF?min(d[5],s[7]):d[5]);
+            int rain=segment(RAIN_CURVE,p.anchor,true);
+            int x=segment(X_CURVE,p.b,false);
+            int row=segment(Y_CURVE,p.x,false);
+            s[11]=interpolate(rain,p.anchor,0.25LF);
+            s[12]=interpolate(rain,p.anchor,0.75LF);
+            s[13]=interpolate(x,p.b,0.5LF);
+            s[14]=interpolate(row,p.x,0.5LF);
+        }
         s[10]=0.0LF;
     }
 #elif SW_SOURCE
     if(s[9]==0.0LF || id>=p.n || !liveCell(id)) return;
     double taken;
-    dvec3 q=source(stateAt(WATER,id),id,taken);
+    dvec3 q=source(stateAt(WATER,id),id,false,taken);
     d[RECIP+id]=q.x>DRY?1.0LF/q.x:0.0LF;
     putState(FIRST,id,drag(q,id));d[TAKEN+id]=taken;
 #elif defined(SW_PREDICT) || defined(SW_FLUX)
@@ -364,13 +441,14 @@ void main() {
     if(lane==0) {
         double bound=high>0.0LF?0.5LF*CFL/high:1e100LF;
         s[8]=bound;
-        if(control[0]!=0u || !finite64(high) || bound<d[6] || DT<=0.0LF || s[1]+DT==s[1]) {
+        if(control[0]!=0u || !finite64(high) || bound<d[6] || DT<=0.0LF || s[16]+DT==s[16]) {
             s[0]=1.0LF;
         } else {
             s[7]=0.95LF*bound;
             if(DT>bound) s[6]+=1.0LF;
             else {
-                s[10]=1.0LF;s[1]+=DT;s[3]+=1.0LF;
+                s[10]=1.0LF;s[16]+=DT;s[3]+=1.0LF;
+                s[1]=s[16]>=s[17]?d[7]:s[16]-d[11];
                 s[4]=min(s[4],DT);s[5]=max(s[5],DT);
             }
         }
@@ -398,7 +476,7 @@ void main() {
         double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];
         if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
             s[0]=2.0LF;
-        d[9]=s[7];
+        d[9]=s[7];d[11]=s[16];s[2]=s[16];
     }
 #endif
 }

@@ -22,6 +22,26 @@ def _plane(value, shape, name, *, code=None, positive=False):
     return np.ascontiguousarray(np.broadcast_to(raw, shape), dtype="<f8" if code is None else "<i4")
 
 
+def _series(series, *, rain=False):
+    if series is None:
+        return ()
+    times, values = series
+    t = np.ascontiguousarray(times, dtype="<f8")
+    v = np.ascontiguousarray(values, dtype="<f8")
+    if (
+        t.ndim != 1
+        or not 2 <= t.size <= 1_000_000
+        or v.shape != t.shape
+        or not np.isfinite(t).all()
+        or not np.isfinite(v).all()
+        or t[0] > 0
+        or np.any(np.diff(t) <= 0)
+        or (rain and np.any(v < 0))
+    ):
+        raise ValueError("expected increasing forcing times starting at or before zero and finite rates")
+    return t, v
+
+
 class Surface(_TransientWorker):
     """Resident shallow-water plan, with physical fields in SI units.
 
@@ -31,6 +51,13 @@ class Surface(_TransientWorker):
     exterior and mask edges only. Positive hu and hv follow increasing
     column and row. Change forcing between intervals without reconstructing
     the plan. Restore a checkpoint before resuming a failed interval.
+
+    rainfall and stage_series_x/y are optional (times_s, values) pairs.
+    Rain adds to the per-cell rate through rainfall_multiplier and ends
+    at the last knot. Stage curves override prescribed faces on that axis
+    and must cover the interval. Optional exponential_infiltration takes
+    (f0, fd, conductivity), in m/s, m and m/s. This loss adds to the
+    constant infiltration rate and depletes with cumulative infiltration.
     """
 
     def __init__(
@@ -56,6 +83,11 @@ class Surface(_TransientWorker):
         maximum_dt=1.0,
         minimum_dt=0.0,
         fp32_power=True,
+        rainfall=None,
+        rainfall_multiplier=1.0,
+        stage_series_x=None,
+        stage_series_y=None,
+        exponential_infiltration=None,
     ):
         binary = executable()
         if binary is None:
@@ -75,8 +107,26 @@ class Surface(_TransientWorker):
             or not 0 <= minimum_dt <= maximum_dt
         ):
             raise ValueError("invalid mesh or timestep controls")
+        series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
+        counts = [pair[0].size if pair else 0 for pair in series]
+        extra = []
+        if any(counts) or exponential_infiltration is not None:
+            extra.append(np.array([*counts, int(exponential_infiltration is not None)], dtype="<i4"))
+            for pair in series:
+                extra.extend(pair)
+            if rainfall is not None:
+                extra.append(_plane(rainfall_multiplier, self.shape, "rainfall multiplier", positive=True))
+            if exponential_infiltration is not None:
+                initial, decay, conductivity = exponential_infiltration
+                f0 = _plane(initial, self.shape, "initial capacity", positive=True)
+                fd = _plane(decay, self.shape, "decay depth", positive=True)
+                cond = _plane(conductivity, self.shape, "conductivity", positive=True)
+                if np.any(fd <= 0) or np.any(f0 < cond):
+                    raise ValueError("require fd > 0 and f0 >= conductivity")
+                extra.extend((f0, fd, cond))
         planes = (
             np.array([nx, ny, int(bool(fp32_power))], dtype="<i4"),
+            *extra,
             _plane(active_mask, self.shape, "mask", code=1),
             _plane(boundary_x, self.x_faces, "boundary_x", code=3),
             _plane(boundary_y, self.y_faces, "boundary_y", code=3),
@@ -89,12 +139,79 @@ class Surface(_TransientWorker):
             _plane(hv, self.shape, "hv"),
             *self._stages(stage_x, stage_y),
         )
-        self._open([binary, "--surface", "-"])
+        self._open([binary, "--surface-forcing" if extra else "--surface", "-"])
         try:
             self.settings = json.loads(self._write(planes))
         except BaseException:
             self.close()
             raise
+
+    @classmethod
+    def from_floodwarp(cls, state):
+        """Bind an unadvanced FloodWarp HancockSolver.capture_state() snapshot.
+
+        Importing an initial snapshot needs no Warp runtime. For subsequent
+        intervals retain this plan and use its device checkpoints.
+        """
+        config = state["configuration"]
+        if state["time"] != 0 or state["steps"] != 0:
+            raise ValueError("expected an unadvanced FloodWarp state")
+        required = {
+            "method": "fv1_hancock",
+            "limiter": "adaptive",
+            "integration": "unsplit_hancock_strang_drag",
+            "reconstruction": "muscl_ordered_bed_velocity_v2",
+            "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
+            "stage_boundary_momentum": "velocity_extrapolation",
+            "free_boundary_reconstruction": "one_sided",
+            "flux_scheme": "contact_hll",
+            "thin_film_flux_revision": 2,
+        }
+        for name, expected in required.items():
+            if config.get(name) != expected:
+                raise ValueError(f"unsupported FloodWarp {name}")
+        controls = ("dx", "dy", "gravity", "dry_depth", "cfl", "maximum_dt", "minimum_dt")
+        options = {name: config[name] for name in controls}
+        extra = (
+            set(config) - set(required) - set(controls) - {"nx", "ny", "stage_forcing", "manning_precision"}
+        )
+        if extra:
+            raise ValueError(f"unsupported FloodWarp settings {sorted(extra)}")
+        precision = config.get("manning_precision", "fp64")
+        if precision not in ("fp64", "fp32_power"):
+            raise ValueError("unsupported Manning precision")
+        if np.ndim(config["dx"]) or np.ndim(config["dy"]):
+            raise ValueError("uniform FloodWarp grid required")
+        nx, ny = config["nx"], config["ny"]
+        fields = state["arrays"]
+        for key in ("soil", "rain_sum", "inflow", "outflow", "volume_x", "volume_y", "fv2_cfl_predictor"):
+            if np.any(fields[key]):
+                raise ValueError(f"nonzero initial FloodWarp history {key}")
+        q = fields["q"].reshape(ny, nx, 3)
+        if not np.array_equal(fields["maximum"].reshape(ny, nx), q[..., 0]):
+            raise ValueError("noninitial peak water history")
+        for key, target in (
+            ("bed", "bed_elevation"),
+            ("manning", "manning_n"),
+            ("active", "active_mask"),
+            ("rain", "rain"),
+            ("infil", "infiltration"),
+        ):
+            options[target] = fields[key].reshape(ny, nx)
+        if np.any(fields["f0"]) or np.any(fields["conductivity"]):
+            options["exponential_infiltration"] = tuple(
+                fields[key].reshape(ny, nx) for key in ("f0", "fd", "conductivity")
+            )
+        if np.any(state["rain_rates"]):
+            options["rainfall"] = state["rain_times"], state["rain_rates"]
+            options["rainfall_multiplier"] = fields["multiplier"].reshape(ny, nx)
+        for axis, shape in (("x", (ny, nx + 1)), ("y", (ny + 1, nx))):
+            options["boundary_" + axis] = fields["types_" + axis].reshape(shape)
+            options["stage_" + axis] = fields["stages_" + axis].reshape(shape)
+            options["stage_series_" + axis] = config["stage_forcing"][axis]
+        return cls(
+            **options, depth=q[..., 0], hu=q[..., 1], hv=q[..., 2], fp32_power=precision == "fp32_power"
+        )
 
     def _rates(self, rain, infiltration):
         return (
@@ -127,6 +244,7 @@ class Surface(_TransientWorker):
         values = self._values(f"run {duration} {max_steps}", 20)
         return dict(
             elapsed=values[1],
+            time_s=values[2],
             steps=int(values[3]),
             minimum_dt=values[4],
             maximum_dt=values[5],

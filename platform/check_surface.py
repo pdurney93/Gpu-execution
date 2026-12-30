@@ -11,11 +11,80 @@ def compare(first, second):
     with np.load(first) as a, np.load(second) as b:
         start = now()
         np.testing.assert_array_equal(a["work"], b["work"])
-        for name in ("q", "peak"):
+        for name in a.files:
+            if name == "work":
+                continue
             x, y = a[name], b[name]
-            print(name, "maximum absolute error", np.max(np.abs(x - y), axis=(0, 1)))
+            print(
+                name,
+                "maximum absolute error",
+                np.max(np.abs(x - y), axis=tuple(range(x.ndim - 1)) if name == "q" else None),
+            )
             np.testing.assert_allclose(x, y, rtol=1.0e-6, atol=1.0e-7)
         print("independent comparison s", now() - start)
+
+
+def channel_case(mode, path):
+    """Use the seven original channel output times and a warm captured graph."""
+    import warp as wp
+    from validation.hancock_channel import channel
+    from python.gpu_execution.surface import Surface
+
+    vk = mode == "vulkan"
+    device = "cpu" if vk else "cuda:0"
+    wp.init()
+    start = now()
+    solver, _ = channel(nx=256, ny=128, mode=None if mode in ("vulkan", "cuda") else mode, device=device)
+    initial = solver.capture_state()
+    print("fixture with initial snapshot s", now() - start, solver.execution_mode)
+    if vk:
+        start = now()
+        plan = Surface.from_floodwarp(initial)
+        saved = plan.checkpoint()
+        print("setup s", now() - start, plan.settings)
+        plan.run(1.0)
+        plan.restore(saved)
+    else:
+        plan = solver
+        print("warmup", solver.run_device_loop(duration=1.0, use_cuda_graph=True))
+        # Same in-place graph warmup as FloodWarp validation/hancock_channel.py.
+        for name, values in initial["arrays"].items():
+            solver._fields[name].assign(values)
+        solver.time, solver.steps = initial["time"], initial["steps"]
+        solver.ctrl.assign(initial["control"])
+        if solver._tiles is not None:
+            solver._tiles.previous.fill_(1)
+        wp.synchronize_device(device)
+    elapsed = 0.0
+    steps = 0
+    rejected = 0
+    solve = 0.0
+    retrieval = 0.0
+    gates = 0.0
+    outputs = []
+    start = now()
+    for end in (90.0, 120.0, 210.0, 240.0, 330.0, 360.0, 480.0):
+        if vk:
+            report = plan.run(end - elapsed)
+            solve += report["solve_s"]
+            gates += report["balance_check_s"]
+        else:
+            report = plan.run_device_loop(duration=end - elapsed, use_cuda_graph=True)
+            if report["graph_capture_seconds"]:
+                raise RuntimeError("Unexpected graph recapture")
+            solve += report["loop_seconds"]
+        steps += report["steps"]
+        rejected += report["rejected_cfl_trials"]
+        elapsed = end
+        t = now()
+        outputs.append(plan.get_conservative_state())
+        retrieval += now() - t
+    print("wall s", now() - start, "solve s", solve, "outputs s", retrieval, "volume gate s", gates)
+    print("steps", steps, "rejections", rejected)
+    print(report if vk else plan.cumulative_accounting())
+    if vk:
+        plan.close()
+    np.savez(path, q=outputs, work=[steps, rejected])
 
 
 def run(device, path):
@@ -102,7 +171,8 @@ def run(device, path):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("cuda", "vulkan", "compare"))
+    parser.add_argument("mode", choices=("cuda", "vulkan", "tiles", "hybrid", "compare"))
+    parser.add_argument("--channel", action="store_true")
     parser.add_argument("path")
     parser.add_argument("candidate", nargs="?")
     args = parser.parse_args()
@@ -110,5 +180,9 @@ if __name__ == "__main__":
         if not args.candidate:
             parser.error("supply both receipts")
         compare(args.path, args.candidate)
+    elif args.channel:
+        channel_case(args.mode, args.path)
+    elif args.mode in ("tiles", "hybrid"):
+        parser.error("tiles and hybrid require --channel")
     else:
         run(args.mode, args.path)

@@ -4,6 +4,65 @@
 use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
 use std::time::Instant;
 
+/// Knot counts in rain, X stage and Y stage order. Each series stores
+/// all knot times followed by all values. Nonempty rain appends a spatial
+/// multiplier plane. Exponential losses append f0, fd and conductivity.
+#[derive(Default)]
+pub struct SurfaceForcing {
+    pub counts: [usize; 3],
+    pub exponential: bool,
+    pub data: Vec<f64>,
+}
+
+impl SurfaceForcing {
+    pub fn len_for(&self, n: usize) -> Result<usize> {
+        let mut size = if self.exponential { 3 * n } else { 0 };
+        if self.counts[0] > 0 {
+            size += n;
+        }
+        for count in self.counts {
+            if count == 1 || count > 1_000_000 {
+                return Err("invalid surface series size".into());
+            }
+            size += 2 * count;
+        }
+        Ok(size)
+    }
+
+    fn validate(&self, n: usize) -> Result<()> {
+        if self.data.len() != self.len_for(n)? || self.data.iter().any(nonfinite) {
+            return Err("invalid surface forcing values".into());
+        }
+        let mut data = self.data.as_slice();
+        for (axis, count) in self.counts.into_iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            if data[0] > 0. || (axis == 0 && data[count..2 * count].iter().any(negative)) {
+                return Err("invalid start time or rainfall".into());
+            }
+            for i in 1..count {
+                if data[i] <= data[i - 1] {
+                    return Err("unordered surface series".into());
+                }
+            }
+            data = &data[2 * count..];
+        }
+        if data.iter().any(negative) {
+            return Err("negative surface coefficient".into());
+        }
+        if self.exponential {
+            let soil = &data[data.len() - 3 * n..];
+            for k in 0..n {
+                if soil[n + k] <= 0. || soil[k] < soil[2 * n + k] {
+                    return Err("invalid infiltration parameters".into());
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub struct Surface {
     engine: Engine,
     start: Replay,
@@ -49,6 +108,7 @@ impl Surface {
         mixed_drag: bool,
         ids: &[i32],
         values: &[f64],
+        forcing: SurfaceForcing,
         pci: &str,
     ) -> Result<Self> {
         let (n, f) = Self::dimensions(nx, ny)?;
@@ -65,6 +125,7 @@ impl Surface {
         {
             return Err("invalid surface fields or controls".into());
         }
+        forcing.validate(n)?;
         let mut data = vec![0.; 16 + 11 * n + f];
         data[..7].copy_from_slice(&values[..7]);
         data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
@@ -98,8 +159,15 @@ impl Surface {
             f as i32,
             i32::from(mixed_drag),
         ]);
+        for (i, count) in forcing.counts.into_iter().enumerate() {
+            p[6 + i] = count as i32;
+        }
+        p[9] = i32::from(forcing.exponential);
         unsafe {
-            let engine = Engine::explicit(pci, "sw_", fields, ids, f, None)?;
+            let engine = Engine::explicit(pci, "sw_", fields + forcing.data.len(), ids, f, None)?;
+            if !forcing.data.is_empty() {
+                engine.write_fields(fields, &forcing.data)?;
+            }
             engine.write_fields(0, &data)?;
             let mut cmd = engine.record()?;
             cmd.launch("sw_init", p, 1);
@@ -142,7 +210,7 @@ impl Surface {
     }
 
     fn regions(&self) -> [(usize, usize); 2] {
-        [(9, 1), (16 + 2 * self.n, 9 * self.n + self.faces)]
+        [(9, 3), (16 + 2 * self.n, 9 * self.n + self.faces)]
     }
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;

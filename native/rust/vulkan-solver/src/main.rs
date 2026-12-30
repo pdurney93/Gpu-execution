@@ -19,8 +19,8 @@ fn main() -> Result<()> {
     let mode = args.get(5).map(String::as_str).unwrap_or("auto");
     let lines = env::var("DW_VK_LINES").as_deref() == Ok("1");
     let pci = env::var("DW_VK_PCI").unwrap_or_default();
-    if args[1] == "--surface" {
-        return session::surface(&pci);
+    if matches!(args[1].as_str(), "--surface" | "--surface-forcing") {
+        return session::surface(&pci, args[1] == "--surface-forcing");
     }
     if matches!(
         args[1].as_str(),

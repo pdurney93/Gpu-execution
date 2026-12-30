@@ -71,6 +71,65 @@ class SurfaceTest(unittest.TestCase):
                 plan.get_cumulative_depths()[:, 0, 0], [2e-5, 2e-5, status["boundary_net_m3"] / 6]
             )
 
+    def test_timed_rainfall_and_absolute_clock(self):
+        z = np.zeros((1, 3))
+        factor = np.array([[0.0, 1.0, 3.0]])
+        with Surface(
+            bed_elevation=z,
+            dx=1,
+            dy=1,
+            active_mask=[[1, 0, 1]],
+            rainfall=([0.0, 0.55, 0.7], [0.0, 0.1, 0.1]),
+            rainfall_multiplier=factor,
+        ) as plan:
+            plan.run(0.4)
+            save = plan.checkpoint()
+            report = plan.run(0.6)
+            self.assertEqual(report["time_s"], 1.0)
+            self.assertAlmostEqual(report["rain_m3"], 3 * (0.055 / 2 + 0.015))
+            self.assertAlmostEqual(report["water_m3"], report["rain_m3"])
+            plan.restore(save)
+            replay = plan.run(0.7)
+            self.assertEqual(replay["time_s"], 1.1)
+            self.assertAlmostEqual(replay["water_m3"], report["water_m3"])
+
+    def test_exponential_infiltration(self):
+        # A single step has two split source intervals. Compute each
+        # midpoint with the history carried forward from the prior split.
+        history = 0.0
+        for _ in range(2):
+            rate = 0.01 + 0.09 * np.exp(-history / 0.2)
+            history += 0.05 * (0.01 + 0.09 * np.exp(-(history + 0.025 * rate) / 0.2))
+        with Surface(
+            bed_elevation=[[0]], depth=1, dx=4, dy=4, exponential_infiltration=(0.1, 0.2, 0.01)
+        ) as plan:
+            report = plan.run(0.1)
+            self.assertEqual(report["steps"], 1)
+            self.assertAlmostEqual(report["infiltration_m3"], 16 * history, places=12)
+
+    def test_overlapping_forcing_and_stage_coverage(self):
+        with Surface(
+            bed_elevation=[[0]],
+            dx=3,
+            dy=3,
+            boundary_x=[[3, 0]],
+            boundary_y=[[0], [3]],
+            stage_series_x=([0, 0.1, 0.25], [0, 0.02, 0.1]),
+            stage_series_y=([0, 0.05, 0.25], [0, 0.1, 0.05]),
+        ) as plan:
+            backup = plan.checkpoint()
+            report = plan.run(0.25)
+            self.assertEqual(report["steps"], 3)
+            self.assertGreater(report["boundary_net_m3"], 0)
+            q = plan.get_conservative_state()
+            plan.restore(backup)
+            plan.run(0.05)
+            plan.run(0.05)
+            plan.run(0.15)
+            np.testing.assert_allclose(q, plan.get_conservative_state(), atol=1e-12)
+            with self.assertRaisesRegex(RuntimeError, "solver guard"):
+                plan.run(0.1)
+
     def test_guard_and_validation(self):
         z = np.zeros((2, 2))
         for bad in (

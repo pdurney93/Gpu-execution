@@ -51,7 +51,7 @@ process peak memory. The independent comparison was outside both timers.
 Use uniform rectangular meshes, static masks and reflecting, free or
 velocity-extrapolated stage faces. Update prescribed stages, rain and
 finite-supply loss rates between calls. No automatic conversion of
-FloodWarp projects, graded grids, sparse tiles, structures, stage series
+FloodWarp project files, graded grids, sparse tiles, structures
 or implicit gravity is implied by this result. Only signed net boundary
 depth is available per cell. The full face-volume ledger remains pending.
 
@@ -76,3 +76,49 @@ above, 42 steps, one rejection and the maximum field errors were unchanged
 at the reported precision. Net volume error was -1.46e-11 m³. Loading
 and independently checking the two saved results took 0.126 s outside
 the warm timers. These are single measurements on one workload.
+
+## Resident channel storm sequence
+
+Use Surface.from_floodwarp(solver.capture_state()) at time zero with the
+native FloodWarp Hancock configuration. It checks the numerical options
+before binding. Further intervals and checkpoints use the Vulkan plan.
+The absolute simulation clock, finite-support piecewise-linear rain,
+per-cell multipliers, optional exponential infiltration history and
+both stage series remain on device. Trial durations stop at every knot
+before midpoint stage or split source sampling. Static and changing
+stage levels apply to the velocity-extrapolated boundary law.
+
+Add FloodWarp's repository root and src directory to PYTHONPATH.
+The CUDA runs use the original validation/hancock_channel.py fixture and
+in-place graph warmup. Vulkan binds the same fixture's initial arrays.
+Run each job separately.
+
+```sh
+for mode in cuda tiles hybrid vulkan
+do
+    python platform/check_surface.py --channel "$mode" "/tmp/$mode.npz"
+done
+python platform/check_surface.py compare /tmp/hybrid.npz /tmp/vulkan.npz
+```
+
+GTX 1050, 256 × 128, 480 simulated seconds, four wet channel rows,
+three storms and the original seven reporting times. Warm seconds
+exclude compilation, graph capture, setup and checkpoint restoration.
+
+|Mode|Numerical|Endpoint readback|Balance gate|Warm wall|
+|---|---:|---:|---:|---:|
+|Warp CUDA factory dense|0.4512|0.0031|separate accounting|0.4557|
+|Warp CUDA tiles|0.3315|0.0016|separate accounting|0.3349|
+|Warp CUDA hybrid|0.3057|0.0015|separate accounting|0.3087|
+|Shared Vulkan before dry optimization|0.5339|0.0252|0.0020|0.5641|
+|Shared Vulkan with exact dry shortcut|0.3377|0.0233|0.0021|0.3647|
+
+CUDA fixture preparation including the initial snapshot took 75, 88
+and 76 ms respectively. The initial CPU fixture for binding took 22 ms.
+Vulkan setup with a driver cache hit and initial checkpoint took 80 ms.
+All modes accepted 662 steps and rejected one. Maximum errors across
+the seven fields were 4.61e-9 m for h and 1.76e-8 and 1.18e-9 m²/s
+for hu and hv. Both budgets closed within 1.5e-11 m³. The saved field
+comparison took 0.168 s separately. CUDA hybrid was fastest. The Vulkan
+shortcut applies only at zero depth and leaves positive films and
+stage-driven inundation active.
