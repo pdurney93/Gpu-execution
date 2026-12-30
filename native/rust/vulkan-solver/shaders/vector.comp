@@ -419,13 +419,7 @@ void main() {
         d[p.weight+5*p.n+i]=anchor;
 #endif
         flow=q-div;
-        // Keep the last accepted Newton increment until a damped trial passes.
-    if(p.pass!=0 && p.col==0 && iterations==0.0LF) {
-        int mid=max(p.anchor,p.b)+p.n;
-        d[mid+p.n+i]=d[p.adj+mid+i];
-        d[p.delta+i]=0.0LF;
-    }
-    double diag=d[p.scale+i];
+        double diag=d[p.scale+i];
         int dis=indices[p.colour+i];
         bool forced=q!=0.0LF;
         if (p.h0!=0) {
