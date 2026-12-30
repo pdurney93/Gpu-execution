@@ -118,6 +118,8 @@ class Surface(_TransientWorker):
         limiter="adaptive",
         cfl_policy="legacy",
         timestep_predictor="legacy",
+        implicit_gravity=False,
+        local_switching=False,
         rainfall=None,
         rainfall_multiplier=1.0,
         stage_series_x=None,
@@ -166,9 +168,18 @@ class Surface(_TransientWorker):
             raise ValueError("expected legacy, geometric or damped timestep predictor")
         if execution_mode not in ("dense", "tiles"):
             raise ValueError("expected dense or tiles execution")
+        if not isinstance(implicit_gravity, bool) or not isinstance(local_switching, bool):
+            raise ValueError("gravity and local switching require booleans")
+        if local_switching and not implicit_gravity:
+            raise ValueError("local switching requires gravity projection")
+        if implicit_gravity and (execution_mode != "dense" or widths or dx != dy
+                                 or limiter != "adaptive" or cfl_policy != "legacy"):
+            raise ValueError("gravity requires uniform square cells, adaptive slopes and legacy CFL")
+        self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
-            execution_mode == "tiles"
+            implicit_gravity
+            or execution_mode == "tiles"
             or limiter != "adaptive"
             or cfl_policy != "legacy"
             or timestep_predictor != "legacy"
@@ -226,9 +237,14 @@ class Surface(_TransientWorker):
         if controls_header:
             # Older workers must reject these choices rather than run defaults.
             command = "--surface-tiles" if execution_mode == "tiles" else "--surface-options"
+        if implicit_gravity:
+            command = "--surface-local" if local_switching else "--surface-gravity"
         self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))
+            if implicit_gravity and (not self.settings.get("surface_implicit_gravity")
+                                     or self.settings.get("surface_local_switching") != local_switching):
+                raise RuntimeError("Worker did not prepare the requested gravity projection")
         except BaseException:
             self.close()
             raise
@@ -254,6 +270,9 @@ class Surface(_TransientWorker):
             "flux_scheme": "contact_hll",
             "thin_film_flux_revision": 2,
         }
+        if config.get("implicit_gravity"):
+            required["integration"] = ("local_semi_implicit_gravity_v1" if config.get("local_switching")
+                                       else "semi_implicit_gravity_v1")
         if config.get("limiter") == "adaptive":
             required["shock_sensor"] = "compressive_froude_band_one_cell_halo_v1"
         for name, expected in required.items():
@@ -262,6 +281,8 @@ class Surface(_TransientWorker):
         controls = ("dx", "dy", "gravity", "dry_depth", "cfl", "maximum_dt", "minimum_dt")
         options = {name: config[name] for name in controls}
         options.update(
+            implicit_gravity=config.get("implicit_gravity", False),
+            local_switching=config.get("local_switching", False),
             limiter=config.get("limiter"),
             cfl_policy=config.get("cfl_policy", "legacy"),
             timestep_predictor=config.get("timestep_predictor", "legacy"),
@@ -398,13 +419,15 @@ class Surface(_TransientWorker):
             raise ValueError("invalid duration or step limit")
         if record_clock:
             values = np.frombuffer(self._call(f"clock {duration} {max_steps}"), dtype="<f8")
-            if values.size < 86 or values.size != 86 + 2 * int(values[3]):
+            size = self._statistics_size
+            if values.size < size or values.size != size + 2 * int(values[3]):
                 raise RuntimeError("incomplete surface step history")
-            report = self._report(values[:86], True)
-            report["schedule"] = values[86:].reshape(-1, 2)
+            report = self._report(values[:size], True)
+            report["schedule"] = values[size:].reshape(-1, 2)
             return report
+        statistics = statistics or self._statistics_size > 86
         command = "run_stats" if statistics else "run"
-        values = self._values(f"{command} {duration} {max_steps}", 86 if statistics else 20)
+        values = self._values(f"{command} {duration} {max_steps}", self._statistics_size if statistics else 20)
         return self._report(values, statistics)
 
     def replay_steps(self, schedule):
@@ -437,7 +460,7 @@ class Surface(_TransientWorker):
                     raise ReplayCFLViolation(str(error)) from error
                 raise
             values = np.frombuffer(raw, dtype="<f8")
-            if (len(values) != 86 or values[3] != len(block) or values[6] != 0.
+            if (len(values) != self._statistics_size or values[3] != len(block) or values[6] != 0.
                     or values[2] != ends[offset+len(block)-1]):
                 raise RuntimeError("Incomplete surface replay")
             if totals is None:
@@ -452,7 +475,12 @@ class Surface(_TransientWorker):
                 totals[16:19] += values[16:19]
                 totals[19] = totals[19]+values[19] if min(totals[19], values[19]) >= 0 else -1.
                 totals[20] = values[20]
-                totals[21:] += values[21:]
+                totals[21:90] += values[21:90]
+                if self._statistics_size > 86:
+                    totals[90] = max(totals[90], values[90])
+                    totals[91:93] += values[91:93]
+                    totals[93] = max(totals[93], values[93])
+                    totals[94:] += values[94:]
         totals[1] = ends[-1]-starts[0]
         totals[2] = ends[-1]
         return self._report(totals, True)
@@ -462,7 +490,7 @@ class Surface(_TransientWorker):
         cap = float(cap)
         if not np.isfinite(cap) or cap <= 0:
             raise ValueError("expected a finite positive step limit")
-        return self._report(self._values(f"step {cap}", 86), True)
+        return self._report(self._values(f"step {cap}", self._statistics_size), True)
 
     @staticmethod
     def _report(values, statistics):
@@ -491,8 +519,14 @@ class Surface(_TransientWorker):
             result.update(
                 next_dt=values[20],
                 dt_rms_s=np.sqrt(values[21] / result["steps"]),
-                dt_histogram=np.asarray(values[22:], dtype=np.int64),
+                dt_histogram=np.asarray(values[22:86], dtype=np.int64),
             )
+        if len(values) == 96:
+            result.update(pressure_steps=int(values[86]), pressure_iterations=int(values[87]),
+                          pressure_chebyshev_sweeps=int(values[88]), pressure_retries=int(values[89]),
+                          pressure_residual_fraction=values[90], local_steps=int(values[91]),
+                          local_substeps=10 * int(values[91]), local_cell_steps=int(values[92]),
+                          local_peak_cells=int(values[93]))
         return result
 
     def _fields(self, first, count):

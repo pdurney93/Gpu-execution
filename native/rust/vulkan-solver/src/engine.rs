@@ -192,7 +192,14 @@ impl Engine {
         let mode = if c.shuffle32 { "lanes" } else { "shared" };
         let column = c.group_size >= 1024 && c.shuffle32 && rows <= 4096;
         let basis = 8 * rows * restart;
-        let state = if linear.is_some() { 4608 } else { REPORT };
+        let gravity = prefix == "sw_" && specialization.unwrap_or(0) & 256 != 0;
+        let state = if linear.is_some() {
+            4608
+        } else if gravity {
+            96
+        } else {
+            REPORT
+        };
         let sizes = [8 * fields, 4 * indices.len(), basis, basis, 8 * state, 4096];
         let mut buffers = Vec::new();
         for size in sizes {
@@ -202,6 +209,18 @@ impl Engine {
         let (staging, layout, set) = bindings(&mut c, &buffers, &sizes)?;
         let mut pipelines = HashMap::new();
         for &(name, reduction, width, variant, blob) in SHADERS {
+            if specialization.unwrap_or(0) & 512 == 0
+                && (name.starts_with("sw_gr_local_")
+                    || matches!(
+                        name,
+                        "sw_gr_mark" | "sw_gr_pack" | "sw_gr_enable" | "sw_gr_next"
+                    ))
+            {
+                continue;
+            }
+            if name.starts_with("sw_gr_") && !gravity {
+                continue;
+            }
             let krylov = linear.is_some()
                 && (name.starts_with("fv_")
                     || matches!(
@@ -749,7 +768,7 @@ impl Commands<'_> {
         // Tiled surface plans reuse the control buffer for two indirect
         // dispatch triples. Never overwrite counts still being consumed.
         let tiled = p[15] != 0 && name.starts_with("sw_");
-        if tiled && name == "sw_begin" {
+        if (tiled && name == "sw_begin") || matches!(name, "sw_gr_select" | "sw_gr_enable") {
             c.barrier(self.cmd, Stage::DRAW_INDIRECT, COMPUTE);
         }
         if gate {
@@ -764,7 +783,13 @@ impl Commands<'_> {
             0,
             bytes(&p),
         );
-        if tiled && matches!(name, "sw_predict" | "sw_flux" | "sw_donor" | "sw_commit") {
+        if name.starts_with("sw_gr_local_") {
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 140 * 4);
+        } else if name == "sw_gr_sweep" {
+            c.device
+                .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 64 + 12 * p[28] as u64);
+        } else if tiled && matches!(name, "sw_predict" | "sw_flux" | "sw_donor" | "sw_commit") {
             let offset = if name == "sw_flux" { 28 } else { 16 };
             c.device
                 .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], offset);
@@ -783,7 +808,10 @@ impl Commands<'_> {
         c.barrier(
             self.cmd,
             COMPUTE,
-            if gate || (tiled && name == "sw_queue") {
+            if gate
+                || (tiled && name == "sw_queue")
+                || matches!(name, "sw_gr_select" | "sw_gr_enable")
+            {
                 COMPUTE | Stage::DRAW_INDIRECT
             } else {
                 COMPUTE

@@ -22,6 +22,8 @@ fn main() -> Result<()> {
     if matches!(
         args[1].as_str(),
         "--surface"
+            | "--surface-local"
+            | "--surface-gravity"
             | "--surface-options"
             | "--surface-tiles"
             | "--surface-forcing"

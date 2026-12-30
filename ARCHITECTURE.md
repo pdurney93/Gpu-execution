@@ -109,6 +109,36 @@ without a host decision. The first trial covers all tiles. Retain old
 work until an accepted clearing pass resets stale face discharges.
 Rejected trials never advance volumes or cumulative water ledgers.
 
+### Uniform Hancock gravity projection
+
+FloodWarp owns the selection criteria in `hancock_pressure.py` and
+`hancock_local.py`. The direct implementation in `surface_gravity.glsl`
+and `surface_band.glsl` uses the same FP64 Hancock reconstruction, source,
+donor and accepted commit shaders as explicit execution. The worker modes
+`--surface-gravity` and `--surface-local` require square cells, adaptive
+limiting, dense execution and the legacy CFL policy. The prepared response
+identifies both options. Older workers must reject these commands.
+
+The screen compares the attainable gravity-wave gain to four, with a
+Froude veto. The local option permits a five-cell halo around a small
+exposed region, with a wet-neighbour guard and a capacity of one quarter
+of active cells. The GPU packs the band, advances ten Hancock substeps
+against the exterior and averages both sides of each interface flux.
+The interior and band share one donor budget and one acceptance decision.
+Band scratch aliases inactive pressure vectors only between screening and
+assembly. Keep the horizontal dilation plane separate from packed records.
+
+East and north weights define the symmetric positive definite operator
+I + L. The inverse diagonal, right hand side and first Jacobi iterate
+share a pass. A bounded Chebyshev recurrence uses 14, 32 or 40 iterations
+according to the diagonal bound. Small or stiff cases can use a single
+workgroup diagonal PCG solve with at most 200 iterations. The solver
+starts from zero and tests the true squared residual against
+`1.01 * max(1e-24 * cells, 1e-18 * dot(b,b))`. Failure halves the trial
+limit. Only accepted trials update water, momentum, peaks and ledgers.
+Fixed-clock trials enforce the same limits. They can change hydraulic
+branches under perturbation and do not provide hydraulic derivatives.
+
 ### Transfer accounting
 
 Session.take_transfers() consumes the staged upload and download byte counts

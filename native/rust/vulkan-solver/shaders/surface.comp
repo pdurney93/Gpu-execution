@@ -196,6 +196,8 @@ dvec3 source(dvec3 q,int k,bool second,out double taken) {
     return dvec3(h,q.yz*scale);
 }
 
+#include "surface_gravity.glsl"
+
 bool shock(int a,int b,int axis) {
     if(a<0 || b<0) return false;
     double l=d[FIRST+a],r=d[FIRST+b];
@@ -261,9 +263,10 @@ double maximumSignal(double val) {
     }
     return speeds[0];
 }
-dvec2 predict(int k) {
+dvec2 predict(int k,double duration) {
     if(d[FIRST+k]==0.0LF) {
         d[MID+k]=0.0LF;
+        if(GRAVITY && PROJECT) {d[SX+k]=0.0LF;d[SY+k]=0.0LF;}
         // Other trace components are dead until the cell holds water.
         return dvec2(0.0LF);
     }
@@ -275,7 +278,7 @@ dvec2 predict(int k) {
         xg=slope(k,0,q,u);
         yg=slope(k,1,q,u);
         dvec2 jump=dvec2(xg.x-xg.y,yg.x-yg.y);
-        double halfDt=0.5LF*DT;
+        double halfDt=0.5LF*duration;
         double dh=-halfDt*(dot(u,jump/dvec2(xSize(k),ySize(k)))+q.x*(xg.z/xSize(k)+yg.w/ySize(k)));
         dvec2 du=-halfDt*(u.x*xg.zw/xSize(k)+u.y*yg.zw/ySize(k)+G*dvec2(xg.x/xSize(k),yg.x/ySize(k)));
         mid+=dvec3(dh,u*dh+q.x*du);
@@ -334,6 +337,9 @@ double face(int f) {
     bool left=liveCell(a),right=liveCell(b);
     int base=alongY?SY:SX;
     int kind=indices[p.n+f];
+#ifndef SW_GR_LOCAL_FLUX
+    if(GRAVITY && PROJECT && gravityFace(f,a,b,base,int(alongY))) return 0.0LF;
+#endif
     // Exactly dry neighbours cannot transport water or pressure.
     // Positive films still have a gravity wave. A stage can wet dry land.
     bool wetA=left && d[MID+a]>0.0LF,wetB=right && d[MID+b]>0.0LF;
@@ -384,6 +390,7 @@ double face(int f) {
     if(GRADED!=0 && b>=0 && b<p.n) distance=min(distance,sizeAlong(b,axis));
     return speed/distance;
 }
+#include "surface_band.glsl"
 void budget(int k) {
     if(d[FIRST+k]==0.0LF) {d[LIMITER+k]=1.0LF;return;}
     int w=k+k/NX,b=FX+k;
@@ -459,7 +466,7 @@ shared double losses[256];
 #endif
 void main() {
 #ifdef SW_INIT
-    if(id<66) d[p.bc+id]=0.0LF;
+    if(id<(GRAVITY?76:66)) d[p.bc+id]=0.0LF;
     if(id==0) {
         for(int i=0;i<20;i++) s[i]=0.0LF;
         s[4]=1e100LF;s[7]=d[9];control[0]=0u;
@@ -543,6 +550,82 @@ void main() {
     dvec3 q=source(stateAt(WATER,k),k,false,taken);
     d[RECIP+k]=q.x>DRY?1.0LF/q.x:0.0LF;
     putState(FIRST,k,drag(q,k));d[TAKEN+k]=taken;
+#elif defined(SW_GR_SCREEN)
+    if(s[9]==0.0LF) return;
+    writePart(combineGravity(screenCell(id),false));
+#elif defined(SW_GR_CHOOSE)
+    if(s[9]==0.0LF) return;
+    dvec4 sig=reduceGravity(false);
+    if(lane==0) chooseGravity(sig);
+#elif defined(SW_GR_MARK)
+    if(s[9]!=0.0LF && CANDIDATE && id<p.n) dilateX(id);
+#elif defined(SW_GR_PACK)
+    if(s[9]!=0.0LF && CANDIDATE && liveCell(id)) packBand(id);
+#elif defined(SW_GR_ENABLE)
+    if(id==0) enableBand();
+#elif defined(SW_GR_LOCAL_PREDICT) || defined(SW_GR_LOCAL_FLUX) || defined(SW_GR_LOCAL_ADVANCE) || defined(SW_GR_LOCAL_AVERAGE)
+    if(id>=BAND_SIZE || DT>BOUND) return;
+    int cell=int(d[BAND_CELLS+id]);
+#ifdef SW_GR_LOCAL_PREDICT
+    dvec2 rate=predict(cell,SUB_DT);
+    d[BAND_SPEED+id]=max(rate.x,rate.y);
+#elif defined(SW_GR_LOCAL_FLUX)
+    localFlux(id,cell);
+#elif defined(SW_GR_LOCAL_ADVANCE)
+    advanceBand(id,cell);
+#else
+    averageBand(id,cell);
+#endif
+#elif defined(SW_GR_NEXT)
+    if(control[140]==0u) return;
+    double rate=0.0LF;
+    for(int i=lane;i<BAND_SIZE;i+=256) rate=max(rate,d[BAND_SPEED+i]);
+    double high=maximumSignal(rate);
+    if(lane==0) {
+        if(high>0.0LF) BOUND=min(BOUND,10.0LF*(0.5LF*CFL/high));
+        if(control[138]!=0u) BOUND=min(BOUND,0.5LF*DT);
+    }
+#elif defined(SW_GR_LIMIT)
+    if(s[9]==0.0LF || !PROJECT) return;
+    double rate=0.0LF;
+    for(int j=lane;j<SIGNALS;j+=256) rate=max(rate,d[SIGNAL+j]);
+    rate=maximumSignal(rate);
+    if(lane==0) {
+        if(rate>0.0LF) BOUND=min(BOUND,0.5LF*CFL/rate);
+        s[22]=DT<=BOUND && control[0]==0u?1.0LF:0.0LF;
+    }
+#elif defined(SW_GR_MATRIX)
+    if(s[9]==0.0LF || !SOLVE) return;
+    dvec4 value=dvec4(0.0LF);
+    if(id<p.n) value=matrixCell(id);
+    writePart(combineGravity(value,true));
+#elif defined(SW_GR_SELECT)
+    if(s[9]!=0.0LF && SOLVE) {
+        dvec4 metric=reduceGravity(true);
+        if(lane==0) selectGravity(metric);
+    } else if(lane==0) DEGREE=0.0LF;
+    memoryBarrierBuffer();
+    barrier();
+    if(lane<40) {
+        control[16+3*lane]=lane<int(DEGREE)?uint(blocks):0u;
+        control[17+3*lane]=1u;
+        control[18+3*lane]=1u;
+    }
+#elif defined(SW_GR_SWEEP)
+    if(id<p.n) sweepGravity(id);
+#elif defined(SW_GR_PCG)
+    if(DEGREE<0.0LF) pressurePCG();
+#elif defined(SW_GR_MID)
+    if(s[9]==0.0LF || !SOLVE) return;
+    dvec4 value=dvec4(0.0LF);
+    if(id<p.n) value=midpointCell(id);
+    writePart(combineGravity(value,true));
+#elif defined(SW_GR_CHECK)
+    if(s[9]==0.0LF || !SOLVE) return;
+    dvec4 metrics=reduceGravity(true);
+    if(lane==0) checkGravity(metrics);
+#elif defined(SW_GR_CORRECT)
+    if(s[9]!=0.0LF && SOLVE && DT<=BOUND && id<NF) correctGravity(id);
 #elif SW_QUEUE
     if(s[9]==0.0LF || id>=TILES) return;
     // Enqueue a halo so each wet tile has all incident faces, including
@@ -570,7 +653,7 @@ void main() {
         int k=tileCell(int(d[QUEUE+group]));
 #ifdef SW_PREDICT
         offset=SIGNAL;
-        if(liveCell(k)) rate=predict(k);
+        if(liveCell(k)) rate=predict(k,DT);
 #else
         int axis=int(gl_WorkGroupID.y);
         offset=SIGNAL+(axis+1)*TILES;
@@ -595,7 +678,7 @@ void main() {
     if(last<FX) skip=last/(NX+1)+1<int(control[1]) || first/(NX+1)>=int(control[2])+1;
     if(first>=FX) skip=(last-FX)/NX+1<int(control[1]) || (first-FX)/NX>=int(control[2])+2;
 #endif
-    if(skip) {
+    if(skip && !(GRAVITY && PROJECT)) {
         if(lane==0) {
             d[offset+group]=0.0LF;
             if(DIRECTIONAL) d[offset+SIGNALS+group]=0.0LF;
@@ -603,11 +686,14 @@ void main() {
         return;
     }
 #ifdef SW_PREDICT
-    if(id<p.n && liveCell(id)) rate=predict(id);
+    if(id<p.n && liveCell(id)) rate=predict(id,DT);
 #else
     if(id<NF) rate[id<FX?0:1]=face(id);
 #endif
     }
+#ifdef SW_PREDICT
+    if(GRAVITY && PROJECT) rate=dvec2(0.0LF);
+#endif
     double high=maximumSignal(DIRECTIONAL?rate.x:max(rate.x,rate.y));
     if(lane==0) d[offset+group]=high;
     if(DIRECTIONAL) {
@@ -630,6 +716,7 @@ void main() {
     }
     if(lane==0) {
         double bound=high>0.0LF?(DIRECTIONAL?CFL:0.5LF*CFL)/high:1e100LF;
+        if(GRAVITY && PROJECT) bound=BOUND;
         s[8]=bound;
         if(control[0]!=0u || !finite64(high) || bound<d[6] || DT<=0.0LF || s[16]+DT==s[16]) {
             s[0]=1.0LF;

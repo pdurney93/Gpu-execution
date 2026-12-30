@@ -416,6 +416,8 @@ fn prepared(
     surface: Option<&gpu_execution_fvm::Surface>,
 ) -> Result<()> {
     let surface_controls = surface.is_some();
+    let gravity = surface.is_some_and(gpu_execution_fvm::Surface::implicit_gravity);
+    let local = surface.is_some_and(gpu_execution_fvm::Surface::local_switching);
     let stats = if std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1") {
         surface.map(gpu_execution_fvm::Surface::take_transfers)
     } else {
@@ -430,7 +432,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -467,32 +469,35 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     let started = std::time::Instant::now();
     let mut forcing = SurfaceForcing {
         tiles: mode == "--surface-tiles",
+        implicit_gravity: matches!(mode, "--surface-gravity" | "--surface-local"),
+        local_switching: mode == "--surface-local",
         ..SurfaceForcing::default()
     };
-    let (restart, graded) = if forcing.tiles || mode == "--surface-options" {
-        let options = read_values::<i32>(&mut input, 5)?;
-        forcing.limiter = match options[0] {
-            0 => SurfaceLimiter::Adaptive,
-            1 => SurfaceLimiter::Mc,
-            2 => SurfaceLimiter::Minmod,
-            _ => return Err("invalid slope limiter".into()),
+    let (restart, graded) =
+        if forcing.tiles || forcing.implicit_gravity || mode == "--surface-options" {
+            let options = read_values::<i32>(&mut input, 5)?;
+            forcing.limiter = match options[0] {
+                0 => SurfaceLimiter::Adaptive,
+                1 => SurfaceLimiter::Mc,
+                2 => SurfaceLimiter::Minmod,
+                _ => return Err("invalid slope limiter".into()),
+            };
+            if !matches!(options[1], 0 | 1)
+                || !matches!(options[2], 0..=2)
+                || options[3..].iter().any(|&v| v != 0 && v != 1)
+            {
+                return Err("invalid surface options".into());
+            }
+            forcing.directional_cfl = options[1] != 0;
+            forcing.geometric_predictor = options[2] == 1;
+            forcing.damped_predictor = options[2] == 2;
+            (options[3] != 0, options[4] != 0)
+        } else {
+            (
+                mode.ends_with("-restart"),
+                mode.starts_with("--surface-grid"),
+            )
         };
-        if !matches!(options[1], 0 | 1)
-            || !matches!(options[2], 0..=2)
-            || options[3..].iter().any(|&v| v != 0 && v != 1)
-        {
-            return Err("invalid surface options".into());
-        }
-        forcing.directional_cfl = options[1] != 0;
-        forcing.geometric_predictor = options[2] == 1;
-        forcing.damped_predictor = options[2] == 2;
-        (options[3] != 0, options[4] != 0)
-    } else {
-        (
-            mode.ends_with("-restart"),
-            mode.starts_with("--surface-grid"),
-        )
-    };
     if mode != "--surface" {
         let options = read_values::<i32>(&mut input, 4)?;
         forcing.counts = [

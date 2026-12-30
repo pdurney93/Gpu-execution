@@ -27,6 +27,8 @@ pub struct SurfaceForcing {
     pub geometric_predictor: bool,
     pub damped_predictor: bool,
     pub tiles: bool,
+    pub implicit_gravity: bool,
+    pub local_switching: bool,
 }
 
 impl SurfaceForcing {
@@ -104,7 +106,10 @@ pub struct Surface {
     dry_depth: f64,
     inactive: Vec<bool>,
     max_dt: f64,
+    implicit_gravity: bool,
+    local_switching: bool,
     statistics: usize,
+    statistics_len: usize,
     ordinates: [(usize, usize); 3],
     multiplier: (usize, usize),
     soil: (usize, usize),
@@ -150,8 +155,44 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
         } else {
             cmd.launch("sw_source", p, p[0]);
         }
+        if p[17] != 0 {
+            cmd.launch("sw_gr_screen", p, p[0]);
+            cmd.launch("sw_gr_choose", p, 256);
+        }
+        if p[19] != 0 {
+            cmd.launch("sw_gr_mark", p, p[0]);
+            cmd.launch("sw_gr_pack", p, p[0]);
+            cmd.launch("sw_gr_enable", p, 1);
+        }
         cmd.launch("sw_predict", p, p[0]);
+        if p[19] != 0 {
+            for substep in 0..10 {
+                let mut local = p;
+                local[28] = substep;
+                cmd.launch("sw_gr_local_predict", local, p[0]);
+                cmd.launch("sw_gr_local_flux", local, p[0]);
+                cmd.launch("sw_gr_local_advance", local, p[0]);
+                cmd.launch("sw_gr_next", local, 256);
+            }
+            cmd.launch("sw_gr_local_average", p, p[0]);
+        }
         cmd.launch("sw_flux", p, p[4]);
+        if p[17] != 0 {
+            cmd.launch("sw_gr_limit", p, 256);
+            cmd.launch("sw_gr_matrix", p, p[0]);
+            cmd.launch("sw_gr_select", p, 256);
+            // Degree and dispatch sizes are selected from the live diagonal.
+            // The first Jacobi iterate is fused into matrix assembly.
+            for sweep in 1..40 {
+                let mut step = p;
+                step[28] = sweep;
+                cmd.launch("sw_gr_sweep", step, p[0]);
+            }
+            cmd.launch("sw_gr_pcg", p, 256);
+            cmd.launch("sw_gr_mid", p, p[0]);
+            cmd.launch("sw_gr_check", p, 256);
+            cmd.launch("sw_gr_correct", p, p[4]);
+        }
         cmd.launch("sw_decide", p, 256);
         cmd.launch("sw_donor", p, p[0]);
         cmd.launch("sw_commit", p, p[0]);
@@ -206,8 +247,22 @@ impl Surface {
             return Err("invalid surface fields or controls".into());
         }
         forcing.validate(n)?;
+        if forcing.local_switching && !forcing.implicit_gravity {
+            return Err("local switching requires gravity projection".into());
+        }
         if forcing.geometric_predictor && forcing.damped_predictor {
             return Err("conflicting surface timestep predictors".into());
+        }
+        if forcing.implicit_gravity
+            && (forcing.tiles
+                || !forcing.widths.is_empty()
+                || values[0] != values[1]
+                || forcing.directional_cfl
+                || !matches!(forcing.limiter, SurfaceLimiter::Adaptive))
+        {
+            return Err(
+                "gravity projection requires uniform square cells and adaptive legacy CFL".into(),
+            );
         }
         let widths = &forcing.widths;
         let graded = !widths.is_empty();
@@ -347,17 +402,27 @@ impl Surface {
                 | (u32::from(forcing.directional_cfl) << 3)
                 | (u32::from(forcing.geometric_predictor) << 4)
                 | (u32::from(forcing.tiles) << 5)
-                | (u32::from(forcing.damped_predictor) << 7);
+                | (u32::from(forcing.damped_predictor) << 7)
+                | (u32::from(forcing.implicit_gravity) << 8)
+                | (u32::from(forcing.local_switching) << 9);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;
-            p[14] = i32::try_from(statistics + 66)?;
+            let statistics_len = if forcing.implicit_gravity { 76 } else { 66 };
+            p[14] = i32::try_from(statistics + statistics_len)?;
             p[15] = tiles as i32;
-            let clock = statistics + 66 + 5 * tiles;
+            let clock = statistics + statistics_len + 5 * tiles;
+            let mut end = clock + 2 * CLOCK_STEPS;
+            if forcing.implicit_gravity {
+                p[17] = i32::try_from(end)?;
+                p[18] = ids[..n].iter().sum::<i32>() / 4;
+                p[19] = i32::from(forcing.local_switching);
+                end += 9 * n + 4 * n.div_ceil(256);
+            }
             let engine = Engine::explicit(
                 pci,
                 "sw_",
-                clock + 2 * CLOCK_STEPS,
+                end,
                 ids,
                 f.max(256 * tiles),
                 None,
@@ -419,7 +484,10 @@ impl Surface {
                     Vec::new()
                 },
                 max_dt: data[5],
+                implicit_gravity: forcing.implicit_gravity,
+                local_switching: forcing.local_switching,
                 statistics,
+                statistics_len,
                 ordinates,
                 multiplier: (multiplier, soil - multiplier),
                 soil: (soil, offset - soil),
@@ -429,6 +497,12 @@ impl Surface {
         }
     }
 
+    pub fn implicit_gravity(&self) -> bool {
+        self.implicit_gravity
+    }
+    pub fn local_switching(&self) -> bool {
+        self.local_switching
+    }
     pub fn device(&self) -> &str {
         &self.engine.c.name
     }
@@ -602,11 +676,11 @@ impl Surface {
     /// Return interval statistics followed by accepted (start, duration)
     /// pairs. Rejected attempts do not consume a record or a checkpoint.
     pub fn advance_with_clock(&mut self, duration: f64, max_steps: u32) -> Result<Vec<f64>> {
-        let mut result = vec![0.; REPORT + 66];
+        let mut result = vec![0.; REPORT + self.statistics_len];
         let report = self.interval(duration, max_steps, false, Some(&mut result), false)?;
         result[..REPORT].copy_from_slice(&report);
-        result[REPORT..REPORT + 66]
-            .copy_from_slice(&unsafe { self.engine.read(self.statistics, 66)? });
+        result[REPORT..REPORT + self.statistics_len]
+            .copy_from_slice(&unsafe { self.engine.read(self.statistics, self.statistics_len)? });
         Ok(result)
     }
 
@@ -634,7 +708,7 @@ impl Surface {
             self.valid = false;
             return Err("incomplete surface replay".into());
         }
-        out.extend(unsafe { self.engine.read(self.statistics, 66)? });
+        out.extend(unsafe { self.engine.read(self.statistics, self.statistics_len)? });
         Ok(out)
     }
 
@@ -651,7 +725,7 @@ impl Surface {
         let mut result = self
             .interval(duration, max_steps, single_step, None, false)?
             .to_vec();
-        result.extend(unsafe { self.engine.read(self.statistics, 66)? });
+        result.extend(unsafe { self.engine.read(self.statistics, self.statistics_len)? });
         Ok(result)
     }
 

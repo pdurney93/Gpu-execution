@@ -7,10 +7,12 @@ from pathlib import Path
 import numpy as np
 import warp
 
+from floodwarp import create_overland_solver
 from floodwarp.hydraulic_adjoint import Observation
 from floodwarp.inputs import terrain_from_array
 from floodwarp.model import advance, create_model, diagnostics
 from gpu_execution import finite_volume
+from gpu_execution.surface import Surface
 
 
 def storm(device):
@@ -102,8 +104,32 @@ def dry_down():
         assert abs(diagnostics(model=model)["residual_m3"]) < 1.e-12
 
 
+def gravity_wave():
+    """Exercise both pressure recurrences on the same changing hydraulic state."""
+    y, x = np.indices((5, 9))
+    reference = create_overland_solver(
+        nx=9, ny=5, dx=2., dy=2., active_mask=np.ones_like(y, dtype=bool),
+        bed_elevation=np.zeros_like(x), manning_n=0., device="cpu",
+        implicit_gravity=True, local_switching=False, explicit_maximum_dt=2.,
+    )
+    reference.set_water_depth(depth=1. + .003*np.cos(np.pi*(x+.5)/9))
+    with Surface.from_floodwarp(reference.capture_state()) as plan:
+        assert plan.settings["device"].startswith("llvmpipe")
+        assert plan.settings["surface_implicit_gravity"]
+        for duration, method in ((1.26, "pressure_iterations"), (.5, "pressure_chebyshev_sweeps")):
+            native = reference.run_device_loop(duration=duration)
+            report = plan.run(duration, record_clock=True)
+            assert report[method] > 0 and report["pressure_retries"] == 0
+            assert report["pressure_steps"] == native["pressure_steps"] == report["steps"]
+            assert report["pressure_residual_fraction"] <= 1.005
+            assert abs(report["balance_error_m3"]) < 1.e-10
+            np.testing.assert_allclose(plan.get_conservative_state(),
+                                       reference.get_conservative_state(), atol=1.e-10)
+
+
 if __name__ == "__main__":
     installed_worker()
     compare_storm()
     dry_down()
+    gravity_wave()
     print("Installed direct Vulkan hydraulic checks passed")
