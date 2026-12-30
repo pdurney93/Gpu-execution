@@ -408,6 +408,41 @@ class Surface(_TransientWorker):
         self._child.stdin.flush()
         return self._receive()
 
+    def _pressure_fields(self, command, names, inputs=()):
+        if not self.settings.get("surface_pressure_actions"):
+            raise RuntimeError("Requires the direct pressure worker and implicit_gravity=True")
+        count = int(np.prod(self.shape)) * len(names)
+        raw = self._write(inputs, (command + "\n").encode("ascii"))
+        values = np.frombuffer(raw, dtype="<f8")
+        if len(values) != count + int(bool(inputs)):
+            raise RuntimeError("Incomplete pressure reply")
+        fields = values[:count].reshape((len(names), *self.shape))
+        result = dict(zip(names, fields, strict=True))
+        if inputs:
+            result["residual_fraction"] = float(values[-1])
+        return result
+
+    def pressure_system(self):
+        """Inspect the last projected step. This downloads five full planes."""
+        return self._pressure_fields("pressure_system", ("east", "north", "inverse", "rhs", "delta"))
+
+    def pressure_jvp(self, *, rhs=0., east=0., north=0.):
+        """Differentiate A delta = rhs on the accepted pressure graph.
+
+        Supply directional changes to the assembled RHS and positive edge
+        weights. Absent edges stay absent. This excludes the hydraulic
+        assembly, advection, switches and clock. Returns delta and the
+        true linear residual as a fraction of the convergence tolerance.
+        """
+        inputs = (_plane(rhs, self.shape, "rhs"), _plane(east, self.shape, "east"),
+                  _plane(north, self.shape, "north"))
+        return self._pressure_fields("pressure_jvp", ("delta",), inputs)
+
+    def pressure_vjp(self, delta):
+        """Pull an increment cotangent back to the assembled RHS and weights."""
+        inputs = (_plane(delta, self.shape, "delta"),)
+        return self._pressure_fields("pressure_vjp", ("rhs", "east", "north"), inputs)
+
     def set_source_rates(self, *, rain, infiltration):
         self._write(self._rates(rain, infiltration), b"sources\n")
 

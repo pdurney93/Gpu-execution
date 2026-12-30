@@ -16,7 +16,7 @@ fn main() {
         ("column", "column"),
         ("stream", "route slope wave_route wave_slope section_route section_slope section_wave_route section_wave_slope channel_memory channel_source channel_bind channel_action"),
         ("transport", "tr_scale tr_assemble tr_flux tr_limit tr_update tr_report tr_sample tvd_trial tvd_limit ht_bulk ht_faces ht_assemble ht_budget ht_report"),
-        ("surface", "sw_init sw_begin sw_source sw_queue sw_predict sw_flux sw_decide sw_donor sw_commit sw_status sw_report sw_gr_screen sw_gr_choose sw_gr_mark sw_gr_pack sw_gr_enable sw_gr_local_predict sw_gr_local_flux sw_gr_local_advance sw_gr_next sw_gr_local_average sw_gr_limit sw_gr_matrix sw_gr_select sw_gr_sweep sw_gr_pcg sw_gr_mid sw_gr_check sw_gr_correct"),
+        ("surface", "sw_init sw_begin sw_source sw_queue sw_predict sw_flux sw_decide sw_donor sw_commit sw_status sw_report sw_gr_screen sw_gr_choose sw_gr_mark sw_gr_pack sw_gr_enable sw_gr_local_predict sw_gr_local_flux sw_gr_local_advance sw_gr_next sw_gr_local_average sw_gr_limit sw_gr_matrix sw_gr_select sw_gr_sweep sw_gr_pcg sw_gr_mid sw_gr_check sw_gr_correct sw_gr_save sw_gr_restore"),
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
     ] {

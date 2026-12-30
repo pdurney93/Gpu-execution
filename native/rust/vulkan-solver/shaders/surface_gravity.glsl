@@ -134,11 +134,33 @@ double diagonal(int k) {
     if(k>=NX) value+=d[NORTH+k-NX];
     return value;
 }
+// Differentiate the converged projection A u = b with A = I + L.
+// Keep topology fixed. A perturbation on an absent link has no effect.
+// MASK holds the accepted u while the existing solver computes du or
+// the adjoint w. The pressure matrix is symmetric in cell coordinates.
+double linkDirection(int i,int j,int links,int direction) {
+    if(d[links+i]==0.0LF) return 0.0LF;
+    return d[direction+i]*(d[MASK+i]-d[MASK+j]);
+}
+double pressureDirection(int k) {
+    double rhs=d[FACES+k];
+    if(p.option==2) return rhs;
+    if(k%NX!=0) rhs+=linkDirection(k-1,k,EAST,FACES+p.n);
+    if((k+1)%NX!=0) rhs-=linkDirection(k,k+1,EAST,FACES+p.n);
+    if(k>=NX) rhs+=linkDirection(k-NX,k,NORTH,FACES+2*p.n);
+    if(k+NX<p.n) rhs-=linkDirection(k,k+NX,NORTH,FACES+2*p.n);
+    return rhs;
+}
+double linkCotangent(int i,int j,int links) {
+    if(d[links+i]==0.0LF) return 0.0LF;
+    return -(d[DELTA+i]-d[DELTA+j])*(d[MASK+i]-d[MASK+j]);
+}
 dvec4 matrixCell(int k) {
     double diag=diagonal(k);
     int w=k+k/NX,b=FX+k;
     double rhs=0.0LF;
-    if(liveCell(k) && !inBand(k)) rhs=(DT/d[0])*((d[FACES+w]-d[FACES+w+1])+(d[FACES+b]-d[FACES+b+NX]));
+    if(p.option!=0) rhs=pressureDirection(k);
+    else if(liveCell(k) && !inBand(k)) rhs=(DT/d[0])*((d[FACES+w]-d[FACES+w+1])+(d[FACES+b]-d[FACES+b+NX]));
     d[RHS+k]=rhs;
     d[INV+k]=1.0LF/diag;
     // Solve isolated rows exactly in both ping-pong vectors. No
@@ -177,7 +199,10 @@ double pressureAction(int i,int x) {
     return v0;
 }
 void selectGravity(dvec4 metric) {
-    TOL2=max(1.e-24LF*double(p.n),1.e-18LF*metric.x);
+    // A derivative direction can be arbitrarily small. Use a relative
+    // residual there so changing its scale does not drop small actions.
+    double floor2=p.option==0?1.e-24LF*double(p.n):tiny;
+    TOL2=max(floor2,1.e-18LF*metric.x);
     DEGREE=0.0LF;
     if(!finite64(metric.x+metric.y)) {atomicOr(control[0],1u);return;}
     if(metric.x<=TOL2) return;
@@ -278,6 +303,14 @@ double halfForce(int a,int b,double weight) {
 }
 dvec4 midpointCell(int i) {
     double residual=d[RHS+i]-pressureAction(i,DELTA);
+    if(p.option!=0) {
+        d[WORK+i]=d[DELTA+i];
+        if(p.option==2) {
+            d[DIR+i]=linkCotangent(i,i+1,EAST);
+            d[AP+i]=linkCotangent(i,i+NX,NORTH);
+        }
+        return dvec4(residual*residual,0.0LF,0.0LF,0.0LF);
+    }
     if(inBand(i)) return dvec4(residual*residual,0.0LF,0.0LF,0.0LF);
     double change=d[INV+i]==1.0LF?d[RHS+i]:d[DELTA+i];
     double h=d[FIRST+i]+0.5LF*change;

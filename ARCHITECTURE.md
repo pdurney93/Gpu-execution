@@ -144,6 +144,28 @@ limit. Only accepted trials update water, momentum, peaks and ledgers.
 Fixed-clock trials enforce the same limits. They can change hydraulic
 branches under perturbation and do not provide hydraulic derivatives.
 
+### Differentiating an accepted pressure solve
+
+`Surface.pressure_jvp(rhs=..., east=..., north=...)` and
+`Surface.pressure_vjp(delta)` use the resident matrix after a projected
+final timestep. They differentiate the converged solve at fixed topology
+and clock. For A u = b, solve A du = db − dA u. For a cotangent z solve
+A w = z, return w for b, and return −(w_i − w_j)(u_i − u_j) for each
+positive link. Absent links are fixed. These are operator actions for the
+assembled pressure system. The full trajectory also requires derivatives
+of the hydraulic assembly, boundary conditions, sources, correction and
+transport of momentum.
+
+Both actions reuse forward pressure dispatches and a relative true
+residual test. Each command buffer is recorded on first use. Face scratch
+holds directions and the original RHS, with the primal increment in the
+inactive mask plane. Restore both originals before returning. The worker
+returns derivative planes and the residual fraction only. A diagnostic
+`pressure_system()` read retrieves five planes for independent checks.
+An explicit endpoint, a control replacement or a checkpoint restore
+invalidates the graph. Recompute the projected step before taking more
+derivatives. Graphs are scratch, never part of an accepted checkpoint.
+
 ### Transfer accounting
 
 Session.take_transfers() consumes the staged upload and download byte counts

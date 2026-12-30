@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 35
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
-      FLOODWARP_REV: 617fb629e1126e00fd6ad861767046baed37fa57
+      FLOODWARP_REV: e832e7d05dcecd82dc87b6c39c7dc19542357b86
     steps:
       - uses: actions/checkout@v6
         with:

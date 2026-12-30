@@ -104,6 +104,44 @@ def dry_down():
         assert abs(diagnostics(model=model)["residual_m3"]) < 1.e-12
 
 
+def compare_pressure_actions(plan, reference):
+    """Check the converged solve, independently of the chosen recurrence."""
+    system = plan.pressure_system()
+    pressure = reference._pressure
+    for name, actual in (("east", pressure.level.east), ("north", pressure.level.north),
+                         ("rhs", pressure.b), ("delta", pressure.delta)):
+        np.testing.assert_allclose(system[name].ravel(), actual.numpy(), atol=1.e-10)
+    rng = np.random.default_rng(128)
+    seed = rng.standard_normal(plan.shape)
+    directions = {key: rng.standard_normal(plan.shape) for key in ("rhs", "east", "north")}
+    tangent = plan.pressure_jvp(**directions)
+    reverse = plan.pressure_vjp(seed)
+    assert max(tangent["residual_fraction"], reverse["residual_fraction"]) <= 1.005
+    np.testing.assert_allclose(np.vdot(tangent["delta"], seed),
+                               sum(np.vdot(directions[k], reverse[k]) for k in directions),
+                               atol=1.e-8, rtol=1.e-8)
+
+    def solve(step):
+        matrix = np.eye(seed.size)
+        for name, stride in (("east", 1), ("north", plan.shape[1])):
+            for i, w in enumerate(system[name].ravel()):
+                if w > 0.:
+                    j = i + stride
+                    edge = w + step * directions[name].ravel()[i]
+                    matrix[i, i] += edge
+                    matrix[j, j] += edge
+                    matrix[i, j] -= edge
+                    matrix[j, i] -= edge
+        rhs = system["rhs"] + step*directions["rhs"]
+        return np.linalg.solve(matrix, rhs.ravel()).reshape(plan.shape)
+
+    fd = (solve(1.e-6) - solve(-1.e-6)) / 2.e-6
+    np.testing.assert_allclose(tangent["delta"], fd, atol=2.e-9, rtol=1.e-8)
+    restored = plan.pressure_system()
+    for name, value in system.items():
+        np.testing.assert_array_equal(restored[name], value)
+
+
 def gravity_wave():
     """Exercise both pressure recurrences on the same changing hydraulic state."""
     y, x = np.indices((5, 9))
@@ -119,6 +157,7 @@ def gravity_wave():
         for duration, method in ((1.26, "pressure_iterations"), (.5, "pressure_chebyshev_sweeps")):
             native = reference.run_device_loop(duration=duration)
             report = plan.run(duration, record_clock=True)
+            compare_pressure_actions(plan, reference)
             assert report[method] > 0 and report["pressure_retries"] == 0
             assert report["pressure_steps"] == native["pressure_steps"] == report["steps"]
             assert report["pressure_residual_fraction"] <= 1.005

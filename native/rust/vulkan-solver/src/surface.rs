@@ -91,6 +91,10 @@ const TRIALS: usize = 16;
 
 pub struct Surface {
     engine: Engine,
+    params: Params,
+    pressure_ready: bool,
+    tangent: Option<Replay>,
+    transpose: Option<Replay>,
     start: Replay,
     trace_start: Replay,
     fixed_start: Replay,
@@ -145,6 +149,29 @@ fn inventory(depth: &[f64], nx: usize, cell_size: [f64; 2], widths: &[f64]) -> R
     Ok(total)
 }
 
+unsafe fn pressure_solve(cmd: &mut crate::engine::Commands<'_>, p: Params) {
+    cmd.launch("sw_gr_matrix", p, p[0]);
+    cmd.launch("sw_gr_select", p, 256);
+    // Degree and dispatch sizes are selected from the live diagonal.
+    // The first Jacobi iterate is fused into matrix assembly.
+    for sweep in 1..40 {
+        let mut step = p;
+        step[28] = sweep;
+        cmd.launch("sw_gr_sweep", step, p[0]);
+    }
+    cmd.launch("sw_gr_pcg", p, 256);
+    cmd.launch("sw_gr_mid", p, p[0]);
+}
+
+unsafe fn record_action(engine: &Engine, mut p: Params, transpose: bool) -> Result<Replay> {
+    p[31] = if transpose { 2 } else { 1 };
+    let mut cmd = engine.record()?;
+    cmd.launch("sw_gr_save", p, p[0]);
+    pressure_solve(&mut cmd, p);
+    cmd.launch("sw_gr_restore", p, p[0]);
+    cmd.finish(true)
+}
+
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
     for _ in 0..trials {
@@ -179,17 +206,7 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
         cmd.launch("sw_flux", p, p[4]);
         if p[17] != 0 {
             cmd.launch("sw_gr_limit", p, 256);
-            cmd.launch("sw_gr_matrix", p, p[0]);
-            cmd.launch("sw_gr_select", p, 256);
-            // Degree and dispatch sizes are selected from the live diagonal.
-            // The first Jacobi iterate is fused into matrix assembly.
-            for sweep in 1..40 {
-                let mut step = p;
-                step[28] = sweep;
-                cmd.launch("sw_gr_sweep", step, p[0]);
-            }
-            cmd.launch("sw_gr_pcg", p, 256);
-            cmd.launch("sw_gr_mid", p, p[0]);
+            pressure_solve(&mut cmd, p);
             cmd.launch("sw_gr_check", p, 256);
             cmd.launch("sw_gr_correct", p, p[4]);
         }
@@ -465,6 +482,10 @@ impl Surface {
             }
             Ok(Self {
                 engine,
+                params: p,
+                pressure_ready: false,
+                tangent: None,
+                transpose: None,
                 start,
                 trace_start,
                 fixed_start,
@@ -546,6 +567,7 @@ impl Surface {
         self.checkpoints.release(slot)
     }
     pub fn restore(&mut self, slot: usize) -> Result<()> {
+        self.pressure_ready = false;
         self.checkpoints
             .restore(&self.engine, slot, &self.regions())?;
         self.valid = true;
@@ -600,6 +622,7 @@ impl Surface {
         if name == "soil" {
             validate_soil(values, self.n)?;
         }
+        self.pressure_ready = false;
         self.valid = false;
         // SAFETY: range and length come from the validated prepared layout.
         unsafe {
@@ -633,6 +656,7 @@ impl Surface {
             if self.engine.read(11, 2)? != [0., 0.] {
                 return Err("restore an initial checkpoint before changing initial state".into());
             }
+            self.pressure_ready = false;
             self.valid = false;
             self.engine.write_fields(16 + 4 * n, values)?;
             self.engine.write_fields(16 + 7 * n, depth)?;
@@ -655,6 +679,7 @@ impl Surface {
         {
             return Err("invalid surface forcing".into());
         }
+        self.pressure_ready = false;
         self.valid = false;
         unsafe {
             if !stages {
@@ -705,6 +730,7 @@ impl Surface {
             .interval(time - clock[0], count, false, None, true)?
             .to_vec();
         if out[2] != time || out[3] != count as f64 || out[6] != 0. {
+            self.pressure_ready = false;
             self.valid = false;
             return Err("incomplete surface replay".into());
         }
@@ -747,6 +773,7 @@ impl Surface {
             return Err("invalid surface interval".into());
         }
         let mut out = [0.; REPORT];
+        self.pressure_ready = false;
         self.valid = false;
         let mut gpu = Some(0.);
         let mut batches = 0;
@@ -854,8 +881,53 @@ impl Surface {
         }
         out[18] = batches as f64;
         out[19] = gpu.unwrap_or(-1.) * 1e-9;
+        self.pressure_ready = self.implicit_gravity && out[10] == 1.;
         self.valid = true;
         Ok(out)
+    }
+
+    fn pressure_offset(&self) -> Result<usize> {
+        self.require_state()?;
+        if !self.pressure_ready {
+            return Err("requires a projected final step on the current hydraulic state".into());
+        }
+        Ok(self.params[17] as usize)
+    }
+
+    /// Return east, north, inverse diagonal, RHS and the accepted increment.
+    /// This is a diagnostic readback, never needed to apply a derivative.
+    pub fn pressure_system(&self) -> Result<Vec<f64>> {
+        let base = self.pressure_offset()?;
+        unsafe { self.engine.read(base, 5 * self.n) }
+    }
+
+    /// Matrix-free JVP on (b, east, north) or VJP on the depth increment.
+    /// The hydraulic branches, accepted clock and pressure graph are fixed.
+    pub fn pressure_action(&mut self, transpose: bool, values: &[f64]) -> Result<Vec<f64>> {
+        let work = self.pressure_offset()? + 5 * self.n;
+        let (inputs, outputs) = if transpose { (1, 3) } else { (3, 1) };
+        if values.len() != inputs * self.n || values.iter().any(nonfinite) {
+            return Err("invalid pressure derivative input".into());
+        }
+        let slot = if transpose {
+            &mut self.transpose
+        } else {
+            &mut self.tangent
+        };
+        unsafe {
+            if slot.is_none() {
+                *slot = Some(record_action(&self.engine, self.params, transpose)?);
+            }
+            self.engine.write_fields(work, values)?;
+            let mut out = [0.; REPORT];
+            self.engine.run(slot.as_ref().unwrap(), &mut out)?;
+            let mut fields = self.engine.read(work, outputs * self.n)?;
+            if fields.iter().any(nonfinite) {
+                return Err("nonfinite pressure derivative".into());
+            }
+            fields.push(out[1]);
+            Ok(fields)
+        }
     }
 }
 

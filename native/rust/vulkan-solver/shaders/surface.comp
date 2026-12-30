@@ -551,6 +551,35 @@ void main() {
     dvec3 q=source(stateAt(WATER,k),k,false,taken);
     d[RECIP+k]=q.x>DRY?1.0LF/q.x:0.0LF;
     putState(FIRST,k,drag(q,k));d[TAKEN+k]=taken;
+#elif defined(SW_GR_SAVE)
+    // Face work arrays are transient. Accepted discharges and volumes
+    // have separate storage. Do not alter checkpointed hydraulic fields.
+    if(id==0) {
+        control[144]=0u;
+        s[0]=0.0LF;s[9]=1.0LF;s[22]=1.0LF;
+    }
+    if(id<p.n) {
+        d[MASK+id]=d[DELTA+id];
+        d[FACES+3*p.n+id]=d[RHS+id];
+        d[FACES+id]=d[WORK+id];
+        if(p.option==1) {
+            d[FACES+p.n+id]=d[DIR+id];
+            d[FACES+2*p.n+id]=d[AP+id];
+        }
+    }
+#elif defined(SW_GR_RESTORE)
+    if(id<p.n) {
+        d[RHS+id]=d[FACES+3*p.n+id];
+        d[DELTA+id]=d[MASK+id];
+    }
+    if(group==0) {
+        dvec4 metrics=reduceGravity(true);
+        if(lane==0) {
+            double ratio=metrics.x/TOL2;
+            s[1]=sqrt(ratio);
+            if(!finite64(ratio) || ratio>1.01LF) s[0]=7.0LF;
+        }
+    }
 #elif defined(SW_GR_SCREEN)
     if(s[9]==0.0LF) return;
     writePart(combineGravity(screenCell(id),false));
@@ -790,6 +819,7 @@ void main() {
         d[p.bc]=s[7];
         d[9]=s[7];d[11]=s[16];s[2]=s[16];
         d[12]+=s[3];s[9]=d[12];
+        if(GRAVITY) s[10]=PROJECT?1.0LF:0.0LF;
         s[7]=totals[0].w;s[8]=losses[0];
     }
 #endif
