@@ -71,6 +71,11 @@ class Surface(_TransientWorker):
     column and row. Change forcing between intervals without reconstructing
     the plan. Restore a checkpoint before resuming a failed interval.
 
+    limiter selects adaptive, mc or minmod reconstruction. With
+    cfl_policy="directional", sum the two directional maximum wave rates.
+    timestep_predictor="geometric" damps rapid proposal changes. Both
+    options default to the legacy FloodWarp timestep policy.
+
     rainfall and stage_series_x/y are optional (times_s, values) pairs.
     Rain adds to the per-cell rate through rainfall_multiplier and ends
     at the last knot. Stage curves override prescribed faces on that axis
@@ -102,6 +107,9 @@ class Surface(_TransientWorker):
         maximum_dt=1.0,
         minimum_dt=0.0,
         fp32_power=True,
+        limiter="adaptive",
+        cfl_policy="legacy",
+        timestep_predictor="legacy",
         rainfall=None,
         rainfall_multiplier=1.0,
         stage_series_x=None,
@@ -137,8 +145,35 @@ class Surface(_TransientWorker):
         self._area = rows[:, None] * columns if widths else float(dx) * float(dy)
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
+        limiters = ("adaptive", "mc", "minmod")
+        if limiter not in limiters:
+            raise ValueError("expected adaptive, mc or minmod limiter")
+        if cfl_policy not in ("legacy", "directional"):
+            raise ValueError("expected legacy or directional CFL policy")
+        if timestep_predictor not in ("legacy", "geometric"):
+            raise ValueError("expected legacy or geometric timestep predictor")
+        controls_header = ()
+        if limiter != "adaptive" or cfl_policy != "legacy" or timestep_predictor != "legacy":
+            controls_header = (
+                np.array(
+                    [
+                        limiters.index(limiter),
+                        cfl_policy == "directional",
+                        timestep_predictor == "geometric",
+                        _history is not None,
+                        bool(widths),
+                    ],
+                    dtype="<i4",
+                ),
+            )
         extra = []
-        if widths or _history is not None or any(counts) or exponential_infiltration is not None:
+        if (
+            controls_header
+            or widths
+            or _history is not None
+            or any(counts)
+            or exponential_infiltration is not None
+        ):
             extra.append(np.array([*counts, int(exponential_infiltration is not None)], dtype="<i4"))
             for pair in series:
                 extra.extend(pair)
@@ -154,6 +189,7 @@ class Surface(_TransientWorker):
                 extra.extend((f0, fd, cond))
         planes = (
             np.array([nx, ny, int(bool(fp32_power))], dtype="<i4"),
+            *controls_header,
             *extra,
             *widths,
             _plane(active_mask, self.shape, "mask", code=1),
@@ -174,6 +210,9 @@ class Surface(_TransientWorker):
             planes += _history
         if widths:
             command = "--surface-grid-restart" if _history is not None else "--surface-grid"
+        if controls_header:
+            # Older workers must reject these choices rather than run defaults.
+            command = "--surface-options"
         self._open([binary, command, "-"])
         try:
             self.settings = json.loads(self._write(planes))
@@ -195,22 +234,27 @@ class Surface(_TransientWorker):
             raise ValueError("invalid FloodWarp checkpoint clock")
         required = {
             "method": "fv1_hancock",
-            "limiter": "adaptive",
             "integration": "unsplit_hancock_strang_drag",
             "reconstruction": "muscl_ordered_bed_velocity_v2",
-            "shock_sensor": "compressive_froude_band_one_cell_halo_v1",
             "stage_boundary_momentum": "velocity_extrapolation",
             "free_boundary_reconstruction": "one_sided",
             "flux_scheme": "contact_hll",
             "thin_film_flux_revision": 2,
         }
+        if config.get("limiter") == "adaptive":
+            required["shock_sensor"] = "compressive_froude_band_one_cell_halo_v1"
         for name, expected in required.items():
             if config.get(name) != expected:
                 raise ValueError(f"unsupported FloodWarp {name}")
         controls = ("dx", "dy", "gravity", "dry_depth", "cfl", "maximum_dt", "minimum_dt")
         options = {name: config[name] for name in controls}
+        options.update(
+            limiter=config.get("limiter"),
+            cfl_policy=config.get("cfl_policy", "legacy"),
+            timestep_predictor=config.get("timestep_predictor", "legacy"),
+        )
         extra = (
-            set(config) - set(required) - set(controls) - {"nx", "ny", "stage_forcing", "manning_precision"}
+            set(config) - set(required) - set(options) - {"nx", "ny", "stage_forcing", "manning_precision"}
         )
         if extra:
             raise ValueError(f"unsupported FloodWarp settings {sorted(extra)}")

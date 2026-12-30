@@ -89,7 +89,7 @@ def channel_case(mode, path):
     np.savez(path, q=outputs, work=[steps, rejected])
 
 
-def run(device, path, graded=False):
+def run(device, path, graded=False, directional=False, geometric=False, limiter="adaptive"):
     nx, ny = 512, 256
     duration = 4.0
     if device == "cuda":
@@ -114,6 +114,11 @@ def run(device, path, graded=False):
     rain = np.where(mask, 1.5e-5, 0)
     infil = np.where(mask, 8e-6, 0)
     params = dict(dx=2.0, dy=1.5, bed_elevation=bed, active_mask=mask, manning_n=np.full_like(bed, 0.03))
+    params.update(
+        limiter=limiter,
+        cfl_policy="directional" if directional else "legacy",
+        timestep_predictor="geometric" if geometric else "legacy",
+    )
     if graded:
         params.update(dx=np.linspace(1.0, 3.0, nx), dy=np.linspace(2.0, 1.0, ny))
     hu = depth * 0.025
@@ -200,9 +205,16 @@ if __name__ == "__main__":
     cases = parser.add_mutually_exclusive_group()
     cases.add_argument("--channel", action="store_true")
     cases.add_argument("--graded", action="store_true")
+    parser.add_argument("--directional", action="store_true")
+    parser.add_argument("--geometric", action="store_true")
+    parser.add_argument("--limiter", choices=("adaptive", "mc", "minmod"), default="adaptive")
     parser.add_argument("path")
     parser.add_argument("candidate", nargs="?")
     args = parser.parse_args()
+    if (args.channel or args.mode == "compare") and (
+        args.directional or args.geometric or args.limiter != "adaptive"
+    ):
+        parser.error("Hancock options require a dam-break run")
     if args.mode == "compare":
         if not args.candidate:
             parser.error("supply both receipts")
@@ -212,4 +224,4 @@ if __name__ == "__main__":
     elif args.mode in ("tiles", "hybrid"):
         parser.error("tiles and hybrid require --channel")
     else:
-        run(args.mode, args.path, args.graded)
+        run(args.mode, args.path, args.graded, args.directional, args.geometric, args.limiter)

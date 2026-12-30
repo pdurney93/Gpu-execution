@@ -425,8 +425,8 @@ fn field_response(output: &mut impl Write, result: Result<Vec<f64>>) -> Result<(
     Ok(())
 }
 
-pub fn surface(pci: &str, timed: bool, restart: bool, graded: bool) -> Result<()> {
-    use gpu_execution_fvm::{Surface, SurfaceForcing};
+pub fn surface(pci: &str, mode: &str) -> Result<()> {
+    use gpu_execution_fvm::{Surface, SurfaceForcing, SurfaceLimiter};
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let header = read_values::<i32>(&mut input, 3)?;
@@ -434,7 +434,27 @@ pub fn surface(pci: &str, timed: bool, restart: bool, graded: bool) -> Result<()
     let (n, f) = Surface::dimensions(nx, ny)?;
     let started = std::time::Instant::now();
     let mut forcing = SurfaceForcing::default();
-    if timed {
+    let (restart, graded) = if mode == "--surface-options" {
+        let options = read_values::<i32>(&mut input, 5)?;
+        forcing.limiter = match options[0] {
+            0 => SurfaceLimiter::Adaptive,
+            1 => SurfaceLimiter::Mc,
+            2 => SurfaceLimiter::Minmod,
+            _ => return Err("invalid slope limiter".into()),
+        };
+        if options[1..].iter().any(|&v| v != 0 && v != 1) {
+            return Err("invalid surface options".into());
+        }
+        forcing.directional_cfl = options[1] != 0;
+        forcing.geometric_predictor = options[2] != 0;
+        (options[3] != 0, options[4] != 0)
+    } else {
+        (
+            mode.ends_with("-restart"),
+            mode.starts_with("--surface-grid"),
+        )
+    };
+    if mode != "--surface" {
         let options = read_values::<i32>(&mut input, 4)?;
         forcing.counts = [
             options[0] as usize,

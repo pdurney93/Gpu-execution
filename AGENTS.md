@@ -66,7 +66,8 @@ isolation for rejected CFL proposals. Run platform/test_surface.py with
 the release worker. Compare with FloodWarp's public factory and CUDA
 graphs using platform/check_surface.py. Use --graded for changing cell
 widths and FLOODWARP_CUDA_RESTART=1 for snapshot tests. Specialize the
-pipeline only on the presence of widths. Keep the reference checkout
+pipeline on graded widths, slope limiter, CFL policy and timestep predictor.
+Keep dimensions and forcing values dynamic. Keep the reference checkout
 read-only. The groundwater Krylov solver and generic Warp importer are
 unrelated to the explicit shallow-water integrator.
 

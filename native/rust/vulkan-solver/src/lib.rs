@@ -19,7 +19,7 @@ mod schedule;
 mod sensitivity;
 mod streams;
 mod surface;
-pub use surface::{Surface, SurfaceForcing};
+pub use surface::{Surface, SurfaceForcing, SurfaceLimiter};
 mod transport;
 use engine::{Commands, Engine, Replay, REPORT};
 use model::{Model, Params};

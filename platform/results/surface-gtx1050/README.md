@@ -5,7 +5,7 @@ a shared contact-HLL flux, hydrostatic bed corrections, a donor budget
 and split Manning and source updates. State and ledgers are FP64. The
 default evaluates just the range-checked Manning power in FP32, matching
 the FloodWarp factory. Set fp32_power=False for double precision throughout.
-On rejection the solver recomputes the trial at 95% of the CFL limit.
+By default on rejection the solver recomputes the trial at 95% of the CFL limit.
 A failed interval requires an explicit checkpoint restore. Checkpoints
 retain the proposal, forcing, accepted state, maximum and cumulative depths.
 
@@ -236,3 +236,36 @@ and rejected one trial. Maximum differences were 2.10e-8 m in depth,
 2.90e-8 m²/s in momentum and 2.67e-7 m³ in integrated face volumes.
 The tests check cellwise volume changes and a separate graded CUDA
 checkpoint continued on Vulkan.
+
+## Directional CFL and geometric proposals on the graded dam break
+
+Use the same graded input and output schedule as above. Each axis reduces
+its maximum wave speed divided by local width over cells and faces. The
+timestep limit is CFL divided by the sum of these two maxima. Geometric
+damping changes only the next proposal. Every trial must still pass
+the midpoint limit before contributing to the water budget.
+
+```sh
+python platform/check_surface.py --graded --directional --geometric cuda /tmp/m-cuda.npz
+python platform/check_surface.py --graded --directional --geometric vulkan /tmp/m-vulkan.npz
+python platform/check_surface.py compare /tmp/m-cuda.npz /tmp/m-vulkan.npz
+```
+
+| Implementation | Prep s | Setup s | Restore s | Warm solve s | State output s | Warm wall s | Ledger s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Warp CUDA | 0.0101 | 0.1017 | 0.0080 | 0.3403 | 0.0019 | 0.3432 | 0.0173 |
+| Direct Vulkan | 0.0135 | 0.1002 | 0.0011 | 0.3154 | 0.0212 | 0.3376 | 0.0249 |
+
+These sequential GTX 1050 runs used adaptive slopes. Both accepted 62
+steps, rejected four proposals and closed the volume budget to 5.83e-11 m³.
+Maximum differences were 2.12e-8 m in depth, 2.99e-8 m²/s in momentum
+and 2.66e-7 m³ in integrated face volumes. Independent comparison took
+0.136 s. Vulkan used 58,283,376 device bytes before checkpointing.
+Its production volume check took 0.00064 s within warm wall time.
+The solve advantage largely disappeared during state retrieval.
+
+Use `--limiter mc` or `--limiter minmod` on both run commands to request
+fixed slopes. The CUDA checkpoint tests above cover each limiter and
+both timestep policies. These choices alter the numerical trajectory,
+so import follows the saved configuration and retains the factory defaults
+for snapshots without explicit timestep options.

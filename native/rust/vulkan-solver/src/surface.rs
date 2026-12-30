@@ -4,6 +4,14 @@
 use crate::{engine::Checkpoints, Engine, Params, Replay, Result, REPORT};
 use std::time::Instant;
 
+#[derive(Default, Clone, Copy)]
+pub enum SurfaceLimiter {
+    #[default]
+    Adaptive,
+    Mc,
+    Minmod,
+}
+
 /// Knot counts in rain, X stage and Y stage order. Each series stores
 /// all knot times followed by all values. Nonempty rain appends a spatial
 /// multiplier plane. Exponential losses append f0, fd and conductivity.
@@ -14,6 +22,9 @@ pub struct SurfaceForcing {
     pub data: Vec<f64>,
     /// Optional graded mesh. Column widths followed by row heights.
     pub widths: Vec<f64>,
+    pub limiter: SurfaceLimiter,
+    pub directional_cfl: bool,
+    pub geometric_predictor: bool,
 }
 
 impl SurfaceForcing {
@@ -219,7 +230,8 @@ impl Surface {
             data[16 + 7 * n..16 + 12 * n].copy_from_slice(&history[4..4 + 5 * n]);
             data[16 + 12 * n + f..].copy_from_slice(&history[4 + 5 * n..]);
         }
-        let fields = 16 + 30 * n + 8 * f + n.div_ceil(256) + f.div_ceil(256);
+        let signals = n.div_ceil(256) + f.div_ceil(256);
+        let fields = 16 + 30 * n + 8 * f + signals * if forcing.directional_cfl { 2 } else { 1 };
         let mut p = [0i32; 32];
         p[..6].copy_from_slice(&[
             n as i32,
@@ -248,8 +260,12 @@ impl Surface {
         }
         unsafe {
             let offset = fields + forcing.data.len();
-            // Specialize only on whether the grid is graded. Keep the
-            // pipeline reusable across different shapes and storm series.
+            // Keep the default pipeline stable. Only the mesh type and
+            // numerical choices are fixed, never the storm or dimensions.
+            let options = u32::from(graded)
+                | ((forcing.limiter as u32) << 1)
+                | (u32::from(forcing.directional_cfl) << 3)
+                | (u32::from(forcing.geometric_predictor) << 4);
             p[12] = i32::try_from(offset)?;
             let engine = Engine::explicit(
                 pci,
@@ -258,7 +274,7 @@ impl Surface {
                 ids,
                 f,
                 None,
-                graded.then_some(1),
+                (options != 0).then_some(options),
             )?;
             if graded {
                 engine.write_fields(offset, widths)?;

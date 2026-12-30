@@ -156,5 +156,11 @@ an accepted FloodWarp Hancock snapshot on either grid, pass
 at the saved simulation time. Each call reports both interval steps and
 total_steps. Use device checkpoints for further restores in the same plan.
 
+The factory defaults use adaptive slopes and the legacy CFL bound and
+proposal. To match an explicit FloodWarp run, pass `limiter="mc"` or
+`limiter="minmod"`, `cfl_policy="directional"` or
+`timestep_predictor="geometric"` as needed. Snapshot imports apply these
+choices automatically.
+
 See [shallow-water qualification](platform/results/surface-gtx1050/README.md)
 for the supported inputs, limitations and physical CUDA comparison.

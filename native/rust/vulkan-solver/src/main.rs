@@ -22,17 +22,13 @@ fn main() -> Result<()> {
     if matches!(
         args[1].as_str(),
         "--surface"
+            | "--surface-options"
             | "--surface-forcing"
             | "--surface-restart"
             | "--surface-grid"
             | "--surface-grid-restart"
     ) {
-        return session::surface(
-            &pci,
-            args[1] != "--surface",
-            args[1].ends_with("-restart"),
-            args[1].starts_with("--surface-grid"),
-        );
+        return session::surface(&pci, &args[1]);
     }
     if matches!(
         args[1].as_str(),

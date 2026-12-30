@@ -25,6 +25,24 @@ class SurfaceTest(unittest.TestCase):
             np.testing.assert_allclose(q[..., 1:], 0, atol=1e-12)
             self.assertAlmostEqual(status["water_m3"], h.sum() * 1.3 * 0.8)
 
+    def test_directional_cfl_rectangular_lake(self):
+        # At rest c=2 m/s. The directional bound is 0.4/(2/1+2/4).
+        with Surface(
+            bed_elevation=np.zeros((5, 11)),
+            dx=1.0,
+            dy=4.0,
+            gravity=4.0,
+            depth=1.0,
+            maximum_dt=0.2,
+            cfl=0.4,
+            cfl_policy="directional",
+        ) as plan:
+            status = plan.run(0.2)
+            self.assertEqual(status["rejected_cfl_trials"], 1)
+            self.assertEqual(status["steps"], 2)
+            self.assertAlmostEqual(status["maximum_dt"], 0.95 * 0.16)
+            self.assertAlmostEqual(status["water_m3"], 220.0)
+
     def test_graded_cell_ledger(self):
         ny, nx = 9, 23
         dx = np.geomspace(0.8, 3.5, nx)
@@ -60,6 +78,16 @@ class SurfaceTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("FLOODWARP_CUDA_RESTART") == "1", "requires FloodWarp CUDA")
     def test_graded_floodwarp_restart(self):
+        for limiter, cfl, predictor in (
+            ("adaptive", "legacy", "legacy"),
+            ("adaptive", "directional", "geometric"),
+            ("minmod", "legacy", "geometric"),
+            ("mc", "directional", "legacy"),
+        ):
+            with self.subTest(limiter=limiter, cfl=cfl, predictor=predictor):
+                self._check_graded_restart(limiter, cfl, predictor)
+
+    def _check_graded_restart(self, limiter, cfl, predictor):
         import warp as wp
         from floodwarp.solver_factory import create_overland_solver
 
@@ -71,6 +99,9 @@ class SurfaceTest(unittest.TestCase):
             ny=ny,
             device="cuda:0",
             explicit_maximum_dt=0.25,
+            limiter=limiter,
+            cfl_policy=cfl,
+            timestep_predictor=predictor,
             dx=np.linspace(0.7, 1.8, nx),
             dy=1.5,
             bed_elevation=0.002 * (x + y),

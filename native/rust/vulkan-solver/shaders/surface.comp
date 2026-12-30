@@ -1,5 +1,5 @@
 #version 450
-// SPxSize(k)-License-Identifier: AGPL-3.0-only
+// SPDX-License-Identifier: AGPL-3.0-only
 // Adapted from FloodWarp fv1_plus_kernels.py and fv2_kernels.py.
 // Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 #extension GL_GOOGLE_include_directive : require
@@ -14,7 +14,11 @@ layout(local_size_x=256) in;
 #define NF p.diag
 // Optional widths in column then row order. The uniform pipeline uses
 // specialization default zero and retains the two scalar widths.
-layout(constant_id=0) const int GRADED=0;
+layout(constant_id=0) const int OPTIONS=0;
+#define GRADED (OPTIONS & 1)
+#define SLOPE_RULE ((OPTIONS >> 1) & 3)
+#define DIRECTIONAL ((OPTIONS & 8)!=0)
+#define GEOMETRIC ((OPTIONS & 16)!=0)
 double xSize(int k) {return GRADED==0?d[0]:d[p.xc+k%NX];}
 double ySize(int k) {return GRADED==0?d[1]:d[p.xc+NX+k/NX];}
 double sizeAlong(int k,int axis) {return axis==0?xSize(k):ySize(k);}
@@ -50,9 +54,10 @@ double incrementScale(int k,int a,int b,int axis) {
 #define MID_RECIP (RECIP+p.n)
 #define SIGNAL (MID_RECIP+p.n)
 #define SIGNALS (blocks+(NF+255)/256)
+#define TOTAL_SIGNALS (DIRECTIONAL?2*SIGNALS:SIGNALS)
 // Immutable curve tables have contiguous times followed by ordinates.
 // Per-cell multipliers and optional exponential loss coefficients follow.
-#define RAIN_CURVE (SIGNAL+SIGNALS)
+#define RAIN_CURVE (SIGNAL+TOTAL_SIGNALS)
 #define X_CURVE (RAIN_CURVE+2*p.anchor)
 #define Y_CURVE (X_CURVE+2*p.b)
 #define MULTIPLIER (Y_CURVE+2*p.x)
@@ -224,7 +229,8 @@ dvec4 slope(int k,int axis,dvec3 q,dvec2 u) {
                     || shock(k,neighbor(b,axis,1),axis);
     }
     dvec4 mag=min(abs(dl),abs(dr));
-    if(!compressed) mag=min(2.0LF*mag,0.5LF*abs(dl+dr));
+    // Adaptive, fixed MC and fixed minmod share the geometry cap.
+    if(SLOPE_RULE==1 || (SLOPE_RULE==0 && !compressed)) mag=min(2.0LF*mag,0.5LF*abs(dl+dr));
     dvec4 grad=0.5LF*(sign(dl)+sign(dr))*mag;
     double cap=min(abs(dl.y),abs(dr.y));
     if(abs(grad.y)>cap) grad.xy*=cap/abs(grad.y);
@@ -241,11 +247,11 @@ double maximumSignal(double val) {
     }
     return speeds[0];
 }
-double predict(int k) {
+dvec2 predict(int k) {
     if(d[FIRST+k]==0.0LF) {
         d[MID+k]=0.0LF;
         // Other trace components are dead until the cell holds water.
-        return 0.0LF;
+        return dvec2(0.0LF);
     }
     dvec3 q=stateAt(FIRST,k);
     dvec2 u=velocity(q,k);
@@ -267,7 +273,7 @@ double predict(int k) {
     d[MID_RECIP+k]=mid.x>DRY?1.0LF/mid.x:0.0LF;
     putState(MID,k,mid);putSlopes(SX,k,xg);putSlopes(SY,k,yg);
     double c=sqrt(G*q.x);
-    return q.x>DRY?max((abs(u.x)+c)/xSize(k),(abs(u.y)+c)/ySize(k)):0.0LF;
+    return q.x>DRY?(abs(u)+c)/dvec2(xSize(k),ySize(k)):dvec2(0.0LF);
 }
 
 dvec3 traceAt(int k,dvec4 grad,double side,double rise,bool alongY) {
@@ -491,7 +497,7 @@ void main() {
     putState(FIRST,id,drag(q,id));d[TAKEN+id]=taken;
 #elif defined(SW_PREDICT) || defined(SW_FLUX)
     if(s[9]==0.0LF) return;
-    double rate=0.0LF;
+    dvec2 rate=dvec2(0.0LF);
 #ifdef SW_PREDICT
     int offset=SIGNAL;
     int first=group*256,last=min(first+255,p.n-1);
@@ -504,28 +510,49 @@ void main() {
     if(first>=FX) skip=(last-FX)/NX+1<int(control[1]) || (first-FX)/NX>=int(control[2])+2;
 #endif
     if(skip) {
-        if(lane==0) d[offset+group]=0.0LF;
+        if(lane==0) {
+            d[offset+group]=0.0LF;
+            if(DIRECTIONAL) d[offset+SIGNALS+group]=0.0LF;
+        }
         return;
     }
 #ifdef SW_PREDICT
     if(id<p.n && liveCell(id)) rate=predict(id);
 #else
-    if(id<NF) rate=face(id);
+    if(id<NF) rate[id<FX?0:1]=face(id);
 #endif
-    double high=maximumSignal(rate);
+    double high=maximumSignal(DIRECTIONAL?rate.x:max(rate.x,rate.y));
     if(lane==0) d[offset+group]=high;
+    if(DIRECTIONAL) {
+        barrier();
+        double other=maximumSignal(rate.y);
+        if(lane==0) d[offset+SIGNALS+group]=other;
+    }
 #elif defined(SW_DECIDE)
     if(s[9]==0.0LF) return;
-    double rate=0.0LF;
-    for(int k=lane;k<SIGNALS;k+=256) rate=max(rate,d[SIGNAL+k]);
-    double high=maximumSignal(rate);
+    dvec2 rate=dvec2(0.0LF);
+    for(int k=lane;k<SIGNALS;k+=256) {
+        rate.x=max(rate.x,d[SIGNAL+k]);
+        if(DIRECTIONAL) rate.y=max(rate.y,d[SIGNAL+SIGNALS+k]);
+    }
+    double high=maximumSignal(rate.x);
+    if(DIRECTIONAL) {
+        barrier();
+        high+=maximumSignal(rate.y);
+    }
     if(lane==0) {
-        double bound=high>0.0LF?0.5LF*CFL/high:1e100LF;
+        double bound=high>0.0LF?(DIRECTIONAL?CFL:0.5LF*CFL)/high:1e100LF;
         s[8]=bound;
         if(control[0]!=0u || !finite64(high) || bound<d[6] || DT<=0.0LF || s[16]+DT==s[16]) {
             s[0]=1.0LF;
         } else {
             s[7]=0.95LF*bound;
+            // Only the proposal is damped. Always enforce the midpoint limit.
+            if(GEOMETRIC && (DT>bound || bound>1.2LF*DT)) {
+                double span=DT*bound;
+                if(span>0.0LF && finite64(span))
+                    s[7]=(DT>bound?0.90LF:0.95LF)*sqrt(span);
+            }
             if(DT>bound) s[6]+=1.0LF;
             else {
                 s[10]=1.0LF;s[16]+=DT;s[3]+=1.0LF;
