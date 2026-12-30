@@ -2,6 +2,10 @@
 //! Binomial checkpoint scheduling on the accepted hydraulic clock.
 use super::*;
 
+#[path = "history.rs"]
+mod history;
+pub(crate) use history::History;
+
 pub(crate) const MAX_SAMPLES: usize = 1_048_576;
 
 // The hydraulic transition reads these fields of the accepted state.
@@ -131,6 +135,7 @@ impl Actions {
     pub fn pullback(
         &mut self,
         e: &mut Engine,
+        id: usize,
         root: &State,
         clock: &[f64],
         first: usize,
@@ -150,6 +155,17 @@ impl Actions {
         self.saved.truncate(budget);
         e.failed = true;
         e.restore(root);
+        let block = if e.history.matches(id, clock) {
+            // Reconstruct each accepted stencil exactly once. The
+            // retained slice stores inputs, not the pressure operator.
+            for index in (first..clock.len()/2).rev() {
+                samples.inject(index+1, &mut self.data);
+                e.history.restore(index, &mut e.state.water);
+                e.state.time = clock[2*index];
+                self.replay(e, &clock[2*index..2*index+2], true)?;
+            }
+            clock.len()/2-first
+        } else {
         self.segment(
             e,
             Origin::Root(&root.water),
@@ -160,6 +176,8 @@ impl Actions {
             0,
             &mut samples,
         )?;
+            1
+        };
         if !samples.rows.is_empty() || !self.data[..self.len()].iter().all(is_finite) {
             return Err("unconsumed observation or nonfinite hydraulic gradient".into());
         }
@@ -171,7 +189,7 @@ impl Actions {
         }
         let bytes = self.bytes() + e.allocated() + std::mem::size_of_val(weights);
         e.failed = false;
-        Ok([self.replayed as f64, 1., bytes as f64])
+        Ok([self.replayed as f64, block as f64, bytes as f64])
     }
 }
 

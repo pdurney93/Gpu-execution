@@ -59,7 +59,10 @@ impl Matrix {
             } else {
                 other[0] = u32::MAX;
             }
-            rows.push(Stencil { other, weight: [0.; 4] });
+            rows.push(Stencil {
+                other,
+                weight: [0.; 4],
+            });
         }
         Self {
             rows,
@@ -338,12 +341,24 @@ mod tests {
 
     #[test]
     fn refresh_preserves_short_and_split_incidence_order() {
-        let mut m = Matrix::new(vec![0.25; 7], &[[2,0], [1,0], [3,0], [0,4], [0,5],
-                [1,2], [1,3], [5,1], [2,4]]);
+        let mut m = Matrix::new(
+            vec![0.25; 7],
+            &[
+                [2, 0],
+                [1, 0],
+                [3, 0],
+                [0, 4],
+                [0, 5],
+                [1, 2],
+                [1, 3],
+                [5, 1],
+                [2, 4],
+            ],
+        );
         let x = [0.21, -0.4, 1.7, -1.1, 0.3, 0.05, 0.16];
         for scale in [0.07, 0., 5.2] {
             for (k, w) in m.weight.iter_mut().enumerate() {
-                *w = scale * (k+1) as f64;
+                *w = scale * (k + 1) as f64;
             }
             m.refresh();
             for i in 0..x.len() {

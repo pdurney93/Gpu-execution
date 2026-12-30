@@ -86,6 +86,29 @@ def pressure(control):
 
 
 
+def pressure_fit(control):
+    """Measure the shared twelve-step pressure fit with one public root."""
+    from benchmarks.rust_inverse import pressure
+    from examples.orton_bradley.rust_calibration import scipy_fit
+
+    for label in ("control", "candidate"):
+        with select_worker(control if label == "control" else None):
+            result = pressure(scipy_fit, 3, fixed_clock=True)
+            rows = result["evaluations"]
+            last = rows[-1]
+            if label == "control":
+                parameters = result["final"]
+                objectives = result["history"]
+            else:
+                np.testing.assert_array_equal(parameters, result["final"])
+                np.testing.assert_array_equal(objectives, result["history"])
+                assert last["diagnostics"]["reverse_replay_steps"] == 12
+            stats = dict(label=label, fit_s=result["fit_s"], mean=result["mean_seconds"],
+                         median={k: float(np.median([row[k] for row in rows])) for k in result["mean_seconds"]},
+                         history=result["history"], held=last["held_rms"], diagnostics=last["diagnostics"])
+            print("pressure fit", json.dumps(stats), flush=True)
+
+
 def front_actions():
     """Resolve every cell and face across a wet front, dry sources and a trial rebind."""
     from floodwarp import LocalGrid, create_local_solver
@@ -568,6 +591,7 @@ if __name__ == "__main__":
     elif args.channel is not None:
         channel(args.channel)
         river_actions(args.channel)
+        pressure_fit(args.channel)
     elif args.refined is not None:
         refined(args.refined)
     elif args.pressure is not None:

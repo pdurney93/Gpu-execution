@@ -240,3 +240,16 @@ matched exactly. The transpose discrepancy was 4.45e-16 or less.
 On a separate 864-leaf split mesh, rebinds activated the whole floodplain
 and restored the advancing wet front. Across samples, tangents and all
 input gradients the largest absolute difference was 4.00e-15.
+
+[Regular pressure rows and contact transpose](matrix-contact.json)
+compares both changes on EPYC 7763. Across the two 120 s river phases,
+multigrid PCG solution fell from 2.075 to 1.576 s and the hydraulic loop
+from 11.982 to 11.343 s. Diagonal PCG solution fell from 0.837 to 0.654 s
+and the loop from 10.589 to 10.455 s. All state values, signed volumes,
+totals, iteration counts and residual ratios agreed exactly for each
+preconditioner. The true residual still uses the original incidences.
+
+For 93,816 Orton samples the eight-checkpoint reverse fell from 15.67
+to 11.34 s. Sample differences were zero and the largest relative
+gradient norm error was 2.21e-15 across five fields. The two-checkpoint
+reverse reproduced the same gradient in 15.76 s.

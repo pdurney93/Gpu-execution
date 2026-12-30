@@ -77,6 +77,12 @@ struct Window {
     end: usize,
 }
 
+#[derive(Default)]
+struct Frame {
+    values: Vec<Q>,
+    ids: Vec<usize>,
+}
+
 pub(super) struct Trajectory {
     l: Layout,
     clock: Vec<f64>,
@@ -87,7 +93,8 @@ pub(super) struct Trajectory {
     trial: Vec<f64>,
     data: Vec<f64>,
     raw: Vec<Interface>,
-    roots: Vec<Vec<Q>>,
+    initial_ids: Vec<usize>,
+    roots: Vec<Frame>,
     steps: usize,
 }
 
@@ -191,6 +198,7 @@ pub(super) fn record(
         controls,
         data: vec![0.; l.end + 16],
         raw: Vec::new(),
+        initial_ids: Vec::new(),
         roots: Vec::new(),
         steps: 0,
     };
@@ -242,7 +250,9 @@ pub(super) fn request(
         return Err("too many local checkpoints".into());
     }
     t.trial.copy_from_slice(&t.controls);
-    t.data.fill(0.);
+    if command != "leaf-replay" {
+        t.data.fill(0.);
+    }
     ranges(r, l, &mut t.trial, false)?;
     let mut weights = Vec::new();
     if command == "leaf-jvp" {
@@ -268,22 +278,28 @@ impl Trajectory {
             + bytes(self.windows.as_slice())
             + bytes(self.codes.as_slice())
             + bytes(self.data.as_slice())
-            + bytes(self.raw.as_slice());
+            + self.raw.capacity() * std::mem::size_of::<Interface>()
+            + self.initial_ids.capacity() * std::mem::size_of::<usize>();
         for row in &self.roots {
-            size += bytes(row.as_slice());
+            size += row.values.capacity() * std::mem::size_of::<Q>()
+                + row.ids.capacity() * std::mem::size_of::<usize>();
         }
         size
     }
 
-    fn bind(&mut self, e: &mut Engine) -> Result<()> {
+    fn bind(&mut self, e: &mut Engine, reverse: bool) -> Result<()> {
         let n = self.l.n;
         let x = &self.trial;
         self.steps = 0;
+        self.initial_ids.clear();
         e.valid_ids = false;
         e.volume.fill(0.);
         e.state.copy_from_slice(&self.initial);
         for (i, s) in e.mesh.sites.iter_mut().enumerate() {
             e.state[i].q = [x[i], x[n + i], x[2 * n + i]];
+            if reverse && self.initial_ids.len() < n / 2 && e.state[i].q != [0.; 3] {
+                self.initial_ids.push(i);
+            }
             s.bed = x[3 * n + i];
             s.control.n = x[4 * n + i];
             s.control.rain = x[5 * n + i];

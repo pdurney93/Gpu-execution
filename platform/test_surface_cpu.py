@@ -203,6 +203,46 @@ class CpuTests(unittest.TestCase):
                         for check, expected in zip(actual, reference[trial], strict=True):
                             np.testing.assert_allclose(check, expected, atol=1.e-9, rtol=1.e-9)
 
+    def test_pressure_history_matches_ordinary_reverse(self):
+        y, x = np.indices((24, 48))
+        bed = .001*np.cos(.1*y)*np.sin(.1*x)
+        options = dict(bed_elevation=bed, depth=1.-bed, manning_n=.045,
+                       dx=1., dy=1., hu=.01*np.sin(.1*x), maximum_dt=.375,
+                       implicit_gravity=True, local_switching=False, linearize=True)
+        with CpuSurface(**options, threads=4) as plan:
+            self.assertTrue(plan.settings["surface_record_replay"])
+            other = plan.checkpoint()
+            root = plan.checkpoint()
+            record = plan.run(3., record_clock=True)
+            self.assertEqual(record["pressure_steps"], 8)
+            clock = record["schedule"]
+            obs = [(2, [("depth", [8], [1.])]), (8, [("volume_x", [12], [-.1])])]
+            fields = ("depth", "hu", "manning", "bed")
+            for index, saved in enumerate((root, other)):
+                plan.begin_reverse()
+                work = plan.reverse_steps(saved, clock, observations=obs)
+                self.assertEqual(work["replayed"], 8 if index == 0 else 36)
+                grad = np.concatenate([plan.gradient(k) for k in fields])
+                if index == 0:
+                    self.assertGreater(np.linalg.norm(grad), 0.)
+                    expected = grad
+                else:
+                    np.testing.assert_array_equal(grad, expected)
+            plan.restore(root)
+            fixed = plan.checkpoint()
+            for part in (clock[:3], clock[3:]):
+                plan.replay_steps(part, retain=True)
+                plan.gauges([("depth", [7])])
+            plan.begin_reverse()
+            work = plan.reverse_steps(fixed, clock, observations=obs)
+            self.assertEqual(work["replayed"], 8)
+            np.testing.assert_array_equal(np.concatenate([plan.gradient(k) for k in fields]), expected)
+            different = clock.copy()
+            different[-1, 1] *= .9
+            plan.begin_reverse()
+            work = plan.reverse_steps(fixed, different, observations=obs)
+            self.assertEqual(work["replayed"], 36)
+
     def test_grouped_endpoints_on_one_scratch_slot(self):
         rng = np.random.default_rng(3401)
         y, x = np.indices((9, 29))

@@ -18,13 +18,24 @@ fn cut(t: &Trace, axis: usize, sign: f64, rise: f64, dry: f64) -> Q {
     }
     let shift = sign * (q[0] - d);
     let inv = 1. / q[0];
-    [depth, (q[1 + axis] + shift * s[2 + axis]) * inv,
-            (q[2 - axis] + shift * s[3 - axis]) * inv]
+    [
+        depth,
+        (q[1 + axis] + shift * s[2 + axis]) * inv,
+        (q[2 - axis] + shift * s[3 - axis]) * inv,
+    ]
 }
 
 #[inline]
-fn scatter(map: &mut Local<16>, step: &Step, k: usize, axis: usize, sign: f64,
-           value: Q, seed: Q, jump: f64) {
+fn scatter(
+    map: &mut Local<16>,
+    step: &Step,
+    k: usize,
+    axis: usize,
+    sign: f64,
+    value: Q,
+    seed: Q,
+    jump: f64,
+) {
     let t = &step.engine.mid[k];
     let l = step.layout;
     let h = t.mid[0];
@@ -172,9 +183,19 @@ pub(crate) fn pull(s: &Step, mut map: Local<16>, k: usize, axis: usize) {
     let left = cut(a, axis, 0.5, rise, g.dry);
     let right = cut(b, axis, -0.5, -rise, g.dry);
     let [mut dl, mut dr] = contract(left, right, g.gravity, g.dry, seed);
-    if left[0] == 0. { dl[0] = 0.; }
-    if right[0] == 0. { dr[0] = 0.; }
-    let jump = if rise > 0. { -dl[0] } else if rise < 0. { dr[0] } else { 0. };
+    if left[0] == 0. {
+        dl[0] = 0.;
+    }
+    if right[0] == 0. {
+        dr[0] = 0.;
+    }
+    let jump = if rise > 0. {
+        -dl[0]
+    } else if rise < 0. {
+        dr[0]
+    } else {
+        0.
+    };
     scatter(&mut map, s, j, axis, 0.5, left, dl, jump);
     scatter(&mut map, s, k, axis, -0.5, right, dr, jump);
 }
@@ -197,13 +218,15 @@ fn contract_matches_contact_ties_and_dry_traces() {
                     let mut b = a;
                     for j in 0..3 {
                         a[j] = map.input(j, left[j]);
-                        b[j] = map.input(3+j, right[j]);
+                        b[j] = map.input(3 + j, right[j]);
                     }
                     map.output([6, 7, 8, 9, 10], contact(a, b, g, dry, false));
                     let actual = contract(left, right, g, dry, seed);
                     for (&ex, &got) in v[..6].iter().zip(actual.as_flattened()) {
-                        assert!((ex-got).abs() <= 1e-11*(1.+ex.abs()),
-                              "{left:?} {right:?} got {got} expected {ex}");
+                        assert!(
+                            (ex - got).abs() <= 1e-11 * (1. + ex.abs()),
+                            "{left:?} {right:?} got {got} expected {ex}"
+                        );
                     }
                 }
             }

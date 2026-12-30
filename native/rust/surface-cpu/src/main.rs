@@ -403,6 +403,7 @@ impl Session {
         let e = &mut self.engine;
         let mut words = cmd.split_whitespace();
         let op = words.next().unwrap_or_default();
+        e.history.command(op);
         let n = e.grid.nx * e.grid.ny;
         let nf = 2 * n + e.grid.nx + e.grid.ny;
         match op {
@@ -512,7 +513,7 @@ impl Session {
                         let weights = values(r, 3 * samples)?;
                         let root = self.slots.get(&id).ok_or("missing reverse checkpoint")?;
                         let mut report =
-                            actions.pullback(e, root, &clock, first, budget, &weights)?;
+                            actions.pullback(e, id, root, &clock, first, budget, &weights)?;
                         report[2] += (checkpoint_bytes(&e.state, &self.slots)
                             + std::mem::size_of_val(clock.as_slice()))
                             as f64;
@@ -521,7 +522,10 @@ impl Session {
                 }
                 return Ok(Vec::new());
             }
-            "replay" | "linear_replay" => {
+            "replay" | "linear_replay" | "record_replay" => {
+                if op == "record_replay" && e.history.steps() == 0 {
+                    return Err("pressure history unavailable".into());
+                }
                 let count: usize = arg(&mut words)?;
                 if !(1..=4096).contains(&count) {
                     return Err("invalid replay count".into());
@@ -592,6 +596,7 @@ impl Session {
                 }
                 self.next += 1;
                 self.slots.insert(self.next, e.state.clone());
+                e.history.checkpoint(self.next);
                 return Ok(encode(&[self.next as f64]));
             }
             "release" => {
@@ -831,13 +836,18 @@ fn main() -> io::Result<()> {
     } else {
         None
     };
+    if projected_actions && engine.network.is_none() {
+        engine.history = linear::History::pressure(engine.state.water.len());
+    }
+    let retain = engine.history.steps() > 0;
+    let tape = engine.history.steps().max(1);
     let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
     let network = engine.network.is_some();
     let openings = linearize && network;
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
-        "surface_reverse_seeds":{samples},"surface_tape_steps":1,
+        "surface_reverse_seeds":{samples},"surface_tape_steps":{tape},"surface_record_replay":{retain},
         "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},"surface_bed_gauges":true,
         "surface_structures":{network},"surface_opening_actions":{openings},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)

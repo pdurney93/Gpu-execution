@@ -78,6 +78,7 @@ pub struct Metrics {
 }
 
 pub struct Engine {
+    pub(crate) history: crate::linear::History,
     pub network: Option<crate::structures::Network>,
     pub grid: Grid,
     pub state: State,
@@ -100,6 +101,7 @@ impl Engine {
     pub fn new(grid: Grid, state: State) -> Self {
         let n = grid.geo.len();
         let mut engine = Self {
+            history: Default::default(),
             network: None,
             state,
             gravity: None,
@@ -130,6 +132,7 @@ impl Engine {
         };
         extra
             + structures
+            + self.history.bytes()
             + self.state.curve_bytes()
             + bytes(self.grid.geo.as_slice())
             + bytes(self.state.controls.as_slice())
@@ -983,6 +986,8 @@ impl Engine {
                 v[6] += 1.;
                 continue;
             }
+            // accept() has swapped the previous water into pending.
+            self.history.accept(time, dt, &self.pending);
             if let Some(actions) = linear.as_deref_mut() {
                 actions.tangent(self, time, trial)?;
             }

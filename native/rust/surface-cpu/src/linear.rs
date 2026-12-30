@@ -9,7 +9,7 @@ mod projected;
 use crate::gravity::Gravity;
 mod replay;
 mod reverse;
-pub(crate) use replay::MAX_SAMPLES;
+pub(crate) use replay::{History, MAX_SAMPLES};
 mod source;
 use crate::execute::Engine;
 use crate::model::{Curve, Grid, Result, State, Trial, Water};

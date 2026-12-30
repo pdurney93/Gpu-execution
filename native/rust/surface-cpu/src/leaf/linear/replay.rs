@@ -126,25 +126,72 @@ impl Trajectory {
     }
 
     fn restore(&self, e: &mut Engine, depth: usize) {
-        e.valid_ids = false;
+        // The first reverse prefix starts directly at bind(). Every
+        // subsequent restore follows a complete step, so e.active still
+        // covers every cell that could hold water or momentum.
+        if !e.valid_ids {
+            debug_assert_eq!(depth, 0);
+            return;
+        }
+        let n = self.l.n;
+        let sparse = if depth == 0 {
+            self.initial_ids.len() < n / 2
+        } else {
+            self.roots[depth - 1].values.len() != n
+        };
+        if !sparse {
+            if depth == 0 {
+                for (i, s) in e.state.iter_mut().enumerate() {
+                    s.q = [self.trial[i], self.trial[n + i], self.trial[2 * n + i]];
+                }
+            } else {
+                for (s, q) in e.state.iter_mut().zip(&self.roots[depth - 1].values) {
+                    s.q = *q;
+                }
+            }
+            e.valid_ids = false;
+            return;
+        }
+        // Restored wet cells can be outside the current wet front.
+        // Add only nonzero states. Each newly added index is necessarily
+        // a new seed, so rebuild() will recompute the receiving halo.
+        for &i in &e.active.ids {
+            e.state[i].q = [0.; 3];
+        }
         if depth == 0 {
-            let n = self.l.n;
-            for (i, s) in e.state.iter_mut().enumerate() {
-                s.q = [self.trial[i], self.trial[n + i], self.trial[2 * n + i]];
+            for &i in &self.initial_ids {
+                e.state[i].q = [self.trial[i], self.trial[n + i], self.trial[2 * n + i]];
+                e.active.add(i);
             }
         } else {
-            for (s, q) in e.state.iter_mut().zip(&self.roots[depth - 1]) {
-                s.q = *q;
+            let frame = &self.roots[depth - 1];
+            for (&i, &q) in frame.ids.iter().zip(&frame.values) {
+                e.state[i].q = q;
+                e.active.add(i);
             }
         }
     }
 
     fn save(&mut self, e: &Engine, depth: usize) {
         if depth == self.roots.len() {
-            self.roots.push(vec![[0.; 3]; self.l.n]);
+            self.roots.push(Frame::default());
         }
-        for (q, s) in self.roots[depth].iter_mut().zip(&e.state) {
-            *q = s.q;
+        let frame = &mut self.roots[depth];
+        frame.ids.clear();
+        frame.values.clear();
+        if e.active.ids.len() < self.l.n / 2 {
+            for &i in &e.active.ids {
+                let q = e.state[i].q;
+                if q != [0.; 3] {
+                    frame.ids.push(i);
+                    frame.values.push(q);
+                }
+            }
+        } else {
+            frame.values.reserve(self.l.n);
+            for s in &e.state {
+                frame.values.push(s.q);
+            }
         }
     }
 
@@ -194,7 +241,7 @@ impl Trajectory {
         weights: &[f64],
     ) -> Result<Vec<f64>> {
         let start = Instant::now();
-        self.bind(e)?;
+        self.bind(e, command == "leaf-vjp")?;
         let l = self.l;
         let mut report = vec![0.; 3];
         if command == "leaf-vjp" {
@@ -225,7 +272,7 @@ impl Trajectory {
         report[0] = self.steps as f64;
         report[1] = start.elapsed().as_secs_f64();
         report[2] = self.bytes() as f64;
-        if !report.iter().all(finite_value) || !self.data[..l.fields].iter().all(finite_value) {
+        if !report.iter().all(finite_value) || (command != "leaf-replay" && !self.data[..l.fields].iter().all(finite_value)) {
             return Err("non-finite local action".into());
         }
         Ok(report)
