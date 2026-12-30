@@ -26,9 +26,12 @@ layout(local_size_x=256) in;
 #define PEAK (WATER+3*p.n)
 #define SOIL (PEAK+p.n)
 #define ADDED (SOIL+p.n)
-#define EXTERNAL (ADDED+p.n)
-#define STAGE (EXTERNAL+p.n)
-#define FIRST (STAGE+NF)
+#define INLET (ADDED+p.n)
+#define OUTLET (INLET+p.n)
+#define STAGE (OUTLET+p.n)
+#define DISCHARGE (STAGE+NF)
+#define VOLUME (DISCHARGE+NF)
+#define FIRST (VOLUME+NF)
 #define TAKEN (FIRST+3*p.n)
 #define MID (TAKEN+p.n)
 #define SX (MID+3*p.n)
@@ -359,11 +362,22 @@ dvec3 limitedFlux(int f,int a,int b) {
     int donor=q.x>=0.0LF?a:b;
     return donor<0?q:q*d[LIMITER+donor];
 }
+// The cell to the right or north posts an interior face. At an
+// exposed face the sole live cell owns both discharge and volume.
+void postFace(int f,double value,double width) {
+    d[DISCHARGE+f]=value;
+    if(value!=0.0LF) d[VOLUME+f]+=DT*width*value;
+}
 void advanceCell(int k) {
     int w=k+k/NX,b=FX+k;
     if(d[FIRST+k]==0.0LF && d[WATER+k]==0.0LF && rainAt(k,s[12])==0.0LF &&
        d[TAKEN+k]==0.0LF && d[FACES+w]==0.0LF && d[FACES+w+1]==0.0LF &&
-       d[FACES+b]==0.0LF && d[FACES+b+NX]==0.0LF) return;
+       d[FACES+b]==0.0LF && d[FACES+b+NX]==0.0LF) {
+        d[DISCHARGE+w]=0.0LF;d[DISCHARGE+b]=0.0LF;
+        if(neighbor(k,0,1)<0) d[DISCHARGE+w+1]=0.0LF;
+        if(neighbor(k,1,1)<0) d[DISCHARGE+b+NX]=0.0LF;
+        return;
+    }
     int west=neighbor(k,0,-1),east=neighbor(k,0,1);
     int south=neighbor(k,1,-1),north=neighbor(k,1,1);
     dvec3 fw=limitedFlux(w,west,k),fe=limitedFlux(w+1,k,east);
@@ -384,12 +398,21 @@ void advanceCell(int k) {
     d[PEAK+k]=max(d[PEAK+k],q.x);
     d[SOIL+k]+=d[TAKEN+k]+taken;
     d[ADDED+k]+=DT*rainAt(k,0.5LF*(s[11]+s[12]));
-    d[EXTERNAL+k]+=x*((west<0?fw.x:0.0LF)-(east<0?fe.x:0.0LF))
-                 +yScale*((south<0?fs.x:0.0LF)-(north<0?fn.x:0.0LF));
+    postFace(w,fw.x,DY);postFace(b,fs.x,DX);
+    if(east<0) postFace(w+1,fe.x,DY);
+    if(north<0) postFace(b+NX,fn.x,DX);
+    if(west<0 || east<0 || south<0 || north<0) {
+        dvec4 incoming=dvec4(west<0?fw.x:0.0LF,east<0?-fe.x:0.0LF,
+                             south<0?fs.x:0.0LF,north<0?-fn.x:0.0LF);
+        dvec4 areaTime=DT*dvec4(DY,DY,DX,DX);
+        d[INLET+k]+=dot(max(incoming,0.0LF),areaTime);
+        d[OUTLET+k]+=dot(max(-incoming,0.0LF),areaTime);
+    }
 }
 
 #ifdef SW_REPORT
 shared dvec4 totals[256];
+shared double losses[256];
 #endif
 void main() {
 #ifdef SW_INIT
@@ -461,22 +484,27 @@ void main() {
     if(id==0 && control[0]!=0u) s[0]=1.0LF;
 #elif defined(SW_REPORT)
     dvec4 sum=dvec4(0.0LF);
+    double loss=0.0LF;
     for(int k=lane;k<p.n;k+=256) {
-        if(liveCell(k)) sum+=dvec4(d[WATER+k],d[SOIL+k],d[ADDED+k],d[EXTERNAL+k]);
+        if(liveCell(k)) {
+            sum+=dvec4(d[WATER+k],d[SOIL+k],d[ADDED+k],d[INLET+k]);
+            loss+=d[OUTLET+k];
+        }
     }
-    totals[lane]=sum;barrier();
+    totals[lane]=sum;losses[lane]=loss;barrier();
     for(int j=128;j>0;j/=2) {
-        if(lane<j) totals[lane]+=totals[lane+j];
+        if(lane<j) {totals[lane]+=totals[lane+j];losses[lane]+=losses[lane+j];}
         barrier();
     }
     if(lane==0) {
-        dvec4 volume=totals[0]*(DX*DY);
+        dvec4 volume=dvec4(totals[0].xyz*(DX*DY),totals[0].w-losses[0]);
         for(int i=0;i<4;i++) s[11+i]=volume[i];
         s[15]=volume.x+volume.y-volume.z-volume.w-d[10];
         double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];
         if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
             s[0]=2.0LF;
         d[9]=s[7];d[11]=s[16];s[2]=s[16];
+        s[7]=totals[0].w;s[8]=losses[0];
     }
 #endif
 }

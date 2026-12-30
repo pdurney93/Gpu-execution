@@ -427,6 +427,8 @@ pub fn surface(pci: &str, timed: bool) -> Result<()> {
             ["run", duration, steps] => plan
                 .advance(duration.parse()?, steps.parse()?)
                 .map(Vec::from),
+            ["volume"] => plan.face_fields(true),
+            ["discharge"] => plan.face_fields(false),
             ["fields", first, count] => plan.fields(first.parse()?, count.parse()?),
             ["checkpoint"] => match plan.checkpoint() {
                 Ok(slot) => Ok(vec![slot as f64]),

@@ -130,6 +130,45 @@ class SurfaceTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "solver guard"):
                 plan.run(0.1)
 
+    def test_masked_face_ownership_and_restore(self):
+        y, x = np.indices((7, 19))
+        mask = (x + y) % 7 != 2
+        bed = 0.01 * x + 0.002 * y
+        h = np.where(mask, 0.3, 0.0)
+        bx = 3 * np.diff(mask, axis=1, prepend=False, append=False)
+        by = 3 * np.diff(mask, axis=0, prepend=False, append=False)
+        with Surface(
+            bed_elevation=bed,
+            active_mask=mask,
+            depth=h,
+            dx=1.5,
+            dy=2,
+            boundary_x=bx,
+            boundary_y=by,
+            stage_x=0.7,
+            stage_y=0.05,
+        ) as plan:
+            report = plan.run(0.4)
+            self.assertGreater(report["rejected_cfl_trials"], 0)
+            checkpoint = plan.checkpoint()
+            net = plan.get_cumulative_face_volumes()
+            flux = plan.get_face_discharge()
+            delta = plan.get_conservative_state()[..., 0] - h
+            by_faces = -np.diff(net["qx"], axis=1) - np.diff(net["qy"], axis=0)
+            np.testing.assert_allclose(3 * delta[mask], by_faces[mask], atol=1.0e-12)
+            incoming, outgoing = plan.get_boundary_volumes()
+            self.assertGreater(incoming.sum(), 0)
+            self.assertGreater(outgoing.sum(), 0)
+            self.assertAlmostEqual(incoming.sum(), report["boundary_inflow_m3"])
+            self.assertAlmostEqual(outgoing.sum(), report["boundary_outflow_m3"])
+            self.assertAlmostEqual(report["boundary_net_m3"], by_faces[mask].sum())
+            plan.run(0.1)
+            plan.restore(checkpoint)
+            for key, values in plan.get_cumulative_face_volumes().items():
+                np.testing.assert_array_equal(values, net[key])
+            for key, values in plan.get_face_discharge().items():
+                np.testing.assert_array_equal(values, flux[key])
+
     def test_guard_and_validation(self):
         z = np.zeros((2, 2))
         for bad in (

@@ -52,8 +52,8 @@ Use uniform rectangular meshes, static masks and reflecting, free or
 velocity-extrapolated stage faces. Update prescribed stages, rain and
 finite-supply loss rates between calls. No automatic conversion of
 FloodWarp project files, graded grids, sparse tiles, structures
-or implicit gravity is implied by this result. Only signed net boundary
-depth is available per cell. The full face-volume ledger remains pending.
+or implicit gravity is implied by this result. Face volumes, last unit-width discharge and
+gross boundary exchanges are available from the accepted state.
 
 ## Profile and targeted optimization
 
@@ -122,3 +122,29 @@ for hu and hv. Both budgets closed within 1.5e-11 m³. The saved field
 comparison took 0.168 s separately. CUDA hybrid was fastest. The Vulkan
 shortcut applies only at zero depth and leaves positive films and
 stage-driven inundation active.
+
+## Accepted flux and volume histories
+
+The worker posts each internal face once and lets the live cell own each
+exposed face. Use get_face_discharge() for the last accepted m²/s,
+get_cumulative_face_volumes() for signed m³ and get_boundary_volumes()
+for gross inflow and outflow by cell. A device checkpoint retains these
+fields. test_masked_face_ownership_and_restore checks every live cell's
+balance around holes and rebuilds the global net volume from face data.
+
+The masked dam-break harness now includes an additional ledger retrieval
+after the warm timer. Same GTX 1050 and 42 accepted steps plus one retry.
+Timings in seconds follow. The setup includes the initial checkpoint.
+
+|Mode|Preparation|Setup|Restore|Numerical|Volume gate|State and peak|Warm wall|Peak board MiB|
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+|Warp CUDA graph|0.0127|0.1362|0.0097|0.2371|separate|0.0026|0.2407|521|
+|Shared Vulkan|0.0184|0.1267|0.0009|0.1935|0.0012|0.0071|0.2020|480|
+
+Board totals were sampled every 50 ms with nvidia-smi starting at 409 MiB.
+The peaks include the desktop and sampling may miss short spikes.
+Vulkan ledger retrieval took 8.9 ms. The first CUDA ledger call included
+706 ms of compilation, so there is no warm ledger comparison. Independent
+output verification took 0.183 s. Maximum absolute differences were
+1.60e-7 m³ for volume and 3.21e-8 m²/s for unit discharge. Total inflow
+was 293.03939 versus 293.03938 m³ and outflow 713.21819 versus 713.21819 m³.

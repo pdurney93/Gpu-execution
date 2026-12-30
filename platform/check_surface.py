@@ -10,6 +10,8 @@ import numpy as np
 def compare(first, second):
     with np.load(first) as a, np.load(second) as b:
         start = now()
+        if set(a.files) != set(b.files):
+            raise ValueError("Different output schedules")
         np.testing.assert_array_equal(a["work"], b["work"])
         for name in a.files:
             if name == "work":
@@ -164,9 +166,30 @@ def run(device, path):
         print("restore", start - t, "loop", end - start, "output", now() - end, report)
         if device == "cuda":
             print(solver.cumulative_accounting())
+    start = now()
+    volumes = solver.get_cumulative_face_volumes()
+    if device == "vulkan":
+        last = solver.get_face_discharge()
+        incoming, outgoing = solver.get_boundary_volumes()
+    else:
+        last = dict(qx=solver.get_qx(), qy=solver.get_qy())
+        incoming = solver._fields["inflow"].numpy().reshape(mask.shape)
+        outgoing = solver._fields["outflow"].numpy().reshape(mask.shape)
+    print("ledger retrieval s", now() - start)
     if device == "vulkan":
         solver.close()
-    np.savez(path, q=q, peak=peak, work=[report["steps"], report["rejected_cfl_trials"]])
+    np.savez(
+        path,
+        q=q,
+        peak=peak,
+        volume_x=volumes["qx"],
+        volume_y=volumes["qy"],
+        qx=last["qx"],
+        qy=last["qy"],
+        inflow=incoming,
+        outflow=outgoing,
+        work=[report["steps"], report["rejected_cfl_trials"]],
+    )
 
 
 if __name__ == "__main__":

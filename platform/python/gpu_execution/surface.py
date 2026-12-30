@@ -107,6 +107,7 @@ class Surface(_TransientWorker):
             or not 0 <= minimum_dt <= maximum_dt
         ):
             raise ValueError("invalid mesh or timestep controls")
+        self._area = float(dx) * float(dy)
         series = (_series(rainfall, rain=True), _series(stage_series_x), _series(stage_series_y))
         counts = [pair[0].size if pair else 0 for pair in series]
         extra = []
@@ -252,6 +253,8 @@ class Surface(_TransientWorker):
             water_m3=values[11],
             infiltration_m3=values[12],
             rain_m3=values[13],
+            boundary_inflow_m3=values[7],
+            boundary_outflow_m3=values[8],
             boundary_net_m3=values[14],
             balance_error_m3=values[15],
             solve_s=values[16],
@@ -272,4 +275,24 @@ class Surface(_TransientWorker):
 
     def get_cumulative_depths(self):
         """Return the infiltration, rain and signed net boundary depths."""
-        return self._fields(4, 3).copy()
+        soil, rain, inflow, outflow = self._fields(4, 4)
+        return np.stack((soil, rain, (inflow - outflow) / self._area))
+
+    def get_boundary_volumes(self):
+        """Per-cell cumulative gross inflow and outflow in cubic metres."""
+        return self._fields(6, 2).copy()
+
+    def _faces(self, command):
+        values = np.frombuffer(self._call(command), dtype="<f8")
+        cut = self.x_faces[0] * self.x_faces[1]
+        return dict(
+            qx=values[:cut].reshape(self.x_faces).copy(), qy=values[cut:].reshape(self.y_faces).copy()
+        )
+
+    def get_face_discharge(self):
+        """Last accepted signed unit-width discharges in m²/s."""
+        return self._faces("discharge")
+
+    def get_cumulative_face_volumes(self):
+        """Signed volumes in m³ integrated across each face since setup."""
+        return self._faces("volume")

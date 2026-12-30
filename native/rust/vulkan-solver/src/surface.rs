@@ -126,10 +126,10 @@ impl Surface {
             return Err("invalid surface fields or controls".into());
         }
         forcing.validate(n)?;
-        let mut data = vec![0.; 16 + 11 * n + f];
+        let mut data = vec![0.; 16 + 12 * n + 3 * f];
         data[..7].copy_from_slice(&values[..7]);
         data[16..16 + 7 * n].copy_from_slice(&values[7..7 + 7 * n]);
-        data[16 + 11 * n..].copy_from_slice(&values[7 + 7 * n..]);
+        data[16 + 12 * n..16 + 12 * n + f].copy_from_slice(&values[7 + 7 * n..]);
         let mut depth = 0.;
         let mut error = 0.;
         for k in 0..n {
@@ -139,6 +139,10 @@ impl Surface {
                 }
             }
             let h = data[16 + 4 * n + k];
+            if h == 0. {
+                data[16 + 5 * n + k] = 0.;
+                data[16 + 6 * n + k] = 0.;
+            }
             data[16 + 7 * n + k] = h;
             let increment = h - error;
             let next = depth + increment;
@@ -149,7 +153,7 @@ impl Surface {
         if !data[10].is_finite() {
             return Err("invalid surface inventory".into());
         }
-        let fields = 16 + 29 * n + 6 * f + n.div_ceil(256) + f.div_ceil(256);
+        let fields = 16 + 30 * n + 8 * f + n.div_ceil(256) + f.div_ceil(256);
         let mut p = [0i32; 32];
         p[..6].copy_from_slice(&[
             n as i32,
@@ -210,7 +214,7 @@ impl Surface {
     }
 
     fn regions(&self) -> [(usize, usize); 2] {
-        [(9, 3), (16 + 2 * self.n, 9 * self.n + self.faces)]
+        [(9, 3), (16 + 2 * self.n, 10 * self.n + 3 * self.faces)]
     }
     pub fn checkpoint(&mut self) -> Result<usize> {
         self.require_state()?;
@@ -228,15 +232,20 @@ impl Surface {
     }
     pub fn fields(&self, first: usize, count: usize) -> Result<Vec<f64>> {
         self.require_state()?;
-        if first >= 7 || count == 0 || count > 7 - first {
+        if first >= 8 || count == 0 || count > 8 - first {
             return Err("unknown surface field".into());
         }
         unsafe { self.engine.read(16 + (4 + first) * self.n, count * self.n) }
     }
+    pub fn face_fields(&self, volume: bool) -> Result<Vec<f64>> {
+        self.require_state()?;
+        let start = 16 + 12 * self.n + (1 + usize::from(volume)) * self.faces;
+        unsafe { self.engine.read(start, self.faces) }
+    }
     pub fn forcing(&mut self, stages: bool, values: &[f64]) -> Result<()> {
         self.require_state()?;
         let (offset, count) = if stages {
-            (11, self.faces)
+            (12, self.faces)
         } else {
             (2, 2 * self.n)
         };
