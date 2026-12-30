@@ -268,6 +268,15 @@ class Surface(_TransientWorker):
             self.close()
             raise
 
+    @staticmethod
+    def _face_options(config):
+        for name, expected in (("stage_boundary_momentum", "velocity_extrapolation"),
+                               ("free_boundary_reconstruction", "one_sided"),
+                               ("flux_scheme", "contact_hll")):
+            if config.get(name) != expected:
+                raise ValueError(f"unsupported FloodWarp {name}")
+        return {}
+
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="dense", **backend_options):
         """Start or resume a FloodWarp HancockSolver.capture_state() snapshot.
@@ -284,9 +293,6 @@ class Surface(_TransientWorker):
             "method": "fv1_hancock",
             "integration": "unsplit_hancock_strang_drag",
             "reconstruction": "muscl_ordered_bed_velocity_v2",
-            "stage_boundary_momentum": "velocity_extrapolation",
-            "free_boundary_reconstruction": "one_sided",
-            "flux_scheme": "contact_hll",
             "thin_film_flux_revision": 2,
         }
         if config.get("implicit_gravity"):
@@ -299,6 +305,7 @@ class Surface(_TransientWorker):
                 raise ValueError(f"unsupported FloodWarp {name}")
         controls = ("dx", "dy", "gravity", "dry_depth", "cfl", "maximum_dt", "minimum_dt")
         options = {name: config[name] for name in controls}
+        options.update(cls._face_options(config))
         options.update(
             implicit_gravity=config.get("implicit_gravity", False),
             local_switching=config.get("local_switching", False),
@@ -307,7 +314,10 @@ class Surface(_TransientWorker):
             timestep_predictor=config.get("timestep_predictor", "legacy"),
         )
         extra = (
-            set(config) - set(required) - set(options) - {"nx", "ny", "stage_forcing", "manning_precision"}
+            set(config) - set(required) - set(options) - {
+                "nx", "ny", "stage_forcing", "manning_precision",
+                "stage_boundary_momentum", "free_boundary_reconstruction", "flux_scheme",
+            }
         )
         if extra:
             raise ValueError(f"unsupported FloodWarp settings {sorted(extra)}")

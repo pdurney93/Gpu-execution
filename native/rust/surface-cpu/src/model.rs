@@ -78,6 +78,8 @@ pub struct State {
     pub hazard: Vec<[f64; 2]>,
     // Resident checkpoints share immutable planes until the first rebind.
     pub controls: std::sync::Arc<Vec<Control>>,
+    // Only the derivative interface permits changing bed heights.
+    pub bed: std::sync::Arc<Vec<f64>>,
     pub curves: [Curve; 3],
     pub initial: f64,
     pub time: f64,
@@ -92,7 +94,17 @@ pub enum Mode {
     Auto,
 }
 
+#[derive(Clone, Copy)]
+pub enum Stage {
+    Velocity,
+    Discharge,
+    Characteristic,
+}
+
 pub struct Grid {
+    pub stage: Stage,
+    pub constant_free: bool,
+    pub low_froude: bool,
     pub nx: usize,
     pub ny: usize,
     pub stride: usize,

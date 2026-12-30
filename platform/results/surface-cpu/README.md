@@ -81,3 +81,10 @@ windows retained exactly the same compared values. At 180 s the release
 sustained 87% of recorded GTX 1050 Vulkan throughput and 85% of CUDA
 graph throughput on the matched 745/1 schedule. The host matters. Use
 paired comparisons for attributing speedups.
+
+[Spatial calibration](adjoint.json) compares two iterations of L-BFGS-B
+on the Orton Bradley conditional inverse problem. Fixed-order parallel
+pullbacks and shared checkpoint controls reduced average reverse time
+from 3.089 s to 1.850 s on EPYC 7763. Binding fell from 233 to 148 ms.
+The four objective evaluations were identical. This short test checks
+speed and reproducibility. It does not establish parameter recovery.

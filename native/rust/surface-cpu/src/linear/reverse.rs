@@ -86,37 +86,42 @@ struct Job<'a> {
     end: usize,
 }
 
-fn strip(((index,changes),job): ((usize,&mut Changes),&Job)) {
+fn strip(((index, changes), job): ((usize, &mut Changes), &Job)) {
     let s = job.step;
     let v = job.field;
     let g = &s.engine.grid;
     let l = s.layout;
-    let start = job.begin+index*STRIP;
+    let start = job.begin + index * STRIP;
     let mut pos = start;
-    let end = (start+STRIP).min(job.end);
+    let end = (start + STRIP).min(job.end);
     while pos < end {
-        let x = pos%job.width;
-        let mut k = g.at(x,pos/job.width);
-        let right = (pos+job.width-x).min(end);
+        let x = pos % job.width;
+        let mut k = g.at(x, pos / job.width);
+        let right = (pos + job.width - x).min(end);
         while pos < right {
             if let Pass::Interface(axis) = job.pass {
-                if (g.geo[k].live || g.geo[k-g.width(axis)].live)
-                    && !empty::<5>(v,l.work(k)+FACE+5*axis) {
-                    face::evaluate_local(s,Local::<16>::ordered(v,changes),k,axis);
+                if (g.geo[k].live || g.geo[k - g.width(axis)].live)
+                    && !empty::<5>(v, l.work(k) + FACE + 5 * axis)
+                {
+                    face::evaluate_local(s, Local::<16>::ordered(v, changes), k, axis);
                 }
             } else if g.geo[k].live {
                 match job.pass {
                     Pass::Finish => {
                         let n = l.n;
-                        if v[pos] != 0. || v[n+pos] != 0. || v[2*n+pos] != 0. || v[3*n+pos] != 0. {
-                            source::finish_local(s,Local::<34>::ordered(v,changes),pos,k);
+                        if v[pos] != 0.
+                            || v[n + pos] != 0.
+                            || v[2 * n + pos] != 0.
+                            || v[3 * n + pos] != 0.
+                        {
+                            source::finish_local(s, Local::<34>::ordered(v, changes), pos, k);
                         }
                     }
-                    Pass::Trace if !empty::<11>(v,l.work(k)+MID) => {
-                        predict::evaluate_local(s,Local::<20>::ordered(v,changes),k);
+                    Pass::Trace if !empty::<11>(v, l.work(k) + MID) => {
+                        predict::evaluate_local(s, Local::<20>::ordered(v, changes), k);
                     }
-                    Pass::Start if !empty::<4>(v,l.work(k)) => {
-                        source::start_local(s,Local::<13>::ordered(v,changes),pos,k);
+                    Pass::Start if !empty::<4>(v, l.work(k)) => {
+                        source::start_local(s, Local::<13>::ordered(v, changes), pos, k);
                     }
                     _ => {}
                 }
@@ -137,29 +142,39 @@ impl Batch {
         self.pending.iter().map(Changes::bytes).sum()
     }
 
-    pub fn run(&mut self, s:&Step, v:&mut [f64], pass:Pass) {
+    pub fn run(&mut self, s: &Step, v: &mut [f64], pass: Pass) {
         let g = &s.engine.grid;
         if s.layout.n < 32768 || rayon::current_num_threads() == 1 {
             match pass {
-                Pass::Finish => s.cell_pass(v,finish),
-                Pass::Start => s.cell_pass(v,start),
-                Pass::Trace => s.cell_pass(v,trace),
-                Pass::Interface(axis) => s.face_pass(v,axis,interface),
+                Pass::Finish => s.cell_pass(v, finish),
+                Pass::Start => s.cell_pass(v, start),
+                Pass::Trace => s.cell_pass(v, trace),
+                Pass::Interface(axis) => s.face_pass(v, axis, interface),
             }
             return;
         }
-        let (width,height) = match pass {
-            Pass::Interface(axis) => (g.nx+1-axis,g.ny+axis),
-            _ => (g.nx,g.ny),
+        let (width, height) = match pass {
+            Pass::Interface(axis) => (g.nx + 1 - axis, g.ny + axis),
+            _ => (g.nx, g.ny),
         };
-        self.pending.resize_with(STRIPS,Changes::default);
-        let length = width*height;
-        for begin in (0..length).step_by(STRIP*STRIPS) {
-            let end = (begin+STRIP*STRIPS).min(length);
-            let count = (end-begin).div_ceil(STRIP);
-            let job = Job { step:s, field:v, pass, width, begin, end };
-            self.pending[..count].par_iter_mut().enumerate()
-                .zip(rayon::iter::repeat_n(&job,count)).for_each(strip);
+        self.pending.resize_with(STRIPS, Changes::default);
+        let length = width * height;
+        for begin in (0..length).step_by(STRIP * STRIPS) {
+            let end = (begin + STRIP * STRIPS).min(length);
+            let count = (end - begin).div_ceil(STRIP);
+            let job = Job {
+                step: s,
+                field: v,
+                pass,
+                width,
+                begin,
+                end,
+            };
+            self.pending[..count]
+                .par_iter_mut()
+                .enumerate()
+                .zip(rayon::iter::repeat_n(&job, count))
+                .for_each(strip);
             for record in &mut self.pending[..count] {
                 record.apply(v);
             }

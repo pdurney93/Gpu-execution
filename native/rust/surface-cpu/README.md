@@ -92,3 +92,15 @@ clock, links, limiter and band membership are held fixed.
 The release checks exercise both outcomes of the pressure screen and
 compare directional derivatives with a small perturbation on the same
 clock. Run `cargo test --release --locked` here for policy tests.
+
+Use `set_bed(bed_elevation=z)` on a linearized plan for bed trials at
+fixed conservative state. Resident checkpoints share the bed and parameter
+arrays until a setter changes them. Direction uploads transmit just the
+requested planes and clear all other seeds. Large explicit reverse passes
+calculate independent local transposes in worker strips. Shared neighbours
+and stage curve contributions accumulate in a fixed geometric order.
+
+The structured worker also accepts constant free outflow reconstruction,
+discharge and characteristic stage treatments, and the optional low-Froude
+HLL pressure correction. The local mesh retains its own signed boundary
+definitions. Invalid characteristic inflow data fail the interval.

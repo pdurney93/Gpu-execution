@@ -103,6 +103,7 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         water: vec![Water::default(); n],
         hazard: Vec::new(),
         controls: std::sync::Arc::new(vec![Control::default(); n]),
+        bed: std::sync::Arc::default(),
         curves: Default::default(),
         initial: 0.,
         time: 0.,
@@ -132,6 +133,9 @@ fn load(r: &mut impl BufRead, mode: Mode) -> Result<Engine> {
         predictor,
         graded,
         routed: false,
+        stage: Stage::Velocity,
+        constant_free: false,
+        low_froude: false,
         mode,
         gravity: 0.,
         dry: 0.,
@@ -345,7 +349,11 @@ impl Session {
                 }
                 return Ok(encode(&report));
             }
-            "direction" | "reverse_init" | "reverse_seed" | "gradient" | "linear_gauges"
+            "bed" => {
+                if self.actions.is_none() { return Err("bed controls require linearize=True".into()); }
+                e.set_bed(std::sync::Arc::new(values(r,n)?));
+            }
+            "direction" | "direction_ranges" | "reverse_init" | "reverse_seed" | "gradient" | "linear_gauges"
             | "reverse" => {
                 let actions = self
                     .actions
@@ -355,6 +363,21 @@ impl Session {
                     "direction" => {
                         let data = values(r, actions.len())?;
                         actions.direction(&data);
+                    }
+                    "direction_ranges" => {
+                        actions.clear(false);
+                        let mut end = 0;
+                        while words.clone().next().is_some() {
+                            let first:usize = arg(&mut words)?;
+                            let len:usize = arg(&mut words)?;
+                            if first < end || first > actions.len() || len == 0 || len > actions.len()-first {
+                                return Err("invalid direction range".into());
+                            }
+                            end = first + len;
+                            for dst in actions.range_mut(first,end) {
+                                *dst = number(r)?;
+                            }
+                        }
                     }
                     "reverse_init" => actions.clear(true),
                     "reverse_seed" => {
@@ -468,6 +491,33 @@ impl Session {
                 let id: usize = arg(&mut words)?;
                 e.restore(self.slots.get(&id).ok_or("unknown checkpoint")?);
                 e.failed = false;
+            }
+            "scheme" => {
+                if !self.slots.is_empty() || e.metrics.cells != 0 {
+                    return Err("select face options during preparation".into());
+                }
+                let stage = match words.next() {
+                    Some("velocity_extrapolation") => Stage::Velocity,
+                    Some("discharge_extrapolation") => Stage::Discharge,
+                    Some("characteristic") => Stage::Characteristic,
+                    _ => return Err("invalid stage momentum".into()),
+                };
+                let constant_free = match words.next() {
+                    Some("constant") => true,
+                    Some("one_sided") => false,
+                    _ => return Err("invalid outflow reconstruction".into()),
+                };
+                let low_froude = match words.next() {
+                    Some("low_froude_hll") => true,
+                    Some("contact_hll") => false,
+                    _ => return Err("invalid flux scheme".into()),
+                };
+                if e.gravity.is_some() && (constant_free || low_froude) {
+                    return Err("gravity requires one-sided contact HLL".into());
+                }
+                e.grid.stage = stage;
+                e.grid.constant_free = constant_free;
+                e.grid.low_froude = low_froude;
             }
             "route_contact" => {
                 if !self.slots.is_empty() || e.grid.routed {
@@ -643,6 +693,12 @@ fn main() -> io::Result<()> {
                 Err("linearization needs dense execution".into()),
             );
         }
+        let g = &engine.grid;
+        let mut bed = Vec::with_capacity(g.nx*g.ny);
+        for y in 0..g.ny {
+            for x in 0..g.nx { bed.push(g.geo[g.at(x,y)].bed); }
+        }
+        engine.state.bed = std::sync::Arc::new(bed);
         Some(linear::Actions::new(&engine))
     } else {
         None
@@ -650,6 +706,7 @@ fn main() -> io::Result<()> {
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
+        "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},
         "surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)
     );

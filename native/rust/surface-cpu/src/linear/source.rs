@@ -89,7 +89,7 @@ fn exchange<const N: usize>(
 }
 
 pub fn start<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
-    start_local(s,Local::<N>::new(v),i, k);
+    start_local(s, Local::<N>::new(v), i, k);
 }
 
 pub fn start_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usize) {
@@ -109,7 +109,7 @@ pub fn start_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usize
 }
 
 pub fn finish<const N: usize>(s: &Step, v: &mut [f64], i: usize, k: usize) {
-    finish_local(s,Local::<N>::new(v),i, k);
+    finish_local(s, Local::<N>::new(v), i, k);
 }
 
 pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usize) {

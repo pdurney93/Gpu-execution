@@ -146,11 +146,11 @@ impl<'a> Step<'a> {
 
     fn faces(&self, v: &mut [f64], op: fn(&Step, &mut [f64], usize, usize)) {
         for axis in 0..2 {
-            self.face_pass(v,axis,op);
+            self.face_pass(v, axis, op);
         }
     }
 
-    fn face_pass(&self, v:&mut [f64], axis:usize, op:fn(&Step,&mut [f64],usize,usize)) {
+    fn face_pass(&self, v: &mut [f64], axis: usize, op: fn(&Step, &mut [f64], usize, usize)) {
         let g = &self.engine.grid;
         let d = g.width(axis);
         for y in 0..g.ny + axis {
@@ -199,7 +199,8 @@ impl Actions {
 
     pub fn bytes(&self) -> usize {
         self.data.len() * 8
-            + self.work.bytes() + self.batch.bytes()
+            + self.work.bytes()
+            + self.batch.bytes()
             + self.band.capacity() * std::mem::size_of::<band::Record>()
     }
     pub fn len(&self) -> usize {
@@ -208,6 +209,9 @@ impl Actions {
     pub fn clear(&mut self, reverse: bool) {
         self.reverse = reverse;
         self.data.fill(0.);
+    }
+    pub fn range_mut(&mut self, first:usize,end:usize) -> &mut [f64] {
+        &mut self.data[first..end]
     }
     pub fn direction(&mut self, values: &[f64]) {
         self.clear(false);
@@ -263,19 +267,19 @@ impl Actions {
         let s = Step::new(e, l, trial, t)?;
         let v = &mut self.data;
         if reverse {
-            self.batch.run(&s,v,reverse::Pass::Finish);
+            self.batch.run(&s, v, reverse::Pass::Finish);
             s.faces(v, reverse::accept);
             s.cell_pass(v, reverse::drain);
             if let Some(p) = pressure {
                 self.work.apply(&s, v, p, true)?;
                 self.subcycle(e, &p.band, trial, t, true)?;
             } else {
-                self.batch.run(&s,v,reverse::Pass::Interface(0));
-                self.batch.run(&s,v,reverse::Pass::Interface(1));
+                self.batch.run(&s, v, reverse::Pass::Interface(0));
+                self.batch.run(&s, v, reverse::Pass::Interface(1));
             }
             let s = Step::new(e, l, trial, t)?;
-            self.batch.run(&s,&mut self.data,reverse::Pass::Trace);
-            self.batch.run(&s,&mut self.data,reverse::Pass::Start);
+            self.batch.run(&s, &mut self.data, reverse::Pass::Trace);
+            self.batch.run(&s, &mut self.data, reverse::Pass::Start);
         } else {
             s.cell_pass(v, source::start::<1>);
             if let Some(p) = pressure {

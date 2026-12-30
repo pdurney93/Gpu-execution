@@ -322,6 +322,68 @@ def check_dry_clock():
         np.testing.assert_allclose(plan.get_water_depth(), model.get_water_depth(), atol=1.e-15)
 
 
+
+def check_boundary_actions():
+    """Exercise both orientations of the boundary and the pressure penalty derivative."""
+    from floodwarp import create_overland_solver
+
+    rng = np.random.default_rng(60134)
+    shape = (9, 21)
+    ny, nx = shape
+    n = ny * nx
+    bed = rng.normal(0., .002, shape)
+    depth = rng.normal(.8, .01, shape)
+    hu = rng.normal(.11, .025, shape)
+    hv = rng.normal(.017, .008, shape)
+    types = np.zeros((ny, nx+1), np.int32)
+    types[:, 0] = 3
+    types[:, -1] = 2
+    levels = np.full(types.shape, .838)
+    direction = {"hu": rng.normal(0., .01, shape), "stages_x": rng.normal(0., .01, types.shape)}
+    observations = [("depth", np.arange(n)), ("hv", np.arange(n)), ("flux_x", np.arange(types.size))]
+    weights = [(key, cells, rng.normal(size=cells.size)) for key, cells in observations]
+
+    def build_boundary(mode, scheme, change):
+        solver = create_overland_solver(
+            nx=nx, ny=ny, dx=1., dy=1., active_mask=np.ones(shape, bool), bed_elevation=bed,
+            device="cpu", manning_precision="fp64", stage_boundary_momentum=mode,
+            free_boundary_reconstruction="constant", flux_scheme=scheme, explicit_maximum_dt=.025)
+        solver.set_water_depth(depth=depth)
+        solver.set_momentum(hu=hu+change*direction["hu"], hv=hv)
+        solver.set_boundary_type_qx(boundary_type=types)
+        solver.set_boundary_stage_qx(stage=levels+change*direction["stages_x"])
+        return solver
+
+    for mode, scheme in (("characteristic", "contact_hll"), ("discharge_extrapolation", "low_froude_hll")):
+        solver = build_boundary(mode, scheme, 0.)
+        with CpuSurface.from_floodwarp(solver.capture_state(), linearize=True) as plan:
+            origin = plan.checkpoint()
+            stats = plan.run(.05, record_clock=True)
+            solver.run_device_loop(duration=.05, use_cuda_graph=False)
+            delta = np.max(abs(solver.get_conservative_state() - plan.get_conservative_state()))
+            assert delta < 1.e-11, (mode, delta)
+            clock = stats["schedule"]
+            plan.restore(origin)
+            plan.set_direction(direction)
+            plan.replay_steps(clock, tangent=True)
+            tangent = plan.gauges(observations, tangent=True)
+            plan.begin_reverse()
+            plan.seed_reverse(weights)
+            plan.reverse_steps(origin, clock, checkpoints=1)
+            dot = sum(plan.gradient(key) @ values.ravel() for key, values in direction.items())
+            np.testing.assert_allclose(tangent @ np.concatenate([row[2] for row in weights]), dot,
+                                       atol=1.e-10, rtol=1.e-9)
+        trial = []
+        eps = 1.e-6
+        for change in (eps, -eps):
+            with CpuSurface.from_floodwarp(build_boundary(mode, scheme, change).capture_state()) as plan:
+                plan.replay_steps(clock)
+                trial.append(plan.gauges(observations))
+        derivative = (trial[0]-trial[1])/(2.*eps)
+        print("Boundary", mode, scheme, delta, np.max(abs(tangent-derivative)), flush=True)
+        np.testing.assert_allclose(tangent, derivative, atol=2.e-8, rtol=1.e-5)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--nx", type=int, default=256)
@@ -336,3 +398,4 @@ if __name__ == "__main__":
     check_leaf_pressure()
     check_two_rate()
     check_dry_clock()
+    check_boundary_actions()

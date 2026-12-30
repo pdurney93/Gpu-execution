@@ -180,7 +180,12 @@ impl Physics {
     }
 
     #[inline]
-    pub fn hll(&self, mut l: Q, mut r: Q) -> (Face, f64) {
+    pub fn hll(&self, l: Q, r: Q) -> (Face, f64) {
+        self.contact(l,r,false)
+    }
+
+    #[inline]
+    fn contact(&self, mut l: Q, mut r: Q, low_froude: bool) -> (Face, f64) {
         let (hl, hr) = (l[0], r[0]);
         let (u, v) = if hl > self.dry {
             (l[1], l[2])
@@ -222,6 +227,11 @@ impl Physics {
             } else {
                 f[2] = (sr * fl[2] - sl * fr[2] + sl * sr * (r[2] - l[2])) / (sr - sl);
             }
+            if low_froude && hl > self.dry && hr > self.dry {
+                let theta = (u.abs() / cl).max(w.abs() / cr).min(1.);
+                let penalty = -sl * sr / (sr - sl) * 0.5 * (hl + hr);
+                f[1] += (1. - theta) * penalty * (w - u);
+            }
             f
         };
         (Face { flux, pressure }, sl.abs().max(sr.abs()))
@@ -229,6 +239,35 @@ impl Physics {
 }
 
 impl Grid {
+    // As in FloodWarp full_swe_kernels.stage_boundary_state, but the
+    // reconstructed trace carries normal and tangential velocities.
+    fn stage_state(&self, q: Q, h: f64, out: f64) -> Option<Q> {
+        let [hi, u, v] = q;
+        if matches!(self.stage,Stage::Characteristic) {
+            if hi <= self.dry {
+                return (h <= self.dry).then_some([0.;3]);
+            }
+            let un = out * u;
+            let ci = (self.gravity * hi).sqrt();
+            if un >= ci { return Some(q); }
+            if un <= -ci { return None; }
+            let invariant = un + 2. * ci;
+            let cb = (self.gravity * h).sqrt().max(invariant / 3.);
+            let hb = cb * cb / self.gravity;
+            let ub = invariant - 2. * cb;
+            if ub <= -cb { return None; }
+            if hb <= self.dry { return Some([hb,0.,0.]); }
+            return Some([hb,out * ub, if ub >= 0. { v } else { 0. }]);
+        }
+        if h <= self.dry || hi <= self.dry {
+            return Some([h,0.,0.]);
+        }
+        if matches!(self.stage,Stage::Discharge) {
+            return Some([h,hi * u / h,hi * v / h]);
+        }
+        Some([h,u,v])
+    }
+
     #[inline]
     fn physics(&self) -> Physics {
         Physics {
@@ -301,7 +340,7 @@ impl Grid {
         } else {
             let near = if left { a } else { b };
             let face = if left { b } else { k };
-            if left == right || geo[face].kind[axis] != 2 || first[near].q[0] <= self.dry {
+            if self.constant_free || left == right || geo[face].kind[axis] != 2 || first[near].q[0] <= self.dry {
                 return [0.; 4];
             }
             let (lo, hi, far) = if left {
@@ -440,11 +479,12 @@ impl Grid {
                 ghost[1] = -ghost[1];
             }
             if kind == 3 {
-                ghost[0] = ((stage - self.geo[k].bed) - side * mid[k].slopes[axis][1]).max(0.);
-                if ghost[0] <= self.dry || inside[0] <= self.dry {
-                    ghost[1] = 0.;
-                    ghost[2] = 0.;
-                }
+                let depth = ((stage - self.geo[k].bed) - side * mid[k].slopes[axis][1]).max(0.);
+                let Some(state) = self.stage_state(inside,depth,2.*side) else {
+                    *speed = f64::INFINITY;
+                    return Face::default();
+                };
+                ghost = state;
             }
             (left, right) = if l.live {
                 (inside, ghost)
@@ -452,7 +492,7 @@ impl Grid {
                 (ghost, inside)
             };
         }
-        let (mut face, wave) = self.physics().hll(left, right);
+        let (mut face, wave) = self.physics().contact(left, right, self.low_froude);
         *speed = speed.max(wave / l.size[axis].min(r.size[axis]));
         if !INTERIOR && l.live != r.live {
             if kind <= 1 {

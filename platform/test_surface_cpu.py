@@ -122,6 +122,9 @@ class CpuTests(unittest.TestCase):
             root = plan.checkpoint()
             schedule = plan.run(.7, record_clock=True)["schedule"]
             plan.restore(root)
+            self.assertTrue(plan.settings["surface_direction_ranges"])
+            self.assertTrue(plan.settings["surface_bed_control"])
+            plan.set_direction(dict(bed=np.ones(x.shape)))
             plan.set_direction(vector)
             plan.replay_steps(schedule, tangent=True)
             tangent = plan.gauges(rows, tangent=True)
@@ -136,6 +139,7 @@ class CpuTests(unittest.TestCase):
             plan.replay_steps(schedule)
             endpoint = plan.get_conservative_state()
             plan.restore(root)
+            plan.set_bed(bed_elevation=options["bed_elevation"]+.0005*y)
             plan.set_manning(manning_n=.035)
             plan.set_exponential_infiltration(f0=.0001, fd=.002, conductivity=.00002)
             modified = plan.checkpoint()

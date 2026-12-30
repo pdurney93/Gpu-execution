@@ -117,6 +117,7 @@ impl Engine {
         extra
             + bytes(self.grid.geo.as_slice())
             + bytes(self.state.controls.as_slice())
+            + bytes(self.state.bed.as_slice())
             + 2 * bytes(self.state.water.as_slice())
             + bytes(self.state.hazard.as_slice())
             + bytes(self.blocks.as_slice())
@@ -127,7 +128,18 @@ impl Engine {
             + bytes(self.donor.as_slice())
     }
 
-    pub fn restore(&mut self, checkpoint:&State) {
+    pub fn set_bed(&mut self, bed: std::sync::Arc<Vec<f64>>) {
+        if std::sync::Arc::ptr_eq(&bed,&self.state.bed) { return; }
+        let g = &mut self.grid;
+        for (j,&value) in bed.iter().enumerate() {
+            let k = g.at(j%g.nx,j/g.nx);
+            g.geo[k].bed = value;
+        }
+        self.state.bed = bed;
+    }
+
+    pub fn restore(&mut self, checkpoint: &State) {
+        self.set_bed(checkpoint.bed.clone());
         let state = &mut self.state;
         state.water.clone_from(&checkpoint.water);
         state.hazard.clone_from(&checkpoint.hazard);

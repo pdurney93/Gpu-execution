@@ -2,6 +2,32 @@
 //! Hydrostatic traces and frozen-wave contact-HLL. Both actions use the
 //! same tie choices at wet/dry, contact and one-way outlet branches.
 use super::*;
+use crate::model::Stage;
+
+fn magnitude<const N: usize>(x: Jet<N>) -> Jet<N> {
+    if x.x < 0. { -x } else if x.x > 0. { x } else { Jet::constant(0.) }
+}
+
+// Only accepted characteristic branches are visited on replay.
+fn stage<const N:usize>(g:&Grid, inside:Vector<N>, h:Jet<N>, out:f64) -> Vector<N> {
+    let zero = Jet::constant(0.);
+    let [hi, u, v] = inside;
+    if matches!(g.stage,Stage::Characteristic) {
+        if hi.x <= g.dry { return [zero;3]; }
+        let un = out * u;
+        let ci = (g.gravity * hi).sqrt();
+        if un.x >= ci.x { return inside; }
+        let invariant = un + 2. * ci;
+        let cb = (g.gravity * h).sqrt().max(invariant / 3.);
+        let hb = cb * cb / g.gravity;
+        let ub = invariant - 2. * cb;
+        if hb.x <= g.dry { return [hb,zero,zero]; }
+        return [hb, out * ub, if ub.x >= 0. { v } else { zero }];
+    }
+    if h.x <= g.dry || hi.x <= g.dry { return [h,zero,zero]; }
+    if matches!(g.stage,Stage::Discharge) { return [h,hi*u/h,hi*v/h]; }
+    [h,u,v]
+}
 
 fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, g: &Grid) -> [Jet<N>; 5] {
     let (hl, hr) = (l[0], r[0]);
@@ -45,6 +71,12 @@ fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, g: &Grid) -> [Jet
         let dr = hr.x * (sr.x - w.x);
         if dl + dr > 0. {
             flux[2] = flux[0] * if sr.x * dl + sl.x * dr >= 0. { v } else { z };
+        }
+        if g.low_froude && hl.x > g.dry && hr.x > g.dry {
+            let one = Jet::constant(1.);
+            let theta = (magnitude(u) / cl).max(magnitude(w) / cr).min(one);
+            let penalty = -sl * sr / (sr - sl) * 0.5 * (hl + hr);
+            flux[1] = flux[1] + (one - theta) * penalty * (w - u);
         }
         flux
     };
@@ -95,7 +127,7 @@ impl<const N: usize> Side<N> {
 }
 
 pub fn evaluate<const N: usize>(s: &Step, v: &mut [f64], k: usize, axis: usize) {
-    evaluate_local(s,Local::<N>::new(v),k, axis);
+    evaluate_local(s, Local::<N>::new(v), k, axis);
 }
 
 pub fn evaluate_local<const N: usize>(s: &Step, mut a: Local<N>, k: usize, axis: usize) {
@@ -135,11 +167,7 @@ pub fn evaluate_local<const N: usize>(s: &Step, mut a: Local<N>, k: usize, axis:
                     e.state.controls[k].stage[axis],
                 )
             };
-            ghost[0] = (level - x.z - sign * x.slope[1]).positive();
-            if ghost[0].x <= g.dry || inside[0].x <= g.dry {
-                ghost[1] = zero;
-                ghost[2] = zero;
-            }
+            ghost = stage(g,inside,(level - x.z - sign * x.slope[1]).positive(),2.*sign);
         }
         (l, r) = if left {
             (inside, ghost)

@@ -120,15 +120,15 @@ impl<const N: usize> Div<f64> for Jet<N> {
 #[derive(Default)]
 pub struct Changes {
     clear: Vec<usize>,
-    add: Vec<(usize,f64)>,
+    add: Vec<(usize, f64)>,
 }
 
 impl Changes {
-    pub fn apply(&mut self, v:&mut [f64]) {
+    pub fn apply(&mut self, v: &mut [f64]) {
         for &i in &self.clear {
             v[i] = 0.;
         }
-        for &(i,x) in &self.add {
+        for &(i, x) in &self.add {
             v[i] += x;
         }
         self.clear.clear();
@@ -136,8 +136,8 @@ impl Changes {
     }
 
     pub fn bytes(&self) -> usize {
-        self.clear.capacity()*std::mem::size_of::<usize>()
-            + self.add.capacity()*std::mem::size_of::<(usize,f64)>()
+        self.clear.capacity() * std::mem::size_of::<usize>()
+            + self.add.capacity() * std::mem::size_of::<(usize, f64)>()
     }
 }
 
@@ -161,8 +161,12 @@ impl<'a, const N: usize> Local<'a, N> {
         }
     }
 
-    pub fn ordered(v:&'a [f64], changes:&'a mut Changes) -> Self {
-        Self { store:Storage::Ordered(v,changes), slot:[0;N], len:0 }
+    pub fn ordered(v: &'a [f64], changes: &'a mut Changes) -> Self {
+        Self {
+            store: Storage::Ordered(v, changes),
+            slot: [0; N],
+            len: 0,
+        }
     }
 
     pub fn input(&mut self, index: usize, value: f64) -> Jet<N> {
@@ -194,7 +198,7 @@ impl<'a, const N: usize> Local<'a, N> {
                     seed[i] = std::mem::take(&mut values[addresses[i]]);
                 }
                 for j in 0..self.len {
-                    values[self.slot[j]] += product(&seed,&y,j);
+                    values[self.slot[j]] += product(&seed, &y, j);
                 }
             }
             Storage::Ordered(values, changes) => {
@@ -205,9 +209,9 @@ impl<'a, const N: usize> Local<'a, N> {
                     }
                 }
                 for j in 0..self.len {
-                    let x = product(&seed,&y,j);
+                    let x = product(&seed, &y, j);
                     if x != 0. {
-                        changes.add.push((self.slot[j],x));
+                        changes.add.push((self.slot[j], x));
                     }
                 }
             }
@@ -216,7 +220,7 @@ impl<'a, const N: usize> Local<'a, N> {
 }
 
 #[inline(always)]
-fn product<const N:usize, const M:usize>(seed:&[f64;M], y:&[Jet<N>;M], j:usize) -> f64 {
+fn product<const N: usize, const M: usize>(seed: &[f64; M], y: &[Jet<N>; M], j: usize) -> f64 {
     let mut value = 0.;
     for i in 0..M {
         value += seed[i] * y[i].d[j];

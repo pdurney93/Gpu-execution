@@ -30,11 +30,29 @@ class CpuSurface(Surface):
 
     _full_header = True
     supports_routed_contact = True
+    supports_face_options = True
     supports_projected_trajectory = True
     supports_band_trajectory = True
 
+    @staticmethod
+    def _face_options(config):
+        # FV2 omits the free face key for constant reconstruction.
+        return dict(stage_boundary_momentum=config["stage_boundary_momentum"],
+                    free_boundary_reconstruction=config.get("free_boundary_reconstruction", "constant"),
+                    flux_scheme=config["flux_scheme"])
+
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
-                 pressure_solver="pcg", **options):
+                 pressure_solver="pcg", stage_boundary_momentum="velocity_extrapolation",
+                 free_boundary_reconstruction="one_sided", flux_scheme="contact_hll", **options):
+        if stage_boundary_momentum not in ("velocity_extrapolation", "discharge_extrapolation", "characteristic"):
+            raise ValueError("Unsupported stage boundary momentum")
+        if free_boundary_reconstruction not in ("one_sided", "constant"):
+            raise ValueError("Unsupported free boundary reconstruction")
+        if flux_scheme not in ("contact_hll", "low_froude_hll"):
+            raise ValueError("Unsupported Hancock flux")
+        if options.get("implicit_gravity") and (flux_scheme != "contact_hll"
+                                                or free_boundary_reconstruction != "one_sided"):
+            raise ValueError("Gravity requires one-sided contact HLL")
         if pressure_layout not in ("dense", "packed", "auto"):
             raise ValueError("expected dense, packed or auto pressure layout")
         if pressure_solver not in ("pcg", "chebyshev"):
@@ -52,6 +70,15 @@ class CpuSurface(Surface):
                 raise ValueError("Use dense or auto for hydraulic derivatives")
             self.mode = "dense"
         super().__init__(execution_mode="dense", **options)
+        scheme = (stage_boundary_momentum, free_boundary_reconstruction, flux_scheme)
+        if scheme != ("velocity_extrapolation", "one_sided", "contact_hll"):
+            try:
+                self._call("scheme " + " ".join(scheme))
+            except BaseException:
+                self.close()
+                raise
+        self.settings.update(stage_boundary_momentum=stage_boundary_momentum,
+                             free_boundary_reconstruction=free_boundary_reconstruction, flux_scheme=flux_scheme)
 
     def _binary(self):
         return executable()
