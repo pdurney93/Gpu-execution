@@ -59,7 +59,7 @@ impl Layout {
             flux,
             volume: flux + count,
             link: flux + 2 * count,
-            end: flux + 2 * count + 14*s.records.len(),
+            end: flux + 2 * count + 14 * s.records.len(),
         }
     }
 
@@ -193,7 +193,14 @@ impl Actions {
         let layout = Layout::new(&e.grid, &e.state);
         Self {
             layout,
-            data: vec![0.; layout.end + SCRATCH * e.grid.geo.len() + e.network.as_ref().map_or(0,crate::structures::Network::scratch)],
+            data: vec![
+                0.;
+                layout.end
+                    + SCRATCH * e.grid.geo.len()
+                    + e.network
+                        .as_ref()
+                        .map_or(0, crate::structures::Network::scratch)
+            ],
             work: projected::Workspace::new(e),
             band: Vec::new(),
             batch: reverse::Batch::default(),

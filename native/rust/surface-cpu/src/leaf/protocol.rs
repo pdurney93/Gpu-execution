@@ -147,10 +147,16 @@ fn controls(mesh: &mut Mesh, r: &mut impl BufRead) -> Result<()> {
     for s in &mut mesh.sites {
         s.control.rain = number(r)?;
         s.control.sink = number(r)?;
-        s.boundary = false;
         if s.control.rain < 0. || s.control.sink < 0. {
             return Err("negative local source".into());
         }
+    }
+    boundaries(mesh,r)
+}
+
+fn boundaries(mesh: &mut Mesh, r: &mut impl BufRead) -> Result<()> {
+    for e in &mesh.edges[mesh.interior..] {
+        mesh.sites[e.ends[0].min(e.ends[1])].boundary = false;
     }
     for e in &mut mesh.edges[mesh.interior..] {
         e.kind = integer(r)?;
@@ -183,9 +189,62 @@ fn upload(state: &mut [State], r: &mut impl BufRead) -> Result<()> {
     Ok(())
 }
 
+// Gauge histories validate one contiguous FP64 frame before encoding.
+// Ordinary output writes little-endian bytes directly to the reply buffer.
+pub(super) trait Reply {
+    fn put(&mut self, values: &[f64]);
+}
+impl Reply for Vec<f64> {
+    fn put(&mut self, values: &[f64]) { self.extend_from_slice(values); }
+}
+impl Reply for Vec<u8> {
+    fn put(&mut self, values: &[f64]) {
+        for v in values {
+            self.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+}
+impl Engine {
+    pub(super) fn accepted(&self, frame: &mut impl Reply) {
+        if self.separate_fields {
+            for cell in &self.state { frame.put(&cell.q); }
+            for cell in &self.state { frame.put(&cell.totals); }
+        } else {
+            for cell in &self.state {
+                frame.put(&cell.q);
+                frame.put(&cell.totals);
+            }
+        }
+    }
+}
+
 fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<u8>> {
     let mut words = line.split_whitespace();
     match words.next() {
+        Some("separate-fields") => {
+            engine.separate_fields = true;
+            Ok(vec![])
+        }
+        Some("planes") => {
+            let mask=arg::<usize>(&mut words)?;
+            if !(1..=7).contains(&mask) {return Err("invalid forcing mask".into());}
+            for field in [1,2] {
+                if mask & field == 0 {continue;}
+                for site in &mut engine.mesh.sites {
+                    let rate=number(r)?;
+                    if rate<0. {return Err("negative local source".into());}
+                    if field==1 {
+                        site.control.rain=rate;
+                    } else {
+                        site.control.sink=rate;
+                    }
+                }
+            }
+            if mask & 4 != 0 {
+                boundaries(&mut engine.mesh,r)?;
+            }
+            Ok(vec![])
+        }
         Some("controls") => {
             controls(&mut engine.mesh, r)?;
             Ok(vec![])
@@ -300,18 +359,15 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             let sparse = arg::<usize>(&mut words)? != 0;
             let one = arg::<usize>(&mut words)? != 0;
             let fixed = arg::<usize>(&mut words)? != 0;
-            let mut fields = engine.run(duration, limit, sparse, one, fixed, false)?;
-            fields.reserve(7 * engine.state.len());
-            for s in &engine.state {
-                fields.extend_from_slice(&s.q);
-                fields.extend_from_slice(&s.totals);
-            }
+            let header = engine.run(duration, limit, sparse, one, fixed, false)?;
+            let width=if one {11} else {7};
+            let mut frame=Vec::with_capacity(8*(header.len()+width*engine.state.len()));
+            frame.put(&header);
+            engine.accepted(&mut frame);
             if one {
-                for row in &engine.exchange {
-                    fields.extend_from_slice(row);
-                }
+                frame.put(engine.exchange.as_flattened());
             }
-            Ok(encode(&fields))
+            Ok(frame)
         }
         _ => Err("unknown leaf command".into()),
     }
@@ -322,7 +378,7 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
         Ok(e) => e,
         Err(msg) => return reply(output, Err(msg)),
     };
-    reply(output, Ok(b"leaf_gauges".to_vec()))?;
+    reply(output, Ok(b"leaf_gauges leaf_separate_fields leaf_planes".to_vec()))?;
     let mut line = String::new();
     loop {
         line.clear();

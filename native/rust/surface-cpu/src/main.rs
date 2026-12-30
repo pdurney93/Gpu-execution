@@ -379,8 +379,10 @@ fn checkpoint_bytes(current: &State, slots: &HashMap<usize, State>) -> usize {
             + size_of_val(state.hazard.as_slice())
             + state.curve_bytes()
             + state.records.bytes();
-        let (identity,size) = state.records.geometry_storage();
-        if geometry.insert(identity) { total += size; }
+        let (identity, size) = state.records.geometry_storage();
+        if geometry.insert(identity) {
+            total += size;
+        }
         if bed.insert(Arc::as_ptr(&state.bed)) {
             total += size_of_val(state.bed.as_slice());
         }
@@ -410,14 +412,17 @@ impl Session {
             }
             "structure_records" => return Ok(e.state.records.encode()),
             "opening_controls" => {
-                let mut fields = vec![0.; 12*e.state.records.len()];
+                let mut fields = vec![0.; 12 * e.state.records.len()];
                 for v in &mut fields {
                     *v = f64::from_le_bytes(read(r)?);
                 }
                 if self.actions.is_none() {
                     return Err("opening controls require linearize=True".into());
                 }
-                e.network.as_mut().ok_or("no passive links")?.replace(&mut e.state.records, &fields)?;
+                e.network
+                    .as_mut()
+                    .ok_or("no passive links")?
+                    .replace(&mut e.state.records, &fields)?;
             }
             "pump_enabled" => {
                 let flags = values(r, e.state.records.enabled.len())?;

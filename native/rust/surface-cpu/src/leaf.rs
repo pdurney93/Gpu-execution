@@ -2,6 +2,7 @@
 //! Explicit MUSCL-Hancock on FloodWarp's oriented local mesh. Shared
 //! face values are computed once, then gathered in signed incidence order.
 //! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
+mod commit;
 mod cycle;
 mod gauges;
 mod math;
@@ -544,6 +545,7 @@ struct Engine {
     schedules: Vec<[f64; 4]>,
     measured: bool,
     feedback: bool,
+    separate_fields: bool,
 }
 
 impl Engine {
@@ -558,6 +560,7 @@ impl Engine {
             schedules: Vec::new(),
             measured: false,
             feedback: false,
+            separate_fields: false,
             state: vec![State::default(); n],
             active: Active::new(n, m),
             base: vec![Base::default(); n],
@@ -827,18 +830,15 @@ impl Engine {
                         &mut self.state,
                         &mut self.volume,
                     );
+                } else if !one {
+                    repack |= commit::sparse(mesh,a,dt,&self.pending,&self.faces,&mut self.state,&mut self.volume);
                 } else {
                     for (p, &i) in a.ids.iter().enumerate() {
                         let out = self.pending[p];
                         self.state[i].q = out.q;
-                        if one {
-                            self.exchange[i] = out.exchange;
-                        }
+                        self.exchange[i] = out.exchange;
                         for k in 0..4 {
                             self.state[i].totals[k] += out.exchange[k];
-                        }
-                        if a.compact && out.q[0] > 0. && !a.core[i] {
-                            repack = true;
                         }
                     }
                     for (p, &k) in a.faces.iter().enumerate() {

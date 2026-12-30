@@ -87,6 +87,14 @@ class CpuTests(unittest.TestCase):
                                                            [.015, .009, .009, 0.]], atol=1.e-15)
             np.testing.assert_allclose(fields, [[.009, 0., 0., .015, .006, 0., 0.]], atol=1.e-15)
 
+            plan.separate_fields()
+            _, (q, totals), _ = plan.advance(.25, 1, sparse=True)
+            np.testing.assert_allclose(q, [[.0105, 0., 0.]], atol=1.e-15)
+            np.testing.assert_allclose(totals, [[.0175, .007, 0., 0.]], atol=1.e-15)
+            _, (q, totals), _ = plan.advance_gauges([.25, .25], gauges, 2, sparse=True)
+            np.testing.assert_allclose(q, [[.0135, 0., 0.]], atol=1.e-15)
+            np.testing.assert_allclose(totals, [[.0225, .009, 0., 0.]], atol=1.e-15)
+
     def test_restart_replay_and_parallel(self):
         options = storm()
         with CpuSurface(**options, threads=1, execution_mode="dense") as plan:

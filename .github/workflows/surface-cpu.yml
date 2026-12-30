@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Lincoln-Environmental/floodwarp
-          ref: 2547a44592743d1db8378889669b2e69e934a6d3
+          ref: 16f31ab0998c52bbe2d51dc9a46b76a8565cc53a
           path: peer
           persist-credentials: false
       - name: Compare native Warp with the resident CPU release
@@ -65,9 +65,9 @@ jobs:
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py"
       - uses: actions/checkout@v6
-        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]')
+        if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]')
         with:
-          ref: 72faacde060b7e8e3433b5a1c4d554aa309e1872
+          ref: e4c6b4ef08ae86f7f8be092bd5498ad72b2cde04
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false
@@ -83,6 +83,15 @@ jobs:
             --manifest-path control/native/rust/surface-cpu/Cargo.toml
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" --history "$RUNNER_TEMP/base/release/surface-cpu"
+      - name: Compare compact 900 s baseflow with full and sparse output
+        if: contains(github.event.head_commit.message, '[channel-cpu]')
+        run: |
+          python -m pip install 'shapely>=2.0'
+          CARGO_TARGET_DIR="$RUNNER_TEMP/base" cargo build --locked --release \
+            --manifest-path control/native/rust/surface-cpu/Cargo.toml
+          cd "$RUNNER_TEMP"
+          PYTHONPATH="$GITHUB_WORKSPACE/peer" python -P "$GITHUB_WORKSPACE/platform/profile_surface_cpu.py" \
+            --channel "$RUNNER_TEMP/base/release/surface-cpu"
       - name: Compare the refined channel on paired release builds
         if: contains(github.event.head_commit.message, '[mesh-cpu]')
         run: |

@@ -22,8 +22,11 @@ pub struct Records {
 }
 
 impl Records {
-    pub fn geometry_storage(&self) -> (usize,usize) {
-        (Arc::as_ptr(&self.geometry) as usize, size_of_val(self.geometry.as_slice()))
+    pub fn geometry_storage(&self) -> (usize, usize) {
+        (
+            Arc::as_ptr(&self.geometry) as usize,
+            size_of_val(self.geometry.as_slice()),
+        )
     }
     pub fn len(&self) -> usize {
         self.links.len()
@@ -39,7 +42,8 @@ impl Records {
     }
 
     pub fn bytes(&self) -> usize {
-        size_of_val(self.accepted.as_slice()) + size_of_val(self.links.as_slice())
+        size_of_val(self.accepted.as_slice())
+            + size_of_val(self.links.as_slice())
             + size_of_val(self.pumps.as_slice())
             + size_of_val(self.enabled.as_slice())
     }
@@ -79,19 +83,19 @@ struct Opening {
 
 impl Opening {
     fn validate(&self) -> Result<()> {
-            let weir = matches!(self.kind, 2 | 3);
-            if self.ends[0] == self.ends[1]
-                || self.capacity <= 0.
-                || self.length < 0.
-                || self.manning < 0.
-                || self.entrance < 0.
-                || self.exit < 0.
-                || (weir && (self.span <= 0. || self.coefficient <= 0.))
-                || (!weir && (self.width <= 0. || self.height <= 0.))
-                || (self.kind == 0 && self.width != self.height)
-            {
-                return Err("invalid opening properties".into());
-            }
+        let weir = matches!(self.kind, 2 | 3);
+        if self.ends[0] == self.ends[1]
+            || self.capacity <= 0.
+            || self.length < 0.
+            || self.manning < 0.
+            || self.entrance < 0.
+            || self.exit < 0.
+            || (weir && (self.span <= 0. || self.coefficient <= 0.))
+            || (!weir && (self.width <= 0. || self.height <= 0.))
+            || (self.kind == 0 && self.width != self.height)
+        {
+            return Err("invalid opening properties".into());
+        }
         Ok(())
     }
 
@@ -115,7 +119,7 @@ impl Opening {
             if DERIV && free > 0. {
                 let low = -0.385 * 1.5 * ratio.sqrt() * flow / (free * head);
                 slope.stage[source] = sign * (1.5 * flow / head - ratio * low);
-                slope.stage[1-source] = sign * low;
+                slope.stage[1 - source] = sign * low;
                 slope.control[4] = -slope.stage[0] - slope.stage[1];
                 let scale = sign * head.powf(1.5) * correction;
                 slope.control[9] = scale * self.span;
@@ -140,9 +144,9 @@ impl Opening {
                 let r = 0.5 * w;
                 let angle = ((r - h) / r).clamp(-1., 1.).acos();
                 if DERIV {
-                    let half = ((w-h)*h).sqrt();
+                    let half = ((w - h) * h).sqrt();
                     da = [r * angle - half, 2. * half];
-                    dp = [angle - h/half, w/half];
+                    dp = [angle - h / half, w / half];
                 }
                 (
                     r * r * angle - (r - h) * (2. * r * h - h * h).max(0.).sqrt(),
@@ -419,7 +423,10 @@ impl Network {
             };
         }
         for (node, b) in self.nodes.iter().zip(&mut self.budgets) {
-            *b = Budget { before: updated[node.cell].q, ..Budget::default() };
+            *b = Budget {
+                before: updated[node.cell].q,
+                ..Budget::default()
+            };
             let mut donor = None;
             let mut receiver = None;
             let mut give = 1e100_f64;
@@ -432,7 +439,10 @@ impl Network {
                 let r = self.requests[id.unsigned_abs() as usize - 1];
                 let signed = r.requested * id.signum() as f64;
                 if signed > 0. {
-                    if r.head_room <= give { give = r.head_room; donor = Some(i); }
+                    if r.head_room <= give {
+                        give = r.head_room;
+                        donor = Some(i);
+                    }
                     outgoing += signed;
                     let available = h.min((g.geo[node.cell].bed + h - sill).max(0.)) * node.area;
                     if outgoing >= available {
@@ -444,14 +454,17 @@ impl Network {
                         }
                     }
                 } else if signed < 0. {
-                    if r.head_room <= take { take = r.head_room; receiver = Some(i); }
+                    if r.head_room <= take {
+                        take = r.head_room;
+                        receiver = Some(i);
+                    }
                     incoming -= signed;
                 }
             }
             if outgoing > give && give / outgoing <= factor {
                 factor = give / outgoing;
                 b.send_room = donor;
-                b.prefix = Some(node.incident.len()-1);
+                b.prefix = Some(node.incident.len() - 1);
                 b.prefix_total = outgoing;
             }
             b.send = factor;
@@ -465,7 +478,9 @@ impl Network {
         for (j, r) in self.requests.iter_mut().enumerate() {
             let src = usize::from(r.requested < 0.);
             let ends = self.links[j].ends;
-            let factor = self.budgets[ends[src]].send.min(self.budgets[ends[1 - src]].receive);
+            let factor = self.budgets[ends[src]]
+                .send
+                .min(self.budgets[ends[1 - src]].receive);
             r.actual = r.requested * factor;
             records.accepted[j] = r.actual;
             let row = &mut records.links[j];

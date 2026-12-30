@@ -91,10 +91,7 @@ impl Engine {
             steps += summary[1];
             elapsed += summary[0];
             if index + 1 == times.len() {
-                for cell in &self.state {
-                    fields.extend_from_slice(&cell.q);
-                    fields.extend_from_slice(&cell.totals);
-                }
+                self.accepted(&mut fields);
             }
             for &code in codes {
                 let sample = match code / n {

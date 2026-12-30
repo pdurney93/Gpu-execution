@@ -85,6 +85,68 @@ def pressure(control):
 
 
 
+def channel(control):
+    """Pair explicit sparse commits, full-window readbacks and resident gauges."""
+    from benchmarks import floodplain_six_weeks as flood
+    from benchmarks.floodplain_crest import CASE, _forcing
+
+    case, table = flood.read_case(CASE)
+    assert case.grid.n == 304552
+    wet = np.flatnonzero(case.depth > .001)
+    nodes = wet[np.linspace(0, len(wet)-1, 64, dtype=int)]
+    gauges = [("depth", nodes), ("hu", nodes)]
+    times = np.arange(20., 901., 20.)
+    print("mesh input", flood.input_id(CASE), flush=True)
+    reference = {}
+    for label in ("control", "candidate"):
+        if label == "control":
+            os.environ["SURFACE_CPU_BIN"] = str(control)
+        try:
+            for mode in ("single", "windows", "gauges"):
+                with case.solver("rust:cpu", integration="auto") as solver:
+                    _forcing(solver, case, table[0])
+                    settings = solver.prepare()
+                    assert settings["threads"] == 4
+                    split = solver._plan.settings.get("leaf_separate_fields", False)
+                    if split and not solver._plan._separate_fields:
+                        solver._plan.separate_fields()
+                    started = perf_counter()
+                    if mode == "gauges":
+                        row = solver.run_gauges(times=times, gauges=gauges)
+                        rows = [row]
+                        samples = row["gauges"]
+                    else:
+                        rows = []
+                        samples = []
+                        for time in (times if mode == "windows" else times[-1:]):
+                            rows.append(solver.run_device_loop(duration=float(time)-solver.time))
+                            q = solver.cells.q.numpy()
+                            samples.append(np.r_[q[nodes, 0], q[nodes, 1]])
+                    elapsed = perf_counter()-started
+                    state = solver.get_conservative_state().copy()
+                    totals = solver.cells.totals.numpy().copy()
+                    faces = solver.get_interval_face_volumes().copy()
+                    fields = (state, totals, faces, np.array(samples))
+                    if label == "control":
+                        reference[mode] = fields
+                    else:
+                        for actual, expected in zip(fields, reference[mode], strict=True):
+                            np.testing.assert_array_equal(actual, expected)
+                    if mode == "gauges":
+                        for j in (0, 1, 3):
+                            np.testing.assert_array_equal(fields[j], reference["windows"][j])
+                    stats = {k: sum(row[k] for row in rows) for k in (
+                        "steps", "rejected_cfl_trials", "pressure_solves", "list_s", "rebuilds",
+                        "cells", "faces", "loop_seconds", "setup_seconds")}
+                    residual = solver.cumulative_accounting()["residual"]
+                    assert abs(residual) < 1.e-4
+                    print("channel result", json.dumps(dict(label=label, mode=mode, split=split,
+                          wall_s=elapsed, residual_m3=residual, **stats)), flush=True)
+        finally:
+            if label == "control":
+                del os.environ["SURFACE_CPU_BIN"]
+
+
 def refined(control):
     """Compare installed and control workers on the original refined channel."""
     from benchmarks import floodplain_six_weeks as flood
@@ -396,6 +458,7 @@ if __name__ == "__main__":
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
     parser.add_argument("--history", type=Path, help="release control worker for reverse histories")
     parser.add_argument("--regimes", action="store_true", help="time the layout and gravity policies")
+    parser.add_argument("--channel", type=Path, help="pair 45-window baseflow runs")
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
@@ -407,6 +470,8 @@ if __name__ == "__main__":
         observation_history(args.history)
     elif args.regimes:
         regimes(args.orton)
+    elif args.channel is not None:
+        channel(args.channel)
     elif args.refined is not None:
         refined(args.refined)
     elif args.pressure is not None:
