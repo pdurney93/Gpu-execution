@@ -196,6 +196,28 @@ class CpuTests(unittest.TestCase):
                 np.testing.assert_array_equal(plan.get_conservative_state(), expected[0])
                 np.testing.assert_array_equal(plan.gauges([("depth", [0, 1])]), expected[0][0, :2, 0])
 
+    def test_retire_dry_banks_after_a_shower(self):
+        y, x = np.indices((150, 192))
+        wet = (y >= 27) & (y < 123)
+        opts = dict(dx=2., dy=2., maximum_dt=.1, bed_elevation=np.where(wet, 0., 3.),
+                    depth=np.where(wet, 1.+.015*np.cos(np.pi*(x+.5)/192), 0.),
+                    rainfall=([0., .1, .9, 1., 1.6], [.0001, 0., 0., .0004, .0003]),
+                    infiltration=np.where(wet, 0., .0002), manning_n=.03, threads=4)
+        for mode in ("dense", "auto"):
+            with CpuSurface(**opts, execution_mode=mode) as plan:
+                stats = plan.run(1.6, record_clock=True)
+                self.assertLess(abs(stats["balance_error_m3"]), 1.e-8)
+                if mode == "dense":
+                    reference = observe(plan)
+                    clock = stats["schedule"]
+                else:
+                    self.assertGreater(plan.metrics()["dense_trials"], 0)
+                    self.assertGreater(plan.metrics()["compact_trials"], 0)
+                    np.testing.assert_array_equal(stats["schedule"], clock)
+                    for a, b in zip(observe(plan), reference, strict=True):
+                        np.testing.assert_array_equal(a, b)
+                    self.assertGreater(plan.get_conservative_state()[0, 0, 0], 0.)
+
     def test_two_fronts_cross_block_edges(self):
         # Physical columns 62 and 63 straddle the padded worker boundary.
         # Both initially dry end cells receive water from their own side.

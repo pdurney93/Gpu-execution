@@ -161,23 +161,31 @@ impl Actions {
             // An exact clock prefix lets each retained input serve as an
             // independent binomial root. Keep observation indices absolute
             // within the caller's clock, including partial end blocks.
-            let count = clock.len()/2;
+            let count = clock.len() / 2;
             let mut stop = count;
             while stop > first {
-                let index = (stop-1)/stride;
-                let start = index*stride;
+                let index = (stop - 1) / stride;
+                let start = index * stride;
                 if stride == 1 {
                     samples.inject(stop, &mut self.data);
-                    e.history.restore(frame+index, &mut e.state.water);
-                    e.state.time = clock[2*start];
-                    self.replay(e, &clock[2*start..2*stop], true)?;
+                    e.history.restore(frame + index, &mut e.state.water);
+                    e.state.time = clock[2 * start];
+                    self.replay(e, &clock[2 * start..2 * stop], true)?;
                 } else {
-                    self.segment(e, Origin::Tape(frame+index), &clock[2*start..2*stop],
-                        first.saturating_sub(start), budget, 0, start, &mut samples)?;
+                    self.segment(
+                        e,
+                        Origin::Tape(frame + index),
+                        &clock[2 * start..2 * stop],
+                        first.saturating_sub(start),
+                        budget,
+                        0,
+                        start,
+                        &mut samples,
+                    )?;
                 }
                 stop = start;
             }
-            count.div_ceil(stride) - first/stride
+            count.div_ceil(stride) - first / stride
         } else {
             self.segment(
                 e,

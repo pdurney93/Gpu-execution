@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@v6
         if: contains(github.event.head_commit.message, '[adjoint-cpu]') || contains(github.event.head_commit.message, '[compare-cpu]') || contains(github.event.head_commit.message, '[pressure-cpu]') || contains(github.event.head_commit.message, '[lateral-cpu]') || contains(github.event.head_commit.message, '[channel-cpu]') || contains(github.event.head_commit.message, '[signed-cpu]') || contains(github.event.head_commit.message, '[mesh-cpu]') || contains(github.event.head_commit.message, '[history-cpu]') || contains(github.event.head_commit.message, '[matrix-cpu]') || contains(github.event.head_commit.message, '[projected-cpu]')
         with:
-          ref: 68feb8d3a6dec28877391f2f5b4d0e53d53b498e
+          ref: 6554ec647a9d6c131bd4bf655810684210b3143f
           path: control
           sparse-checkout: native/rust/surface-cpu
           persist-credentials: false

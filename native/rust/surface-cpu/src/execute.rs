@@ -288,7 +288,7 @@ impl Engine {
         self.dense = match self.grid.mode {
             Mode::Dense => true,
             Mode::Compact => false,
-            Mode::Auto => active * 100 >= eligible * if self.dense { 60 } else { 80 },
+            Mode::Auto => active * 100 >= eligible * if self.dense { 72 } else { 80 },
         };
         if self.dense {
             self.metrics.dense += 1;

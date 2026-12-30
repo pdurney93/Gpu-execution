@@ -1,0 +1,91 @@
+{
+  "run": 52791009615,
+  "candidate": "6554ec647a9d6c131bd4bf655810684210b3143f",
+  "control": "68feb8d3a6dec28877391f2f5b4d0e53d53b498e",
+  "floodwarp": "2896caacce6bbeb31536a7b3ec283ff9b39ed6dc",
+  "cpu": "EPYC 9V45, four vCPUs",
+  "job": 163403933499,
+  "results": [
+    {
+      "label": "control",
+      "budget": 8,
+      "forward_s": 0.8388681659999975,
+      "reverse_s": 7.033585954999921,
+      "checkpoint_bytes": 677408480,
+      "samples": 93816,
+      "tape_mib": 0,
+      "stride": 1,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.5823455229999999,
+        "balance_check_seconds": 0.021048014,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.015373444999909225,
+        "checkpoints": 6,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 42,
+        "tape_steps": 1,
+        "reverse_intervals": 6,
+        "allocated_bytes": 1847358552
+      }
+    },
+    {
+      "label": "quarter",
+      "budget": 2,
+      "forward_s": 0.8181796470000791,
+      "reverse_s": 7.711876717999985,
+      "checkpoint_bytes": 290317920,
+      "samples": 93816,
+      "tape_mib": 275,
+      "stride": 4,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 0.7006039420000001,
+        "balance_check_seconds": 0.021275736,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.014993427000149495,
+        "checkpoints": 2,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 60,
+        "tape_steps": 3,
+        "reverse_intervals": 2,
+        "allocated_bytes": 1637839416
+      }
+    },
+    {
+      "label": "full",
+      "budget": 2,
+      "forward_s": 1.1653890759999967,
+      "reverse_s": 6.850291132000052,
+      "checkpoint_bytes": 290317920,
+      "samples": 93816,
+      "tape_mib": 1100,
+      "stride": 1,
+      "detail": {
+        "steps": 24,
+        "rejected_cfl_trials": 0,
+        "loop_seconds": 1.0514679930000002,
+        "balance_check_seconds": 0.020477242,
+        "host_state_syncs": 6,
+        "replay_steps": 0,
+        "gauge_bytes": 750528,
+        "maximum_balance_error_m3": 2.137956478520664e-12,
+        "gauge_seconds": 0.014993065999988175,
+        "checkpoints": 2,
+        "schedule_bytes": 384,
+        "reverse_replay_steps": 24,
+        "tape_steps": 12,
+        "reverse_intervals": 2,
+        "allocated_bytes": 2503014312
+      }
+    }
+  ]
+}

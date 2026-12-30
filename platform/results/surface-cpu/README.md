@@ -340,3 +340,26 @@ x86 AVX2 implementation and the common four-cell kernels on a Xeon
 exactly. This small timing difference does not establish an x86 gain.
 The paired streaming test measured 18.13, 32.40 and 34.69 GB/s on one,
 two and four threads.
+
+[Accepted histories](weekly-actions.json) use the 192-cell reduced channel
+and all spatial Manning gradients. On EPYC 9V45, keeping one input in
+four reduced the four-day reverse from 814 to 350 ms with a 16 MiB
+tape. Keeping all 5,760 inputs required 64 MiB and took 309 ms. At six
+weeks and 60,480 steps, a 64 MiB tape at spacing ten took 6.39 s versus
+2.96 s at spacing one with 640 MiB. All gradients matched exactly between
+memory policies on each case. The six-week transpose difference was
+7.65e-14. See the [matched GPU experiment](https://github.com/Lincoln-Environmental/FloodWarp/blob/dev/benchmarks/weekly_gtx1050.md)
+for the same control. The CPU still reconstructs one stencil per
+reverse step, even with all its inputs available.
+
+On the [24-step spatial Orton trajectory](series-tape.json), eight
+ordinary slots took 0.84 s forward plus 7.03 s reverse. Two roots
+and a full 1,100 MiB tape took 1.17 plus 6.85 s, using 2.50 GB in total
+instead of 1.85 GB. Saving every fourth input with two roots used
+1.64 GB and took 0.82 plus 7.71 s. Samples and all five gradient
+fields agreed exactly. The extra storage stays optional.
+
+[Coherent occupancy](coverage.json) found a crossover near 80–90% of the
+524,288-cell raster on this runner. Compact took 360 versus dense 517 ms
+at 64%, 517 versus 543 ms at 80% and 537 versus 527 ms at 90%. Extent
+alone cannot predict sparse work on isolated or winding fronts.

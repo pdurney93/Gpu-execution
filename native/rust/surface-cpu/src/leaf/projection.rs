@@ -14,6 +14,21 @@ pub struct Statistics {
     pub correction: f64,
 }
 
+// The topology and spans are immutable. Keep row incidences in the
+// original positive-then-negative order. Only the active face address
+// changes as the wet front moves. The protocol caps faces at 24 million.
+struct Entry {
+    face: u32,
+    weight: u32,
+    signed_span: f64,
+}
+
+struct Equation {
+    start: usize,
+    end: usize,
+    area: f64,
+}
+
 pub struct Projection {
     pub stats: Statistics,
     pub ids: Vec<usize>,
@@ -23,6 +38,8 @@ pub struct Projection {
     pub previous_dt: f64,
     pub(super) row: Vec<usize>,
     edge: Vec<usize>,
+    equations: Vec<Equation>,
+    entries: Vec<Entry>,
     pub(super) faces: Vec<usize>,
     pub(super) cycle: Cycle,
     // Allocated only on workers dedicated to a fixed trajectory.
@@ -52,7 +69,24 @@ impl Projection {
                 pairs.push([row[a], row[b]]);
             }
         }
+        let mut equations = Vec::with_capacity(ids.len());
+        let mut entries = Vec::with_capacity(4*ids.len());
+        for &i in &ids {
+            let start = entries.len();
+            for link in mesh.row(i) {
+                let k = link.face();
+                let weight = edge.get(k).copied().unwrap_or(NONE);
+                entries.push(Entry {
+                    face: k as u32,
+                    weight: weight as u32,
+                    signed_span: if link.side() == 0 { -link.span } else { link.span },
+                });
+            }
+            equations.push(Equation { start, end: entries.len(), area:mesh.sites[i].area });
+        }
         Ok(Self {
+            equations,
+            entries,
             stats: Statistics::default(),
             ids,
             levels: 1 + parents.len(),
@@ -107,9 +141,11 @@ impl Projection {
             return Ok(bound);
         }
         let (weights, right) = self.cycle.system();
+        let mut coupled = false;
         for (e, &k) in self.faces.iter().enumerate() {
             let j = set.edge[k];
             weights[e] = if faces[j].limit == f64::INFINITY {
+                coupled = true;
                 if !self.candidate.is_empty() {
                     self.candidate[e] = faces[j].face;
                 }
@@ -119,27 +155,29 @@ impl Projection {
                 0.
             };
         }
-        for (j, &i) in self.ids.iter().enumerate() {
-            let mut diagonal = m.sites[i].area;
+        if !coupled && self.loaded.is_empty() {
+            // An entirely explicit stencil has diagonal area, zero RHS,
+            // zero pressure increment and no correction faces. Still
+            // build the full system for fixed-clock derivative workers.
+            self.previous_dt = 0.;
+            self.stats.assembly += now.elapsed().as_secs_f64();
+            return Ok(bound);
+        }
+        for (j, eq) in self.equations.iter().enumerate() {
+            let mut diagonal = eq.area;
             let mut rhs = 0.;
-            for l in m.row(i) {
-                if l.face() < m.interior {
-                    let e = self.edge[l.face()];
-                    if e != NONE {
-                        diagonal += weights[e];
-                    }
+            for entry in &self.entries[eq.start..eq.end] {
+                if entry.weight != u32::MAX {
+                    diagonal += weights[entry.weight as usize];
                 }
-                let rate = faces[set.edge[l.face()]].face.flux[0] * l.span;
-                rhs += if l.side() == 0 { -rate } else { rate };
+                let slot = set.edge[entry.face as usize];
+                rhs += faces[slot].face.flux[0] * entry.signed_span;
             }
+            let loaded = diagonal != eq.area;
             if !self.loaded.is_empty() {
-                self.loaded[j] = diagonal != m.sites[i].area;
+                self.loaded[j] = loaded;
             }
-            right[j] = if diagonal == m.sites[i].area {
-                0.
-            } else {
-                dt * rhs
-            };
+            right[j] = if loaded { dt * rhs } else { 0. };
         }
         self.stats.assembly += now.elapsed().as_secs_f64();
         let now = Instant::now();

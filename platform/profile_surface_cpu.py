@@ -64,6 +64,20 @@ def occupancy():
             report(CpuSurface(**opts, execution_mode=mode), 3., tag, ref)
 
 
+def after_rain(control):
+    """Enter the dense schedule during a shower, then drain the upper banks."""
+    y, x = np.indices((512, 1024))
+    wet = abs(2*y+1-512) <= 512*.64
+    options = dict(dx=2., dy=2., maximum_dt=.1, bed_elevation=np.where(wet, 0., 3.),
+                   depth=np.where(wet, 1.2+.015*np.cos(np.pi*(x+.5)/1024), 0.),
+                   rainfall=([0., .1, 4.], [.0001, 0., 0.]), infiltration=np.where(wet, 0., .0002),
+                   manning_n=.03, threads=4, fp32_power=True)
+    with select_worker(control):
+        state = report(CpuSurface(**options, execution_mode="auto"), 4., "rain-control")
+    report(CpuSurface(**options, execution_mode="auto"), 4., "rain-candidate", state)
+    report(CpuSurface(**options, execution_mode="compact"), 4., "rain-compact", state)
+
+
 def lateral_support(control):
     """A winding reach, scattered basins and a wet front on the same 524,288 cells."""
     y, x = np.indices((512, 1024))
@@ -778,6 +792,7 @@ if __name__ == "__main__":
     elif args.projected is not None:
         projected_river(args.projected)
     elif args.matrix is not None:
+        after_rain(args.matrix)
         pressure_start(args.matrix)
         projected_river(args.matrix, both_sparse=True)
     elif args.warm:
