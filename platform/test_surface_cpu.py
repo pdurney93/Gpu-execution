@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 from gpu_execution.surface import ReplayCFLViolation
+from gpu_execution.leaf_cpu import LeafSurface
 from gpu_execution.surface_cpu import CpuSurface
 
 
@@ -29,6 +30,20 @@ def storm():
 
 
 class CpuTests(unittest.TestCase):
+    def test_single_leaf_balance(self):
+        with LeafSurface(threads=1, sites=[[0., .03, 1., 1., 1., 0., 0., 0., 0.]],
+                         coverage=[0], endpoints=[[0,1,0], [1,0,0], [0,1,1], [1,0,1]],
+                         geometry=[[1., 1., 0., 0., -.5, 0.], [1., 1., .5, 0., 0., 0.],
+                                   [1., 1., 0., 0., 0., -.5], [1., 1., 0., .5, 0., 0.]],
+                         metric=[], interior=0, rule=2, gravity=9.81, dry=1.e-8, cfl=.8,
+                         minimum=0., maximum=.25) as plan:
+            plan.set_state([[0., 0., 0.]], np.zeros((1, 4)))
+            plan.set_controls([[.01, .004]], np.ones(4, dtype=int), np.zeros(4))
+            report, fields, _ = plan.advance(1., 100, sparse=True)
+            self.assertEqual(report["steps"], 4)
+            np.testing.assert_allclose(fields, [[.006, 0., 0., .01, .004, 0., 0.]], atol=1.e-15)
+            np.testing.assert_array_equal(plan.face_volumes(), 0.)
+
     def test_restart_replay_and_parallel(self):
         options = storm()
         with CpuSurface(**options, threads=1, execution_mode="dense") as plan:

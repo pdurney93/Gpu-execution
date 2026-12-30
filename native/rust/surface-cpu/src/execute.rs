@@ -54,11 +54,7 @@ fn pass<C: Sync, T: Send>(
             .with_min_len(4)
             .for_each(visit::<C, T>);
     } else {
-        for (i, (slice, block)) in out
-            .chunks_mut(BLOCK)
-            .zip(blocks)
-            .enumerate()
-        {
+        for (i, (slice, block)) in out.chunks_mut(BLOCK).zip(blocks).enumerate() {
             visit((i, ((slice, block), (ctx, op))));
         }
     }

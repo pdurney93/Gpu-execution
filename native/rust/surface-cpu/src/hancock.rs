@@ -148,7 +148,11 @@ impl Physics {
 impl Grid {
     #[inline]
     fn physics(&self) -> Physics {
-        Physics { gravity: self.gravity, dry: self.dry, mixed: self.mixed }
+        Physics {
+            gravity: self.gravity,
+            dry: self.dry,
+            mixed: self.mixed,
+        }
     }
 
     #[inline]
@@ -367,8 +371,6 @@ impl Grid {
         }
         face
     }
-
-
 }
 
 fn difference(f: &[First], g: &[Geometry], a: usize, b: usize) -> Slope {
