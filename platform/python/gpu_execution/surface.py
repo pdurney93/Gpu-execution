@@ -182,8 +182,8 @@ class Surface(_TransientWorker):
         if implicit_gravity and (widths or dx != dy
                                  or limiter != "adaptive" or cfl_policy != "legacy"):
             raise ValueError("gravity requires uniform square cells, adaptive slopes and legacy CFL")
-        if not isinstance(linearize, bool) or linearize and (execution_mode != "dense" or local_switching):
-            raise ValueError("hydraulic derivatives require dense execution without local subcycles")
+        if not isinstance(linearize, bool) or linearize and execution_mode != "dense":
+            raise ValueError("hydraulic derivatives require dense execution")
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
@@ -255,7 +255,7 @@ class Surface(_TransientWorker):
             if execution_mode == "tiles":
                 command += "-tiles"
         if linearize and implicit_gravity:
-            command = "--surface-linear-gravity"
+            command = "--surface-linear-local" if local_switching else "--surface-linear-gravity"
         self._open([binary, command, "-"], env=dict(os.environ, DW_VK_REPLY_TIMINGS="1"))
         try:
             self.settings = json.loads(self._write(planes))

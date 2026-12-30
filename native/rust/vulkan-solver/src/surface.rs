@@ -239,6 +239,29 @@ unsafe fn project_action(cmd: &mut crate::Commands, mut p: Params, reverse: bool
     }
 }
 
+unsafe fn band_action(cmd: &mut crate::Commands, mut p: Params, reverse: bool) {
+    if p[19] == 0 {
+        return;
+    }
+    for i in 0..10 {
+        p[28] = if reverse { 9 - i } else { i };
+        cmd.launch("sw_ad_lo_rewind", p, p[0]);
+        cmd.launch("sw_ad_lo_mid", p, p[0]);
+        if reverse {
+            cmd.launch("sw_ad_lo_contact", p, p[0]);
+            cmd.launch("sw_ad_lo_predict", p, p[0]);
+            cmd.launch("sw_ad_lo_slope", p, p[0]);
+            cmd.launch("sw_ad_lo_gather", p, p[0]);
+        } else {
+            cmd.launch("sw_ad_lo_flux", p, p[0]);
+            cmd.launch("sw_ad_lo_update", p, p[0]);
+        }
+    }
+    if !reverse {
+        cmd.launch("sw_ad_lo_average", p, p[0]);
+    }
+}
+
 unsafe fn record_reverse(engine: &Engine, mut p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
     p[23] = 1;
@@ -255,6 +278,7 @@ unsafe fn record_reverse(engine: &Engine, mut p: Params, trials: usize) -> Resul
             project_action(&mut cmd, p, true);
         }
         cmd.launch("sw_ad_contact", p, p[4]);
+        band_action(&mut cmd, p, true);
         cmd.launch("sw_ad_mid", p, p[0]);
         cmd.launch("sw_ad_slope", p, p[0]);
         cmd.launch("sw_ad_pre", p, p[0]);
@@ -281,6 +305,7 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
             }
             cmd.launch("sw_ad_source", p, p[0]);
             cmd.launch("sw_ad_predict", p, p[0]);
+            band_action(&mut cmd, p, false);
             cmd.launch("sw_ad_face", p, p[4]);
             if p[17] != 0 {
                 project_action(&mut cmd, p, false);
@@ -513,15 +538,21 @@ impl Surface {
                 end += 9 * n + 4 * n.div_ceil(256).max(tiles);
             }
             if forcing.linearize {
-                if forcing.tiles || forcing.local_switching {
-                    return Err(
-                        "hydraulic derivatives require dense execution without local subcycles"
-                            .into(),
-                    );
+                if forcing.tiles {
+                    return Err("hydraulic derivatives require dense execution".into());
                 }
                 if forcing.implicit_gravity {
                     p[25] = i32::try_from(end)?;
                     end += 4 * n;
+                }
+                if forcing.local_switching {
+                    // Per-cell slot and bounded per-band tape. One index,
+                    // ten (q, limiter) records, three running state planes
+                    // and 32 slope contributions shared with JVP sums.
+                    p[26] = i32::try_from(end)?;
+                    end += n;
+                    p[27] = i32::try_from(end)?;
+                    end += 76 * p[18] as usize;
                 }
                 p[20] = i32::try_from(end)?;
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>();

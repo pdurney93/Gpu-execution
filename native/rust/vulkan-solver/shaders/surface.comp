@@ -420,6 +420,7 @@ void advanceCell(int k) {
 #include "surface_linear.glsl"
 #include "surface_reverse.glsl"
 #include "surface_projected.glsl"
+#include "surface_band_actions.glsl"
 
 #ifdef SW_SOURCE
 shared uint occupied;
@@ -588,6 +589,10 @@ void main() {
     int cell=int(d[BAND_CELLS+id]);
 #ifdef SW_GR_LOCAL_PREDICT
     dvec2 rate=predict(cell,SUB_DT);
+    if(LINEARIZED){
+        putBandState(LOCAL_STEP(p.pass),id,stateAt(FIRST,cell));
+        d[LOCAL_STEP(p.pass)+3*CAPACITY+id]=d[p.scale+cell];
+    }
     d[BAND_SPEED+id]=max(rate.x,rate.y);
 #elif defined(SW_GR_LOCAL_FLUX)
     localFlux(id,cell);
@@ -804,6 +809,31 @@ void main() {
         putState(WATER,id,stateAt(SNAPSHOT,id));
         d[SOIL+id]=d[SNAPSHOT+3*p.n+id];
     }
+#elif defined(SW_AD_LO_REWIND) || defined(SW_AD_LO_MID) || defined(SW_AD_LO_FLUX) || defined(SW_AD_LO_UPDATE) || defined(SW_AD_LO_AVERAGE) || defined(SW_AD_LO_CONTACT) || defined(SW_AD_LO_PREDICT) || defined(SW_AD_LO_SLOPE) || defined(SW_AD_LO_GATHER)
+    if(s[10]==0.0LF || id>=BAND_SIZE) return;
+    int cell=int(d[p.row+id]);
+#ifdef SW_AD_LO_REWIND
+    rewindBand(id,cell);
+#elif defined(SW_AD_LO_MID)
+    predict(cell,SUB_DT);
+    d[p.scale+cell]=d[LOCAL_STEP(p.pass)+3*CAPACITY+id];
+    if(p.delta==0) linearPredict(cell,SUB_DT);
+#elif defined(SW_AD_LO_FLUX)
+    linearBandFlux(id,cell);
+#elif defined(SW_AD_LO_UPDATE)
+    linearBandUpdate(id,cell);
+#elif defined(SW_AD_LO_AVERAGE)
+    averageBandDirection(id,cell);
+#elif defined(SW_AD_LO_CONTACT)
+    pullBandFaces(cell);
+#elif defined(SW_AD_LO_PREDICT)
+    pullPredict(cell,true);
+#elif defined(SW_AD_LO_SLOPE)
+    pullSlope(cell,true);
+#else
+    putBandState(RUNNING,id,pullPrimitive(cell,true));
+    if(p.pass==0) d[p.scale+cell]=0.0LF;
+#endif
 #elif defined(SW_AD_POST)
     if(s[10]!=0.0LF && liveCell(id)) pullUpdate(id);
 #elif defined(SW_AD_BUDGET)
@@ -813,9 +843,9 @@ void main() {
         if(PROJECTED) pullProjectedFace(id);else pullFace(id);
     }
 #elif defined(SW_AD_MID)
-    if(s[10]!=0.0LF && liveCell(id)) pullPredict(id);
+    if(s[10]!=0.0LF && liveCell(id)) pullPredict(id,false);
 #elif defined(SW_AD_SLOPE)
-    if(s[10]!=0.0LF && liveCell(id)) pullSlope(id);
+    if(s[10]!=0.0LF && liveCell(id)) pullSlope(id,false);
 #elif defined(SW_AD_PRE)
     if(s[10]!=0.0LF && liveCell(id)) pullStart(id);
 #elif defined(SW_AD_FORCING)
@@ -823,7 +853,7 @@ void main() {
 #elif defined(SW_AD_SOURCE)
     if(s[10]!=0.0LF && liveCell(id)) linearStart(id);
 #elif defined(SW_AD_PREDICT)
-    if(s[10]!=0.0LF && liveCell(id)) linearPredict(id);
+    if(s[10]!=0.0LF && liveCell(id) && !inBand(id)) linearPredict(id,DT);
 #elif defined(SW_AD_FACE)
     if(s[10]!=0.0LF && id<NF) {
         if(PROJECTED) projectedFluxDirection(id);else linearFace(id);

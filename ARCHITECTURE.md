@@ -160,7 +160,18 @@ between ordinary execution and reverse recomputation. The converged
 pressure equation supplies the tangent and transpose solves in
 `shaders/surface_projected.glsl`. Conditioning on the recorded clock and
 executed branches excludes derivatives of the switching decisions.
-Local substeps and refined grids currently support forward execution.
+For a dense uniform local plan, `--surface-linear-local` also runs
+`shaders/surface_band_actions.glsl`. Record the ten pre-update states
+and actual slope choices for the active substeps of a single macro
+interval. Its derivative reconstructs traces at the short clock.
+Interior pressure gets the directional derivative of the averaged
+interface discharge. The transpose distributes the cotangent of the
+mean flux and bed force to all ten substeps. Accumulate frozen exterior
+trace and stencil contributions before the ordinary macro pullback.
+Slot, state, limiter and scratch storage together occupy
+`8 * (n + 76 * floor(active/4))` additional bytes independent of history.
+Allocate this only for a local linearized plan. Signed refined grids
+remain forward-only on Vulkan.
 
 Both actions reuse forward pressure dispatches and a relative true
 residual test. Each command buffer is recorded on first use. Face scratch

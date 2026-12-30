@@ -198,7 +198,7 @@ dvec4 linearSlope(int k,int axis,dvec3 q,dvec2 u) {
     if(m.oneSided) t.zw=dvec2(0.);
     return t;
 }
-void linearPredict(int k) {
+void linearPredict(int k,double duration) {
     dvec3 q=stateAt(FIRST,k),dq=stateAt(AFIRST,k);
     dvec4 dx=dvec4(0.),dy=dvec4(0.);
     if(q.x>DRY && d[p.scale+k]!=0.0LF) {
@@ -206,7 +206,7 @@ void linearPredict(int k) {
         dvec2 u=velocity(q,k),du=(dq.yz-u*dq.x)*d[RECIP+k];
         dx=linearSlope(k,0,q,u);
         dy=linearSlope(k,1,q,u);
-        dvec2 h=-0.5LF*DT/dvec2(xSize(k),ySize(k));
+        dvec2 h=-0.5LF*duration/dvec2(xSize(k),ySize(k));
         dvec2 jump=dvec2(a.x-a.y,b.x-b.y);
         dvec2 djump=dvec2(dx.x-dx.y,dy.x-dy.y);
         double dh=dot(h,u*jump+q.x*dvec2(a.z,b.w));

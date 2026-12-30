@@ -30,6 +30,7 @@ fn main() -> Result<()> {
         "--surface"
             | "--surface-linear"
             | "--surface-linear-gravity"
+            | "--surface-linear-local"
             | "--surface-local"
             | "--surface-local-tiles"
             | "--surface-gravity-tiles"

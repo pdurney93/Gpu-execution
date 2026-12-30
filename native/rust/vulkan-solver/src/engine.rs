@@ -214,6 +214,7 @@ impl Engine {
         for &(name, reduction, width, variant, blob) in SHADERS {
             if specialization.unwrap_or(0) & 512 == 0
                 && (name.starts_with("sw_gr_local_")
+                    || name.starts_with("sw_ad_lo_")
                     || matches!(
                         name,
                         "sw_gr_mark" | "sw_gr_pack" | "sw_gr_enable" | "sw_gr_next"
@@ -861,7 +862,7 @@ impl Commands<'_> {
                 self.e.buffers[5],
                 (24 + 4 * p[13] as u64) * 4,
             );
-        } else if name.starts_with("sw_gr_local_") {
+        } else if name.starts_with("sw_gr_local_") || name.starts_with("sw_ad_lo_") {
             c.device
                 .cmd_dispatch_indirect(self.cmd, self.e.buffers[5], 140 * 4);
         } else if matches!(name, "sw_gr_mark" | "sw_gr_pack") {

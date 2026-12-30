@@ -28,7 +28,7 @@
 #define STAT (p.bc+66)
 
 bool inBand(int k) {
-    return LOCAL && BAND && k>=0 && k<p.n && d[MASK+k]!=0.0LF;
+    return LOCAL && BAND && k>=0 && k<p.n && (LINEARIZED?d[p.col+k]:d[MASK+k])!=0.0LF;
 }
 double jumpAt(int a,int b) {
     return (d[FIRST+b]-d[FIRST+a])+(d[BED+b]-d[BED+a]);
@@ -47,6 +47,7 @@ double exposure(int a,int b,int prev) {
     return min(min(ha,hb),min(d[FIRST+prev],125.0LF*curvature));
 }
 dvec4 screenCell(int k) {
+    if(LOCAL && LINEARIZED && k<p.n) d[p.col+k]=0.0LF;
     if(!TILED && LOCAL && k<p.n) {d[MASK+k]=0.0LF;d[AP+k]=0.0LF;}
     if(!liveCell(k)) return dvec4(0.0LF);
     dvec3 q=stateAt(FIRST,k);

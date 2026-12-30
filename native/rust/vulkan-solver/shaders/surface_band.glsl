@@ -32,6 +32,10 @@ void packBand(int k) {
     d[MASK+k]=1.0LF;
     int slot=int(atomicAdd(control[136],1u));
     if(slot>=CAPACITY) return;
+    if(LINEARIZED){
+        d[p.col+k]=double(slot+1);
+        d[p.row+slot]=double(k);
+    }
     d[BAND_CELLS+slot]=double(k);
     int record=WORK+6*slot;
     for(int j=0;j<3;j++) {
@@ -99,6 +103,7 @@ void averageBand(int slot,int k) {
     dvec3 start=dvec3(d[record],d[record+1],d[record+2]);
     putState(FIRST,k,start);
     putState(MID,k,start);
+    if(LINEARIZED) d[RECIP+k]=1.0LF/start.x;
     double factor=0.1LF/start.x;
     putSlopes(SX,k,dvec4(factor*d[record+3],0.0LF,0.0LF,0.0LF));
     putSlopes(SY,k,dvec4(factor*d[record+4],0.0LF,0.0LF,0.0LF));
@@ -108,4 +113,17 @@ void averageBand(int slot,int k) {
         int index=EAST+slot+side*CAPACITY;
         for(int j=0;j<5;j++) d[FACES+j*NF+f]=0.1LF*d[index+j*p.n];
     }
+}
+
+// Compact local tape for one accepted macro step. Pressure assembly
+// overwrites the primal packing scratch before the derivative action.
+#define LOCAL_STEP(step) (p.row+(1+4*(step))*CAPACITY)
+#define RUNNING (p.row+41*CAPACITY)
+#define AUX (RUNNING+3*CAPACITY)
+int bandSlot(int k){return int(d[p.col+k])-1;}
+dvec3 bandState(int base,int i){
+    return dvec3(d[base+i],d[base+CAPACITY+i],d[base+2*CAPACITY+i]);
+}
+void putBandState(int base,int i,dvec3 value){
+    for(int j=0;j<3;j++) d[base+j*CAPACITY+i]=value[j];
 }

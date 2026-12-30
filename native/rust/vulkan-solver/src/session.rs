@@ -470,12 +470,21 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
     let started = std::time::Instant::now();
     let mut forcing = SurfaceForcing {
         tiles: mode.ends_with("-tiles"),
-        linearize: matches!(mode, "--surface-linear" | "--surface-linear-gravity"),
+        linearize: matches!(
+            mode,
+            "--surface-linear" | "--surface-linear-gravity" | "--surface-linear-local"
+        ),
         implicit_gravity: matches!(
             mode.trim_end_matches("-tiles"),
-            "--surface-gravity" | "--surface-local" | "--surface-linear-gravity"
+            "--surface-gravity"
+                | "--surface-local"
+                | "--surface-linear-gravity"
+                | "--surface-linear-local"
         ),
-        local_switching: mode.trim_end_matches("-tiles") == "--surface-local",
+        local_switching: matches!(
+            mode.trim_end_matches("-tiles"),
+            "--surface-local" | "--surface-linear-local"
+        ),
         ..SurfaceForcing::default()
     };
     let (restart, graded) = if forcing.linearize

@@ -32,6 +32,7 @@ ProjectedFace projectedFace(int f){
 }
 void stageProjection(int k) {
     if(k==0){
+        if(LOCAL && (s[10]==0.0LF || !BAND)) control[140]=0u;
         control[144]=0u;
         control[152]=s[10]!=0.0LF && PROJECT?uint(blocks):0u;
         control[153]=1u;control[154]=1u;
@@ -39,6 +40,7 @@ void stageProjection(int k) {
     }
     if(s[10]==0.0LF || !PROJECT || k>=p.n) return;
     d[MASK+k]=d[DELTA+k];
+    if(inBand(k)) return;
     dvec2 velocity=stateAt(MID,k).yz;
     dvec2 trace=velocityAt(VEL,k);
     d[MID+p.n+k]=trace.x;d[MID+2*p.n+k]=trace.y;
@@ -55,6 +57,7 @@ double averageMomentum(ProjectedFace m) {
 void projectedFluxDirection(int f) {
     ProjectedFace m=projectedFace(f);
     int a=m.a,b=m.b;
+    if(inBand(a) || inBand(b)) return;
     if(m.wall) {
         for(int j=0;j<5;j++) d[AFACES+j*NF+f]=0.0LF;
         return;
@@ -74,7 +77,7 @@ void projectedFluxDirection(int f) {
     d[AFACES+NF+f]=tau*G*dh*tau;
 }
 double projectedLoad(int k) {
-    if(!liveCell(k)) return 0.0LF;
+    if(!liveCell(k) || inBand(k)) return 0.0LF;
     double load=0.0LF;
     for(int axis=0;axis<2;axis++){
         int f=cellFace(k,axis,false),g=cellFace(k,axis,true);
@@ -110,6 +113,7 @@ void midpointDirection(int k){
 void correctionDirection(int f) {
     ProjectedFace m=projectedFace(f);
     int a=m.a,b=m.b;
+    if(inBand(a) || inBand(b)) return;
     if(m.wall) {
         int k=max(a,b);
         d[AFACES+(1+m.axis)*NF+f]=G*elevation(k)*dElevation(k);
@@ -179,7 +183,7 @@ CorrectionSeed pullCorrection(int f,ProjectedFace m){
     return CorrectionSeed(mass,dw,dj,ddiff,depth,trace,side*water*flow.yz);
 }
 double transposeLoad(int k) {
-    if(!liveCell(k)) return 0.0LF;
+    if(!liveCell(k) || inBand(k)) return 0.0LF;
     double value=-0.5LF*dot(velocityAt(DVEL,k),velocityAt(VEL,k));
     for(int i=0;i<4;i++){
         bool high=(i&1)!=0;
@@ -197,6 +201,17 @@ void pullProjectedFace(int f) {
     ProjectedFace m=projectedFace(f);
     int a=m.a,b=m.b;
     d[AFACES+f]=0.0LF;d[AFACES+NF+f]=0.0LF;
+    if(inBand(a) || inBand(b)){
+        // The shared correction consumes the average of ten explicit
+        // fluxes. The exterior pressure RHS also sees the same water.
+        dvec3 value=limitedSeed(f,a,b,m.axis);
+        value.x+=DT/d[0]*((b>=0?d[DELTA+b]:0.0LF)-(a>=0?d[DELTA+a]:0.0LF));
+        dvec2 pressure=pressureSeed(a,b,m.axis);
+        for(int j=0;j<3;j++) d[AFACES+f+j*NF]=0.1LF*value[j];
+        for(int j=0;j<2;j++) d[AFACES+f+(3+j)*NF]=0.1LF*pressure[j];
+        d[ADIS+f]=0.0LF;
+        return;
+    }
     if(!m.wall && m.weight==0.0LF){pullFace(f);return;}
     TraceSeed left=TraceSeed(dvec3(0.),dvec4(0.),0.0LF),right=left;
     if(m.wall) {

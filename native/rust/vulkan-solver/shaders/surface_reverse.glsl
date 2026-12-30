@@ -168,20 +168,9 @@ dvec2 pressureSeed(int a,int b,int axis) {
     if(b>=0) pressure.y=-DT/sizeAlong(b,axis)*d[AFIRST+(axis+1)*p.n+b];
     return pressure;
 }
-void pullFace(int f) {
-    FaceMap m;
-    if(!faceMap(f,m)) {
-        TraceSeed zero=TraceSeed(dvec3(0.),dvec4(0.),0.0LF);
-        storeTrace(f,0,zero);storeTrace(f,1,zero);
-        d[ADIS+f]=0.0LF;
-        return;
-    }
-    int a=m.a,b=m.b,axis=m.axis;
-    bool vertical=axis!=0;
-    dvec3 flow=limitedSeed(f,a,b,axis);
-    if(GRAVITY && PROJECT) flow.x+=DT/d[0]*((b>=0?d[DELTA+b]:0.0LF)-(a>=0?d[DELTA+a]:0.0LF));
-    d[ADIS+f]=0.0LF;
-    dvec2 pressure=pressureSeed(a,b,axis);
+void pullTraces(int f,FaceMap m,dvec3 flow,dvec2 pressure,out TraceSeed left,out TraceSeed right) {
+    int a=m.a,b=m.b;
+    bool vertical=m.axis!=0;
     if(vertical) flow.yz=flow.zy;
     if((a<0 || b<0) && m.kind<=1) flow.xz=dvec2(0.);
     dvec3 l=dvec3(0.),r=l;
@@ -202,13 +191,29 @@ void pullFace(int f) {
         if(a>=0) l+=ghost;else r+=ghost;
     }
     double dl,dr;
-    TraceSeed left=pullTrace(a,m.ga,0.5LF,m.rise,vertical,l,dl);
-    TraceSeed right=pullTrace(b,m.gb,-0.5LF,-m.rise,vertical,r,dr);
+    left=pullTrace(a,m.ga,0.5LF,m.rise,vertical,l,dl);
+    right=pullTrace(b,m.gb,-0.5LF,-m.rise,vertical,r,dr);
     if(a>=0 && b>=0) {
         left.bed=dr-dl;right.bed=dl-dr;
         left.grad.y-=0.5LF*(dl-dr);right.grad.y-=0.5LF*(dl-dr);
     } else if(a>=0) {left.bed=-level;left.grad.y-=0.5LF*level;}
     else {right.bed=-level;right.grad.y+=0.5LF*level;}
+}
+void pullFace(int f) {
+    FaceMap m;
+    if(!faceMap(f,m)) {
+        TraceSeed zero=TraceSeed(dvec3(0.),dvec4(0.),0.0LF);
+        storeTrace(f,0,zero);storeTrace(f,1,zero);
+        d[ADIS+f]=0.0LF;
+        return;
+    }
+    int a=m.a,b=m.b,axis=m.axis;
+    dvec3 flow=limitedSeed(f,a,b,axis);
+    if(GRAVITY && PROJECT) flow.x+=DT/d[0]*((b>=0?d[DELTA+b]:0.0LF)-(a>=0?d[DELTA+a]:0.0LF));
+    d[ADIS+f]=0.0LF;
+    dvec2 pressure=pressureSeed(a,b,axis);
+    TraceSeed left,right;
+    pullTraces(f,m,flow,pressure,left,right);
     storeTrace(f,0,left);storeTrace(f,1,right);
 }
 
@@ -218,7 +223,18 @@ void gatherFace(int f,int side,inout dvec3 q,inout dvec4 grad,inout double bed) 
     grad+=dvec4(d[offset+3*NF],d[offset+4*NF],d[offset+5*NF],d[offset+6*NF]);
     bed+=d[offset+7*NF];
 }
-void pullPredict(int k) {
+void pullPredict(int k,bool inner) {
+    dvec3 seed=stateAt(AFIRST,k);
+    if(!inner) seed.x+=(1.0LF-2e-15LF)*d[ALIMIT+k];
+    if(!inner && inBand(k)) {
+        // The averaged bed force and fluxes have already been pulled
+        // back through the ten substeps. Retain the direct state term.
+        putState(AQ,k,seed+bandState(RUNNING,bandSlot(k)));
+        putSlopes(ASX,k,dvec4(0.));putSlopes(ASY,k,dvec4(0.));
+        return;
+    }
+    if(inner) seed=bandState(RUNNING,bandSlot(k));
+    double duration=inner?SUB_DT:DT;
     int w=k+k/NX,b=FX+k;
     dvec3 mid=dvec3(0.);
     dvec4 sx=dvec4(0.),sy=sx;
@@ -226,14 +242,15 @@ void pullPredict(int k) {
     gatherFace(w,1,mid,sx,bed);gatherFace(w+1,0,mid,sx,bed);
     gatherFace(b,1,mid,sy,bed);gatherFace(b+NX,0,mid,sy,bed);
     d[ABED+k]+=bed;
-    dvec3 q=stateAt(FIRST,k),seed=stateAt(AFIRST,k);
-    seed.x+=(1.0LF-2e-15LF)*d[ALIMIT+k];
+    dvec3 q=stateAt(FIRST,k);
     if(d[MID+k]>0.0LF) {
-        dvec2 force=-G*DT*seed.yz/dvec2(xSize(k),ySize(k));
+        dvec2 momentum=seed.yz;
+        if(inner) momentum+=stateAt(AFIRST,k).yz;
+        dvec2 force=-G*duration*momentum/dvec2(xSize(k),ySize(k));
         mid.x+=dot(force,dvec2(d[SX+k],d[SY+k]));
         sx.x+=force.x*d[MID+k];sy.x+=force.y*d[MID+k];
     }
-    if(GRAVITY && PROJECT) {
+    if(!inner && GRAVITY && PROJECT) {
         dvec2 velocity=dvec2(d[p.part+k],d[p.part+p.n+k]);
         dvec2 adj=dvec2(d[p.part+2*p.n+k],d[p.part+3*p.n+k]);
         double kick=0.5LF*DT*G/d[0];
@@ -245,7 +262,7 @@ void pullPredict(int k) {
     seed+=mid;
     if(q.x>DRY && d[p.scale+k]!=0.0LF) {
         dvec4 a=slopesAt(SX,k),c=slopesAt(SY,k);
-        dvec2 u=velocity(q,k),h=-0.5LF*DT/dvec2(xSize(k),ySize(k));
+        dvec2 u=velocity(q,k),h=-0.5LF*duration/dvec2(xSize(k),ySize(k));
         dvec2 jump=dvec2(a.x-a.y,c.x-c.y),div=dvec2(a.z,c.w);
         double dh=dot(h,u*jump+q.x*div);
         dvec2 dv=h.x*u.x*a.zw+h.y*u.y*c.zw+G*h*dvec2(a.x,c.x);
@@ -263,15 +280,36 @@ void pullPredict(int k) {
     putState(AQ,k,seed);
     putSlopes(ASX,k,sx);putSlopes(ASY,k,sy);
 }
-// Recycle the face scratch after every gather has finished. Each source
-// writes its own four potential neighbours per axis, including one-sided
-// free boundaries. Eight vector planes fit in the 16 * NF workspace.
-void pullSlope(int k) {
+// Each source owns eight slope records. An inner neighbour is
+// overwritten at each substep. A frozen exterior receives their sum.
+int slopeOffset(int k,int axis,int link,bool inner){
+    if(inner) return AUX+32*bandSlot(k)+16*axis+4*link;
+    return STORE+16*axis*p.n+4*link*p.n+k;
+}
+void routeSlope(int k,int axis,int link,dvec4 value,bool inner){
+    int pos=slopeOffset(k,axis,link,inner);
+    if(!inner){putSlopes(pos,0,value);return;}
+    int direction=(link%2==0)?-1:1;
+    int dest=neighbor(k,axis,direction);
+    if(link>=2 && dest>=0) dest=neighbor(dest,axis,direction);
+    if(dest<0) return;
+    bool add=p.pass!=9 && !inBand(dest);
+    for(int j=0;j<4;j++) d[pos+j]=(add?d[pos+j]:0.0LF)+value[j];
+}
+dvec4 arrivingSlope(int k,int axis,int link,bool inner,bool receiveFrozen){
+    dvec4 value=dvec4(0.);
+    if(!inner) value=slopesAt(slopeOffset(k,axis,link,false),0);
+    if((inner || receiveFrozen) && inBand(k)){
+        int pos=slopeOffset(k,axis,link,true);
+        value+=dvec4(d[pos],d[pos+1],d[pos+2],d[pos+3]);
+    }
+    return value;
+}
+void pullSlope(int k,bool inner) {
     dvec3 q=stateAt(FIRST,k);
     dvec4 center=dvec4(0.);
     for(int axis=0;axis<2;axis++) {
-        int base=STORE+16*axis*p.n;
-        for(int i=0;i<4;i++) putSlopes(base+4*i*p.n,k,dvec4(0.));
+        for(int i=0;i<4;i++) routeSlope(k,axis,i,dvec4(0.),inner);
         SlopeMap m;
         if(q.x<=DRY || d[p.scale+k]==0.0LF || !slopeMap(k,axis,q,velocity(q,k),m)) continue;
         dvec4 seed=slopesAt(axis==0?ASX:ASY,k);
@@ -283,26 +321,26 @@ void pullSlope(int k) {
         if(m.oneSided) {
             center-=dl;
             int side=m.j<k?0:1;
-            putSlopes(base+4*side*p.n,k,dl-dr);
-            putSlopes(base+4*(side+2)*p.n,k,dr);
+            routeSlope(k,axis,side,dl-dr,inner);
+            routeSlope(k,axis,side+2,dr,inner);
         } else {
             center+=dl-dr;
-            putSlopes(base,k,-dl);
-            putSlopes(base+4*p.n,k,dr);
+            routeSlope(k,axis,0,-dl,inner);
+            routeSlope(k,axis,1,dr,inner);
         }
     }
     putSlopes(ASX,k,center);
 }
-void pullStart(int k) {
+dvec3 pullPrimitive(int k,bool inner) {
+    bool frozen=LOCAL && BAND && !inBand(k);
     dvec4 slope=slopesAt(ASX,k);
     for(int axis=0;axis<2;axis++) {
         for(int side=0;side<2;side++) {
-            int base=STORE+16*axis*p.n+4*(1-side)*p.n;
             int j=neighbor(k,axis,2*side-1);
             if(j<0) continue;
-            slope+=slopesAt(base,j);
+            slope+=arrivingSlope(j,axis,1-side,inner,frozen);
             int farCell=neighbor(j,axis,2*side-1);
-            if(farCell>=0) slope+=slopesAt(base+8*p.n,farCell);
+            if(farCell>=0) slope+=arrivingSlope(farCell,axis,3-side,inner,frozen);
         }
     }
     d[ABED+k]+=slope.x+slope.y;
@@ -312,6 +350,10 @@ void pullStart(int k) {
         seed.x-=dot(velocity(stateAt(FIRST,k),k),slope.zw)*d[RECIP+k];
         seed.yz+=slope.zw*d[RECIP+k];
     }
+    return seed;
+}
+void pullStart(int k) {
+    dvec3 seed=pullPrimitive(k,false);
     dvec3 q=stateAt(WATER,k);
     double taken;
     seed=pullDrag(k,source(q,k,false,taken),seed);
