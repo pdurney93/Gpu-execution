@@ -30,18 +30,11 @@ class CpuSurface(Surface):
 
     _full_header = True
     _keep_dry_sentinel = True
-    supports_structures = True
     supports_projected_trajectory = True
     supports_band_trajectory = True
 
     def __init__(self, *, threads=4, execution_mode="auto", pressure_layout="auto",
-                 pressure_solver="pcg", _network=None, **options):
-        if _network is not None and options.get("linearize"):
-            raise NotImplementedError("Hydraulic structures require forward execution")
-        self._network = _network
-        self.link_count = self.pump_count = 0
-        if _network is not None:
-            self.link_count, self.pump_count = map(int, _network[0][:2])
+                 pressure_solver="pcg", **options):
         if pressure_layout not in ("dense", "packed", "auto"):
             raise ValueError("expected dense, packed or auto pressure layout")
         if pressure_solver not in ("pcg", "chebyshev"):
@@ -60,29 +53,6 @@ class CpuSurface(Surface):
             self.mode = "dense"
         super().__init__(execution_mode="dense", **options)
 
-    def _write(self, planes, command=b""):
-        if self._network is not None and not command:
-            # An older worker must reject this layout before accepting any steps.
-            header = planes[1].copy()
-            header[0] |= 128
-            planes = (planes[0], header, *planes[2:], *self._network)
-            self._network = None
-        return super()._write(planes, command)
-
-    def structure_records(self):
-        """Return cumulative opening and pump ledgers and the native pump switches."""
-        count, pumps = self.link_count, self.pump_count
-        raw = self._call("structure_records", out=np.empty(7*count+9*pumps, dtype="<f8"))
-        end = 7*count+8*pumps
-        return (raw[:7*count].reshape(count, 7), raw[7*count:end].reshape(pumps, 8),
-                raw[end:].astype(np.int32))
-
-    def set_pump_enabled(self, flags):
-        values = np.asarray(flags)
-        if values.shape != (self.pump_count,) or not np.isin(values, [0, 1]).all():
-            raise ValueError("Expected one binary flag per pump")
-        self._control((np.ascontiguousarray(values, dtype="<f8"),), b"pump_enabled\n")
-
     def _binary(self):
         return executable()
 
@@ -93,33 +63,13 @@ class CpuSurface(Surface):
     @classmethod
     def from_floodwarp(cls, state, *, execution_mode="auto", threads=4, structures=None, **controls):
         fields = state["arrays"]
-        if structures is not None:
-            links, pumps, points = structures
-            sizes = len(links), len(pumps), len(points)
-            if max(sizes) > 4_000_000 or not sum(sizes[:2]):
-                raise ValueError("Invalid structure counts")
-            config = state["configuration"].copy()
-            parts = []
-            for name, rows, cols in (("links", links, 16), ("pumps", pumps, 12), ("points", points, 2)):
-                parts.append(_plane(rows, (len(rows), cols), name))
-            for key, count, name, cols in (("structures", sizes[0], "structure_records", 7),
-                                            ("pumps", sizes[1], "pump_records", 8)):
-                if count:
-                    if key not in config:
-                        raise ValueError(f"Missing {key} identity")
-                    config.pop(key)
-                    parts.append(_plane(fields[name], (count, cols), name))
-            if sizes[1]:
-                parts.append(_plane(fields["pump_enabled"], (sizes[1],), "enabled"))
-            controls["_network"] = (np.array(sizes, dtype="<u4"), *[p for p in parts if p.size])
-            state = dict(state, configuration=config)
         shape = state["configuration"]["ny"], state["configuration"]["nx"]
         if not np.any(fields["f0"]) and not np.any(fields["conductivity"]) and np.all(fields["fd"] > 0.):
             controls["exponential_infiltration"] = tuple(
                 fields[key].reshape(shape) for key in ("f0", "fd", "conductivity")
             )
         plan = super().from_floodwarp(state, execution_mode=execution_mode,
-                                      threads=threads, **controls)
+                                      threads=threads, structures=structures, **controls)
         try:
             if "maximum_speed" in fields or "maximum_unit_discharge" in fields:
                 plan.track_hazard(speed=fields["maximum_speed"].reshape(shape),

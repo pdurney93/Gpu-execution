@@ -94,6 +94,7 @@ class Surface(_TransientWorker):
     _full_header = False
     _keep_dry_sentinel = False
     supports_face_options = True
+    supports_structures = True
     supports_routed_contact = True
 
     def _binary(self):
@@ -142,6 +143,7 @@ class Surface(_TransientWorker):
         stage_series_y=None,
         exponential_infiltration=None,
         _history=None,
+        _network=None,
     ):
         binary = self._binary()
         self.shape = np.shape(bed_elevation)
@@ -200,10 +202,16 @@ class Surface(_TransientWorker):
             raise ValueError("Gravity requires one-sided contact HLL")
         if not isinstance(routed_contact_infiltration, bool):
             raise ValueError("routed_contact_infiltration must be boolean")
+        if _network is not None and linearize:
+            raise NotImplementedError("Hydraulic structures require forward execution")
+        self.link_count = self.pump_count = 0
+        if _network is not None:
+            self.link_count, self.pump_count = map(int, _network[0][:2])
         face_options = ((laws.index(stage_boundary_momentum) << 2)
                         | (int(free_boundary_reconstruction == "constant") << 4)
                         | (int(flux_scheme == "low_froude_hll") << 5)
-                        | (int(routed_contact_infiltration) << 6))
+                        | (int(routed_contact_infiltration) << 6)
+                        | (int(_network is not None) << 7))
         self._statistics_size = 96 if implicit_gravity else 86
         controls_header = ()
         if (
@@ -264,6 +272,8 @@ class Surface(_TransientWorker):
         if _history is not None:
             command = "--surface-restart"
             planes += _history
+        if _network is not None:
+            planes += _network
         if widths:
             command = "--surface-grid-restart" if _history is not None else "--surface-grid"
         if controls_header:
@@ -282,6 +292,10 @@ class Surface(_TransientWorker):
             self.settings = json.loads(self._write(planes))
             self.settings.update(stage_boundary_momentum=stage_boundary_momentum, flux_scheme=flux_scheme,
                                  free_boundary_reconstruction=free_boundary_reconstruction)
+            if _network is not None and not self._full_header and (
+                    self.settings.get("surface_links") != self.link_count or
+                    self.settings.get("surface_pumps") != self.pump_count):
+                raise RuntimeError("Worker did not bind the hydraulic structures")
             if routed_contact_infiltration:
                 self.settings["routed_contact_infiltration"] = True
             if linearize and not self.settings.get("surface_hydraulic_actions"):
@@ -300,12 +314,33 @@ class Surface(_TransientWorker):
                     free_boundary_reconstruction=config.get("free_boundary_reconstruction", "constant"))
 
     @classmethod
-    def from_floodwarp(cls, state, *, execution_mode="dense", **backend_options):
+    def from_floodwarp(cls, state, *, execution_mode="dense", structures=None, **backend_options):
         """Start or resume a FloodWarp HancockSolver.capture_state() snapshot.
 
         No Warp runtime is needed for import. Use device checkpoints once
         the plan is resident. The clock and cumulative budgets continue.
         """
+        fields = state["arrays"]
+        if structures is not None:
+            links, pumps, points = structures
+            sizes = len(links), len(pumps), len(points)
+            if max(sizes) > 4_000_000 or not sum(sizes[:2]):
+                raise ValueError("Invalid structure counts")
+            config = state["configuration"].copy()
+            parts = []
+            for name, rows, cols in (("links", links, 16), ("pumps", pumps, 12), ("points", points, 2)):
+                parts.append(_plane(rows, (len(rows), cols), name))
+            for key, count, name, cols in (("structures", sizes[0], "structure_records", 7),
+                                            ("pumps", sizes[1], "pump_records", 8)):
+                if count:
+                    if key not in config:
+                        raise ValueError(f"Missing {key} identity")
+                    config.pop(key)
+                    parts.append(_plane(fields[name], (count, cols), name))
+            if sizes[1]:
+                parts.append(_plane(fields["pump_enabled"], (sizes[1],), "enabled"))
+            backend_options["_network"] = (np.array(sizes, dtype="<u4"), *[p for p in parts if p.size])
+            state = dict(state, configuration=config)
         config = state["configuration"]
         time = float(state["time"])
         steps = operator.index(state["steps"])
@@ -349,7 +384,6 @@ class Surface(_TransientWorker):
         if precision not in ("fp64", "fp32_power"):
             raise ValueError("unsupported Manning precision")
         nx, ny = config["nx"], config["ny"]
-        fields = state["arrays"]
         q = fields["q"].reshape(ny, nx, 3)
         if steps:
             options["_history"] = _flood_history(state, nx, ny)
@@ -797,6 +831,20 @@ class Surface(_TransientWorker):
         out = np.empty(len(addresses), dtype="<f8")
         cmd = "linear_gauges " if tangent else "gauges "
         return self._call(cmd + " ".join(map(str, addresses)), out=out)
+
+    def structure_records(self):
+        """Return cumulative opening and pump ledgers and the native pump switches."""
+        count, pumps = self.link_count, self.pump_count
+        raw = self._call("structure_records", out=np.empty(7*count+9*pumps, dtype="<f8"))
+        end = 7*count+8*pumps
+        return (raw[:7*count].reshape(count, 7), raw[7*count:end].reshape(pumps, 8),
+                raw[end:].astype(np.int32))
+
+    def set_pump_enabled(self, flags):
+        values = np.asarray(flags)
+        if values.shape != (self.pump_count,) or not np.isin(values, [0, 1]).all():
+            raise ValueError("Expected one binary flag per pump")
+        self._control((np.ascontiguousarray(values, dtype="<f8"),), b"pump_enabled\n")
 
     def get_state_and_peak(self):
         """Fetch state and peak depth in one transfer.

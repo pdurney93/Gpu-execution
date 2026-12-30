@@ -423,6 +423,8 @@ fn prepared(
     } else {
         0
     };
+    let pumps = surface.map_or(0, gpu_execution_fvm::Surface::pump_count);
+    let links = surface.map_or(0, gpu_execution_fvm::Surface::structure_count);
     let gravity = surface.is_some_and(gpu_execution_fvm::Surface::implicit_gravity);
     let local = surface.is_some_and(gpu_execution_fvm::Surface::local_switching);
     let stats = if std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1") {
@@ -439,7 +441,7 @@ fn prepared(
         &mut output,
         "ok",
         format!(
-            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_pressure_actions":{gravity}}}"#,
+            r#"{{"device":{:?},"allocated_bytes":{},"setup_s":{},"pipeline_s":{},"proportional_dispersion":{proportional},"surface_controls":{surface_controls},"surface_replay_steps":{replay},"surface_stage_controls":{surface_controls},"surface_initial_state":{surface_controls},"surface_implicit_gravity":{gravity},"surface_local_switching":{local},"surface_hydraulic_actions":{linear},"surface_bed_control":{linear},"surface_direction_ranges":{linear},"surface_reverse_seeds":{seed_limit},"surface_tape_steps":{tape},"surface_retained_tape":{linear},"surface_links":{links},"surface_pumps":{pumps},"surface_pressure_actions":{gravity}}}"#,
             device,
             bytes,
             started.elapsed().as_secs_f64(),
@@ -493,6 +495,7 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         ),
         ..SurfaceForcing::default()
     };
+    let mut has_links = false;
     let (restart, graded) = if forcing.linearize
         || forcing.tiles
         || forcing.implicit_gravity
@@ -501,13 +504,14 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         let options = read_values::<i32>(&mut input, 5)?;
         // Low bits preserve the original limiter codes. A legacy worker
         // rejects non-default boundary options as an unknown limiter.
-        if !(0..128).contains(&options[0]) {
+        if !(0..256).contains(&options[0]) {
             return Err("invalid surface boundary options".into());
         }
         forcing.stage_law = ((options[0] >> 2) & 3) as u32;
         forcing.constant_free = options[0] & 16 != 0;
         forcing.low_froude = options[0] & 32 != 0;
         forcing.routed_contact = options[0] & 64 != 0;
+        has_links = options[0] & 128 != 0;
         forcing.limiter = match options[0] & 3 {
             0 => SurfaceLimiter::Adaptive,
             1 => SurfaceLimiter::Mc,
@@ -549,15 +553,21 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
         0
     };
     let [rain_count, x_count, y_count] = forcing.counts;
-    let mut plan = match Surface::prepare(
-        nx,
-        ny,
-        header[2] != 0,
-        &read_values::<i32>(&mut input, n + f)?,
-        &read_values::<f64>(&mut input, 7 + 7 * n + f + extra)?,
-        forcing,
-        pci,
-    ) {
+    let mask = read_values::<i32>(&mut input, n + f)?;
+    let values = read_values::<f64>(&mut input, 7 + 7 * n + f + extra)?;
+    if has_links {
+        use gpu_execution_fvm::SurfaceLinks;
+        let sizes = read_values::<i32>(&mut input, 3)?;
+        let (count, pumps, points) = (sizes[0] as usize, sizes[1] as usize, sizes[2] as usize);
+        let size = SurfaceLinks::length(count, pumps, points, n)?;
+        forcing.links = Some(SurfaceLinks {
+            count,
+            pumps,
+            points,
+            fields: read_values::<f64>(&mut input, size)?,
+        });
+    }
+    let mut plan = match Surface::prepare(nx, ny, header[2] != 0, &mask, &values, forcing, pci) {
         Ok(plan) => plan,
         Err(error) => return frame(&mut output, "error", error.to_string().as_bytes()),
     };
@@ -667,6 +677,10 @@ pub fn surface(pci: &str, mode: &str) -> Result<()> {
                     plan.linear_gauges(&indices)
                 }
             }
+            ["structure_records"] => plan.structure_records(),
+            ["pump_enabled"] => plan
+                .pump_enabled(&read_values::<f64>(&mut input, plan.pump_count())?)
+                .map(empty_field),
             ["pressure_system"] => plan.pressure_system(),
             ["pressure_jvp"] => {
                 plan.pressure_action(false, &read_values::<f64>(&mut input, 3 * n)?)

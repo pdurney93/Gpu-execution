@@ -11,6 +11,28 @@ from python.gpu_execution.surface import ReplayCFLViolation, Surface
 
 @unittest.skipUnless(os.environ.get("FINITE_VOLUME_BIN"), "release Vulkan worker required")
 class SurfaceTest(unittest.TestCase):
+    def test_submerged_weir_unequal_areas(self):
+        """The two disconnected cells exchange only through the link."""
+        model = dict(bed_elevation=np.zeros((1, 3)), active_mask=[[1, 0, 1]],
+                     depth=[[1., 0., .5]], dx=[1., 1., 2.], dy=2.)
+        # Slots, sharp crest, unused opening columns, crest, length,
+        # coefficient, one-way flag and capacity.
+        params = [[0, 2, 2, 0, 0, .25, .25, 0, 0, 0, 0, .25, .5, 1.2, 0, 10]]
+        network = (np.array([1, 0, 0], dtype="<u4"), np.array(params, dtype="<f8"), np.zeros((1, 7)))
+        flow = .5*1.2*.75**1.5*(1-(.25/.75)**1.5)**.385
+        with Surface(**model, _network=network) as plan:
+            saved = plan.checkpoint()
+            self.assertEqual(plan.run(.01)["steps"], 1)
+            np.testing.assert_allclose(plan.structure_records()[0][0],
+                                       [flow, .01*flow, 0., flow, .5, 0., .01*flow], atol=1.e-13)
+            np.testing.assert_allclose(plan.get_water_depth(), [[1.-.005*flow, 0., .5+.0025*flow]],
+                                       rtol=0., atol=1.e-13)
+            plan.restore(saved)
+            np.testing.assert_array_equal(plan.structure_records()[0], np.zeros((1, 7)))
+        network[1][0, 1] = 1.
+        with self.assertRaisesRegex(RuntimeError, "inactive hydraulic structure endpoint"):
+            Surface(**model, _network=network)
+
     def test_replay_bulk_transfer_accounting(self):
         with Surface(bed_elevation=np.zeros((5, 7)), depth=.2, dx=1., dy=2.) as plan:
             self.assertGreater(plan.take_transfers()["bulk_upload_bytes"], 0)

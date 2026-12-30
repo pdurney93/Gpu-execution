@@ -6,7 +6,13 @@ layout(push_constant) uniform Config {
     int dis, colour, head, h0, src, scale, rhs, delta;
     int w, part, col, row, pass, restart, offset, option;
 } p;
+#ifdef SW_GR_PCG
+// PCG reads directions from other invocations in the same dispatch.
+// memoryBarrierBuffer and barrier order coherent storage accesses.
+layout(std430, binding=0) coherent buffer Doubles { double d[]; };
+#else
 layout(std430, binding=0) buffer Doubles { double d[]; };
+#endif
 layout(std430, binding=1) readonly buffer Indices { int indices[]; };
 #ifdef GROUNDING
 // Before Arnoldi starts the V buffer is dead and can hold 2*n uints.

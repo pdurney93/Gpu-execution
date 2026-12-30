@@ -481,6 +481,8 @@ void advanceCell(int k) {
     }
 }
 
+#include "surface_links.glsl"
+#include "surface_pumps.glsl"
 #include "surface_linear.glsl"
 #include "surface_reverse.glsl"
 #include "surface_projected.glsl"
@@ -492,9 +494,14 @@ shared uint occupied;
 #ifdef SW_REPORT
 shared dvec4 totals[256];
 shared double losses[256];
+shared double exported[256];
 #endif
 void main() {
-#ifdef SW_INIT
+#if defined(SW_PUMP_SAVE) || defined(SW_PUMP_APPLY)
+    pumpStep(id);
+#elif defined(SW_LINK_SAVE) || defined(SW_LINK_REQUEST) || defined(SW_LINK_BUDGET) || defined(SW_LINK_ACCEPT) || defined(SW_LINK_APPLY)
+    linkStep();
+#elif defined(SW_INIT)
     if(id<(GRAVITY?76:66)) d[p.bc+id]=0.0LF;
     if(id==0) {
         for(int i=0;i<20;i++) s[i]=0.0LF;
@@ -975,16 +982,24 @@ void main() {
             loss+=d[OUTLET+k];
         }
     }
+    double pumped=0.0LF;
+    if(HAS_PUMPS) {
+        for(int i=lane;i<PUMPS;i+=256) if(PUMP(i,1)<0.0LF) pumped+=RECORD(i,1);
+        exported[lane]=pumped;
+    }
     totals[lane]=sum;losses[lane]=loss;barrier();
     for(int j=128;j>0;j/=2) {
-        if(lane<j) {totals[lane]+=totals[lane+j];losses[lane]+=losses[lane+j];}
+        if(lane<j) {totals[lane]+=totals[lane+j];losses[lane]+=losses[lane+j];
+            if(HAS_PUMPS) exported[lane]+=exported[lane+j];
+        }
         barrier();
     }
     if(lane==0) {
         dvec4 volume=dvec4(totals[0].xyz*(GRADED==0?d[0]*d[1]:1.0LF),totals[0].w-losses[0]);
         for(int i=0;i<4;i++) s[11+i]=volume[i];
-        s[15]=volume.x+volume.y-volume.z-volume.w-d[10];
-        double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+d[10];
+        if(HAS_PUMPS) pumped=exported[0];
+        s[15]=volume.x+volume.y-volume.z-volume.w+pumped-d[10];
+        double scale=abs(volume.x)+volume.y+volume.z+abs(volume.w)+pumped+d[10];
         if(!finite64(scale) || !finite64(s[15]) || abs(s[15])>1e-10LF*max(1.0LF,scale))
             s[0]=2.0LF;
         d[p.bc]=s[7];

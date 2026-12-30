@@ -428,3 +428,26 @@ only at the last endpoint. One device checkpoint protects all windows
 against a late failure. The wire contract bounds both the window count
 (65,536) and total sampled values (8,388,608) per call. FloodWarp owns
 the forcing changes and absolute time conversion.
+
+#### Hydraulic links in structured Hancock
+
+FloodWarp supplies validated openings, pump records, curves, enabled flags
+and initial ledgers. The Rust CPU and direct Vulkan workers share the
+surface header extension (bit 7). The Vulkan worker validates the records
+and builds signed endpoint adjacency in descending sill order once in
+`surface_links.rs`. Setup returns `surface_links` and `surface_pumps`.
+
+`surface_links.glsl` saves endpoint peaks before commit. After the second
+source half-step four kernels evaluate requested discharges, limit outgoing
+and incoming volumes, post each accepted transfer once and update state and
+peaks once per endpoint. `surface_pumps.glsl` takes a common intake snapshot
+and applies fixed, head-dependent and screw pump controls after the passive
+transfers. External pump export enters the water balance independently.
+Rejected trials skip all transfers. Checkpoints retain both ledgers and
+pump controls. These pipelines are absent for models without structures.
+Structure derivatives are unsupported.
+
+Within the single-workgroup pressure PCG kernel, neighbour direction reads
+require coherent buffer access as well as a buffer memory barrier and
+workgroup rendezvous. Leaving out the qualifier produced stale directions
+and spurious 200-iteration failures on Pascal despite passing on Lavapipe.

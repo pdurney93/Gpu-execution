@@ -17,6 +17,7 @@ pub enum SurfaceLimiter {
 /// multiplier plane. Exponential losses append f0, fd and conductivity.
 #[derive(Default)]
 pub struct SurfaceForcing {
+    pub links: Option<crate::SurfaceLinks>,
     pub counts: [usize; 3],
     pub exponential: bool,
     pub data: Vec<f64>,
@@ -35,6 +36,13 @@ pub struct SurfaceForcing {
     pub linearize: bool,
     pub implicit_gravity: bool,
     pub local_switching: bool,
+}
+
+fn has_passive(links: &crate::SurfaceLinks) -> bool {
+    links.count > 0
+}
+fn has_pumps(links: &crate::SurfaceLinks) -> bool {
+    links.pumps > 0
 }
 
 impl SurfaceForcing {
@@ -115,6 +123,8 @@ pub struct Surface {
     engine: Engine,
     params: Params,
     pressure_ready: bool,
+    link_records: (usize, usize),
+    pump_records: (usize, usize),
     linear_batch: Option<Replay>,
     linear_active: bool,
     linear_ready: bool,
@@ -321,6 +331,8 @@ unsafe fn record_reverse(
 
 unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
     let mut cmd = engine.record()?;
+    // Linearized plans use these slots for derivative workspaces.
+    let pumps = p[20] == 0 && p[26] != 0;
     for _ in 0..trials {
         hydraulic_trial(&mut cmd, p);
         if p[22] == 1 {
@@ -337,7 +349,22 @@ unsafe fn record(engine: &Engine, p: Params, trials: usize) -> Result<Replay> {
             cmd.launch("sw_ad_limit", p, p[0]);
             cmd.launch("sw_ad_update", p, p[0]);
         }
+        if p[29] != 0 {
+            cmd.launch("sw_link_save", p, p[27]);
+        }
+        if pumps {
+            cmd.launch("sw_pump_save", p, p[26]);
+        }
         cmd.launch("sw_commit", p, p[0]);
+        if p[29] != 0 {
+            cmd.launch("sw_link_request", p, p[30]);
+            cmd.launch("sw_link_budget", p, p[27]);
+            cmd.launch("sw_link_accept", p, p[30]);
+            cmd.launch("sw_link_apply", p, p[27]);
+        }
+        if pumps {
+            cmd.launch("sw_pump_apply", p, p[26]);
+        }
     }
     cmd.launch("sw_status", p, 1);
     cmd.finish(true)
@@ -555,7 +582,9 @@ impl Surface {
                 | (forcing.stage_law << 11)
                 | (u32::from(forcing.constant_free) << 13)
                 | (u32::from(forcing.low_froude) << 14)
-                | (u32::from(forcing.routed_contact) << 15);
+                | (u32::from(forcing.routed_contact) << 15)
+                | (u32::from(forcing.links.as_ref().is_some_and(has_passive)) << 16)
+                | (u32::from(forcing.links.as_ref().is_some_and(has_pumps)) << 17);
             p[12] = i32::try_from(offset)?;
             let statistics = offset + widths.len();
             p[13] = i32::try_from(statistics)?;
@@ -605,6 +634,25 @@ impl Surface {
                 end += 3 * n + 16 * f + 4 * n * steps;
                 i32::try_from(end)?;
             }
+            let mut link_records = (0, 0);
+            let mut pump_records = (0, 0);
+            let mut network = Vec::new();
+            let network_start = end;
+            if let Some(links) = &forcing.links {
+                if forcing.linearize {
+                    return Err("hydraulic derivatives with structures are unavailable".into());
+                }
+                network = links.bind(&ids[..n], widths, &values[..2], &mut p, &mut end)?;
+                if links.count > 0 {
+                    link_records = (
+                        network_start + 18 * links.count + 2 * p[27] as usize + 1,
+                        7 * links.count,
+                    );
+                }
+                if links.pumps > 0 {
+                    pump_records = (p[25] as usize + 12 * links.pumps, 9 * links.pumps);
+                }
+            }
             let engine = Engine::explicit(
                 pci,
                 "sw_",
@@ -622,6 +670,9 @@ impl Surface {
             }
             if !forcing.data.is_empty() {
                 engine.write_fields(fields, &forcing.data)?;
+            }
+            if !network.is_empty() {
+                engine.write_fields(network_start, &network)?;
             }
             engine.write_fields(0, &data)?;
             let mut cmd = engine.record()?;
@@ -653,6 +704,8 @@ impl Surface {
                 engine,
                 params: p,
                 pressure_ready: false,
+                link_records,
+                pump_records,
                 linear_batch: None,
                 linear_active: false,
                 linear_ready: false,
@@ -1095,7 +1148,37 @@ impl Surface {
         Ok(())
     }
 
-    fn regions(&self) -> [(usize, usize); 6] {
+    pub fn structure_count(&self) -> usize {
+        self.link_records.1 / 7
+    }
+    pub fn pump_count(&self) -> usize {
+        self.pump_records.1 / 9
+    }
+    pub fn pump_enabled(&mut self, values: &[f64]) -> Result<()> {
+        self.require_state()?;
+        if values.is_empty() || values.len() != self.pump_count() || values.iter().any(invalid_flag)
+        {
+            return Err("expected one binary flag per pump".into());
+        }
+        self.valid = false;
+        unsafe {
+            self.engine
+                .write_fields(self.pump_records.0 + 8 * values.len(), values)?;
+        }
+        self.valid = true;
+        Ok(())
+    }
+    pub fn structure_records(&self) -> Result<Vec<f64>> {
+        self.require_state()?;
+        let mut result = Vec::new();
+        for (start, count) in [self.link_records, self.pump_records] {
+            if count > 0 {
+                result.extend(unsafe { self.engine.read(start, count)? });
+            }
+        }
+        Ok(result)
+    }
+    fn regions(&self) -> [(usize, usize); 8] {
         // Only derivative plans can rebind the bed. Avoid the extra plane
         // on ordinary forward trajectories.
         let start = if self.linearize() { 16 } else { 16 + self.n };
@@ -1107,6 +1190,8 @@ impl Surface {
             self.ordinates[0],
             self.ordinates[1],
             self.ordinates[2],
+            self.link_records,
+            self.pump_records,
             (self.multiplier.0, self.multiplier.1 + self.soil.1),
         ]
     }
@@ -1561,6 +1646,9 @@ fn widespread_rain(rain: &[f64]) -> f64 {
 }
 fn positive(v: &f64) -> bool {
     *v > 0.
+}
+fn invalid_flag(v: &f64) -> bool {
+    *v != 0. && *v != 1.
 }
 fn nonfinite(v: &f64) -> bool {
     !v.is_finite()
