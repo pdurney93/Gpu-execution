@@ -245,10 +245,16 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
     {
         return Err("worker reserved for a fixed trajectory".into());
     }
-    if matches!(operation, Some("planes" | "controls" | "state" | "state-fields")) {
+    if matches!(
+        operation,
+        Some("planes" | "controls" | "state" | "state-fields")
+    ) {
         engine.valid_ids = false;
     }
-    if matches!(operation, Some("state" | "state-fields" | "pressure" | "subcycle" | "trajectory")) {
+    if matches!(
+        operation,
+        Some("state" | "state-fields" | "pressure" | "subcycle" | "trajectory")
+    ) {
         engine.saved.ready = false;
     }
     match operation {
@@ -456,7 +462,9 @@ pub fn serve(input: &mut impl BufRead, output: &mut impl Write) -> io::Result<()
         let result = request(&mut engine, input, &line);
         let failed = match &result {
             Ok(_) => false,
-            Err(msg) => !msg.starts_with(gauges::ROLLBACK) && !msg.starts_with("local interval rolled back"),
+            Err(msg) => {
+                !msg.starts_with(gauges::ROLLBACK) && !msg.starts_with("local interval rolled back")
+            }
         };
         reply(output, result)?;
         // A malformed input frame can desynchronise the pipe. Only

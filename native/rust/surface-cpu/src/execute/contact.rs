@@ -3,145 +3,127 @@
 //! and the dry-side contact-HLL signal speeds. See Grid::riemann.
 //! Copyright (C) 2026 Lincoln Agritech Ltd. Developed by Patrick Durney.
 use super::*;
-use std::arch::x86_64::*;
-
-type V = __m256d;
-
-// These helpers are only called inside AVX2-dispatched kernels.
-// Transposing four contiguous rows keeps the scalar trace storage intact.
-#[inline(always)]
-pub(super) unsafe fn columns([a, b, c, d]: [V; 4]) -> [V; 4] {
-    let x = _mm256_unpacklo_pd(a, b);
-    let y = _mm256_unpackhi_pd(a, b);
-    let z = _mm256_unpacklo_pd(c, d);
-    let w = _mm256_unpackhi_pd(c, d);
-    [
-        _mm256_permute2f128_pd::<0x20>(x, z),
-        _mm256_permute2f128_pd::<0x20>(y, w),
-        _mm256_permute2f128_pd::<0x31>(x, z),
-        _mm256_permute2f128_pd::<0x31>(y, w),
-    ]
-}
+use super::lanes::*;
 
 #[inline(always)]
 unsafe fn traces(mid: &[Trace], axis: usize) -> ([V; 4], [V; 4]) {
-    let mut q = [_mm256_setzero_pd(); 4];
+    let mut q = [zero(); 4];
     let mut slope = q;
     for j in 0..4 {
         let t = &mid[j];
-        q[j] = _mm256_setr_pd(t.mid[0], t.mid[1], t.mid[2], t.inverse);
-        slope[j] = _mm256_loadu_pd(t.slopes[axis].as_ptr());
+        q[j] = pack(t.mid[0], t.mid[1], t.mid[2], t.inverse);
+        slope[j] = load4(t.slopes[axis].as_ptr());
     }
     (columns(q), columns(slope))
 }
 
 #[inline(always)]
 unsafe fn cut(axis: usize, mid: [V; 4], grad: [V; 4], side: V, rise: V, dry: V) -> [V; 3] {
-    let zero = _mm256_setzero_pd();
-    let change = _mm256_mul_pd(side, _mm256_sub_pd(grad[0], grad[1]));
-    let full = _mm256_add_pd(mid[0], change);
-    let h = _mm256_max_pd(_mm256_sub_pd(full, _mm256_max_pd(rise, zero)), zero);
-    let original = _mm256_and_pd(
-        _mm256_cmp_pd::<_CMP_GT_OQ>(full, dry),
-        _mm256_cmp_pd::<_CMP_GT_OQ>(mid[0], dry),
+    let zero = zero();
+    let change = vmul(side, vsub(grad[0], grad[1]));
+    let full = vadd(mid[0], change);
+    let h = vmax(vsub(full, vmax(rise, zero)), zero);
+    let original = vand(
+        vgt(full, dry),
+        vgt(mid[0], dry),
     );
-    let shift = _mm256_mul_pd(side, _mm256_sub_pd(mid[0], change));
-    let x = _mm256_mul_pd(
-        _mm256_add_pd(mid[1 + axis], _mm256_mul_pd(shift, grad[2 + axis])),
+    let shift = vmul(side, vsub(mid[0], change));
+    let x = vmul(
+        vadd(mid[1 + axis], vmul(shift, grad[2 + axis])),
         mid[3],
     );
-    let y = _mm256_mul_pd(
-        _mm256_add_pd(mid[2 - axis], _mm256_mul_pd(shift, grad[3 - axis])),
+    let y = vmul(
+        vadd(mid[2 - axis], vmul(shift, grad[3 - axis])),
         mid[3],
     );
-    [h, _mm256_and_pd(original, x), _mm256_and_pd(original, y)]
+    [h, vand(original, x), vand(original, y)]
 }
 
 #[inline(always)]
 unsafe fn through(fl: V, fr: V, left: V, right: V, sl: V, sr: V, span: V) -> V {
-    let adv = _mm256_sub_pd(_mm256_mul_pd(sr, fl), _mm256_mul_pd(sl, fr));
-    let diff = _mm256_mul_pd(_mm256_mul_pd(sl, sr), _mm256_sub_pd(right, left));
-    _mm256_div_pd(_mm256_add_pd(adv, diff), span)
+    let adv = vsub(vmul(sr, fl), vmul(sl, fr));
+    let diff = vmul(vmul(sl, sr), vsub(right, left));
+    vdiv(vadd(adv, diff), span)
 }
 
 #[inline(always)]
 pub(super) unsafe fn abs(x: V) -> V {
-    _mm256_andnot_pd(_mm256_set1_pd(-0.), x)
+    and_not(splat(-0.), x)
 }
 
 #[inline(always)]
 unsafe fn interfaces<const AXIS: usize>(g: &Grid, a: &[Trace], b: &[Trace], dz: V) -> ([V; 5], V) {
     let (l, dl) = traces(a, AXIS);
     let (r, dr) = traces(b, AXIS);
-    let half = _mm256_set1_pd(0.5);
-    let dry = _mm256_set1_pd(g.dry);
-    let zero = _mm256_setzero_pd();
-    let rise = _mm256_sub_pd(dz, _mm256_mul_pd(half, _mm256_add_pd(dl[1], dr[1])));
+    let half = splat(0.5);
+    let dry = splat(g.dry);
+    let zero = zero();
+    let rise = vsub(dz, vmul(half, vadd(dl[1], dr[1])));
     let [hl, x, y] = cut(AXIS, l, dl, half, rise, dry);
     let [hr, s, t] = cut(
         AXIS,
         r,
         dr,
-        _mm256_set1_pd(-0.5),
-        _mm256_sub_pd(zero, rise),
+        splat(-0.5),
+        vsub(zero, rise),
         dry,
     );
     // Retain momentum from before cutting for the HLL jump. The
     // characteristic velocities are zero below the wet threshold.
-    let wet_l = _mm256_cmp_pd::<_CMP_GT_OQ>(hl, dry);
-    let wet_r = _mm256_cmp_pd::<_CMP_GT_OQ>(hr, dry);
-    let u = _mm256_and_pd(x, wet_l);
-    let v = _mm256_and_pd(y, wet_l);
-    let w = _mm256_and_pd(s, wet_r);
-    let z = _mm256_and_pd(t, wet_r);
-    let gravity = _mm256_set1_pd(g.gravity);
-    let cl = _mm256_sqrt_pd(_mm256_mul_pd(gravity, hl));
-    let cr = _mm256_sqrt_pd(_mm256_mul_pd(gravity, hr));
-    let left_only = _mm256_andnot_pd(wet_r, wet_l);
-    let right_only = _mm256_andnot_pd(wet_l, wet_r);
-    let mut sl = _mm256_min_pd(_mm256_sub_pd(u, cl), _mm256_sub_pd(w, cr));
-    let mut sr = _mm256_max_pd(_mm256_add_pd(u, cl), _mm256_add_pd(w, cr));
-    sl = _mm256_blendv_pd(sl, _mm256_sub_pd(u, cl), left_only);
-    sr = _mm256_blendv_pd(sr, _mm256_add_pd(u, _mm256_add_pd(cl, cl)), left_only);
-    sl = _mm256_blendv_pd(sl, _mm256_sub_pd(w, _mm256_add_pd(cr, cr)), right_only);
-    sr = _mm256_blendv_pd(sr, _mm256_add_pd(w, cr), right_only);
-    let pl = _mm256_mul_pd(_mm256_mul_pd(_mm256_set1_pd(0.5 * g.gravity), hl), hl);
-    let pr = _mm256_mul_pd(_mm256_mul_pd(_mm256_set1_pd(0.5 * g.gravity), hr), hr);
-    let ql = _mm256_mul_pd(x, hl);
-    let qr = _mm256_mul_pd(s, hr);
-    let ml = _mm256_add_pd(_mm256_mul_pd(ql, u), pl);
-    let mr = _mm256_add_pd(_mm256_mul_pd(qr, w), pr);
-    let to_right = _mm256_cmp_pd::<_CMP_GE_OQ>(sl, zero);
-    let to_left = _mm256_cmp_pd::<_CMP_LE_OQ>(sr, zero);
-    let span = _mm256_blendv_pd(
-        _mm256_sub_pd(sr, sl),
-        _mm256_set1_pd(1.),
-        _mm256_or_pd(to_left, to_right),
+    let wet_l = vgt(hl, dry);
+    let wet_r = vgt(hr, dry);
+    let u = vand(x, wet_l);
+    let v = vand(y, wet_l);
+    let w = vand(s, wet_r);
+    let z = vand(t, wet_r);
+    let gravity = splat(g.gravity);
+    let cl = vsqrt(vmul(gravity, hl));
+    let cr = vsqrt(vmul(gravity, hr));
+    let left_only = and_not(wet_r, wet_l);
+    let right_only = and_not(wet_l, wet_r);
+    let mut sl = vmin(vsub(u, cl), vsub(w, cr));
+    let mut sr = vmax(vadd(u, cl), vadd(w, cr));
+    sl = choose(sl, vsub(u, cl), left_only);
+    sr = choose(sr, vadd(u, vadd(cl, cl)), left_only);
+    sl = choose(sl, vsub(w, vadd(cr, cr)), right_only);
+    sr = choose(sr, vadd(w, cr), right_only);
+    let pl = vmul(vmul(splat(0.5 * g.gravity), hl), hl);
+    let pr = vmul(vmul(splat(0.5 * g.gravity), hr), hr);
+    let ql = vmul(x, hl);
+    let qr = vmul(s, hr);
+    let ml = vadd(vmul(ql, u), pl);
+    let mr = vadd(vmul(qr, w), pr);
+    let to_right = vge(sl, zero);
+    let to_left = vle(sr, zero);
+    let span = choose(
+        vsub(sr, sl),
+        splat(1.),
+        vor(to_left, to_right),
     );
     let mass = through(ql, qr, hl, hr, sl, sr, span);
     let normal = through(ml, mr, ql, qr, sl, sr, span);
-    let dl = _mm256_mul_pd(hl, _mm256_sub_pd(u, sl));
-    let dr = _mm256_mul_pd(hr, _mm256_sub_pd(sr, w));
-    let contact = _mm256_add_pd(_mm256_mul_pd(sr, dl), _mm256_mul_pd(sl, dr));
-    let mut tangent = _mm256_mul_pd(
+    let dl = vmul(hl, vsub(u, sl));
+    let dr = vmul(hr, vsub(sr, w));
+    let contact = vadd(vmul(sr, dl), vmul(sl, dr));
+    let mut tangent = vmul(
         mass,
-        _mm256_blendv_pd(z, v, _mm256_cmp_pd::<_CMP_GE_OQ>(contact, zero)),
+        choose(z, v, vge(contact, zero)),
     );
-    let degenerate = _mm256_cmp_pd::<_CMP_LE_OQ>(_mm256_add_pd(dl, dr), zero);
-    let tl = _mm256_mul_pd(ql, v);
-    let tr = _mm256_mul_pd(qr, z);
-    if _mm256_movemask_pd(_mm256_andnot_pd(
-        _mm256_or_pd(to_left, to_right),
+    let degenerate = vle(vadd(dl, dr), zero);
+    let tl = vmul(ql, v);
+    let tr = vmul(qr, z);
+    if mask_bits(and_not(
+        vor(to_left, to_right),
         degenerate,
     )) != 0
     {
-        tangent = _mm256_blendv_pd(
+        tangent = choose(
             tangent,
             through(
                 tl,
                 tr,
-                _mm256_mul_pd(y, hl),
-                _mm256_mul_pd(t, hr),
+                vmul(y, hl),
+                vmul(t, hr),
                 sl,
                 sr,
                 span,
@@ -149,14 +131,14 @@ unsafe fn interfaces<const AXIS: usize>(g: &Grid, a: &[Trace], b: &[Trace], dz: 
             degenerate,
         );
     }
-    let mass = _mm256_blendv_pd(_mm256_blendv_pd(mass, qr, to_left), ql, to_right);
-    let normal = _mm256_blendv_pd(_mm256_blendv_pd(normal, mr, to_left), ml, to_right);
-    let tangent = _mm256_blendv_pd(_mm256_blendv_pd(tangent, tr, to_left), tl, to_right);
+    let mass = choose(choose(mass, qr, to_left), ql, to_right);
+    let normal = choose(choose(normal, mr, to_left), ml, to_right);
+    let tangent = choose(choose(tangent, tr, to_left), tl, to_right);
     let mut f = [mass, normal, tangent, pl, pr];
     if AXIS == 1 {
         f.swap(1, 2);
     }
-    (f, _mm256_max_pd(abs(sl), abs(sr)))
+    (f, vmax(abs(sl), abs(sr)))
 }
 
 #[inline(always)]
@@ -171,28 +153,28 @@ unsafe fn four<const AXIS: usize>(
     let j = k - g.width(AXIS);
     let a = &g.geo[j..j + 4];
     let b = &g.geo[k..k + 4];
-    let left = _mm256_setr_pd(a[0].bed, a[1].bed, a[2].bed, a[3].bed);
-    let right = _mm256_setr_pd(b[0].bed, b[1].bed, b[2].bed, b[3].bed);
+    let left = pack(a[0].bed, a[1].bed, a[2].bed, a[3].bed);
+    let right = pack(b[0].bed, b[1].bed, b[2].bed, b[3].bed);
     let (f, wave) = interfaces::<AXIS>(
         g,
         &mid[j - origin..j - origin + 4],
         &mid[k - origin..k - origin + 4],
-        _mm256_sub_pd(right, left),
+        vsub(right, left),
     );
-    let mut finite = _mm256_cmp_pd::<_CMP_LE_OQ>(wave, _mm256_set1_pd(f64::MAX));
+    let mut finite = vle(wave, splat(f64::MAX));
     let mut out = [[0.; 4]; 5];
     for t in 0..5 {
         if t < 3 {
-            finite = _mm256_and_pd(
+            finite = vand(
                 finite,
-                _mm256_cmp_pd::<_CMP_LE_OQ>(abs(f[t]), _mm256_set1_pd(f64::MAX)),
+                vle(abs(f[t]), splat(f64::MAX)),
             );
         }
-        _mm256_storeu_pd(out[t].as_mut_ptr(), f[t]);
+        store4(out[t].as_mut_ptr(), f[t]);
     }
-    *speed = _mm256_max_pd(
+    *speed = vmax(
         *speed,
-        _mm256_blendv_pd(_mm256_set1_pd(f64::INFINITY), wave, finite),
+        choose(splat(f64::INFINITY), wave, finite),
     );
     for p in 0..4 {
         dst[p][AXIS] = Face {
@@ -204,7 +186,8 @@ unsafe fn four<const AXIS: usize>(
 
 // Uniform grid only. Dividing the maximum wave speed by the common
 // width preserves the ordered CFL bound. Handle any tail in Grid::riemann.
-#[target_feature(enable = "avx2")]
+#[cfg_attr(target_arch = "x86_64", target_feature(enable = "avx2"))]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
 pub(super) unsafe fn block(
     g: &Grid,
     mid: &[Trace],
@@ -213,7 +196,7 @@ pub(super) unsafe fn block(
     dst: &mut [[Face; 2]],
     speed: &mut [f64; 2],
 ) {
-    let mut maxima = [_mm256_setzero_pd(); 2];
+    let mut maxima = [zero(); 2];
     let length = dst.len();
     let mut groups = dst.chunks_exact_mut(4);
     for (i, out) in groups.by_ref().enumerate() {
@@ -223,7 +206,7 @@ pub(super) unsafe fn block(
     }
     for axis in 0..2 {
         let mut lanes = [0.; 4];
-        _mm256_storeu_pd(lanes.as_mut_ptr(), maxima[axis]);
+        store4(lanes.as_mut_ptr(), maxima[axis]);
         let wave = lanes.into_iter().fold(0_f64, f64::max);
         speed[axis] = speed[axis].max(wave / g.geo[start].size[axis]);
     }
@@ -272,7 +255,7 @@ pub(super) fn fixture() -> Grid {
 
 #[test]
 fn cut_faces_match_scalar_across_wet_fronts() {
-    if !std::is_x86_feature_detected!("avx2") {
+    if !lanes::available() {
         return;
     }
     let mut grid = fixture();

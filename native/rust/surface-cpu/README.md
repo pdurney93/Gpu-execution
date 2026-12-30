@@ -62,6 +62,11 @@ was slower than whole passes. The current three-stage row sweep follows
 the fused donor check and vectorised contact solver. See the
 [paired timings](../../../platform/results/surface-cpu/streaming.json).
 
+The predictor and contact fluxes operate on four adjacent interior faces
+or cells at a time with AVX2 on x86-64 or two NEON vectors on little-endian
+AArch64. Runtime detection retains a scalar path on other processors.
+Both entry points test their results against scalar wet-front stencils.
+
 ## Refined grids
 
 LeafSurface.from_floodwarp binds the oriented local face graph and the
@@ -69,7 +74,12 @@ original reconstruction moments. The resident worker runs explicit
 Hancock with signed gathers, inlet and normal-depth closures, finite
 supply losses and an expanding active halo. A complete interval returns
 the conservative state, ledger and work counters. The face_volumes
-request reads signed integrated volumes for that interval.
+request reads signed integrated volumes for that interval. A failed
+interval restores the previous accepted state and face ledger. Call
+`undo_interval()` once after a successful interval to return to its
+start. Use `take_transfers()` to read and reset the counts of numeric
+arrays sent or received over the worker pipe. This excludes command
+strings, headers and scalar replies. Sampling requests count separately.
 
 Local pressure uses the prepared FloodWarp row order, static aggregates,
 and diagonal or symmetric multigrid preconditioning. A supplied fast-cell

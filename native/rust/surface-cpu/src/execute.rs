@@ -612,10 +612,17 @@ fn sources<const PROJECT: bool>(
     }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[path = "execute/avx.rs"]
+mod lanes;
+#[cfg(target_arch = "aarch64")]
+#[path = "execute/neon.rs"]
+mod lanes;
+
 fn shocks(&(g, f): &(&Grid, &[First]), start: usize, out: &mut [u8], _block: &mut Block) {
-    #[cfg(target_arch = "x86_64")]
-    if _block.interior && std::is_x86_feature_detected!("avx2") {
-        // SAFETY: AVX2 and OS support are checked. Interior spans have
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if _block.interior && lanes::available() {
+        // SAFETY: Native vector support is checked. Interior spans have
         // valid neighbours on all four sides, including the last lane.
         return unsafe { reconstruct::shocks(g, f, start, out) };
     }
@@ -639,66 +646,17 @@ type Predictor<'a> = (&'a Grid, &'a [First], Trial, &'a [u8]);
 fn predict(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
     // The projection screen has consumed the source-pass maxima.
     b.speed = [0.; 2];
-    #[cfg(target_arch = "x86_64")]
-    if std::is_x86_feature_detected!("avx2") {
-        // SAFETY: feature detection covers OS support for the YMM state.
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    if lanes::available() {
+        // SAFETY: feature detection includes operating system support.
         if b.interior && !ctx.0.graded && out.len() >= 4 {
             unsafe { reconstruct::block(ctx, start, out, b) }
         } else {
-            unsafe { simd::block(ctx, start, out, b) }
+            unsafe { reconstruct::boundary(ctx, start, out, b) }
         }
         return;
     }
     predict_block::<Portable>(ctx, start, out, b);
-}
-
-#[cfg(target_arch = "x86_64")]
-mod simd {
-    use super::*;
-    use std::arch::x86_64::*;
-
-    // The four lanes are free surface, bed and the two velocities.
-    // Keep the same branch at sign changes, with no reciprocal
-    // approximations, fast-math or fused multiply-add instructions.
-    struct Avx;
-
-    impl Limiter for Avx {
-        #[inline(always)]
-        fn limit(dl: Slope, dr: Slope, mc: bool) -> Slope {
-            // SAFETY: Avx is private to this module and used only by
-            // block below. Each unaligned load/store covers four f64s.
-            unsafe {
-                let left = _mm256_loadu_pd(dl.as_ptr());
-                let right = _mm256_loadu_pd(dr.as_ptr());
-                let sign = _mm256_set1_pd(-0.);
-                let zero = _mm256_setzero_pd();
-                let opposite = _mm256_xor_pd(
-                    _mm256_cmp_pd::<_CMP_GT_OQ>(left, zero),
-                    _mm256_cmp_pd::<_CMP_GT_OQ>(right, zero),
-                );
-                let magnitude =
-                    _mm256_min_pd(_mm256_andnot_pd(sign, left), _mm256_andnot_pd(sign, right));
-                let limited = if mc {
-                    let mid = _mm256_andnot_pd(sign, _mm256_add_pd(left, right));
-                    _mm256_min_pd(
-                        _mm256_add_pd(magnitude, magnitude),
-                        _mm256_mul_pd(_mm256_set1_pd(0.5), mid),
-                    )
-                } else {
-                    magnitude
-                };
-                let signed = _mm256_or_pd(limited, _mm256_and_pd(sign, left));
-                let mut result = [0.; 4];
-                _mm256_storeu_pd(result.as_mut_ptr(), _mm256_andnot_pd(opposite, signed));
-                result
-            }
-        }
-    }
-
-    #[target_feature(enable = "avx2")]
-    pub(super) unsafe fn block(ctx: &Predictor, start: usize, out: &mut [Trace], b: &mut Block) {
-        predict_block::<Avx>(ctx, start, out, b);
-    }
 }
 
 #[inline(always)]
@@ -718,9 +676,9 @@ fn predict_block<L: Limiter>(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod contact;
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 mod reconstruct;
 
 fn flux(
@@ -731,9 +689,9 @@ fn flux(
 ) {
     if b.interior {
         b.faces += 2 * out.len();
-        #[cfg(target_arch = "x86_64")]
-        if !g.graded && !g.low_froude && out.len() >= 4 && std::is_x86_feature_detected!("avx2") {
-            // SAFETY: AVX2 and OS YMM support checked. Each helper
+        #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+        if !g.graded && !g.low_froude && out.len() >= 4 && lanes::available() {
+            // SAFETY: Native vector support checked. Each helper
             // operates on four-element arrays in this interior strip.
             unsafe { contact::block(g, mid, origin, start, out, &mut b.speed) }
             return;

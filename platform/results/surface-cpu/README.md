@@ -323,3 +323,12 @@ Final states and signed volumes agreed exactly. With coherent wet rows,
 compact took 13.8 versus dense 180.2 ms at 2%, 150.7 versus 225.9 ms
 at 50%, and 294.3 versus 289.9 ms at full coverage. On 2,097,152 cells
 at 2% the corresponding times were 45.7 and 695 ms.
+
+[Interval transactions](transactions.json) covers 900 s on the refined
+river. Rollback took 0.20 ms with no state upload. An injected step-limit
+failure left the previous face ledger intact. Retrying reproduced the
+water state, totals and all face volumes exactly. On a Xeon 6975P-C,
+45 separate intervals took 3.48 s including 767.48 MB returned over
+the CPU worker pipe. A single gauge history returned 17.11 MB in 2.45 s
+with identical samples. The underlying loops took 2.46 and 2.41 s.
+The maximum budget error was 1.23e-9 m³ or less.
