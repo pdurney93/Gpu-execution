@@ -34,14 +34,6 @@ pub struct Stage<'a> {
     pub count: &'a mut u64,
 }
 
-fn bound(faces: &[Interface]) -> f64 {
-    let mut cap = 1e300_f64;
-    for face in faces {
-        cap = cap.min(face.limit);
-    }
-    cap
-}
-
 impl Subcycle {
     pub fn new(mesh: &Mesh, ids: Vec<usize>, pressure: Option<&Projection>) -> Result<Self> {
         let n = mesh.sites.len();
@@ -158,8 +150,7 @@ impl Subcycle {
         *w.count += (set.faces.len() - nf) as u64;
         pass_at(&(m, set, &*w.state, dt), w.base, self.halo, start);
         pass_at(&(m, set, &*w.base, dt), w.mid, n, reconstruct);
-        pass_at(&(m, set, &*w.mid), w.faces, nf, interface);
-        let mut limit = bound(&w.faces[nf..]);
+        let mut limit = limited_pass(&(m, set, &*w.mid), &mut w.faces[nf..], nf, interface);
         if dt > limit {
             return Ok(limit);
         }
@@ -198,18 +189,20 @@ impl Subcycle {
         let mut cap = m.maximum;
         let mut pressure = w.pressure;
         let saved = self.suggestion;
+        // The first proposal uses the saved state. Subsequent proposals
+        // are reduced with the fast update. A retry can only decrease dt.
+        for &i in &set.ids[..n] {
+            let q = w.state[i].q;
+            let local = if let Some(p) = &pressure {
+                p.cap(m, i, q)
+            } else {
+                m.cell_cap(i, q)
+            };
+            cap = cap.min(local);
+        }
         while elapsed < dt {
             *w.cells += n as u64;
             *w.count += nf as u64;
-            for &i in &set.ids[..n] {
-                let q = w.state[i].q;
-                let local = if let Some(p) = &pressure {
-                    p.cap(m, i, q)
-                } else {
-                    m.cell_cap(i, q)
-                };
-                cap = cap.min(local);
-            }
             // Only reduce the proposal. Recompute the actual face limit
             // and retain the standard rejection and rollback checks.
             if w.feedback && attempts == 0 && cap > self.suggestion {
@@ -224,8 +217,7 @@ impl Subcycle {
             let allowed = if let Some(p) = &mut pressure {
                 p.project(m, set, w.base, w.mid, step, &mut w.faces[..nf])?
             } else {
-                pass(&(m, set, &*w.mid), &mut w.faces[..nf], interface);
-                bound(&w.faces[..nf])
+                limited_pass(&(m, set, &*w.mid), &mut w.faces[..nf], 0, interface)
             };
             if step > allowed {
                 attempts += 1;
@@ -266,7 +258,7 @@ impl Subcycle {
                 *remaining = (*remaining - demand).max(0.);
             }
             pass(&(&flux, &*w.donor), &mut w.accepted[..nf], accept);
-            pass(&(&flux, &*w.accepted), &mut w.pending[..n], advance);
+            let next = limited_pass(&(&flux, &*w.accepted, pressure.as_deref()), &mut w.pending[..n], 0, advance);
             for (j, total) in self.integral.iter_mut().enumerate() {
                 let face = w.accepted[j];
                 for a in 0..3 {
@@ -298,7 +290,7 @@ impl Subcycle {
             }
             inner += 1;
             attempts = 0;
-            cap = m.maximum;
+            cap = m.maximum.min(next);
             limit = limit.min(self.signal(m, w.state, 0.5));
             if dt > limit {
                 // The fast state is provisional until the last interface
@@ -326,7 +318,7 @@ impl Subcycle {
             faces: w.faces,
             dt,
         };
-        pass_at(&(&slow, &*w.accepted), w.pending, n, advance);
+        pass_at(&(&slow, &*w.accepted, None), w.pending, n, advance);
         for p in n..set.ids.len() {
             commit(&mut w.state[set.ids[p]], w.pending[p])?;
         }

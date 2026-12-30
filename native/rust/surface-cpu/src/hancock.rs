@@ -181,7 +181,7 @@ impl Physics {
 
     #[inline]
     pub fn hll(&self, l: Q, r: Q) -> (Face, f64) {
-        self.contact(l,r,false)
+        self.contact(l, r, false)
     }
 
     #[inline]
@@ -243,29 +243,37 @@ impl Grid {
     // reconstructed trace carries normal and tangential velocities.
     fn stage_state(&self, q: Q, h: f64, out: f64) -> Option<Q> {
         let [hi, u, v] = q;
-        if matches!(self.stage,Stage::Characteristic) {
+        if matches!(self.stage, Stage::Characteristic) {
             if hi <= self.dry {
-                return (h <= self.dry).then_some([0.;3]);
+                return (h <= self.dry).then_some([0.; 3]);
             }
             let un = out * u;
             let ci = (self.gravity * hi).sqrt();
-            if un >= ci { return Some(q); }
-            if un <= -ci { return None; }
+            if un >= ci {
+                return Some(q);
+            }
+            if un <= -ci {
+                return None;
+            }
             let invariant = un + 2. * ci;
             let cb = (self.gravity * h).sqrt().max(invariant / 3.);
             let hb = cb * cb / self.gravity;
             let ub = invariant - 2. * cb;
-            if ub <= -cb { return None; }
-            if hb <= self.dry { return Some([hb,0.,0.]); }
-            return Some([hb,out * ub, if ub >= 0. { v } else { 0. }]);
+            if ub <= -cb {
+                return None;
+            }
+            if hb <= self.dry {
+                return Some([hb, 0., 0.]);
+            }
+            return Some([hb, out * ub, if ub >= 0. { v } else { 0. }]);
         }
         if h <= self.dry || hi <= self.dry {
-            return Some([h,0.,0.]);
+            return Some([h, 0., 0.]);
         }
-        if matches!(self.stage,Stage::Discharge) {
-            return Some([h,hi * u / h,hi * v / h]);
+        if matches!(self.stage, Stage::Discharge) {
+            return Some([h, hi * u / h, hi * v / h]);
         }
-        Some([h,u,v])
+        Some([h, u, v])
     }
 
     #[inline]
@@ -340,7 +348,11 @@ impl Grid {
         } else {
             let near = if left { a } else { b };
             let face = if left { b } else { k };
-            if self.constant_free || left == right || geo[face].kind[axis] != 2 || first[near].q[0] <= self.dry {
+            if self.constant_free
+                || left == right
+                || geo[face].kind[axis] != 2
+                || first[near].q[0] <= self.dry
+            {
                 return [0.; 4];
             }
             let (lo, hi, far) = if left {
@@ -480,7 +492,7 @@ impl Grid {
             }
             if kind == 3 {
                 let depth = ((stage - self.geo[k].bed) - side * mid[k].slopes[axis][1]).max(0.);
-                let Some(state) = self.stage_state(inside,depth,2.*side) else {
+                let Some(state) = self.stage_state(inside, depth, 2. * side) else {
                     *speed = f64::INFINITY;
                     return Face::default();
                 };

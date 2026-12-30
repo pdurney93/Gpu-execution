@@ -129,10 +129,12 @@ impl Engine {
     }
 
     pub fn set_bed(&mut self, bed: std::sync::Arc<Vec<f64>>) {
-        if std::sync::Arc::ptr_eq(&bed,&self.state.bed) { return; }
+        if std::sync::Arc::ptr_eq(&bed, &self.state.bed) {
+            return;
+        }
         let g = &mut self.grid;
-        for (j,&value) in bed.iter().enumerate() {
-            let k = g.at(j%g.nx,j/g.nx);
+        for (j, &value) in bed.iter().enumerate() {
+            let k = g.at(j % g.nx, j / g.nx);
             g.geo[k].bed = value;
         }
         self.state.bed = bed;

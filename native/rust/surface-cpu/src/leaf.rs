@@ -226,6 +226,43 @@ fn pass<C: Sync, T: Send>(ctx: &C, out: &mut [T], op: Operation<C, T>) {
     }
 }
 
+// Reduce bounds while writing the block. The previous serial sweep
+// reread every interface (or state update) after the parallel barrier.
+// The sentinel matches the explicit and pressure screen implementations.
+trait Limit {
+    fn limit(&self) -> f64;
+}
+
+impl Limit for Interface {
+    fn limit(&self) -> f64 { self.limit }
+}
+
+impl Limit for Update {
+    fn limit(&self) -> f64 { self.cap }
+}
+
+fn no_limit() -> f64 { 1e300 }
+
+fn limit_chunk<C,T:Limit>((j,(slice,(ctx,skip,op))):(usize,(&mut [T],(&C,usize,Operation<C,T>)))) -> f64 {
+    let mut cap = no_limit();
+    for (k,v) in slice.iter_mut().enumerate() {
+        *v = op(ctx, skip+j*GRAIN+k);
+        cap = cap.min(v.limit());
+    }
+    cap
+}
+
+fn limited_pass<C:Sync,T:Send+Limit>(ctx:&C, out:&mut [T], skip:usize, op:Operation<C,T>) -> f64 {
+    let n = out.len();
+    if n >= 4096 && rayon::current_num_threads() > 1 {
+        out.par_chunks_mut(GRAIN)
+            .zip(rayon::iter::repeat_n((ctx,skip,op), n.div_ceil(GRAIN)))
+            .enumerate().map(limit_chunk::<C,T>).reduce(no_limit, f64::min)
+    } else {
+        limit_chunk((0,(out,(ctx,skip,op))))
+    }
+}
+
 fn offset<C, T>(&(ctx, skip, op): &(&C, usize, Operation<C, T>), j: usize) -> T {
     op(ctx, skip + j)
 }
@@ -286,7 +323,7 @@ fn accept(&(ctx, theta): &(&Fluxes, &[f64]), j: usize) -> Face {
     face
 }
 
-fn advance(&(ctx, faces): &(&Fluxes, &[Face]), p: usize) -> Update {
+fn advance(&(ctx, faces, pressure): &(&Fluxes, &[Face], Option<&Projection>), p: usize) -> Update {
     let mesh = ctx.mesh;
     let i = ctx.set.ids[p];
     let s = &mesh.sites[i];
@@ -330,7 +367,10 @@ fn advance(&(ctx, faces): &(&Fluxes, &[Face]), p: usize) -> Update {
     Update {
         q: out.q,
         exchange: [rain, loss, incoming, outgoing],
-        cap: mesh.cell_cap(i, out.q),
+        cap: match pressure {
+            Some(p) => p.cap(mesh,i,out.q),
+            None => mesh.cell_cap(i,out.q),
+        },
     }
 }
 
@@ -431,6 +471,7 @@ impl Engine {
             self.exchange.fill([0.; 4]);
         }
         while elapsed < duration && steps < limit {
+            let refresh_cap = repack;
             if repack {
                 let start = Instant::now();
                 a.rebuild(mesh, &self.state, sparse || automatic, steps == 0);
@@ -477,7 +518,7 @@ impl Engine {
             let m = a.faces.len();
             if retries == 0 && two_rate {
                 cap = self.two.as_ref().unwrap().propose(mesh, &self.state);
-            } else if retries == 0 && (steps == 0 || project || automatic) {
+            } else if retries == 0 && refresh_cap {
                 cap = mesh.maximum;
                 for &i in &a.ids {
                     let q = self.state[i].q;
@@ -537,16 +578,10 @@ impl Engine {
                         &mut self.faces[..m],
                     )?
                 } else {
-                    pass(
+                    limited_pass(
                         &(mesh, &*a, self.mid.as_slice()),
-                        &mut self.faces[..m],
-                        interface,
-                    );
-                    let mut limit = 1e300_f64;
-                    for face in &self.faces[..m] {
-                        limit = limit.min(face.limit);
-                    }
-                    limit
+                        &mut self.faces[..m], 0, interface,
+                    )
                 }
             };
             if dt > bound {
@@ -588,15 +623,13 @@ impl Engine {
                     &mut self.accepted[..m],
                     accept,
                 );
-                pass(
-                    &(&fluxes, self.accepted.as_slice()),
-                    &mut self.pending[..n],
-                    advance,
-                );
-                cap = mesh.maximum;
-                for out in &self.pending[..n] {
-                    cap = cap.min(out.cap);
-                }
+                // Until the active set or method changes, this is exactly
+                // the proposal of the next step, evaluated on accepted q.
+                let projection = if project {self.pressure.as_ref()} else { None };
+                cap = mesh.maximum.min(limited_pass(
+                    &(&fluxes, self.accepted.as_slice(), projection),
+                    &mut self.pending[..n], 0, advance,
+                ));
                 if cap <= 0. {
                     return Err("negative or non-finite local Hancock trial".into());
                 }

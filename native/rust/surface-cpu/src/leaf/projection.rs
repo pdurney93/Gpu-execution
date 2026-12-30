@@ -92,11 +92,7 @@ impl Projection {
             row: &self.row,
             edge: &self.edge,
         };
-        pass(&ctx, faces, candidate);
-        let mut bound = 1e300_f64;
-        for face in faces.iter() {
-            bound = bound.min(face.limit);
-        }
+        let bound = limited_pass(&ctx, faces, 0, candidate);
         if dt > bound {
             self.stats.assembly += now.elapsed().as_secs_f64();
             return Ok(bound);

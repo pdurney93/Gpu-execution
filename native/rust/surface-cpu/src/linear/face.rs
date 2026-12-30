@@ -5,28 +5,44 @@ use super::*;
 use crate::model::Stage;
 
 fn magnitude<const N: usize>(x: Jet<N>) -> Jet<N> {
-    if x.x < 0. { -x } else if x.x > 0. { x } else { Jet::constant(0.) }
+    if x.x < 0. {
+        -x
+    } else if x.x > 0. {
+        x
+    } else {
+        Jet::constant(0.)
+    }
 }
 
 // Only accepted characteristic branches are visited on replay.
-fn stage<const N:usize>(g:&Grid, inside:Vector<N>, h:Jet<N>, out:f64) -> Vector<N> {
+fn stage<const N: usize>(g: &Grid, inside: Vector<N>, h: Jet<N>, out: f64) -> Vector<N> {
     let zero = Jet::constant(0.);
     let [hi, u, v] = inside;
-    if matches!(g.stage,Stage::Characteristic) {
-        if hi.x <= g.dry { return [zero;3]; }
+    if matches!(g.stage, Stage::Characteristic) {
+        if hi.x <= g.dry {
+            return [zero; 3];
+        }
         let un = out * u;
         let ci = (g.gravity * hi).sqrt();
-        if un.x >= ci.x { return inside; }
+        if un.x >= ci.x {
+            return inside;
+        }
         let invariant = un + 2. * ci;
         let cb = (g.gravity * h).sqrt().max(invariant / 3.);
         let hb = cb * cb / g.gravity;
         let ub = invariant - 2. * cb;
-        if hb.x <= g.dry { return [hb,zero,zero]; }
+        if hb.x <= g.dry {
+            return [hb, zero, zero];
+        }
         return [hb, out * ub, if ub.x >= 0. { v } else { zero }];
     }
-    if h.x <= g.dry || hi.x <= g.dry { return [h,zero,zero]; }
-    if matches!(g.stage,Stage::Discharge) { return [h,hi*u/h,hi*v/h]; }
-    [h,u,v]
+    if h.x <= g.dry || hi.x <= g.dry {
+        return [h, zero, zero];
+    }
+    if matches!(g.stage, Stage::Discharge) {
+        return [h, hi * u / h, hi * v / h];
+    }
+    [h, u, v]
 }
 
 fn contact<const N: usize>(mut l: Vector<N>, mut r: Vector<N>, g: &Grid) -> [Jet<N>; 5] {
@@ -167,7 +183,12 @@ pub fn evaluate_local<const N: usize>(s: &Step, mut a: Local<N>, k: usize, axis:
                     e.state.controls[k].stage[axis],
                 )
             };
-            ghost = stage(g,inside,(level - x.z - sign * x.slope[1]).positive(),2.*sign);
+            ghost = stage(
+                g,
+                inside,
+                (level - x.z - sign * x.slope[1]).positive(),
+                2. * sign,
+            );
         }
         (l, r) = if left {
             (inside, ghost)

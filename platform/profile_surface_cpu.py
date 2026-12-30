@@ -84,6 +84,55 @@ def pressure(control):
             np.testing.assert_allclose(parallel, other, atol=1.e-8, rtol=1.e-8)
 
 
+
+def refined(control):
+    """Compare installed and control workers on the original refined channel."""
+    from benchmarks import floodplain_six_weeks as flood
+    from benchmarks.floodplain_crest import CASE, _forcing
+    from benchmarks.floodplain_switching import hydrograph
+
+    case, table = flood.read_case(CASE)
+    assert case.grid.n == 304552
+    base, crest, _, recession = hydrograph(table)[:4]
+    print("mesh input", flood.input_id(CASE), flush=True)
+    with case.solver("rust:cpu") as spin:
+        _forcing(spin, case, (0, 0, *base[2:]))
+        spin.run_device_loop(duration=base[1], sparse=True)
+        initial = spin.get_conservative_state().copy()
+    for method in ("auto", "subcycled", "explicit"):
+        reference = {}
+        for label in ("control", "candidate"):
+            if label == "control":
+                os.environ["SURFACE_CPU_BIN"] = str(control)
+            try:
+                with case.solver("rust:cpu", integration=method) as solver:
+                    solver.set_water_depth(initial[:, 0])
+                    solver.set_momentum(hu=initial[:, 1], hv=initial[:, 2])
+                    settings = solver.prepare()
+                    assert settings["threads"] == 4
+                    for name, duration, q, rain in (base, crest, recession):
+                        seconds = min(duration, 60) if name == "recession" else duration
+                        _forcing(solver, case, (0, 0, q, rain))
+                        stats = solver.run_device_loop(duration=seconds, sparse=method=="explicit" and rain==0.)
+                        state = (solver.get_conservative_state().copy(), solver.get_interval_face_volumes().copy(),
+                                 solver.cells.totals.numpy().copy())
+                        budget = solver.cumulative_accounting()
+                        assert abs(budget["residual"]) < 1.e-4
+                        work = {k: stats.get(k) for k in ("steps", "rejected_cfl_trials", "pressure_iterations",
+                                                          "substeps", "rejected_substeps", "cells", "faces")}
+                        if label == "control":
+                            reference[name] = (work, state)
+                        else:
+                            assert work == reference[name][0]
+                            for field, expected in zip(state, reference[name][1], strict=True):
+                                np.testing.assert_array_equal(field, expected)
+                        print("mesh result", json.dumps(dict(label=label, method=method, phase=name,
+                              seconds=seconds, stats=stats, budget=budget)), flush=True)
+            finally:
+                if label == "control":
+                    del os.environ["SURFACE_CPU_BIN"]
+
+
 def adjoint(directory, control):
     """Same control mapping, four accepted steps and 4,096 calibration gauges."""
     from examples.orton_bradley.rust_calibration import scipy_fit
@@ -143,9 +192,12 @@ if __name__ == "__main__":
     parser.add_argument("--orton", type=Path)
     parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
+    parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.pressure is not None:
+    if args.refined is not None:
+        refined(args.refined)
+    elif args.pressure is not None:
         pressure(args.pressure)
     elif args.adjoint is not None:
         adjoint(args.orton,args.adjoint)

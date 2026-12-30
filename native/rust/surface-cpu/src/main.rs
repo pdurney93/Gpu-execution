@@ -350,11 +350,13 @@ impl Session {
                 return Ok(encode(&report));
             }
             "bed" => {
-                if self.actions.is_none() { return Err("bed controls require linearize=True".into()); }
-                e.set_bed(std::sync::Arc::new(values(r,n)?));
+                if self.actions.is_none() {
+                    return Err("bed controls require linearize=True".into());
+                }
+                e.set_bed(std::sync::Arc::new(values(r, n)?));
             }
-            "direction" | "direction_ranges" | "reverse_init" | "reverse_seed" | "gradient" | "linear_gauges"
-            | "reverse" => {
+            "direction" | "direction_ranges" | "reverse_init" | "reverse_seed" | "gradient"
+            | "linear_gauges" | "reverse" => {
                 let actions = self
                     .actions
                     .as_mut()
@@ -368,13 +370,17 @@ impl Session {
                         actions.clear(false);
                         let mut end = 0;
                         while words.clone().next().is_some() {
-                            let first:usize = arg(&mut words)?;
-                            let len:usize = arg(&mut words)?;
-                            if first < end || first > actions.len() || len == 0 || len > actions.len()-first {
+                            let first: usize = arg(&mut words)?;
+                            let len: usize = arg(&mut words)?;
+                            if first < end
+                                || first > actions.len()
+                                || len == 0
+                                || len > actions.len() - first
+                            {
                                 return Err("invalid direction range".into());
                             }
                             end = first + len;
-                            for dst in actions.range_mut(first,end) {
+                            for dst in actions.range_mut(first, end) {
                                 *dst = number(r)?;
                             }
                         }
@@ -694,9 +700,11 @@ fn main() -> io::Result<()> {
             );
         }
         let g = &engine.grid;
-        let mut bed = Vec::with_capacity(g.nx*g.ny);
+        let mut bed = Vec::with_capacity(g.nx * g.ny);
         for y in 0..g.ny {
-            for x in 0..g.nx { bed.push(g.geo[g.at(x,y)].bed); }
+            for x in 0..g.nx {
+                bed.push(g.geo[g.at(x, y)].bed);
+            }
         }
         engine.state.bed = std::sync::Arc::new(bed);
         Some(linear::Actions::new(&engine))

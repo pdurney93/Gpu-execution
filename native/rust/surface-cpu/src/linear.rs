@@ -210,7 +210,7 @@ impl Actions {
         self.reverse = reverse;
         self.data.fill(0.);
     }
-    pub fn range_mut(&mut self, first:usize,end:usize) -> &mut [f64] {
+    pub fn range_mut(&mut self, first: usize, end: usize) -> &mut [f64] {
         &mut self.data[first..end]
     }
     pub fn direction(&mut self, values: &[f64]) {
