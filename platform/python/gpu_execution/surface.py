@@ -207,7 +207,7 @@ class Surface(_TransientWorker):
             raise ValueError("Gravity requires one-sided contact HLL")
         if not isinstance(routed_contact_infiltration, bool):
             raise ValueError("routed_contact_infiltration must be boolean")
-        if _network is not None and linearize and (self._full_header or _network[0][1]):
+        if _network is not None and linearize and _network[0][1]:
             raise NotImplementedError("Hydraulic structures require forward execution")
         self.link_count = self.pump_count = 0
         if _network is not None:

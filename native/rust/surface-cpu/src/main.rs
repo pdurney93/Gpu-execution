@@ -317,7 +317,7 @@ fn at(e: &Engine, address: usize) -> Result<f64> {
     let nf = fx + n + g.nx;
     let offset = address - 8 * n;
     if offset >= 2 * nf {
-        return Err("invalid gauge address".into());
+        return e.state.records.gauge(offset - 2 * nf);
     }
     let axis = usize::from(offset % nf >= fx);
     let index = offset % nf - axis * fx;
@@ -370,6 +370,7 @@ fn checkpoint_bytes(current: &State, slots: &HashMap<usize, State>) -> usize {
     use std::collections::HashSet;
     use std::mem::size_of_val;
     use std::sync::Arc;
+    let mut geometry = HashSet::from([current.records.geometry_storage().0]);
     let mut bed = HashSet::from([Arc::as_ptr(&current.bed)]);
     let mut controls = HashSet::from([Arc::as_ptr(&current.controls)]);
     let mut total = 0;
@@ -378,6 +379,8 @@ fn checkpoint_bytes(current: &State, slots: &HashMap<usize, State>) -> usize {
             + size_of_val(state.hazard.as_slice())
             + state.curve_bytes()
             + state.records.bytes();
+        let (identity,size) = state.records.geometry_storage();
+        if geometry.insert(identity) { total += size; }
         if bed.insert(Arc::as_ptr(&state.bed)) {
             total += size_of_val(state.bed.as_slice());
         }
@@ -406,6 +409,16 @@ impl Session {
                 return Ok(encode(&report));
             }
             "structure_records" => return Ok(e.state.records.encode()),
+            "opening_controls" => {
+                let mut fields = vec![0.; 12*e.state.records.len()];
+                for v in &mut fields {
+                    *v = f64::from_le_bytes(read(r)?);
+                }
+                if self.actions.is_none() {
+                    return Err("opening controls require linearize=True".into());
+                }
+                e.network.as_mut().ok_or("no passive links")?.replace(&mut e.state.records, &fields)?;
+            }
             "pump_enabled" => {
                 let flags = values(r, e.state.records.enabled.len())?;
                 for &v in &flags {
@@ -783,10 +796,10 @@ fn main() -> io::Result<()> {
     } else if !linearize && method != "--surface-options" && !method.is_empty() {
         return reply(&mut output, Err("unsupported CPU surface method".into()));
     }
-    if linearize && engine.network.is_some() {
+    if linearize && !engine.state.records.pumps.is_empty() {
         return reply(
             &mut output,
-            Err("linear actions for hydraulic structures are unavailable".into()),
+            Err("linear actions for pumps are unavailable".into()),
         );
     }
     let actions = if linearize {
@@ -810,12 +823,13 @@ fn main() -> io::Result<()> {
     };
     let samples = if linearize { linear::MAX_SAMPLES } else { 0 };
     let network = engine.network.is_some();
+    let openings = linearize && network;
     let settings = format!(
         r#"{{"device":"Rust CPU","threads":{threads},"allocated_bytes":{},"pipeline_s":0,
         "surface_hydraulic_actions":{linearize},"surface_pressure_actions":{implicit},"surface_implicit_gravity":{implicit},"surface_local_switching":{local},
         "surface_reverse_seeds":{samples},"surface_tape_steps":1,
         "surface_direction_ranges":{linearize},"surface_bed_control":{linearize},
-        "surface_structures":{network},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
+        "surface_structures":{network},"surface_opening_actions":{openings},"surface_controls":true,"surface_initial_state":true,"surface_stage_controls":true,"surface_replay_steps":4096}}"#,
         engine.allocated() + actions.as_ref().map_or(0, linear::Actions::bytes)
     );
     reply(&mut output, Ok(settings.into_bytes()))?;

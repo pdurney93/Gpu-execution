@@ -24,7 +24,7 @@ const LIMITED: usize = 26;
 const SCRATCH: usize = 32;
 
 #[derive(Clone, Copy)]
-struct Layout {
+pub(crate) struct Layout {
     n: usize,
     nx: usize,
     stride: usize,
@@ -33,6 +33,7 @@ struct Layout {
     curves: [usize; 3],
     flux: usize,
     volume: usize,
+    pub(crate) link: usize,
     end: usize,
 }
 
@@ -57,14 +58,15 @@ impl Layout {
             curves,
             flux,
             volume: flux + count,
-            end: flux + 2 * count,
+            link: flux + 2 * count,
+            end: flux + 2 * count + 14*s.records.len(),
         }
     }
 
-    fn field(self, field: usize, i: usize) -> usize {
+    pub(crate) fn field(self, field: usize, i: usize) -> usize {
         field * self.n + i
     }
-    fn cell(self, k: usize) -> usize {
+    pub(crate) fn cell(self, k: usize) -> usize {
         (k / self.stride - 1) * self.nx + k % self.stride - 1
     }
     fn face(self, k: usize, axis: usize) -> usize {
@@ -191,7 +193,7 @@ impl Actions {
         let layout = Layout::new(&e.grid, &e.state);
         Self {
             layout,
-            data: vec![0.; layout.end + SCRATCH * e.grid.geo.len()],
+            data: vec![0.; layout.end + SCRATCH * e.grid.geo.len() + e.network.as_ref().map_or(0,crate::structures::Network::scratch)],
             work: projected::Workspace::new(e),
             band: Vec::new(),
             batch: reverse::Batch::default(),
@@ -276,6 +278,9 @@ impl Actions {
         let mut s = Step::new(e, l, trial, t)?;
         let v = &mut self.data;
         if reverse {
+            if let Some(network) = &e.network {
+                network.differentiate::<true>(&e.grid, l, trial.dt, v);
+            }
             s.direct_flux = e.unit_donors();
             self.batch.run(&s, v, reverse::Pass::Finish);
             if s.direct_flux {
@@ -314,6 +319,9 @@ impl Actions {
             s.cell_pass(&mut self.data, drain::<1>);
             s.faces(&mut self.data, face::accept::<1>);
             s.cell_pass(&mut self.data, source::finish::<1>);
+            if let Some(network) = &e.network {
+                network.differentiate::<false>(&e.grid, l, trial.dt, &mut self.data);
+            }
         }
         Ok(())
     }

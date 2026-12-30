@@ -140,4 +140,8 @@ switches and piecewise lift curves, and records volumes separately from
 the surface faces. Only external pump outflow enters the domain balance.
 Endpoint cells and their neighbours remain eligible on compact runs.
 Checkpoints include all switch flags and cumulative transfer records.
-Hydraulic linearisation currently requires a model without these links.
+Passive links support fixed-clock actions, last-step volume and discharge
+gauges and transactional updates to the twelve continuous opening fields.
+Only the binding head or prefix limit is differentiated at each endpoint.
+The absolute geometry is shared by reference between unchanged checkpoints.
+Models with pumps support forward execution only.

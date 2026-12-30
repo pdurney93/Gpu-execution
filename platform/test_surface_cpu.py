@@ -180,6 +180,54 @@ class CpuTests(unittest.TestCase):
             for name in fields:
                 np.testing.assert_array_equal(joined[name], plan.gradient(name))
 
+    def test_shared_transfer_limits(self):
+        # Two donors, two receivers and no overland connections. Both
+        # aggregate limits bind, with a capacity-limited third conduit.
+        links = np.array([
+            [0, 4, 1, 60, .2, .1, .02, 1, .02, .2, .2, 0, 0, 0, 0, 100],
+            [0, 6, 1, 50, .2, .2, .03, 1, .02, .2, .2, 0, 0, 0, 0, 100],
+            [2, 4, 1, 45, .2, .3, .04, 1, .02, .2, .2, 0, 0, 0, 0, .8],
+        ], dtype="<f8")
+        options = dict(bed_elevation=np.zeros((1, 7)), dx=1., dy=1.,
+                       depth=np.array([[.7, 0, .56, 0, .22, 0, .18]]),
+                       active_mask=np.array([[1, 0, 1, 0, 1, 0, 1]]), maximum_dt=.015,
+                       _network=(np.array([3, 0, 0], dtype="<u4"), links,
+                                 np.zeros((3, 7), dtype="<f8")), linearize=True)
+        rows = [("depth", [0, 2, 4, 6]), ("structure_volume", [0, 1, 2]),
+                ("structure_discharge", [0, 1, 2])]
+        rng = np.random.default_rng(606)
+        with CpuSurface(**options) as plan:
+            self.assertTrue(plan.settings["surface_opening_actions"])
+            root = plan.checkpoint()
+            clock = plan.run(.015, record_clock=True)["schedule"]
+            end = plan.gauges(rows)
+            np.testing.assert_allclose(end[:4].sum(), 1.66, atol=1.e-15, rtol=0.)
+            self.assertLess(end[4], .24)
+            self.assertLess(end[6], .8*.015)
+            saved = plan.checkpoint()
+            plan.restore(root)
+            values = dict(zip(plan.structure_controls, links[:, [3,4,5,6,11,8,7,9,10,13,12,15]].T, strict=True))
+            vector = {key: rng.normal(size=3)*.01 for key in values}
+            plan.set_direction(vector)
+            plan.replay_steps(clock, tangent=True)
+            tangent = plan.gauges(rows, tangent=True)
+            plan.begin_reverse()
+            seeds = [(key, ids, rng.normal(size=len(ids))) for key, ids in rows]
+            plan.seed_reverse(seeds)
+            weights = np.concatenate([s for _, _, s in seeds])
+            plan.reverse_steps(root, clock)
+            adjoint = sum(plan.gradient(key) @ vector[key] for key in vector)
+            np.testing.assert_allclose(adjoint, tangent @ weights, rtol=1.e-11, atol=1.e-13)
+            samples = []
+            for eps in (-1.e-5, 1.e-5):
+                plan.restore(root)
+                plan.set_structure_controls({k: values[k]+eps*vector[k] for k in values})
+                plan.replay_steps(clock)
+                samples.append(plan.gauges(rows))
+            np.testing.assert_allclose(tangent, (samples[1]-samples[0])/2.e-5, atol=1.e-9)
+            plan.restore(saved)
+            np.testing.assert_array_equal(plan.gauges(rows), end)
+
     def test_fixed_clock_actions(self):
         y, x = np.indices((9, 23))
         rng = np.random.default_rng(357)

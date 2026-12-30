@@ -159,6 +159,9 @@ impl Engine {
         let state = &mut self.state;
         state.water.clone_from(&checkpoint.water);
         state.records.clone_from(&checkpoint.records);
+        if let Some(network) = &mut self.network {
+            network.bind(&state.records);
+        }
         state.hazard.clone_from(&checkpoint.hazard);
         state.controls.clone_from(&checkpoint.controls);
         state.curves.clone_from(&checkpoint.curves);
