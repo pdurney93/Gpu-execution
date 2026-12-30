@@ -318,16 +318,21 @@ class _Leaf(_Worker):
             action = "vjp"
             length = 7*self.n+self.m-self.interior
             frames.append(_field(seed, (count,)))
-        reply = np.empty(length+3, dtype="<f8")
+        capacity = self.settings.get("leaf_history", 0)
+        header = 5 if capacity else 3
+        reply = np.empty(length+header, dtype="<f8")
         self._send(f"leaf-{action} {int(checkpoints)}\n".encode(), frames, out=reply)
         if not np.isfinite(reply).all():
             raise ArithmeticError("Nonfinite local action")
         stats = dict(replay_steps=int(reply[0]), seconds=float(reply[1]), action_bytes=int(reply[2]))
+        if capacity:
+            stats.update(tape_steps=capacity, hydraulic_batches=int(reply[3]), retained_steps=int(reply[4]))
+        values = reply[header:]
         if seed is None:
-            return stats, reply[3:]
+            return stats, values
         grad = {}
         for j, name in enumerate(self._action_planes):
-            grad[name] = reply[3+j*self.n:3+(j+1)*self.n] if j < 7 else reply[3+j*self.n:]
+            grad[name] = values[j*self.n:(j+1)*self.n] if j < 7 else values[j*self.n:]
         return stats, grad
 
 

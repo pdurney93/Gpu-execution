@@ -13,7 +13,7 @@ cd -- "$1"
 git -C "$root" archive "$revision" -- \
     Cargo.toml Cargo.lock AGENTS.md ARCHITECTURE.md CONSOLIDATION.md pyproject.toml setup.py MANIFEST.in README.md docs LICENSE native/LICENSE native/THIRD_PARTY_NOTICES.md \
     native/third_party_licenses platform ':(exclude)platform/export.sh' \
-    native/rust/{execution-ir,gpu-execution,gpu-execution-macros,warp-compat,warp-import,vulkan-solver} \
+    native/rust/{execution-ir,gpu-execution,gpu-execution-macros,warp-compat,warp-import,vulkan-solver,surface-cpu} \
     ':(exclude)native/rust/warp-import/tests/common' \
     ':(exclude)native/rust/warp-import/tests/'{coupled,fgmres,flood,flow,history,newton,packed,production,projects,transport}.rs |
     tar -xf -

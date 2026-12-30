@@ -535,3 +535,24 @@ transpose reconstruction. No floating point atomics or global Jacobian
 are required. Local pressure, multiple rates and adaptive branch
 decisions have no derivative in this signed-mesh interface. The
 structured pressure actions are separate and remain available.
+
+Signed-grid plans use the structured worker's history limits
+`DW_VK_SURFACE_TAPE_MIB` (64 by default) and
+`DW_VK_SURFACE_TAPE_STEPS` (4096 by default). The ring stores three
+FP64 planes per entry and always has room for one state. The clock
+uses a separate eight bytes per permitted step. An adaptive recording,
+successful fixed trial or tangent sweep fills the ring. Reuse on the
+next transpose requires an exact match of all bound control planes.
+A failed action or partial overwrite invalidates the remembered tail.
+Only the missing prefix is replayed. Binomial checkpoint splits use
+units of complete history blocks. A single sorted table holds all
+observation seeds and reverse commands handle up to eight steps per
+submission. The budget of optional checkpoint slots is independent
+of the ring size. The hydraulic batch counter excludes resets, sparse
+readback and control transfers.
+
+The standalone source archive includes the Rust CPU tree because
+the native workers share pure scheduling code. The direct workflow
+builds the two finite-volume feature configurations and the direct
+wheel from the exported tree. The portable wheel still embeds only
+the five compiler and runtime crates.

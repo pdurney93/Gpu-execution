@@ -350,16 +350,42 @@ double faceCap(int f) {
     }
     return cap;
 }
-#if defined(LF_AD_CLOCK) || defined(LF_AD_CHECK) || defined(LF_AD_RAW) || defined(LF_AD_CLEAR) || defined(LF_AD_SEED) || defined(LF_AD_START) || defined(LF_AD_PREDICT) || defined(LF_AD_FACE) || defined(LF_AD_LIMIT) || defined(LF_AD_ACCEPT) || defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE) || defined(LF_AD_PULL_LIMIT) || defined(LF_AD_PULL_FACE) || defined(LF_AD_PULL_PREDICT) || defined(LF_AD_PULL_FIRST)
+#if defined(LF_AD_REWIND) || defined(LF_AD_CLOCK) || defined(LF_AD_CHECK) || defined(LF_AD_RAW) || defined(LF_AD_CLEAR) || defined(LF_AD_SEED) || defined(LF_AD_START) || defined(LF_AD_PREDICT) || defined(LF_AD_FACE) || defined(LF_AD_LIMIT) || defined(LF_AD_ACCEPT) || defined(LF_AD_UPDATE) || defined(LF_AD_PULL_UPDATE) || defined(LF_AD_PULL_LIMIT) || defined(LF_AD_PULL_FACE) || defined(LF_AD_PULL_PREDICT) || defined(LF_AD_PULL_FIRST)
 #include "leaf_actions.glsl"
 #include "leaf_face_actions.glsl"
 #endif
 
+// On an action plan p.w is the retained length, p.part the tape
+// address and p.offset the sweep (0 adaptive, 1 forward, 2 reverse).
+int historyState(int position) {return p.part+3*p.n*(position%p.w);}
 void main() {
-#if defined(LF_AD_CLOCK)
+#if defined(LF_AD_REWIND)
+    double limit=1e300LF;
+    if(id<p.n) {
+        dvec3 q=stateAt(historyState(int(d[12])-int(s[50])),id);
+        putState(WATER,id,q);
+        limit=cellCap(id,q);
+    }
+    double cap=minimumCap(limit);
+    if(lane==0) d[LIMITS+group]=cap;
+#elif defined(LF_AD_CLOCK)
     double cap=min(d[4],bound(LIMITS,blocks));
     if(id==0) {
-        DT=d[p.row+int(d[12])+int(s[50])];
+        int position=int(d[12])+(p.offset==2?-int(s[50]):int(s[50]));
+        DT=d[p.row+position];
+        if(p.offset==2) {
+            // Sparse seed windows in increasing order of accepted stop.
+            int base=p.row+p.pass,lo=0,hi=int(d[13]);
+            while(lo<hi) {
+                int mid=(lo+hi)/2;
+                if(int(d[base+3*mid])<=position) lo=mid+1;else hi=mid;
+            }
+            s[53]=0.0LF;
+            if(lo<int(d[13]) && int(d[base+3*lo])==position+1) {
+                s[52]=d[base+3*lo+1];
+                s[53]=d[base+3*lo+2];
+            }
+        }
         s[50]+=1.0LF;
         if(DT>cap && s[0]==0.0LF) s[0]=6.0LF;
         s[9]=s[0]==0.0LF?1.0LF:0.0LF;
@@ -377,8 +403,8 @@ void main() {
     if(id<p.n) for(int j=id;j<AFIRST-AQ;j+=p.n) d[AQ+j]=0.0LF;
 #elif defined(LF_AD_SEED)
     // Duplicate addresses are summed in observation order before upload.
-    int base=p.row+p.pass;
-    if(id<int(d[13])) d[AQ+int(d[base+2*id])]+=d[base+2*id+1];
+    int base=p.row+p.pass+int(s[52]);
+    if(id<int(s[53])) d[AQ+int(d[base+2*id])]+=d[base+2*id+1];
 #elif defined(LF_AD_START)
     if(id<p.n && s[10]!=0.0LF) {
         double loss=0.0LF;
@@ -575,6 +601,10 @@ void main() {
     }
     if(id<COUNT) {
         int k=cellIndex();
+        if(p.row>0 && p.offset!=2) {
+            int index=int(d[12])+int(p.offset==0?s[3]:s[50])-1;
+            putState(historyState(index),k,stateAt(WATER,k));
+        }
         dvec3 q=stateAt(NEXT,k);
         putState(WATER,k,q);
         putField(TOTAL,k,fieldAt(TOTAL,k)+fieldAt(CHANGE,k));

@@ -313,6 +313,7 @@ def pressure_series():
         print("Pressure observations", len(clock), steps["pressure_steps"], lhs, rhs)
 
 
+@patch.dict(os.environ, DW_VK_SURFACE_TAPE_STEPS="3")
 def signed_budget():
     """Differentiate volume on both sides of a face between unequal cells."""
     from gpu_execution.leaf import LeafSurface
@@ -340,10 +341,22 @@ def signed_budget():
         np.testing.assert_allclose(v[11:], v[9:11], atol=1.e-13)
         weights = np.linspace(-1., 2., len(v))
         stats, gradient = plan.fixed_action(seed=weights, checkpoints=2)
+        assert stats["tape_steps"] == stats["retained_steps"] == 3
+        assert stats["replay_steps"] > 10
         rhs = sum(gradient[name] @ value for name, value in direction.items())
         np.testing.assert_allclose(weights @ v, rhs, atol=1.e-12)
         _, replay = plan.fixed_action()
         np.testing.assert_array_equal(replay, track["predictions"])
+        changed = dict(manning=[.04, .06])
+        fresh, shifted = plan.fixed_action(seed=weights, controls=changed, checkpoints=1)
+        assert fresh["retained_steps"] == 0
+        _, dv = plan.fixed_action(direction=direction, controls=changed)
+        np.testing.assert_allclose(weights @ dv, sum(shifted[key] @ value for key, value in direction.items()),
+                                   atol=1.e-12)
+        assert np.max(abs(shifted["manning"]-gradient["manning"])) > 1.e-9
+        _, repeat = plan.fixed_action(seed=weights, checkpoints=0)
+        for key, value in gradient.items():
+            np.testing.assert_allclose(repeat[key], value, rtol=1.e-12, atol=1.e-13)
         print("Signed face budget", plan.settings["device"], stats["replay_steps"], weights @ v, rhs)
 
 

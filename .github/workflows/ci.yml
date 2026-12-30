@@ -69,9 +69,12 @@ jobs:
             native/rust/vulkan-solver -> ${{ env.CARGO_TARGET_DIR }}
           key: direct
       - run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools mesa-vulkan-drivers libvulkan1
-      - run: bash platform/check-finite-volume.sh host
+      - name: Verify the standalone source archive in both solver configurations
+        run: |
+          bash platform/export.sh "$RUNNER_TEMP/platform-source"
+          bash "$RUNNER_TEMP/platform-source/platform/check-finite-volume.sh" host
       - run: cargo test --locked --manifest-path native/reference/Cargo.toml
-      - run: GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip wheel --no-deps -w dist .
+      - run: GPU_EXECUTION_NATIVE_WHEEL=direct python -m pip wheel --no-deps -w dist "$RUNNER_TEMP/platform-source"
       - run: python -m pip install dist/*.whl
       - run: python -c "from gpu_execution.finite_volume import executable; assert executable().is_file(); import importlib.util; assert importlib.util.find_spec('warp') is None"
 

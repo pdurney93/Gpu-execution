@@ -794,12 +794,13 @@ pub fn leaf(pci: &str, mode: &str) -> Result<()> {
     };
     let timed = std::env::var("DW_VK_REPLY_TIMINGS").as_deref() == Ok("1");
     let settings = format!(
-        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{}}}"#,
+        r#"{{"device":{:?},"allocated_bytes":{},"pipeline_s":{},"setup_s":{},"leaf_version":1,"control_planes":true,"leaf_gauges":true,"leaf_separate_fields":true,"leaf_actions":{},"leaf_history":{}}}"#,
         plan.device(),
         plan.allocated_bytes(),
         plan.pipeline_seconds(),
         started.elapsed().as_secs_f64(),
-        mode == "--surface-leaf-actions"
+        mode == "--surface-leaf-actions",
+        plan.action_history()
     );
     session_reply(
         &mut output,

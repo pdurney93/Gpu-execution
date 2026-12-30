@@ -40,7 +40,11 @@ pub(super) fn workspace(
     p[27] = *fields as i32;
     p[28] = steps;
     p[29] = samples;
-    *fields += steps as usize + 2 * samples as usize;
+    // Three header words per observation time, two words per unique address.
+    *fields += steps as usize + 5 * samples as usize;
+    p[24] = crate::surface::retained_steps(24 * n, steps as usize)? as i32;
+    p[25] = i32::try_from(*fields)?;
+    *fields += 3 * n * p[24] as usize;
     Ok(())
 }
 
@@ -57,10 +61,10 @@ pub(super) struct Trajectory {
     windows: Vec<Window>,
     kinds: Vec<f64>,
     clear: Replay,
-    inject: Replay,
+    retained: Option<Vec<(usize, Vec<f64>)>>,
     primal: [Replay; 2],
     tangent: [Replay; 2],
-    reverse: Replay,
+    reverse: [Replay; 2],
     steps: usize,
     syncs: usize,
 }
@@ -73,12 +77,16 @@ enum Pass {
 }
 const BATCH: usize = 8;
 
-unsafe fn fixed(engine: &Engine, p: Params, pass: Pass, count: usize) -> Result<Replay> {
+unsafe fn fixed(engine: &Engine, mut p: Params, pass: Pass, count: usize) -> Result<Replay> {
     let (n, m) = (p[0], p[1]);
+    p[30] = if pass == Pass::Reverse { 2 } else { 1 };
     let mut cmd = engine.record()?;
     for _ in 0..count {
         // Use the original nonlinear kernels. Only clock selection and
         // the response to an inadmissible step change on fixed replay.
+        if pass == Pass::Reverse {
+            cmd.launch("lf_ad_rewind", p, n);
+        }
         cmd.launch("lf_ad_clock", p, 256);
         cmd.launch("lf_source", p, n);
         cmd.launch("lf_predict", p, n);
@@ -100,6 +108,7 @@ unsafe fn fixed(engine: &Engine, p: Params, pass: Pass, count: usize) -> Result<
                 cmd.launch("lf_ad_update", p, n);
             }
             Pass::Reverse => {
+                cmd.launch("lf_ad_seed", p, p[29]);
                 cmd.launch("lf_ad_pull_update", p, n);
                 cmd.launch("lf_ad_pull_limit", p, n);
                 cmd.launch("lf_ad_pull_face", p, m);
@@ -114,6 +123,13 @@ unsafe fn fixed(engine: &Engine, p: Params, pass: Pass, count: usize) -> Result<
 }
 
 impl Leaf {
+    pub fn action_history(&self) -> i32 {
+        if self.params[27] == 0 {
+            0
+        } else {
+            self.params[24]
+        }
+    }
     pub fn sample_count(&self) -> usize {
         match &self.trajectory {
             Some(t) => t.samples,
@@ -187,6 +203,9 @@ impl Leaf {
             } else {
                 &self.continuation
             };
+            unsafe {
+                self.engine.write_fields(12, &[clock.len() as f64])?;
+            }
             let row = self.interval(
                 init,
                 duration,
@@ -230,8 +249,8 @@ impl Leaf {
             e.write_fields(p[27] as usize, &clock)?;
             let mut clear = e.record()?;
             clear.launch("lf_ad_clear", p, p[0]);
-            let mut inject = e.record()?;
-            inject.launch("lf_ad_seed", p, p[29]);
+            let mut sweep = p;
+            sweep[29] = *sizes.iter().max().unwrap();
             let t = Trajectory {
                 root,
                 regions,
@@ -244,7 +263,7 @@ impl Leaf {
                     Vec::new()
                 },
                 clear: clear.finish(false)?,
-                inject: inject.finish(false)?,
+                retained: Some(Vec::new()),
                 primal: [
                     fixed(e, p, Pass::Primal, 1)?,
                     fixed(e, p, Pass::Primal, BATCH)?,
@@ -253,7 +272,10 @@ impl Leaf {
                     fixed(e, p, Pass::Tangent, 1)?,
                     fixed(e, p, Pass::Tangent, BATCH)?,
                 ],
-                reverse: fixed(e, p, Pass::Reverse, 1)?,
+                reverse: [
+                    fixed(e, sweep, Pass::Reverse, 1)?,
+                    fixed(e, sweep, Pass::Reverse, BATCH)?,
+                ],
                 steps: 0,
                 syncs: 0,
             };
@@ -280,14 +302,10 @@ impl Leaf {
     }
 }
 
-fn step_stop(window: &Window) -> usize {
-    window.stop
-}
-
 impl Trajectory {
-    fn bind(&mut self, l: &Leaf, fields: Vec<(usize, Vec<f64>)>, direction: bool) -> Result<()> {
+    fn bind(&mut self, l: &Leaf, fields: &[(usize, Vec<f64>)], direction: bool) -> Result<()> {
         let base = l.params[26] as usize;
-        for (j, v) in fields {
+        for &(j, ref v) in fields {
             if j > 7
                 || v.len() != if j == 7 { l.m - l.interior } else { l.n }
                 || v.iter().any(invalid)
@@ -315,7 +333,7 @@ impl Trajectory {
             };
             if !v.is_empty() {
                 unsafe {
-                    l.engine.write_fields(offset, &v)?;
+                    l.engine.write_fields(offset, v)?;
                 }
             }
         }
@@ -331,11 +349,11 @@ impl Trajectory {
     fn run(&mut self, l: &Leaf, mut count: usize, pass: Pass) -> Result<()> {
         let mut report = [0.; REPORT];
         while count > 0 {
-            let batch = count >= BATCH && pass != Pass::Reverse;
+            let batch = count >= BATCH;
             let cmd = match pass {
                 Pass::Primal => &self.primal[batch as usize],
                 Pass::Tangent => &self.tangent[batch as usize],
-                Pass::Reverse => &self.reverse,
+                Pass::Reverse => &self.reverse[batch as usize],
             };
             if let Err(e) = unsafe { l.engine.run(cmd, &mut report) } {
                 if report[0] == 6. {
@@ -353,29 +371,34 @@ impl Trajectory {
         }
         Ok(())
     }
-    fn inject(&self, l: &Leaf, stop: usize, weights: &[f64]) -> Result<()> {
-        let Ok(slot) = self.windows.binary_search_by_key(&stop, step_stop) else {
-            return Ok(());
-        };
-        let window = &self.windows[slot];
-        let mut seeds = BTreeMap::new();
-        for (j, &code) in window.codes.iter().enumerate() {
-            *seeds.entry(code).or_insert(0.) += weights[window.first + j];
-        }
-        let mut pairs = Vec::with_capacity(2 * seeds.len());
-        for (id, value) in seeds {
-            pairs.extend([id as f64, value]);
+    // Send the complete sparse seed schedule once. Resolve duplicate
+    // observations before scatter, avoiding atomics and per-step uploads.
+    fn upload_seeds(&self, l: &Leaf, weights: &[f64]) -> Result<()> {
+        let mut table = vec![0.; 3 * self.windows.len()];
+        table.reserve(2 * self.samples);
+        for (i, window) in self.windows.iter().enumerate() {
+            let mut seeds = BTreeMap::new();
+            for (j, &code) in window.codes.iter().enumerate() {
+                *seeds.entry(code).or_insert(0.) += weights[window.first + j];
+            }
+            table[3 * i] = window.stop as f64;
+            table[3 * i + 1] = table.len() as f64;
+            table[3 * i + 2] = seeds.len() as f64;
+            for (id, value) in seeds {
+                table.extend([id as f64, value]);
+            }
         }
         unsafe {
-            l.engine.write_fields(13, &[(pairs.len() / 2) as f64])?;
+            l.engine.write_fields(13, &[self.windows.len() as f64])?;
             l.engine
-                .write_fields((l.params[27] + l.params[28]) as usize, &pairs)?;
-            l.engine.run(&self.inject, &mut [0.; REPORT])?;
+                .write_fields((l.params[27] + l.params[28]) as usize, &table)?;
         }
         Ok(())
     }
-    // The root includes the absolute trial state. Only conservative fields
-    // enter another hydraulic step. Ledger seeds pass unchanged across it.
+
+    // Split in units of complete tape lengths. Each leaf of the replay
+    // tree fills a circular history in one forward sweep and consumes it
+    // backwards in bounded command buffers. Only q enters the next step.
     fn pull(
         &mut self,
         l: &mut Leaf,
@@ -383,31 +406,44 @@ impl Trajectory {
         begin: usize,
         mut end: usize,
         budget: usize,
-        seed: &[f64],
     ) -> Result<()> {
         let q = [(16, 3 * l.n)];
+        let capacity = l.params[24] as usize;
         while end > begin {
-            if budget == 0 || end - begin == 1 {
-                for stop in (begin + 1..=end).rev() {
-                    self.history.restore(&l.engine, root, &q)?;
-                    self.reset(l, begin)?;
-                    self.run(l, stop - begin - 1, Pass::Primal)?;
-                    self.inject(l, stop, seed)?;
-                    self.run(l, 1, Pass::Reverse)?;
-                }
-                break;
-            }
-            let cut = begin + binomial::split(end - begin, budget);
+            let blocks = (end - begin).div_ceil(capacity);
             self.history.restore(&l.engine, root, &q)?;
             self.reset(l, begin)?;
-            self.run(l, cut - begin, Pass::Primal)?;
-            let slot = self.history.save(&mut l.engine, &q)?;
-            let result = self.pull(l, slot, cut, end, budget - 1, seed);
-            self.history.release(slot)?;
-            result?;
-            end = cut;
+            if budget == 0 || blocks == 1 {
+                self.run(l, end - begin, Pass::Primal)?;
+                let count = capacity.min(end - begin);
+                self.reset(l, end - 1)?;
+                self.run(l, count, Pass::Reverse)?;
+                end -= count;
+            } else {
+                let cut = begin + capacity * binomial::split(blocks, budget);
+                self.run(l, cut - begin, Pass::Primal)?;
+                let slot = self.history.save(&mut l.engine, &q)?;
+                let result = self.pull(l, slot, cut, end, budget - 1);
+                self.history.release(slot)?;
+                result?;
+                end = cut;
+            }
         }
         Ok(())
+    }
+    fn backward(
+        &mut self,
+        l: &mut Leaf,
+        root: usize,
+        stop: usize,
+        prefix: usize,
+        budget: usize,
+    ) -> Result<()> {
+        if prefix < stop {
+            self.reset(l, stop - 1)?;
+            self.run(l, stop - prefix, Pass::Reverse)?;
+        }
+        self.pull(l, root, 0, prefix, budget)
     }
     fn action(
         &mut self,
@@ -424,24 +460,40 @@ impl Trajectory {
         }
         self.syncs = 0;
         self.steps = 0;
+        let matching = self.retained.take().as_ref() == Some(&controls);
         l.checkpoints.restore(&l.engine, self.root, &self.regions)?;
-        self.bind(l, controls, false)?;
+        self.bind(l, &controls, false)?;
         let tangent = direction.is_some();
         if tangent || seed.is_some() {
             unsafe {
                 l.engine.run(&self.clear, &mut [0.; REPORT])?;
             }
         }
-        let mut reply = vec![0.; 3];
+        let mut reply = vec![0.; 5];
+        let mut keep = true;
         if let Some(weights) = seed {
             if weights.len() != self.samples || weights.iter().any(invalid) {
                 return Err("invalid reverse forcing".into());
             }
             let stop = self.windows.last().unwrap().stop;
-            let root = self.history.save(&mut l.engine, &[(16, 3 * l.n)])?;
-            let result = self.pull(l, root, 0, stop, budget, &weights);
-            self.history.release(root)?;
-            result?;
+            self.upload_seeds(l, &weights)?;
+            let count = if matching {
+                stop.min(l.params[24] as usize)
+            } else {
+                0
+            };
+            let prefix = stop - count;
+            reply[4] = count as f64;
+            keep = prefix == 0 || prefix == stop && stop <= l.params[24] as usize;
+            if prefix == 0 {
+                self.reset(l, stop - 1)?;
+                self.run(l, count, Pass::Reverse)?;
+            } else {
+                let root = self.history.save(&mut l.engine, &[(16, 3 * l.n)])?;
+                let result = self.backward(l, root, stop, prefix, budget);
+                self.history.release(root)?;
+                result?;
+            }
             unsafe {
                 reply.extend(l.engine.read(base, 3 * l.n)?);
                 reply.extend(
@@ -451,7 +503,7 @@ impl Trajectory {
             }
         } else {
             let pass = if let Some(fields) = direction {
-                self.bind(l, fields, true)?;
+                self.bind(l, &fields, true)?;
                 Pass::Tangent
             } else {
                 Pass::Primal
@@ -476,8 +528,12 @@ impl Trajectory {
         reply[0] = self.steps as f64;
         reply[1] = start.elapsed().as_secs_f64();
         reply[2] = l.allocated_bytes() as f64;
+        reply[3] = self.syncs as f64;
         if reply.iter().any(invalid) {
             return Err("non-finite local derivative".into());
+        }
+        if keep {
+            self.retained = Some(controls);
         }
         Ok(reply)
     }

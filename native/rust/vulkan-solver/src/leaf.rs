@@ -337,6 +337,9 @@ impl Leaf {
         kinds: &[i32],
         values: &[f64],
     ) -> Result<Vec<f64>> {
+        if self.trajectory.is_some() {
+            return Err("bind trial controls through fixed_action".into());
+        }
         let ext = if mask & 4 != 0 {
             self.m - self.interior
         } else {
@@ -380,6 +383,9 @@ impl Leaf {
         Ok(vec![])
     }
     pub fn state(&mut self, data: &[f64]) -> Result<Vec<f64>> {
+        if self.trajectory.is_some() {
+            return Err("bind trial state through fixed_action".into());
+        }
         if data.len() != 7 * self.n || data.iter().any(invalid) {
             return Err("invalid leaf state".into());
         }

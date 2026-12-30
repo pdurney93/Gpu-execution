@@ -104,6 +104,30 @@ fn validate_soil(soil: &[f64], n: usize) -> Result<()> {
 // A clock fits two FP64 values per accepted step. The device never
 // retains simulation-length arrays. Flush before a batch can wrap.
 const CLOCK_STEPS: usize = 4096;
+
+/// Both Hancock meshes store an independently bounded ring of states.
+/// Reserve one slot even when a single state exceeds the budget.
+pub(super) fn retained_steps(bytes: usize, requested: usize) -> Result<usize> {
+    let mib = match std::env::var("DW_VK_SURFACE_TAPE_MIB") {
+        Ok(text) => text.parse::<usize>()?,
+        Err(std::env::VarError::NotPresent) => 64,
+        Err(error) => return Err(error.into()),
+    };
+    if !(1..=4096).contains(&mib) {
+        return Err("DW_VK_SURFACE_TAPE_MIB must be between 1 and 4096".into());
+    }
+    // Retention is limited by the memory budget and the device
+    // clock. It does not require unrolling more commands.
+    let limit = match std::env::var("DW_VK_SURFACE_TAPE_STEPS") {
+        Ok(text) => text.parse::<usize>()?,
+        Err(std::env::VarError::NotPresent) => CLOCK_STEPS,
+        Err(error) => return Err(error.into()),
+    };
+    if !(1..=CLOCK_STEPS).contains(&limit) {
+        return Err("DW_VK_SURFACE_TAPE_STEPS must be between 1 and 4096".into());
+    }
+    Ok((mib * 1024 * 1024 / bytes).clamp(1, limit).min(requested))
+}
 const TRIALS: usize = 16;
 
 #[path = "../../surface-cpu/src/linear/binomial.rs"]
@@ -675,27 +699,8 @@ impl Surface {
                 let openings = forcing.links.as_ref().map_or(0, opening_count);
                 end += 28 * n + 8 * f + forcing.counts.iter().sum::<usize>() + 14 * openings;
                 p[21] = i32::try_from(end)?;
-                // A forward tape entry stores h, hu, hv and soil. Reserve
-                // at least one even on a grid larger than this budget.
-                let mib = match std::env::var("DW_VK_SURFACE_TAPE_MIB") {
-                    Ok(text) => text.parse::<usize>()?,
-                    Err(std::env::VarError::NotPresent) => 64,
-                    Err(error) => return Err(error.into()),
-                };
-                if !(1..=4096).contains(&mib) {
-                    return Err("DW_VK_SURFACE_TAPE_MIB must be between 1 and 4096".into());
-                }
-                // Retention is limited by the memory budget and the device
-                // clock. It does not require unrolling more commands.
-                let limit = match std::env::var("DW_VK_SURFACE_TAPE_STEPS") {
-                    Ok(text) => text.parse::<usize>()?,
-                    Err(std::env::VarError::NotPresent) => CLOCK_STEPS,
-                    Err(error) => return Err(error.into()),
-                };
-                if !(1..=CLOCK_STEPS).contains(&limit) {
-                    return Err("DW_VK_SURFACE_TAPE_STEPS must be between 1 and 4096".into());
-                }
-                let steps = (mib * 1024 * 1024 / (32 * n)).clamp(1, limit);
+                // h, hu, hv and infiltration history.
+                let steps = retained_steps(32 * n, CLOCK_STEPS)?;
                 p[24] = steps as i32;
                 end += 3 * n + 16 * f + 4 * n * steps;
                 i32::try_from(end)?;

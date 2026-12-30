@@ -524,3 +524,19 @@ Do not extrapolate to multilevel PCG. A separate trial fusing the
 initial smoother into multilevel restriction showed mixed results and
 was left out. Source, reconstruction, face and update kernels dominate
 the profiled hydraulic interval.
+
+### Refined river reverse sweep
+
+On the 304,552-leaf baseflow case at four simulated seconds with 12,400
+observations, keeping the last nine states (64 MiB history budget)
+eliminated ten prefix steps. Worker reverse time went from 269 to 237 ms,
+including reading the gradient planes. Public reverse time went from 284
+to 265 ms. Worker memory at the end of reverse increased from 485 to 522 MB.
+The larger history displaced the three extra checked states used by the
+first build. The dot-product difference was 3.11e-15 or less in both runs.
+
+Run `benchmarks.rust_local_actions.measure("vulkan:0")` from FloodWarp
+dev with the prepared six-week case. The detailed device and control
+timings are in FloodWarp's `benchmarks/leaf_adjoint_gtx1050.json`.
+The production-duration cost of a reverse history cannot be inferred
+from eight accepted steps.
