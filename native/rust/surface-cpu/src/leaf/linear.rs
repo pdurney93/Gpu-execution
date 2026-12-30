@@ -161,7 +161,7 @@ pub(super) fn record(
     let mut begin = 0;
     e.recording = Some(Vec::new());
     for (row, dt) in durations.into_iter().enumerate() {
-        let summary = e.run(dt, limit, false, false, false, row != 0)?;
+        let summary = e.run(dt, limit, true, false, false, row != 0)?;
         limit -= summary[1] as usize;
         let stop = e.recording.as_ref().unwrap().len();
         let end = begin + sizes[row];
@@ -279,6 +279,7 @@ impl Trajectory {
         let n = self.l.n;
         let x = &self.trial;
         self.steps = 0;
+        e.valid_ids = false;
         e.volume.fill(0.);
         e.state.copy_from_slice(&self.initial);
         for (i, s) in e.mesh.sites.iter_mut().enumerate() {

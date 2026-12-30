@@ -15,17 +15,23 @@ impl Trajectory {
     fn step(&mut self, e: &mut Engine, index: usize, pass_type: Pass) -> Result<()> {
         let dt = self.clock[index];
         let mesh = &e.mesh;
+        // Checkpoints contain conserved fields, never a stale support.
+        // Within an interval, only a previously packed cell could have
+        // gained water. Rebinding any field requires a complete scan.
+        e.active.rebuild(mesh, &e.state, true, !e.valid_ids);
+        e.valid_ids = true;
         let a = &e.active;
+        let (n, m) = (a.ids.len(), a.faces.len());
         let mut cap = mesh.maximum;
-        for (i, cell) in e.state.iter().enumerate() {
-            cap = cap.min(mesh.cell_cap(i, cell.q));
+        for &i in &a.ids {
+            cap = cap.min(mesh.cell_cap(i, e.state[i].q));
         }
         if dt > cap {
             return Err("fixed replay exceeds the cell CFL limit".into());
         }
-        pass(&(mesh, a, e.state.as_slice(), dt), &mut e.base, start);
-        pass(&(mesh, a, e.base.as_slice(), dt), &mut e.mid, reconstruct);
-        let face_cap = limited_pass(&(mesh, a, e.mid.as_slice()), &mut e.faces, 0, interface);
+        pass(&(mesh, a, e.state.as_slice(), dt), &mut e.base[..n], start);
+        pass(&(mesh, a, e.base.as_slice(), dt), &mut e.mid[..n], reconstruct);
+        let face_cap = limited_pass(&(mesh, a, e.mid.as_slice()), &mut e.faces[..m], 0, interface);
         if dt > face_cap {
             return Err("fixed replay exceeds the face CFL limit".into());
         }
@@ -35,17 +41,17 @@ impl Trajectory {
             base: &e.base,
             dt,
         };
-        let factor = limited_pass(&(&ctx, e.faces.as_slice()), &mut e.donor, 0, draining);
+        let factor = limited_pass(&(&ctx, e.faces.as_slice()), &mut e.donor[..n], 0, draining);
         self.raw.clear();
         if factor < 1. {
             if matches!(pass_type, Pass::Tangent | Pass::Reverse) {
-                self.raw.extend_from_slice(&e.faces);
+                self.raw.extend_from_slice(&e.faces[..m]);
             }
-            scale(mesh, a, &e.donor, 0, &mut e.faces);
+            scale(mesh, a, &e.donor, 0, &mut e.faces[..m]);
         }
         let bound = limited_pass(
             &(&ctx, e.faces.as_slice(), None),
-            &mut e.pending,
+            &mut e.pending[..n],
             0,
             update::<false>,
         );
@@ -56,13 +62,13 @@ impl Trajectory {
         let l = self.l;
         let v = &mut self.data;
         if pass_type == Pass::Tangent {
-            for i in 0..l.n {
+            for &i in &a.ids {
                 cells::start::<1>(e, l, i, dt, v);
             }
-            for i in 0..l.n {
+            for &i in &a.ids {
                 predict::apply::<1, false>(e, l, i, dt, v);
             }
-            for k in 0..l.m {
+            for &k in &a.faces {
                 faces::apply::<1>(e, l, k, v);
             }
             if factor < 1. {
@@ -74,13 +80,13 @@ impl Trajectory {
             if factor < 1. {
                 cells::donors::<true>(e, l, &self.raw, dt, v);
             }
-            for k in 0..l.m {
+            for &k in &a.faces {
                 faces::apply::<25>(e, l, k, v);
             }
-            for i in 0..l.n {
+            for &i in &a.ids {
                 predict::apply::<19, true>(e, l, i, dt, v);
             }
-            for i in 0..l.n {
+            for &i in &a.ids {
                 cells::start::<6>(e, l, i, dt, v);
             }
             return Ok(());
@@ -89,16 +95,21 @@ impl Trajectory {
         // tangents use only q, so never integrate an unrelated prefix into
         // a ledger belonging to a different checkpoint.
         if pass_type == Pass::Primal {
-            commit_dense(mesh, dt, &e.pending, &e.faces, &mut e.state, &mut e.volume);
+            if a.compact {
+                commit::sparse(mesh, a, dt, &e.pending, &e.faces, &mut e.state, &mut e.volume);
+            } else {
+                commit_dense(mesh, dt, &e.pending, &e.faces, &mut e.state, &mut e.volume);
+            }
         } else {
-            for (state, result) in e.state.iter_mut().zip(&e.pending) {
-                state.q = result.q;
+            for (&i, result) in a.ids.iter().zip(&e.pending) {
+                e.state[i].q = result.q;
             }
         }
         Ok(())
     }
 
     fn restore(&self, e: &mut Engine, depth: usize) {
+        e.valid_ids = false;
         if depth == 0 {
             let n = self.l.n;
             for (i, s) in e.state.iter_mut().enumerate() {

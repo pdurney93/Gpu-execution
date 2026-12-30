@@ -475,13 +475,16 @@ impl Grid {
         let a = b - self.width(axis);
         let (l, r) = (&self.geo[a], &self.geo[b]);
         let kind = r.kind[axis];
-        if mid[a - origin].mid[0] == 0. && mid[b - origin].mid[0] == 0. && (INTERIOR || kind != 3 || l.live == r.live)
+        if mid[a - origin].mid[0] == 0.
+            && mid[b - origin].mid[0] == 0.
+            && (INTERIOR || kind != 3 || l.live == r.live)
         {
             return Face::default();
         }
         let (left, right);
         if INTERIOR || l.live && r.live {
-            let rise = (r.bed - l.bed) - 0.5 * (mid[a - origin].slopes[axis][1] + mid[b - origin].slopes[axis][1]);
+            let rise = (r.bed - l.bed)
+                - 0.5 * (mid[a - origin].slopes[axis][1] + mid[b - origin].slopes[axis][1]);
             left = self.trace(&mid[a - origin], axis, 0.5, rise);
             right = self.trace(&mid[b - origin], axis, -0.5, -rise);
         } else {
@@ -492,7 +495,8 @@ impl Grid {
                 ghost[1] = -ghost[1];
             }
             if kind == 3 {
-                let depth = ((stage - self.geo[k].bed) - side * mid[k - origin].slopes[axis][1]).max(0.);
+                let depth =
+                    ((stage - self.geo[k].bed) - side * mid[k - origin].slopes[axis][1]).max(0.);
                 let Some(state) = self.stage_state(inside, depth, 2. * side) else {
                     *speed = f64::INFINITY;
                     return Face::default();

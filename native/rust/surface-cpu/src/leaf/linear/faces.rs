@@ -11,7 +11,7 @@ fn side<const N: usize>(
     x: f64,
     y: f64,
 ) -> (Vector<N>, Slope<N>, Jet<N>) {
-    let mid = e.mid[i];
+    let mid = e.mid[e.active.cell[i]];
     let first = l.cell(i) + 4;
     let mut q = [Jet::constant(0.); 3];
     let mut d = [Jet::constant(0.); 4];
@@ -108,7 +108,7 @@ pub(super) fn apply<const N: usize>(e: &Engine, l: Layout, k: usize, v: &mut [f6
     let [a, b] = edge.ends;
     let i = if a == NONE { b } else { a };
     let j = if b == NONE { a } else { b };
-    if edge.kind <= 2 && e.mid[i].q[0] == 0. && e.mid[j].q[0] == 0. {
+    if edge.kind <= 2 && e.mid[e.active.cell[i]].q[0] == 0. && e.mid[e.active.cell[j]].q[0] == 0. {
         v[at..at + 5].fill(0.);
         return;
     }

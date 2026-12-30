@@ -8,13 +8,21 @@ use super::*;
 
 type Faces = [Face; 2];
 type Inputs<'a> = (Predictor<'a>, &'a State, &'a [f64], usize);
-type Outputs<'a> = ((&'a mut [Trace], &'a mut [Faces]), (&'a mut [Water], &'a mut [Block]));
+type Outputs<'a> = (
+    (&'a mut [Trace], &'a mut [Faces]),
+    (&'a mut [Water], &'a mut [Block]),
+);
 
 #[inline]
 fn row<T, C>(start: usize, out: &mut [T], blocks: &mut [Block], ctx: &C, op: Kernel<C, T>) {
     for (i, (chunk, block)) in out.chunks_exact_mut(BLOCK).zip(blocks).enumerate() {
         if block.run {
-            op(ctx, start + i * BLOCK + block.begin, &mut chunk[block.begin..block.end], block);
+            op(
+                ctx,
+                start + i * BLOCK + block.begin,
+                &mut chunk[block.begin..block.end],
+                block,
+            );
         }
     }
 }
@@ -26,7 +34,13 @@ fn inner(((index, ((traces, faces), (water, blocks))), inputs): ((usize, Outputs
     let origin = index * size;
     for k in (0..water.len()).step_by(width) {
         let slot = &mut blocks[k / BLOCK..(k + width) / BLOCK];
-        row(origin + k, &mut traces[k..k + width], slot, &predictor, predict);
+        row(
+            origin + k,
+            &mut traces[k..k + width],
+            slot,
+            &predictor,
+            predict,
+        );
         if k == 0 {
             continue;
         }
@@ -34,8 +48,23 @@ fn inner(((index, ((traces, faces), (water, blocks))), inputs): ((usize, Outputs
         row(origin + k, &mut faces[k..k + width], slot, &stage, flux);
         if k >= 2 * width {
             let top = k - width;
-            let action = Update { grid, state, first, mid: traces, faces, donor, trial, origin };
-            row(origin + top, &mut water[top..k], &mut blocks[top / BLOCK..k / BLOCK], &action, propose);
+            let action = Update {
+                grid,
+                state,
+                first,
+                mid: traces,
+                faces,
+                donor,
+                trial,
+                origin,
+            };
+            row(
+                origin + top,
+                &mut water[top..k],
+                &mut blocks[top / BLOCK..k / BLOCK],
+                &action,
+                propose,
+            );
         }
     }
 }
@@ -53,7 +82,13 @@ fn ends(((index, (water, blocks)), (action, size)): (Edge<Water>, (&Update, usiz
     row(index * size, &mut water[..width], blocks, action, propose);
     let last = water.len() - width;
     if last != 0 {
-        row(index * size + last, &mut water[last..], &mut blocks[last / BLOCK..], action, propose);
+        row(
+            index * size + last,
+            &mut water[last..],
+            &mut blocks[last / BLOCK..],
+            action,
+            propose,
+        );
     }
 }
 
@@ -70,13 +105,38 @@ pub(super) fn run(
     let size = grid.stride * 32;
     let count = water.len().div_ceil(size);
     let inputs = (predictor, state, donor, size);
-    traces.par_chunks_mut(size).zip(faces.par_chunks_mut(size))
-        .zip(water.par_chunks_mut(size).zip(blocks.par_chunks_mut(size / BLOCK)))
-        .enumerate().zip(rayon::iter::repeat_n(inputs, count)).for_each(inner);
+    traces
+        .par_chunks_mut(size)
+        .zip(faces.par_chunks_mut(size))
+        .zip(
+            water
+                .par_chunks_mut(size)
+                .zip(blocks.par_chunks_mut(size / BLOCK)),
+        )
+        .enumerate()
+        .zip(rayon::iter::repeat_n(inputs, count))
+        .for_each(inner);
     let stage = (grid, state, &traces[..], trial, 0);
-    faces.par_chunks_mut(size).zip(blocks.par_chunks_mut(size / BLOCK))
-        .enumerate().zip(rayon::iter::repeat_n((stage, size), count)).for_each(top);
-    let action = Update { grid, state, first, mid: traces, faces, donor, trial, origin: 0 };
-    water.par_chunks_mut(size).zip(blocks.par_chunks_mut(size / BLOCK))
-        .enumerate().zip(rayon::iter::repeat_n((&action, size), count)).for_each(ends);
+    faces
+        .par_chunks_mut(size)
+        .zip(blocks.par_chunks_mut(size / BLOCK))
+        .enumerate()
+        .zip(rayon::iter::repeat_n((stage, size), count))
+        .for_each(top);
+    let action = Update {
+        grid,
+        state,
+        first,
+        mid: traces,
+        faces,
+        donor,
+        trial,
+        origin: 0,
+    };
+    water
+        .par_chunks_mut(size)
+        .zip(blocks.par_chunks_mut(size / BLOCK))
+        .enumerate()
+        .zip(rayon::iter::repeat_n((&action, size), count))
+        .for_each(ends);
 }

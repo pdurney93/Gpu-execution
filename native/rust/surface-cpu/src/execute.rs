@@ -329,8 +329,11 @@ impl Engine {
                 shocks,
             );
         }
-        let pipeline = projection.is_none() && self.dense && grid.ny >= 128
-            && grid.nx >= 128 && blocks.iter().all(unlimited);
+        let pipeline = projection.is_none()
+            && self.dense
+            && grid.ny >= 128
+            && grid.nx >= 128
+            && blocks.iter().all(unlimited);
         let predictor = (grid, self.first.as_slice(), trial, self.shock.as_slice());
         if !pipeline {
             pass(&predictor, &mut self.mid, blocks, parallel, predict);
@@ -338,8 +341,15 @@ impl Engine {
         self.metrics.phases[1] += phase.elapsed().as_secs_f64();
         let phase = Instant::now();
         if pipeline {
-            sweep::run(predictor, &self.state, &self.donor, &mut self.mid,
-                &mut self.faces, &mut self.pending, blocks);
+            sweep::run(
+                predictor,
+                &self.state,
+                &self.donor,
+                &mut self.mid,
+                &mut self.faces,
+                &mut self.pending,
+                blocks,
+            );
             self.metrics.sweep_s += phase.elapsed().as_secs_f64();
         } else if projection.is_none() {
             pass(
@@ -407,18 +417,18 @@ impl Engine {
         let phase = Instant::now();
         if proposed || blocks.iter().all(unlimited) {
             if !proposed {
-            let update = Update {
-            origin: 0,
-                grid,
-                state: &self.state,
-                first: &self.first,
-                mid: &self.mid,
-                faces: &self.faces,
-                donor: &self.donor,
-                trial,
-            };
-            pass(&update, &mut self.pending, blocks, parallel, propose);
-            self.metrics.phases[4] += phase.elapsed().as_secs_f64();
+                let update = Update {
+                    origin: 0,
+                    grid,
+                    state: &self.state,
+                    first: &self.first,
+                    mid: &self.mid,
+                    faces: &self.faces,
+                    donor: &self.donor,
+                    trial,
+                };
+                pass(&update, &mut self.pending, blocks, parallel, propose);
+                self.metrics.phases[4] += phase.elapsed().as_secs_f64();
             }
             if blocks.iter().all(unlimited) {
                 self.metrics.fused_budgets += 1;

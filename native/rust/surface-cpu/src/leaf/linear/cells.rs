@@ -74,8 +74,8 @@ pub(super) fn start<const N: usize>(e: &Engine, l: Layout, i: usize, dt: f64, v:
 }
 
 fn budget<const R: bool>(e: &Engine, l: Layout, raw: &[Interface], dt: f64, v: &mut [f64]) {
-    for i in 0..l.n {
-        let factor = e.donor[i];
+    for (p, &i) in e.active.ids.iter().enumerate() {
+        let factor = e.donor[p];
         if factor >= 1. {
             continue;
         }
@@ -85,7 +85,11 @@ fn budget<const R: bool>(e: &Engine, l: Layout, raw: &[Interface], dt: f64, v: &
         }
         let mut total = 0.;
         for link in e.mesh.row(i) {
-            let q = raw[link.face()].face.flux[0] * link.span;
+            let f = e.active.edge[link.face()];
+            if f == NONE {
+                continue;
+            }
+            let q = raw[f].face.flux[0] * link.span;
             total += (if link.side() == 0 { q } else { -q }).max(0.);
         }
         add::<R>(v, out, l.cell(i), e.mesh.sites[i].area / (dt * total));
@@ -96,7 +100,8 @@ fn budget<const R: bool>(e: &Engine, l: Layout, raw: &[Interface], dt: f64, v: &
             } else {
                 -link.span
             };
-            if raw[k].face.flux[0] * rate > 0. {
+            let f = e.active.edge[k];
+            if f != NONE && raw[f].face.flux[0] * rate > 0. {
                 add::<R>(v, out, l.face(k), -factor * rate / total);
             }
         }
@@ -116,10 +121,10 @@ pub(super) fn donors<const R: bool>(
     if !R {
         budget::<false>(e, l, raw, dt, v);
     }
-    for (k, f) in raw.iter().enumerate() {
+    for (&k, f) in e.active.faces.iter().zip(raw) {
         let flux = f.face.flux;
         let donor = e.mesh.edges[k].ends[usize::from(flux[0] < 0.)];
-        if donor == NONE || e.donor[donor] >= 1. {
+        if donor == NONE || e.donor[e.active.cell[donor]] >= 1. {
             continue;
         }
         let scale = l.cell(donor) + 15;
@@ -128,7 +133,7 @@ pub(super) fn donors<const R: bool>(
             if R {
                 add::<true>(v, field, scale, flux[t]);
             }
-            v[field] *= e.donor[donor];
+            v[field] *= e.donor[e.active.cell[donor]];
             if !R {
                 add::<false>(v, field, scale, flux[t]);
             }
@@ -163,6 +168,10 @@ fn balance<const R: bool>(
     }
     for link in e.mesh.row(i) {
         let k = link.face();
+        let p = e.active.edge[k];
+        if p == NONE {
+            continue;
+        }
         let sign = if link.side() == 0 { -1. } else { 1. };
         let field = l.face(k);
         let value = sign * dt * link.span;
@@ -176,7 +185,7 @@ fn balance<const R: bool>(
             add::<R>(v, h + 1 + link.axis(), field + 3 + link.side(), -scale);
         }
         if k >= l.interior {
-            let flow = value * e.faces[k].face.flux[0];
+            let flow = value * e.faces[p].face.flux[0];
             if flow > 0. {
                 add::<R>(v, 5 * l.n + i, field, value);
             }
@@ -189,6 +198,42 @@ fn balance<const R: bool>(
     add::<R>(v, 4 * l.n + i, first + 3, 1.);
 }
 
+// Even off the primal support, a perturbation of rain or sink can
+// change a ledger. Apply both half sources at h=rain=0, including
+// min(supply, demand) choosing demand at a tie. The intervening zero
+// volume clip has zero slope. No active face touches this cell.
+fn isolated<const R: bool>(e: &Engine, l: Layout, i: usize, dt: f64, v: &mut [f64]) {
+    let [h, x, y] = l.q(i);
+    let rain = l.param(i, 2);
+    let sink = l.param(i, 3);
+    let added = 3 * l.n + i;
+    let loss = 4 * l.n + i;
+    let site = &e.mesh.sites[i];
+    let factor = dt * site.area;
+    if R {
+        v[rain] += factor * v[added];
+        if site.control.sink > 0. {
+            v[rain] += factor * v[loss];
+            v[h] = site.area * v[loss];
+        } else {
+            v[rain] += 0.5 * dt * v[h];
+            v[sink] += factor * v[loss] - 0.5 * dt * v[h];
+            v[h] = 0.;
+        }
+    } else {
+        v[added] += factor * v[rain];
+        if site.control.sink > 0. {
+            v[loss] += site.area * v[h] + factor * v[rain];
+            v[h] = 0.;
+        } else {
+            v[loss] += factor * v[sink];
+            v[h] = 0.5 * dt * (v[rain] - v[sink]);
+        }
+    }
+    v[x] = 0.;
+    v[y] = 0.;
+}
+
 fn empty_cell(v: &[f64], i: usize, n: usize) -> bool {
     for j in 0..7 {
         if v[i + j * n] != 0. {
@@ -199,7 +244,7 @@ fn empty_cell(v: &[f64], i: usize, n: usize) -> bool {
 }
 
 pub(super) fn finish<const N: usize, const R: bool>(e: &Engine, l: Layout, dt: f64, v: &mut [f64]) {
-    for k in 0..l.m {
+    for &k in &e.active.faces {
         if !R || v[l.volume(k)] != 0. {
             add::<R>(v, l.volume(k), l.face(k), e.mesh.edges[k].span * dt);
         }
@@ -210,11 +255,20 @@ pub(super) fn finish<const N: usize, const R: bool>(e: &Engine, l: Layout, dt: f
         if R && empty_cell(v, i, l.n) {
             continue;
         }
+        let pos = e.active.cell[i];
+        if pos == NONE {
+            isolated::<R>(e, l, i, dt, v);
+            continue;
+        }
         let area = e.mesh.sites[i].area;
-        let mut q = e.base[i].q;
+        let mut q = e.base[pos].q;
         let mut volume = q[0] * area;
         for link in e.mesh.row(i) {
-            let face = e.faces[link.face()].face;
+            let f = e.active.edge[link.face()];
+            if f == NONE {
+                continue;
+            }
+            let face = e.faces[f].face;
             let mut flux = face.flux;
             let sign = if link.side() == 0 { -1. } else { 1. };
             volume += sign * (flux[0] * link.span * dt);

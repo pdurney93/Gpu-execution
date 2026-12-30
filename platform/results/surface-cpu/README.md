@@ -216,3 +216,16 @@ checks the reverse of 12,400 measurements on eight accepted explicit
 steps. Skipping zero cotangents and passive ledger updates during prefix
 replay reduced reverse time from 1.277 s to 0.827 s. Both builds had a
 4.45e-16 or smaller transpose error.
+
+[Dense row sweep](streaming.json) compares the separate and combined passes
+on EPYC 9V74. On the full 180 s clock the loop fell from 26.610 s to
+25.939 s and at 30 s from 3.834 s to 3.686 s. All eight output fields
+and both clocks matched. Streaming throughput at 1/2/4 threads was
+27.61/33.87/33.99 GB/s. The combined pass streams 32 rows per task.
+It postpones the first row of faces and the two end rows of corrections
+until neighbouring strips are ready. Timings for these trials now report
+prediction, contact and provisional correction together in `sweep_s`
+(17.37 s). The separate phase totals include 6.13 s of first sources
+and 2.36 s of compression screening. Any CFL failure discards all
+provisional results, and any non-unit donor repeats the full budget
+and correction with actual donor factors.

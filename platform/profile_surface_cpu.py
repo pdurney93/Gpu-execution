@@ -85,6 +85,48 @@ def pressure(control):
 
 
 
+def front_actions():
+    """Resolve every cell and face across a wet front, dry sources and a trial rebind."""
+    from floodwarp import LocalGrid, create_local_solver
+    from gpu_execution.leaf_cpu import LeafSurface
+
+    leaves = [(x, y, 2, 2) for y in range(0, 16, 2) for x in range(0, 8, 2)]
+    leaves.extend((x, y, 1, 1) for y in range(16) for x in range(8, 60))
+    grid = LocalGrid(leaves, np.zeros(2), np.ones(2), 2, "quadtree")
+    x, y = grid.centres.T
+    model = create_local_solver(grid, device="rust:cpu", solver_method="hancock", maximum_dt=.018,
+                                bed_elevation=.0001*y, manning_n=.023+.0001*x)
+    with model:
+        model.set_water_depth(np.where(x < 8, .4+.001*y, 0.))
+        model.set_source_rates(rain=np.where((x > 42) & (y > 12), .001, 0.),
+                               infil=np.where(y > 8, .0003, 0.))
+        model.set_boundary_inflow(side="west", discharge_m3_s=.03)
+        model.set_boundary_normal_depth(side="east", friction_slope=.003)
+        rng = np.random.default_rng(7015)
+        steps = [.018, .054, .09]
+        rows = [(field, np.arange(grid.n)) for field in ("depth", "hu", "hv", "rain", "infiltration",
+                "boundary_inflow", "boundary_outflow", "bed")]
+        rows.append(("volume", np.arange(model.faces.axis.size)))
+        results = []
+        with LeafSurface.from_floodwarp(model, threads=4) as plan:
+            out = plan.record_observations(steps, [rows]*len(steps))
+            seed = rng.normal(size=out["predictions"].size)
+            params = ("depth", "hu", "hv", "rain", "infil", "bed", "manning")
+            direction = {key: rng.normal(size=grid.n) for key in params}
+            direction["boundary"] = rng.normal(size=plan.m-plan.interior)
+            for changes in ({}, {"rain": np.full(grid.n, .0005)}, {}):
+                _, samples = plan.fixed_action(controls=changes)
+                if not changes:
+                    np.testing.assert_array_equal(samples, out["predictions"])
+                _, tangent = plan.fixed_action(controls=changes, direction=direction)
+                _, grad = plan.fixed_action(controls=changes, seed=seed, checkpoints=2)
+                lhs = tangent @ seed
+                rhs = sum(grad[key] @ direction[key] for key in direction)
+                np.testing.assert_allclose(lhs, rhs, rtol=1.e-11, atol=1.e-11)
+                results.extend([samples, tangent, *[grad[key] for key in direction]])
+    return results
+
+
 def river_actions(control):
     """Compare the same four-checkpoint action on the actual dry floodplain."""
     from benchmarks.rust_local_actions import measure
@@ -92,11 +134,17 @@ def river_actions(control):
     os.environ["SURFACE_CPU_BIN"] = str(control)
     try:
         reference = measure()
+        fields = front_actions()
     finally:
         del os.environ["SURFACE_CPU_BIN"]
     candidate = measure()
+    error = 0.
+    for observed, expected in zip(front_actions(), fields, strict=True):
+        np.testing.assert_allclose(observed, expected, rtol=1.e-12, atol=1.e-12)
+        error = max(error, float(np.max(np.abs(observed-expected))))
+    print("front action max error", error, flush=True)
     print("river result", json.dumps(dict(control=reference, candidate=candidate)), flush=True)
-    for name in ("gauges", "active", "identity", "tangent_norm", "direct", "projected"):
+    for name in ("gauges", "active", "identity", "gradient_norm", "forecast", "prediction_norm", "tangent_norm", "direct", "projected"):
         assert candidate[name] == reference[name], name
     for action in ("reverse", "replay", "tangent"):
         key = "replay_steps"

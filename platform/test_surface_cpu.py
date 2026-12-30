@@ -129,6 +129,19 @@ class CpuTests(unittest.TestCase):
             _, values = plan.fixed_action()
             np.testing.assert_array_equal(track["predictions"], values)
 
+            # Replay a fully retired cell. Its rain ledger remains
+            # differentiable, even with no packed cells or incident faces.
+            for sink in (.004, 0.):
+                dry = dict(depth=[0.], rain=[0.], infil=[sink])
+                _, tangent = plan.fixed_action(controls=dry, direction=dict(rain=[1.]))
+                trace = 0. if sink else .125
+                np.testing.assert_array_equal(tangent, [trace, .25, trace])
+                _, gradient = plan.fixed_action(controls=dry, seed=[1., 2., 3.])
+                np.testing.assert_array_equal(gradient["rain"], [.5+4*trace])
+                np.testing.assert_array_equal(gradient["infil"], [-4*trace])
+            _, values = plan.fixed_action()
+            np.testing.assert_array_equal(track["predictions"], values)
+
     def test_restart_replay_and_parallel(self):
         options = storm()
         with CpuSurface(**options, threads=1, execution_mode="dense") as plan:

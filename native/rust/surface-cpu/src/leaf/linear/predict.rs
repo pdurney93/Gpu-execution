@@ -44,12 +44,12 @@ fn jump<const R: bool>(v: &mut [f64], l: Layout, id: usize, k: usize, weight: f6
 fn spread<const R: bool>(e: &Engine, l: Layout, i: usize, v: &mut [f64]) {
     for link in e.mesh.row(i) {
         let j = link.other();
-        if j == NONE || e.base[j].q[0] <= e.mesh.physics.dry {
+        if j == NONE || e.base[e.active.cell[j]].q[0] <= e.mesh.physics.dry {
             continue;
         }
         let id = l.end + 4 * (2 * link.axis() + 1 - link.side());
-        jump::<R>(v, l, id, i, -link.metric, e.base[i].q);
-        jump::<R>(v, l, id, j, link.metric, e.base[j].q);
+        jump::<R>(v, l, id, i, -link.metric, e.base[e.active.cell[i]].q);
+        jump::<R>(v, l, id, j, link.metric, e.base[e.active.cell[j]].q);
     }
 }
 
@@ -66,7 +66,7 @@ pub(super) fn apply<const N: usize, const R: bool>(
         return;
     }
     // This includes the accepted first-order positivity trace.
-    if e.mid[i].slopes == [[0.; 4]; 2] {
+    if e.mid[e.active.cell[i]].slopes == [[0.; 4]; 2] {
         if !R {
             v[at..at + 11].fill(0.);
         }
@@ -80,7 +80,7 @@ pub(super) fn apply<const N: usize, const R: bool>(
     }
     let mesh = &e.mesh;
     let site = &mesh.sites[i];
-    let q = e.base[i].q;
+    let q = e.base[e.active.cell[i]].q;
     let mut complete = site.complete;
     let mut mc = mesh.rule != 0;
     let mut d = [[0.; 4]; 4];
@@ -90,7 +90,7 @@ pub(super) fn apply<const N: usize, const R: bool>(
             continue;
         }
         let axis = link.axis();
-        let other = e.base[j].q;
+        let other = e.base[e.active.cell[j]].q;
         if other[0] <= mesh.physics.dry {
             complete &= !(1 << axis);
             continue;
