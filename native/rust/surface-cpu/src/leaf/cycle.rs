@@ -193,10 +193,9 @@ impl Cycle {
         (&mut self.level.matrix.weight, &mut self.b)
     }
 
-    pub fn solve(&mut self) -> Result<(usize, f64)> {
+    pub fn solve(&mut self, ratio: f64) -> Result<(usize, f64)> {
         let l = &mut self.level;
         let n = self.b.len();
-        self.delta.fill(0.);
         let mut norm = 0.;
         for (i, &b) in self.b.iter().enumerate() {
             l.rhs[i] = b;
@@ -205,6 +204,30 @@ impl Cycle {
         let tolerance = self.absolute_sq.max(1e-18 * norm);
         if !norm.is_finite() || tolerance <= 0. {
             return Err("invalid local pressure RHS".into());
+        }
+        // Only use the preceding inner step of the same outer trial.
+        // Rebuild A and b first. Reject the guess unless its true squared
+        // residual is at least four times smaller than that of zero.
+        let mut retain = false;
+        if norm > tolerance && ratio > 0. && ratio <= 2. {
+            for x in &mut self.delta {
+                *x *= ratio;
+            }
+            let mut trial = 0.;
+            for i in 0..n {
+                let r = self.b[i] - l.matrix.action(&self.delta, i);
+                l.rhs[i] = r;
+                trial += r*r;
+            }
+            if trial < 0.25*norm {
+                retain = true;
+                norm = trial;
+            } else {
+                l.rhs.copy_from_slice(&self.b);
+            }
+        }
+        if !retain {
+            self.delta.fill(0.);
         }
         let mut previous = 0.;
         let mut iterations = 0;
@@ -257,5 +280,30 @@ impl Cycle {
             return Err(format!("local pressure convergence failure {fraction}"));
         }
         Ok((iterations, fraction.sqrt()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn warm_guess_rechecks_the_current_operator() {
+        let mut cycle = Cycle::new(vec![1.; 3], &[[0,1],[1,2]], &[]).unwrap();
+        let (weights, rhs) = cycle.system();
+        weights.copy_from_slice(&[0.2,0.45]);
+        rhs.copy_from_slice(&[-0.06,0.04,0.02]);
+        assert!(cycle.solve(0.).unwrap().0 > 0);
+        let expected = cycle.delta.clone();
+        assert_eq!(cycle.solve(1.).unwrap().0, 0);
+        assert_eq!(cycle.delta,expected);
+        let (weights, rhs) = cycle.system();
+        weights.fill(0.);
+        rhs.copy_from_slice(&[1., -1., 0.]);
+        assert_eq!(cycle.solve(1.).unwrap().0, 1);
+        assert_eq!(cycle.delta,[1.,-1.,0.]);
+        cycle.b.fill(0.);
+        cycle.solve(1.).unwrap();
+        assert_eq!(cycle.delta,[0.;3]);
     }
 }

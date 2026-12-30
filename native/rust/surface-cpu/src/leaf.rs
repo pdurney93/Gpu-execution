@@ -244,7 +244,8 @@ const GRAIN: usize = 256;
 // Keep named operations as concrete function items across the Rayon
 // boundary. In particular no indirect call per face or dry cell.
 fn chunk<C, T, F>((j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, F))))
-where F: Fn(&C, usize) -> T,
+where
+    F: Fn(&C, usize) -> T,
 {
     for (k, v) in slice.iter_mut().enumerate() {
         *v = op(ctx, skip + j * GRAIN + k);
@@ -252,7 +253,8 @@ where F: Fn(&C, usize) -> T,
 }
 
 fn pass_at<C: Sync, T: Send, F>(ctx: &C, out: &mut [T], skip: usize, op: F)
-where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+where
+    F: Fn(&C, usize) -> T + Copy + Send + Sync,
 {
     let out = &mut out[skip..];
     let n = out.len();
@@ -267,7 +269,8 @@ where F: Fn(&C, usize) -> T + Copy + Send + Sync,
 }
 
 fn pass<C: Sync, T: Send, F>(ctx: &C, out: &mut [T], op: F)
-where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+where
+    F: Fn(&C, usize) -> T + Copy + Send + Sync,
 {
     pass_at(ctx, out, 0, op);
 }
@@ -297,7 +300,9 @@ fn no_limit() -> f64 {
 
 fn limit_chunk<C, T: Limit, F>(
     (j, (slice, (ctx, skip, op))): (usize, (&mut [T], (&C, usize, F))),
-) -> f64 where F: Fn(&C, usize) -> T,
+) -> f64
+where
+    F: Fn(&C, usize) -> T,
 {
     let mut cap = no_limit();
     for (k, v) in slice.iter_mut().enumerate() {
@@ -307,12 +312,9 @@ fn limit_chunk<C, T: Limit, F>(
     cap
 }
 
-fn limited_pass<C: Sync, T: Send + Limit, F>(
-    ctx: &C,
-    out: &mut [T],
-    skip: usize,
-    op: F,
-) -> f64 where F: Fn(&C, usize) -> T + Copy + Send + Sync,
+fn limited_pass<C: Sync, T: Send + Limit, F>(ctx: &C, out: &mut [T], skip: usize, op: F) -> f64
+where
+    F: Fn(&C, usize) -> T + Copy + Send + Sync,
 {
     let n = out.len();
     if n >= 4096 && rayon::current_num_threads() > 1 {
@@ -453,7 +455,10 @@ fn update<const CHECK: bool>(
     if CHECK && demand > 0. && ctx.dt * demand > q[0] * s.area {
         // A negative sentinel wins even over an inadmissible trial.
         // Re-evaluate *all* budgets and incoming faces before committing.
-        return Update { cap: -1., ..Update::default() };
+        return Update {
+            cap: -1.,
+            ..Update::default()
+        };
     }
     if volume < -1e-12 * s.area || !volume.is_finite() || !finite(q) {
         return Update::default();
@@ -494,13 +499,27 @@ fn commit_faces(((volume, faces), (edges, dt)): ((&mut [f64], &[Interface]), (&[
     }
 }
 
-fn commit_dense(mesh: &Mesh, dt: f64, pending: &[Update], faces: &[Interface],
-                state: &mut [State], volume: &mut [f64]) {
+fn commit_dense(
+    mesh: &Mesh,
+    dt: f64,
+    pending: &[Update],
+    faces: &[Interface],
+    state: &mut [State],
+    volume: &mut [f64],
+) {
     if state.len() >= 16384 && rayon::current_num_threads() > 1 {
-        state.par_chunks_mut(1024).zip(pending.par_chunks(1024)).for_each(commit_cells);
-        volume.par_chunks_mut(1024)
+        state
+            .par_chunks_mut(1024)
+            .zip(pending.par_chunks(1024))
+            .for_each(commit_cells);
+        volume
+            .par_chunks_mut(1024)
             .zip(faces.par_chunks(1024))
-            .zip(mesh.edges.par_chunks(1024).zip(rayon::iter::repeat_n(dt, mesh.edges.len().div_ceil(1024))))
+            .zip(
+                mesh.edges
+                    .par_chunks(1024)
+                    .zip(rayon::iter::repeat_n(dt, mesh.edges.len().div_ceil(1024))),
+            )
             .for_each(commit_faces);
     } else {
         commit_cells((state, pending));
@@ -762,18 +781,27 @@ impl Engine {
                 // Check donor feasibility in the normal gather. Failure
                 // discards every provisional update, including receivers
                 // in other strips. No face or volume has been changed.
-                let projection = if project { self.pressure.as_ref() } else { None };
+                let projection = if project {
+                    self.pressure.as_ref()
+                } else {
+                    None
+                };
                 let mut next = if unit_donors {
                     limited_pass(
                         &(&fluxes, self.faces.as_slice(), projection),
-                        &mut self.pending[..n], 0, update::<true>,
+                        &mut self.pending[..n],
+                        0,
+                        update::<true>,
                     )
                 } else {
                     -1.
                 };
                 if next < 0. {
                     let factor = limited_pass(
-                        &(&fluxes, self.faces.as_slice()), &mut self.donor[..n], 0, draining,
+                        &(&fluxes, self.faces.as_slice()),
+                        &mut self.donor[..n],
+                        0,
+                        draining,
                     );
                     unit_donors = factor >= 1.;
                     if !unit_donors {
@@ -781,7 +809,9 @@ impl Engine {
                     }
                     next = limited_pass(
                         &(&fluxes, self.faces.as_slice(), projection),
-                        &mut self.pending[..n], 0, update::<false>,
+                        &mut self.pending[..n],
+                        0,
+                        update::<false>,
                     );
                 }
                 cap = mesh.maximum.min(next);
@@ -789,7 +819,14 @@ impl Engine {
                     return Err("negative or non-finite local Hancock trial".into());
                 }
                 if !a.compact && !one {
-                    commit_dense(mesh, dt, &self.pending, &self.faces, &mut self.state, &mut self.volume);
+                    commit_dense(
+                        mesh,
+                        dt,
+                        &self.pending,
+                        &self.faces,
+                        &mut self.state,
+                        &mut self.volume,
+                    );
                 } else {
                     for (p, &i) in a.ids.iter().enumerate() {
                         let out = self.pending[p];
@@ -861,20 +898,44 @@ mod tests {
     #[test]
     fn incoming_water_cannot_fund_simultaneous_outflow() {
         let mut mesh = Mesh {
-            physics: Physics { gravity: 9.81, dry: 1e-6, mixed: false },
-            cfl: 0.8, minimum: 0., maximum: 5., rule: 0, interior: 2,
-            sites: Vec::new(), edges: Vec::new(), links: Vec::new(),
+            physics: Physics {
+                gravity: 9.81,
+                dry: 1e-6,
+                mixed: false,
+            },
+            cfl: 0.8,
+            minimum: 0.,
+            maximum: 5.,
+            rule: 0,
+            interior: 2,
+            sites: Vec::new(),
+            edges: Vec::new(),
+            links: Vec::new(),
             offsets: vec![0, 1, 3, 4],
         };
         for _ in 0..3 {
-            mesh.sites.push(Site { bed: 0., width: [1.; 2], area: 1., skew: [0.; 4], complete: 0,
-                                  control: Control::default(), boundary: false });
+            mesh.sites.push(Site {
+                bed: 0.,
+                width: [1.; 2],
+                area: 1.,
+                skew: [0.; 4],
+                complete: 0,
+                control: Control::default(),
+                boundary: false,
+            });
         }
         for i in 0..2 {
-            mesh.edges.push(Edge { ends: [i, i+1], axis: 0, span: 1., width: 1.,
-                                   offset: [0.; 4], kind: 0, value: 0. });
+            mesh.edges.push(Edge {
+                ends: [i, i + 1],
+                axis: 0,
+                span: 1.,
+                width: 1.,
+                offset: [0.; 4],
+                kind: 0,
+                value: 0.,
+            });
         }
-        for (j, side) in [(0,0), (1,0), (0,1), (1,1)] {
+        for (j, side) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             mesh.links.push(Link::new(j, &mesh.edges[j], side));
         }
         let mut set = Active::new(3, 2);
@@ -882,7 +943,12 @@ mod tests {
         let mut base = [Base::default(); 3];
         base[0].q[0] = 1.;
         base[1].q[0] = 0.25;
-        let flux = Fluxes { mesh: &mesh, set: &set, base: &base, dt: 1. };
+        let flux = Fluxes {
+            mesh: &mesh,
+            set: &set,
+            base: &base,
+            dt: 1.,
+        };
         let mut faces = [Interface::default(); 2];
         for v in &mut faces {
             v.face.flux[0] = 0.5;
@@ -891,7 +957,10 @@ mod tests {
         let cap = limited_pass(&(&flux, &faces[..], None), &mut pending, 0, update::<true>);
         assert_eq!(cap, -1.);
         let mut donors = [1.; 3];
-        assert_eq!(limited_pass(&(&flux, &faces[..]), &mut donors, 0, draining), 0.5);
+        assert_eq!(
+            limited_pass(&(&flux, &faces[..]), &mut donors, 0, draining),
+            0.5
+        );
         scale(&mesh, &set, &donors, 0, &mut faces);
         assert!(limited_pass(&(&flux, &faces[..], None), &mut pending, 0, update::<false>) > 0.);
         assert_eq!(pending.map(depth), [0.5, 0.5, 0.25]);

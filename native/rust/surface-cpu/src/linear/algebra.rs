@@ -184,6 +184,29 @@ impl<'a, const N: usize> Local<'a, N> {
         out
     }
 
+    // Apply a short analytic chain rule to the first three local
+    // inputs before consuming any of the output seeds.
+    pub fn state_seed<const M: usize>(&self, addresses: [usize; M], y: &[Jet<N>; M]) -> [f64;3] {
+        let values: &[f64] = match &self.store {
+            Storage::Direct(v) => v,
+            Storage::Ordered(v, _) => v,
+        };
+        let mut seed = [0.; M];
+        for i in 0..M {
+            seed[i] = values[addresses[i]];
+        }
+        [product(&seed,y,0), product(&seed,y,1), product(&seed,y,2)]
+    }
+
+    pub fn accumulate(&mut self, index: usize, x: f64) {
+        if x != 0. {
+            match &mut self.store {
+                Storage::Direct(v) => v[index] += x,
+                Storage::Ordered(_, changes) => changes.add.push((index,x)),
+            }
+        }
+    }
+
     pub fn output<const M: usize>(self, addresses: [usize; M], y: [Jet<N>; M]) {
         let mut seed = [0.; M];
         match self.store {

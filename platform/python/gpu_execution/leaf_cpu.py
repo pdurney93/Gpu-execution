@@ -17,6 +17,7 @@ class LeafSurface(_Leaf):
 
     def _start(self, payload, *, threads=4):
         self.pressure = self.subcycle = False
+        self.warm_pressure = False
         self.cpu_policy = "hydraulic"
         self.predictor = "cell"
         self.threads = operator.index(threads)
@@ -65,6 +66,13 @@ class LeafSurface(_Leaf):
         self.cpu_policy = policy
         self.predictor = predictor
 
+    def set_warm_pressure(self, enabled):
+        """Reuse the last accepted inner pressure increment within each outer trial."""
+        if not (self.pressure and self.subcycle and isinstance(enabled, bool)):
+            raise ValueError("A boolean and a two-rate pressure plan are required")
+        self._call(f"warm {int(enabled)}")
+        self.warm_pressure = enabled
+
     def bind_pressure(self, model):
         """Reuse FloodWarp's packed row order and static multigrid aggregates."""
         cycle = model._pressure.mg
@@ -80,7 +88,7 @@ class LeafSurface(_Leaf):
 
     def _summary(self):
         values = self._call("statistics", out=np.empty(12, dtype="<f8"))
-        report = dict(pressure_rows=int(values[0]), pressure_levels=int(values[1]),
+        report = dict(warm_pressure=self.warm_pressure, pressure_rows=int(values[0]), pressure_levels=int(values[1]),
                       pressure_solves=int(values[2]), pressure_iterations=int(values[3]),
                       pressure_max_residual_ratio=float(values[4]),
                       pressure_prepare_s=float(values[5]), pressure_s=float(values[6]),

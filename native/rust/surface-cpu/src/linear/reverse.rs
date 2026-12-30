@@ -16,7 +16,7 @@ fn empty<const N: usize>(v: &[f64], first: usize) -> bool {
 pub fn finish(s: &Step, v: &mut [f64], i: usize, k: usize) {
     let n = s.layout.n;
     if v[i] != 0. || v[n + i] != 0. || v[2 * n + i] != 0. || v[3 * n + i] != 0. {
-        source::finish::<34>(s, v, i, k);
+        source::finish::<14>(s, v, i, k);
     }
 }
 
@@ -144,7 +144,7 @@ fn strip(((index, changes), job): ((usize, &mut Changes), &Job)) {
                             || v[2 * n + pos] != 0.
                             || v[3 * n + pos] != 0.
                         {
-                            source::finish_local(s, Local::<34>::ordered(v, changes), pos, k);
+                            source::finish_local(s, Local::<14>::ordered(v, changes), pos, k);
                         }
                     }
                     Pass::Trace if !empty::<11>(v, l.work(k) + MID) => {

@@ -133,6 +133,43 @@ def refined(control):
                     del os.environ["SURFACE_CPU_BIN"]
 
 
+def pressure_start():
+    """Measure full outer intervals with cold and warm packed pressure solves."""
+    from benchmarks import floodplain_six_weeks as flood
+    from benchmarks.floodplain_crest import CASE, _forcing, _set_state
+    from benchmarks.floodplain_switching import hydrograph
+
+    case, table = flood.read_case(CASE)
+    base, crest, _, recession = hydrograph(table)[:4]
+    with case.solver("rust:cpu") as spin:
+        _forcing(spin, case, (0,0,*base[2:]))
+        spin.run_device_loop(duration=base[1], sparse=True)
+        initial = spin.get_conservative_state().copy()
+    for method in ("packed", "diagonal"):
+        reference = {}
+        for warm in (False, True):
+            with case.solver("rust:cpu", integration=method) as solver:
+                _set_state(solver, initial)
+                solver.prepare()
+                solver._plan.set_warm_pressure(warm)
+                for name, seconds, flow, rain in (crest, recession):
+                    seconds = min(seconds, 120)
+                    _forcing(solver, case, (0,0,flow,rain))
+                    stats = solver.run_device_loop(duration=seconds)
+                    budget = solver.cumulative_accounting()
+                    assert abs(budget["residual"]) < 1.e-4
+                    assert stats["pressure_max_residual_ratio"]**2 <= 1.01
+                    q = solver.get_conservative_state().copy()
+                    volume = solver.get_interval_face_volumes().copy()
+                    if not warm:
+                        reference[name] = (q, volume)
+                    old, faces = reference[name]
+                    print("initial guess", json.dumps(dict(method=method, phase=name, warm=warm,
+                          stats=stats, budget=budget, maximum=np.max(abs(q-old), axis=0).tolist(),
+                          rms=np.sqrt(np.mean((q-old)**2,axis=0)).tolist(),
+                          face_max_m3=float(np.max(abs(faces-volume))))), flush=True)
+
+
 def adjoint(directory, control):
     """Same control mapping, four accepted steps and 4,096 calibration gauges."""
     from examples.orton_bradley.rust_calibration import scipy_fit
@@ -156,13 +193,14 @@ def adjoint(directory, control):
     np.testing.assert_array_equal(histories[0], histories[1])
 
 
-def series(directory, control):
+def series(directory, control, *, contraction=False):
     """Compare full-grid pullbacks, including final flux and integrated volume seeds."""
     from examples.orton_bradley.run_model import build_model
     from floodwarp.hydraulic_adjoint import Observation
 
     expected = None
-    for label, budgets in (("control", (2,)), ("candidate", (2, 8))):
+    control_budget = 8 if contraction else 2
+    for label, budgets in (("control", (control_budget,)), ("candidate", (2, 8))):
         if label == "control":
             os.environ["SURFACE_CPU_BIN"] = str(control)
         try:
@@ -194,6 +232,20 @@ def series(directory, control):
                         reverse = perf_counter()-start
                         grad["samples"] = op.predictions.copy()
                         if expected is None:
+                            expected = grad
+                        if contraction and label == "candidate" and budget == 2:
+                            # Changing the order of a transpose contraction changes
+                            # rounding. Check the entire gradient field against
+                            # the previous Jacobian and require exact agreement
+                            # between the two new checkpoint budgets.
+                            np.testing.assert_array_equal(grad["samples"], expected["samples"])
+                            errors = {}
+                            for field, value in grad.items():
+                                diff = np.linalg.norm(value - expected[field])
+                                scale = np.linalg.norm(expected[field])
+                                errors[field] = float(diff/max(1.e-30, scale))
+                                assert errors[field] < 1.e-12
+                            print("contraction", json.dumps(errors), flush=True)
                             expected = grad
                         for field, value in grad.items():
                             np.testing.assert_array_equal(value, expected[field], err_msg=field)
@@ -337,6 +389,8 @@ def orton(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--orton", type=Path)
+    parser.add_argument("--warm", action="store_true", help="profile pressure initialisation")
+    parser.add_argument("--contraction", type=Path, help="compare two transpose factorizations")
     parser.add_argument("--series", type=Path, help="control worker for repeated samples")
     parser.add_argument("--adjoint", type=Path, help="control worker for spatial inverse runs")
     parser.add_argument("--compare", type=Path, help="path to the release control worker")
@@ -345,7 +399,11 @@ if __name__ == "__main__":
     parser.add_argument("--refined", type=Path, help="release control worker for local mesh timing")
     parser.add_argument("--pressure", type=Path, help="release control worker for pressure profiling")
     args = parser.parse_args()
-    if args.history is not None:
+    if args.warm:
+        pressure_start()
+    elif args.contraction is not None:
+        series(args.orton, args.contraction, contraction=True)
+    elif args.history is not None:
         observation_history(args.history)
     elif args.regimes:
         regimes(args.orton)

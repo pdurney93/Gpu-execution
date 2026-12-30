@@ -243,6 +243,15 @@ fn request(engine: &mut Engine, r: &mut impl BufRead, line: &str) -> Result<Vec<
             )?);
             Ok(vec![])
         }
+        Some("warm") => {
+            let enabled = arg::<usize>(&mut words)?;
+            if enabled > 1 || engine.two.is_none() {
+                return Err("warm pressure requires subcycling".into());
+            }
+            let p = engine.pressure.as_mut().ok_or("missing pressure system")?;
+            p.warm = enabled != 0;
+            Ok(vec![])
+        }
         Some("policy") => {
             let measured = arg::<usize>(&mut words)?;
             let feedback = arg::<usize>(&mut words)?;

@@ -19,6 +19,8 @@ pub struct Projection {
     pub ids: Vec<usize>,
     pub levels: usize,
     pub auto: bool,
+    pub warm: bool,
+    pub previous_dt: f64,
     row: Vec<usize>,
     edge: Vec<usize>,
     faces: Vec<usize>,
@@ -52,6 +54,8 @@ impl Projection {
             ids,
             levels: 1 + parents.len(),
             auto,
+            warm: false,
+            previous_dt: 0.,
             row,
             edge,
             faces,
@@ -128,7 +132,13 @@ impl Projection {
         }
         self.stats.assembly += now.elapsed().as_secs_f64();
         let now = Instant::now();
-        let (iters, ratio) = self.cycle.solve()?;
+        let initial = if self.warm && self.previous_dt > 0. {
+            dt/self.previous_dt
+        } else {
+            0.
+        };
+        let (iters, ratio) = self.cycle.solve(initial)?;
+        self.previous_dt = dt;
         self.stats.solves += usize::from(iters > 0);
         self.stats.iterations += iters;
         self.stats.ratio = self.stats.ratio.max(ratio);

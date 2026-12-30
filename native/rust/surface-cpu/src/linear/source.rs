@@ -121,24 +121,36 @@ pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usiz
     for j in 0..3 {
         q[j] = a.input(b + j, e.first[k].q[j]);
     }
-    // Gather each accepted face exactly once per endpoint, with the
-    // two different hydrostatic corrections left outside donor scaling.
+    // The 16 incident face inputs and three bed-source inputs only
+    // affect the nonlinear second half through the corrected state.
+    // For the transpose keep its three independent columns and scatter
+    // their product analytically. The JVP still seeds every input.
     for axis in 0..2 {
         let d = g.width(axis);
         let mut sides = [[Jet::constant(0.); 3]; 2];
         for (side, face) in [k, k + d].into_iter().enumerate() {
             let origin = l.work(face);
             let f = e.faces[face][axis];
-            let (offset, scale) = if N > 1 && s.direct_flux {
-                (origin + FACE + 5 * axis, 1.)
+            let scale = if s.direct_flux {
+                1.
             } else {
                 let from = if f.flux[0] > 0. { face - d } else { face };
-                (origin + LIMITED + 3 * axis, e.donor[from])
+                e.donor[from]
             };
             for j in 0..3 {
-                sides[side][j] = a.input(offset + j, f.flux[j] * scale);
+                let value = f.flux[j] * scale;
+                sides[side][j] = if N == 1 {
+                    a.input(origin + LIMITED + 3 * axis + j, value)
+                } else {
+                    Jet::constant(value)
+                };
             }
-            let pressure = a.input(origin + FACE + axis * 5 + 4 - side, f.pressure[1 - side]);
+            let value = f.pressure[1 - side];
+            let pressure = if N == 1 {
+                a.input(origin + FACE + axis * 5 + 4 - side, value)
+            } else {
+                Jet::constant(value)
+            };
             sides[side][axis + 1] = sides[side][axis + 1] - pressure;
         }
         let dt = s.trial.dt / g.geo[k].size[axis];
@@ -146,18 +158,45 @@ pub fn finish_local<const N: usize>(s: &Step, mut a: Local<N>, i: usize, k: usiz
             q[j] = q[j] + dt * (sides[0][j] - sides[1][j]);
         }
     }
-    let mid = a.input(b + MID, e.mid[k].mid[0]);
     for axis in 0..2 {
-        let slope = a.input(b + SX + axis * 4, e.mid[k].slopes[axis][0]);
-        q[axis + 1] = q[axis + 1] - (s.trial.dt / g.geo[k].size[axis]) * g.gravity * mid * slope;
+        let mid = e.mid[k].mid[0];
+        let slope = e.mid[k].slopes[axis][0];
+        let factor = s.trial.dt / g.geo[k].size[axis] * g.gravity;
+        if N == 1 {
+            let h = a.input(b + MID, mid);
+            let gradient = a.input(b + SX + axis * 4, slope);
+            q[axis + 1] = q[axis + 1] - factor * h * gradient;
+        } else {
+            q[axis + 1].x -= factor * mid * slope;
+        }
     }
     let first = a.input(b + 3, e.first[k].taken);
     let soil = a.input(l.field(3, i), e.pending[k].soil);
     let rough = a.input(l.field(5, i), e.state.controls[k].n);
     let wet = drag(&e.grid, q, rough, 0.5 * s.trial.dt);
     let ([h, x, y], lost) = exchange(&mut a, s, i, k, wet, soil + first, true, first);
-    a.output(
-        [i, l.field(1, i), l.field(2, i), l.field(3, i)],
-        [h, x, y, soil + (first + lost)],
-    );
+    let ids = [i, l.field(1, i), l.field(2, i), l.field(3, i)];
+    let result = [h, x, y, soil + (first + lost)];
+    if N > 1 {
+        let seed = a.state_seed(ids, &result);
+        let mut height = 0.;
+        for axis in 0..2 {
+            let dt = s.trial.dt / g.geo[k].size[axis];
+            let d = g.width(axis);
+            for (side, face) in [k,k+d].into_iter().enumerate() {
+                let origin = l.work(face);
+                let flux = if s.direct_flux { FACE + 5 * axis } else { LIMITED + 3 * axis };
+                let sign = if side == 0 { dt } else { -dt };
+                for j in 0..3 {
+                    a.accumulate(origin + flux + j, sign * seed[j]);
+                }
+                a.accumulate(origin + FACE + 5 * axis + 4 - side, -sign * seed[axis+1]);
+            }
+            let force = -dt * g.gravity * seed[axis+1];
+            height += force * e.mid[k].slopes[axis][0];
+            a.accumulate(b+SX+4*axis, force * e.mid[k].mid[0]);
+        }
+        a.accumulate(b+MID,height);
+    }
+    a.output(ids, result);
 }

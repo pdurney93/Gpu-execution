@@ -679,7 +679,7 @@ fn flux(
         if !g.graded && !g.low_froude && out.len() >= 4 && std::is_x86_feature_detected!("avx2") {
             // SAFETY: AVX2 and OS YMM support checked. Each helper
             // operates on four-element arrays in this interior strip.
-            unsafe { contact::block(g,mid,start,out,&mut b.speed) }
+            unsafe { contact::block(g, mid, start, out, &mut b.speed) }
             return;
         }
         for (j, v) in out.iter_mut().enumerate() {

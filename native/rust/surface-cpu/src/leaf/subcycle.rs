@@ -187,6 +187,11 @@ impl Subcycle {
         let mut inner = 0;
         let mut cap = m.maximum;
         let mut pressure = w.pressure;
+        if let Some(p) = &mut pressure {
+            // No predictor state crosses an outer rejection, method
+            // switch, restart or forcing boundary.
+            p.previous_dt = 0.;
+        }
         let saved = self.suggestion;
         // The first proposal uses the saved state. Subsequent proposals
         // are reduced with the fast update. A retry can only decrease dt.
