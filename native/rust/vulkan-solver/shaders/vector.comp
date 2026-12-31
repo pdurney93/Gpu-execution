@@ -488,14 +488,19 @@ void main() {
 #endif
             head2=equivalent*equivalent;
         }
+        // Keep the local flux gate independent of the component datum.
+        // Only the unshared derivative can amplify local head rounding.
+        double loss=2.220446049250313e-16LF*abs(h)*abs(anchor);
 #if DIRECTED
-        if(diag==0.0LF && flow!=0.0LF) failed=1.0LF;
+        double local=max(1.e-12LF,through*1.e-10LF)+loss+roundoff;
+        if((diag==0.0LF && flow!=0.0LF) || abs(flow)>local || !finite64(local)) failed=1.0LF;
 #else
         double relative=p.parent!=0 ? 2.e-6LF : 1.e-11LF;
 #if STREAMS
         if(s[24]>0.0LF) anchor=s[24];
 #endif
-        double allowance=anchor>0.0LF?anchor*1.e-6LF:max(1.e-12LF,through*relative);
+        double local=max(1.e-12LF,through*relative);
+        double allowance=anchor>0.0LF?min(anchor*1.e-6LF,local+loss):local;
         if (abs(flow)>allowance+roundoff || !finite64(allowance+roundoff)) failed=1.0LF;
 #endif
         if (!finite64(h) || abs(h)>=1.e20LF) atomicOr(control[0],2u);

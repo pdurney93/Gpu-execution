@@ -320,6 +320,29 @@ class ClientTest(unittest.TestCase):
                     expected, _ = reference.solve_linearized(rhs, transpose=transpose)
                     np.testing.assert_allclose(result, expected)
 
+    def test_directed_perched_group_and_wet_inflow(self):
+        import numpy as np
+
+        # Free cells precede prescribed cells in the mobility arrays.
+        # A northern donor remains wet at the lower zero-flow endpoint.
+        state = np.array([2, 1, 1, 0, 1]).reshape(1, 5, 1)
+        north = np.array([1., 1., 0., 0., 0.]).reshape(state.shape)
+        for fixed in (1., 3.):
+            step = dict(source=[0., 0., .25], prescribed=[fixed],
+                        exchanges=[(2, 1., 4., 0., 0.)])
+            fields = dict(state=state, initial=np.full(5, 4.),
+                          faces=(state*0, north, state*0),
+                          mobility=([2., 2., 0., 0.], [2., 2., 4., 4.]),
+                          drain=(.08, 1., 50.), periods=[step])
+            for paired in (False, True):
+                with self.subTest(fixed=fixed, paired=paired), Session(
+                        os.environ["FINITE_VOLUME_BIN"], fields, 8, head_pair=paired) as plan:
+                    report, = plan.run()
+                    self.assertTrue(report["physical_accepted"])
+                    self.assertEqual(report["failed_local_rows"], 0)
+                    want = max(2., fixed)
+                    np.testing.assert_allclose(plan.field(0), [want, want, 4.25], atol=1.e-8, rtol=0.)
+
     def test_directed_plane_inverse_and_checkpoint(self):
         import numpy as np
 
