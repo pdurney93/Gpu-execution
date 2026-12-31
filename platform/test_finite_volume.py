@@ -597,6 +597,33 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "allocation"):
                 plan.rebind(fields)
 
+    def test_prescribed_stage_forcing(self):
+        import numpy as np
+        from unittest.mock import patch
+
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        step = dict(source=[1.], transfer=[2.], ambient=[8.], prescribed=[],
+                    channels=[(0, 1, 1., 1., 0., 0., 1., 0., 0., 0.)])
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3,
+                      mobility=([0.], [-1.]), periods=[step])
+        for bad in (0., 1., float("nan")):
+            with self.assertRaises(ValueError):
+                Session(binary, fields, 8, prescribed_stage=True, stage_linear_tolerance=bad)
+        with self.assertRaises(ValueError):
+            Session(binary, fields, 8, stage_linear_tolerance=.0003)
+        with patch.dict(os.environ, {"DW_VK_STAGE_LINEAR_TOLERANCE": "0.0003"}):
+            with Session(binary, fields, 8, prescribed_stage=True, stage_linear_tolerance=1.e-5) as plan:
+                reference = plan.run()[0]["linear"][0]["target"]
+            with Session(binary, fields, 8, prescribed_stage=True) as plan:
+                self.assertEqual(plan.settings["stage_linear_tolerance"], .0003)
+                for _ in range(2):
+                    result = plan.run()[0]
+                    self.assertAlmostEqual(result["linear"][0]["target"]/reference, 30.)
+                    self.assertTrue(result["physical_accepted"])
+                    self.assertAlmostEqual(plan.field(0)[0], 8.5)
+                    plan.rebind(fields)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

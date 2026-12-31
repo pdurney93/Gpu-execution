@@ -308,6 +308,17 @@ A changing layout or restraint invalidates recorded addresses and values.
 The application independently checks each actual wet component, fluxes
 and storage at its accepted heads.
 
+For strict prescribed-stage FGMRES the default relative inner target
+is 1e-5. Pass `stage_linear_tolerance=0.0003` to a prescribed-stage
+Session or set `DW_VK_STAGE_LINEAR_TOLERANCE=0.0003` before starting
+a DarcyWarp forward process. Explicit Session settings take precedence.
+Use a fresh session when changing the target. The environment override
+is ignored for IMS, linearized and non-prescribed sessions. The client
+checks the worker's FP64 setting at startup and rejects an unsupported
+override. The recorded metrics dispatch multiplies the initial scaled
+residual norm by the selected factor. This leaves the true residual
+verification, Newton line search and physical acceptance gates intact.
+
 ### Implicit thermal advection
 
 Transport::prepare_heat uses upwind advection. Transport::prepare_tvd

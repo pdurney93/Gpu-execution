@@ -184,9 +184,17 @@ class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None):
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None):
         env = os.environ.copy()
         env['DW_VK_REPLY_TIMINGS'] = '1'
+        requested = env.pop("DW_VK_STAGE_LINEAR_TOLERANCE", None)
+        if (stage_linear_tolerance is None and requested is not None
+                and prescribed_stage and not linearize and ims is None):
+            stage_linear_tolerance = float(requested)
+        if stage_linear_tolerance is not None:
+            if not prescribed_stage or ims is not None or not 0. < stage_linear_tolerance < 1.:
+                raise ValueError("stage_linear_tolerance requires strict prescribed stage and a value in (0, 1)")
+            env["DW_VK_STAGE_LINEAR_TOLERANCE"] = str(float(stage_linear_tolerance))
         self.ims = ims
         env.pop("DW_VK_IMS", None)
         if ims is not None:
@@ -213,6 +221,8 @@ class Session(_Worker):
             if parts:
                 self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
+            if stage_linear_tolerance is not None and self.settings.get("stage_linear_tolerance") != stage_linear_tolerance:
+                raise RuntimeError("Worker did not confirm prescribed-stage linear tolerance")
             self._remember_static(parts)
             self._retained = 0
             self._retired = False

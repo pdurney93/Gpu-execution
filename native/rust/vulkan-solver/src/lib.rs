@@ -144,6 +144,14 @@ unsafe fn cycle(cmd: &mut Commands<'_>, levels: &[Params], col: i32, depth: usiz
         relax(cmd, p, true, false);
     }
 }
+fn stage_forcing(raw: Option<&str>) -> Result<f64> {
+    let tolerance: f64 = raw.unwrap_or("1e-5").parse()?;
+    if !(tolerance > 0. && tolerance < 1.) {
+        return Err("prescribed-stage linear tolerance must be between zero and one".into());
+    }
+    Ok(tolerance)
+}
+
 struct Graph {
     restore: Replay,
     assembly: Vec<Replay>,
@@ -370,7 +378,7 @@ impl Graph {
         cmd.launch("scaled_norm", f, 256);
         cmd.finish(true)
     }
-    unsafe fn record(e: &Engine, m: &Model) -> Result<Self> {
+    unsafe fn record(e: &Engine, m: &Model, stage: Option<f64>) -> Result<Self> {
         let f = m.levels[0];
         let cmd = e.record()?;
         cmd.restore(f);
@@ -469,15 +477,20 @@ impl Graph {
             p[26] = i32::from(refresh);
             // Physical and metric reductions share the profile. Neither
             // dispatch reads the hierarchy parent offset.
-            p[9] =
-                i32::from(reaches > 0 && env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1"));
+            p[9] = i32::from(stage.is_some());
             cmd.launch("physical", p, p[0]);
             if refresh {
                 // Current-coefficient lines depend on the actual DRN/RIV
                 // active set. A rejected trial never leaves stale factors.
                 Self::factors(&mut cmd, m);
             }
-            cmd.launch("metrics", p, 256);
+            // Only the metrics dispatch borrows kids and nc for the FP64 target.
+            let mut metrics = p;
+            if let Some(tolerance) = stage {
+                metrics[10] = tolerance.to_bits() as i32;
+                metrics[11] = (tolerance.to_bits() >> 32) as i32;
+            }
+            cmd.launch("metrics", metrics, 256);
             if m.directed() {
                 for name in ["roots", "join", "labels", "grounded", "local_plane"] {
                     cmd.launch(name, p, p[0]);
@@ -1012,12 +1025,31 @@ impl Plan {
         unsafe {
             let e = Engine::new(&model, mode, pci)?;
             let now = Instant::now();
-            let graph = Graph::record(&e, &model)?;
+            let stage = if model.schedule.as_ref().is_some_and(|s| s.reaches > 0)
+                && env::var("DW_VK_PRESCRIBED_STAGE").as_deref() == Ok("1")
+            {
+                let raw = env::var_os("DW_VK_STAGE_LINEAR_TOLERANCE");
+                let value = match &raw {
+                    Some(v) => Some(v.to_str().ok_or("invalid stage tolerance")?),
+                    None => None,
+                };
+                if value.is_some() && Ims::read()?.is_some() {
+                    return Err("stage linear override conflicts with IMS".into());
+                }
+                Some(stage_forcing(value)?)
+            } else {
+                None
+            };
+            let graph = Graph::record(&e, &model, stage)?;
             let record = now.elapsed().as_secs_f64();
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                match stage {
+                    Some(x) => x.to_string(),
+                    None => "null".to_string(),
+                },
                 !model.face_owners.is_empty(),
                 model.sensitivity.as_ref().is_some_and(|s| s.linearized),
                 if e.tight_derivatives { 1e-12 } else { 1e-11 },
@@ -1218,7 +1250,17 @@ impl Plan {
 
 #[cfg(test)]
 mod ims_tests {
-    use super::Ims;
+    use super::{stage_forcing, Ims};
+
+    #[test]
+    fn prescribed_stage_linear_target() {
+        assert_eq!(stage_forcing(None).unwrap(), 1e-5);
+        assert_eq!(stage_forcing(Some("3e-4")).unwrap(), 0.0003);
+        for bad in ["", "nan", "inf", "-1", "0", "1", "1.1"] {
+            assert!(stage_forcing(Some(bad)).is_err());
+        }
+    }
+
     #[test]
     fn unscaled_inner_residual_and_last_increment() {
         let mut ims = Ims {

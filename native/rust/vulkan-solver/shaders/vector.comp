@@ -546,8 +546,11 @@ void main() {
     if (lane==0) {
         beta=sqrt(l2);
 #if STREAMS
-        // Packed SFR uses tighter forcing on transient steps.
-        target=max((p.parent!=0 || s[20]==0.0LF ? 1.e-5LF : 1.e-8LF)*beta,tiny);
+        // Prescribed-stage FGMRES uses the plan's relative target.
+        // Routed SFR keeps its tighter transient forcing.
+        double forcing=p.parent!=0 ? packDouble2x32(uvec2(p.kids,p.nc))
+                                    : (s[20]==0.0LF ? 1.e-5LF : 1.e-8LF);
+        target=max(forcing*beta,tiny);
 #else
         target=max(0.01LF*beta,tiny);
 #endif
