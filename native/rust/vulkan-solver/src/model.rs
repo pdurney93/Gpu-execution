@@ -289,7 +289,7 @@ impl Model {
         let rhs = offset(&mut doubles, n);
         let delta = offset(&mut doubles, n);
         let work = offset(&mut doubles, n);
-        let partials = offset(&mut doubles, n.div_ceil(256) * 9);
+        let partials = offset(&mut doubles, n.div_ceil(256) * 11); // two extra IMS reductions per workgroup
         let mut z_size = restart * n;
         let mut unrestrained = Vec::new();
         let mut levels: Vec<Params> = Vec::new();

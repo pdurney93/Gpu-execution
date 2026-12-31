@@ -23,6 +23,16 @@ void twoSum(double x,double y,out double hi,out double lo) {
 void main() {
     int i=id;
 #if defined(ROTATE)
+    if(p.offset==-2) {
+        // One scalar dispatch checks the workgroup maxima and disables
+        // the rest of this Arnoldi batch, without a new host readback.
+        double change=0.0LF;
+        for(int k=0;k<blocks;++k) change=max(change,d[p.part+9*blocks+k]);
+        if(change<=packDouble2x32(uvec2(p.parent,p.kids))) stopped=1.0LF;
+        if(stopped!=0.0LF)
+            for(int k=0;k<p.option;k+=3) control[4+k]=0u;
+        return;
+    }
     int j=p.col;
     double r=sqrt(product), square=0.0LF;
     iterations+=1.0LF;
@@ -49,7 +59,18 @@ void main() {
     stopped=happy?2.0LF:(abs(g(j+1))<=estimate?1.0LF:(j+1==p.restart?3.0LF:0.0LF));
     // Integrated transport can retry with a smaller timestep. Stop at
     // its exact limit, including when the limit falls inside a batch.
-    if(p.offset!=0 && iterations>=s[18]) stopped=3.0LF;
+    if(p.offset==1 && iterations>=s[18]) stopped=3.0LF;
+    if(p.offset==-1) {
+        // Difference of consecutive least squares solutions. Reuse y,
+        // which is overwritten by the ordinary backsolve at block end.
+        for(int arow=j;arow>=0;--arow) {
+            double change=arow==j ? g(j) : 0.0LF;
+            for(int k=arow+1;k<=j;++k) change-=H(arow,k)*y(k);
+            y(arow)=change/H(arow,arow);
+        }
+        if(iterations>=double(p.row)) stopped=3.0LF;
+        return;
+    }
     if(stopped!=0.0LF)
         for(int k=0;k<p.option;k+=3) control[4+k]=0u;
 #elif defined(BACKSOLVE)
@@ -62,19 +83,19 @@ void main() {
 #elif defined(CORRECTION)
     double value=0.0LF;
     if (i<p.n) {
-        value=d[p.delta+i];
+        if(p.offset!=-1) value=d[p.delta+i];
         for(int j=0;j<int(columns);++j) value+=y(j)*z[j*p.n+i];
 #if DIRECTED
         if(weight(i,5)!=0.0LF) value=0.0LF;
 #endif
-        d[p.delta+i]=value;
+        if(p.offset!=-1) d[p.delta+i]=value;
     }
     limits[lane]=abs(value);
     for(int step=128;step>0;step/=2) {
         barrier();
         if(lane<step) limits[lane]=max(limits[lane],limits[lane+step]);
     }
-    if (lane==0) d[p.part+8*blocks+group]=limits[0];
+    if(lane==0) d[p.part+(p.offset==-1?9:8)*blocks+group]=limits[0];
 #elif defined(GRADIENT)
     if(i>=p.n) return;
     int t=indices[p.dis+i];
@@ -143,6 +164,24 @@ void main() {
     }
 #endif
     if(p.option==0) {
+        if(p.col<0) {
+            // These slots are dead between correction and the next Arnoldi pass.
+            for(int channel=9;channel<=10;channel++) {
+                bool l2=channel==10 && p.col==-2;
+                double u=0.0LF;
+                for(int j=lane;j<blocks;j+=256) {
+                    double val=d[p.part+channel*blocks+j];
+                    u=l2 ? u+val : max(u,val);
+                }
+                limits[lane]=u;
+                for(int step=128;step>0;step/=2) {
+                    barrier();
+                    if(lane<step) limits[lane]=l2 ? limits[lane]+limits[lane+step] : max(limits[lane],limits[lane+step]);
+                }
+                if(lane==0) s[channel==9?8:5]=l2 ? sqrt(limits[0]) : limits[0];
+                barrier();
+            }
+        }
         double m=0.0LF;
         for(int j=lane;j<blocks;j+=256) m=max(m,d[p.part+8*blocks+j]);
         limits[lane]=m;

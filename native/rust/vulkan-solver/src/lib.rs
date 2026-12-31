@@ -227,6 +227,11 @@ impl KrylovGraph {
     ) -> Result<Replay> {
         let f = equation.params();
         let restart = f[29] as usize;
+        let ims = if matches!(equation, Equation::Groundwater(_)) {
+            Ims::read()?
+        } else {
+            None
+        };
         if batch > 1 {
             cmd.begin_batch();
         }
@@ -268,6 +273,15 @@ impl KrylovGraph {
             }
             p[31] = 0;
             p[30] = i32::from(matches!(equation, Equation::Scalar(_)));
+            if let Some(rule) = ims {
+                p[30] = -1;
+                p[27] = rule.inner_limit.try_into()?;
+                cmd.launch("rotate", p, 1);
+                cmd.launch("correction", p, p[0]);
+                p[30] = -2;
+                p[9] = rule.change.to_bits() as i32;
+                p[10] = (rule.change.to_bits() >> 32) as i32;
+            }
             cmd.launch("rotate", p, 1);
         }
         // On the last batch the host always requests a correction. Restore
@@ -279,7 +293,12 @@ impl KrylovGraph {
         cmd.finish(true)
     }
     unsafe fn correction(cmd: &mut Commands<'_>, equation: Equation) {
-        let f = equation.params();
+        let mut f = equation.params();
+        if matches!(equation, Equation::Groundwater(_)) {
+            if let Ok(Some(ims)) = Ims::read() {
+                f[26] = if ims.norm >= 2 { -2 } else { -1 };
+            }
+        }
         cmd.launch("backsolve", f, 1);
         cmd.launch("correction", f, f[0]);
         match equation {
@@ -516,6 +535,7 @@ impl Stats {
         model: Option<&Model>,
         budget: usize,
     ) -> Result<Vec<f64>> {
+        let ims = if model.is_some() { Ims::read()? } else { None };
         let mut residuals = vec![self.report[1]];
         loop {
             for (k, cmd) in g.columns.iter().enumerate() {
@@ -554,6 +574,14 @@ impl Stats {
             }
             let r = self.report;
             residuals.push(r[1]);
+            if let Some(rule) = ims {
+                if rule.inner(r[8], r[5], r[7] as usize)
+                    || (rule.norm == 1 && r[8] <= rule.change && r[5] <= rule.residual)
+                    || r[7] >= budget as f64
+                {
+                    break;
+                }
+            }
             if r[1] <= r[2] || (model.is_none() && r[7] >= budget as f64) {
                 break;
             }
@@ -585,6 +613,62 @@ impl Stats {
         Ok(())
     }
 }
+#[derive(Clone, Copy)]
+struct Ims {
+    outer: f64,
+    change: f64,
+    residual: f64,
+    norm: usize,
+    outer_limit: usize,
+    inner_limit: usize,
+}
+
+impl Ims {
+    fn read() -> Result<Option<Self>> {
+        let Some(raw) = env::var_os("DW_VK_IMS") else {
+            return Ok(None);
+        };
+        let text = raw.to_str().ok_or("non-UTF8 IMS controls")?;
+        let values: Vec<&str> = text.split(',').collect();
+        if values.len() != 6 {
+            return Err("expected six IMS controls".into());
+        }
+        let result = Self {
+            outer: values[0].parse()?,
+            change: values[1].parse()?,
+            residual: values[2].parse()?,
+            norm: values[3].parse()?,
+            outer_limit: values[4].parse()?,
+            inner_limit: values[5].parse()?,
+        };
+        for x in [result.outer, result.change, result.residual] {
+            if !(x.is_finite() && x > 0.) {
+                return Err("invalid IMS tolerance".into());
+            }
+        }
+        if result.norm > 4 || result.inner_limit == 0 || result.outer_limit == 0 {
+            return Err("invalid IMS option or iteration limits".into());
+        }
+        Ok(Some(result))
+    }
+
+    fn inner(self, increment: f64, residual: f64, it: usize) -> bool {
+        if !increment.is_finite() || !residual.is_finite() {
+            return false;
+        }
+        let dv = increment <= self.change;
+        let rc = residual <= self.residual;
+        residual == 0.
+            || match self.norm {
+                0 | 4 => dv && rc,
+                1 => dv && rc && it == 1,
+                2 => dv || rc,
+                3 => dv,
+                _ => false,
+            }
+    }
+}
+
 unsafe fn solve(
     e: &Engine,
     g: &Graph,
@@ -631,7 +715,23 @@ unsafe fn solve(
     } else {
         (2000, 2000, 20)
     };
-    while stats.report[14] == 0. {
+    let ims = Ims::read()?;
+    let (outer, inner) = if let Some(rule) = ims {
+        (rule.outer_limit, rule.inner_limit)
+    } else {
+        (outer, inner)
+    };
+    let mut stop = String::new();
+    if ims.is_some() && stats.report[9] == 0. {
+        stop = String::from(
+            r#""ims_closed":true,"ims_inner_change":0,"ims_inner_residual":0,"ims_outer_change":0,"#,
+        );
+    }
+    while if ims.is_some() {
+        stop.is_empty()
+    } else {
+        stats.report[14] == 0.
+    } {
         if history.len() >= outer {
             return Err("Newton budget exhausted".into());
         }
@@ -680,8 +780,32 @@ unsafe fn solve(
                 return Err("line search failed".into());
             }
         }
+        if let Some(rule) = ims {
+            if !r[8].is_finite() || !r[5].is_finite() {
+                return Err("nonfinite IMS reduction".into());
+            }
+            if backtracks == 0
+                && r[16] == 1.
+                && (!model.directed() || r[18] == 0.)
+                && r[17] <= rule.outer
+                && rule.inner(r[8], r[5], r[7] as usize)
+            {
+                stop = format!(
+                    r#""ims_closed":true,"ims_inner_change":{},"ims_inner_residual":{},"ims_outer_change":{},"#,
+                    r[8], r[5], r[17]
+                );
+            }
+        }
+        let inner_evidence = if ims.is_some() {
+            format!(
+                r#""ims_inner_change":{},"ims_inner_residual":{},"#,
+                r[8], r[5]
+            )
+        } else {
+            String::new()
+        };
         history.push(format!(
-            r#"{{"iterations":{},"target":{},"residuals":{:?},"max_change":{},"alpha":{},"shift":{},"backtracks":{backtracks}}}"#,
+            r#"{{{inner_evidence}"iterations":{},"target":{},"residuals":{:?},"max_change":{},"alpha":{},"shift":{},"backtracks":{backtracks}}}"#,
             r[7], r[2], residuals, r[17], r[16]*0.5_f64.powi(backtracks),r[18]
         ));
     }
@@ -714,7 +838,7 @@ unsafe fn solve(
         .join(",");
     writeln!(
         log,
-        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},{budget}"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
+        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},{budget}{stop}"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
         stats.gpu_ns,
         stats.submit_ns,
         stats.wait_ns,
@@ -1089,5 +1213,32 @@ impl Plan {
             output.write_all(&v.to_le_bytes())?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod ims_tests {
+    use super::Ims;
+    #[test]
+    fn unscaled_inner_residual_and_last_increment() {
+        let mut ims = Ims {
+            outer: 0.001,
+            change: 0.0001,
+            residual: 0.5,
+            norm: 0,
+            outer_limit: 40,
+            inner_limit: 200,
+        };
+        assert!(ims.inner(0.0001, 0.5, 2));
+        assert!(!ims.inner(0.0002, 0.4, 1));
+        assert!(!ims.inner(0.00005, 0.51, 1));
+        assert!(!ims.inner(f64::NAN, 0., 1));
+        ims.norm = 1;
+        assert!(ims.inner(0.0001, 0.5, 1));
+        assert!(!ims.inner(0.0001, 0.5, 2));
+        ims.norm = 2;
+        assert!(ims.inner(0.0002, 0.4, 2));
+        ims.norm = 3;
+        assert!(!ims.inner(0.0002, 0.4, 2));
     }
 }

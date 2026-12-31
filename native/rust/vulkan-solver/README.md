@@ -425,3 +425,25 @@ exchange on the selected Courant branch. Use the continuity bound and
 the depth tolerance together. Repeated inverse rating solves inside the
 old discharge loop took most of the transient runtime. Keep the ordinary
 rectangular specialization for models without tables.
+
+### Optional IMS stopping tests for groundwater
+
+The default worker keeps its strict physical convergence and local row
+checks. A groundwater client may supply the Python Session argument
+`ims=(outer_change, inner_change, residual, norm, outer_limit, inner_limit)`.
+The adapter resolves inherited values before creating the worker. The
+session sets DW_VK_IMS only on its child. Use a fresh session to change
+settings. The norm codes 0 through 4 are infinity, STRICT, L2NORM_RCLOSE,
+RELATIVE_RCLOSE and L2NORM_RELATIVE_RCLOSE in MODFLOW 6.8.2 order.
+
+The recorded graph obtains the last inner increment from the triangular
+factor and the same Z vectors used for the correction. The difference
+between the two consecutive least squares solutions solves R dy = e_k g_k.
+Its maximum absolute head change can trigger an early true residual check.
+The verification kernel removes the row scaling before reduction. The
+worker requires a full Newton update within the outer change limit and
+positive inner closure. The report exposes ims_closed, ims_outer_change,
+ims_inner_change and ims_inner_residual. The separate physical_accepted
+and failed_local_rows fields still describe strict physical checks.
+Continue to qualify water budgets independently. Restart policy, inexact
+intermediate solves and the underlying numerical algorithm remain native.

@@ -229,12 +229,14 @@ void main() {
         if(!finite64(beta) || !finite64(target)) s[0]=10.0LF;
     }
 #elif defined(JACOBIAN) || defined(VERIFY)
+    double raw=0.0LF;
     double term=0.0LF;
     if(i<p.n){
         int t=indices[p.dis+i];
         double value=action(t);
 #ifdef VERIFY
         value=d[p.rhs+i]-value;
+        if(p.col<0) raw=abs(value*d[p.scale+t]);
         term=value*value;
 #else
         term=value*v[i];
@@ -242,6 +244,17 @@ void main() {
         d[p.w+i]=value;
     }
     partialSum(0,term);
+#ifdef VERIFY
+    if(p.col<0) {
+        barrier();
+        scratch[lane]=p.col==-2 ? raw*raw : raw;
+        for(int k=128;k>0;k/=2) {
+            barrier();
+            if(lane<k) scratch[lane]=p.col==-2 ? scratch[lane]+scratch[lane+k] : max(scratch[lane],scratch[lane+k]);
+        }
+        if(lane==0) d[p.part+10*blocks+group]=scratch[0];
+    }
+#endif
 #elif defined(BUDGET)
     // Once per accepted endpoint. Use the same packed previous head and
     // coefficients as PHYSICAL, before the next STAGE replaces them.

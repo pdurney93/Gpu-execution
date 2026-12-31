@@ -184,9 +184,13 @@ class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False):
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None):
         env = os.environ.copy()
         env['DW_VK_REPLY_TIMINGS'] = '1'
+        self.ims = ims
+        env.pop("DW_VK_IMS", None)
+        if ims is not None:
+            env["DW_VK_IMS"] = ",".join(map(str, ims))
         env['DW_VK_PRESCRIBED_STAGE'] = str(int(prescribed_stage))
         env['DW_VK_LINEARIZE'] = str(int(linearize))
         env['DW_VK_LINES'] = str(int(lines))
