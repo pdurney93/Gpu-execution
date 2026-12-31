@@ -624,6 +624,17 @@ class ClientTest(unittest.TestCase):
                     self.assertAlmostEqual(plan.field(0)[0], 8.5)
                     plan.rebind(fields)
 
+        closure = (3.e-5, 3.e-5, .002, .001, .0003)
+        with self.assertRaises(ValueError):
+            Session(binary, fields, 8, prescribed_stage=True, stage_closure=closure[:-1])
+        with Session(binary, fields, 8, prescribed_stage=True, stage_linear_tolerance=.01,
+                     stage_closure=closure) as plan:
+            self.assertEqual(plan.settings["experimental_stage_closure"], list(closure))
+            result = plan.run()[0]
+            self.assertAlmostEqual(result["linear"][0]["target"]/reference, 30.)
+            self.assertTrue(result["physical_accepted"])
+            self.assertAlmostEqual(plan.field(0)[0], 8.5)
+
     def test_routed_rebind_changes_active_exchange_count(self):
         import numpy as np
 

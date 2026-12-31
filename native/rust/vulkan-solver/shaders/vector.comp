@@ -508,12 +508,14 @@ void main() {
         double local=max(1.e-12LF,through*1.e-10LF)+loss+roundoff;
         if((diag==0.0LF && flow!=0.0LF) || abs(flow)>local || !finite64(local)) failed=1.0LF;
 #else
-        double relative=p.parent!=0 ? 2.e-6LF : 1.e-11LF;
+        double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : (p.parent!=0 ? 2.e-6LF : 1.e-11LF);
+        double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-6LF;
 #if STREAMS
         if(s[24]>0.0LF) anchor=s[24];
 #endif
-        double local=max(1.e-12LF,through*relative);
-        double allowance=anchor>0.0LF?min(anchor*1.e-6LF,local+loss):local;
+        double localLimit=p.parent==2 ? packDouble2x32(uvec2(p.kids,p.nc)) : 1.e-12LF;
+        double local=max(localLimit,through*relative);
+        double allowance=anchor>0.0LF?min(anchor*headLimit,local+loss):local;
         if (abs(flow)>allowance+roundoff || !finite64(allowance+roundoff)) failed=1.0LF;
 #endif
         if (!finite64(h) || abs(h)>=1.e20LF) atomicOr(control[0],2u);
@@ -550,6 +552,7 @@ void main() {
         // Routed SFR keeps its tighter transient forcing.
         double forcing=p.parent!=0 ? packDouble2x32(uvec2(p.kids,p.nc))
                                     : (s[20]==0.0LF ? 1.e-5LF : 1.e-8LF);
+        if(p.parent==2 && s[20]==0.0LF) forcing=packDouble2x32(uvec2(p.b,p.dis));
         target=max(forcing*beta,tiny);
 #else
         target=max(0.01LF*beta,tiny);
@@ -577,8 +580,10 @@ void main() {
         double ratio=s[9]/max(s[25],1.e-12LF);
         s[18]=!done && ratio>1.e-10LF && s[11]>1.e-10LF ? s[22]*min(ratio,1.0LF) : 0.0LF;
 #else
-        double relative=p.parent!=0 ? 2.e-6LF : 1.e-11LF;
-        s[14]=failed==0.0LF && s[10]<=1.e-6LF && (s[9]<=1.e-12LF || s[11]<=relative) ? 1.0LF : 0.0LF;
+        double relative=p.parent==2 ? packDouble2x32(uvec2(p.wc,p.offset)) : (p.parent!=0 ? 2.e-6LF : 1.e-11LF);
+        double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-6LF;
+        double rmsLimit=p.parent==2 ? packDouble2x32(uvec2(p.inv,p.restart)) : 1.e-12LF;
+        s[14]=failed==0.0LF && s[10]<=headLimit && (s[9]<=rmsLimit || s[11]<=relative) ? 1.0LF : 0.0LF;
 #endif
         if (!finite64(l2+flow+head2+l1+gross+balance) || control[0]!=0u) s[0]=1.0LF;
     }

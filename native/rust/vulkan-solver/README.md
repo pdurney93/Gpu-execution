@@ -458,3 +458,14 @@ ims_inner_change and ims_inner_residual. The separate physical_accepted
 and failed_local_rows fields still describe strict physical checks.
 Continue to qualify water budgets independently. Restart policy, inexact
 intermediate solves and the underlying numerical algorithm remain native.
+
+### Prescribed-stage closure experiments
+
+For independent qualification, a forward prescribed-stage Session accepts
+an optional five-value `stage_closure` tuple. Supply the head-equivalent RMS
+limit, relative flow limit, absolute RMS flow limit, absolute local flow limit
+and steady linear forcing, in that order. Use `stage_linear_tolerance` for
+transient forcing. The worker records the resolved limits in its startup
+receipt. This option excludes IMS and sensitivities. It changes stopping
+checks on the device and leaves the physical operator intact. Omit both
+options for the production defaults. Independently audit experimental results.

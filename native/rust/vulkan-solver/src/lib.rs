@@ -152,6 +152,24 @@ fn stage_forcing(raw: Option<&str>) -> Result<f64> {
     Ok(tolerance)
 }
 
+fn experimental_stage_closure(raw: &str) -> Result<[f64; 5]> {
+    let mut values = [0.; 5];
+    let mut fields = raw.split(',');
+    for x in &mut values {
+        *x = fields
+            .next()
+            .ok_or("missing stage tolerance")?
+            .parse::<f64>()?;
+        if !x.is_finite() || *x <= 0. {
+            return Err("nonpositive or nonfinite stage tolerance".into());
+        }
+    }
+    if fields.next().is_some() || values[1] >= 1. || values[4] >= 1. {
+        return Err("invalid stage closure".into());
+    }
+    Ok(values)
+}
+
 struct Graph {
     restore: Replay,
     assembly: Vec<Replay>,
@@ -378,7 +396,12 @@ impl Graph {
         cmd.launch("scaled_norm", f, 256);
         cmd.finish(true)
     }
-    unsafe fn record(e: &Engine, m: &Model, stage: Option<f64>) -> Result<Self> {
+    unsafe fn record(
+        e: &Engine,
+        m: &Model,
+        stage: Option<f64>,
+        closure: Option<[f64; 5]>,
+    ) -> Result<Self> {
         let f = m.levels[0];
         let cmd = e.record()?;
         cmd.restore(f);
@@ -478,14 +501,33 @@ impl Graph {
             // Physical and metric reductions share the profile. Neither
             // dispatch reads the hierarchy parent offset.
             p[9] = i32::from(stage.is_some());
-            cmd.launch("physical", p, p[0]);
+            // Borrow unused words only for these two dispatches. The local
+            // absolute allowance and inner target occupy the same pair.
+            let mut physical_args = p;
+            if let Some(values) = closure {
+                physical_args[9] = 2;
+                for (value, (lo, hi)) in
+                    values
+                        .into_iter()
+                        .zip([(13, 14), (15, 30), (5, 29), (10, 11)])
+                {
+                    physical_args[lo] = value.to_bits() as i32;
+                    physical_args[hi] = (value.to_bits() >> 32) as i32;
+                }
+            }
+            cmd.launch("physical", physical_args, p[0]);
             if refresh {
                 // Current-coefficient lines depend on the actual DRN/RIV
                 // active set. A rejected trial never leaves stale factors.
                 Self::factors(&mut cmd, m);
             }
             // Only the metrics dispatch borrows kids and nc for the FP64 target.
-            let mut metrics = p;
+            let mut metrics = physical_args;
+            if let Some(values) = closure {
+                // The metrics kernel uses neither the RHS nor the permutation.
+                metrics[7] = values[4].to_bits() as i32;
+                metrics[16] = (values[4].to_bits() >> 32) as i32;
+            }
             if let Some(tolerance) = stage {
                 metrics[10] = tolerance.to_bits() as i32;
                 metrics[11] = (tolerance.to_bits() >> 32) as i32;
@@ -1040,15 +1082,32 @@ impl Plan {
             } else {
                 None
             };
-            let graph = Graph::record(&e, &model, stage)?;
+            let closure = match env::var("DW_VK_STAGE_CLOSURE") {
+                Ok(text)
+                    if stage.is_some() && Ims::read()?.is_none() && model.sensitivity.is_none() =>
+                {
+                    Some(experimental_stage_closure(&text)?)
+                }
+                Err(env::VarError::NotPresent) => None,
+                _ => {
+                    return Err(
+                        "experimental closure requires prescribed-stage forward solve".into(),
+                    )
+                }
+            };
+            let graph = Graph::record(&e, &model, stage, closure)?;
             let record = now.elapsed().as_secs_f64();
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match stage {
                     Some(x) => x.to_string(),
                     None => "null".to_string(),
+                },
+                match closure {
+                    Some(values) => format!("{values:?}"),
+                    None => "null".into(),
                 },
                 !model.face_owners.is_empty(),
                 model.sensitivity.as_ref().is_some_and(|s| s.linearized),
@@ -1252,6 +1311,22 @@ impl Plan {
 mod ims_tests {
     use super::{stage_forcing, Ims};
 
+    #[test]
+    fn experimental_limits_require_five_positive_numbers() {
+        assert_eq!(
+            super::experimental_stage_closure("1e-4,0.002,1e-6,0.01,3e-4").unwrap(),
+            [1e-4, 0.002, 1e-6, 0.01, 3e-4]
+        );
+        for value in [
+            "1,1,1,1,0.2",
+            "1,0.1,1",
+            "nan,0.1,1,1,0.1",
+            "1,0.1,0,1",
+            "1,0.1,1,1,1",
+        ] {
+            assert!(super::experimental_stage_closure(value).is_err());
+        }
+    }
     #[test]
     fn prescribed_stage_linear_target() {
         assert_eq!(stage_forcing(None).unwrap(), 1e-5);
