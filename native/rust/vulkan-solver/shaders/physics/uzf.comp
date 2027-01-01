@@ -333,6 +333,7 @@ dvec3 solveCell(int start,int history,int i,int end,dvec2 forcing,double land,do
         int local=4*i*(cap+3);
         activeBase=-p.wc+parity*width+local;
         seed=(initial ? p.delta : -p.wc+(1-parity)*width)+local;
+        if(initial && p.delta<0) seed=-p.delta+int(d[a+28]);
         backup=-p.wc+2*width+local;
     }
     Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],activeBase,cap,trail,backup);

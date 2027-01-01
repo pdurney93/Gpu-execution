@@ -475,7 +475,9 @@ impl Graph {
         if p[12] > 0 {
             let mut soil = p;
             soil[15] = schedule.soil_scratch;
-            if schedule.soil_stride > 0 {
+            if let Some(offset) = schedule.compact_seed {
+                soil[23] = -((schedule.upload + offset) as i32);
+            } else if schedule.soil_stride > 0 {
                 soil[23] = (schedule.upload + 3 * p[0] as usize + 2 * schedule.fixed) as i32;
             }
             cmd.launch("uzf_balance", soil, p[12]);
@@ -903,7 +905,11 @@ unsafe fn solve(
     let mut factor_s = 0.;
     let trace = env::var("DW_VK_TRACE").as_deref() == Ok("1");
     let (outer, inner, trials) = if let Some(flow) = g.routed {
-        (flow.outer, flow.inner as usize, if model.directed() { 28 } else { 20 })
+        (
+            flow.outer,
+            flow.inner as usize,
+            if model.directed() { 28 } else { 20 },
+        )
     } else if model.directed() {
         // Only extend work on explicit request. Keep the same forcing,
         // true checks, restart length, line search and stagnation guard.
@@ -1319,7 +1325,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match routed {
                     Some(flow) => {
                         let [head, relative, absolute, local, steady] = flow.closure;
@@ -1347,6 +1353,11 @@ impl Plan {
                 model.schedule.as_ref().map_or(0, |s| s.lakes),
                 model.schedule.as_ref().map_or(0, |s| s.soils),
                 model.schedule.as_ref().map_or(0, |s| s.soil_stride),
+                model
+                    .schedule
+                    .as_ref()
+                    .is_some_and(|s| s.compact_seed.is_some()),
+                model.schedule.as_ref().map_or(0, |s| s.soil_start),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
                 model.schedule.as_ref().is_some_and(|s| s.wave),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {
@@ -1512,7 +1523,24 @@ impl Plan {
                     let width = 4 * data.soils * data.soil_stride;
                     let start =
                         (-data.soil_scratch) as usize + ((data.steps.len() - 1) % 2) * width;
-                    let waves = e.read(start, width)?;
+                    let waves = if data.compact_seed.is_some() {
+                        let last = (data.steps.len() - 1)
+                            * data.reaches
+                            * streams::output_width(data.wave);
+                        let mut lengths = Vec::with_capacity(data.soils);
+                        for i in 0..data.soils {
+                            let n = exchanges[last + 5 * (data.soil_start + 1 + 4 * i) + 17];
+                            if n.fract() != 0.
+                                || !(1. ..=(data.soil_stride - 3) as f64).contains(&n)
+                            {
+                                return Err("invalid terminal UZF wave count".into());
+                            }
+                            lengths.push(4 * (n as usize + 2));
+                        }
+                        e.read_prefixes(start, 4 * data.soil_stride, &lengths)?
+                    } else {
+                        e.read(start, width)?
+                    };
                     output.write_all(engine::field_bytes(&waves))?;
                 }
             }

@@ -651,6 +651,60 @@ impl Engine {
         Ok(output)
     }
 
+    /// Copy a ragged history with one transfer submission per staging
+    /// window. The rectangular trial planes never leave the GPU.
+    pub(super) fn read_prefixes(
+        &self,
+        start: usize,
+        stride: usize,
+        lengths: &[usize],
+    ) -> Result<Vec<f64>> {
+        let end = stride
+            .checked_mul(lengths.len())
+            .and_then(|n| start.checked_add(n));
+        if end.ok_or("invalid history extent")? > self.buffer_bytes[0] / 8
+            || lengths.iter().any(|&n| n == 0 || n > stride)
+        {
+            return Err("invalid history range".into());
+        }
+        let clock = Instant::now();
+        let mut output = vec![0.; lengths.iter().sum()];
+        let mut regions = Vec::with_capacity(4096);
+        let mut cursor = 0;
+        let mut fill = 0;
+        for (i, &count) in lengths.iter().enumerate() {
+            let mut offset = start + i * stride;
+            let mut left = count;
+            while left > 0 {
+                let width = left.min(CHUNK / 8 - fill);
+                regions.push(
+                    vk::BufferCopy::default()
+                        .src_offset((offset * 8) as u64)
+                        .dst_offset((fill * 8) as u64)
+                        .size((width * 8) as u64),
+                );
+                offset += width;
+                fill += width;
+                left -= width;
+                if fill == CHUNK / 8
+                    || regions.len() == 4096
+                    || (i + 1 == lengths.len() && left == 0)
+                {
+                    // SAFETY: all source intervals lie in buffer 0 and
+                    // destination intervals tile a bounded staging window.
+                    unsafe {
+                        self.read_regions(0, &regions, &mut output[cursor..cursor + fill])?;
+                    }
+                    cursor += fill;
+                    fill = 0;
+                    regions.clear();
+                }
+            }
+        }
+        self.track_download(clock, output.len());
+        Ok(output)
+    }
+
     unsafe fn read_regions(
         &self,
         slot: usize,

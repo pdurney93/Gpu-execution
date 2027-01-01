@@ -1,0 +1,490 @@
+{
+  "100000": {
+    "L": {
+      "outer_iterations": 10,
+      "krylov_iterations": 21,
+      "solve_seconds": 0.47117165,
+      "numerical_setup_seconds": 1.5292559290256962,
+      "solution_retrieval_seconds": 0.8872944010072388,
+      "numerical_solution_seconds": 2.887721980032935,
+      "production_acceptance_seconds": 0.04429333400912583,
+      "worker_send_seconds": 0.4666161979548633,
+      "worker_input_bytes": 298501500,
+      "bulk_upload_bytes": 327616952,
+      "bulk_download_bytes": 197800600,
+      "bulk_upload_seconds": 0.063420795,
+      "bulk_download_seconds": 0.170878101,
+      "prepared_seconds": 6.65721290698275
+    },
+    "M": {
+      "outer_iterations": 10,
+      "krylov_iterations": 21,
+      "solve_seconds": 0.42355414999999996,
+      "numerical_setup_seconds": 1.3493002100881628,
+      "solution_retrieval_seconds": 0.6207644141977653,
+      "numerical_solution_seconds": 2.3936187742859283,
+      "production_acceptance_seconds": 0.044312183919828385,
+      "worker_send_seconds": 0.35070225095842034,
+      "worker_input_bytes": 191301520,
+      "bulk_upload_bytes": 220416952,
+      "bulk_download_bytes": 97000600,
+      "bulk_upload_seconds": 0.044667119000000005,
+      "bulk_download_seconds": 0.143316572,
+      "prepared_seconds": 7.467837236006744
+    },
+    "steps": 5,
+    "model": "sha256-v1:2172fd811b9c72b5e63ef4fa0af073206dcf4f6af9b7ab827ff2808983dcd981",
+    "binary": "5a11a4e3d457f8798d857d6793f927fd6450b2d939d5fdbb5f289842a8abcd4f",
+    "replay": {
+      "head": {
+        "count": 500000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_chterm": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_evap": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_ext_outlet": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_next_stage": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_outflow_gw": {
+        "count": 5000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_precip": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_qsto": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_residual": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_volume": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "lak_withr": {
+        "count": 5,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_applied": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_gwd": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_gwet": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_infiltration": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_next_wcold": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_outflow_gw": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_percolation": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_qsto": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_recharge": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_rejected": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_storage_volume": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_uzet": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_lak_0_stage": {
+        "count": 1,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_dp": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_fl": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_landtop": {
+        "count": 50000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_nwav": {
+        "count": 50000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_petmax": {
+        "count": 50000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_sp": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_th": {
+        "count": 250000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_watabold": {
+        "count": 50000,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_wcold": {
+        "count": 50000,
+        "rms": 0.0,
+        "maximum": 0.0
+      }
+    },
+    "mode": "jrel",
+    "memory_and_temperature": {
+      "minimum": {
+        "cpu_c": 82.0,
+        "thermal_limit": 0,
+        "board_mib": 466,
+        "free_vram_mib": 3415,
+        "gpu_c": 80,
+        "available_mib": 11288,
+        "disk_mib": 53876,
+        "gpu_mhz": 1670
+      },
+      "maximum": {
+        "cpu_c": 100.0,
+        "thermal_limit": 0,
+        "board_mib": 680,
+        "free_vram_mib": 3629,
+        "gpu_c": 82,
+        "available_mib": 12034,
+        "disk_mib": 53988,
+        "gpu_mhz": 1670
+      },
+      "peak_rss_mib": 648.41,
+      "cooling_s": 0.0,
+      "cooling_stops": 0,
+      "package_throttle_delta": 294,
+      "process_s": 8.647243067040108,
+      "audit_s": 4.143433719989844
+    },
+    "timing_status": "diagnostic only - thermal events or pauses"
+  },
+  "ex-gwf-sagehen": {
+    "L": {
+      "outer_iterations": 1475,
+      "krylov_iterations": 4102,
+      "solve_seconds": 108.626193081,
+      "numerical_setup_seconds": 68.18982541122577,
+      "solution_retrieval_seconds": 29.222535503911327,
+      "numerical_solution_seconds": 206.0385539961371,
+      "production_acceptance_seconds": 1.4663055075216107,
+      "worker_send_seconds": 9.546111572650261,
+      "worker_input_bytes": 5650065148,
+      "bulk_upload_bytes": 5467297596,
+      "bulk_download_bytes": 5142886968,
+      "bulk_upload_seconds": 1.5014650950000001,
+      "bulk_download_seconds": 6.473728126,
+      "prepared_seconds": 294.84598363999976
+    },
+    "M": {
+      "outer_iterations": 1475,
+      "krylov_iterations": 4102,
+      "solve_seconds": 209.02234710899998,
+      "numerical_setup_seconds": 35.12936333832447,
+      "solution_retrieval_seconds": 10.895950282295482,
+      "numerical_solution_seconds": 255.04766072961993,
+      "production_acceptance_seconds": 0.8246048298315145,
+      "worker_send_seconds": 2.0306909295613877,
+      "worker_input_bytes": 2532396896,
+      "bulk_upload_bytes": 2432952808,
+      "bulk_download_bytes": 2049778904,
+      "bulk_upload_seconds": 0.555513994,
+      "bulk_download_seconds": 1.623726366,
+      "prepared_seconds": 310.8629640919971
+    },
+    "steps": 399,
+    "model": "sha256-v1:db0a68c161b60d2a0cf186ee664a40b04cd40e009bf600231cb804c2e4797e8a",
+    "binary": "5a11a4e3d457f8798d857d6793f927fd6450b2d939d5fdbb5f289842a8abcd4f",
+    "replay": {
+      "head": {
+        "count": 1351413,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "mvr_rates": {
+        "count": 2614248,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_applied": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_gwd": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_gwet": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_infiltration": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_next_wcold": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_outflow_gw": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_percolation": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_qsto": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_recharge": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_rejected": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_storage_volume": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "uzf_uzet": {
+        "count": 1346625,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_upstream": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_storage": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_outflow": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_runoff": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_storage_volume": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_depth": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_connection_flows": {
+        "count": 84588,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_outlet": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_kinematic_residual": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_rainfall": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_evaporation": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_lateral": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_exchange": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "sfr_stage": {
+        "count": 84987,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_dp": {
+        "count": 759916,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_fl": {
+        "count": 759916,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_landtop": {
+        "count": 3375,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_nwav": {
+        "count": 3375,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_petmax": {
+        "count": 3375,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_sp": {
+        "count": 759916,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_th": {
+        "count": 759916,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_watabold": {
+        "count": 3375,
+        "rms": 0.0,
+        "maximum": 0.0
+      },
+      "checkpoint_uzf_0_wcold": {
+        "count": 3375,
+        "rms": 0.0,
+        "maximum": 0.0
+      }
+    },
+    "mode": "jrel",
+    "memory_and_temperature": {
+      "minimum": {
+        "cpu_c": 83.0,
+        "thermal_limit": 0,
+        "board_mib": 466,
+        "free_vram_mib": 3313,
+        "gpu_c": 78,
+        "available_mib": 9849,
+        "disk_mib": 53290,
+        "gpu_mhz": 696
+      },
+      "maximum": {
+        "cpu_c": 100.0,
+        "thermal_limit": 0,
+        "board_mib": 782,
+        "free_vram_mib": 3629,
+        "gpu_c": 90,
+        "available_mib": 11817,
+        "disk_mib": 53876,
+        "gpu_mhz": 1670
+      },
+      "peak_rss_mib": 1363.44,
+      "cooling_s": 100.0328797691036,
+      "cooling_stops": 6,
+      "package_throttle_delta": 5073,
+      "process_s": 311.6850419299444,
+      "audit_s": 89.82846285600681
+    },
+    "timing_status": "diagnostic only - thermal events or pauses"
+  }
+}

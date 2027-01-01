@@ -284,7 +284,14 @@ class Session(_Worker):
                     result["channel_storage"] = rows[:, 5*reaches:].reshape(steps, reaches, 3)
                 else:
                     take("channels", steps, reaches, 5)
-                if settings.get("soil_stride"):
+                if settings.get("compact_waves"):
+                    begin = settings["soil_start"] + 4
+                    counts = result["channels"][-1, begin:begin+4*settings["soils"]:4, 2]
+                    if (not np.isfinite(counts).all() or (counts < 1).any()
+                            or (counts > settings["soil_stride"] - 3).any() or (counts % 1).any()):
+                        raise RuntimeError("invalid terminal UZF wave counts")
+                    take("soil_waves", int(counts.sum()) + 2 * len(counts), 4)
+                elif settings.get("soil_stride"):
                     take("soil_waves", settings["soils"], settings["soil_stride"], 4)
         if settings["shared_k"]:
             if not settings["gradient_only"]:
@@ -541,6 +548,16 @@ def write_input(path, *, state, initial, faces, periods, mobility=None, drain=No
                 mobility=mobility, drain=drain, calibration=calibration, linearize=linearize)
 
 
+def live_wave_indices(counts):
+    """Column and local offsets for the two sentinels and live waves."""
+    import numpy as np
+
+    lengths = np.asarray(counts, dtype=np.int64) + 2
+    rows = np.repeat(np.arange(len(lengths)), lengths)
+    starts = np.cumsum(lengths) - lengths
+    return rows, np.arange(rows.size) - starts[rows]
+
+
 def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None, linearize=False):
     import numpy as np
 
@@ -554,6 +571,12 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     soils = periods[0].get("soil_count", 0)
     soil_start = periods[0].get("soil_start", 0)
     seed = periods[0].get("soil_waves")
+    compact = periods[0].get("live_waves")
+    if compact is not None:
+        compact = np.asarray(compact, dtype="<f8")
+        if (not soils or seed is not None or compact.ndim != 2 or compact.shape[1] != 4
+                or any("live_waves" in step for step in periods[1:])):
+            raise ValueError("Expected one packed initial soil history")
     if any("soil_waves" in step for step in periods[1:]):
         raise ValueError("Only the initial period may supply resident wave history")
     if seed is not None:
@@ -593,6 +616,8 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
             if surface or connections is not None:
                 raise ValueError("Invalid lake payload")
             kind = b"L" if seed is not None else b"K" if soils else b"J"
+            if compact is not None:
+                kind = b"M"
         if capacity:
             kind = b"I" if wave else b"H"
         elif allocations:
@@ -665,6 +690,9 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 write(struct.pack("<II", soils, soil_start))
                 if seed is not None:
                     write(struct.pack("<I", seed.shape[1]))
+                if compact is not None:
+                    stride = int(periods[0]["lake_records"][soil_start, 1]) + 3
+                    write(struct.pack("<II", stride, len(compact)))
         if surface and connections is None:
             write(struct.pack("<I", 0))
         if connections is not None:
@@ -763,3 +791,5 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 plane(points, 3*capacity)
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")
+    if compact is not None:
+        plane(compact, compact.size)

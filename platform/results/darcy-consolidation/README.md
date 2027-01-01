@@ -955,3 +955,32 @@ independent audit. Use GroundwaterBenchmarks `gwbench.rerun --primary
 --engines dw-vulkan` and `gwbench.hawea_regression` for the paired check.
 Exercise the worker with `platform/test_finite_volume.py -k
 'prescribed_stage or forward_'` using the locked hydrology release build.
+
+### Compact resident wave exchange
+
+The [GTX 1050 transfer and replay receipt](uzf-live-gtx1050.json)
+compares the rectangular DWVK000L protocol with DWVK000M under production
+jrel. Both use packed FGMRES, V cycles and the same four-step checkpoint
+interval. The new request appends the four values for indices 0 through
+nwav + 1 of each soil in routing order. The decoder derives all source
+offsets from validated counts, independently of the mover links. The seed
+allocation stays fixed even if rebind changes the live count. Rejected
+trials still read the committed plane. One bulk trajectory returns each
+step's fluxes and a terminal history gathered from the live device ranges.
+The host reads terminal counts from the requested exchange output. It
+creates copy regions in bounded groups and reconstructs checkpoint arrays.
+
+| Case | Worker input GB before / after | Device download GB before / after | Setup s before / after | Retrieval s before / after |
+| --- | --- | --- | --- | --- |
+| Regional 100k | 0.299 / 0.191 | 0.198 / 0.097 | 1.529 / 1.349 | 0.887 / 0.621 |
+| Sagehen 399 periods | 5.650 / 2.532 | 5.143 / 2.050 | 68.190 / 35.129 | 29.223 / 10.896 |
+
+Both executions reproduced all compared fields exactly, including live
+checkpoint waves. The regional case took 10 Newton and 21 Krylov steps.
+Sagehen took 1,475 and 4,102. Treat these times as diagnostics. The CPU
+reported thermal events on both trials. The Sagehen supervisor also paused
+the process group for 100.03 s. Raw timings include pauses. Use the locked
+release worker with the hydrology feature, run the platform UZF tests and
+DarcyWarp device resident restart tests, then compare both prepared runs
+with DarcyWarp working_tests/mf6_surface_replay.py. Translation and replay
+checks are outside the prepared call.

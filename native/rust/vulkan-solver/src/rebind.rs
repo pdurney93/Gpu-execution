@@ -10,7 +10,8 @@ impl Model {
             (Some(a), Some(b)) => {
                 a.steps == b.steps
                     && a.upload == b.upload
-                    && a.forcing.len() == b.forcing.len()
+                    && a.compact_seed == b.compact_seed
+                    && (a.compact_seed.is_some() || a.forcing.len() == b.forcing.len())
                     && a.history == b.history
                     && a.fixed == b.fixed
                     && a.convertible == b.convertible

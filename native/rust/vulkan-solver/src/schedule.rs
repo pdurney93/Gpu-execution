@@ -35,6 +35,9 @@ pub struct Schedule {
     pub soil_scratch: i32,
     // DWVK000L stores one seed plus two alternating trial planes.
     pub soil_stride: usize,
+    // DWVK000M appends only the live seed to the packed forcing. Its
+    // device reservation stays fixed when the number of waves changes.
+    pub compact_seed: Option<usize>,
     pub lake_levels: usize,
     pub lake_channels: usize,
     pub network: i32,
@@ -225,7 +228,7 @@ impl Schedule {
         let mut providers = 0;
         let mut lake_levels = 1;
         let mut lake_channels = 0;
-        let lake_plan = matches!(version, b'J' | b'K' | b'L');
+        let lake_plan = matches!(version, b'J' | b'K' | b'L' | b'M');
         let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
@@ -236,7 +239,7 @@ impl Schedule {
             return Err("invalid reach count".into());
         }
         let lakes = if lake_plan { count(file)? } else { 0 };
-        let (soils, soil_start) = if matches!(version, b'K' | b'L') {
+        let (soils, soil_start) = if matches!(version, b'K' | b'L' | b'M') {
             let n = count(file)?;
             let pos = count(file)?;
             if n == 0 || pos == 0 || pos + 1 + 4 * n > reaches {
@@ -246,12 +249,22 @@ impl Schedule {
         } else {
             (0, reaches)
         };
-        let soil_stride = if version == b'L' {
+        let compact = version == b'M';
+        let soil_stride = if version == b'L' || compact {
             let stride = count(file)?;
             if !(5..=1_000_003).contains(&stride) {
                 return Err("invalid resident wave stride".into());
             }
             stride
+        } else {
+            0
+        };
+        let live = if compact {
+            let waves = count(file)?;
+            if waves < 3 * soils || waves > soils * soil_stride || 4 * waves > i32::MAX as usize {
+                return Err("invalid live wave count".into());
+            }
+            4 * waves
         } else {
             0
         };
@@ -287,7 +300,9 @@ impl Schedule {
         } else {
             routing
         };
-        let remaining = usize::try_from(file.remaining()?)?;
+        let remaining = usize::try_from(file.remaining()?)?
+            .checked_sub(8 * live)
+            .ok_or("truncated wave seed")?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
         let header = if periods { 8 } else { 4 };
@@ -305,11 +320,13 @@ impl Schedule {
         let upload = base + 2 * n; // previous head and live operator tangent
         let history = upload + n + (remaining - steps * header) / 8;
         // A single-step run can read the actual head buffer at exit.
+        let reserve_seed = if compact { 4 * soils * soil_stride } else { 0 };
         let exchanges = if steps == 1 {
             history
         } else {
             history + n * steps
         };
+        let exchanges = exchanges + reserve_seed;
         let end = exchanges + streams::output_width(wave) * reaches * steps;
         if end > i32::MAX as usize {
             return Err("schedule offset overflow".into());
@@ -349,7 +366,7 @@ impl Schedule {
                 return Err("invalid bottom or signed thickness".into());
             }
         }
-        if soil_stride > 0 {
+        if soil_stride > 0 && !compact {
             let size = 4 * soils * soil_stride;
             if size > i32::MAX as usize || remaining < steps * minimum + (geometry + size) * 8 {
                 return Err("truncated resident waves".into());
@@ -501,6 +518,14 @@ impl Schedule {
                     soil_start,
                     soil_stride,
                 )?;
+                if compact && records.is_empty() {
+                    crate::uzf::bind_seed(
+                        &mut forcing[begin + len..limit],
+                        soil_start,
+                        soils,
+                        live,
+                    )?;
+                }
                 providers = providers.max(sources);
                 lake_levels = lake_levels.max(levels);
                 lake_channels = lake_channels.max(channels);
@@ -620,12 +645,18 @@ impl Schedule {
                 transient,
             });
         }
+        forcing.truncate(packed);
+        if compact {
+            crate::model::append_f64(file, &mut forcing, live)?;
+            if forcing[packed..].iter().any(|x| !x.is_finite()) {
+                return Err("invalid live wave seed".into());
+            }
+        }
         if file.remaining()? != 0 {
             return Err("unexpected schedule data".into());
         }
-        forcing.truncate(packed);
         let saved = unshared - packed;
-        let history = history + padding - saved;
+        let history = history + reserve_seed + padding - saved;
         let exchanges = exchanges + padding - saved;
         *doubles = end + padding - saved;
         Ok(Self {
@@ -644,6 +675,7 @@ impl Schedule {
             soil_start,
             soil_scratch: 0,
             soil_stride,
+            compact_seed: compact.then_some(packed),
             lake_levels,
             lake_channels,
             network,

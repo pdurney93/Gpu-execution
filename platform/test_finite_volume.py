@@ -783,6 +783,29 @@ class ClientTest(unittest.TestCase):
                 plan.rebind(fields)
             np.testing.assert_array_equal(plan.trajectory()["heads"], bulk["heads"])
 
+        # DWVK000M keeps the same resident capacity but sends and reads
+        # only the live prefix. Invalid rebinds preserve the accepted state.
+        del step["soil_waves"]
+        step["live_waves"] = seed[0, :3]
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            self.assertTrue(plan.settings["compact_waves"])
+            plan.run()
+            compact = plan.trajectory()
+            for key in ("heads", "channels"):
+                np.testing.assert_array_equal(compact[key], bulk[key])
+            n = int(compact["channels"][-1, 5, 2])
+            self.assertEqual(compact["soil_waves"].shape, (n + 2, 4))
+            np.testing.assert_array_equal(compact["soil_waves"], bulk["soil_waves"][0, :n+2])
+            step["live_waves"] = seed[0, :4]
+            with self.assertRaisesRegex(RuntimeError, "seed length"):
+                plan.rebind(fields)
+            np.testing.assert_array_equal(plan.trajectory()["heads"], compact["heads"])
+            step["live_waves"] = compact["soil_waves"]
+            step["lake_records"][4, 1] = n
+            plan.rebind(fields)
+            plan.run()
+            self.assertTrue(np.isfinite(plan.trajectory()["soil_waves"]).all())
+
     def test_lake_exhaustion_rejects_endpoint(self):
         import numpy as np
 

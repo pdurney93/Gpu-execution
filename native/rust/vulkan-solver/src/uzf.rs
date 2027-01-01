@@ -84,6 +84,21 @@ pub fn validate(
     Ok(())
 }
 
+/// Derive all shader addresses from the validated first-period counts.
+/// Slots zero and n+1 are part of the portable wave representation.
+pub fn bind_seed(table: &mut [f64], base: usize, soils: usize, live: usize) -> Result<()> {
+    let mut offset = 0;
+    for i in 0..soils {
+        let pos = 10 * (base + 1 + 4 * i);
+        table[pos + 28] = offset as f64;
+        offset += 4 * (table[pos + 21] as usize + 2);
+    }
+    if offset != live {
+        return Err("live UZF seed length disagrees with counts".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::validate;

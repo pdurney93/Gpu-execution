@@ -166,7 +166,10 @@ impl Model {
         let timeline = wet_series || matches!(&header[..8], b"DWVK0008" | b"DWVK0009");
         let derivatives = timeline || &header[..8] == b"DWVK0004";
         let directed = &header[..8] == b"DWVK0006";
-        let storage_lakes = matches!(&header[..8], b"DWVK000J" | b"DWVK000K" | b"DWVK000L");
+        let storage_lakes = matches!(
+            &header[..8],
+            b"DWVK000J" | b"DWVK000K" | b"DWVK000L" | b"DWVK000M"
+        );
         let routed = matches!(
             &header[..8],
             b"DWVK0007"
