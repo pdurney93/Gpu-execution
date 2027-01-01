@@ -1001,3 +1001,28 @@ with `DW_LAKE_DEVICE=vulkan:0` and
 `pytest tests/test_uzf_lak_rust.py -k 'vulkan or test_warp_mvr_order'`.
 This qualifies the exercised forward schedules. It does not qualify
 mover derivatives or arbitrary channel networks.
+
+### River control on a connected confined aquifer
+
+A single connected confined component without prescribed heads uses its
+current mean restraint for the local head-change bound. The physical
+kernel reduces storage and live exchange slopes and the largest residual
+after face roundoff. The existing metrics dispatch applies the common
+bound as well as each row's local flux check. It adds no host polling
+or device submissions. Qualification is repeated on rebind. The separate
+permanent GHB treatment for prescribed-stage streams remains in place.
+
+For steady components with only fixed fluxes and RIV, the sum of fixed
+sources plus the maximum river inflows must be strictly positive to
+establish a head-dependent river at equilibrium. The worker rounds the
+lower bound down. A two-cell test rejects both a singular plateau and
+a net extraction above that plateau, preserving the last trajectory.
+
+On GTX 1050, ex-gwf-lgrv-gr had 0.05104 m maximum disagreement with
+CUDA under point smoothing and the earlier local test. Line smoothing
+alone left a 0.16568 m discrepancy. With the component test and lines,
+the same prepared jrel model took 2 corrections and 27 Krylov iterations
+on each GPU, agreeing to 1.43e-14 m. The largest difference from Rust
+was 1.32e-5 m. On ex-gwf-lgrv-gc the two GPUs also agreed to 1.43e-14 m.
+The platform tests include test_shared_river_head_tolerance, which places
+a small source away from the only river and changes its conductance.

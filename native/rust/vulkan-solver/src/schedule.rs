@@ -41,6 +41,7 @@ pub struct Schedule {
     pub lake_levels: usize,
     pub lake_channels: usize,
     pub mixed_storage: bool,
+    pub shared_restraint: bool,
     pub network: i32,
     pub sections: i32,
     pub surface: bool,
@@ -211,6 +212,40 @@ fn exchange_capacity(entries: usize, reserve: bool) -> usize {
 }
 
 impl Schedule {
+    /// In a steady component with only fixed fluxes and rivers, internal
+    /// face fluxes cancel. If every head were at or below its river bed,
+    /// the net inflow would be sum(Q + C * (stage - bed)). A strictly
+    /// positive lower bound proves that some positive conductance must
+    /// be on the head-dependent branch at any balanced solution.
+    pub fn river_restraint(&self, step: &Step, rows: &[usize], n: usize) -> bool {
+        if step.transient || self.reaches != 0 || self.lakes != 0 || self.soils != 0 {
+            return false;
+        }
+        let source = step.source as usize - self.upload;
+        let offsets = step.offsets as usize - self.upload;
+        let mut lower = 0.0;
+        let mut river = false;
+        for &row in rows {
+            lower = (lower + self.forcing[source + row]).next_down();
+            let begin = self.forcing[offsets + row] as usize;
+            let end = self.forcing[offsets + row + 1] as usize;
+            for i in begin..end {
+                let start = offsets + n + 1 + 4 * i;
+                let entry = &self.forcing[start..start + 4];
+                if entry[3] != 1.0 {
+                    return false;
+                }
+                let c = entry[0];
+                if c > 0.0 {
+                    river = true;
+                    let depth = (entry[1] - entry[2]).next_down().max(0.0);
+                    lower = (lower + (c * depth).next_down()).next_down();
+                }
+            }
+        }
+        river && lower.is_finite() && lower > 0.0
+    }
+
     pub fn read(
         file: &mut impl crate::Source,
         grid: (&mut Params, &mut Vec<i32>),
@@ -687,6 +722,7 @@ impl Schedule {
             lake_levels,
             lake_channels,
             mixed_storage,
+            shared_restraint: false,
             network,
             sections,
             surface,

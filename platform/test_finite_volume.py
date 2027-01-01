@@ -806,6 +806,49 @@ class ClientTest(unittest.TestCase):
             plan.run()
             self.assertTrue(np.isfinite(plan.trajectory()["soil_waves"]).all())
 
+    def test_shared_river_head_tolerance(self):
+        """Small free-row fluxes can drive a large common displacement."""
+        import numpy as np
+
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        faces = (np.array([[[100., 0.]]]), state*0, state*0)
+        step = dict(source=[1.e-5, 0.], prescribed=[], exchanges=[[1, .01, 5., 3., 1.]])
+        fields = dict(state=state, initial=[5., 5.], faces=faces, periods=[step])
+        controls = (6.e-5, 2.e-5, .004, .004, .0003, .01, 80, 400)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4, routed_flow=controls) as plan:
+            self.assertTrue(plan.settings["shared_restraint"])
+            report, = plan.run()
+            self.assertGreater(report["newton"], 0)
+            self.assertTrue(report["physical_accepted"])
+            np.testing.assert_allclose(plan.field(0), [5.0010001, 5.001], atol=1.e-9, rtol=0.)
+            step["exchanges"][0][1] = .002
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [5.0050001, 5.005], atol=1.e-9, rtol=0.)
+
+    def test_river_only_grounding_and_singular_rebind(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 2), dtype=np.uint8)
+        step = dict(source=[1., 0.], prescribed=[], exchanges=[[1, 2., 5., 3., 1.]])
+        fields = dict(state=state, initial=[5., 5.],
+                      faces=(np.array([[[1., 0.]]]), state*0, state*0), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 4) as plan:
+            plan.run()
+            original = plan.field(0)
+            np.testing.assert_allclose(original, [6.5, 5.5])
+            # At four units of extraction all heads below the bed
+            # balance the river. More extraction has no solution.
+            for rate in (-4., -5.):
+                step["source"] = [rate, 0.]
+                with self.assertRaisesRegex(RuntimeError, "ungrounded"):
+                    plan.rebind(fields)
+                np.testing.assert_array_equal(plan.field(0), original)
+            step["source"] = [-3., 0.]
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [.5, 3.5])
+
     def test_lake_exhaustion_rejects_endpoint(self):
         import numpy as np
 

@@ -637,7 +637,15 @@ impl Model {
         } else {
             None
         };
-        if let Some(s) = &schedule {
+        if let Some(s) = &mut schedule {
+            // A common displacement bound applies to a connected component
+            // without prescribed heads. Only share a device reduction when
+            // every free row belongs to one permanent component.
+            let confined = !s.convertible
+                || s.forcing[2 * n + s.fixed..3 * n + s.fixed]
+                    .iter()
+                    .all(|&height| height < 0.);
+            s.shared_restraint = confined && unrestrained.len() == 1 && unrestrained[0].len() == n;
             for step in &s.steps {
                 let transfer = step.ghb as usize - s.upload;
                 let storage = step.storage as usize - s.upload;
@@ -654,7 +662,7 @@ impl Model {
                             break;
                         }
                     }
-                    if !anchored {
+                    if !anchored && !s.river_restraint(step, rows, n) {
                         return Err("ungrounded free component with singular diagonal".into());
                     }
                 }

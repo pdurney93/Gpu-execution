@@ -26,6 +26,7 @@ impl Model {
                     && a.lake_levels == b.lake_levels
                     && a.lake_channels == b.lake_channels
                     && a.mixed_storage == b.mixed_storage
+                    && a.shared_restraint == b.shared_restraint
                     && a.network == b.network
                     && a.surface == b.surface
                     && a.wave == b.wave

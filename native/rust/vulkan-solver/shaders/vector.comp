@@ -66,7 +66,7 @@ double tile(double value) {
     return x;
 #endif
 }
-#if STREAMS && (defined(PHYSICAL) || defined(METRICS))
+#if !DIRECTED && (defined(PHYSICAL) || defined(METRICS))
 // UZF and lake plans expose the largest absolute groundwater residual.
 // Keep the additive balance reductions and all acceptance gates unchanged.
 double tileMaximum(double value) {
@@ -400,6 +400,7 @@ void main() {
         if(!finite64(beta) || !finite64(loss) || control[0]!=0u) s[0]=7.0LF;
     }
 #elif defined(PHYSICAL)
+    double displacement=0.0LF, restraint=0.0LF;
     double flow=0.0LF, scaled=0.0LF, head2=0.0LF, gross=0.0LF, failed=0.0LF;
     if (i<p.n) {
         double h=d[p.head+i], q=d[p.src+i];
@@ -535,6 +536,14 @@ void main() {
         double localLimit=p.parent==2 ? packDouble2x32(uvec2(p.kids,p.nc)) : 1.e-12LF;
         double local=max(localLimit,through*relative);
         double allowance=anchor>0.0LF?min(anchor*headLimit,local+loss):local;
+        if(p.delta==-2) {
+            // GHB, storage and the current DRN/RIV active set restrain a
+            // common head displacement. Keep each row's local flux and
+            // roundoff test independent of that component bound.
+            displacement=max(abs(flow)-roundoff,0.0LF);
+            restraint=anchor;
+            allowance=local+loss;
+        }
         if (abs(flow)>allowance+roundoff || !finite64(allowance+roundoff)) failed=1.0LF;
 #endif
         if (!finite64(h) || abs(h)>=1.e20LF) atomicOr(control[0],2u);
@@ -557,24 +566,41 @@ void main() {
     partialSum(6,failed);
 #if DIRECTED
     partialSum(7,abs(flow)>1.e-12LF?1.0LF:0.0LF);
-#elif STREAMS
+#else
+    if(p.delta==-2) {
+        partialSum(7,restraint);
+        double peak=tileMaximum(displacement);
+        if(lane==0) d[p.part+8*blocks+group]=peak;
+    }
+#if STREAMS
     if(p.delta==-1) {
         double localMax=tileMaximum(abs(flow));
         if(lane==0) d[p.part+7*blocks+group]=localMax;
     }
+#endif
 #endif
 #elif defined(METRICS)
     double l2=finalSum(0), flow=finalSum(1), head2=finalSum(2);
     double l1=finalSum(3), gross=finalSum(4), balance=finalSum(5), failed=finalSum(6);
 #if DIRECTED
     double large=finalSum(7);
-#elif STREAMS
+#else
+    if(p.delta==-2) {
+        double mean=finalSum(7)/double(p.n);
+        double peak=0.0LF;
+        for(int k=lane;k<blocks;k+=256) peak=max(peak,d[p.part+8*blocks+k]);
+        peak=tileMaximum(peak);
+        double headLimit=p.parent==2 ? packDouble2x32(uvec2(p.bc,p.ac)) : 1.e-6LF;
+        if(lane==0 && (!finite64(mean) || mean<=0.0LF || peak>mean*headLimit)) failed+=1.0LF;
+    }
+#if STREAMS
     if(p.delta==-1) {
         double peak=0.0LF;
         for(int k=lane;k<blocks;k+=256) peak=max(peak,d[p.part+7*blocks+k]);
         peak=tileMaximum(peak);
         if(lane==0) s[15]=peak;
     }
+#endif
 #endif
     if (lane==0) {
         beta=sqrt(l2);
