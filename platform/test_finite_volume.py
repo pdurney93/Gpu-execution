@@ -817,6 +817,53 @@ class ClientTest(unittest.TestCase):
             counts = small["channels"][0, 5::4, 2].astype(int)
             self.assertNotEqual(counts[0], counts[1])
             pair = small["soil_waves"][:counts[:2].sum()+4]
+        # Uniform lengths with one changing water table exercise the
+        # alternative output and its uncompressed device-side seed.
+        from unittest.mock import patch
+        uniform = fields(71)
+        first = uniform["periods"][0]
+        planes = first["lake_records"][2:].reshape(-1, 40)
+        planes[:, 14] = .02
+        uniform["initial"][0] = 5.25
+        first["ambient"][0] = 5.25
+        with Session(os.environ["FINITE_VOLUME_BIN"], uniform, 8) as session:
+            session.run()
+            with patch.dict(os.environ, DW_VK_WAVE_REPLY="raw"):
+                raw = session.trajectory()
+            with patch.dict(os.environ, DW_VK_FRAME="columns"):
+                with Session(os.environ["FINITE_VOLUME_BIN"], uniform, 8) as compressed:
+                    self.assertLess(compressed.last_input_bytes, compressed.last_expanded_bytes)
+                    compressed.run()
+                    for key, values in compressed.trajectory().items():
+                        self.assertEqual(values.tobytes(), raw[key].tobytes())
+            with patch.dict(os.environ, DW_VK_WAVE_REPLY="columns"):
+                compact = session.trajectory()
+                self.assertLess(session.last_wave_reply_bytes, compact["soil_waves"].nbytes)
+                for key in raw:
+                    self.assertEqual(raw[key].tobytes(), compact[key].tobytes())
+                planes[:, 21] = compact["channels"][0, 5::4, 2]
+                deferred = session.trajectory(defer_wave_seed=True)["soil_waves"]
+                self.assertEqual(deferred.array().tobytes(), raw["soil_waves"].tobytes())
+                for j in range(4):
+                    buffer = np.empty((len(planes), deferred.width // 4 + 1))
+                    deferred.fill_component(j, buffer[:, :-1])
+                    self.assertEqual(buffer[:, :-1].tobytes(), raw["soil_waves"][:, j].tobytes())
+                first["live_waves"] = deferred
+                session.rebind(uniform)
+                self.assertEqual(session.last_device_seed_bytes, compact["soil_waves"].nbytes)
+                session.run()
+                retained = session.trajectory()
+                # An earlier snapshot still uploads its own original bytes.
+                session.rebind(uniform)
+                self.assertEqual(session.last_device_seed_bytes, 0)
+                session.run()
+                for key, values in session.trajectory().items():
+                    self.assertEqual(values.tobytes(), retained[key].tobytes())
+            with Session(os.environ["FINITE_VOLUME_BIN"], uniform, 8) as fresh:
+                fresh.run()
+                for key, values in fresh.trajectory().items():
+                    self.assertEqual(values.tobytes(), retained[key].tobytes())
+
         model = fields(257)
         n = model["state"].size
         with Session(os.environ["FINITE_VOLUME_BIN"], model, 8) as plan:
@@ -840,7 +887,6 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "invalid UZF"):
                 plan.rebind(model)
             rows[0, 21] = counts[0]
-            from unittest.mock import patch
             plan.take_transfers()
             # Compare device traffic against the uncompressed payload.
             with patch.dict(os.environ, DW_VK_FRAME="raw"):

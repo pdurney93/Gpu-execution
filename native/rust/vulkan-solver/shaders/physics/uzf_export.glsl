@@ -22,7 +22,67 @@ int width(int i) {
     return 4*(int(d[p.col+20*i])+2);
 }
 
+// Equal live counts let us skip the scan. Preserve a full, contiguous
+// export for a device rebind. Encode a separate copy in unused tail
+// space only if it is smaller and cannot overlap the offsets.
+shared uint varyingBits;
+
+void uniformWaves() {
+    int w=width(0);
+    int templateStart=p.src;
+    int total=p.n*w;
+    if(p.option==3) {
+        if(lane==0) varyingBits=0u;
+        barrier();
+        uint bits=0u;
+        if(id<p.n) {
+            for(int j=0;j<w;j++) {
+                double value=d[p.src+id*p.red+j];
+                d[p.offset+id*w+j]=value;
+                if(any(notEqual(unpackDouble2x32(value),unpackDouble2x32(d[templateStart+j]))))
+                    bits|=1u<<j;
+            }
+        }
+        atomicOr(varyingBits,bits);
+        barrier();
+        if(lane==0) d[p.part+group]=double(varyingBits);
+    } else if(p.option==4) {
+        if(lane==0) varyingBits=0u;
+        barrier();
+        uint bits=0u;
+        for(int i=lane;i<blocks;i+=256)
+            bits|=uint(d[p.part+i]);
+        atomicOr(varyingBits,bits);
+        memoryBarrierBuffer();
+        barrier();
+        if(lane==0) {
+            // The command copies this private report to the usual
+            // staging slot. Leave the Newton report untouched.
+            d[p.part]=0.;
+            d[p.part+1]=double(varyingBits);
+        }
+    } else if(id<p.n) {
+        uint mask=uint(d[p.part+1]);
+        int fields=bitCount(mask);
+        int packedStart=p.offset+total;
+        int size=1+w+p.n*fields;
+        if(size>=total || size>p.part-packedStart) return;
+        if(id==0) d[packedStart]=double(mask);
+        if(id<w) d[packedStart+1+id]=d[templateStart+id];
+        int outIndex=packedStart+1+w+id*fields;
+        while(mask!=0u) {
+            int j=findLSB(mask);
+            d[outIndex++]=d[p.src+id*p.red+j];
+            mask&=mask-1u;
+        }
+    }
+}
+
 void main() {
+    if(p.option>=3) {
+        uniformWaves();
+        return;
+    }
     int totals=p.part+p.n;
     if(p.option==0) {
         int size=id<p.n?width(id):0;

@@ -137,6 +137,23 @@ impl Read for Columns<'_> {
     }
 }
 
+pub(super) fn initial(
+    input: &mut impl Read,
+    length: u64,
+    restart: usize,
+    lines: bool,
+    pci: &str,
+) -> Result<Plan> {
+    if length > LIMIT as u64 {
+        return Err("oversized initial column frame".into());
+    }
+    let mut frame = vec![0; length as usize];
+    input.read_exact(&mut frame)?;
+    let columns = Columns::decode(&frame)?;
+    let expanded = columns.expanded as u64;
+    Plan::from_reader(columns, expanded, restart, lines, "auto", pci)
+}
+
 pub(super) fn rebind(
     plan: &mut Plan,
     input: &mut impl Read,

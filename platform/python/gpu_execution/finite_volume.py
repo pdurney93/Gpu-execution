@@ -6,6 +6,7 @@ The Rust process owns all buffers, nonlinear steps and Krylov iterations.
 Only explicitly requested fields cross the process boundary.
 """
 from array import array
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -250,6 +251,8 @@ class LinearCheckpoint:
 class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
+    supports_deferred_waves = True
+
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
                  tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None, stage_closure=None, routed_flow=None):
         env = os.environ.copy()
@@ -290,6 +293,17 @@ class Session(_Worker):
             env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
         parts = _parts(inputs, linearize=linearize)
         location = "-" if parts else Path(inputs).resolve(strict=True)
+        # An initial frame precedes discovery of the worker capabilities.
+        # Use it only with an explicitly paired column-capable executable.
+        encoded = None
+        if parts and os.getenv("DW_VK_FRAME") == "columns":
+            first = inputs["periods"][0]
+            if "live_waves" in first and first["soil_count"] >= 64:
+                settings = dict(soils=first["soil_count"], soil_start=first.get("soil_start", 0),
+                                reaches=len(first["lake_records"]))
+                encoded = _period_columns(parts, settings, initial=True)
+                if encoded is not None:
+                    location = "-columns"
         self._resident = _resident_frame(parts)
         descriptors = ()
         try:
@@ -306,7 +320,10 @@ class Session(_Worker):
             raise
         try:
             if parts and self._resident is None:
-                self._send(parts, initial=True)
+                self._send(encoded or parts, initial=True)
+                if encoded is not None:
+                    self.last_expanded_bytes = sum(map(len, parts))
+                    del encoded
             self.settings = json.loads(self._receive())
             if routed_flow is not None and self.settings.get("routed_flow") != list(routed_flow):
                 raise RuntimeError("Vulkan worker did not bind the requested routed flow controls")
@@ -326,11 +343,13 @@ class Session(_Worker):
     def _field(self, command, planes=1):
         return self._values(command, self.settings['levels'][0]*planes)
 
-    def trajectory(self, *, derivatives_only=False):
+    def trajectory(self, *, derivatives_only=False, defer_wave_seed=False):
         """Fetch packed endpoints and optional channel and shared sensitivity planes in bulk.
 
         NumPy views share the response buffer. After differentiate(), request
         derivatives_only=True to leave the entire forward history on device.
+        With defer_wave_seed=True a uniform compact reply may supply an
+        immutable WaveColumns in soil_waves. Call array() for a dense copy.
         """
         import numpy as np
 
@@ -341,10 +360,15 @@ class Session(_Worker):
         n = settings["levels"][0]
         steps = settings["steps"]
         seed = None
+        self.last_wave_reply_bytes = 0
         if not derivatives_only and settings.get("compact_waves") and not settings["shared_k"]:
             width = 8 if settings.get("channel_storage") else 5
             boundary = steps * (n * (1 + int(settings["head_pair"])) + width * settings["reaches"])
+            if (settings.get("wave_columns") and settings.get("device_wave_export")
+                    and os.getenv("DW_VK_WAVE_REPLY") == "columns"):
+                request = "trajectory_columns"
             data, seed = self._call(request, split=boundary * 8)
+            self.last_wave_reply_bytes = len(seed)
         else:
             data = self._call(request)
         values = np.frombuffer(data, dtype="<f8")
@@ -382,10 +406,16 @@ class Session(_Worker):
                     rows = int(counts.sum()) + 2 * len(counts)
                     if seed is None:
                         take("soil_waves", rows, 4)
-                    elif len(seed) == rows * 32:
-                        result["soil_waves"] = np.frombuffer(seed, dtype="<f8").reshape(rows, 4)
                     else:
-                        raise RuntimeError("unexpected live seed size")
+                        if len(seed) < rows * 32 and request == "trajectory_columns":
+                            encoded = _wave_seed(seed, counts)
+                            seed = encoded if defer_wave_seed else encoded.array().tobytes()
+                        if isinstance(seed, WaveColumns):
+                            result["soil_waves"] = seed
+                        else:
+                            if len(seed) != rows * 32:
+                                raise RuntimeError("unexpected live seed size")
+                            result["soil_waves"] = np.frombuffer(seed, dtype="<f8").reshape(rows, 4)
                 elif settings.get("soil_stride"):
                     take("soil_waves", settings["soils"], settings["soil_stride"], 4)
         if settings["shared_k"]:
@@ -442,14 +472,20 @@ class Session(_Worker):
 
     def rebind(self, inputs):
         """Revalidate compatible new inputs while retaining the device plan."""
-        parts = _parts(inputs, linearize=self.settings["linearized"])
+        parts = _parts(inputs, linearize=self.settings["linearized"],
+                       retained=self._terminal_seed if self._period_grid else None)
         self.last_period_rebind = False
         self.last_device_seed_bytes = 0
         if self._resident is not None and parts:
             self._stage_frame(parts)
             self._call("rebind " + self._resident.path)
         elif parts:
-            if self._replace_periods(parts) or self._replace_faces(parts):
+            if self._replace_periods(parts):
+                return
+            if isinstance(parts[-1], WaveColumns):
+                # A changed grid requires an ordinary full rebind.
+                parts[-1] = memoryview(parts[-1].array()).cast("B")
+            if self._replace_faces(parts):
                 return
             self._send(parts, initial=False)
             self._receive()
@@ -492,10 +528,17 @@ class Session(_Worker):
         # Carry both free and prescribed initial values in DIS order.
         heads = [memoryview(initial[state == kind]).cast("B") for kind in (1, 2)]
         payload = heads + parts[8:]
-        self.last_expanded_bytes = sum(map(len, parts))
+        self.last_expanded_bytes = sum(map(len, parts[:-1]))
         command = "replace_periods"
         seed = self._terminal_seed
-        if seed is not None and len(payload[-1]) == len(seed) and isinstance(payload[-1], memoryview):
+        if isinstance(payload[-1], WaveColumns):
+            if payload.pop() is not seed:
+                raise RuntimeError("stale wave export")
+            command = "replace_exported"
+            self.last_device_seed_bytes = seed.nbytes
+            self.last_expanded_bytes += seed.nbytes
+        elif (isinstance(seed, bytes) and isinstance(payload[-1], memoryview)
+              and len(payload[-1]) == len(seed)):
             # Require the full immutable export of this exact run. Copies,
             # changed wave order and older checkpoints use ordinary uploads.
             owner = payload[-1].obj
@@ -505,6 +548,8 @@ class Session(_Worker):
                 command = "replace_exported"
                 payload.pop()
                 self.last_device_seed_bytes = len(seed)
+        if not isinstance(parts[-1], WaveColumns):
+            self.last_expanded_bytes += len(parts[-1])
         start = perf_counter()
         if (self.settings.get("period_columns") and self.settings.get("compact_waves")
                 and os.getenv("DW_VK_FRAME", "columns") == "columns"):
@@ -672,8 +717,72 @@ class Session(_Worker):
         return [json.loads(row) for row in self._receive().splitlines()]
 
 
-def _period_columns(parts, settings):
-    """Lossless FP64 templates within a single rebind, including signed zeros."""
+@dataclass(frozen=True)
+class WaveColumns:
+    """Immutable snapshot of validated uniform live histories in solver order."""
+
+    ndim = 2
+    payload: bytes
+    soils: int
+    width: int
+    mask: int
+
+    @property
+    def shape(self):
+        return (self.soils * (self.width // 4), 4)
+
+    @property
+    def nbytes(self):
+        return self.soils * self.width * 8
+
+    def array(self):
+        """Return the usual wave-by-four representation for a new plan."""
+        import numpy as np
+
+        out = np.empty((self.soils, self.width), dtype="<f8")
+        self._fill(out, 0, 1)
+        return out.reshape(-1, 4)
+
+    def fill_component(self, index, out):
+        """Write one checkpoint plane directly into the destination slice."""
+        if not 0 <= index < 4 or out.shape != (self.soils, self.width // 4):
+            raise ValueError("invalid wave plane")
+        self._fill(out, index, 4)
+
+    def _fill(self, out, start, stride):
+        import numpy as np
+
+        words = np.frombuffer(self.payload, dtype="<f8")
+        out[:] = words[1 + start:1 + self.width:stride]
+        if not self.mask:
+            return
+        changed = words[1 + self.width:].reshape(self.soils, self.mask.bit_count())
+        for dst, col in enumerate(range(start, self.width, stride)):
+            bit = 1 << col
+            if self.mask & bit:
+                out[:, dst] = changed[:, (self.mask & (bit - 1)).bit_count()]
+
+
+def _wave_seed(payload, counts):
+    """Validate the lossless live-wave template before publishing a snapshot."""
+    import numpy as np
+
+    n = len(counts)
+    width = 4 * (int(counts[0]) + 2)
+    if width > 32 or not np.all(counts == counts[0]) or len(payload) < 8 * (1 + width):
+        raise RuntimeError("invalid compact wave shape")
+    words = np.frombuffer(payload, dtype="<f8")
+    if not np.isfinite(words).all() or not words[0].is_integer() or not 0 <= words[0] < 1 << width:
+        raise RuntimeError("invalid compact wave mask")
+    mask = int(words[0])
+    size = mask.bit_count()
+    if len(words) != 1 + width + size * n:
+        raise RuntimeError("invalid compact wave length")
+    return WaveColumns(payload, n, width, mask)
+
+
+def _period_columns(parts, settings, *, initial=False):
+    """Lossless FP64 templates within one frame, including signed zeros."""
     import numpy as np
 
     size = sum(map(len, parts))
@@ -688,32 +797,42 @@ def _period_columns(parts, settings):
         if len(data):
             encoded.extend((struct.pack("<II", len(data), 0), data))
 
+    def template(data, width):
+        # Compare raw bits, without assuming similar soil indices, forcing
+        # or wave counts imply equality. Even signed zeros are significant.
+        rows = np.frombuffer(data, dtype="<u8").reshape(-1, width)
+        columns = np.flatnonzero(np.ptp(rows, axis=0))
+        if len(columns) * 5 >= width * 4:
+            return False
+        mask = 0
+        for column in columns:
+            mask |= 1 << int(column)
+        encoded.extend((struct.pack("<IIQ", len(rows), width, mask), data[:8 * width]))
+        if len(columns):
+            live = np.take(rows, columns, axis=1)
+            encoded.append(memoryview(live).cast("B"))
+        return True
+
     for part in parts:
         if not isinstance(part, memoryview) or len(part) < 4096 or len(part) % 8:
             literal(part)
             continue
         words = np.frombuffer(part, dtype="<u8")
-        if len(part) == 80 * settings["reaches"] and count >= 64 and stop <= len(part):
-            # Rows contain static geometry interleaved with live forcing
-            # and history. Compare in this request, never by array identity.
-            rows = words[start // 8 : stop // 8].reshape(count, 40)
-            columns = np.flatnonzero(np.ptp(rows, axis=0))
-            if len(columns) < 32:
-                mask = 0
-                for column in columns:
-                    mask |= 1 << int(column)
-                literal(part[:start])
-                encoded.extend((struct.pack("<IIQ", count, 40, mask), part[start:start + 320]))
-                if len(columns):
-                    live = np.take(rows, columns, axis=1)
-                    encoded.append(memoryview(live).cast("B"))
-                literal(part[stop:])
+        if initial and part is parts[-1] and len(words) % count == 0:
+            width = len(words) // count
+            if 0 < width <= 40 and template(part, width):
                 continue
+        if len(part) == 80 * settings["reaches"] and count >= 64 and stop <= len(part):
+            literal(part[:start])
+            if not template(part[start:stop], 40):
+                literal(part[start:stop])
+            literal(part[stop:])
+            continue
         if words[0] == words[-1] and np.all(words == words[0]):
             encoded.extend((struct.pack("<IIQ", words.size, 1, 0), part[:8]))
         else:
             literal(part)
-    if sum(map(len, encoded)) >= size:
+    if len(encoded) > 65536 or sum(map(len, encoded)) >= size:
         return None
     return encoded
 
@@ -745,13 +864,13 @@ def _shared_planes(parts, length):
     return [struct.pack("<I", len(ranges)), ranges, *direct]
 
 
-def _parts(inputs, *, linearize=False):
+def _parts(inputs, *, linearize=False, retained=None):
     if not isinstance(inputs, dict):
         return None
     # Validate the whole plan before starting a frame. Keep borrowed views
     # of contiguous fields instead of assembling a second archive in RAM.
     parts = []
-    _encode(parts.append, linearize=linearize, **inputs)
+    _encode(parts.append, linearize=linearize, _retained=retained, **inputs)
     return parts
 
 
@@ -784,7 +903,7 @@ def live_wave_indices(counts):
     return rows, np.arange(rows.size) - starts[rows]
 
 
-def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None, calibration=None, linearize=False):
+def _encode(write, *, _retained=None, state, initial, faces, periods, mobility=None, drain=None, calibration=None, linearize=False):
     import numpy as np
 
     state = np.asarray(state)
@@ -799,8 +918,12 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     seed = periods[0].get("soil_waves")
     compact = periods[0].get("live_waves")
     if compact is not None:
-        compact = np.asarray(compact, dtype="<f8")
-        if (not soils or seed is not None or compact.ndim != 2 or compact.shape[1] != 4
+        if isinstance(compact, WaveColumns):
+            if compact is not _retained:
+                compact = compact.array()
+        else:
+            compact = np.asarray(compact, dtype="<f8")
+        if (not soils or seed is not None or len(compact.shape) != 2 or compact.shape[1] != 4
                 or any("live_waves" in step for step in periods[1:])):
             raise ValueError("Expected one packed initial soil history")
     if any("soil_waves" in step for step in periods[1:]):
@@ -918,7 +1041,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                     write(struct.pack("<I", seed.shape[1]))
                 if compact is not None:
                     stride = int(periods[0]["lake_records"][soil_start, 1]) + 3
-                    write(struct.pack("<II", stride, len(compact)))
+                    write(struct.pack("<II", stride, compact.shape[0]))
         if surface and connections is None:
             write(struct.pack("<I", 0))
         if connections is not None:
@@ -1017,5 +1140,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 plane(points, 3*capacity)
         elif step.get("channels") is not None:
             raise ValueError("channel layout changed")
-    if compact is not None:
+    if isinstance(compact, WaveColumns):
+        write(compact)
+    elif compact is not None:
         plane(compact, compact.size)

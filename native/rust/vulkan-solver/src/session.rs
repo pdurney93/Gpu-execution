@@ -59,14 +59,18 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
 }
 
 pub fn start(path: &str, restart: usize, lines: bool, pci: &str) -> Result<()> {
-    if path != "-" {
+    if path != "-" && path != "-columns" {
         return serve(Plan::load(path, restart, lines, "auto", pci)?);
     }
     let mut input = io::stdin().lock();
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
     let length = u64::from_le_bytes(header);
-    let plan = Plan::from_reader(&mut input, length, restart, lines, "auto", pci);
+    let plan = if path == "-columns" {
+        columns::initial(&mut input, length, restart, lines, pci)
+    } else {
+        Plan::from_reader(&mut input, length, restart, lines, "auto", pci)
+    };
     drop(input);
     match plan {
         Ok(plan) => serve(plan),
@@ -127,8 +131,8 @@ fn serve(mut plan: Plan) -> Result<()> {
             break;
         }
         let command = line.trim_end_matches(['\r', '\n']);
-        if command == "trajectory" {
-            match plan.trajectory() {
+        if matches!(command, "trajectory" | "trajectory_columns") {
+            match plan.trajectory_reply(command == "trajectory_columns") {
                 Ok(data) => {
                     header(
                         &mut output,

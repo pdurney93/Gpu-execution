@@ -210,7 +210,7 @@ struct Graph {
     restore: Replay,
     assembly: Vec<Replay>,
     save: Vec<Replay>,
-    wave_export: Option<(Replay, usize)>,
+    wave_export: Option<(Replay, Replay, usize)>,
     physical: Vec<Replay>,
     soil_guesses: Vec<Replay>,
     directed: Option<Replay>,
@@ -748,7 +748,15 @@ impl Graph {
             cmd.launch("uzf_export", p, 256);
             p[31] = 2;
             cmd.launch("uzf_export", p, p[0]);
-            Some((cmd.finish(false)?, dst))
+            let general = cmd.finish(false)?;
+            let mut equal = e.record()?;
+            p[31] = 3;
+            equal.launch("uzf_export", p, p[0]);
+            p[31] = 4;
+            equal.launch("uzf_export", p, 256);
+            p[31] = 5;
+            equal.launch("uzf_export", p, p[0]);
+            Some((general, equal.finish_export(p[25] as usize)?, dst))
         } else {
             None
         };
@@ -1505,7 +1513,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"period_rebind":{},"shared_frame":true,"period_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"period_rebind":{},"shared_frame":true,"period_columns":true,"wave_columns":true,"device_wave_export":{},"device_wave_rebind":true,"require_open_faces":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 model.period_grid.is_some(),
                 model.schedule.as_ref().is_some_and(|s| s.pack_terminal()),
                 matches!(&model.schedule, Some(s) if s.require_open_faces),
@@ -1675,6 +1683,12 @@ impl Plan {
     /// Finish every device read and validate the terminal UZF counts
     /// before publishing a length or any bytes of an accepted schedule.
     pub fn trajectory(&mut self) -> Result<Trajectory> {
+        self.trajectory_reply(false)
+    }
+
+    /// Internal worker transport. Compact replies require a client that
+    /// verifies and reconstructs the full immutable seed.
+    pub fn trajectory_reply(&mut self, columns: bool) -> Result<Trajectory> {
         if !self.ready {
             return Err("no complete solve available".into());
         }
@@ -1711,6 +1725,8 @@ impl Plan {
                             * data.reaches
                             * streams::output_width(data.wave);
                         let mut total = 0;
+                        let mut uniform = true;
+                        let mut first = 0;
                         let mut lengths = Vec::new();
                         if graph.wave_export.is_none() {
                             lengths.reserve_exact(data.soils);
@@ -1723,14 +1739,34 @@ impl Plan {
                                 return Err("invalid terminal UZF wave count".into());
                             }
                             let count = 4 * (n as usize + 2);
+                            if i == 0 {
+                                first = count;
+                            }
+                            uniform &= first == count;
                             total += count;
                             if graph.wave_export.is_none() {
                                 lengths.push(count);
                             }
                         }
-                        if let Some((replay, dst)) = &graph.wave_export {
-                            e.run(replay, &mut [0.; REPORT])?;
-                            let seed = e.read(*dst, total)?;
+                        if let Some((replay, equal, dst)) = &graph.wave_export {
+                            let mut start = *dst;
+                            let mut size = total;
+                            if columns && uniform && first <= 32 {
+                                let mut report = [0.; REPORT];
+                                e.run(equal, &mut report)?;
+                                let mask = report[1] as u32;
+                                if report[1] != f64::from(mask) || u64::from(mask) >> first != 0 {
+                                    return Err("invalid device wave export mask".into());
+                                }
+                                let packed = 1 + first + data.soils * mask.count_ones() as usize;
+                                if packed < total && packed + total <= width - 2 * data.soils {
+                                    start += total;
+                                    size = packed;
+                                }
+                            } else {
+                                e.run(replay, &mut [0.; REPORT])?;
+                            }
+                            let seed = e.read(start, size)?;
                             for value in &seed {
                                 if !value.is_finite() {
                                     return Err("invalid terminal wave seed".into());

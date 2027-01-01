@@ -1049,14 +1049,26 @@ impl Commands<'_> {
         self.count += 1;
     }
     pub unsafe fn finish(self, download: bool) -> Result<Replay> {
+        self.finish_report(download, 4, 0)
+    }
+
+    /// Return the wave mask with the usual submission, leaving the
+    /// endpoint's accepted physical report available for other requests.
+    pub unsafe fn finish_export(self, slot: usize) -> Result<Replay> {
+        self.finish_report(true, 0, slot)
+    }
+
+    unsafe fn finish_report(self, download: bool, buffer: usize, slot: usize) -> Result<Replay> {
         let c = &self.e.c;
         if download {
             c.barrier(self.cmd, COMPUTE, Stage::TRANSFER);
             c.device.cmd_copy_buffer(
                 self.cmd,
-                self.e.buffers[4],
+                self.e.buffers[buffer],
                 self.e.staging,
-                &[vk::BufferCopy::default().size((8 * REPORT) as u64)],
+                &[vk::BufferCopy::default()
+                    .src_offset((8 * slot) as u64)
+                    .size((8 * REPORT) as u64)],
             );
             c.barrier(self.cmd, Stage::TRANSFER, Stage::HOST | COMPUTE);
         }

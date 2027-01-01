@@ -1169,7 +1169,7 @@ eligible only for the matching immutable history of this session.
 GroundwaterBenchmarks `gwbench.gpu_replay` found zero differences in all
 33 fields on all five steps of both models. Run `gwbench.gpu_campaign`
 with `--groups scale --engines dw-vulkan` under separate roots. Use
-`DW_VK_FRAME=columns` for the compressed trial. Compare the same generated
+the default environment for period compression alone. Compare the same generated
 inputs. Verification and generation are timed separately. The host package
 reported thermal events in all four trials. These are individual diagnostic
 measurements. Device upload still includes the expanded period data.
@@ -1193,3 +1193,32 @@ trajectory through 205. The period 206 retry included 71 rejected Krylov
 iterations and avoided replaying 205. Its maximum subsequent change in
 head was 0.094 mm rounded up. This checkpoint exercise tests retry handling
 separately from the full 399-period solution and wetting comparison.
+
+## Uniform UZF history and first-frame qualification
+
+An explicit `DW_VK_FRAME=columns` requests a compressed initial frame
+from the paired worker as well as compressed rebinds. The initial packet
+precedes capability discovery. Leave this variable unset with older binaries.
+The default still negotiates period compression after the initial upload.
+The optional `DW_VK_WAVE_REPLY=columns` uses a recorded GPU bit comparison
+and template gather when live wave lengths are equal and fit in 32 doubles.
+The mixed-length scan remains available for all other lengths. Both paths
+leave the raw export in device memory. Only the immutable snapshot returned
+by the latest successful solve can request a direct device rebind. A stale
+checkpoint, changed geometry or another session requires its own upload.
+
+| Five steps, both options | Worker input MB | Download MB | Setup s | Loop s | Retrieval s | Numerical s | Prepared s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 100k | 24.40 | 46.20 | 0.836 | 0.468 | 0.200 | 1.504 | 3.416 |
+| 1M | 268.80 | 460.40 | 7.337 | 2.086 | 2.367 | 11.790 | 25.123 |
+
+The 1M download fell from 968.40 MB and retrieval from 3.635 s. Process
+tree peak RAM fell from 2776 to 2655 MiB. Extra packing and plan setup
+offset most gains. These settings remain optional. The 100k and 1M
+receipts both include CPU thermal events. On the GTX 1050 the locked
+release worker passed 47 finite-volume tests and 14 subtests. These
+include a repeated export, a stale reply, a failed replacement and a
+fresh session initialized from a compact snapshot.
+
+The five-step replay checked all 33 available head, budget, package and
+checkpoint fields at both sizes. The maximum change was zero.
