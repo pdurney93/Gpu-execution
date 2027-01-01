@@ -315,6 +315,8 @@ class Session(_Worker):
             if stage_closure is not None and self.settings.get("experimental_stage_closure") != list(stage_closure):
                 raise RuntimeError("Worker did not confirm experimental stage closure")
             self._remember_static(parts)
+            self._terminal_seed = None
+            self.last_device_seed_bytes = 0
             self._retained = 0
             self._retired = False
         except BaseException:
@@ -392,6 +394,8 @@ class Session(_Worker):
             take("log_gradient", n)
         if offset != len(values):
             raise RuntimeError("unexpected trajectory size")
+        if seed is not None and settings.get("device_wave_rebind") and settings.get("device_wave_export"):
+            self._terminal_seed = seed
         return result
 
     def initial_low(self, values):
@@ -428,6 +432,7 @@ class Session(_Worker):
 
     def run(self):
         """Restore initial values and return forward and derivative reports."""
+        self._terminal_seed = None
         return [json.loads(row) for row in self._call('run').splitlines()]
 
     def _stage_frame(self, parts):
@@ -439,6 +444,7 @@ class Session(_Worker):
         """Revalidate compatible new inputs while retaining the device plan."""
         parts = _parts(inputs, linearize=self.settings["linearized"])
         self.last_period_rebind = False
+        self.last_device_seed_bytes = 0
         if self._resident is not None and parts:
             self._stage_frame(parts)
             self._call("rebind " + self._resident.path)
@@ -454,6 +460,7 @@ class Session(_Worker):
     def _remember_static(self, parts):
         # Only snapshot small physical plans. All mutable client fields,
         # including the mask and storage datum, must match bit for bit.
+        self._terminal_seed = None
         self._static = None
         self._period_grid = None
         self.last_period_rebind = False
@@ -486,14 +493,27 @@ class Session(_Worker):
         heads = [memoryview(initial[state == kind]).cast("B") for kind in (1, 2)]
         payload = heads + parts[8:]
         self.last_expanded_bytes = sum(map(len, parts))
+        command = "replace_periods"
+        seed = self._terminal_seed
+        if seed is not None and len(payload[-1]) == len(seed) and isinstance(payload[-1], memoryview):
+            # Require the full immutable export of this exact run. Copies,
+            # changed wave order and older checkpoints use ordinary uploads.
+            owner = payload[-1].obj
+            while isinstance(owner, np.ndarray):
+                owner = owner.base
+            if owner is seed:
+                command = "replace_exported"
+                payload.pop()
+                self.last_device_seed_bytes = len(seed)
         self.last_input_bytes = sum(map(len, payload))
         start = perf_counter()
-        self._child.stdin.write(f"replace_periods {self.last_input_bytes}\n".encode())
+        self._child.stdin.write(f"{command} {self.last_input_bytes}\n".encode())
         self._child.stdin.writelines(payload)
         self._child.stdin.flush()
         self.last_send_seconds = perf_counter() - start
         self._receive()
         self.last_period_rebind = True
+        self._terminal_seed = None
         return True
 
     def _replace_faces(self, parts):

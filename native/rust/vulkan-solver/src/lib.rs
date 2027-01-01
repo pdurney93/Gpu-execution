@@ -1303,6 +1303,9 @@ pub struct Plan {
     model: Model,
     completed: usize,
     ready: bool,
+    // Set only after exporting and validating a complete compact trajectory.
+    // A new run reuses the scratch plane, invalidating the old address.
+    exported_seed: Option<(usize, usize)>,
     channels_bound: bool,
     checkpoints: engine::Checkpoints,
     transfer_failed: bool,
@@ -1400,7 +1403,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"period_rebind":{},"shared_frame":true,"device_wave_export":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"period_rebind":{},"shared_frame":true,"device_wave_export":{},"device_wave_rebind":true,"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 model.period_grid.is_some(),
                 model.schedule.as_ref().is_some_and(|s| s.pack_terminal()),
                 model.schedule.as_ref().is_some_and(|s| s.shared_restraint),
@@ -1479,6 +1482,7 @@ impl Plan {
                 model,
                 completed: 0,
                 ready: false,
+                exported_seed: None,
                 channels_bound: false,
                 checkpoints: engine::Checkpoints::default(),
                 transfer_failed: false,
@@ -1514,6 +1518,7 @@ impl Plan {
             return Err("rebuild plan after failed transfer".into());
         }
         self.ready = false;
+        self.exported_seed = None;
         self.channels_bound = false;
         let mut results = Vec::with_capacity(self.steps());
         // SAFETY: this exclusive handle serializes all access to the fenced queue.
@@ -1622,7 +1627,12 @@ impl Plan {
                         }
                         if let Some((replay, dst)) = &graph.wave_export {
                             e.run(replay, &mut [0.; REPORT])?;
-                            e.read(*dst, total)?
+                            let seed = e.read(*dst, total)?;
+                            if seed.iter().any(|value| !value.is_finite()) {
+                                return Err("invalid terminal wave seed".into());
+                            }
+                            self.exported_seed = Some((*dst, total));
+                            seed
                         } else {
                             e.read_prefixes(start, 4 * data.soil_stride, &lengths)?
                         }

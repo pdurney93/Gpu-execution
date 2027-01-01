@@ -1128,3 +1128,23 @@ sampled process RSS and 3.33 seconds for retrieval. The earlier campaign
 recorded 3,814 MiB and 9.16 seconds. These are diagnostic comparisons
 on a thermally limited host. The changes include client work, so this
 difference cannot be attributed solely to worker serialization.
+
+### Device reuse of terminal UZF state
+
+On the device export path, `Session.rebind` can reuse the complete
+immutable seed returned by the most recent successful trajectory of
+that same session. Rust revalidates the schedule and the live length,
+then copies the packed GPU export to the next initial slot. The slots
+are disjoint, so replay restores the same initial state. Mutated values,
+a different layout, older snapshots and external restarts use the
+ordinary full seed. Every requested diagnostic and checkpoint is retained.
+`last_device_seed_bytes` reports the size of the local copy.
+
+Run `test_device_wave_export` for mixed counts, rejected period changes,
+repeat solves and earlier-state restoration. Five-step GTX 1050 regional
+comparisons with the original upload matched all 33 replay fields at
+both sizes. Worker input and GPU upload each fell by 41,600,000 bytes
+for 100k cells and 304,000,000 bytes for 1M cells. The 1M worker send
+timer fell from 3.21 to 2.53 seconds. Numerical wall time moved from
+13.92 to 13.66 seconds. Both 100k trials measured 1.676 numerical
+seconds. These short observations include CPU thermal events.

@@ -806,6 +806,35 @@ class ClientTest(unittest.TestCase):
                     actual = plan.trajectory()
                     np.testing.assert_array_equal(actual["soil_waves"], expected)
 
+            step = model["periods"][0]
+            rows = step["lake_records"][2:].reshape(n, 40)
+            rows[:, 21] = actual["channels"][0, 5::4, 2]
+            step["live_waves"] = actual["soil_waves"]
+            # A rejected candidate must leave both the old export and the
+            # next command usable, without publishing a partial binding.
+            rows[0, 21] = 0
+            with self.assertRaisesRegex(RuntimeError, "invalid UZF"):
+                plan.rebind(model)
+            rows[0, 21] = counts[0]
+            plan.rebind(model)
+            self.assertEqual(plan.last_device_seed_bytes, expected.nbytes)
+            transmitted = plan.last_input_bytes
+            plan.run()
+            continued = plan.trajectory()
+            plan.run()
+            repeated = plan.trajectory()
+            for name, values in continued.items():
+                np.testing.assert_array_equal(repeated[name], values)
+            # Rebind from the earlier snapshot. A newer trajectory is now
+            # resident and must not replace the client's requested state.
+            plan.rebind(model)
+            self.assertEqual(plan.last_device_seed_bytes, 0)
+            self.assertEqual(plan.last_input_bytes, transmitted + expected.nbytes)
+            plan.run()
+            uploaded = plan.trajectory()
+            for name, values in continued.items():
+                np.testing.assert_array_equal(uploaded[name], values)
+
     def test_uzf_legacy_and_compact_uptake(self):
         import numpy as np
 

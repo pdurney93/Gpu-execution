@@ -259,8 +259,9 @@ impl Schedule {
         principal: &[f64],
         fixed: usize,
         version: u8,
-        layout: Option<&Self>,
+        binding: (Option<&Self>, Option<usize>),
     ) -> Result<Self> {
+        let (layout, device_seed) = binding;
         let (p, indices) = grid;
         let directed = version == b'6';
         let tabular = matches!(version, b'H' | b'I');
@@ -343,8 +344,15 @@ impl Schedule {
         } else {
             routing
         };
+        // A rolling request can consume the last compact device export.
+        // The header and the per-soil prefix checks still cover every wave.
+        let seed_bytes = match device_seed {
+            None => 8 * live,
+            Some(len) if compact && len == live => 0,
+            Some(_) => return Err("wrong resident wave length".into()),
+        };
         let remaining = usize::try_from(file.remaining()?)?
-            .checked_sub(8 * live)
+            .checked_sub(seed_bytes)
             .ok_or("truncated wave seed")?;
         // The total descriptor, all push constants and all shader addresses
         // must fit before allocating any untrusted schedule payload.
@@ -698,7 +706,7 @@ impl Schedule {
             });
         }
         forcing.truncate(packed);
-        if compact {
+        if compact && device_seed.is_none() {
             crate::model::append_f64(file, &mut forcing, live)?;
             if forcing[packed..].iter().any(|x| !x.is_finite()) {
                 return Err("invalid live wave seed".into());

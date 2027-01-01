@@ -574,6 +574,28 @@ impl Engine {
         self.upload_at(0, 8 * offset, bytes(values))
     }
 
+    /// Copy an accepted packed wave export into the next immutable seed.
+    /// Both offsets and the count are in FP64 values in the main buffer.
+    pub(super) unsafe fn copy_seed(&self, from: usize, to: usize, len: usize) -> Result<()> {
+        let bound = self.buffer_bytes[0] / 8;
+        if len == 0 || from > bound || len > bound - from || to > from || len > from - to {
+            return Err("invalid device wave copy".into());
+        }
+        let region = vk::BufferCopy::default()
+            .src_offset((from * 8) as u64)
+            .dst_offset((to * 8) as u64)
+            .size((len * 8) as u64);
+        let c = &self.c;
+        c.begin(c.transfer)?;
+        c.barrier(c.transfer, COMPUTE | Stage::TRANSFER, Stage::TRANSFER);
+        c.device
+            .cmd_copy_buffer(c.transfer, self.buffers[0], self.buffers[0], &[region]);
+        c.barrier(c.transfer, Stage::TRANSFER, COMPUTE | Stage::TRANSFER);
+        c.end(c.transfer)?;
+        c.submit(c.transfer)?;
+        Ok(())
+    }
+
     unsafe fn upload(&self, slot: usize, data: &[u8]) -> Result<()> {
         self.upload_at(slot, 0, data)
     }

@@ -701,7 +701,7 @@ impl Model {
                 &input[scale..scale + n],
                 fixed.len() - 1,
                 header[7],
-                layout,
+                (layout, None),
             )?)
         } else {
             None

@@ -194,12 +194,29 @@ impl Plan {
     /// fixed order followed by the ordinary complete period payload.
     pub fn rebind_periods(&mut self, input: impl std::io::Read, length: u64) -> Result<()> {
         let mut frame = crate::Frame::new(input, length);
-        let result = self.replace_periods(&mut frame);
+        let result = self.replace_periods(&mut frame, None);
         frame.finish()?;
         result
     }
 
-    fn replace_periods(&mut self, mut frame: impl crate::Source) -> Result<()> {
+    /// Bind the last validated compact seed by device copy. All other
+    /// payload fields are identical to rebind_periods. Rejected bindings
+    /// retain the accepted endpoint and consume the full input frame.
+    pub fn rebind_exported(&mut self, input: impl std::io::Read, length: u64) -> Result<()> {
+        let mut frame = crate::Frame::new(input, length);
+        let result = match (self.ready, self.exported_seed) {
+            (true, Some(seed)) => self.replace_periods(&mut frame, Some(seed)),
+            _ => Err("no accepted device export".into()),
+        };
+        frame.finish()?;
+        result
+    }
+
+    fn replace_periods(
+        &mut self,
+        mut frame: impl crate::Source,
+        export: Option<(usize, usize)>,
+    ) -> Result<()> {
         if self.transfer_failed {
             return Err("rebuild plan after failed transfer".into());
         }
@@ -233,7 +250,7 @@ impl Plan {
             &m.input[scale..scale + n],
             old.fixed,
             grid.version,
-            Some(old),
+            (Some(old), export.unzip().1),
         )?;
         schedule.check_grounding(n, &grid.unrestrained)?;
         if lakes {
@@ -255,11 +272,17 @@ impl Plan {
             m.input[m.indices[i] as usize] = value;
         }
         m.input[n + 1..n + 1 + fixed].copy_from_slice(&initial[n..]);
+        let destination = schedule.upload + schedule.forcing.len();
         m.schedule = Some(schedule);
         // SAFETY: all prior submissions have completed. The checked layout
         // uses exactly the same offsets and capacities as the recorded plan.
         unsafe {
             self.engine.install(m)?;
+            if let Some((source, len)) = export {
+                // The seed slot precedes the head history. The packed
+                // export is in a distinct, otherwise unused trial plane.
+                self.engine.copy_seed(source, destination, len)?;
+            }
         }
         self.completed = 0;
         self.transfer_failed = false;
