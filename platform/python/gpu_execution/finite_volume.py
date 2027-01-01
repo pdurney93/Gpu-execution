@@ -299,10 +299,10 @@ class Session(_Worker):
             env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
         parts = _parts(inputs, linearize=linearize)
         location = "-" if parts else Path(inputs).resolve(strict=True)
-        # An initial frame precedes discovery of the worker capabilities.
-        # Use it only with an explicitly paired column-capable executable.
+        # The paired worker decodes lossless templates. DW_VK_FRAME=raw
+        # retains the original framing for cross-version diagnostics.
         encoded = None
-        if parts and os.getenv("DW_VK_FRAME") == "columns":
+        if parts and os.getenv("DW_VK_FRAME", "columns") == "columns":
             first = inputs["periods"][0]
             if "live_waves" in first and first["soil_count"] >= 64:
                 settings = dict(soils=first["soil_count"], soil_start=first.get("soil_start", 0),
@@ -371,7 +371,7 @@ class Session(_Worker):
             width = 8 if settings.get("channel_storage") else 5
             boundary = steps * (n * (1 + int(settings["head_pair"])) + width * settings["reaches"])
             if (settings.get("wave_columns") and settings.get("device_wave_export")
-                    and os.getenv("DW_VK_WAVE_REPLY") == "columns"):
+                    and os.getenv("DW_VK_WAVE_REPLY", "columns") == "columns"):
                 request = "trajectory_columns"
             data, seed = self._call(request, split=boundary * 8)
             self.last_wave_reply_bytes = len(seed)
