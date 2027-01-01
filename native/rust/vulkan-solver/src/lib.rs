@@ -176,7 +176,7 @@ struct Graph {
     restore: Replay,
     assembly: Vec<Replay>,
     save: Vec<Replay>,
-    physical: [Replay; 3],
+    physical: Vec<Replay>,
     directed: Option<Replay>,
     linear: KrylovGraph,
     pairs: Vec<sensitivity::Pair>,
@@ -524,12 +524,20 @@ impl Graph {
             assembly.push(cmd.finish(false)?);
         }
         let mut physical = Vec::new();
-        for step in 0..3 {
+        let soils = m.schedule.as_ref().is_some_and(|s| s.soils > 0);
+        for step in 0..if soils { 5 } else { 3 } {
             let mut cmd = e.record()?;
             let mut p = physical_params;
             p[31] = step;
             if step != 0 {
-                cmd.launch("trial", p, p[0]);
+                if soils && step != 2 {
+                    let mut proposal = p;
+                    proposal[11] = m.schedule.as_ref().unwrap().soil_start as i32;
+                    cmd.launch("uzf_trial", proposal, p[0]);
+                }
+                if step <= 2 {
+                    cmd.launch("trial", p, p[0]);
+                }
                 if e.head_pair {
                     // Classify against one immutable trial before committing
                     // any dry endpoints. The next pass evaluates every face.
@@ -574,6 +582,10 @@ impl Graph {
             }
             // Only the metrics dispatch borrows kids and nc for the FP64 target.
             let mut metrics = physical_args;
+            // Bisection does not shorten the pending Newton proposal.
+            if step > 2 {
+                metrics[31] = 0;
+            }
             if let Some(values) = closure {
                 // The metrics kernel uses neither the RHS nor the permutation.
                 metrics[7] = values[4].to_bits() as i32;
@@ -601,7 +613,7 @@ impl Graph {
             restore,
             assembly,
             save,
-            physical: physical.try_into().ok().unwrap(),
+            physical,
             directed,
             linear: KrylovGraph::record(e, Equation::Groundwater(m), m.restart)?,
             pairs: sensitivity::Pair::record(e, m)?,
@@ -871,8 +883,26 @@ unsafe fn solve(
         }
         let old = merit(&previous, &previous);
         let mut backtracks = 0;
+        let mut wetting = 0;
+        let accepted_wetting;
         loop {
-            stats.run(e, &g.physical[if backtracks == 0 { 1 } else { 2 }])?;
+            let trial = if backtracks == 4
+                && g.physical.len() > 3
+                && wetting < 10
+                && model.schedule.as_ref().unwrap().steps[step].transient
+            {
+                wetting += 1;
+                if wetting == 1 {
+                    3
+                } else {
+                    4
+                }
+            } else if backtracks == 0 {
+                1
+            } else {
+                2
+            };
+            stats.run(e, &g.physical[trial])?;
             let improved = if model.schedule.as_ref().is_some_and(|s| s.soils > 0) {
                 // During wetting the local head scale can collapse even as
                 // the physical residual decreases. Use the same merit as
@@ -884,7 +914,15 @@ unsafe fn solve(
                 stats.report[14] != 0. || merit(&stats.report, &previous) < old
             };
             if improved {
+                accepted_wetting = trial > 2;
                 break;
+            }
+            if trial > 2 {
+                // No eligible rows leaves the physical residual unchanged.
+                if trial == 3 && stats.report[9] == previous[9] {
+                    wetting = 10;
+                }
+                continue;
             }
             backtracks += 1;
             if backtracks >= trials {
@@ -915,9 +953,16 @@ unsafe fn solve(
         } else {
             String::new()
         };
+        let mut alpha = r[16] * 0.5_f64.powi(backtracks);
+        let wetting_evidence = if accepted_wetting {
+            alpha = 0.;
+            format!(r#""wetting_trials":{wetting},"#)
+        } else {
+            String::new()
+        };
         history.push(format!(
-            r#"{{{inner_evidence}"iterations":{},"target":{},"residuals":{:?},"max_change":{},"alpha":{},"shift":{},"backtracks":{backtracks}}}"#,
-            r[7], r[2], residuals, r[17], r[16]*0.5_f64.powi(backtracks),r[18]
+            r#"{{{inner_evidence}{wetting_evidence}"iterations":{},"target":{},"residuals":{:?},"max_change":{},"alpha":{},"shift":{},"backtracks":{backtracks}}}"#,
+            r[7], r[2], residuals, r[17], alpha,r[18]
         ));
     }
     let encode_ns = stats.encode_ns;

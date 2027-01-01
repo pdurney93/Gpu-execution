@@ -792,3 +792,25 @@ and the two reservoir controls. The client packs forcing and retrieves
 accepted wave histories in bulk for checkpointing and diagnostics. This
 traffic is included in application timings. Soil sensitivities and cyclic
 mover graphs are outside this qualification.
+
+### Transient wetting and Sagehen
+
+After four unsuccessful reductions of a Newton step, a transient UZF
+schedule may test a wetting direction. A cell must have net incoming
+flow, a negative correction and a negative local slope including its
+soil response. The GPU brackets the next trial between the base head
+and the soil surface. Up to ten local trials are eligible. Every trial
+recomputes routed flow, exchange and the full residual from immutable
+history. If none improves closure, normal backtracking continues from
+the original basis. The direction uses the existing V and Z buffers
+after back substitution. The ordinary Newton scale is reported as zero
+when a separate wetting direction succeeds.
+
+The GTX 1050 resumed the official Sagehen setup at period 177 and
+finished all 399 periods. At period 180, row 30, column 17 the accepted
+head was 2356.563782229912 against 2356.563782229008 in tightened MF6.
+Over the joined trajectory the maximum difference was 8.49e-8 or less.
+These are checkpoint recovery measurements. No continuous runtime can
+be inferred from the separate process timers. The matched workspace,
+original stock comparison and package differences are recorded under
+DarcyWarp benchmark_results/mf6_surface/vulkan-sagehen-restart.json.

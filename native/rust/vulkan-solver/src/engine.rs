@@ -357,6 +357,7 @@ impl Engine {
         if head_pair && !model.directed() {
             return Err("compensated heads require a steady directed plane".into());
         }
+        let soils = model.schedule.as_ref().is_some_and(|s| s.soils > 0);
         let backup = if head_pair { 16 } else { 8 };
         let z_bytes = (model.z_size * (z_width as usize / 8)).max(backup * model.rows);
         let sizes = [
@@ -377,7 +378,12 @@ impl Engine {
             // trials. Coarse corrections follow the last virtual Z row.
             let bytes = size as u64;
             let buffer = match slot {
-                2 => c.basis_buffer(bytes, 8 * n, model.restart, 8 * n)?,
+                2 => c.basis_buffer(
+                    bytes,
+                    8 * n,
+                    model.restart,
+                    if soils { 16 * n } else { 8 * n },
+                )?,
                 3 => c.basis_buffer(
                     bytes,
                     n * u64::from(z_width / 8),
@@ -408,7 +414,6 @@ impl Engine {
         let mut pipelines = HashMap::new();
         let convertible = model.schedule.as_ref().is_some_and(|s| s.convertible);
         let directed = model.directed();
-        let soils = model.schedule.as_ref().is_some_and(|s| s.soils > 0);
         let lakes = model.schedule.as_ref().is_some_and(|s| s.lakes > 0);
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
@@ -438,7 +443,7 @@ impl Engine {
                 "mixed_route" if !model.schedule.as_ref().is_some_and(|s| s.lake_channels > 0) => {
                     continue
                 }
-                "uzf_balance" | "uzf_action" | "uzf_sources" if !soils => continue,
+                "uzf_balance" | "uzf_action" | "uzf_sources" | "uzf_trial" if !soils => continue,
                 "lake_balance" | "lake_action" if !lakes => continue,
                 "jacobian" | "verify"
                     if streams && (lakes || soils || model.sensitivity.is_some()) =>

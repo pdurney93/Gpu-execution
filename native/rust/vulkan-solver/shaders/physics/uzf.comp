@@ -7,7 +7,41 @@
 #include "common.glsl"
 layout(local_size_x=256) in;
 
-#ifdef UZF_SOURCES
+#ifdef UZF_TRIAL
+// Between back substitution and the next Arnoldi pass V is free and Z
+// holds the immutable Newton base. An adverse soil derivative can point
+// away from a wetter root even while the cell is receiving net inflow.
+void main() {
+    if(id>=p.n) return;
+    int row=indices[p.colour+id];
+    if(p.option==1) {
+        double h=d[p.head+id];
+        double hi=h;
+        if(s[20]!=0.0LF && d[p.rhs+row]>0.0LF && d[p.delta+id]<0.0LF) {
+            double diag=d[p.h0+p.n+id];
+            for(int k=0;k<6;++k) diag+=d[p.weight+k*p.n+id];
+            for(int k=indices[p.row+row];k>=0;k=indices[p.row-1-k]) {
+                if(k<=p.nc) continue;
+                double adverse=d[int(s[23])+5*k+19];
+                if(diag+adverse<0.0LF) hi=max(hi,d[int(s[22])+10*k+5]);
+            }
+        }
+        v[id]=h;
+        v[p.n+id]=hi;
+        return;
+    }
+    double lo=v[id],hi=v[p.n+id];
+    if(p.option==3 || lo==hi) {
+        d[p.head+id]=hi;
+    } else {
+        if(d[p.rhs+row]<0.0LF) hi=d[p.head+id];
+        else lo=d[p.head+id];
+        v[id]=lo;
+        v[p.n+id]=hi;
+        d[p.head+id]=0.5LF*(lo+hi);
+    }
+}
+#elif defined(UZF_SOURCES)
 #include "reservoir.glsl"
 void main() {
     int start=p.option==0 ? p.offset : int(s[22]);
