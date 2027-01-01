@@ -638,6 +638,41 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "contact mapping"):
                 plan.rebind(fields)
 
+    def test_lake_internal_constant_balance(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        # A specified release of two is wholly internal. Storage is
+        # unchanged, so the prescribed stages have opposite reactions.
+        lake = np.array([
+            [4, 5, -1, 5, 0, 0, 0, 0, 0, 0],
+            [5, 1, 0, 1.e-9, 10, 0, 6, 6, 0, 6],
+            [5, 6, -1, 4, 0, 0, 0, 0, 0, 0],
+            [4, 1, 0, 1.e-9, 10, 0, 6, 6, 1, 0],
+            [0, 0, 0, 1, 0, 1, 7, 0, 0, 0],
+            [0, 0, 0, 1, 0, 1, 0, 7, 0, 0],
+            [0, 1, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 1, 0, 0, -2, 0, 0, 0, 0, 0],
+        ], dtype=float)
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], lake_count=2, lake_records=lake)
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3,
+                      mobility=([0.], [-1.]), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            plan.run()
+            result = np.asarray(plan.lake_state(0)).reshape(-1, 5)
+            np.testing.assert_array_equal(result[[1, 3], 1], [2., -2.])
+            np.testing.assert_array_equal(result[[1, 3], 4], 0.)
+            lake[2, 2] = 0.
+            plan.rebind(fields)
+            plan.run()
+            result = np.asarray(plan.lake_state(0)).reshape(-1, 5)
+            np.testing.assert_array_equal(result[[1, 3], 1], 0.)
+            self.assertEqual(result[2, 1], 4.)
+            self.assertEqual(result[7, 0], 0.)
+            lake[3, 8] = 0.
+            with self.assertRaisesRegex(RuntimeError, "dependency"):
+                plan.rebind(fields)
+
     def test_lake_exhaustion_rejects_endpoint(self):
         import numpy as np
 

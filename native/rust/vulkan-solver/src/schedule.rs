@@ -29,6 +29,8 @@ pub struct Schedule {
     pub directed: bool,
     pub reaches: usize,
     pub lakes: usize,
+    pub lake_levels: usize,
+    pub lake_channels: usize,
     pub network: i32,
     pub sections: i32,
     pub surface: bool,
@@ -214,6 +216,8 @@ impl Schedule {
         let rules = matches!(version, b'F' | b'G') || tabular;
         let wave = matches!(version, b'E' | b'G' | b'I');
         let surface = rules || wave || version == b'D';
+        let mut lake_levels = 1;
+        let mut lake_channels = 0;
         let lake_plan = version == b'J';
         let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
@@ -448,7 +452,9 @@ impl Schedule {
                 }
             }
             if lake_plan {
-                crate::lakes::validate(&step[len..], n, lakes, transient)?;
+                let (levels, channels) = crate::lakes::validate(&step[len..], n, lakes, transient)?;
+                lake_levels = lake_levels.max(levels);
+                lake_channels = lake_channels.max(channels);
             } else if routed {
                 let split = len + streams::WIDTH * reaches;
                 streams::validate(&step[len..split], n)?;
@@ -584,6 +590,8 @@ impl Schedule {
             directed,
             reaches,
             lakes,
+            lake_levels,
+            lake_channels,
             network,
             sections,
             surface,

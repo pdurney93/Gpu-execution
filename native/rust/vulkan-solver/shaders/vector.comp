@@ -139,7 +139,8 @@ double action(int t) {
 #if STREAMS && (defined(JACOBIAN) || defined(VERIFY))
     if(p.parent<0) {
         int k=indices[p.row+indices[p.colour+t]];
-        for(;k>=0;k=indices[p.row-1-k]) val+=d[int(s[23])+5*k+3];
+        int end=int(d[int(s[22])-20*(p.parent+1)+1]);
+        for(;k>=0;k=indices[p.row-1-k]) if(k<end) val+=d[int(s[23])+5*k+3];
     } else if(s[26]!=0.0LF) {
         int reach=indices[p.row+indices[p.colour+t]];
         for(;reach>=0;reach=indices[p.row-1-reach]) val+=d[int(s[26])+6*reach+4];

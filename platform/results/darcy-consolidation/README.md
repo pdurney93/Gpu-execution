@@ -762,3 +762,12 @@ the release worker and select `-k 'lake or routed or prescribed_stage'`.
 The lake tests check a changing interval against the exact solution
 for two independent groundwater cells, rebind and an impossible
 steady balance with an otherwise converged groundwater field.
+
+The extended DWVK000J layout includes a validated dependency graph,
+internal and external outlets and ordered stream and lake rights.
+The GTX 1050 ran all 200 steps of ex-gwf-lak-p02 in 9.964 s numerical
+and 12.074 s prepared. An independent endpoint audit reproduced
+445,400 heads within 1.34e-10 of stock MF6, 400 lake stages within
+3.53e-12 and 800 transfers within 2.84e-6 in model units. See DarcyWarp
+benchmark_results/mf6_surface/vulkan-lak-p02.json for work counts,
+budgets, device memory, setup and audit costs. No mixed adjoint.

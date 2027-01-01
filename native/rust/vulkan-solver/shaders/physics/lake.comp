@@ -4,14 +4,19 @@
 // physics/lak6_device.py. Each invocation owns one reservoir.
 #extension GL_GOOGLE_include_directive : require
 #include "common.glsl"
+#include "reservoir.glsl"
 layout(local_size_x=256) in;
 
 #ifdef LAKE_ACTION
 void main() {
     if(id>=-p.parent) return;
     int start=int(s[22]), history=int(s[23]);
+    if(int(d[start+20*id+18])!=p.ac) return;
     int first=int(d[start+20*id]), last=int(d[start+20*id+1]);
     double projected=0.0LF;
+    int links=start+10*first;
+    for(int k=int(d[links+7]);k!=0;k=int(d[start+10*k+7]))
+        projected-=d[history+5*k+1];
     for(int k=first;k<last;++k) {
         int row=int(d[start+10*k]);
         if(row<0) continue;
@@ -23,6 +28,8 @@ void main() {
         int q=history+5*k;
         d[q+3]=d[q+1]*projected;
     }
+    for(int k=int(d[links+6]);k!=0;k=int(d[start+10*k+6]))
+        d[history+5*k+1]=d[history+5*k+2]*projected;
 }
 #else
 double saturation(double h,double bot,double top) {
@@ -73,7 +80,7 @@ dvec2 balance(int start,int history,int a,double stage,double old,bool publish,d
     dvec2 av=inventory(start,a,stage);
     int first=int(d[a]),last=int(d[a+1]),mode=int(d[a+15]);
     double rain=av.x*d[a+5];
-    double supply=rain+d[a+6]+d[a+7];
+    double supply=rain+d[a+6]+d[a+7]+receipts(start,history,int(d[start+10*first+8]));
     double available=supply+old/d[a+11];
     double leak=0.0LF;
     for(int k=first;k<last;++k) {
@@ -106,14 +113,43 @@ dvec2 balance(int start,int history,int a,double stage,double old,bool publish,d
     double withdrawal=-min(d[a+8],available);
     double evaporation=-min(d[a+9]*av.x,available+withdrawal);
     double storage=d[a+12]>0.0LF && d[a+2]>0.0LF ? (old-av.y)/d[a+11] : 0.0LF;
-    double residual=supply+evaporation+withdrawal+leak+storage;
-    if(d[a+2]<0.0LF) residual=0.0LF;
+    int links=start+10*first;
+    double externalRate=0.0LF, internal=0.0LF;
+    available+=evaporation+withdrawal;
+    for(int k=int(d[links+7]);k!=0;k=int(d[start+10*k+7]))
+        internal-=d[history+5*k];
+    for(int k=int(d[links+6]);k!=0;k=int(d[start+10*k+6])) {
+        int b=start+10*k, dst=int(d[b+1]), kind=int(d[b+2]);
+        double q=0.0LF, derivative=0.0LF;
+        if(dst<0 || d[start+20*dst+2]!=0.0LF) {
+            double depth=max(0.0LF,stage-d[b+3]);
+            double x=d[b+5]>0.0LF ? min(depth,d[b+5]) : depth;
+            if(kind==0) q=max(-available,d[b+4]);
+            else {
+                double y=kind==1 ? rootOf(x,3) : sqrt(x);
+                q=d[b+4]*x*y;
+                if(kind==1) q*=y;
+                if(x>0.0LF && x==depth) derivative=(kind==1 ? 5.0LF/3.0LF : 1.5LF)*q/x;
+            }
+        }
+        if(dst<0) externalRate+=q; else internal+=q;
+        available+=q;
+        if(publish) {
+            int o=history+5*k;
+            d[o]=q; d[o+1]=0.0LF; d[o+2]=derivative*inverse;
+            d[o+3]=0.0LF; d[o+4]=0.0LF;
+            distribute(start,history,int(d[b+8]),max(0.0LF,-q));
+        }
+    }
+    double residual=supply+evaporation+withdrawal+leak+storage+externalRate+internal;
+    double constantRate=d[a+2]<0.0LF ? -residual : 0.0LF;
+    residual+=constantRate;
     if(publish) {
         int outbase=history+10*id;
         d[outbase]=stage; d[outbase+1]=av.y; d[outbase+2]=storage;
         d[outbase+3]=rain; d[outbase+4]=evaporation; d[outbase+5]=withdrawal;
-        d[outbase+6]=d[a+2]<0.0LF ? -(supply+evaporation+withdrawal+leak) : 0.0LF;
-        d[outbase+7]=residual; d[outbase+8]=av.x; d[outbase+9]=0.0LF;
+        d[outbase+6]=constantRate;
+        d[outbase+7]=residual; d[outbase+8]=av.x; d[outbase+9]=externalRate;
     }
     return dvec2(residual,av.x);
 }
@@ -128,6 +164,14 @@ void main() {
         start=int(s[22]); history=int(s[23]);
     }
     int a=start+20*id;
+    if(p.ac==0 && p.option==0 && d[start+19]!=0.0LF) {
+        int hdr=int(d[start+19]), n=int(d[start+10*hdr]);
+        int meta=hdr+1+int(d[start+10*hdr+1])+n;
+        if(id==0) for(int j=0;j<5;++j) d[history+5*hdr+j]=0.0LF;
+        for(int k=meta+id;k<meta+n;k+=p.parent)
+            for(int j=0;j<5;++j) d[history+5*k+j]=0.0LF;
+    }
+    if(int(d[a+18])!=p.ac) return;
     // Table knots have no budget, but are part of the returned slots.
     if(p.option==0) {
         for(int k=int(d[a+16]);k<int(d[a+17]);++k)
@@ -139,6 +183,11 @@ void main() {
     double old=inventory(start,a,initial).y;
     if(d[a+2]==0.0LF) {
         for(int j=0;j<10;++j) d[history+10*id+j]=0.0LF;
+        int links=start+10*int(d[a]);
+        for(int k=int(d[links+6]);k!=0;k=int(d[start+10*k+6])) {
+            for(int j=0;j<5;++j) d[history+5*k+j]=0.0LF;
+            distribute(start,history,int(d[start+10*k+8]),0.0LF);
+        }
         d[history+10*id]=stage;
         d[history+10*id+1]=inventory(start,a,stage).y;
         for(int k=int(d[a]);k<int(d[a+1]);++k)

@@ -434,6 +434,9 @@ impl Engine {
                 "channel_action" | "channel_bind" if !streams || model.sensitivity.is_none() => {
                     continue
                 }
+                "mixed_route" if !model.schedule.as_ref().is_some_and(|s| s.lake_channels > 0) => {
+                    continue
+                }
                 "lake_balance" | "lake_action" if !lakes => continue,
                 "jacobian" | "verify" if streams && (lakes || model.sensitivity.is_some()) => 3,
                 "route" | "slope" if lakes || !streams || wave || tables => continue,

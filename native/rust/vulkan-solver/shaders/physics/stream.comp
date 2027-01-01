@@ -21,24 +21,7 @@ struct Reach {
 #endif
 };
 
-// GLSL has no FP64 pow. Factor out an exact power of two, then use
-// positive Newton iterates for the cube and fifth roots. The reduced
-// arguments are in [0.5,4) or [0.5,16), even for negative exponents.
-double rootOf(double a, int degree) {
-    if(a<=0.0LF || !finite64(a)) return a;
-    int exponent;
-    double m=frexp(a,exponent);
-    int q=exponent/degree;
-    if(q*degree>exponent) q--;
-    double t=ldexp(m,exponent-q*degree);
-    double x=1.0LF+((degree==3)?0.2LF:0.0625LF)*(t-1.0LF);
-    for(int it=0;it<8;it++) {
-        double power=x*x;
-        if(degree==5) power*=power;
-        x+=(t/power-x)/double(degree);
-    }
-    return ldexp(x,q);
-}
+#include "reservoir.glsl"
 double smoothBed(double depth) {
     if(depth<=0.0LF) return 0.0LF;
     if(depth>1.0e-5LF-1.0e-14LF) return 1.0LF;
@@ -351,7 +334,30 @@ double routedFlow(int start,int history,int reach,int base,int stride,bool rever
 
 void main() {
     if(id>=p.pass) return;
-#if defined(CHANNEL_BIND)
+#if defined(MIXED_ROUTE)
+    int start=int(s[22]), history=int(s[23]);
+    int header=int(d[start+19]);
+    int first=header+1+int(d[start+10*header+1]);
+    int count=int(d[start+10*header]);
+    int meta=start+10*(first+count);
+    int base=start+10*first;
+    if(id>=count || d[base+10*id+1]==0.0LF || int(d[meta+10*id])!=p.ac) return;
+    double flow=0.0LF;
+    for(int k=id;k<count;++k) {
+        int b=base+10*k, info=meta+10*k;
+        if(k!=id && d[b+1]!=0.0LF) break;
+        double incoming=flow+d[b+6]+receipts(start,history,int(d[info+2]));
+        dvec3 unused;
+        dvec3 value=evaluate(base,history,k,incoming,0.0LF,unused);
+        double slope=(evaluate(base,history,k,incoming,1.e-4LF,unused).z-value.z)*1.e4LF;
+        if(!finite64(slope)) atomicOr(control[0],512u);
+        int outbase=history+5*(first+k);
+        d[outbase]=incoming; d[outbase+1]=value.x; d[outbase+2]=value.z;
+        d[outbase+3]=value.y; d[outbase+4]=slope;
+        distribute(start,history,int(d[info+1]),value.y);
+        flow=value.y;
+    }
+#elif defined(CHANNEL_BIND)
     if(id==0) {
         s[22]=double(p.col);
         s[23]=double(p.part);

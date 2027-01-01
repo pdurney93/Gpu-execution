@@ -17,6 +17,8 @@ impl Model {
                     && a.directed == b.directed
                     && a.reaches == b.reaches
                     && a.lakes == b.lakes
+                    && a.lake_levels == b.lake_levels
+                    && a.lake_channels == b.lake_channels
                     && a.network == b.network
                     && a.surface == b.surface
                     && a.wave == b.wave

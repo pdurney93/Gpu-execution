@@ -237,7 +237,11 @@ impl KrylovGraph {
             p[28] = s.reaches as i32;
             p[9] = -(s.lakes as i32);
             p[31] = i32::from(verify);
-            cmd.launch("lake_action", p, p[28]);
+            for level in 0..s.lake_levels as i32 {
+                let mut action = p;
+                action[14] = level;
+                cmd.launch("lake_action", action, s.lakes as i32);
+            }
         } else if m.sensitivity.is_some() {
             if let Some(s) = &m.schedule {
                 if s.reaches != 0 {
@@ -403,6 +407,18 @@ impl Graph {
         cmd.launch("scaled_norm", f, 256);
         cmd.finish(true)
     }
+    unsafe fn lake_balance(cmd: &mut Commands<'_>, schedule: &schedule::Schedule, mut p: Params) {
+        p[9] = schedule.lakes as i32;
+        p[13] = schedule.exchanges as i32;
+        for level in 0..schedule.lake_levels as i32 {
+            p[14] = level;
+            cmd.launch("lake_balance", p, p[9]);
+            if schedule.lake_channels > 0 {
+                cmd.launch("mixed_route", p, schedule.lake_channels as i32);
+            }
+        }
+    }
+
     unsafe fn record(
         e: &Engine,
         m: &Model,
@@ -464,9 +480,7 @@ impl Graph {
                         + step * streams::output_width(wave) * schedule.reaches)
                         as i32;
                     if lakes > 0 {
-                        p[9] = lakes;
-                        p[13] = m.schedule.as_ref().unwrap().exchanges as i32;
-                        cmd.launch("lake_balance", p, p[28]);
+                        Self::lake_balance(&mut cmd, m.schedule.as_ref().unwrap(), p);
                     } else {
                         cmd.launch(route, p, p[28]);
                         cmd.launch(slope, p, p[28]);
@@ -508,9 +522,7 @@ impl Graph {
                 }
                 if reaches > 0 {
                     if lakes > 0 {
-                        p[9] = lakes;
-                        p[13] = m.schedule.as_ref().unwrap().exchanges as i32;
-                        cmd.launch("lake_balance", p, p[28]);
+                        Self::lake_balance(&mut cmd, m.schedule.as_ref().unwrap(), p);
                     } else {
                         cmd.launch(route, p, p[28]);
                         cmd.launch(slope, p, p[28]);
