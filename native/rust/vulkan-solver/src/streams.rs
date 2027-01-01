@@ -273,41 +273,65 @@ pub fn bind(
         } else {
             n + (-2 - j) as usize
         };
-        if k % 3 != 2 && (height[indices[n + i] as usize] > 0. || height[other] > 0.) {
+        if !height.is_empty()
+            && k % 3 != 2
+            && (height[indices[n + i] as usize] > 0. || height[other] > 0.)
+        {
             return -1;
         }
         j
     }
-    let mut components = 0;
-    for root in 0..n {
-        if grounded[root] {
-            continue;
-        }
-        components += 1;
-        let mut restrained = false;
-        grounded[root] = true;
-        stack.push(root);
-        while let Some(i) = stack.pop() {
-            restrained |= anchored[indices[n + i] as usize];
-            for k in 0..6 {
-                let j = neighbour(i, k, p, indices, input, height);
-                if j < -1 {
-                    restrained = true;
-                } else if j >= 0 && !grounded[j as usize] {
-                    grounded[j as usize] = true;
-                    stack.push(j as usize);
+    // First prove restraint without any convertible horizontal face.
+    // If that is impossible, prove it on the complete positive stencil
+    // and require every such face in every GPU residual evaluation.
+    // An unrestrained saturated component still fails before upload.
+    let components = loop {
+        grounded.fill(false);
+        let height = if schedule.require_open_faces {
+            &[][..]
+        } else {
+            height
+        };
+        let mut complete = true;
+        let mut components = 0;
+        for root in 0..n {
+            if grounded[root] {
+                continue;
+            }
+            components += 1;
+            let mut restrained = false;
+            grounded[root] = true;
+            stack.push(root);
+            while let Some(i) = stack.pop() {
+                restrained |= anchored[indices[n + i] as usize];
+                for k in 0..6 {
+                    let j = neighbour(i, k, p, indices, input, height);
+                    if j < -1 {
+                        restrained = true;
+                    } else if j >= 0 && !grounded[j as usize] {
+                        grounded[j as usize] = true;
+                        stack.push(j as usize);
+                    }
                 }
             }
+            if !restrained {
+                complete = false;
+                break;
+            }
         }
-        if !restrained {
-            return Err("cannot prove permanent grounding for streamed component".into());
+        if complete {
+            break components;
         }
-    }
+        if schedule.require_open_faces {
+            return Err("cannot prove grounding for streamed component".into());
+        }
+        schedule.require_open_faces = true;
+    };
     // A connected permanent graph remains connected if any wet horizontal
     // faces close. With no prescribed heads, the GHB share alone is a
     // lower bound on the mean restraint from GHB, storage and packages.
     // The application independently checks the full instantaneous mean.
-    if fixed_stages && components == 1 && schedule.fixed == 0 {
+    if fixed_stages && !schedule.require_open_faces && components == 1 && schedule.fixed == 0 {
         let mut previous = None;
         for step in &mut schedule.steps {
             if let Some((address, bits)) = previous {

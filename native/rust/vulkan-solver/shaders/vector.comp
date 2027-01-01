@@ -442,7 +442,16 @@ void main() {
                 && saturation(geometryRow(i),h,0.0LF).x!=saturation(geometryRow(j),other,0.0LF).x)
                 atomicOr(control[0],64u);
 #endif
-            if(dir%3!=2) c=linearizeFace(i,j,dir,h,other,diff,c,fixedSlope);
+            if(dir%3!=2) {
+                double full=c;
+                c=linearizeFace(i,j,dir,h,other,diff,full,fixedSlope);
+#if STREAMS
+                // The recorded graph can use horizontal GHB paths only
+                // while every positive saturated link remains conducting.
+                if(p.delta==-3 && full>0.0LF && !(c>0.0LF))
+                    atomicOr(control[0],1024u);
+#endif
+            }
 #if !DIRECTED
             if (live) {
                 // Packed Newton line smoother uses current symmetric

@@ -733,11 +733,27 @@ impl Model {
             let s = schedule.as_ref().unwrap();
             let start = s.steps[0].source as usize - s.upload;
             let offsets = s.steps[0].offsets as usize - s.upload;
+            // A steady, convertible plane with prescribed heads and no
+            // switching stresses uses the same directed face derivative.
+            // Dynamic component checks still precede every shifted solve
+            // and certify the unshifted endpoint on the device.
+            let ghb = s.steps[0].ghb as usize - s.upload;
+            let mut fixed_plane = s.fixed > 0 && s.forcing[offsets + n] == 0. && !linearized;
+            if fixed_plane {
+                for row in 0..n {
+                    if s.forcing[start + row] < 0. || s.forcing[ghb + row] != 0. {
+                        fixed_plane = false;
+                        break;
+                    }
+                }
+            }
             let mut inflow = false;
             for (r, &t) in indices[..n].iter().enumerate() {
                 let level = input[t as usize];
                 let bottom = s.forcing[n + r];
-                if level <= bottom || s.forcing[2 * n + s.fixed + r] <= 0. {
+                if (level <= bottom && !(fixed_plane && s.forcing[start + r] == 0.))
+                    || s.forcing[2 * n + s.fixed + r] <= 0.
+                {
                     return Err("directed drain start must be wet and convertible".into());
                 }
                 let entries = &s.forcing[offsets..=offsets + n];
@@ -749,7 +765,7 @@ impl Model {
                     inflow |= s.forcing[pos] > 0. && s.forcing[start + r] > 0.;
                 }
             }
-            if !inflow {
+            if !inflow && !fixed_plane {
                 return Err("missing positive source on drain switch".into());
             }
         }

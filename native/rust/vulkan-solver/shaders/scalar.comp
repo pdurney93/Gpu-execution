@@ -227,7 +227,7 @@ void main() {
         double depth=trial-bottom;
         double oldDepth=z[i]-bottom;
 #endif
-        // Wet-start steady planes only. A dry donor with no net
+        // Steady planes only. A dry donor with no net
         // source, GHB or open drain cannot export water. Try bottom,
         // then recompute every face, including any wet inflow.
         if(depth<0.0LF && d[p.src+i]==0.0LF && d[int(s[19])+r]==0.0LF) {

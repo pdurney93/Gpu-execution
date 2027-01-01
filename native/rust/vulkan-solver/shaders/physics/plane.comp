@@ -23,14 +23,14 @@ double restraint(int i) {
     return anchor;
 }
 
-// A plane can have a genuinely undetermined dry datum. The initial
-// heads are wet and all drain elevations are at those heads. Raising
+// A plane can have a genuinely undetermined dry datum. Drains start
+// wet at their elevation. CHD-only planes can start partly dry. Raising
 // a dry donor to its bottom preserves saturation and derivative zero,
 // cannot open a drain and cannot switch to a wet donor. Require both
 // endpoint slopes of every incident face and the full row to vanish.
 bool dryDatum(int i) {
     int r=indices[p.colour+i];
-    if(s[18]!=0.0LF || d[p.src+i]!=0.0LF || d[p.rhs+r]!=0.0LF ||
+    if((s[18]!=0.0LF && s[27]==0.0LF) || d[p.src+i]!=0.0LF || d[p.rhs+r]!=0.0LF ||
        d[p.h0+p.n+i]!=0.0LF || (d[p.head+i]-d[p.h0+3*p.n+r])+d[p.h0+i]>0.0LF) return false;
     for(int k=0;k<4;++k) {
         int j=link(i,side(k));

@@ -28,6 +28,7 @@ fn same_series(first: Option<&Schedule>, second: Option<&Schedule>) -> bool {
                 && a.lake_channels == b.lake_channels
                 && a.mixed_storage == b.mixed_storage
                 && a.shared_restraint == b.shared_restraint
+                && a.require_open_faces == b.require_open_faces
                 && a.network == b.network
                 && a.surface == b.surface
                 && a.wave == b.wave

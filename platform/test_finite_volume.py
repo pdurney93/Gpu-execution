@@ -490,6 +490,30 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "first step"):
                 plan.rebind(fields)
 
+    def test_stream_uses_checked_wet_horizontal_grounding(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 4), dtype=np.uint8)
+        zeros = 0.*state
+        step = dict(source=[0.]*4, transfer=[1., 0., 0., 0.], ambient=[8.]*4, prescribed=[],
+                    channels=[(0, 1, 7., 1., 0., 1., 1., 0., 0., 0.)])
+        fields = dict(state=state, initial=[8.]*4, faces=(np.array([[[1., 1., 1., 0.]]]), zeros, zeros),
+                      mobility=([0.]*4, [10.]*4), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            self.assertTrue(plan.settings["require_open_faces"])
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [8.]*4)
+            # Every row still has a conductive neighbour, but the dry
+            # middle face isolates the right pair from the restraint.
+            plan.rebind(dict(fields, initial=[8., -1., -1., 8.]))
+            with self.assertRaisesRegex(RuntimeError, "solver guard"):
+                plan.run()
+            with self.assertRaisesRegex(RuntimeError, "no complete solve"):
+                plan.trajectory()
+            plan.rebind(fields)
+            plan.run()
+            np.testing.assert_allclose(plan.field(0), [8.]*4)
+
     def test_resident_chain_linearization(self):
         import numpy as np
 

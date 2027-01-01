@@ -42,6 +42,8 @@ pub struct Schedule {
     pub lake_channels: usize,
     pub mixed_storage: bool,
     pub shared_restraint: bool,
+    // Permanent anchors require horizontal convertible faces to stay open.
+    pub require_open_faces: bool,
     pub network: i32,
     pub sections: i32,
     pub surface: bool,
@@ -740,6 +742,7 @@ impl Schedule {
             lake_channels,
             mixed_storage,
             shared_restraint: false,
+            require_open_faces: false,
             network,
             sections,
             surface,
