@@ -421,11 +421,13 @@ impl Graph {
         p[13] = schedule.exchanges as i32;
         p[11] = schedule.soil_start as i32;
         p[12] = schedule.soils as i32;
+        if schedule.providers > 0 {
+            cmd.launch("uzf_sources", p, schedule.providers as i32);
+        }
         if p[12] > 0 {
-            if schedule.providers > 0 {
-                cmd.launch("uzf_sources", p, schedule.providers as i32);
-            }
-            cmd.launch("uzf_balance", p, p[12]);
+            let mut soil = p;
+            soil[15] = schedule.soil_scratch;
+            cmd.launch("uzf_balance", soil, p[12]);
         }
         for level in 0..schedule.lake_levels as i32 {
             p[14] = level;
@@ -903,7 +905,11 @@ unsafe fn solve(
                 2
             };
             stats.run(e, &g.physical[trial])?;
-            let improved = if model.schedule.as_ref().is_some_and(|s| s.soils > 0) {
+            let improved = if model
+                .schedule
+                .as_ref()
+                .is_some_and(|s| s.soils > 0 && s.steps[step].transient)
+            {
                 // During wetting the local head scale can collapse even as
                 // the physical residual decreases. Use the same merit as
                 // dw-core, retaining every endpoint acceptance requirement.

@@ -814,3 +814,20 @@ These are checkpoint recovery measurements. No continuous runtime can
 be inferred from the separate process timers. The matched workspace,
 original stock comparison and package differences are recorded under
 DarcyWarp benchmark_results/mf6_surface/vulkan-sagehen-restart.json.
+
+### UZF uptake workspace
+
+The first packed response offset after the soil rows distinguishes
+one wave slot per front from the older two-slot ET layout. The compact
+form reserves four doubles per front once in the device workspace.
+Scratch does not enter transfer, archive or checkpoint buffers. Every
+period must use the same stride and capacity. Host CI covers both
+layouts, invalid offsets, changing ET mode within a column, invalid rows
+and out-of-range wave counts.
+
+With a locked release worker on the GTX 1050, nine tests selected by
+`-k 'uzf or lake or routed or prescribed_stage'` passed, including
+bitwise agreement between the legacy and compact histories after
+changing infiltration and ET demand. All seven direct Vulkan tests in
+DarcyWarp's test_uzf_lak_rust.py passed with the compact client. Two of
+these exercise pumping to LAK or UZF in a model without SFR.

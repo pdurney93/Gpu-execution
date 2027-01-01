@@ -20,6 +20,7 @@ impl Model {
                     && a.lakes == b.lakes
                     && a.soils == b.soils
                     && a.soil_start == b.soil_start
+                    && a.soil_scratch == b.soil_scratch
                     && a.lake_levels == b.lake_levels
                     && a.lake_channels == b.lake_channels
                     && a.network == b.network

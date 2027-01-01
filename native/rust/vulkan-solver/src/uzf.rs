@@ -31,7 +31,13 @@ pub fn validate(
     {
         return Err("invalid UZF controls".into());
     }
-    let mut next = base + 1 + 4 * n + n * (cap as usize + 3) * (1 + usize::from(et > 0.));
+    let mut next = base + 1 + 4 * n + n * (cap as usize + 3);
+    // Older DWVK000K clients included an additional per-step ET
+    // backup in every wave row. Its size is unambiguous from the
+    // validated offset of the first triangular response.
+    if et > 0. && table[base + 1][2] != next as f64 {
+        next += n * (cap as usize + 3);
+    }
     let mut end = 0;
     for i in 0..n {
         let pos = base + 1 + 4 * i;
@@ -70,4 +76,54 @@ pub fn validate(
         return Err("invalid UZF history length".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate;
+
+    fn column(legacy: bool) -> Vec<[f64; 10]> {
+        // Two vertically connected soils, one packed downstream derivative.
+        let stride = if legacy { 22 } else { 11 };
+        let matrix = 10 + 2 * stride;
+        let mut slots = vec![[0.; 10]; matrix + 1];
+        slots[1] = [2., 8., 2., 1., 1e-6, 1e-9, 0., 0., 0., 1.];
+        for (i, pos) in [2, 6].into_iter().enumerate() {
+            let land = if i == 0 { 1. } else { 0. };
+            slots[pos] = [
+                i as f64,
+                land * 2.,
+                (matrix + i) as f64,
+                land,
+                10.,
+                12.,
+                0.,
+                0.25,
+                0.2,
+                1.,
+            ];
+            slots[pos + 1][..4].copy_from_slice(&[0.1, 0.3, 4., 1.]);
+            slots[pos + 2][1] = 1.;
+        }
+        slots
+    }
+
+    #[test]
+    fn accepts_both_uptake_layouts_and_checks_each_response_address() {
+        for legacy in [true, false] {
+            let mut table = column(legacy);
+            validate(&table, 2, true, 1, 2).unwrap();
+            table[6][2] -= 1.;
+            assert!(validate(&table, 2, true, 1, 2).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_inconsistent_chain_and_wave_counts() {
+        for (position, field, value) in [(6, 1, 2.), (8, 1, 9.), (6, 9, 0.), (2, 0, 2.)] {
+            let mut table = column(false);
+            table[position][field] = value;
+            assert!(validate(&table, 2, true, 1, 2).is_err());
+        }
+    }
 }

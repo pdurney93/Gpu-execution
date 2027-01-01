@@ -443,7 +443,10 @@ impl Engine {
                 "mixed_route" if !model.schedule.as_ref().is_some_and(|s| s.lake_channels > 0) => {
                     continue
                 }
-                "uzf_balance" | "uzf_action" | "uzf_sources" | "uzf_trial" if !soils => continue,
+                "uzf_sources" if !model.schedule.as_ref().is_some_and(|s| s.providers > 0) => {
+                    continue
+                }
+                "uzf_balance" | "uzf_action" | "uzf_trial" if !soils => continue,
                 "lake_balance" | "lake_action" if !lakes => continue,
                 "jacobian" | "verify"
                     if streams && (lakes || soils || model.sensitivity.is_some()) =>

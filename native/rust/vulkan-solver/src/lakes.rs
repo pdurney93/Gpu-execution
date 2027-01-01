@@ -104,9 +104,6 @@ pub fn validate(
     } else {
         0
     };
-    if np > 0 && soils == 0 {
-        return Err("boundary transfers require UZF schedule".into());
-    }
     let providers = edges + ne;
     let rights = providers + np;
     if rights > slots.len() || (!extended && rights != slots.len()) {
@@ -278,7 +275,7 @@ fn index(value: f64, bound: usize) -> Result<usize> {
     Ok(value as usize)
 }
 
-pub fn bind(s: &Schedule, n: usize, indices: &mut Vec<i32>) -> Result<()> {
+pub fn bind(s: &mut Schedule, n: usize, indices: &mut Vec<i32>, doubles: &mut usize) -> Result<()> {
     let base = indices.len() + s.reaches;
     i32::try_from(base + n)?;
     indices.resize(base + n, -1);
@@ -289,13 +286,25 @@ pub fn bind(s: &Schedule, n: usize, indices: &mut Vec<i32>) -> Result<()> {
         let records = s.forcing[start..start + s.reaches * 10].as_chunks::<10>().0;
         if s.soils > 0 {
             let start = s.soil_start;
-            let controls = (records[start][1], records[start + 1][9]);
+            let capacity = records[start][1] as usize;
+            let et = records[start + 1][9];
+            let length = s.soils * (capacity + 3);
+            let compact =
+                et > 0. && records[start + 1][2] as usize == start + 1 + 4 * s.soils + length;
+            let controls = (capacity, et, compact);
             if let Some(first) = history {
                 if controls != first {
                     return Err("UZF wave stride changed within trajectory".into());
                 }
             } else {
                 history = Some(controls);
+                if compact {
+                    // The uptake retry buffer belongs to the active trial.
+                    // A later period never reads the previous step's copy.
+                    s.soil_scratch = i32::try_from(*doubles)?;
+                    *doubles += 4 * length;
+                    i32::try_from(*doubles)?;
+                }
             }
         }
         let end = if s.lakes == 0 {

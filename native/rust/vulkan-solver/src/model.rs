@@ -661,7 +661,7 @@ impl Model {
             if linearized {
                 return Err("lake history differentiation is unsupported".into());
             }
-            crate::lakes::bind(schedule.as_ref().unwrap(), n, &mut indices)?;
+            crate::lakes::bind(schedule.as_mut().unwrap(), n, &mut indices, &mut doubles)?;
         }
         if routed {
             crate::streams::bind(schedule.as_mut().unwrap(), &levels[0], &mut indices, &input)?;

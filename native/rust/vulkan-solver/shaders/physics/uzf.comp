@@ -112,7 +112,7 @@ double positivePower(double a,double b) {
 }
 struct Soil {
     double res,sat,exponent,conductivity,dt;
-    int base,capacity,trail;
+    int base,capacity,trail,backup;
 };
 double flux(Soil u,double theta) {
     double ratio=max(0.0LF,theta-u.res)*(1.0LF/(u.sat-u.res));
@@ -234,8 +234,14 @@ double uptake(Soil u,int a,inout int count,double roots,double ext,double pet) {
     double loss=u.dt*(wc ? pet : potential)/ext;
     double before=inventory(u,count,wave(u,1).x);
     if(loss<1.e-10LF || before<1.e-4LF) return 0.0LF;
-    int backup=u.capacity+3;
-    for(int j=1;j<=count;++j) put(u,backup+j,wave(u,j));
+    // Save the pre-uptake state once for retries. The dedicated
+    // scratch region is shared across steps, never across soils.
+    int pitch=p.wc==0 ? 5 : 4;
+    for(int j=1;j<=count;++j) {
+        int b=u.backup+pitch*j;
+        dvec4 q=wave(u,j);
+        d[b]=q.x; d[b+1]=q.y; d[b+2]=q.z; d[b+3]=q.w;
+    }
     double lower=d[a+17];
     if(lower-u.res<1.e-6LF) lower=u.res+1.e-7LF;
     double factor=1.0LF;
@@ -293,7 +299,10 @@ double uptake(Soil u,int a,inout int count,double roots,double ext,double pet) {
             count=n;
             return actual;
         }
-        for(int j=1;j<=count;++j) put(u,j,wave(u,backup+j));
+        for(int j=1;j<=count;++j) {
+            int b=u.backup+pitch*j;
+            put(u,j,dvec4(d[b],d[b+1],d[b+2],d[b+3]));
+        }
         if(wc) break;
         if(rate>0.0LF && potential>0.0LF && abs(rate-potential)>1.e-5LF*potential) factor/=rate/potential;
     }
@@ -312,9 +321,10 @@ dvec3 solveCell(int start,int history,int i,int end,dvec2 forcing,double land,do
     int prior=record-5*p.pass;
     bool initial=history==p.bc,steady=d[config+6]!=0.0LF;
     int cap=int(d[config+1]), trail=int(d[config+2]);
-    int stride=(cap+3)*(d[a+9]>0.0LF ? 2 : 1);
+    int stride=(cap+3)*(p.wc==0 && d[a+9]>0.0LF ? 2 : 1);
     int slot=p.nc+1+4*p.xc+i*stride;
-    Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],history+5*slot,cap,trail);
+    int backup=p.wc==0 ? history+5*(slot+cap+3) : p.wc+4*i*(cap+3);
+    Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],history+5*slot,cap,trail,backup);
     double oldTable=initial ? d[a+22] : d[prior+16];
     double oldWater=initial ? d[a+23] : d[prior+5];
     int n=initial ? int(d[a+21]) : int(d[prior+17]);

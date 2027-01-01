@@ -695,6 +695,40 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "wave history"):
                 plan.rebind(fields)
 
+    def test_uzf_legacy_and_compact_uptake(self):
+        import numpy as np
+
+        # The old layout returned a redundant ET backup for each step.
+        # Both layouts must give the same active waves and budget after
+        # changing infiltration and root demand on a resident schedule.
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        results = []
+        for stride in (38, 19):
+            records = np.zeros((6+stride, 10))
+            records[1] = [1, 16, 2, 1, 1.e-6, 1.e-9, 0, 0, 0, 1]
+            records[2] = [0, 1, len(records), 1, 10, 12, 0, .25, .2, 1]
+            records[3] = [.1, .3, 4., 1., .02, .003, 4., .11, 0., 0.]
+            records[4, :5] = [0, 1, 5, .2, 12]
+            records[7, :3] = [7., .2, .0625]
+            step = dict(source=[0.], transfer=[2.], ambient=[5.], prescribed=[], lake_count=0,
+                        transient=True, soil_start=1, soil_count=1, lake_records=records)
+            later = records.copy()
+            later[3, 4:6] = [.04, .001]
+            later[1, 3] = 3.
+            fields = dict(state=state, initial=[5.], faces=(state*0,)*3,
+                          mobility=([0.], [-1.]), periods=[step, dict(step, lake_records=later)])
+            with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+                plan.run()
+                for i in range(2):
+                    output = np.asarray(plan.channel_state(i)).reshape(-1, 5)
+                    balance = output[2:6].ravel()
+                    self.assertGreater(balance[11], 0.)
+                    waves = output[7:7+int(balance[17]), :4]
+                    results.append((plan.field(i), balance.copy(), waves.copy()))
+        for old, compact in zip(results[:2], results[2:]):
+            for x, y in zip(old, compact):
+                np.testing.assert_array_equal(x, y)
+
     def test_lake_exhaustion_rejects_endpoint(self):
         import numpy as np
 
