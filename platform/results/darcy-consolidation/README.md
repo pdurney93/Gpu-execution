@@ -1110,3 +1110,21 @@ commit and verifies the final analytical flow of 1.75 after restart
 on native Vulkan, Warp CUDA and Rust. This extension is for groundwater
 with stream routing. Coupled soil and lake plans and stream derivatives
 retain their existing representations.
+
+### Bulk trajectory transfer
+
+The local worker now validates and collects the requested endpoint planes
+before writing the response header. It streams the planes directly to the
+client in the original byte order. This removes a second complete worker
+allocation. The Python session reads live soil prefixes into a separate
+immutable buffer so retaining the next seed can release the larger response.
+The byte format for ordinary trajectory clients and file-based plans is
+unchanged.
+
+The GTX 1050 locked release passed the finite-volume platform suite
+(46 tests plus 14 subtests). With the matching DarcyWarp checkpoint and
+grid changes, the five-step regional case at 1M cells used 3,043 MiB
+sampled process RSS and 3.33 seconds for retrieval. The earlier campaign
+recorded 3,814 MiB and 9.16 seconds. These are diagnostic comparisons
+on a thermally limited host. The changes include client work, so this
+difference cannot be attributed solely to worker serialization.

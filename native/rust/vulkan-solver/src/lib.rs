@@ -1268,6 +1268,32 @@ pub struct StepReport {
     pub submissions: u32,
 }
 
+/// Validated trajectory planes in public DIS order. Keep large, already
+/// contiguous device downloads in their original allocations until written.
+pub struct Trajectory {
+    fields: Vec<Vec<f64>>,
+    derivatives: Vec<u8>,
+}
+
+impl Trajectory {
+    pub fn byte_len(&self) -> usize {
+        let mut length = self.derivatives.len();
+        for field in &self.fields {
+            length += field.len() * 8;
+        }
+        length
+    }
+
+    pub fn write_to(&self, output: &mut impl Write) -> Result<()> {
+        for field in &self.fields {
+            output.write_all(engine::field_bytes(field))?;
+        }
+        output.write_all(&self.derivatives)?;
+        output.flush()?;
+        Ok(())
+    }
+}
+
 /// Owns the immutable maps, all device storage and the command recordings.
 /// Each run restores the initial field. A failed run must never export a
 /// previous or partially accepted result.
@@ -1531,55 +1557,43 @@ impl Plan {
         self.read_ordered(start + step * m.rows)
     }
     fn read_ordered(&self, start: usize) -> Result<Vec<f64>> {
-        let m = &self.model;
-        let packed = unsafe { self.engine.read(start, m.rows)? };
-        let mut result = Vec::with_capacity(m.rows);
-        for &row in &m.indices[..m.rows] {
-            result.push(packed[row as usize]);
-        }
-        Ok(result)
+        self.read_ordered_steps(start, 1)
     }
     /// Write all free fields, then any low term, routed exchanges and derivatives.
     pub fn write_results(&mut self, output: &mut impl Write) -> Result<()> {
+        self.trajectory()?.write_to(output)
+    }
+
+    /// Finish every device read and validate the terminal UZF counts
+    /// before publishing a length or any bytes of an accepted schedule.
+    pub fn trajectory(&mut self) -> Result<Trajectory> {
         if !self.ready {
             return Err("no complete solve available".into());
         }
         let model = &self.model;
         let e = &self.engine;
         let graph = &self.graph;
+        let count = graph.assembly.len();
+        let mut fields = Vec::with_capacity(4);
         unsafe {
-            let first = model
-                .schedule
-                .as_ref()
-                .map_or(model.levels[0][18] as usize, |s| s.history);
-            let heads = e.read(first, model.rows * graph.assembly.len())?;
-
-            for step in heads.chunks_exact(model.rows) {
-                for &t in &model.indices[..model.rows] {
-                    output.write_all(&step[t as usize].to_le_bytes())?;
-                }
-            }
+            let first = match &model.schedule {
+                Some(s) => s.history,
+                None => model.levels[0][18] as usize,
+            };
+            fields.push(self.read_ordered_steps(first, count)?);
             if e.head_pair {
-                // A second free-row plane is part of the numerical result.
-                let count = graph.assembly.len();
-                let first = if count > 1 {
+                let start = if count > 1 {
                     model.doubles - model.rows * count
                 } else {
                     model.low_offset()
                 };
-                let low = e.read(first, model.rows * count)?;
-                for step in low.chunks_exact(model.rows) {
-                    for &t in &model.indices[..model.rows] {
-                        output.write_all(&step[t as usize].to_le_bytes())?;
-                    }
-                }
+                fields.push(self.read_ordered_steps(start, count)?);
             }
             if let Some(data) = model.schedule.as_ref().filter(|s| s.reaches > 0) {
                 let exchanges = e.read(
                     data.exchanges,
                     data.steps.len() * data.reaches * streams::output_width(data.wave),
                 )?;
-                output.write_all(engine::field_bytes(&exchanges))?;
                 if data.soil_stride > 0 {
                     let width = 4 * data.soils * data.soil_stride;
                     let start =
@@ -1615,15 +1629,33 @@ impl Plan {
                     } else {
                         e.read(start, width)?
                     };
-                    output.write_all(engine::field_bytes(&waves))?;
+                    fields.push(exchanges);
+                    fields.push(waves);
+                } else {
+                    fields.push(exchanges);
                 }
             }
         }
-        if model.sensitivity.as_ref().is_some_and(|s| !s.linearized) {
-            self.write_derivatives(output)?;
+        let mut derivatives = Vec::new();
+        if matches!(model.sensitivity.as_ref(), Some(s) if !s.linearized) {
+            self.write_derivatives(&mut derivatives)?;
         }
-        output.flush()?;
-        Ok(())
+        Ok(Trajectory {
+            fields,
+            derivatives,
+        })
+    }
+
+    fn read_ordered_steps(&self, start: usize, count: usize) -> Result<Vec<f64>> {
+        let model = &self.model;
+        let packed = unsafe { self.engine.read(start, model.rows * count)? };
+        let mut ordered = Vec::with_capacity(packed.len());
+        for step in packed.chunks_exact(model.rows) {
+            for &slot in &model.indices[..model.rows] {
+                ordered.push(step[slot as usize]);
+            }
+        }
+        Ok(ordered)
     }
 
     /// Export all derivative planes in one download without reading the primal history again.

@@ -31,10 +31,6 @@ fn request(plan: &mut Plan, line: &str) -> Result<Vec<u8>> {
             plan.release_linearized(slot.parse()?)?;
             return Ok(response);
         }
-        ("trajectory", "") => {
-            plan.write_results(&mut response)?;
-            return Ok(response);
-        }
         ("derivatives", "") => {
             plan.write_derivatives(&mut response)?;
             return Ok(response);
@@ -81,28 +77,34 @@ pub fn start(path: &str, restart: usize, lines: bool, pci: &str) -> Result<()> {
     }
 }
 
+fn header(
+    writer: &mut impl Write,
+    status: &str,
+    length: usize,
+    stats: Option<gpu_execution_fvm::TransferStats>,
+) -> Result<()> {
+    if let Some(t) = stats {
+        writeln!(
+            writer,
+            "{status} {length} {} {} {} {}",
+            t.uploaded, t.upload_ns, t.downloaded, t.download_ns
+        )?;
+    } else {
+        writeln!(writer, "{status} {length}")?;
+    }
+    Ok(())
+}
+
 fn session_reply(
     writer: &mut impl Write,
     status: &str,
     bytes: &[u8],
     stats: Option<gpu_execution_fvm::TransferStats>,
 ) -> Result<()> {
-    if let Some(t) = stats {
-        writeln!(
-            writer,
-            "{status} {} {} {} {} {}",
-            bytes.len(),
-            t.uploaded,
-            t.upload_ns,
-            t.downloaded,
-            t.download_ns
-        )?;
-        writer.write_all(bytes)?;
-        writer.flush()?;
-        Ok(())
-    } else {
-        frame(writer, status, bytes)
-    }
+    header(writer, status, bytes.len(), stats)?;
+    writer.write_all(bytes)?;
+    writer.flush()?;
+    Ok(())
 }
 
 fn serve(mut plan: Plan) -> Result<()> {
@@ -124,6 +126,21 @@ fn serve(mut plan: Plan) -> Result<()> {
             break;
         }
         let command = line.trim_end_matches(['\r', '\n']);
+        if command == "trajectory" {
+            match plan.trajectory() {
+                Ok(data) => {
+                    header(
+                        &mut output,
+                        "ok",
+                        data.byte_len(),
+                        timed.then_some(plan.take_transfers()),
+                    )?;
+                    data.write_to(&mut output)?;
+                }
+                Err(error) => frame(&mut output, "error", error.to_string().as_bytes())?,
+            }
+            continue;
+        }
         let result = if let Some(length) = command.strip_prefix("replace ") {
             plan.rebind_reader(&mut input, length.parse()?)
                 .map(|_| Vec::new())

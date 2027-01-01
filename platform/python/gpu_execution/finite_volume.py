@@ -125,7 +125,7 @@ class _Worker:
         return dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
                     bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
 
-    def _receive(self, out=None):
+    def _receive(self, out=None, *, split=None):
         header = self._child.stdout.readline()
         if not header:
             raise RuntimeError('Vulkan worker exited before returning a result')
@@ -145,21 +145,28 @@ class _Worker:
             if self._child.stdout.readinto(out) != size:
                 raise RuntimeError('incomplete Vulkan result')
             return out
+        if status == b"ok" and split is not None and 0 <= split <= size:
+            # Keep a small rolling seed independently of the complete trajectory.
+            leading = self._child.stdout.read(split)
+            tail = self._child.stdout.read(size - split)
+            if len(leading) != split or len(tail) != size - split:
+                raise RuntimeError("incomplete Vulkan result")
+            return leading, tail
         data = self._child.stdout.read(size)
         if len(data) != size:
             raise RuntimeError('incomplete Vulkan result')
         if status != b'ok':
             raise RuntimeError(data.decode())
-        if out is not None:
+        if out is not None or split is not None:
             raise RuntimeError('wrong Vulkan output length')
         return data
 
-    def _call(self, command, *, out=None):
+    def _call(self, command, *, out=None, split=None):
         if '\n' in command or '\r' in command:
             raise ValueError('invalid request')
         self._child.stdin.write((command+'\n').encode())
         self._child.stdin.flush()
-        return self._receive(out)
+        return self._receive(out, split=split)
 
     def _values(self, command, length):
         data = self._call(command)
@@ -329,9 +336,16 @@ class Session(_Worker):
         if (derivatives_only or settings["pairs"]) and not settings["shared_k"]:
             raise ValueError("bulk derivative export requires shared coefficients")
         request = "derivatives" if derivatives_only else "trajectory"
-        values = np.frombuffer(self._call(request), dtype="<f8")
         n = settings["levels"][0]
         steps = settings["steps"]
+        seed = None
+        if not derivatives_only and settings.get("compact_waves") and not settings["shared_k"]:
+            width = 8 if settings.get("channel_storage") else 5
+            boundary = steps * (n * (1 + int(settings["head_pair"])) + width * settings["reaches"])
+            data, seed = self._call(request, split=boundary * 8)
+        else:
+            data = self._call(request)
+        values = np.frombuffer(data, dtype="<f8")
         result = {}
         offset = 0
 
@@ -363,7 +377,13 @@ class Session(_Worker):
                     if (not np.isfinite(counts).all() or (counts < 1).any()
                             or (counts > settings["soil_stride"] - 3).any() or (counts % 1).any()):
                         raise RuntimeError("invalid terminal UZF wave counts")
-                    take("soil_waves", int(counts.sum()) + 2 * len(counts), 4)
+                    rows = int(counts.sum()) + 2 * len(counts)
+                    if seed is None:
+                        take("soil_waves", rows, 4)
+                    elif len(seed) == rows * 32:
+                        result["soil_waves"] = np.frombuffer(seed, dtype="<f8").reshape(rows, 4)
+                    else:
+                        raise RuntimeError("unexpected live seed size")
                 elif settings.get("soil_stride"):
                     take("soil_waves", settings["soils"], settings["soil_stride"], 4)
         if settings["shared_k"]:

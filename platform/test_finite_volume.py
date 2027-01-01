@@ -875,6 +875,9 @@ class ClientTest(unittest.TestCase):
                 np.testing.assert_array_equal(compact[key], bulk[key])
             n = int(compact["channels"][-1, 5, 2])
             self.assertEqual(compact["soil_waves"].shape, (n + 2, 4))
+            self.assertIsNot(compact["soil_waves"].base, compact["heads"].base)
+            self.assertFalse(compact["soil_waves"].flags.writeable)
+            self.assertEqual(compact["soil_waves"].base.nbytes, (n + 2)*32)
             np.testing.assert_array_equal(compact["soil_waves"], bulk["soil_waves"][0, :n+2])
             step["live_waves"] = seed[0, :4]
             with self.assertRaisesRegex(RuntimeError, "seed length"):
