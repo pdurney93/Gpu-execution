@@ -726,6 +726,50 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(report["max_cell_residual"], source[-1])
             self.assertEqual(report["failed_local_rows"], 0)
 
+    def test_device_wave_export(self):
+        """Mixed prefix lengths span more than 256 workgroups and one partial tile."""
+        import numpy as np
+
+        def fields(side):
+            n = side**2
+            state = np.ones((1, side, side), dtype=np.uint8)
+            records = np.zeros((2+4*n, 10))
+            records[1] = [n, 16, 2, 1, 1.e-6, 1.e-9, 0, 0, 0, 0]
+            rows = records[2:].reshape(n, 40)
+            rows[:, 0] = np.arange(n)
+            rows[:, 1] = np.arange(1, n+1)
+            rows[:, 2:10] = [len(records), 1, 10, 12, 0, .25, .2, 0]
+            rows[:, 10:15] = [.1, .3, 4., 1., .02]
+            rows[1::2, 14] = .08
+            rows[:, 21:25] = [1, 5, .2, 12]
+            seed = np.zeros((n, 3, 4))
+            seed[:, 1, :3] = [7., .2, .0625]
+            step = dict(source=np.zeros(n), transfer=np.full(n, 2.), ambient=np.full(n, 5.),
+                        prescribed=[], lake_count=0, transient=True, soil_start=1,
+                        soil_count=n, lake_records=records, live_waves=seed.reshape(-1, 4))
+            return dict(state=state, initial=np.full(n, 5.), faces=(state*0,)*3,
+                        mobility=(np.zeros(n), -np.ones(n)), periods=[step])
+
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields(2), 8) as plan:
+            self.assertFalse(plan.settings["device_wave_export"])
+            plan.run()
+            small = plan.trajectory()
+            counts = small["channels"][0, 5::4, 2].astype(int)
+            self.assertNotEqual(counts[0], counts[1])
+            pair = small["soil_waves"][:counts[:2].sum()+4]
+        model = fields(257)
+        n = model["state"].size
+        with Session(os.environ["FINITE_VOLUME_BIN"], model, 8) as plan:
+            self.assertTrue(plan.settings["device_wave_export"])
+            expected = np.concatenate((np.tile(pair, (n//2, 1)), pair[:counts[0]+2]))
+            for i in range(2):
+                if i:
+                    plan.rebind(model)
+                plan.run()
+                for _ in range(2):
+                    actual = plan.trajectory()
+                    np.testing.assert_array_equal(actual["soil_waves"], expected)
+
     def test_uzf_legacy_and_compact_uptake(self):
         import numpy as np
 
@@ -805,6 +849,26 @@ class ClientTest(unittest.TestCase):
             plan.rebind(fields)
             plan.run()
             self.assertTrue(np.isfinite(plan.trajectory()["soil_waves"]).all())
+
+    @unittest.skipUnless(os.path.isdir("/proc/self/fd") and (hasattr(os, "memfd_create") or os.path.isdir("/dev/shm")), "Requires Linux memory files")
+    def test_resident_frame_bit_identity_and_resize(self):
+        import numpy as np
+        from python.gpu_execution.finite_volume import _ResidentFrame
+
+        frame = _ResidentFrame()
+        self.addCleanup(frame.stream.close)
+        plane = np.arange(2000, dtype="<f8")
+        part = memoryview(plane).cast("B")
+        header = b"DWVK000M"
+        full = len(header) + len(part)
+        self.assertEqual(frame.replace([header, part]), (full, full))
+        self.assertEqual(frame.replace([header, part]), (len(header), full))
+        plane[0] = -0.
+        self.assertEqual(frame.replace([header, part]), (full, full))
+        for block in (part[:5000], part, part[8:]):
+            frame.replace([header, block])
+            frame.stream.seek(0)
+            self.assertEqual(frame.stream.read(), header + bytes(block))
 
     def test_shared_river_head_tolerance(self):
         """Small free-row fluxes can drive a large common displacement."""

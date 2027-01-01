@@ -212,6 +212,12 @@ fn exchange_capacity(entries: usize, reserve: bool) -> usize {
 }
 
 impl Schedule {
+    /// A small compact plane fits one batch of transfer regions. For
+    /// larger grids pack the accepted prefixes directly on the device.
+    pub fn pack_terminal(&self) -> bool {
+        self.compact_seed.is_some() && self.soils > crate::engine::COPY_REGIONS
+    }
+
     /// In a steady component with only fixed fluxes and rivers, internal
     /// face fluxes cancel. If every head were at or below its river bed,
     /// the net inflow would be sum(Q + C * (stage - bed)). A strictly

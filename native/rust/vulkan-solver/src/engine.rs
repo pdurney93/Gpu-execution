@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One descriptor set and one primary command per reusable decision interval.
+pub(super) const COPY_REGIONS: usize = 4096;
 use crate::{
     context::{Context, Timing},
     model::{Model, Params},
@@ -450,6 +451,9 @@ impl Engine {
                 "uzf_sources" if !model.schedule.as_ref().is_some_and(|s| s.providers > 0) => {
                     continue
                 }
+                "uzf_export" if !model.schedule.as_ref().is_some_and(|s| s.pack_terminal()) => {
+                    continue
+                }
                 "uzf_balance" | "uzf_action" | "uzf_trial" if !soils => continue,
                 "lake_balance" | "lake_action" if !lakes => continue,
                 "jacobian" | "verify"
@@ -673,7 +677,7 @@ impl Engine {
         }
         let clock = Instant::now();
         let mut output = vec![0.; lengths.iter().sum()];
-        let mut regions = Vec::with_capacity(4096);
+        let mut regions = Vec::with_capacity(COPY_REGIONS);
         let mut cursor = 0;
         let mut fill = 0;
         for (i, &count) in lengths.iter().enumerate() {
@@ -691,7 +695,7 @@ impl Engine {
                 fill += width;
                 left -= width;
                 if fill == CHUNK / 8
-                    || regions.len() == 4096
+                    || regions.len() == COPY_REGIONS
                     || (i + 1 == lengths.len() && left == 0)
                 {
                     // SAFETY: all source intervals lie in buffer 0 and

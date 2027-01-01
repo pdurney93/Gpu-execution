@@ -210,6 +210,7 @@ struct Graph {
     restore: Replay,
     assembly: Vec<Replay>,
     save: Vec<Replay>,
+    wave_export: Option<(Replay, usize)>,
     physical: Vec<Replay>,
     directed: Option<Replay>,
     linear: KrylovGraph,
@@ -692,11 +693,42 @@ impl Graph {
         } else {
             None
         };
+        let wave_export = if let Some(s) = m.schedule.as_ref().filter(|s| s.pack_terminal()) {
+            // One rolling plane can hold all live prefixes, both sentinels
+            // and at least four spare doubles per soil. Reserve two for
+            // scan offsets. Never overwrite the seed or the last accepted
+            // plane, even when clients repeat the same trajectory request.
+            let last = s.steps.len() - 1;
+            let width = 4 * s.soils * s.soil_stride;
+            let src = (-s.soil_scratch) as usize + (last % 2) * width;
+            let dst = (-s.soil_scratch) as usize + ((last + 1) % 2) * width;
+            let count = s.exchanges
+                + last * s.reaches * streams::output_width(s.wave)
+                + 5 * (s.soil_start + 1)
+                + 17;
+            let mut p = [0; 32];
+            p[0] = s.soils.try_into()?;
+            p[1] = (4 * s.soil_stride).try_into()?;
+            p[20] = src.try_into()?;
+            p[25] = (dst + width - 2 * s.soils).try_into()?;
+            p[26] = count.try_into()?;
+            p[30] = dst.try_into()?;
+            let mut cmd = e.record()?;
+            cmd.launch("uzf_export", p, p[0]);
+            p[31] = 1;
+            cmd.launch("uzf_export", p, 256);
+            p[31] = 2;
+            cmd.launch("uzf_export", p, p[0]);
+            Some((cmd.finish(false)?, dst))
+        } else {
+            None
+        };
         Ok(Self {
             routed,
             restore,
             assembly,
             save,
+            wave_export,
             physical,
             directed,
             linear: KrylovGraph::record(
@@ -1334,7 +1366,8 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"device_wave_export":{},"shared_restraint":{},"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                model.schedule.as_ref().is_some_and(|s| s.pack_terminal()),
                 model.schedule.as_ref().is_some_and(|s| s.shared_restraint),
                 match routed {
                     Some(flow) => {
@@ -1538,7 +1571,11 @@ impl Plan {
                         let last = (data.steps.len() - 1)
                             * data.reaches
                             * streams::output_width(data.wave);
-                        let mut lengths = Vec::with_capacity(data.soils);
+                        let mut total = 0;
+                        let mut lengths = Vec::new();
+                        if graph.wave_export.is_none() {
+                            lengths.reserve_exact(data.soils);
+                        }
                         for i in 0..data.soils {
                             let n = exchanges[last + 5 * (data.soil_start + 1 + 4 * i) + 17];
                             if n.fract() != 0.
@@ -1546,9 +1583,18 @@ impl Plan {
                             {
                                 return Err("invalid terminal UZF wave count".into());
                             }
-                            lengths.push(4 * (n as usize + 2));
+                            let count = 4 * (n as usize + 2);
+                            total += count;
+                            if graph.wave_export.is_none() {
+                                lengths.push(count);
+                            }
                         }
-                        e.read_prefixes(start, 4 * data.soil_stride, &lengths)?
+                        if let Some((replay, dst)) = &graph.wave_export {
+                            e.run(replay, &mut [0.; REPORT])?;
+                            e.read(*dst, total)?
+                        } else {
+                            e.read_prefixes(start, 4 * data.soil_stride, &lengths)?
+                        }
                     } else {
                         e.read(start, width)?
                     };

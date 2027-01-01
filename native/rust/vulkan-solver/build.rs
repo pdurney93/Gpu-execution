@@ -14,7 +14,7 @@ fn main() {
         ("vector", "tvd_sweep tvd_action tvd_residual tvd_defect fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
-        ("uzf","uzf_balance uzf_action uzf_sources uzf_trial"),
+        ("uzf","uzf_balance uzf_action uzf_sources uzf_trial uzf_export"),
         ("lake", "lake_balance lake_action"),
         ("stream", "mixed_route mixed_wave_route route slope wave_route wave_slope section_route section_slope section_wave_route section_wave_slope channel_memory channel_source channel_bind channel_action"),
         ("transport", "tr_scale tr_assemble tr_flux tr_limit tr_update tr_report tr_sample tvd_trial tvd_limit ht_bulk ht_faces ht_assemble ht_budget ht_report"),

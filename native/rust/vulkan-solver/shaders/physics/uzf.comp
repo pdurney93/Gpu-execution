@@ -7,7 +7,9 @@
 #include "common.glsl"
 layout(local_size_x=256) in;
 
-#ifdef UZF_TRIAL
+#ifdef UZF_EXPORT
+#include "uzf_export.glsl"
+#elif defined(UZF_TRIAL)
 // Between back substitution and the next Arnoldi pass V is free and Z
 // holds the immutable Newton base. An adverse soil derivative can point
 // away from a wetter root even while the cell is receiving net inflow.

@@ -1026,3 +1026,30 @@ on each GPU, agreeing to 1.43e-14 m. The largest difference from Rust
 was 1.32e-5 m. On ex-gwf-lgrv-gc the two GPUs also agreed to 1.43e-14 m.
 The platform tests include test_shared_river_head_tolerance, which places
 a small source away from the only river and changes its conductance.
+
+### Terminal wave export on regional grids
+
+The DWVK000M trajectory query uses three recorded compute dispatches
+in one extra submission for more than 4,096 soils. They calculate
+local offsets, scan the workgroup totals and gather the accepted
+prefixes including sentinels. The output fits in the older trial
+plane. The immutable seed and most recent accepted plane remain intact.
+This work is included in retrieval, outside solve-loop counters.
+The smaller path retains bounded copy regions. The worker reports
+`device_wave_export` on the live plan.
+
+GTX 1050 locked hydrology release, five advancing periods, jrel, all
+outputs. With 50,000 soils bulk download went from 0.172 to 0.085 s
+and retrieval from 0.435 to 0.359 s. With 500,000 soils bulk download
+went from 1.272 to 0.759 s and retrieval from 9.16 to 8.50 s. All 33
+head, exchange, storage and live checkpoint comparisons were identical
+on each grid. Slower setup on both new runs outweighed the transfer
+savings. The host reported thermal events. These are diagnostic readings.
+The session suite passed 44 tests including a 66,049-soil mixed-prefix
+case spanning a second scan block, repeat requests and rebind.
+
+On Linux, `DW_VK_FRAME=shared` opts into staging a large compact input
+in a private memory file inherited by the worker. The encoder compares
+bytes with the last staged image. The decoder still validates every
+field. On 100k cells host send time fell from 0.343 to 0.113 s but
+numerical time rose from 2.124 to 2.275 s. Pipes remain the default.

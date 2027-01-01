@@ -30,13 +30,71 @@ def executable():
     return source if source.is_file() else None
 
 
+class _ResidentFrame:
+    """Private Linux memory file for large resident schedules.
+
+    The child opens its inherited descriptor through the existing file
+    decoder. Only the parent writes, between completed worker replies.
+    Retain a byte image, never a reference to mutable client fields.
+    """
+
+    def __init__(self):
+        if hasattr(os, "memfd_create"):
+            self.stream = os.fdopen(os.memfd_create("gpu-execution-plan"), "w+b", buffering=0)
+        else:
+            import tempfile
+            self.stream = tempfile.TemporaryFile(dir="/dev/shm", buffering=0)
+        self.path = f"/proc/self/fd/{self.stream.fileno()}"
+
+    def replace(self, parts):
+        import mmap
+        import numpy as np
+
+        length = sum(map(len, parts))
+        previous = os.fstat(self.stream.fileno()).st_size
+        if length > previous and hasattr(os, "posix_fallocate"):
+            os.posix_fallocate(self.stream.fileno(), previous, length - previous)
+        self.stream.truncate(length)
+        offset = 0
+        copied = 0
+        with mmap.mmap(self.stream.fileno(), length) as image:
+            for part in parts:
+                size = len(part)
+                end = offset + size
+                # Compare raw bytes, including negative zero and NaN
+                # payloads. Changing lengths may move all later fields.
+                if size and (size < 4096 or end > previous or not np.array_equal(
+                        np.frombuffer(image, dtype="u1", count=size, offset=offset),
+                        np.frombuffer(part, dtype="u1"))):
+                    image[offset:end] = part
+                    copied += size
+                offset = end
+        return copied, length
+
+
+def _resident_frame(parts):
+    if (not parts or not parts[0].startswith(b"DWVK000M") or sys.platform != "linux"
+            or not os.path.isdir("/proc/self/fd") or sum(map(len, parts)) < 1 << 20
+            or os.environ.get("DW_VK_FRAME") != "shared"):
+        return None
+    try:
+        if not hasattr(os, "memfd_create"):
+            stats = os.statvfs("/dev/shm")
+            if stats.f_bavail * stats.f_frsize < 2 * sum(map(len, parts)):
+                return None
+        return _ResidentFrame()
+    except OSError:
+        # Sandboxed clients can still use the original framed pipe.
+        return None
+
+
 class _Worker:
     """Framed local worker shared by prepared finite-volume sessions."""
 
-    def _open(self, args, env=None):
+    def _open(self, args, env=None, pass_fds=()):
         self._timed = False
         self._transfer_stats = (0, 0, 0, 0)
-        self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=pass_fds)
         # Bulk FP64 fields cross only at explicit output or rebind calls.
         # Linux may cap pipe growth when the user's page budget is full.
         if sys.platform == "linux":
@@ -121,6 +179,8 @@ class _Worker:
                 pass
         self._child.stdout.close()
         self._child.wait()
+        if getattr(self, "_resident", None) is not None:
+            self._resident.stream.close()
 
     def __enter__(self):
         return self
@@ -223,12 +283,22 @@ class Session(_Worker):
             env['DW_VK_PLANE_MAX_LINEAR'] = str(int(plane_limit))
         parts = _parts(inputs, linearize=linearize)
         location = "-" if parts else Path(inputs).resolve(strict=True)
-        self._open(
-            [Path(binary).resolve(strict=True), '--session',
-             location, str(restart)],
-            env=env)
+        self._resident = _resident_frame(parts)
+        descriptors = ()
         try:
-            if parts:
+            if self._resident is not None:
+                self._stage_frame(parts)
+                descriptors = (self._resident.stream.fileno(),)
+                location = self._resident.path
+            self._open(
+                [Path(binary).resolve(strict=True), '--session', location, str(restart)],
+                env=env, pass_fds=descriptors)
+        except BaseException:
+            if self._resident is not None:
+                self._resident.stream.close()
+            raise
+        try:
+            if parts and self._resident is None:
                 self._send(parts, initial=True)
             self.settings = json.loads(self._receive())
             if routed_flow is not None and self.settings.get("routed_flow") != list(routed_flow):
@@ -323,10 +393,18 @@ class Session(_Worker):
         """Restore initial values and return forward and derivative reports."""
         return [json.loads(row) for row in self._call('run').splitlines()]
 
+    def _stage_frame(self, parts):
+        start = perf_counter()
+        self.last_input_bytes, self.last_expanded_bytes = self._resident.replace(parts)
+        self.last_send_seconds = perf_counter() - start
+
     def rebind(self, inputs):
         """Revalidate compatible new inputs while retaining the device plan."""
         parts = _parts(inputs, linearize=self.settings["linearized"])
-        if parts:
+        if self._resident is not None and parts:
+            self._stage_frame(parts)
+            self._call("rebind " + self._resident.path)
+        elif parts:
             if self._replace_faces(parts):
                 return
             self._send(parts, initial=False)
