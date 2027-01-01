@@ -112,7 +112,26 @@ fn session_reply(
     Ok(())
 }
 
+// Only accept the specifically named anonymous descriptor inherited
+// from the Python client. No supplied path is opened for writing.
+#[cfg(target_os = "linux")]
+fn mapped_output() -> Option<std::fs::File> {
+    let fd = std::env::var("DW_VK_OUTPUT_FD").ok()?.parse::<u32>().ok()?;
+    let path = format!("/proc/self/fd/{fd}");
+    let link = std::fs::read_link(&path).ok()?;
+    if link != std::path::Path::new("/memfd:dw-vulkan-output (deleted)") {
+        return None;
+    }
+    std::fs::OpenOptions::new().write(true).open(path).ok()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn mapped_output() -> Option<std::fs::File> {
+    None
+}
+
 fn serve(mut plan: Plan) -> Result<()> {
+    let mut mapped = mapped_output();
     let mut output = io::stdout().lock();
     // Older clients expect exactly two header fields. New clients opt
     // into counters on the same replies without any new synchronization.
@@ -131,9 +150,27 @@ fn serve(mut plan: Plan) -> Result<()> {
             break;
         }
         let command = line.trim_end_matches(['\r', '\n']);
-        if matches!(command, "trajectory" | "trajectory_columns") {
-            match plan.trajectory_reply(command == "trajectory_columns") {
+        if matches!(
+            command,
+            "trajectory" | "trajectory_columns" | "mapped_columns"
+        ) {
+            match plan.trajectory_reply(command != "trajectory") {
                 Ok(data) => {
+                    if command == "mapped_columns" {
+                        if let Some(file) = &mut mapped {
+                            use std::io::Seek;
+                            file.rewind()?;
+                            data.write_to(file)?;
+                            header(
+                                &mut output,
+                                "mapped",
+                                data.byte_len(),
+                                timed.then_some(plan.take_transfers()),
+                            )?;
+                            output.flush()?;
+                            continue;
+                        }
+                    }
                     header(
                         &mut output,
                         "ok",

@@ -1323,3 +1323,35 @@ directory or `0` to disable it. The cache contains no physical model data.
 Driver identifiers and a checksum guard loading. A miss leaves compilation
 in the measured setup. On the [100k cold and warm runs](https://github.com/pdurney93/GroundwaterBenchmarks/blob/e8e55bd65839f3f15bb411e2740103346dd5f4de/results/gpu28/cache-100k.json)
 pipeline time fell from 318 to 31 ms with identical head histories and work.
+
+## Compact trajectory transport experiment
+
+On Linux, `DW_VK_TRAJECTORY=mapped` opts into an anonymous memory file
+for the compact UZF trajectory reply. The worker writes only its inherited
+descriptor after validating its name. If the descriptor is unavailable,
+the worker lacks the capability or an earlier NumPy view still exists,
+the ordinary framed pipe preserves that view and the original output.
+The device computation stays in the Vulkan worker in both cases.
+The client maps the trajectory read-only and keeps the restart seed as
+independent bytes. `Session.take_transfers()` reports
+`worker_trajectory_bytes` and its subset `worker_mapped_bytes`. These
+counters measure worker traffic separately from GPU transfer bytes.
+
+A locked release GTX 1050 run used the libc entry point on Python without
+`os.memfd_create`. The endpoint test kept an old view through a second
+solve and verified the file could be reused after its release. The suite
+passed 49 tests and 14 subtests. Five-step jrel runs measured the following
+seconds, including all requested outputs.
+
+| Cells | Transport | Mapped / total bytes | Setup | Loop | Retrieval | Numerical | Prepared |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 100k | pipe | 0 / 46201696 | 0.454 | 0.446 | 0.153 | 1.053 | 2.424 |
+| 100k | mapped | 46201696 / 46201696 | 0.455 | 0.456 | 0.137 | 1.048 | 2.439 |
+| 1M | pipe | 0 / 460401696 | 5.290 | 2.074 | 2.099 | 9.463 | 20.294 |
+| 1M | mapped | 460401696 / 460401696 | 5.171 | 2.046 | 2.115 | 9.332 | 20.244 |
+
+All four runs had CPU thermal events. There was no supervisory hold.
+The file removed the pipe traffic but retained GPU readback and host
+state reconstruction. The small, mixed retrieval changes leave the
+pipe as the production default. The paired receipts and replay scripts
+are in GroundwaterBenchmarks `results/gpu28`.

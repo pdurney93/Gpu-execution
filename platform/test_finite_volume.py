@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
 
@@ -913,6 +914,26 @@ class ClientTest(unittest.TestCase):
             session.run()
             with patch.dict(os.environ, DW_VK_WAVE_REPLY="raw"):
                 raw = session.trajectory()
+            if sys.platform == "linux" and os.path.isdir("/proc/self/fd"):
+                with patch.dict(os.environ, DW_VK_TRAJECTORY="mapped", DW_VK_WAVE_REPLY="columns"):
+                    with Session(os.environ["FINITE_VOLUME_BIN"], uniform, 8) as mapped:
+                        mapped.run()
+                        kept = mapped.trajectory()
+                        self.assertGreater(mapped.last_mapped_bytes, 0)
+                        counters = mapped.take_transfers()
+                        self.assertEqual(counters["worker_mapped_bytes"], mapped.last_mapped_bytes)
+                        self.assertEqual(counters["worker_trajectory_bytes"], mapped.last_mapped_bytes)
+                        mapped.run()
+                        second = mapped.trajectory()
+                        self.assertEqual(mapped.last_mapped_bytes, 0)
+                        for key in raw:
+                            self.assertEqual(kept[key].tobytes(), raw[key].tobytes())
+                            self.assertEqual(second[key].tobytes(), raw[key].tobytes())
+                        del kept
+                        mapped.run()
+                        latest = mapped.trajectory()
+                        self.assertGreater(mapped.last_mapped_bytes, 0)
+                    self.assertEqual(latest["heads"].tobytes(), raw["heads"].tobytes())
             with patch.dict(os.environ, DW_VK_FRAME="columns"):
                 with Session(os.environ["FINITE_VOLUME_BIN"], uniform, 8) as compressed:
                     self.assertLess(compressed.last_input_bytes, compressed.last_expanded_bytes)

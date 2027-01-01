@@ -73,6 +73,27 @@ class _ResidentFrame:
         return copied, length
 
 
+def _trajectory_file():
+    """Create an anonymous Linux output descriptor, including on older Python builds."""
+    name = "dw-vulkan-output"
+    if hasattr(os, "memfd_create"):
+        fd = os.memfd_create(name)
+    else:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        if not hasattr(libc, "memfd_create"):
+            raise OSError("Linux memfd_create unavailable")
+        create = libc.memfd_create
+        create.argtypes = (ctypes.c_char_p, ctypes.c_uint)
+        create.restype = ctypes.c_int
+        fd = create(name.encode("ascii"), 1)  # MFD_CLOEXEC
+        if fd < 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+    return os.fdopen(fd, "w+b")
+
+
 def _resident_frame(parts):
     if (not parts or not parts[0].startswith(b"DWVK000M") or sys.platform != "linux"
             or not os.path.isdir("/proc/self/fd") or sum(map(len, parts)) < 1 << 20
@@ -94,6 +115,7 @@ class _Worker:
 
     def _open(self, args, env=None, pass_fds=()):
         self._timed = False
+        self._mapped_bytes = self._trajectory_bytes = 0
         self._transfer_stats = (0, 0, 0, 0)
         self._child = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, pass_fds=pass_fds)
         # Bulk FP64 fields cross only at explicit output or rebind calls.
@@ -123,8 +145,12 @@ class _Worker:
             return {}
         upload, upload_ns, download, download_ns = self._transfer_stats
         self._transfer_stats = (0, 0, 0, 0)
-        return dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
-                    bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
+        stats = dict(bulk_upload_bytes=upload, bulk_upload_seconds=upload_ns * 1.e-9,
+                     bulk_download_bytes=download, bulk_download_seconds=download_ns * 1.e-9)
+        if self._trajectory_bytes:
+            stats.update(worker_trajectory_bytes=self._trajectory_bytes, worker_mapped_bytes=self._mapped_bytes)
+            self._mapped_bytes = self._trajectory_bytes = 0
+        return stats
 
     def _receive(self, out=None, *, split=None):
         header = self._child.stdout.readline()
@@ -146,6 +172,24 @@ class _Worker:
             if self._child.stdout.readinto(out) != size:
                 raise RuntimeError('incomplete Vulkan result')
             return out
+        if status == b"mapped":
+            import mmap
+
+            if split is None or not 0 < split <= size or self._mapped is None:
+                raise RuntimeError("unexpected mapped Vulkan reply")
+            fd = self._mapped.fileno()
+            if os.fstat(fd).st_size < size:
+                raise RuntimeError("truncated mapped Vulkan trajectory")
+            data = mmap.mmap(fd, split, access=mmap.ACCESS_READ)
+            self._mapping = weakref.ref(data)
+            # Retain the seed as a distinct immutable bytes object. A later
+            # solve may re-use the map only after all NumPy views expire.
+            seed = os.pread(fd, size - split, split)
+            if len(seed) != size - split:
+                raise RuntimeError("incomplete mapped Vulkan seed")
+            self.last_mapped_bytes = size
+            self._mapped_bytes += size
+            return data, seed
         if status == b"ok" and split is not None and 0 <= split <= size:
             # Keep a small rolling seed independently of the complete trajectory.
             leading = self._child.stdout.read(split)
@@ -189,6 +233,8 @@ class _Worker:
         self._child.wait()
         if getattr(self, "_resident", None) is not None:
             self._resident.stream.close()
+        if getattr(self, "_mapped", None) is not None:
+            self._mapped.close()
 
     def __enter__(self):
         return self
@@ -312,17 +358,31 @@ class Session(_Worker):
                     location = "-columns"
         self._resident = _resident_frame(parts)
         descriptors = ()
+        self._mapped = self._mapping = None
+        env.pop("DW_VK_OUTPUT_FD", None)
         try:
             if self._resident is not None:
                 self._stage_frame(parts)
                 descriptors = (self._resident.stream.fileno(),)
                 location = self._resident.path
+            if (parts and parts[0].startswith(b"DWVK000M") and sys.platform == "linux"
+                    and os.path.isdir("/proc/self/fd") and os.getenv("DW_VK_TRAJECTORY") == "mapped"):
+                try:
+                    self._mapped = _trajectory_file()
+                except OSError:
+                    pass
+                else:
+                    fd = self._mapped.fileno()
+                    descriptors += (fd,)
+                    env["DW_VK_OUTPUT_FD"] = str(fd)
             self._open(
                 [Path(binary).resolve(strict=True), '--session', location, str(restart)],
                 env=env, pass_fds=descriptors)
         except BaseException:
             if self._resident is not None:
                 self._resident.stream.close()
+            if self._mapped is not None:
+                self._mapped.close()
             raise
         try:
             if parts and self._resident is None:
@@ -367,14 +427,19 @@ class Session(_Worker):
         steps = settings["steps"]
         seed = None
         self.last_wave_reply_bytes = 0
+        self.last_mapped_bytes = 0
         if not derivatives_only and settings.get("compact_waves") and not settings["shared_k"]:
             width = 8 if settings.get("channel_storage") else 5
             boundary = steps * (n * (1 + int(settings["head_pair"])) + width * settings["reaches"])
             if (settings.get("wave_columns") and settings.get("device_wave_export")
                     and os.getenv("DW_VK_WAVE_REPLY", "columns") == "columns"):
                 request = "trajectory_columns"
+                if (self._mapped is not None and settings.get("mapped_columns")
+                        and (self._mapping is None or self._mapping() is None)):
+                    request = "mapped_columns"
             data, seed = self._call(request, split=boundary * 8)
             self.last_wave_reply_bytes = len(seed)
+            self._trajectory_bytes += len(data) + len(seed)
         else:
             data = self._call(request)
         values = np.frombuffer(data, dtype="<f8")
@@ -413,7 +478,7 @@ class Session(_Worker):
                     if seed is None:
                         take("soil_waves", rows, 4)
                     else:
-                        if len(seed) < rows * 32 and request == "trajectory_columns":
+                        if len(seed) < rows * 32 and request in ("trajectory_columns", "mapped_columns"):
                             encoded = _wave_seed(seed, counts)
                             seed = encoded if defer_wave_seed else encoded.array().tobytes()
                         if isinstance(seed, WaveColumns):
