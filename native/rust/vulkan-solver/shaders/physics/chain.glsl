@@ -4,6 +4,7 @@
 // The predictor is NEVER used to accept an answer. Each committed
 // inlet must equal the actual outlet above it plus the local forcing.
 shared dvec2 corrections[256];
+shared int upstreamLane[256];
 shared int extent;
 shared int prefix;
 
@@ -22,11 +23,13 @@ void routeChain(int start,int history,int first) {
         double localFlow=live?d[start+10*k+6]:0.0LF;
         // Break the predictor at non-unit edges. The actual inlet always
         // gathers every upstream edge in the original priority order.
-        bool unitLink=true;
+        int parentLane=lane-1;
         if(live && p.parent!=0) {
             int edge=indices[p.parent+k];
-            unitLink=indices[p.parent+k+1]==edge+3 && indices[edge]==k-1 &&
-                indices[edge+2]>=0 && packDouble2x32(uvec2(indices[edge+1],indices[edge+2]))==1.0LF;
+            parentLane=-1;
+            if(indices[p.parent+k+1]==edge+3 && indices[edge+2]>=0 &&
+                    packDouble2x32(uvec2(indices[edge+1],indices[edge+2]))==1.0LF)
+                parentLane=indices[edge]-base;
         }
         double inlet=incoming+localFlow;
         double slope=1.0LF;
@@ -75,15 +78,20 @@ void routeChain(int start,int history,int first) {
             if(activeReach) lastOut=value.y;
             corrections[lane]=dvec2(slope,0.0LF);
             barrier();
-            dvec2 pair=lane>end && live && unitLink?dvec2(corrections[lane-1].x,exact-inlet):
-                                         dvec2(0.0LF,exact-inlet);
+            // A breadth-first listing interleaves tributaries. Double
+            // distance along actual unit edges, independent of row order.
+            int ancestor=live && parentLane>=end ? parentLane : -1;
+            dvec2 pair=dvec2(0.0LF,exact-inlet);
+            if(ancestor>=0) pair.x=corrections[ancestor].x;
             for(int stride=1;stride<count-end;stride*=2) {
                 barrier();
                 corrections[lane]=pair;
+                upstreamLane[lane]=ancestor;
                 barrier();
-                if(lane>=end+stride && live) {
-                    dvec2 left=corrections[lane-stride];
+                if(ancestor>=0) {
+                    dvec2 left=corrections[ancestor];
                     pair=dvec2(pair.x*left.x,pair.y+pair.x*left.y);
+                    ancestor=upstreamLane[ancestor];
                 }
             }
             barrier();
