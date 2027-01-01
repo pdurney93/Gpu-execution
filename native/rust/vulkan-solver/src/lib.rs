@@ -212,6 +212,7 @@ struct Graph {
     save: Vec<Replay>,
     wave_export: Option<(Replay, usize)>,
     physical: Vec<Replay>,
+    soil_guesses: Vec<Replay>,
     directed: Option<Replay>,
     linear: KrylovGraph,
     pairs: Vec<sensitivity::Pair>,
@@ -694,6 +695,24 @@ impl Graph {
             }
             physical.push(cmd.finish(true)?);
         }
+        // A transient retry changes only the current head guess and
+        // surface trial ledger. Reuse the previous head, lake storage
+        // and committed wave plane without re-running earlier endpoints.
+        let mut soil_guesses = Vec::new();
+        if let Some(schedule) = &m.schedule {
+            if routed.is_some() && schedule.compact_seed.is_some() {
+                for option in [5, 6] {
+                    let mut cmd = e.record()?;
+                    let mut p = physical_params;
+                    p[11] = schedule.soil_start as i32;
+                    p[31] = option;
+                    cmd.launch("uzf_trial", p, p[0]);
+                    p[31] = 1;
+                    Self::lake_balance(&mut cmd, schedule, p);
+                    soil_guesses.push(cmd.finish(false)?);
+                }
+            }
+        }
         let directed = if m.directed() {
             let steady = match closure {
                 Some(values) => values[4],
@@ -740,6 +759,7 @@ impl Graph {
             save,
             wave_export,
             physical,
+            soil_guesses,
             directed,
             linear: KrylovGraph::record(
                 e,
@@ -924,6 +944,52 @@ impl Ims {
     }
 }
 
+#[derive(Default)]
+struct SoilRetry {
+    attempt: usize,
+    outer: usize,
+    krylov: u32,
+    seconds: f64,
+}
+
+impl SoilRetry {
+    // Called only after the same two failures as the external trial
+    // wrapper. Device guards and invalid wave buffers remain fatal.
+    unsafe fn advance(
+        &mut self,
+        e: &Engine,
+        g: &Graph,
+        stats: &mut Stats,
+        history: &mut Vec<String>,
+        krylov: u32,
+        start: Instant,
+    ) -> Result<bool> {
+        let Some(guess) = g.soil_guesses.get(self.attempt) else {
+            return Ok(false);
+        };
+        self.outer += history.len() + 1;
+        self.krylov = krylov;
+        self.seconds = start.elapsed().as_secs_f64();
+        self.attempt += 1;
+        history.clear();
+        stats.run(e, guess)?;
+        stats.run(e, &g.physical[0])?;
+        Ok(true)
+    }
+
+    fn receipt(&self) -> String {
+        let guess = match self.attempt {
+            1 => "saturated",
+            2 => "unsaturated",
+            _ => return String::new(),
+        };
+        format!(
+            r#""uzf_retry":"{guess}","device_retries":{},"rejected_outer":{},"rejected_krylov":{},"retry_s":{},"#,
+            self.attempt, self.outer, self.krylov, self.seconds
+        )
+    }
+}
+
 unsafe fn solve(
     e: &Engine,
     g: &Graph,
@@ -988,7 +1054,11 @@ unsafe fn solve(
             r#""ims_closed":true,"ims_inner_change":0,"ims_inner_residual":0,"ims_outer_change":0,"#,
         );
     }
-    while if ims.is_some() {
+    let mut retry = SoilRetry::default();
+    let retryable = !g.soil_guesses.is_empty()
+        && ims.is_none()
+        && matches!(&model.schedule, Some(s) if s.steps[step].transient);
+    'newton: while if ims.is_some() {
         stop.is_empty()
     } else {
         stats.report[14] == 0.
@@ -1014,7 +1084,18 @@ unsafe fn solve(
             factor_s += start.elapsed().as_secs_f64();
         }
         let now = Instant::now();
-        let residuals = stats.linear(e, g, model, inner)?;
+        let residuals = match stats.linear(e, g, model, inner) {
+            Ok(residuals) => residuals,
+            Err(err) if retryable && err.to_string().starts_with("Krylov budget ") => {
+                linear += now.elapsed().as_secs_f64();
+                krylov += stats.report[7] as u32;
+                if retry.advance(e, g, &mut stats, &mut history, krylov, start)? {
+                    continue;
+                }
+                return Err(err);
+            }
+            Err(err) => return Err(err),
+        };
         restarts += residuals.len() - 2;
         linear += now.elapsed().as_secs_f64();
         let r = stats.report;
@@ -1025,12 +1106,20 @@ unsafe fn solve(
             );
         }
         krylov += r[7] as u32;
-        fn merit(trial: &[f64; REPORT], previous: &[f64; REPORT]) -> f64 {
+        fn merit(trial: &[f64; REPORT], previous: &[f64; REPORT], routed: bool) -> f64 {
             let flow = trial[9] / previous[9].max(1e-12);
             let head = trial[10] / previous[10].max(1e-6);
-            flow.max(head).powi(2)
+            if routed {
+                // A routed stage update can temporarily increase one
+                // component while substantially reducing the other.
+                flow * flow + head * head
+            } else {
+                flow.max(head).powi(2)
+            }
         }
-        let old = merit(&previous, &previous);
+        let routed = matches!(&model.schedule, Some(s)
+            if s.require_open_faces && s.steps[step].transient);
+        let old = merit(&previous, &previous, routed);
         let mut backtracks = 0;
         let mut wetting = 0;
         let accepted_wetting;
@@ -1052,11 +1141,19 @@ unsafe fn solve(
                 2
             };
             stats.run(e, &g.physical[trial])?;
-            let improved = if model
-                .schedule
-                .as_ref()
-                .is_some_and(|s| s.soils > 0 && s.steps[step].transient)
-            {
+            if trace {
+                eprintln!(
+                    "step {} backtrack {} physical {:e} head {:e} relative {:e}",
+                    step + 1,
+                    backtracks,
+                    stats.report[9],
+                    stats.report[10],
+                    stats.report[11]
+                );
+            }
+            let improve_flow = matches!(&model.schedule, Some(s)
+                if s.soils > 0 && s.steps[step].transient);
+            let improved = if improve_flow {
                 // During wetting the local head scale can collapse even as
                 // the physical residual decreases. Use the same merit as
                 // dw-core, retaining every endpoint acceptance requirement.
@@ -1064,7 +1161,7 @@ unsafe fn solve(
             } else if model.directed() {
                 stats.report[9] < previous[9] && (previous[3] == 0. || stats.report[3] != 0.)
             } else {
-                stats.report[14] != 0. || merit(&stats.report, &previous) < old
+                stats.report[14] != 0. || merit(&stats.report, &previous, routed) < old
             };
             if improved {
                 accepted_wetting = trial > 2;
@@ -1079,6 +1176,9 @@ unsafe fn solve(
             }
             backtracks += 1;
             if backtracks >= trials {
+                if retryable && retry.advance(e, g, &mut stats, &mut history, krylov, start)? {
+                    continue 'newton;
+                }
                 return Err("line search failed".into());
             }
         }
@@ -1121,7 +1221,7 @@ unsafe fn solve(
     let encode_ns = stats.encode_ns;
     let elapsed = start.elapsed().as_secs_f64();
     let r = stats.report;
-    let mut budget = String::new();
+    let mut budget = retry.receipt();
     let surface = model
         .schedule
         .as_ref()
@@ -1140,7 +1240,7 @@ unsafe fn solve(
                 return Err("invalid archived flow budget".into());
             }
             budget = format!(
-                r#""storage_inflow":{},"storage_outflow":{},"ghb_inflow":{},"ghb_outflow":{},"storage_accumulation":{},"#,
+                r#"{budget}"storage_inflow":{},"storage_outflow":{},"ghb_inflow":{},"ghb_outflow":{},"storage_accumulation":{},"#,
                 totals[0], totals[1], totals[2], totals[3], stats.report[5]
             );
         }
@@ -1164,7 +1264,7 @@ unsafe fn solve(
         stats.submits,
         stats.downloads,
         stats.downloads * REPORT as u32 * 8,
-        history.len(),
+        history.len() + retry.outer,
         if surface { 0. } else { r[15] },
         r[9],
         r[10],
@@ -1178,7 +1278,7 @@ unsafe fn solve(
     Ok(StepReport {
         step,
         loss: None,
-        outer: history.len(),
+        outer: history.len() + retry.outer,
         krylov,
         restarts,
         physical_rms: r[9],

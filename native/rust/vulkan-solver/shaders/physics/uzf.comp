@@ -16,6 +16,21 @@ layout(local_size_x=256) in;
 void main() {
     if(id>=p.n) return;
     int row=indices[p.colour+id];
+    if(p.option==5 || p.option==6) {
+        // The previous accepted groundwater datum remains immutable
+        // throughout a transient solve, including failed Krylov trials.
+        // Gather by free cell so overlapping chains have one writer.
+        double guess=d[p.h0+id];
+        for(int k=indices[p.row+row];k>=0;k=indices[p.row-1-k]) {
+            if(k<=p.nc) continue;
+            int a=int(s[22])+10*k;
+            double top=d[a+5];
+            if(p.option==5) guess=max(guess,top);
+            else guess=min(guess,top-max(d[a+7],d[a+16]));
+        }
+        d[p.head+id]=guess;
+        return;
+    }
     if(p.option==1) {
         double h=d[p.head+id];
         double hi=h;

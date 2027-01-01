@@ -1173,3 +1173,23 @@ with `--groups scale --engines dw-vulkan` under separate roots. Use
 inputs. Verification and generation are timed separately. The host package
 reported thermal events in all four trials. These are individual diagnostic
 measurements. Device upload still includes the expanded period data.
+
+## Routed trials and UZF recovery
+
+The wet-face guard for a transient routed stream now uses the sum of
+squared relative changes in flow and head residuals during backtracking.
+This permits a temporary increase of one measure when the combined
+residual decreases. Each accepted endpoint still has to pass the original
+local and global gates. The previously blocked ex-gwf-sfr-p01 completed
+101 steps on the GTX 1050.
+
+Transient UZF schedules can retry a failed line search or exhausted
+Krylov budget from a saturated or unsaturated initial guess on device.
+The immutable previous state remains the physical storage datum. Other
+worker failures propagate. Check `device_retries`, `rejected_outer`,
+`rejected_krylov` and `retry_s` alongside the inclusive solve counters.
+A Sagehen checkpoint experiment through period 208 matched the incoming
+trajectory through 205. The period 206 retry included 71 rejected Krylov
+iterations and avoided replaying 205. Its maximum subsequent change in
+head was 0.094 mm rounded up. This checkpoint exercise tests retry handling
+separately from the full 399-period solution and wetting comparison.
