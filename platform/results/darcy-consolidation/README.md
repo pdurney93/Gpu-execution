@@ -1196,11 +1196,10 @@ separately from the full 399-period solution and wetting comparison.
 
 ## Uniform UZF history and first-frame qualification
 
-An explicit `DW_VK_FRAME=columns` requests a compressed initial frame
-from the paired worker as well as compressed rebinds. The initial packet
-precedes capability discovery. Leave this variable unset with older binaries.
-The default still negotiates period compression after the initial upload.
-The optional `DW_VK_WAVE_REPLY=columns` uses a recorded GPU bit comparison
+The paired client and worker default to `DW_VK_FRAME=columns` for eligible
+compact initial frames and rebinds. The initial packet precedes capability
+discovery. Set `DW_VK_FRAME=raw` with an older binary that lacks column
+decoding. The default `DW_VK_WAVE_REPLY=columns` uses a recorded GPU bit comparison
 and template gather when live wave lengths are equal and fit in 32 doubles.
 The mixed-length scan remains available for all other lengths. Both paths
 leave the raw export in device memory. Only the immutable snapshot returned
@@ -1298,3 +1297,29 @@ On physical hardware, run `cargo test --release --locked --features hydrology --
 from the worker crate and `python -m pytest platform/test_finite_volume.py -k directed`
 from the repository root. Seven Rust plane tests and five Python tests
 with four additional subtests passed.
+
+## GTX 1050 kinematic routing and plan setup
+
+The [four network trials](https://github.com/pdurney93/GroundwaterBenchmarks/tree/c910a95b2b6a61587f065328eab4d4ba2c884230/results/gpu28)
+compare the same release worker with and without `DW_VK_SERIAL_WAVE=1`.
+Leave the variable unset for production. For standalone rectangular
+kinematic networks with at least 32 reaches, each connected component
+advances in 256-reach tiles. The predictor doubles the distance along
+unit edges, including interleaved tributaries. At every correction,
+each lane reads the true upstream allocations. Only a contiguous prefix
+with exact inlets can commit. The first mismatch receives the exact flow,
+so progress also holds at a dry front or discontinuous hydraulic switch.
+The original ordered equations still serve short networks, tables and
+mixed lake or soil plans. The slope and transpose operators are unchanged.
+
+Ten routing dispatches took 34.35 ms instead of 818.67 ms for the single
+channel. Joining tributaries took 32.05 ms instead of 878.16 ms.
+All saved Vulkan heads and hydraulic histories matched. Full timings
+and thermal flags are separate from these instrumented dispatches.
+
+On Linux the worker stores bounded, device-specific Vulkan pipeline cache
+data in the user's cache directory. Set `DW_VK_PIPELINE_CACHE` to a private
+directory or `0` to disable it. The cache contains no physical model data.
+Driver identifiers and a checksum guard loading. A miss leaves compilation
+in the measured setup. On the [100k cold and warm runs](https://github.com/pdurney93/GroundwaterBenchmarks/blob/e8e55bd65839f3f15bb411e2740103346dd5f4de/results/gpu28/cache-100k.json)
+pipeline time fell from 318 to 31 ms with identical head histories and work.
