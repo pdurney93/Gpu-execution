@@ -440,7 +440,11 @@ impl Engine {
                 "channel_action" | "channel_bind" if !streams || model.sensitivity.is_none() => {
                     continue
                 }
-                "mixed_route" if !model.schedule.as_ref().is_some_and(|s| s.lake_channels > 0) => {
+                "mixed_route" | "mixed_wave_route"
+                    if !model.schedule.as_ref().is_some_and(|s| {
+                        s.lake_channels > 0 && s.mixed_storage == (name == "mixed_wave_route")
+                    }) =>
+                {
                     continue
                 }
                 "uzf_sources" if !model.schedule.as_ref().is_some_and(|s| s.providers > 0) => {

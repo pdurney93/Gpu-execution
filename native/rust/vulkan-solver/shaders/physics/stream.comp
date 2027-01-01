@@ -184,18 +184,32 @@ double surfaceWetting(double depth) {
     return 1.0LF-distance*distance*(2.0LF-distance/interval)/interval;
 }
 
-#if defined(WAVE_SLOPE) || defined(WAVE_ROUTE) || defined(SECTION_WAVE_ROUTE) || defined(SECTION_WAVE_SLOPE)
+#if defined(MIXED_WAVE_ROUTE) || defined(WAVE_SLOPE) || defined(WAVE_ROUTE) || defined(SECTION_WAVE_ROUTE) || defined(SECTION_WAVE_SLOPE)
 #define WAVE
 #include "physics/wave.glsl"
 #endif
 dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,out dvec3 storage) {
     storage=dvec3(0.0LF);
 #ifdef WAVE
+#ifdef MIXED_WAVE_ROUTE
+    // Mixed schedules use five output doubles per slot. Reach, link
+    // metadata and kinematic controls occupy three consecutive blocks.
+    int table=int(s[22]);
+    int header=p.parent==0 ? 0 : int(d[table+19]);
+    int count=int(d[table+10*header]);
+    int first=header+1+int(d[table+10*header+1]);
+    int config=start+10*(2*count+k);
+    int prior=history-5*p.pass+5*(first+k);
+    dvec2 old;
+    if(history==p.bc) old=dvec2(d[config+4],d[config+5]);
+    else old=dvec2(d[prior+10*count],d[prior+3]);
+#else
     int config=start+12*p.pass+6*k;
     int prior=history-8*p.pass;
     dvec2 old;
     if(history==p.bc) old=dvec2(d[config+4],d[config+5]);
     else old=dvec2(d[prior+5*p.pass+3*k],d[prior+5*k+3]);
+#endif
     double dt=d[config+2];
     storage.x=old.x;
 #endif
@@ -228,8 +242,13 @@ dvec3 evaluate(int start,int history,int k,double upstream,double perturbation,o
 #ifdef WAVE
         if(dt>0.0LF) storage.x=upstream;
 #endif
+#ifdef MIXED_WAVE_ROUTE
+        int extra=config+6;
+        double potential=d[extra];
+#else
         int extra=start+p.kids+2*k;
         double potential=p.kids==0?0.0LF:d[extra];
+#endif
         int limit=(potential==0.0LF || supply==0.0LF)?1:int(d[extra+1]);
         double loss=0.0LF, lower=0.0LF, upper=supply;
         a=dvec3(-1.0LF);
@@ -334,7 +353,7 @@ double routedFlow(int start,int history,int reach,int base,int stride,bool rever
 
 void main() {
     if(id>=p.pass) return;
-#if defined(MIXED_ROUTE)
+#if defined(MIXED_ROUTE) || defined(MIXED_WAVE_ROUTE)
     int start=int(s[22]), history=int(s[23]);
     int header=p.parent==0 ? 0 : int(d[start+19]);
     bool network=d[start+10*header+2]!=0.0LF;
@@ -355,6 +374,13 @@ void main() {
         double incoming=flow+d[b+6]+receipts(start,history,int(d[info+2]));
         dvec3 unused;
         dvec3 value=evaluate(base,history,k,incoming,0.0LF,unused);
+#ifdef MIXED_WAVE_ROUTE
+        // Only the unperturbed evaluation supplies the next accepted
+        // inlet. The derivative probe below has separate scratch.
+        int slot=history+5*(first+2*count+k);
+        d[slot]=unused.x; d[slot+1]=unused.y; d[slot+2]=unused.z;
+        d[slot+3]=0.0LF; d[slot+4]=0.0LF;
+#endif
         double slope=(evaluate(base,history,k,incoming,1.e-4LF,unused).z-value.z)*1.e4LF;
         if(!finite64(slope)) atomicOr(control[0],512u);
         int outbase=history+5*(first+k);

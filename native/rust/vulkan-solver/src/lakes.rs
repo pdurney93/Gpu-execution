@@ -12,7 +12,7 @@ pub fn validate(
     soils: usize,
     soil_start: usize,
     soil_stride: usize,
-) -> Result<(usize, usize, usize)> {
+) -> Result<(usize, usize, usize, bool)> {
     let slots = data.as_chunks::<10>().0;
     if (count == 0 && soils == 0) || count > soil_start / 2 || !data.iter().all(|v| v.is_finite()) {
         return Err("invalid lake record count or values".into());
@@ -94,7 +94,9 @@ pub fn validate(
     let first = cursor + usize::from(extended);
     let stream = first + m;
     let metadata = stream + n;
-    let edges = metadata + n;
+    let storing = extended && index(slots[cursor][4], 2)? == 1;
+    let memory = metadata + n;
+    let edges = memory + if storing { n } else { 0 };
     let ne = if extended {
         index(slots[cursor][2], slots.len() + 1)?
     } else {
@@ -109,6 +111,26 @@ pub fn validate(
     let rights = providers + np;
     if rights > slots.len() || (!extended && rights != slots.len()) {
         return Err("invalid routing lengths".into());
+    }
+    if storing {
+        if n == 0 {
+            return Err("missing mixed storage channels".into());
+        }
+        for &[length, width, dt, weight, up, down, potential, limit, ..] in &slots[memory..edges] {
+            if length <= 0.
+                || width <= 0.
+                || dt < 0.
+                || (dt > 0.) != transient
+                || !(0.0..=1.).contains(&weight)
+                || up < 0.
+                || down < 0.
+                || potential < 0.
+                || !(1.0..=i32::MAX as f64).contains(&limit)
+                || limit.fract() != 0.
+            {
+                return Err("invalid mixed channel storage controls".into());
+            }
+        }
     }
     crate::streams::validate(&data[10 * stream..10 * metadata], rows)?;
     let mut levels = 1;
@@ -266,7 +288,7 @@ pub fn validate(
             return Err("invalid channel links".into());
         }
     }
-    Ok((levels, n, np))
+    Ok((levels, n, np, storing))
 }
 
 fn index(value: f64, bound: usize) -> Result<usize> {

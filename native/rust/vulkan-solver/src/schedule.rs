@@ -40,6 +40,7 @@ pub struct Schedule {
     pub compact_seed: Option<usize>,
     pub lake_levels: usize,
     pub lake_channels: usize,
+    pub mixed_storage: bool,
     pub network: i32,
     pub sections: i32,
     pub surface: bool,
@@ -228,6 +229,7 @@ impl Schedule {
         let mut providers = 0;
         let mut lake_levels = 1;
         let mut lake_channels = 0;
+        let mut mixed_storage = false;
         let lake_plan = matches!(version, b'J' | b'K' | b'L' | b'M');
         let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
@@ -509,7 +511,7 @@ impl Schedule {
                 }
             }
             if lake_plan {
-                let (levels, channels, sources) = crate::lakes::validate(
+                let (levels, channels, sources, storing) = crate::lakes::validate(
                     &step[len..],
                     n,
                     lakes,
@@ -526,6 +528,12 @@ impl Schedule {
                         live,
                     )?;
                 }
+                if !records.is_empty()
+                    && (mixed_storage != storing || (storing && lake_channels != channels))
+                {
+                    return Err("mixed channel storage layout changed".into());
+                }
+                mixed_storage = storing;
                 providers = providers.max(sources);
                 lake_levels = lake_levels.max(levels);
                 lake_channels = lake_channels.max(channels);
@@ -678,6 +686,7 @@ impl Schedule {
             compact_seed: compact.then_some(packed),
             lake_levels,
             lake_channels,
+            mixed_storage,
             network,
             sections,
             surface,

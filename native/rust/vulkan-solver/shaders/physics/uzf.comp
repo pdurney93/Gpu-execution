@@ -49,7 +49,7 @@ void main() {
     int header=p.parent==0 ? 0 : int(d[start+19]);
     int h=start+10*header;
     if(id>=int(d[h+3])) return;
-    int slot=header+1+int(d[h+1])+2*int(d[h])+int(d[h+2])+id;
+    int slot=header+1+int(d[h+1])+(2+int(d[h+4]))*int(d[h])+int(d[h+2])+id;
     int b=start+10*slot, row=int(d[b]), kind=int(d[b+1]);
     double c=d[b+2], level=d[b+3], depth=d[b+4];
     double head=row<0 ? 0.0LF : d[p.head+indices[row]];

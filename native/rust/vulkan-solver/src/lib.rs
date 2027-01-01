@@ -488,7 +488,14 @@ impl Graph {
                 cmd.launch("lake_balance", p, p[9]);
             }
             if schedule.lake_channels > 0 {
-                cmd.launch("mixed_route", p, schedule.lake_channels as i32);
+                let mut channels = p;
+                let route = if schedule.mixed_storage {
+                    channels[28] = schedule.reaches as i32;
+                    "mixed_wave_route"
+                } else {
+                    "mixed_route"
+                };
+                cmd.launch(route, channels, schedule.lake_channels as i32);
             }
         }
     }
@@ -1325,7 +1332,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"shared_ghb_restraint":{shared_ghb},"routed_flow":{},"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"soil_stride":{},"compact_waves":{},"soil_start":{},"reaches":{},"channel_storage":{},"mixed_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match routed {
                     Some(flow) => {
                         let [head, relative, absolute, local, steady] = flow.closure;
@@ -1360,6 +1367,7 @@ impl Plan {
                 model.schedule.as_ref().map_or(0, |s| s.soil_start),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
                 model.schedule.as_ref().is_some_and(|s| s.wave),
+                model.schedule.as_ref().is_some_and(|s| s.mixed_storage),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {
                     0
                 } else {

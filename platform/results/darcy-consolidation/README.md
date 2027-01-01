@@ -984,3 +984,20 @@ release worker with the hydrology feature, run the platform UZF tests and
 DarcyWarp device resident restart tests, then compare both prepared runs
 with DarcyWarp working_tests/mf6_surface_replay.py. Translation and replay
 checks are outside the prepared call.
+
+### Mixed channel storage and movers
+
+The GTX 1050 release worker now accepts rectangular kinematic channels
+in the mixed soil, lake and mover schedule. An explicit storage flag adds
+a third record block with geometry and accepted rates. The packed order
+addresses all three blocks. The worker rejects a change of storage layout
+on rebind. The channel kernel uses the ordinary kinematic update, keeping
+the previous inlet and outlet fixed throughout a nonlinear trial.
+
+DarcyWarp's `test_vulkan_stored_mover_restart` compares a continued solve
+with an uninterrupted one, including reach flows and individual transfers.
+All nine selected Vulkan and mover cases passed on the locked release build
+with `DW_LAKE_DEVICE=vulkan:0` and
+`pytest tests/test_uzf_lak_rust.py -k 'vulkan or test_warp_mvr_order'`.
+This qualifies the exercised forward schedules. It does not qualify
+mover derivatives or arbitrary channel networks.
