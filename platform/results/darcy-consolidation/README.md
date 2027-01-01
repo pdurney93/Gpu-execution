@@ -1251,3 +1251,50 @@ a GPU cooling pause. Both comparisons gave zero maximum change across
 33 head, exchange, storage and checkpoint fields. The host still sends
 53.3 MB and 882.8 MB respectively. The linked lists stay on device
 across rebinds even though forcing and restart data can change.
+
+### Directed drain grounding and precision recovery
+
+The directed graph already labels current hydraulic components on the
+device. An isolated site can test its own restraint and dry datum
+directly. For a component touching a fixed head, the final bound is
+per row. Its mean restraint was used only to check finite positive
+grounding. The label kernel now certifies this property for nonnegative
+terms with a positive fixed contribution and sufficient exponent range
+for division and summation. Other groups retain the full deterministic
+reduction. This avoids a whole-grid scan per eligible group. The
+separate endpoint imbalance, head and grounding gates remain active.
+
+A client able to restart a rejected steady drain solve can pass
+`allow_head_retry=True` with unpaired forward controls. The worker
+observes the head RMS in the existing Newton report. If the physical
+and relative targets are both met, but the head target still fails,
+two successive unshifted corrections with fractional change at most
+the square root of FP64 epsilon trigger rejection. The error includes
+the head RMS and both iteration counts. The client must restore the
+original inputs for the compensated solve. No head is accepted by
+this test. The option defaults off. It does not apply to IMS,
+linearizations, paired solves or surface schedules.
+
+The [locked GTX 1050 measurements](drain-grounding-gtx1050.json) use
+identical DEM inputs and jrel controls within each pair. All three
+accepted HEAD files were byte-identical across revisions. The client
+also started reading ordered drains as columns. Prepared time includes
+that improvement. All clocks are seconds. Numerical time includes
+both attempts. Loop time describes the accepted attempt.
+
+| USGS group | Loop before / after | Rejected before / after | Numerical before / after | Prepared before / after | Cooling before / after |
+|---|---:|---:|---:|---:|---:|
+| 0101 | 43.24 / 12.16 | 331.23 / 11.89 | 376.56 / 25.95 | 395.58 / 37.46 | 254.41 / 1.09 |
+| 0104 | 4.08 / 3.34 | 0 / 0 | 5.41 / 4.69 | 17.27 / 10.56 | 0 / 0 |
+| 0108 | 16.20 / 4.67 | 164.93 / 6.19 | 183.78 / 13.21 | 205.83 / 29.82 | 74.66 / 0 |
+
+The first 0101 and 0108 attempts previously reached 80 corrections.
+They now reject after 31 and 18. The corresponding recovered solves
+still take 31 / 120 and 17 / 96 Newton / Krylov iterations respectively.
+The 0104 solve still uses 17 / 74 without recovery. CPU thermal events
+and changes in cooling preclude an unthrottled timing claim.
+
+On physical hardware, run `cargo test --release --locked --features hydrology --test plane -- --test-threads=1 --include-ignored`
+from the worker crate and `python -m pytest platform/test_finite_volume.py -k directed`
+from the repository root. Seven Rust plane tests and five Python tests
+with four additional subtests passed.

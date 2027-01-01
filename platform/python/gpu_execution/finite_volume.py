@@ -252,9 +252,10 @@ class Session(_Worker):
     """Local Vulkan plan accepting a field dictionary or archived DWVK file."""
 
     supports_deferred_waves = True
+    supports_head_retry = True
 
     def __init__(self, binary, inputs, restart=24, *, lines=False, gradient_only=False, pci=None, head_pair=None,
-                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None, stage_closure=None, routed_flow=None):
+                 tight_derivatives=None, plane_limit=None, linearize=False, prescribed_stage=False, ims=None, stage_linear_tolerance=None, stage_closure=None, routed_flow=None, allow_head_retry=False):
         env = os.environ.copy()
         env['DW_VK_REPLY_TIMINGS'] = '1'
         requested = env.pop("DW_VK_STAGE_LINEAR_TOLERANCE", None)
@@ -270,6 +271,11 @@ class Session(_Worker):
             if not prescribed_stage or ims is not None or linearize or len(stage_closure) != 5:
                 raise ValueError("Expected five experimental prescribed-stage forward controls")
             env["DW_VK_STAGE_CLOSURE"] = ",".join(map(str, stage_closure))
+        env.pop("DW_VK_RETRY_HEADS", None)
+        if allow_head_retry:
+            if head_pair or ims is not None or linearize or routed_flow is None:
+                raise ValueError("Head retry requires an unpaired forward solve")
+            env["DW_VK_RETRY_HEADS"] = "1"
         env.pop("DW_VK_ROUTED_FLOW", None)
         if routed_flow is not None:
             if prescribed_stage or ims is not None or linearize or len(routed_flow) != 8:

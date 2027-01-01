@@ -91,18 +91,39 @@ void main() {
     if(i>=p.n) return;
     uint a=root[i];
     while(root[a]!=a) a=root[a];
-    // At most 16 million free rows. The high bit is independent of
-    // additions to the count and records a physical CHD connection.
+    // At most 16 million free rows. The two high bits are independent
+    // of the count. CHD groups use the individual row allowance. Their
+    // mean matters only for the finite, strictly positive grounding test.
+    // A positive CHD term proves that test if all terms are nonnegative
+    // and division and summation have ample FP64 exponent headroom.
+    // Preserve the original reduction for extreme or signed values.
     atomicAdd(root[p.n+int(a)],1u);
-    if(weight(i,5)>0.0LF) atomicOr(root[p.n+int(a)],0x80000000u);
+    bool fixedRow=weight(i,5)>0.0LF;
+    double value=restraint(i);
+    uint flags=fixedRow ? 0x80000000u : 0u;
+    if(!(value>=0.0LF && value<=1.e290LF) || (fixedRow && value<1.e-290LF))
+        flags|=0x40000000u;
+    if(flags!=0u) atomicOr(root[p.n+int(a)],flags);
     // Vertical slots are dead in a plane. Interpolation starts later.
     d[p.weight+2*p.n+i]=double(a);
 #elif defined(GROUNDED)
     if(lane==0) total=0u;
     barrier();
     if(i<p.n && root[i]==uint(i)) {
-        uint slot=atomicAdd(total,1u);
-        leaders[slot]=uint(i);
+        uint count=root[p.n+i];
+        if((count & 0x3fffffffu)==1u) {
+            // A singleton has exactly one term. Compute the same value
+            // and dry-null check without scanning all the other cells.
+            double term=restraint(i);
+            if(!finite64(term) || (term<=0.0LF && !dryDatum(i)))
+                atomicOr(control[0],128u);
+            d[p.weight+5*p.n+i]=(count & 0x80000000u)!=0u ? -1.0LF : term;
+        } else if((count & 0xc0000000u)==0x80000000u) {
+            d[p.weight+5*p.n+i]=-1.0LF;
+        } else {
+            uint slot=atomicAdd(total,1u);
+            leaders[slot]=uint(i);
+        }
     }
     barrier();
     // A regional plane usually has one or a few connected components.
@@ -111,7 +132,7 @@ void main() {
     for(uint k=0u;k<total;k++) {
         uint leader=leaders[k];
         uint count=root[uint(p.n)+leader];
-        double size=double(count & 0x7fffffffu);
+        double size=double(count & 0x3fffffffu);
         double sum=0.0LF;
         for(int j=lane;j<p.n;j+=256) {
             if(uint(weight(j,2))==leader) sum+=restraint(j)/size;

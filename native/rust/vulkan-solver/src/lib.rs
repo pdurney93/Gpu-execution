@@ -998,6 +998,39 @@ impl SoilRetry {
     }
 }
 
+/// Detect loss of head progress only when the caller can restart with
+/// compensated heads. This is a rejected trial, never a closure criterion.
+/// A shifted or hydraulically open iterate resets the observation window.
+#[derive(Default)]
+struct HeadProgress {
+    previous: Option<f64>,
+    flat: bool,
+}
+
+impl HeadProgress {
+    fn stalled(&mut self, r: &[f64; REPORT], limits: [f64; 5]) -> bool {
+        let h = r[10];
+        if r[18] != 0.
+            || r[13] != 0.
+            || r[14] != 0.
+            || !(r[9] <= limits[2] && r[11] <= limits[1] && h > limits[0] && h.is_finite())
+        {
+            *self = Self::default();
+            return false;
+        }
+        // Require two consecutive unshifted corrections with less than
+        // half-precision relative progress in the head norm.
+        let flat = match self.previous {
+            Some(last) => (h - last).abs() <= f64::EPSILON.sqrt() * last,
+            None => false,
+        };
+        let stalled = flat && self.flat;
+        self.flat = flat;
+        self.previous = Some(h);
+        stalled
+    }
+}
+
 unsafe fn solve(
     e: &Engine,
     g: &Graph,
@@ -1063,6 +1096,11 @@ unsafe fn solve(
         );
     }
     let mut retry = SoilRetry::default();
+    let mut heads = HeadProgress::default();
+    let recover_heads = model.directed()
+        && !e.head_pair
+        && ims.is_none()
+        && env::var("DW_VK_RETRY_HEADS").as_deref() == Ok("1");
     let retryable = !g.soil_guesses.is_empty()
         && ims.is_none()
         && matches!(&model.schedule, Some(s) if s.steps[step].transient);
@@ -1075,6 +1113,19 @@ unsafe fn solve(
             return Err("Newton budget exhausted".into());
         }
         let previous = stats.report;
+        if recover_heads {
+            if let Some(flow) = g.routed {
+                if heads.stalled(&previous, flow.closure) {
+                    return Err(format!(
+                        "head RMS stalled at {:e} after {} Newton and {} Krylov",
+                        previous[10],
+                        history.len(),
+                        krylov
+                    )
+                    .into());
+                }
+            }
+        }
         if trace {
             eprintln!(
                 "Newton {} physical {:e} relative {:e} head {:e} failed {} shift {:e}",
@@ -1832,6 +1883,27 @@ impl Plan {
 #[cfg(test)]
 mod ims_tests {
     use super::{stage_forcing, Ims};
+
+    #[test]
+    fn head_stagnation_needs_two_closed_unshifted_corrections() {
+        let mut watch = super::HeadProgress::default();
+        let mut row = [0.; super::REPORT];
+        let limits = [6e-5, 2e-5, 4e-3, 4e-3, 3e-4];
+        for h in [0.1, 0.0033382604643723353, 0.0033382604467253915] {
+            row[10] = h;
+            assert!(!watch.stalled(&row, limits));
+        }
+        row[10] = 0.0033382604379014924;
+        assert!(watch.stalled(&row, limits));
+        for field in [9, 10, 11, 13, 14, 18] {
+            let mut invalid = row;
+            invalid[field] = if field == 10 { limits[0] } else { 1. };
+            assert!(!watch.stalled(&invalid, limits));
+            assert!(!watch.stalled(&row, limits));
+            assert!(!watch.stalled(&row, limits));
+            assert!(watch.stalled(&row, limits));
+        }
+    }
 
     #[test]
     fn experimental_limits_require_five_positive_numbers() {

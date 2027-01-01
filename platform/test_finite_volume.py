@@ -379,6 +379,34 @@ class ClientTest(unittest.TestCase):
                     want = max(2., fixed)
                     np.testing.assert_allclose(plan.field(0), [want, want, 4.25], atol=1.e-8, rtol=0.)
 
+    def test_directed_singletons_and_prescribed_components_share_tiles(self):
+        import numpy as np
+
+        # More than a workgroup of each kind. Each pair of free cells
+        # touches CHD. Each isolated wet row relies on its own drain.
+        count = 257
+        state = np.tile([2, 1, 1, 0, 1, 0], count).reshape(1, 1, -1)
+        east = np.tile([1., 1., 0., 0., 0., 0.], count).reshape(state.shape)
+        drain = [(3*j+2, 1., 4., 0., 0.) for j in range(count)]
+        step = dict(source=np.tile([0., 0., .25], count), prescribed=np.full(count, 3.),
+                    exchanges=drain)
+        bottom = np.r_[np.tile([2., 2., 0.], count), np.zeros(count)]
+        fields = dict(state=state, initial=np.full(state.size, 4.),
+                      faces=(east, state*0, state*0), mobility=(bottom, np.full(4*count, 5.)),
+                      drain=(.08, 1., 50.), periods=[step])
+        controls = (6.e-5, 2.e-5, .004, .004, .0003, .01, 80, 400)
+        binary = os.environ["FINITE_VOLUME_BIN"]
+        with Session(binary, fields, 8, routed_flow=controls, allow_head_retry=True) as plan:
+            report, = plan.run()
+            self.assertTrue(report["physical_accepted"])
+            self.assertEqual(report["failed_local_rows"], 0)
+            np.testing.assert_allclose(plan.field(0), np.tile([3., 3., 4.25], count), atol=6.e-5, rtol=0.)
+        # Removing just the last isolated restraint must still fail.
+        step["exchanges"] = drain[:-1]
+        with self.assertRaises(RuntimeError):
+            with Session(binary, fields, 8, routed_flow=controls) as plan:
+                plan.run()
+
     def test_directed_plane_inverse_and_checkpoint(self):
         import numpy as np
 
