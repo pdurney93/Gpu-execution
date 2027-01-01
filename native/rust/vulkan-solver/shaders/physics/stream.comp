@@ -298,23 +298,30 @@ dvec2 allocation(int start,int parent,int control,double supply) {
     if(d[start+control]<0.0LF) return dvec2(0.0LF);
     int graph=indices[p.parent-1]+parent;
     dvec2 remaining=dvec2(supply,1.0LF);
+    // MF6 MVR uses supply after SFR diversions, before earlier mover
+    // withdrawals, as the factor base. Carry the same slope in both actions.
+    dvec2 available=remaining;
     for(int j=indices[graph];j<indices[graph+1];j+=3) {
         int priority=-1-indices[j+2];
         if(priority==0) continue;
         double requested=d[start+indices[j+1]];
         if(requested<0.0LF) continue;
         dvec2 take=dvec2(0.0LF);
-        if(priority==1) {
+        if(priority==6) {
+            take=available*requested;
+            if(take.x>=remaining.x) take=remaining;
+        } else if(priority==1 || priority==5) {
             if(remaining.x>requested) take=dvec2(remaining.x-requested,remaining.y);
         } else if(priority==2) {
             take=remaining*requested;
         } else if(remaining.x>=requested) {
             take.x=requested;
-        } else if(priority==4) {
+        } else if(priority==4 || priority==8) {
             take=remaining;
         }
         if(indices[j+1]==control) return take;
         remaining-=take;
+        if(priority<=4) available=remaining;
     }
     return remaining*d[start+control];
 }

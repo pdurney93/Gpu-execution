@@ -597,6 +597,28 @@ class ClientTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "allocation"):
                 plan.rebind(fields)
 
+    def test_routed_mover_rights(self):
+        import numpy as np
+
+        state = np.ones((1, 1, 1), dtype=np.uint8)
+        channels = [(0, int(i == 0), 7., 1., 0., .5, 12. if i == 0 else 0., 0., 0., 0.) for i in range(8)]
+        # A prior diversion leaves ten. Both factors use that same base.
+        step = dict(source=[0.], transfer=[2.], ambient=[8.], prescribed=[], channels=channels,
+                    connections=[(0, 2, 4), (0, 3, 6), (0, 6, 6), (0, 4, 7),
+                                 (0, 1, 5), (0, 5, 8), (0, 7, 0)])
+        steps = [dict(step, allocations=[2., .25, .25, 6., 3., 2., 1.]),
+                 dict(step, allocations=[2., .25, .9, 6., 3., 2., 1.])]
+        fields = dict(state=state, initial=[8.], faces=(state*0,)*3, mobility=([0.], [-1.]), periods=steps)
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            plan.run()
+            for i, expected in enumerate(([2., 2., 2.5, 0., 2., 2.5, 1.], [0., 2., 2.5, 0., 0., 7.5, 0.])):
+                streams = np.asarray(plan.channel_state(i)).reshape(-1, 5)
+                np.testing.assert_allclose(streams[1:, 0], expected)
+                self.assertEqual(streams[1:, 0].sum(), 12.)
+            steps[0]["allocations"][2] = 1.2
+            with self.assertRaisesRegex(RuntimeError, "allocation"):
+                plan.rebind(fields)
+
     def test_prescribed_stage_forcing(self):
         import numpy as np
         from unittest.mock import patch

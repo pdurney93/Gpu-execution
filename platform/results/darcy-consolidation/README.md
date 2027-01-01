@@ -734,3 +734,14 @@ The Vulkan transpose identity differed by 9.24e-13. Centered source
 differences with a 1e-4 increment agreed within 3.55e-7. This small
 model checks the newly exposed operation. Regional timings remain
 separate.
+
+### Scheduled stream mover device regression
+
+On the GTX 1050 with driver 580.196.07, the locked release hydrology
+worker passed the four tests selected by
+`platform/test_finite_volume.py -k "routed or prescribed_stage"`.
+The mover regression routes two scheduled steps through eight reaches.
+After a diversion reduces 12 to 10, two factors of 0.25 each transfer
+2.5. The second step limits the second factor to 7.5. The receiver
+sum is 12 on each step and the worker rejects a factor of 1.2 on rebind.
+This check covers stream allocation in the native solver only.

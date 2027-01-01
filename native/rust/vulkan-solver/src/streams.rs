@@ -87,7 +87,7 @@ pub fn network(
             let bits = f.abs().to_bits();
             [bits as i32, (bits >> 32) as i32]
         } else {
-            if !(0.0..=4.).contains(&f) || f.fract() != 0. {
+            if !(0.0..=8.).contains(&f) || f.fract() != 0. {
                 return Err("invalid channel allocation priority".into());
             }
             [(controls + edge) as i32, -1 - f as i32]
@@ -162,15 +162,20 @@ pub fn check_allocations(
     for row in graph..graph + reaches {
         let mut total = 0.;
         let mut split = false;
+        let mut mover = false;
         for edge in (indices[row] as usize..indices[row + 1] as usize).step_by(3) {
             let kind = -1 - indices[edge + 2];
+            if mover && (1..=4).contains(&kind) {
+                return Err("channel diversions must precede mover allocations".into());
+            }
+            mover |= kind >= 5;
             let value = table[indices[edge + 1] as usize];
             // Disabled destinations receive no allocation and do not
             // contribute to the normalization of active split fractions.
             if value == -1. {
                 continue;
             }
-            if value < 0. || ((kind == 0 || kind == 2) && value > 1.) {
+            if value < 0. || (matches!(kind, 0 | 2 | 6) && value > 1.) {
                 return Err("invalid channel allocation setting".into());
             }
             if kind == 0 {

@@ -469,3 +469,14 @@ transient forcing. The worker records the resolved limits in its startup
 receipt. This option excludes IMS and sensitivities. It changes stopping
 checks on the device and leaves the physical operator intact. Omit both
 options for the production defaults. Independently audit experimental results.
+
+### Stream mover allocations
+
+Scheduled stream edges also support mover EXCESS (5), FACTOR (6),
+THRESHOLD (7) and UPTO (8). All active diversion rights (1–4) precede
+mover rights for a given source. FACTOR takes the lesser of remaining
+supply and the requested fraction of supply immediately after diversion.
+The other three rules use remaining supply. Ordinary edges distribute
+the remainder. The recorded forward and linearized sweeps use the same
+device allocation function. This covers directed acyclic stream edges.
+Lake, unsaturated zone and drain endpoints require separate integration.
