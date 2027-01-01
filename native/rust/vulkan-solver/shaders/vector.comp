@@ -66,6 +66,19 @@ double tile(double value) {
     return x;
 #endif
 }
+#if STREAMS && (defined(PHYSICAL) || defined(METRICS))
+// UZF and lake plans expose the largest absolute groundwater residual.
+// Keep the additive balance reductions and all acceptance gates unchanged.
+double tileMaximum(double value) {
+    scratch[lane]=value;
+    for(int step=128;step>0;step/=2) {
+        barrier();
+        if(lane<step) scratch[lane]=max(scratch[lane],scratch[lane+step]);
+    }
+    barrier();
+    return scratch[0];
+}
+#endif
 void partialSum(int channel,double value) {
 #if defined(MODE_LANES) && !defined(PHYSICAL) && !defined(SEED) && !defined(BUDGET)
     precise double x=value;
@@ -542,12 +555,24 @@ void main() {
     partialSum(6,failed);
 #if DIRECTED
     partialSum(7,abs(flow)>1.e-12LF?1.0LF:0.0LF);
+#elif STREAMS
+    if(p.delta==-1) {
+        double localMax=tileMaximum(abs(flow));
+        if(lane==0) d[p.part+7*blocks+group]=localMax;
+    }
 #endif
 #elif defined(METRICS)
     double l2=finalSum(0), flow=finalSum(1), head2=finalSum(2);
     double l1=finalSum(3), gross=finalSum(4), balance=finalSum(5), failed=finalSum(6);
 #if DIRECTED
     double large=finalSum(7);
+#elif STREAMS
+    if(p.delta==-1) {
+        double peak=0.0LF;
+        for(int k=lane;k<blocks;k+=256) peak=max(peak,d[p.part+7*blocks+k]);
+        peak=tileMaximum(peak);
+        if(lane==0) s[15]=peak;
+    }
 #endif
     if (lane==0) {
         beta=sqrt(l2);

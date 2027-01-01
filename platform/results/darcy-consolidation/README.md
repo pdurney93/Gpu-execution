@@ -831,3 +831,18 @@ bitwise agreement between the legacy and compact histories after
 changing infiltration and ET demand. All seven direct Vulkan tests in
 DarcyWarp's test_uzf_lak_rust.py passed with the compact client. Two of
 these exercise pumping to LAK or UZF in a model without SFR.
+
+### Maximum local residual for lake and soil plans
+
+DWVK000J and DWVK000K expose `max_cell_residual` in the accepted step
+report. The absolute free-row groundwater residual is reduced within
+the existing physical and metrics dispatches. The reduction uses the
+spare partial and report slots that belong to the separate directed
+plane algorithm. No additional host read or submission is required.
+The signed, RMS and local acceptance checks are unchanged.
+
+On the GTX 1050 the locked release hydrology worker passed ten tests
+selected by `-k 'uzf or lake or routed or prescribed_stage'`. These
+include an isolated residual of 5e-13 across 513 cells, a single-row
+UZF balance and two independent lake contacts through rebind. The
+five DarcyWarp tests selected by `-k vulkan_lake` also passed.

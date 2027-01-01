@@ -622,7 +622,7 @@ class ClientTest(unittest.TestCase):
                 step["ambient"][0] = ambient
                 if ambient != 4.:
                     plan.rebind(fields)
-                plan.run()
+                reports = plan.run()
                 previous = 1.
                 for i, dt in enumerate((1., 3.)):
                     stage = (previous + dt*(ambient+8.)/3.)/(1.+dt*2./3.)
@@ -632,6 +632,10 @@ class ClientTest(unittest.TestCase):
                     np.testing.assert_allclose(values[0, :3], [stage, 2*stage, 2*(previous-stage)/dt])
                     np.testing.assert_allclose(values[2:4, 2], head-stage, atol=1.e-10)
                     self.assertLess(abs(values[1, 2]), 1.e-10)
+                    balance = 2 * (np.asarray(step["ambient"]) - np.asarray(plan.field(i))) - values[2:4, 2]
+                    peak = reports[i]["max_cell_residual"]
+                    self.assertAlmostEqual(peak, np.max(abs(balance)), delta=2.e-15)
+                    self.assertLessEqual(peak, np.sqrt(2.) * reports[i]["physical_rms"])
                     np.testing.assert_array_equal(values[4:], 0.)
                     previous = stage
             later[2, 0] = 1.
@@ -688,12 +692,39 @@ class ClientTest(unittest.TestCase):
         fields = dict(state=state, initial=[5.], faces=(state*0,)*3,
                       mobility=([0.], [-1.]), periods=[step])
         with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
-            plan.run()
+            report = plan.run()[0]
+            self.assertEqual(report["max_cell_residual"], report["physical_rms"])
+            self.assertEqual(report["dry_zero_rows"], 0)
             # Infiltration of .02 over area 10 balances 2 * (head - 5).
             np.testing.assert_allclose(plan.field(0), [5.1], rtol=1.e-10)
             records[4, 1] = 6
             with self.assertRaisesRegex(RuntimeError, "wave history"):
                 plan.rebind(fields)
+
+    def test_uzf_peak_across_workgroups(self):
+        """One finite imbalance below the local gate in the last workgroup."""
+        import numpy as np
+
+        n = 513
+        state = np.ones((1, 1, n), dtype=np.uint8)
+        records = np.zeros((14, 10))
+        records[1] = [1, 5, 2, 1, 1.e-6, 1.e-9, 1, 0, 0, 0]
+        records[2] = [0, 1, len(records), 1, 10, 12, 0, .25, .2, 0]
+        records[3] = [.1, .3, 4., 1., 0., 0., 0., 0., 0., 0.]
+        records[4, :5] = [0, 1, 5, .2, 12]
+        records[7, :3] = [7., .2, .0625]
+        source = np.zeros(n)
+        source[-1] = 5.e-13
+        step = dict(source=source, transfer=np.ones(n), ambient=np.full(n, 5.),
+                    prescribed=[], lake_count=0, soil_start=1, soil_count=1,
+                    lake_records=records)
+        fields = dict(state=state, initial=np.full(n, 5.), faces=(state*0,)*3,
+                      mobility=(np.zeros(n), -np.ones(n)), periods=[step])
+        with Session(os.environ["FINITE_VOLUME_BIN"], fields, 8) as plan:
+            report = plan.run()[0]
+            self.assertEqual(report["newton"], 0)
+            self.assertEqual(report["max_cell_residual"], source[-1])
+            self.assertEqual(report["failed_local_rows"], 0)
 
     def test_uzf_legacy_and_compact_uptake(self):
         import numpy as np

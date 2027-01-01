@@ -576,6 +576,12 @@ impl Graph {
                     physical_args[hi] = (value.to_bits() >> 32) as i32;
                 }
             }
+            // The delta offset is unused by the two reductions. Surface
+            // schedules can use partial channel 7 and report word 15,
+            // normally reserved for the directed plane's dry row count.
+            if lakes > 0 {
+                physical_args[23] = -1;
+            }
             cmd.launch("physical", physical_args, p[0]);
             if refresh {
                 // Current-coefficient lines depend on the actual DRN/RIV
@@ -975,6 +981,12 @@ unsafe fn solve(
     let elapsed = start.elapsed().as_secs_f64();
     let r = stats.report;
     let mut budget = String::new();
+    let surface = model.schedule.as_ref().is_some_and(|s| s.lakes + s.soils > 0);
+    let peak = if surface {
+        format!(r#""max_cell_residual":{},"#, r[15])
+    } else {
+        String::new()
+    };
     let archive = if let Some(cmd) = g.save.get(step) {
         let now = Instant::now();
         stats.run(e, cmd)?;
@@ -1000,7 +1012,7 @@ unsafe fn solve(
         .join(",");
     writeln!(
         log,
-        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},{budget}{stop}"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
+        r#"{{"run":{index},"assembly":{rebuilt},"encode_ns":{encode_ns},"step":{step},"archive_s":{archive},{budget}{stop}{peak}"kernels_ns":{{{kernels}}},"restore_s":{restore},"solve_s":{elapsed},"linear_s":{linear},"directed_factors_s":{factor_s},"gpu_ns":{},"submit_ns":{},"wait_ns":{},"dispatches":{},"submissions":{},"downloads":{},"download_bytes":{},"newton":{},"krylov":{krylov},"restarts":{restarts},"dry_zero_rows":{},"physical_rms":{},"head_rms":{},"relative":{},"signed":{},"failed_local_rows":{},"physical_accepted":{},"linear":[{}],{}}}"#,
         stats.gpu_ns,
         stats.submit_ns,
         stats.wait_ns,
@@ -1009,7 +1021,7 @@ unsafe fn solve(
         stats.downloads,
         stats.downloads * REPORT as u32 * 8,
         history.len(),
-        r[15],
+        if surface { 0. } else { r[15] },
         r[9],
         r[10],
         r[11],
