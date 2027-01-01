@@ -438,7 +438,7 @@ impl Engine {
             }
             let select = match name {
                 "budget" | "budget_sum"
-                    if directed || !model.schedule.as_ref().is_some_and(|s| s.steps.len() > 1) =>
+                    if directed || !model.schedule.as_ref().is_some_and(|s| s.needs_budget()) =>
                 {
                     continue
                 }

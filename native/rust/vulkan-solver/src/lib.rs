@@ -598,13 +598,15 @@ impl Graph {
                 }
                 cmd.launch("stage", p, p[0] + schedule.fixed as i32);
 
-                if count > 1 {
+                if count > 1 || (!m.directed() && schedule.needs_budget()) {
                     let mut archive = e.record()?;
-                    archive.save_heads(f, schedule.history + step * m.rows);
-                    if e.head_pair && !m.directed() {
-                        let mut low = f;
-                        low[18] = m.low_offset() as i32;
-                        archive.save_heads(low, m.doubles - (count - step) * m.rows);
+                    if count > 1 {
+                        archive.save_heads(f, schedule.history + step * m.rows);
+                        if e.head_pair && !m.directed() {
+                            let mut low = f;
+                            low[18] = m.low_offset() as i32;
+                            archive.save_heads(low, m.doubles - (count - step) * m.rows);
+                        }
                     }
                     if !m.directed() {
                         archive.launch("budget", f, f[0]);

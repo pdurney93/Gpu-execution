@@ -214,6 +214,12 @@ fn exchange_capacity(entries: usize, reserve: bool) -> usize {
 }
 
 impl Schedule {
+    /// Surface packages also need signed storage and GHB totals for
+    /// singleton batches. The current head stays in its normal slot.
+    pub fn needs_budget(&self) -> bool {
+        self.steps.len() > 1 || self.soils > 0 || self.lakes > 0
+    }
+
     /// A small compact plane fits one batch of transfer regions. For
     /// larger grids pack the accepted prefixes directly on the device.
     pub fn pack_terminal(&self) -> bool {

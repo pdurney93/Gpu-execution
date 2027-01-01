@@ -836,6 +836,9 @@ class ClientTest(unittest.TestCase):
             self.assertEqual(report["max_cell_residual"], report["physical_rms"])
             self.assertEqual(report["dry_zero_rows"], 0)
             # Infiltration of .02 over area 10 balances 2 * (head - 5).
+            self.assertEqual(report["storage_accumulation"], 0.)
+            self.assertEqual(report["ghb_inflow"], 0.)
+            self.assertAlmostEqual(report["ghb_outflow"], .2)
             np.testing.assert_allclose(plan.field(0), [5.1], rtol=1.e-10)
             records[4, 1] = 6
             with self.assertRaisesRegex(RuntimeError, "wave history"):
