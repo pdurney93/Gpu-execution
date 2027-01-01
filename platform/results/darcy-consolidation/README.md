@@ -771,3 +771,24 @@ and 12.074 s prepared. An independent endpoint audit reproduced
 3.53e-12 and 800 transfers within 2.84e-6 in model units. See DarcyWarp
 benchmark_results/mf6_surface/vulkan-lak-p02.json for work counts,
 budgets, device memory, setup and audit costs. No mixed adjoint.
+
+## Native unsaturated flow
+
+DWVK000K adds a bounded wave history per soil after the DWVK000J routing
+records. The packed history of the preceding accepted step is read-only
+during nonlinear trials. Each chain has one owner and a packed triangular
+response for the groundwater rows below it. The smoother uses the positive
+part of the local slope. Krylov verification includes the adverse part.
+Both the physical and local closure tests still apply.
+
+On the GTX 1050 with the locked release hydrology build, eight tests in
+`platform/test_finite_volume.py -k 'uzf or lake or routed or prescribed_stage'`
+passed, including a steady flux balance and rejection of an invalid wave
+count on rebind. Five DarcyWarp tests selected by `-k vulkan_lake` in
+`tests/test_uzf_lak_rust.py` passed with FINITE_VOLUME_BIN set. These
+compare compiled restart against Rust workspace execution, including UZF
+alone, changing time series, ordered pumping rights to UZF, SFR and LAK,
+and the two reservoir controls. The client packs forcing and retrieves
+accepted wave histories in bulk for checkpointing and diagnostics. This
+traffic is included in application timings. Soil sensitivities and cyclic
+mover graphs are outside this qualification.

@@ -18,7 +18,7 @@ double rootOf(double a, int degree) {
     return ldexp(x,q);
 }
 
-#if defined(MIXED_ROUTE) || defined(LAKE_BALANCE)
+#if defined(MIXED_ROUTE) || defined(LAKE_BALANCE) || defined(UZF_BALANCE) || defined(UZF_SOURCES)
 // Both lists use slot zero as the sentinel. The worker verifies the
 // exact links, including increasing right order and earlier providers.
 void distribute(int start,int history,int slot,double available) {

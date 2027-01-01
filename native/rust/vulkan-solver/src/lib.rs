@@ -22,6 +22,7 @@ mod rebind;
 mod schedule;
 mod sensitivity;
 mod streams;
+mod uzf;
 pub use leaf::Leaf;
 mod surface;
 mod surface_links;
@@ -232,12 +233,20 @@ impl KrylovGraph {
         mut p: Params,
         verify: bool,
     ) -> Params {
-        if let Some(s) = m.schedule.as_ref().filter(|s| s.lakes > 0) {
+        if let Some(s) = m.schedule.as_ref().filter(|s| s.lakes > 0 || s.soils > 0) {
             p[27] = (m.indices.len() - m.rows) as i32;
             p[28] = s.reaches as i32;
-            p[9] = -(s.lakes as i32);
+            p[9] = -(s.lakes as i32) - 1;
+            p[11] = s.soil_start as i32;
+            p[12] = s.soils as i32;
             p[31] = i32::from(verify);
+            if s.soils > 0 {
+                cmd.launch("uzf_action", p, p[12]);
+            }
             for level in 0..s.lake_levels as i32 {
+                if s.lakes == 0 {
+                    break;
+                }
                 let mut action = p;
                 action[14] = level;
                 cmd.launch("lake_action", action, s.lakes as i32);
@@ -410,9 +419,19 @@ impl Graph {
     unsafe fn lake_balance(cmd: &mut Commands<'_>, schedule: &schedule::Schedule, mut p: Params) {
         p[9] = schedule.lakes as i32;
         p[13] = schedule.exchanges as i32;
+        p[11] = schedule.soil_start as i32;
+        p[12] = schedule.soils as i32;
+        if p[12] > 0 {
+            if schedule.providers > 0 {
+                cmd.launch("uzf_sources", p, schedule.providers as i32);
+            }
+            cmd.launch("uzf_balance", p, p[12]);
+        }
         for level in 0..schedule.lake_levels as i32 {
             p[14] = level;
-            cmd.launch("lake_balance", p, p[9]);
+            if p[9] > 0 {
+                cmd.launch("lake_balance", p, p[9]);
+            }
             if schedule.lake_channels > 0 {
                 cmd.launch("mixed_route", p, schedule.lake_channels as i32);
             }
@@ -433,7 +452,7 @@ impl Graph {
         let reaches = m.schedule.as_ref().map_or(0, |s| s.reaches) as i32;
         let wave = m.schedule.as_ref().is_some_and(|s| s.wave);
         let tables = matches!(&m.schedule,Some(s) if s.sections!=0);
-        let lakes = m.schedule.as_ref().map_or(0, |s| s.lakes) as i32;
+        let lakes = m.schedule.as_ref().map_or(0, |s| s.lakes + s.soils) as i32;
         let (route, slope) = if tables && wave {
             ("section_wave_route", "section_wave_slope")
         } else if tables {
@@ -854,7 +873,12 @@ unsafe fn solve(
         let mut backtracks = 0;
         loop {
             stats.run(e, &g.physical[if backtracks == 0 { 1 } else { 2 }])?;
-            let improved = if model.directed() {
+            let improved = if model.schedule.as_ref().is_some_and(|s| s.soils > 0) {
+                // During wetting the local head scale can collapse even as
+                // the physical residual decreases. Use the same merit as
+                // dw-core, retaining every endpoint acceptance requirement.
+                stats.report[14] != 0. || stats.report[9] < previous[9]
+            } else if model.directed() {
                 stats.report[9] < previous[9] && (previous[3] == 0. || stats.report[3] != 0.)
             } else {
                 stats.report[14] != 0. || merit(&stats.report, &previous) < old
@@ -1132,7 +1156,7 @@ impl Plan {
             let levels: Vec<_> = model.levels.iter().map(|p| p[0]).collect();
             writeln!(
                 log,
-                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
+                r#"{{"shared_frame":true,"stage_linear_tolerance":{},"experimental_stage_closure":{},"face_rebind":{},"linearized":{},"derivative_rtol":{},"gradient_only":{},"shared_k":{},"schedule_saved_bytes":{},"lakes":{},"soils":{},"reaches":{},"channel_storage":{},"pairs":{},"directed":{},"head_pair":{},"convertible":{},"lines":{lines},"planes":{},"z_bits":{},"reencode":{},"reuse":{},"steps":{},"split":{},"column":{},"coarse":{},"batch":{},"projection_block":{},"device":{:?},"driver":{},"reduction":{:?},"cells":{},"levels":{:?},"restart":{},"lazy_basis":{},"allocated_bytes":{},"buffer_bytes":{:?},"max_storage_range":{},"budget_ext":{},"initial_local_bytes":{},"topology_s":{topology},"pipelines_s":{},"record_s":{record},"setup_s":{}}}"#,
                 match stage {
                     Some(x) => x.to_string(),
                     None => "null".to_string(),
@@ -1148,6 +1172,7 @@ impl Plan {
                 model.sensitivity.as_ref().is_some_and(|s| s.shared_k),
                 model.schedule.as_ref().map_or(0, |s| s.shared_bytes),
                 model.schedule.as_ref().map_or(0, |s| s.lakes),
+                model.schedule.as_ref().map_or(0, |s| s.soils),
                 model.schedule.as_ref().map_or(0, |s| s.reaches),
                 model.schedule.as_ref().is_some_and(|s| s.wave),
                 if model.sensitivity.as_ref().is_some_and(|s| s.linearized) {

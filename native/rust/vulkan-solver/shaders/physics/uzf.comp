@@ -1,0 +1,440 @@
+#version 450
+// SPDX-License-Identifier: AGPL-3.0-only
+// UZF kinematic fronts following DarcyWarp physics/uzf6_device.py.
+// One invocation owns a complete chain in IVERTCON order. Each candidate
+// starts from the preceding endpoint, including its unmerged fronts.
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+layout(local_size_x=256) in;
+
+#ifdef UZF_SOURCES
+#include "reservoir.glsl"
+void main() {
+    int start=p.option==0 ? p.offset : int(s[22]);
+    int history=p.option==0 ? p.col : int(s[23]);
+    int header=p.parent==0 ? 0 : int(d[start+19]);
+    int h=start+10*header;
+    if(id>=int(d[h+3])) return;
+    int slot=header+1+int(d[h+1])+2*int(d[h])+int(d[h+2])+id;
+    int b=start+10*slot, row=int(d[b]), kind=int(d[b+1]);
+    double c=d[b+2], level=d[b+3], depth=d[b+4];
+    double head=row<0 ? 0.0LF : d[p.head+indices[row]];
+    double q=c;
+    if(kind==3) {
+        double t=depth==0.0LF ? 1.0LF : clamp((head-level)/abs(depth),0.0LF,1.0LF);
+        if(depth>0.0LF) t=t*t*(2.0LF-t);
+        q=c*t*(head-level);
+    } else if(kind==4) q=c*(max(head,depth)-level);
+    else if(kind==6) q=c*(head-level);
+    distribute(start,history,int(d[b+5]),max(q,0.0LF));
+    for(int j=0;j<5;++j) d[history+5*slot+j]=0.0LF;
+}
+#elif defined(UZF_ACTION)
+void main() {
+    if(id>=p.xc) return;
+    int start=int(s[22])+10*(p.nc+1);
+    int history=int(s[23])+5*(p.nc+1);
+    int end=int(d[start+40*id+1]);
+    for(int k=id;k<end;++k) {
+        int a=start+40*k;
+        int row=int(d[a]);
+        double x=0.0LF;
+        if(row>=0) {
+            int cell=indices[row];
+            x=p.option==0 ? double(z[p.x+cell]) : d[p.delta+cell];
+        }
+        int ptr=int(s[23])+5*int(d[a+2]);
+        double inherited=k==id ? 0.0LF : d[history+20*k+3];
+        d[history+20*k+3]=inherited+d[history+20*k+19]*x;
+        for(int m=k+1;m<end;++m) {
+            int targetIndex=history+20*m+3;
+            double term=x*d[ptr+m-k-1];
+            if(k==id) d[targetIndex]=term;
+            else d[targetIndex]+=term;
+        }
+    }
+}
+#else
+#include "reservoir.glsl"
+// The Khronos FP64 profile has no pow. Reduce the logarithm to a
+// neighbourhood of 1 and the exponential to half a binary interval.
+double positivePower(double a,double b) {
+    if(a<=0.0LF) return 0.0LF;
+    if(a==1.0LF || b==0.0LF) return 1.0LF;
+    int e;
+    double m=frexp(a,e);
+    if(m<0.70710678118654752LF) {m*=2.0LF;--e;}
+    double t=(m-1.0LF)/(m+1.0LF), z2=t*t, series=0.0LF;
+    for(int j=23;j>=1;j-=2) series=fma(z2,series,1.0LF/double(j));
+    const double ln2=0.69314718055994530942LF;
+    double y=b*fma(2.0LF*t,series/ln2,double(e));
+    if(y< -1022.0LF) return 0.0LF;
+    if(y>1023.0LF) {atomicOr(control[0],512u);return 0.0LF;}
+    int k=int(round(y));
+    double r=(y-double(k))*ln2;
+    double v0=1.0LF;
+    for(int j=14;j>0;--j) v0=fma(r/double(j),v0,1.0LF);
+    return ldexp(v0,k);
+}
+struct Soil {
+    double res,sat,exponent,conductivity,dt;
+    int base,capacity,trail;
+};
+double flux(Soil u,double theta) {
+    double ratio=max(0.0LF,theta-u.res)*(1.0LF/(u.sat-u.res));
+    return u.conductivity*positivePower(ratio,u.exponent);
+}
+double speed(Soil u,dvec4 a,dvec4 b) {
+    double diff=b.y-a.y, q=b.z;
+    if(abs(q-a.z)<1.e-15LF) q=a.z+1.e-15LF;
+    double result;
+    if(abs(diff)<1.e-30LF) {
+        double hold=max(flux(u,a.y)/u.conductivity,1.e-30LF);
+        result=u.exponent*u.conductivity/(u.sat-u.res)*positivePower(hold,u.exponent-1.0LF);
+    } else result=(q-a.z)/diff;
+    return max(result,1.e-30LF);
+}
+dvec4 wave(Soil u,int j) {
+    int a=u.base+5*j;
+    return dvec4(d[a],d[a+1],d[a+2],d[a+3]);
+}
+void put(Soil u,int j,dvec4 value) {
+    int a=u.base+5*j;
+    d[a]=value.x; d[a+1]=value.y; d[a+2]=value.z; d[a+3]=value.w;
+}
+double inventory(Soil u,int n,double depth) {
+    double limit=min(depth,wave(u,1).x), mass=0.0LF;
+    for(int j=1;j<n;++j) {
+        double next=min(limit,wave(u,j+1).x);
+        mass+=(wave(u,j).y-u.res)*(limit-next);
+        limit=next;
+    }
+    return mass+(wave(u,n).y-u.res)*limit;
+}
+double advance(Soil u,inout int n,double depth,double old,double rate,int config) {
+    if(depth-old>d[config+4]) {
+        dvec4 a=wave(u,1);
+        if(abs(a.y-u.res)>1.e-6LF) {
+            for(int j=n;j>0;--j) put(u,j+1,wave(u,j));
+            if(a.x<1.e-30LF) a.x=double(u.trail+2)*1.e-6LF;
+            a.w=a.y>u.res ? a.z/(a.y-u.res) : 0.0LF;
+            put(u,2,a);
+            ++n;
+            a=dvec4(0.0LF,u.res,0.0LF,0.0LF);
+        }
+        a.x=depth;
+        put(u,1,a);
+    }
+    dvec4 a=wave(u,n);
+    double change=rate-a.z, eps=d[config+5];
+    if(n>=u.capacity || (abs(change)>eps && n+1>=u.capacity)) {
+        atomicOr(control[0],512u);
+        return 0.0LF;
+    }
+    if(abs(change)>eps) {
+        double q=rate<1.e-30LF ? 0.0LF : rate;
+        double theta=positivePower(q/u.conductivity,1.0LF/u.exponent)*(u.sat-u.res)+u.res;
+        if(change< -eps && a.y-theta>1.e-9LF) {
+            if(n+u.trail>=u.capacity || u.trail<2) {
+                atomicOr(control[0],512u);
+                return 0.0LF;
+            }
+            double delta=(a.y-theta)/(double(u.trail*(u.trail+1))*0.5LF-1.0LF);
+            for(int k=0;k<u.trail;++k) {
+                double moisture=max(u.res+1.e-9LF,a.y-(k==0 ? 1.e-9LF : double(k+1)*delta));
+                double pos=k==0 ? double(u.trail+1)*1.e-9LF : a.x-1.e-9LF;
+                dvec4 b=dvec4(pos,moisture,flux(u,moisture),0.0LF);
+                b.w=speed(u,b,a);
+                put(u,n+k+1,b);
+                a=b;
+            }
+            n+=u.trail;
+        } else {
+            dvec4 b=dvec4(0.0LF,theta,q,0.0LF);
+            if(change< -eps) {
+                b.z=flux(u,wave(u,n+1).y);
+                b.w=speed(u,b,a);
+            } else b.w=speed(u,a,b);
+            ++n;
+            put(u,n,b);
+        }
+    }
+    double elapsed=0.0LF, total=0.0LF;
+    while(n>1 && (elapsed==0.0LF || u.dt-elapsed>1.e-6LF)) {
+        double remaining=u.dt-elapsed, shortest=remaining;
+        int hit=0;
+        for(int j=n;j>2;--j) {
+            dvec4 lower=wave(u,j-1),upper=wave(u,j);
+            double dv=lower.w-upper.w;
+            if(abs(dv)>1.e-30LF) {
+                double when=(upper.x-lower.x)/dv;
+                if(when>=1.e-30LF && shortest-when> -1.e-9LF) {hit=j; shortest=when;}
+            }
+        }
+        double bottom=1.e20LF;
+        dvec4 b=wave(u,2);
+        if(b.w>0.0LF) {
+            bottom=(wave(u,1).x-b.x)/max(b.w,1.e-15LF);
+            if(bottom<0.0LF) bottom=1.e-12LF;
+        }
+        if(bottom<shortest && elapsed+bottom<u.dt) {hit=2; shortest=bottom;}
+        else if(hit==0 || (shortest>=1.e-7LF && elapsed+shortest>=u.dt)) {hit=0;shortest=remaining;}
+        double end=hit==0 ? u.dt : elapsed+shortest;
+        total+=wave(u,1).z*(end-elapsed);
+        elapsed=end;
+        for(int j=2;j<=n;++j) d[u.base+5*j]+=wave(u,j).w*shortest;
+        if(hit==0) break;
+        b=wave(u,hit);
+        b.w=hit>2 ? speed(u,wave(u,hit-2),b) : 0.0LF;
+        put(u,hit-1,b);
+        for(int j=hit;j<n;++j) put(u,j,wave(u,j+1));
+        --n;
+    }
+    if(n==1) total+=(u.dt-elapsed)*wave(u,1).z;
+    return total;
+}
+double uptake(Soil u,int a,inout int count,double roots,double ext,double pet) {
+    if(roots<1.e-7LF || ext<=0.0LF) return 0.0LF;
+    double potential=d[a+20]*pet*roots/ext;
+    bool wc=d[a+9]==1.0LF;
+    double loss=u.dt*(wc ? pet : potential)/ext;
+    double before=inventory(u,count,wave(u,1).x);
+    if(loss<1.e-10LF || before<1.e-4LF) return 0.0LF;
+    int backup=u.capacity+3;
+    for(int j=1;j<=count;++j) put(u,backup+j,wave(u,j));
+    double lower=d[a+17];
+    if(lower-u.res<1.e-6LF) lower=u.res+1.e-7LF;
+    double factor=1.0LF;
+    for(int it=0;it<=100;++it) {
+        int n=count,first=1;
+        if(wave(u,1).x-roots>1.e-7LF || (n==1 && wave(u,1).x>roots)) {
+            if(wave(u,n).x>roots) {
+                first=n+1;
+                dvec4 q=wave(u,n);
+                if(q.y>lower) {q.x=roots; ++n; put(u,n,q);}
+            } else {
+                first=2;
+                while(first<n && wave(u,first).x>roots) ++first;
+                dvec4 q=wave(u,first);
+                if(q.y>lower) {
+                    if(abs(q.x-roots)>1.e-5LF) {
+                        for(int j=n;j>=first-1;--j) put(u,j+1,wave(u,j));
+                        q=wave(u,first); q.x=roots; put(u,first,q); ++n;
+                    }
+                } else while(first<n && wave(u,first).y<=lower) ++first;
+            }
+        }
+        if(n>u.capacity) {atomicOr(control[0],512u);return 0.0LF;}
+        for(int j=first;j<=n;++j) {
+            dvec4 q=wave(u,j);
+            if(!wc) {
+                double sat=(q.y-u.res)/(u.sat-u.res);
+                double psi= -1.e-6LF;
+                if(sat>1.e-15LF) {
+                    psi=d[a+18]*positivePower(sat,(3.0LF-u.exponent)*0.5LF);
+                    if(q.y-u.sat>=1.e-15LF) psi=0.0LF;
+                }
+                loss=max(factor*q.z*(psi-d[a+19]),0.0LF);
+            }
+            if(q.y>lower) {
+                q.y=max(lower,q.y-loss);
+                q.z=flux(u,q.y);
+                if(j>1) {
+                    dvec4 prev=wave(u,j-1);
+                    prev.z=flux(u,prev.y);
+                    q.w=speed(u,prev,q);
+                }
+                put(u,j,q);
+            }
+        }
+        int pos=1;
+        while(pos<n) {
+            if(abs(wave(u,pos).y-wave(u,pos+1).y)<1.e-6LF) {
+                for(int j=pos+1;j<n;++j) put(u,j,wave(u,j+1));
+                --n;
+            } else ++pos;
+        }
+        double actual=before-inventory(u,n,wave(u,1).x), rate=actual/u.dt;
+        if(actual>=0.0LF && (wc || potential-rate>= -1.e-15LF)) {
+            count=n;
+            return actual;
+        }
+        for(int j=1;j<=count;++j) put(u,j,wave(u,backup+j));
+        if(wc) break;
+        if(rate>0.0LF && potential>0.0LF && abs(rate-potential)>1.e-5LF*potential) factor/=rate/potential;
+    }
+    return 0.0LF;
+}
+double switchFactor(double x,double width) {
+    double r=clamp(x/max(width,2.220446049250313e-16LF),0.0LF,1.0LF);
+    return r*r*(3.0LF-2.0LF*r);
+}
+
+dvec3 solveCell(int start,int history,int i,int end,dvec2 forcing,double land,double delta,bool publish) {
+    int config=start+10*p.nc;
+    int a=config+10+40*i;
+    int row=int(d[a]);
+    int record=history+5*(p.nc+1)+20*i;
+    int prior=record-5*p.pass;
+    bool initial=history==p.bc,steady=d[config+6]!=0.0LF;
+    int cap=int(d[config+1]), trail=int(d[config+2]);
+    int stride=(cap+3)*(d[a+9]>0.0LF ? 2 : 1);
+    int slot=p.nc+1+4*p.xc+i*stride;
+    Soil u=Soil(d[a+10],d[a+11],d[a+12],d[a+13],d[config+3],history+5*slot,cap,trail);
+    double oldTable=initial ? d[a+22] : d[prior+16];
+    double oldWater=initial ? d[a+23] : d[prior+5];
+    int n=initial ? int(d[a+21]) : int(d[prior+17]);
+    if(n<1 || n>cap) {atomicOr(control[0],512u);return dvec3(0.0LF);}
+    for(int j=1;j<=n+1;++j) {
+        int b=initial ? start+10*(slot+j) : u.base-5*p.pass+5*j;
+        put(u,j,dvec4(d[b],d[b+1],d[b+2],d[b+3]));
+    }
+    if(row<0) {
+        if(publish) {
+            for(int j=0;j<20;++j) d[record+j]=0.0LF;
+            d[record+5]=oldWater;
+            d[record+16]=oldTable;
+            d[record+17]=double(n);
+            distribute(start,history,int(d[a+26]),0.0LF);
+        }
+        return dvec3(0.0LF);
+    }
+    double h=d[p.head+indices[row]]+delta;
+    double area=d[a+4], top=d[a+5], bottom=d[a+6], depress=d[a+7];
+    double old=top-oldTable, depth=top-clamp(h,bottom,top);
+    if(d[config+7]!=0.0LF) {
+        double theta=old>0.0LF ? d[a+8] : u.res;
+        n=1; put(u,1,dvec4(old,theta,flux(u,theta),0.0LF));
+    }
+    double ext=d[a+16];
+    double roots=clamp(top-(land-ext),0.0LF,top-bottom);
+    if(roots>1.e-7LF && ext<1.e-7LF) ext=roots;
+    double rate=min(forcing.x,u.conductivity), seep=0.0LF, applied=0.0LF;
+    if(d[a+3]!=0.0LF) {
+        applied=forcing.x*area;
+        rate*=min(1.0LF,1.0LF-(depress-max(top-h,2.220446049250313e-16LF))/depress);
+        if(d[config+8]!=0.0LF && h>top) {
+            double x=(h-top)/depress, f=min(x,1.0LF);
+            seep=f*f*(2.0LF-f)*area*u.conductivity*x;
+        }
+    }
+    double reject=(forcing.x-rate)*area;
+    double recharge=rate*u.dt,et=0.0LF,down=0.0LF;
+    if(max(depth,old)>1.e-15LF && !steady) {
+        recharge=advance(u,n,depth,old,rate,config);
+        if(n>cap) return dvec3(0.0LF);
+        if(d[a+9]>0.0LF) et=uptake(u,a,n,roots,ext,forcing.y);
+        if(old-depth>1.e-30LF) recharge+=inventory(u,n,old)-inventory(u,n,depth);
+        if(i+1<end && d[a+40]>=0.0LF) {
+            double scale=switchFactor(h-(bottom-1.e-5LF),1.e-5LF);
+            down=(1.0LF-scale)*recharge/u.dt;
+            double excess=down-d[a+53];
+            if(excess<1.e-14LF) excess=0.0LF;
+            down-=excess;
+            recharge=scale*recharge+excess*u.dt;
+        }
+    }
+    double gwet=0.0LF;
+    if(d[config+9]>0.0LF && h>=bottom && ext>=1.e-6LF) {
+        double potential=max(forcing.y-et/u.dt,0.0LF);
+        double height=max(h-(land-ext),0.0LF);
+        if(d[config+9]==1.0LF) {
+            double avail=switchFactor(min(height,top-bottom),1.e-4LF*ext);
+            if(h>=land) gwet=potential*avail*area;
+            else if(height>0.0LF) gwet=((potential-potential*land/ext)*avail+potential/ext*avail*h)*area;
+        } else gwet=potential*switchFactor(height,0.001LF*ext)*area;
+    }
+    double remaining=0.0LF;
+    if(d[a+9]>0.0LF && i+1<end && d[a+45]-(land-d[a+56])>0.001LF)
+        remaining=max(0.0LF,forcing.y-et/u.dt-gwet/area);
+    double q=recharge*area/u.dt;
+    double outflow=gwet+seep-q;
+    if(!finite64(outflow+down+remaining+et)) atomicOr(control[0],512u);
+    if(publish) {
+        if(max(depth,old)<=1.e-15LF) put(u,1,dvec4(wave(u,1).x,u.res,0.0LF,wave(u,1).w));
+        else if(steady) {
+            put(u,1,dvec4(depth,d[a+8],flux(u,d[a+8]),depth)); n=1;
+        } else if(depth<=0.0LF) {
+            put(u,1,dvec4(0.0LF,u.res,0.0LF,0.0LF)); n=1;
+        } else if(old-depth>1.e-30LF) {
+            int k=1;
+            while(k<n && wave(u,k+1).x-depth>= -1.e-30LF) ++k;
+            put(u,1,dvec4(depth,wave(u,k).yz,0.0LF));
+            for(int j=k+1;j<=n;++j) put(u,j-k+1,wave(u,j));
+            n=n-k+1;
+        }
+        double volume=inventory(u,n,depth);
+        d[record]=forcing.x; d[record+1]=forcing.y; d[record+2]=outflow;
+        d[record+3]=0.0LF;
+        d[record+5]=depth>0.0LF ? volume/depth+u.res : 0.0LF;
+        d[record+6]=applied; d[record+7]=rate*area; d[record+8]=reject;
+        d[record+9]=down*area; d[record+10]=q; d[record+11]=et*area/u.dt;
+        d[record+12]=gwet; d[record+13]=seep; d[record+14]=volume*area;
+        d[record+15]=steady ? 0.0LF : (volume-old*(oldWater-u.res))*area/u.dt;
+        d[record+16]=top-depth; d[record+17]=double(n); d[record+18]=land;
+        // Put adverse local slopes in the unscaled Krylov action,
+        // keeping the relaxation diagonal positive.
+        d[record+19]=0.0LF;
+        distribute(start,history,int(d[a+26]),max(0.0LF,reject+seep));
+    }
+    return dvec3(outflow,down,remaining);
+}
+void main() {
+    if(id>=p.xc) return;
+    int start,history;
+    if(p.option==0) {
+        start=p.offset; history=p.col;
+        if(id==0) {s[22]=double(start);s[23]=double(history);}
+    } else {start=int(s[22]);history=int(s[23]);}
+    int root=start+10*(p.nc+1)+40*id;
+    int end=int(d[root+1]);
+    if(end==0) return;
+    int base=history+5*(p.nc+1);
+    double land=d[root+3]!=0.0LF ? d[root+5] : d[root+24];
+    // Run the reference path, each perturbed suffix, then commit the
+    // unperturbed waves. No chain can see another chain's scratch.
+    // A single soil needs only a shifted evaluation and one published
+    // evaluation. Deeper chains need baseline receipts for their suffixes.
+    bool single=end==id+1;
+    int source=single ? id : id-1;
+    bool backward=false;
+    while(source<=end) {
+        bool reference=source<id || source==end;
+        int first=reference ? id : source;
+        int a=root+40*(first-id);
+        bool centered=false;
+        if(!reference && first+1<end && d[a]>=0.0LF)
+            centered=abs(d[p.head+indices[int(d[a])]]-d[a+6])<=2.e-5LF;
+        double eps=centered ? 1.e-9LF : 1.e-6LF;
+        dvec2 forcing=dvec2(0.0LF);
+        if(reference || single) {
+            if(d[root+3]!=0.0LF)
+                forcing=dvec2(d[root+14]+receipts(start,history,int(d[root+27]))/d[root+4],d[root+15]);
+        } else forcing=dvec2(d[base+20*first],d[base+20*first+1]);
+        for(int k=first;k<end;++k) {
+            int r=base+20*k;
+            double delta=(!reference && k==first) ? (backward ? -eps : eps) : 0.0LF;
+            dvec3 value=solveCell(start,history,k,end,forcing,land,delta,source==end);
+            if(single && d[a]>=0.0LF) {
+                if(reference) {
+                    double slope=(d[r+4]-value.x)/eps;
+                    d[r+4]=max(0.0LF,slope);
+                    d[r+19]=min(0.0LF,slope);
+                } else d[r+4]=value.x;
+            } else if(reference && source==end) {
+                d[r+19]=min(0.0LF,d[r+4]);
+                d[r+4]=max(0.0LF,d[r+4]);
+            } else if(source<id) {
+                d[r]=forcing.x;d[r+1]=forcing.y;d[r+2]=value.x;
+            } else if(!reference) {
+                int address=k==first ? r+4 : history+5*int(d[a+2])+k-first-1;
+                if(backward) d[address]=(d[address]-value.x)/(2.0LF*eps);
+                else d[address]=centered ? value.x : (value.x-d[r+2])/eps;
+            }
+            forcing=value.yz;
+        }
+        if(centered && !backward) backward=true;
+        else {backward=false;++source;}
+    }
+}
+#endif

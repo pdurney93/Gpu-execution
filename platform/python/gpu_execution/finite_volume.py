@@ -542,9 +542,13 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
     n = int(free.sum())
     fixed = int((state == 2).sum())
     lakes = periods[0].get("lake_count", 0)
-    if lakes and any(step.get("channels") is not None or step.get("lake_count") != lakes for step in periods):
+    soils = periods[0].get("soil_count", 0)
+    soil_start = periods[0].get("soil_start", 0)
+    if soils and any(step.get("soil_count") != soils or step.get("soil_start") != soil_start for step in periods):
+        raise ValueError("Expected fixed UZF history layout")
+    if (lakes or soils) and any(step.get("channels") is not None or step.get("lake_count") != lakes for step in periods):
         raise ValueError("Expected a fixed lake schedule without channels")
-    routed = bool(lakes) or periods[0].get("channels") is not None
+    routed = bool(lakes or soils) or periods[0].get("channels") is not None
     wave = any(step.get("channel_storage") is not None for step in periods)
     allocations = any(step.get("allocations") is not None for step in periods)
     capacity = 0
@@ -569,10 +573,10 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         kind = b"B" if mobility is not None else b"9"
     elif routed:
         kind = b"C" if connections is not None else b"7"
-        if lakes:
+        if lakes or soils:
             if surface or connections is not None:
                 raise ValueError("Invalid lake payload")
-            kind = b"J"
+            kind = b"K" if soils else b"J"
         if capacity:
             kind = b"I" if wave else b"H"
         elif allocations:
@@ -637,10 +641,12 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
                 plane(values, n)
     write(struct.pack("<I", len(periods)))
     if routed:
-        reaches = len(periods[0]["lake_records" if lakes else "channels"])
+        reaches = len(periods[0]["lake_records" if lakes or soils else "channels"])
         write(struct.pack("<I", reaches))
-        if lakes:
+        if lakes or soils:
             write(struct.pack("<I", lakes))
+            if soils:
+                write(struct.pack("<II", soils, soil_start))
         if surface and connections is None:
             write(struct.pack("<I", 0))
         if connections is not None:
@@ -700,7 +706,7 @@ def _encode(write, *, state, initial, faces, periods, mobility=None, drain=None,
         if step.get("connections") is not connections and not np.array_equal(step.get("connections"), connections):
             raise ValueError("Channel topology and routing rules must be fixed across the schedule")
         if routed:
-            plane(step["lake_records" if lakes else "channels"], 10 * reaches)
+            plane(step["lake_records" if lakes or soils else "channels"], 10 * reaches)
             if surface:
                 controls = step.get("channel_evaporation")
                 if controls is None:

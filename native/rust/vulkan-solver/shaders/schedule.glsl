@@ -37,9 +37,17 @@ Boundary boundary(int ghbBase,int ghbHead,int offsets,int row,double h) {
         if (d[entry+3]==0.0LF) {
             double rise=(h-level)+lo;
             if (rise>0.0LF) {
-                double q=c*rise;
+                double multiplier=1.0LF, derivative=1.0LF;
+#if STREAMS
+                if(bottom!=0.0LF && rise<abs(bottom)) {
+                    double x=rise/abs(bottom);
+                    multiplier=bottom>0.0LF ? x*x*(2.0LF-x) : x;
+                    derivative=bottom>0.0LF ? x*x*(6.0LF-4.0LF*x) : 2.0LF*x;
+                }
+#endif
+                double q=c*multiplier*rise;
                 value.drain+=q;
-                value.tangent+=c;
+                value.tangent+=c*derivative;
                 value.gross+=abs(q);
             }
         } else if (d[entry+3]==1.0LF) {

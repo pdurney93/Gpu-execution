@@ -14,6 +14,7 @@ fn main() {
         ("vector", "tvd_sweep tvd_action tvd_residual tvd_defect fv_precondition fv_action fv_residual fv_norm physical budget budget_sum jacobian verify project combine metrics seed seed_norm scaled_rhs scaled_norm"),
         ("sweeps", "local_sweeps local_interpolate"),
         ("column", "column"),
+        ("uzf","uzf_balance uzf_action uzf_sources"),
         ("lake", "lake_balance lake_action"),
         ("stream", "mixed_route route slope wave_route wave_slope section_route section_slope section_wave_route section_wave_slope channel_memory channel_source channel_bind channel_action"),
         ("transport", "tr_scale tr_assemble tr_flux tr_limit tr_update tr_report tr_sample tvd_trial tvd_limit ht_bulk ht_faces ht_assemble ht_budget ht_report"),
@@ -22,7 +23,7 @@ fn main() {
         ("plane", "roots join labels grounded local_plane confirm_plane install_plane diagonal_plane interpolate assemble_plane"),
         ("scalar", "rotate backsolve correction trial gradient check_gradient"),
     ] {
-        if !hydrology && matches!(group,"plane"|"stream"|"lake"|"sweeps") {continue;}
+        if !hydrology && matches!(group,"plane"|"stream"|"lake"|"uzf"|"sweeps") {continue;}
         for name in kernels.split_whitespace() {
             if !hydrology && matches!(name,"scaled_rhs"|"scaled_norm") {continue;}
             for mode in if group == "vector" {
@@ -35,7 +36,7 @@ fn main() {
                 // heads in the dead Z allocation.
                 let widths: &[u32] = match name {
                     "initialize" | "relax" | "coarse" | "residual" | "restrict_grid"
-                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" | "channel_action" | "lake_action" => &[32, 64],
+                    | "solve_lines" | "solve_triplet" | "short_triplets" | "restrict_lines" | "prolong" | "jacobian" | "correction" | "channel_action" | "lake_action" | "uzf_action" => &[32, 64],
                     _ => &[0],
                 };
                 for &width in widths {
@@ -71,7 +72,7 @@ fn main() {
 
 fn compile(out: &std::path::Path, group: &str, name: &str, mode: &str, width: u32, variant: u8) {
     let id = format!("{name}{mode}{width}{variant}");
-    let folder = if matches!(group, "plane" | "stream" | "lake") {
+    let folder = if matches!(group, "plane" | "stream" | "lake" | "uzf") {
         "shaders/physics"
     } else {
         "shaders"

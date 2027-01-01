@@ -29,6 +29,9 @@ pub struct Schedule {
     pub directed: bool,
     pub reaches: usize,
     pub lakes: usize,
+    pub providers: usize,
+    pub soils: usize,
+    pub soil_start: usize,
     pub lake_levels: usize,
     pub lake_channels: usize,
     pub network: i32,
@@ -216,9 +219,10 @@ impl Schedule {
         let rules = matches!(version, b'F' | b'G') || tabular;
         let wave = matches!(version, b'E' | b'G' | b'I');
         let surface = rules || wave || version == b'D';
+        let mut providers = 0;
         let mut lake_levels = 1;
         let mut lake_channels = 0;
-        let lake_plan = version == b'J';
+        let lake_plan = matches!(version, b'J' | b'K');
         let routed = lake_plan || surface || matches!(version, b'7' | b'C');
         let convertible = routed || directed || matches!(version, b'5' | b'A' | b'B');
         let periods = convertible || matches!(version, b'3' | b'8' | b'9');
@@ -229,6 +233,16 @@ impl Schedule {
             return Err("invalid reach count".into());
         }
         let lakes = if lake_plan { count(file)? } else { 0 };
+        let (soils, soil_start) = if version == b'K' {
+            let n = count(file)?;
+            let pos = count(file)?;
+            if n == 0 || pos == 0 || pos + 1 + 4 * n > reaches {
+                return Err("invalid UZF schedule".into());
+            }
+            (n, pos)
+        } else {
+            (0, reaches)
+        };
         let links = if version == b'C' || surface {
             count(file)?
         } else {
@@ -294,6 +308,8 @@ impl Schedule {
                 || old.upload != upload
                 || old.reaches != reaches
                 || old.lakes != lakes
+                || old.soils != soils
+                || old.soil_start != soil_start
                 || old.directed != directed
                 || old.convertible != convertible
             {
@@ -452,7 +468,9 @@ impl Schedule {
                 }
             }
             if lake_plan {
-                let (levels, channels) = crate::lakes::validate(&step[len..], n, lakes, transient)?;
+                let (levels, channels, sources) =
+                    crate::lakes::validate(&step[len..], n, lakes, transient, soils, soil_start)?;
+                providers = providers.max(sources);
                 lake_levels = lake_levels.max(levels);
                 lake_channels = lake_channels.max(channels);
             } else if routed {
@@ -590,6 +608,9 @@ impl Schedule {
             directed,
             reaches,
             lakes,
+            providers,
+            soils,
+            soil_start,
             lake_levels,
             lake_channels,
             network,

@@ -9,7 +9,7 @@ layout(local_size_x=256) in;
 
 #ifdef LAKE_ACTION
 void main() {
-    if(id>=-p.parent) return;
+    if(id>=-p.parent-1) return;
     int start=int(s[22]), history=int(s[23]);
     if(int(d[start+20*id+18])!=p.ac) return;
     int first=int(d[start+20*id]), last=int(d[start+20*id+1]);

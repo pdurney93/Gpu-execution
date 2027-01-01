@@ -408,6 +408,7 @@ impl Engine {
         let mut pipelines = HashMap::new();
         let convertible = model.schedule.as_ref().is_some_and(|s| s.convertible);
         let directed = model.directed();
+        let soils = model.schedule.as_ref().is_some_and(|s| s.soils > 0);
         let lakes = model.schedule.as_ref().is_some_and(|s| s.lakes > 0);
         let streams = model.schedule.as_ref().is_some_and(|s| s.reaches > 0);
         let wave = model.schedule.as_ref().is_some_and(|s| s.wave);
@@ -437,9 +438,14 @@ impl Engine {
                 "mixed_route" if !model.schedule.as_ref().is_some_and(|s| s.lake_channels > 0) => {
                     continue
                 }
+                "uzf_balance" | "uzf_action" | "uzf_sources" if !soils => continue,
                 "lake_balance" | "lake_action" if !lakes => continue,
-                "jacobian" | "verify" if streams && (lakes || model.sensitivity.is_some()) => 3,
-                "route" | "slope" if lakes || !streams || wave || tables => continue,
+                "jacobian" | "verify"
+                    if streams && (lakes || soils || model.sensitivity.is_some()) =>
+                {
+                    3
+                }
+                "route" | "slope" if soils || lakes || !streams || wave || tables => continue,
                 "section_route" | "section_slope" if !tables || wave => continue,
                 "section_wave_route" | "section_wave_slope" if !tables || !wave => continue,
                 "wave_route" | "wave_slope" if !wave || tables => continue,

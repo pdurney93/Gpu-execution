@@ -16,7 +16,10 @@ impl Model {
                     && a.convertible == b.convertible
                     && a.directed == b.directed
                     && a.reaches == b.reaches
+                    && a.providers == b.providers
                     && a.lakes == b.lakes
+                    && a.soils == b.soils
+                    && a.soil_start == b.soil_start
                     && a.lake_levels == b.lake_levels
                     && a.lake_channels == b.lake_channels
                     && a.network == b.network

@@ -139,8 +139,8 @@ double action(int t) {
 #if STREAMS && (defined(JACOBIAN) || defined(VERIFY))
     if(p.parent<0) {
         int k=indices[p.row+indices[p.colour+t]];
-        int end=int(d[int(s[22])-20*(p.parent+1)+1]);
-        for(;k>=0;k=indices[p.row-1-k]) if(k<end) val+=d[int(s[23])+5*k+3];
+        int end=p.parent==-1 ? 0 : int(d[int(s[22])-20*(p.parent+2)+1]);
+        for(;k>=0;k=indices[p.row-1-k]) if(k<end || k>p.nc) val+=d[int(s[23])+5*k+3];
     } else if(s[26]!=0.0LF) {
         int reach=indices[p.row+indices[p.colour+t]];
         for(;reach>=0;reach=indices[p.row-1-reach]) val+=d[int(s[26])+6*reach+4];
@@ -589,7 +589,7 @@ void main() {
         double rmsLimit=p.parent==2 ? packDouble2x32(uvec2(p.inv,p.restart)) : 1.e-12LF;
         s[14]=failed==0.0LF && s[10]<=headLimit && (s[9]<=rmsLimit || s[11]<=relative) ? 1.0LF : 0.0LF;
 #endif
-        if (!finite64(l2+flow+head2+l1+gross+balance) || control[0]!=0u) s[0]=1.0LF;
+        if (!finite64(l2+flow+head2+l1+gross+balance) || control[0]!=0u) s[0]=1.0LF+double(control[0]);
     }
 #endif
 }

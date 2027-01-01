@@ -9,11 +9,18 @@ pub fn validate(
     rows: usize,
     count: usize,
     transient: bool,
-) -> Result<(usize, usize)> {
+    soils: usize,
+    soil_start: usize,
+) -> Result<(usize, usize, usize)> {
     let slots = data.as_chunks::<10>().0;
-    if count == 0 || count > slots.len() / 2 || !data.iter().all(|v| v.is_finite()) {
+    if (count == 0 && soils == 0) || count > soil_start / 2 || !data.iter().all(|v| v.is_finite()) {
         return Err("invalid lake record count or values".into());
     }
+    if soils > 0 {
+        crate::uzf::validate(slots, rows, transient, soil_start, soils)?;
+    }
+    let all = slots;
+    let slots = &all[..soil_start];
     let mut cursor = 2 * count;
     for i in 0..count {
         let [start, end, status, _, _, rain, runoff, inflow, withdrawal, evap] = slots[2 * i];
@@ -70,11 +77,12 @@ pub fn validate(
     }
     // Reconstruct both lists from source records before a shader can
     // traverse them. No user-supplied pointer is trusted.
-    let header = slots[1][9];
-    if header != 0. && (header != cursor as f64 || cursor >= slots.len()) {
+    let header = if count > 0 { slots[1][9] } else { 0. };
+    let extended = header != 0. || count == 0;
+    if extended && (header != cursor as f64 || cursor >= slots.len()) {
         return Err("invalid routing header".into());
     }
-    let (n, m) = if header != 0. {
+    let (n, m) = if extended {
         (
             index(slots[cursor][0], slots.len() + 1)?,
             index(slots[cursor][1], slots.len() + 1)?,
@@ -82,11 +90,26 @@ pub fn validate(
     } else {
         (0, 0)
     };
-    let first = cursor + usize::from(header != 0.);
+    let first = cursor + usize::from(extended);
     let stream = first + m;
     let metadata = stream + n;
-    let rights = metadata + n;
-    if rights > slots.len() || (header == 0. && rights != slots.len()) {
+    let edges = metadata + n;
+    let ne = if extended {
+        index(slots[cursor][2], slots.len() + 1)?
+    } else {
+        0
+    };
+    let np = if extended {
+        index(slots[cursor][3], slots.len() + 1)?
+    } else {
+        0
+    };
+    if np > 0 && soils == 0 {
+        return Err("boundary transfers require UZF schedule".into());
+    }
+    let providers = edges + ne;
+    let rights = providers + np;
+    if rights > slots.len() || (!extended && rights != slots.len()) {
         return Err("invalid routing lengths".into());
     }
     crate::streams::validate(&data[10 * stream..10 * metadata], rows)?;
@@ -101,18 +124,79 @@ pub fn validate(
         }
         levels = levels.max(1 + level);
     }
+    let mut adjacency = vec![[0.; 2]; n];
+    for k in (edges..providers).rev() {
+        let [src, dst, kind, amount, send, receive, ..] = slots[k];
+        let i = index(src, n)?;
+        let j = index(dst, n)?;
+        index(kind, 5)?;
+        if i >= j
+            || slots[metadata + i][0] != slots[metadata + j][0]
+            || send != adjacency[i][0]
+            || receive != adjacency[j][1]
+            || (amount < 0. && amount != -1.)
+            || ((kind == 0. || kind == 2.) && amount > 1.)
+        {
+            return Err("invalid channel dependency".into());
+        }
+        adjacency[i][0] = k as f64;
+        adjacency[j][1] = k as f64;
+    }
+    let mut group = 0;
+    let mut owners = Vec::new();
+    for (i, expected) in adjacency.iter().enumerate() {
+        if slots[stream + i][1] != 0. {
+            group += 1;
+        }
+        owners.push(group);
+        if slots[metadata + i][3..5] != *expected {
+            return Err("channel adjacency mismatch".into());
+        }
+    }
+    for row in &slots[edges..providers] {
+        if owners[row[0] as usize] != owners[row[1] as usize] {
+            return Err("invalid routing chain".into());
+        }
+    }
+    let mut boundary = vec![0.; np];
     let mut lake = vec![[0.; 3]; count];
     let mut channels = vec![[0.; 2]; n];
     let mut outlets = vec![0.; m];
+    let mut soil_links = vec![[0.; 2]; soils];
     for k in (rights..slots.len()).rev() {
         let [src, dst, rule, value, next, receive, ..] = slots[k];
-        let a = index(src, metadata)?;
-        let b = index(dst, metadata)?;
+        let a = index(src, all.len())?;
+        let b = index(dst, all.len())?;
         index(rule, 4)?;
         if value < 0. || (rule == 0. && value > 1.) {
             return Err("invalid mover request".into());
         }
-        let (send, receipt) = if a >= stream && b < 2 * count && b % 2 == 0 {
+        let (send, receipt) = if (providers..rights).contains(&a) {
+            let dst = if (stream..metadata).contains(&b) {
+                &mut channels[b - stream][1]
+            } else if b < 2 * count && b % 2 == 0 && slots[b][2] != 0. {
+                &mut lake[b / 2][2]
+            } else if b > soil_start
+                && b <= soil_start + 4 * soils
+                && (b - soil_start - 1) % 4 == 0
+                && all[b][3] == 1.
+            {
+                &mut soil_links[(b - soil_start - 1) / 4][1]
+            } else {
+                return Err("invalid boundary receipt".into());
+            };
+            (&mut boundary[a - providers], dst)
+        } else if a > soil_start && a <= soil_start + 4 * soils && (a - soil_start - 1) % 4 == 0 {
+            let soil = (a - soil_start - 1) / 4;
+            let receipt = if (stream..metadata).contains(&b) {
+                &mut channels[b - stream][1]
+            } else if b < 2 * count && b % 2 == 0 && slots[b][2] != 0. {
+                &mut lake[b / 2][2]
+            } else {
+                return Err("invalid UZF receiver".into());
+            };
+            (&mut soil_links[soil][0], receipt)
+        } else if (stream..metadata).contains(&a) && b < 2 * count && b % 2 == 0 {
             let i = a - stream;
             if (i + 1 < n && slots[a + 1][1] == 0.)
                 || slots[b][2] == 0.
@@ -121,7 +205,7 @@ pub fn validate(
                 return Err("invalid stream to lake priority".into());
             }
             (&mut channels[i][0], &mut lake[b / 2][2])
-        } else if (first..stream).contains(&a) && b >= stream {
+        } else if (first..stream).contains(&a) && (stream..metadata).contains(&b) {
             let i = index(slots[a][0], count)?;
             if slots[a][1] != -1. || slots[2 * i + 1][8] >= slots[metadata + b - stream][0] {
                 return Err("invalid lake to stream priority".into());
@@ -135,6 +219,24 @@ pub fn validate(
         }
         *send = k as f64;
         *receipt = k as f64;
+    }
+    for (i, link) in boundary.iter().enumerate() {
+        let [row, kind, c, _, _, send, ..] = slots[providers + i];
+        if ![3., 4., 5., 6.].contains(&kind)
+            || (row < 0. && kind != 5.)
+            || row.fract() != 0.
+            || row < -1.
+            || row >= rows as f64
+            || c < 0.
+            || send != *link
+        {
+            return Err("invalid boundary transfer".into());
+        }
+    }
+    for (i, links) in soil_links.iter().enumerate() {
+        if all[soil_start + 3 + 4 * i][6..8] != *links {
+            return Err("invalid UZF rights".into());
+        }
     }
     for k in (first..stream).rev() {
         let [src, dst, kind, _, factor, limit, next, receive, send, _] = slots[k];
@@ -166,7 +268,7 @@ pub fn validate(
             return Err("invalid channel links".into());
         }
     }
-    Ok((levels, n))
+    Ok((levels, n, np))
 }
 
 fn index(value: f64, bound: usize) -> Result<usize> {
@@ -181,23 +283,44 @@ pub fn bind(s: &Schedule, n: usize, indices: &mut Vec<i32>) -> Result<()> {
     i32::try_from(base + n)?;
     indices.resize(base + n, -1);
     let mut reference = None;
+    let mut history = None;
     for step in &s.steps {
         let start = step.prescribed as usize + s.fixed - s.upload;
         let records = s.forcing[start..start + s.reaches * 10].as_chunks::<10>().0;
-        let end = records[2 * s.lakes - 2][1] as usize;
-        let header = records[1][9] as usize;
-        let stream = if header > 0 {
+        if s.soils > 0 {
+            let start = s.soil_start;
+            let controls = (records[start][1], records[start + 1][9]);
+            if let Some(first) = history {
+                if controls != first {
+                    return Err("UZF wave stride changed within trajectory".into());
+                }
+            } else {
+                history = Some(controls);
+            }
+        }
+        let end = if s.lakes == 0 {
+            0
+        } else {
+            records[2 * s.lakes - 2][1] as usize
+        };
+        let header = if s.lakes == 0 {
+            0
+        } else {
+            records[1][9] as usize
+        };
+        let stream = if s.lakes == 0 || header > 0 {
             header + 1 + records[header][1] as usize
         } else {
             end
         };
-        let channels = if header > 0 {
+        let channels = if s.lakes == 0 || header > 0 {
             records[header][0] as usize
         } else {
             0
         };
         let rows: Vec<_> = (2 * s.lakes..end)
             .chain(stream..stream + channels)
+            .chain((0..s.soils).map(|i| s.soil_start + 1 + 4 * i))
             .map(|k| (k, records[k][0] as i32))
             .collect();
         if let Some(first) = &reference {

@@ -336,7 +336,8 @@ void main() {
     if(id>=p.pass) return;
 #if defined(MIXED_ROUTE)
     int start=int(s[22]), history=int(s[23]);
-    int header=int(d[start+19]);
+    int header=p.parent==0 ? 0 : int(d[start+19]);
+    bool network=d[start+10*header+2]!=0.0LF;
     int first=header+1+int(d[start+10*header+1]);
     int count=int(d[start+10*header]);
     int meta=start+10*(first+count);
@@ -346,6 +347,11 @@ void main() {
     for(int k=id;k<count;++k) {
         int b=base+10*k, info=meta+10*k;
         if(k!=id && d[b+1]!=0.0LF) break;
+        if(network) {
+            flow=0.0LF;
+            for(int edge=int(d[info+4]);edge!=0;edge=int(d[start+10*edge+5]))
+                flow+=d[history+5*edge];
+        }
         double incoming=flow+d[b+6]+receipts(start,history,int(d[info+2]));
         dvec3 unused;
         dvec3 value=evaluate(base,history,k,incoming,0.0LF,unused);
@@ -356,6 +362,21 @@ void main() {
         d[outbase+3]=value.y; d[outbase+4]=slope;
         distribute(start,history,int(d[info+1]),value.y);
         flow=value.y;
+        if(network) {
+            for(int edge=int(d[info+3]);edge!=0;edge=int(d[start+10*edge+4])) {
+                int b0=start+10*edge, kind=int(d[b0+2]);
+                double x=d[b0+3],q=0.0LF;
+                if(x>=0.0LF) {
+                    if(kind==1) q=max(0.0LF,flow-x);
+                    else if(kind==3) q=flow>=x ? x : 0.0LF;
+                    else if(kind==4) q=min(flow,x);
+                    else q=x*flow;
+                }
+                if(kind!=0) flow-=q;
+                d[history+5*edge]=q;
+                for(int j=1;j<5;++j) d[history+5*edge+j]=0.0LF;
+            }
+        }
     }
 #elif defined(CHANNEL_BIND)
     if(id==0) {
